@@ -71,33 +71,56 @@ function madeBy({ start, end, row }, t) {
 }
 
 /**
- * Where a trade belongs in the order of things. One stamped just after a run began, for more than that run can have
- * made by then, was found by the login the run was opened at: it is read before the run, whichever was saved first.
+ * The run whose first moments a trade was stamped in, if any.
+ *
+ * It may be a fill the login found, so it is read before that run, whichever was saved first: older goods answer
+ * for it, and only then the run.
  * @param {number} t - The trade's stamp
- * @param {number} quantity
- * @param {Array<Object>} runs - The runs that made this item
- * @returns {number}
+ * @param {Array<Object>} runs - The runs that made this item, oldest first
+ * @returns {Object|null}
  */
-function tradeTime(t, quantity, runs) {
-    const opened = runs
-        .filter((run) => t >= run.start && t < run.start + LOGIN_READ_MS && t < run.end && madeBy(run, t) < quantity)
-        .map((run) => run.start);
-    return Math.min(t, ...opened);
+function openedAround(t, runs) {
+    return runs.find((run) => t >= run.start && t < run.start + LOGIN_READ_MS && t < run.end) ?? null;
+}
+
+/** Fills this close together were found in one read */
+const ONE_READ_MS = 1000;
+
+/**
+ * Mark the sales in a run's first moments that the run can have made: those read together are judged together.
+ * @param {Object} run
+ * @param {Array<Object>} sales - Its first moments' sales, as `{stamped, left, fits}`, oldest first
+ * @returns {void}
+ */
+function judgeOpening(run, sales) {
+    let group = [];
+    const judge = () => {
+        const units = group.reduce((sum, sale) => sum + sale.left, 0);
+        for (const sale of group) sale.fits = units <= madeBy(run, group[0].stamped);
+        group = [];
+    };
+    for (const sale of sales) {
+        if (group.length > 0 && sale.stamped - group.at(-1).stamped > ONE_READ_MS) judge();
+        group.push(sale);
+    }
+    judge();
 }
 
 /**
  * Match sales to sessions, oldest goods first.
  *
- * A run's goods join the queue as it can have made them, so a sale never takes more than that. What a sale cannot
- * place stays unclaimed.
+ * A run's goods join the queue as it can have made them, spread evenly, so a sale never takes more than that. When
+ * goods of a run turn out to be missing, sales made during it that found no goods are taken to be theirs. What is
+ * then still not placed stays unclaimed, and is counted for the reader.
  *
  * @param {Object} input
  * @param {Array<Object>} input.sessions - Every session of the character, all kinds
  * @param {Array<Object>} input.records - Its trade ledger records
  * @param {Object<string, number>|null} input.ownedNow - What it owns now; null when that is not known
  * @returns {Map<string, Object<string, {made: number, sold: number, coins: number, gone: number, left: number,
- *   heldBefore: number|null}>>} Session id → item → counts; `coins` is after tax, `gone` left without a sale that
- *   could be matched, `heldBefore` is stock that was not from any earlier session (null when it is not known)
+ *   heldBefore: number|null, unplaced: number}>>} Session id → item → counts; `coins` is after tax, `gone` left without a sale that
+ *   could be matched, `heldBefore` is stock that was not from any earlier session (null when it is not known),
+ *   `unplaced` was sold since the session began and matched to no session
  */
 export function matchSales({ sessions, records, ownedNow }) {
     const items = new Map();
@@ -109,7 +132,7 @@ export function matchSales({ sessions, records, ownedNow }) {
         const start = Number(session.startTime) || 0;
         const end = Math.max(start, Number(session.lastActivityTime) || start);
         for (const [hrid, count] of goods) {
-            rows[hrid] = { made: count, sold: 0, coins: 0, gone: 0, left: count, heldBefore: null };
+            rows[hrid] = { made: count, sold: 0, coins: 0, gone: 0, left: count, heldBefore: null, unplaced: 0 };
             if (!items.has(hrid)) items.set(hrid, { runs: [], trades: [] });
             items.get(hrid).runs.push({ start, end, row: rows[hrid], held: session.promise?.held, queued: 0 });
         }
@@ -122,22 +145,63 @@ export function matchSales({ sessions, records, ownedNow }) {
 
     for (const [hrid, { runs, trades }] of items) {
         runs.sort((a, b) => a.start - b.start);
-        const events = [
-            ...trades.map((record) => {
-                const stamped = Number(record.t) || 0;
-                return { t: tradeTime(stamped, record.quantity, runs), stamped, order: 0, record };
-            }),
-            ...runs.map((run) => ({ t: run.start, stamped: run.start, order: 1, run })),
-        ];
-        // A trade moved to a run's start goes before it; one stamped at that very moment is part of the same login
-        events.sort((a, b) => a.t - b.t || a.order - b.order || a.stamped - b.stamped);
+        const events = runs.map((run) => ({ t: run.start, order: 1, run }));
+        const all = trades
+            .map((record) => ({ record, stamped: Number(record.t) || 0, left: record.quantity, fits: false }))
+            .sort((a, b) => a.stamped - b.stamped);
+        for (const trade of all) {
+            const run = openedAround(trade.stamped, runs);
+            trade.moved = Boolean(run);
+            if (run) (run.opening ||= []).push(trade);
+            else events.push({ t: trade.stamped, order: 0, trade });
+        }
+        for (const run of runs) {
+            const sales = (run.opening || []).filter(({ record }) => record.side !== 'buy');
+            judgeOpening(run, sales);
+            // After the older goods had their turn, what is left of these can be the run's own
+            for (const trade of sales) if (trade.fits) events.push({ t: trade.stamped, order: 0, trade });
+        }
+        events.sort((a, b) => a.t - b.t || a.order - b.order);
 
         const lots = [];
+        const unplaced = [];
         const size = () => lots.reduce((sum, lot) => sum + lot.count, 0);
+        const credit = ({ row }, trade, taken) => {
+            row.sold += taken;
+            row.left -= taken;
+            row.coins += (trade.record.coins * taken) / trade.record.quantity;
+        };
         const lose = (owner, taken) => {
             if (!owner) return;
-            owner.gone += taken;
-            owner.left -= taken;
+            let missing = taken;
+            for (const trade of unplaced) {
+                if (!(missing > 0)) break;
+                // One the login may have found was not made during the run
+                if (trade.moved || trade.stamped < owner.start || trade.stamped > owner.end) continue;
+                const claimed = Math.min(missing, trade.left);
+                trade.left -= claimed;
+                missing -= claimed;
+                credit(owner, trade, claimed);
+            }
+            owner.row.gone += missing;
+            owner.row.left -= missing;
+        };
+        const apply = (trade) => {
+            if (trade.record.side === 'buy') {
+                lots.push({ owner: null, count: trade.left });
+                return;
+            }
+            takeOldest(lots, trade.left, (owner, taken) => {
+                trade.left -= taken;
+                if (owner) credit(owner, trade, taken);
+            });
+        };
+        const reconcile = (run) => {
+            if (!run.held) return;
+            const extra = (run.held[hrid] || 0) - size();
+            if (extra > 0) lots.unshift({ owner: null, count: extra });
+            else if (extra < 0) takeOldest(lots, -extra, lose);
+            run.row.heldBefore = lots.reduce((sum, lot) => sum + (lot.owner ? 0 : lot.count), 0);
         };
         let open = [...runs];
         const makeUntil = (t, starting = null) => {
@@ -146,41 +210,38 @@ export function matchSales({ sessions, records, ownedNow }) {
                 const more = run === starting ? 0 : madeBy(run, t) - run.queued;
                 if (!(more > 0)) continue;
                 run.queued += more;
-                lots.push({ owner: run.row, count: more });
+                lots.push({ owner: run, count: more });
             }
             open = open.filter((run) => run.queued < run.row.made);
         };
-        // The stock before the trades that were read ahead of the next run, and when those were
-        let before = null;
-        for (const { t, stamped, record, run } of events) {
+        for (const { t, trade, run } of events) {
             makeUntil(t, run);
-            if (run) {
-                if (run.held) {
-                    const held = run.held[hrid] || 0;
-                    // Exactly the stock from before those trades: they came after the count, and explain themselves
-                    const extra = before?.t === t && held === before.size ? 0 : held - size();
-                    if (extra > 0) lots.unshift({ owner: null, count: extra });
-                    else if (extra < 0) takeOldest(lots, -extra, lose);
-                    run.row.heldBefore = lots.reduce((sum, lot) => sum + (lot.owner ? 0 : lot.count), 0);
-                }
+            if (trade) {
+                apply(trade);
+                if (trade.record.side !== 'buy' && trade.left > 0) unplaced.push(trade);
                 continue;
             }
-            if (stamped > t && before?.t !== t) before = { t, size: size() };
-            if (record.side === 'buy') {
-                lots.push({ owner: null, count: record.quantity });
-            } else {
-                takeOldest(lots, record.quantity, (owner, taken) => {
-                    if (!owner) return;
-                    owner.sold += taken;
-                    owner.left -= taken;
-                    owner.coins += (record.coins * taken) / record.quantity;
-                });
-            }
+            // The starting stock was counted before or after the trades around the start: whichever is nearer to it
+            const opening = run.opening || [];
+            const before = size();
+            const after = opening.reduce(
+                (sum, { record, left }) => Math.max(0, sum + (record.side === 'buy' ? left : -left)),
+                before
+            );
+            const held = run.held?.[hrid] || 0;
+            const countedFirst = Math.abs(held - before) < Math.abs(held - after);
+            if (countedFirst) reconcile(run);
+            opening.forEach(apply);
+            if (!countedFirst) reconcile(run);
+            unplaced.push(...opening.filter(({ record, left, fits }) => record.side !== 'buy' && left > 0 && !fits));
         }
         makeUntil(Infinity);
         if (ownedNow) {
             const short = size() - (ownedNow[hrid] || 0);
             if (short > 0) takeOldest(lots, short, lose);
+        }
+        for (const { start, row } of runs) {
+            row.unplaced = unplaced.reduce((sum, trade) => sum + (trade.stamped >= start ? trade.left : 0), 0);
         }
     }
     return out;
@@ -207,7 +268,10 @@ function joinParts(matches, sessions) {
                     gone: 0,
                     left: 0,
                     heldBefore: part.heldBefore,
+                    unplaced: 0,
                 });
+                // Counted since each part began, so the longest count holds the others
+                sum.unplaced = Math.max(sum.unplaced, part.unplaced);
                 for (const field of ['made', 'sold', 'coins', 'gone', 'left']) sum[field] += part[field];
             }
         }

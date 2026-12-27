@@ -19,7 +19,7 @@
  *     held: { [hrid]: count },    // outputs already owned at the start; absent when it could not be read
  *     drift: { mode, rate },      // set later, when the pricing mode or the success chance moved during the run
  * }
- * session.promise = { at, none: 'unpriced' | 'enhanced' | 'coins' | 'unavailable', items: [hrid], held }   // no figure, and why
+ * session.promise = { at, none: 'unpriced' | 'enhanced' | 'unavailable', items: [hrid], held }   // no figure, and why
  * ```
  *
  * No field at all means the session began on a build that saved none; nothing is ever filled in later from newer

@@ -133,7 +133,7 @@ const STAR = '/items/star_fragment';
 const MIRROR = '/items/mirror_of_protection';
 const SWORD = '/items/cheese_sword';
 const MILK = '/items/holy_milk';
-const POUCH = '/items/bag_of_coins';
+const POUCH = '/items/small_pouch';
 const GEM = '/items/bulk_gem';
 const PRIME = '/items/prime_catalyst';
 const COIN = '/items/coin';
@@ -199,11 +199,24 @@ beforeEach(() => {
                     decomposeItems: [{ itemHrid: '/items/cheese', count: 2 }],
                 },
             },
+            '/items/rough_leather': { name: 'Rough Leather', itemLevel: 1 },
+            '/items/cotton_fabric': { name: 'Cotton Fabric', itemLevel: 1 },
+            // As the game has it: every pouch gives items beside its coins
             [POUCH]: {
-                name: 'Bag of Coins',
+                name: 'Small Pouch',
                 itemLevel: 1,
-                sellPrice: 10,
-                alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: COIN, count: 5000 }] },
+                sellPrice: 1000,
+                alchemyDetail: {
+                    bulkMultiplier: 1,
+                    isCoinifiable: true,
+                    decomposeItems: [
+                        { itemHrid: '/items/rough_leather', count: 30 },
+                        { itemHrid: '/items/cotton_fabric', count: 30 },
+                        { itemHrid: COIN, count: 5000 },
+                    ],
+                    transmuteSuccessRate: 0,
+                    transmuteDropTable: null,
+                },
             },
             // Ten in, ten out, and it can hand all ten back
             [GEM]: {
@@ -241,7 +254,9 @@ beforeEach(() => {
         '/items/cheese': 6,
         [ESSENCE]: 300,
         [MILK]: 40,
-        [POUCH]: 2900,
+        [POUCH]: 6000,
+        '/items/rough_leather': 100,
+        '/items/cotton_fabric': 100,
         [GEM]: 700,
         [PRIME]: 9000,
         [TEA]: 5000,
@@ -396,6 +411,7 @@ const SETUPS = [
     ['ten at a time, handing ten back, with a prime catalyst', 'transmute', GEM, { catalyst: PRIME }],
     ['an enhanced item with essence twice over', 'decompose', SWORD, { level: 3 }],
     ['ten at a time into one output', 'decompose', MILK, { catalyst: '/items/catalyst_of_decomposition' }],
+    ['a pouch of coins and items', 'decompose', POUCH, {}],
     ['a coinify with a prime catalyst', 'coinify', MILK, { catalyst: PRIME }],
     ['an enhanced coinify', 'coinify', SWORD, { level: 3 }],
 ];
@@ -482,11 +498,30 @@ test('an input price that moved is Prices, not luck', async () => {
     expectAddsUp(split);
 });
 
-test('an input that decomposes into coins has no forecast: the tracker records none, so all of it would be bad luck', async () => {
+test('a pouch’s coins are recorded with its items, so it is split like any other', async () => {
+    // 100 attempts, 56 of them successes where 60 are expected
+    const wins = (seed) => {
+        const roll = dice(seed);
+        return Array.from({ length: 100 }, () => roll() < 0.6).filter(Boolean).length;
+    };
+    let seed = 1;
+    while (wins(seed) !== 56) seed += 1;
+    const played = await run('decompose', POUCH, { seed });
+    for (let i = 0; i < 10; i++) await played.batch(10);
+    expect(played.session().results[COIN].count).toBe(56 * 5000);
+    const split = splitOf('decompose', played.session());
+    expect(split.state).toBe('split');
+    expect(split.promised).toBeCloseTo(40_100, 6);
+    expect(split.luck).toBeCloseTo(-43_040, 6);
+    expect(split.prices).toBeCloseTo(0, 6);
+    expect(split.other).toBeCloseTo(0, 6);
+    expect(split.got).toBeCloseTo(-2940, 6);
+});
+
+test('coins alone would leave the decompose tracker no success to read, so they get no forecast', async () => {
+    game.data.itemDetailMap[POUCH].alchemyDetail.decomposeItems = [{ itemHrid: COIN, count: 5000 }];
     const played = await run('decompose', POUCH);
-    await played.batch(40);
-    expect(played.session().results).toEqual({});
-    expect(splitOf('decompose', played.session())).toMatchObject({ state: 'none', reason: 'coins' });
+    expect(played.session().promise.none).toBe('unavailable');
 });
 
 test('a catalyst that got dearer is Prices, not luck', async () => {
@@ -1014,6 +1049,18 @@ describe('in the history windows', () => {
         expect(describeSales(session, unread, () => 1)).toBe(
             'cannot be told: part of the alchemy history could not be read.'
         );
+
+        const row = { made, sold: 0, coins: 0, gone: 0, left: made, heldBefore: 0, unplaced: 0 };
+        const read = (unplaced) => {
+            const rows = { '/items/cheese': { ...row, unplaced } };
+            const matches = new Map([[session.id, rows]]);
+            return describeSales(session, { matches, reason: null, unread: false, paused: false }, () => 1);
+        };
+        expect(read(0)).toContain('no recorded sale yet');
+        expect(read(0)).not.toContain('could not be matched');
+        expect(read(30)).not.toContain('no recorded sale yet');
+        expect(read(30)).toContain('no sale could be matched to this run');
+        expect(read(30)).toContain('about 30 sold since the run began could not be matched to any run');
 
         ledger.ready = false;
         const again = draw('decompose', [session]);

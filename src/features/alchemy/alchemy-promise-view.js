@@ -37,7 +37,6 @@ const RULES = {
 
 const NO_FORECAST = {
     enhanced: 'the history does not keep the level of an enhanced item, so a forecast could not be compared',
-    coins: 'this item turns into coins, which the history does not record',
     unavailable: 'the profit calculator had no figure for this item when the run started',
     part: 'this row joins parts of one run, and not all of them have a forecast',
     mixed: 'this row joins parts of one run that were set up differently',
@@ -238,6 +237,7 @@ export function describeSales(session, sales, worthNow) {
     let pricedNow = true;
     let heldBefore = 0;
     let heldKnown = true;
+    let unplaced = 0;
     for (const [hrid] of goods) {
         const row = rows[hrid];
         if (!row) continue;
@@ -252,6 +252,7 @@ export function describeSales(session, sales, worthNow) {
         coins += row.coins;
         units += row.sold;
         leftUnits += row.left;
+        unplaced += row.unplaced;
         if (row.left > 0) {
             const now = worthNow(hrid);
             if (now === null) pricedNow = false;
@@ -263,7 +264,7 @@ export function describeSales(session, sales, worthNow) {
 
     const parts = [];
     const share = (value) => (booked && made > 0 ? `about ${percent(value / made)}` : null);
-    if (!(units > 0)) parts.push('no recorded sale yet');
+    if (!(units > 0)) parts.push(unplaced > 0 ? 'no sale could be matched to this run' : 'no recorded sale yet');
     else {
         let text = `sold ${share(soldBooked) ?? `about ${count(units)} items`} for ${money(coins)}`;
         if (booked && soldBooked > 0) {
@@ -284,6 +285,12 @@ export function describeSales(session, sales, worthNow) {
     const notes = ['Matched oldest goods first, after tax'];
     if (heldBefore > 0) notes.push(`you already owned ${count(heldBefore)} of these before the run`);
     else if (!heldKnown) notes.push('what you owned before the run is not known');
+    if (unplaced > 0) {
+        notes.push(
+            `about ${count(unplaced)} sold since the run began could not be matched to any run, so more of this one ` +
+                'may have sold'
+        );
+    }
     if (sales.unread) notes.push('some recorded sales could not be read');
     if (sales.paused) notes.push('the trade ledger is off, so newer sales are missing');
     return `${parts.join('; ')}. ${notes.join('; ')}.`;

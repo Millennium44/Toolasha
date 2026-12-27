@@ -199,6 +199,51 @@ describe('a run cannot have sold what it had not made yet', () => {
     });
 });
 
+describe('goods sold before an even spread says they were made', () => {
+    test('one drop sold during the run is sold, not gone', () => {
+        const matches = match([ran('a', 0, 10, 1, 0)], [trade(8 * HOUR, 'sell', 1)], 0);
+        expect(of(matches, 'a')).toMatchObject({ sold: 1, gone: 0, left: 0, coins: 96, unplaced: 0 });
+    });
+
+    test('most of a run sold early', () => {
+        const matches = match([ran('a', 0, 10, 100, 0)], [trade(2 * HOUR, 'sell', 80)], 20);
+        expect(of(matches, 'a')).toMatchObject({ sold: 80, gone: 0, left: 20, coins: 80 * 96 });
+    });
+
+    test('also when the next run’s starting stock is what shows them missing', () => {
+        const runs = [ran('a', 0, 10, 1, 0), ran('b', 20 * HOUR, 1, 5, 0)];
+        expect(of(match(runs, [trade(8 * HOUR, 'sell', 1)], 5), 'a')).toMatchObject({ sold: 1, gone: 0 });
+    });
+
+    test('never more than it made, and what was used stays used', () => {
+        const records = [trade(2 * HOUR, 'sell', 500)];
+        expect(of(match([ran('a', 0, 10, 100, 0)], records, 0), 'a')).toMatchObject({
+            sold: 100,
+            gone: 0,
+            unplaced: 400,
+        });
+        expect(of(match([ran('a', 0, 10, 100, 0)], [trade(2 * HOUR, 'sell', 30)], 0), 'a')).toMatchObject({
+            sold: 30,
+            gone: 70,
+        });
+    });
+
+    test('bought goods answer for the sales first', () => {
+        const records = [trade(HOUR, 'buy', 500, 50_000), trade(2 * HOUR, 'sell', 500)];
+        // 10 were made before the purchase; the 60 missing at the end are 10 bought ones and 50 used
+        expect(of(match([ran('a', 0, 10, 100, 0)], records, 40), 'a')).toMatchObject({ sold: 10, gone: 50, left: 40 });
+    });
+
+    test('a sale before or after the run is not claimed for it', () => {
+        const runs = [ran('a', 10 * HOUR, 10, 100, 0)];
+        expect(of(match(runs, [trade(9 * HOUR, 'sell', 30)], 0), 'a')).toMatchObject({
+            sold: 0,
+            gone: 100,
+            unplaced: 0,
+        });
+    });
+});
+
 describe('sales the login found, stamped as it was read', () => {
     const login = 20 * HOUR;
     // Run A made 50; 30 sold overnight, so 20 were left when run B opened at the login
@@ -223,6 +268,48 @@ describe('sales the login found, stamped as it was read', () => {
         const matches = match(runs(50), [trade(login + 9000, 'sell', 30)]);
         expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
         expect(of(matches, 'b')).toMatchObject({ sold: 0, heldBefore: 0 });
+    });
+
+    test('all go to the older run though the new one makes many a second', () => {
+        const fast = [ran('a', 0, 2, 50, 0), ran('b', login, 1, 36_000, 20)];
+        const matches = match(fast, [trade(login + 4000, 'sell', 30)]);
+        expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
+        expect(of(matches, 'b').sold).toBe(0);
+    });
+
+    test('thirty single fills of one login are one group', () => {
+        const fills = Array.from({ length: 30 }, (_, i) => trade(login + 4000 + i, 'sell', 1));
+        const matches = match(runs(20), fills);
+        expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
+        expect(of(matches, 'b')).toMatchObject({ sold: 0, heldBefore: 0 });
+        // With no older goods none of them is the new run's, each alone being few enough or not
+        const alone = match([ran('b', login, 3, 5000, 0)], fills, 0);
+        expect(of(alone, 'b')).toMatchObject({ sold: 0, unplaced: 30 });
+    });
+
+    test('a sale the run can have made by then is its own once older goods are out', () => {
+        const matches = match([ran('b', login, 1, 36_000, 0)], [trade(login + 30_000, 'sell', 30)]);
+        expect(of(matches, 'b')).toMatchObject({ sold: 30, unplaced: 0 });
+    });
+
+    test('stock from elsewhere and a purchase just after the start are both sold before the run’s goods', () => {
+        const records = [trade(login + 5000, 'buy', 100), trade(login + HOUR, 'sell', 110)];
+        expect(of(match([ran('b', login, 3, 5000, 10)], records), 'b')).toMatchObject({ sold: 0, heldBefore: 10 });
+    });
+
+    test('a purchase just after the start takes nothing from the older run', () => {
+        const older = [ran('a', 0, 2, 20, 0), ran('b', login, 3, 5000, 25)];
+        const matches = match(older, [trade(login + 5000, 'buy', 100)]);
+        expect(of(matches, 'a')).toMatchObject({ sold: 0, gone: 0, left: 20 });
+        expect(of(matches, 'b').heldBefore).toBe(5);
+    });
+
+    test('a sale just after the start leaves no stock that is not there', () => {
+        const records = [trade(login + 9000, 'sell', 30), trade(login + 9 * HOUR, 'sell', 31)];
+        const matches = match(runs(60), records);
+        // 60 owned: 10 from elsewhere, 50 from A. The first 30 sold are those 10 and 20 of A's, then its other 30
+        expect(of(matches, 'a')).toMatchObject({ sold: 50, gone: 0, left: 0 });
+        expect(of(matches, 'b')).toMatchObject({ sold: 1, heldBefore: 10 });
     });
 
     test('with no older goods it stays unclaimed', () => {

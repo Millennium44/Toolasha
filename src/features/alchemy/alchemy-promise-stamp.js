@@ -148,8 +148,11 @@ export function promiseStamp(
         const priced = new Set(drops.map((drop) => drop.itemHrid));
         const unpriced = [...new Set(expected.filter((hrid) => !priced.has(hrid)))];
         if (unpriced.length > 0) return without('unpriced', unpriced);
-        // Only the coinify tracker records coins: forecast for another kind, they could only ever read as bad luck
-        if (kind !== 'coinify' && priced.has(COIN_ITEM_HRID)) return without('coins');
+        // The transmute tracker records no coins, and the decompose tracker reads its successes from the other outputs,
+        // so coins forecast here could only ever read as bad luck
+        if (priced.has(COIN_ITEM_HRID) && (kind === 'transmute' || (kind === 'decompose' && priced.size === 1))) {
+            return without('unavailable');
+        }
 
         const { successRate } = result;
         const outputs = {};
