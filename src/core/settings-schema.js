@@ -3,7 +3,6 @@
  * Organizes all script settings into logical groups for the settings UI
  */
 
-import { isTrialMaxxingInstalled } from '../utils/trialmaxxing-dom.js';
 import { loadoutSnapshot } from '../utils/bundle-bridge.js';
 import { isTestServer } from '../utils/game-server.js';
 import { isTrialMaxxingInstalled } from '../utils/trialmaxxing-dom.js';
