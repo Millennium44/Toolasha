@@ -115,11 +115,11 @@ In dungeons your build clears every time, the Upgrade tab's profit ± is several
 
 ### Craft & Enhance window tidied up
 
-Tick several enhancement levels at once: each item is one row at its best ticked level, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.
+Tick several enhancement levels at once, any from +1 to +20: each item is one row at its best ticked level, or +0 when that earns more, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.
 
 ### Enhance & decompose table
 
-A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose: cost, net per hour over both skills, enhancing and alchemy XP per hour, how many you can buy a day, and the chance an item loses money.
+A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose, cheapest XP first: gold lost per XP, cost, net and XP per hour over both skills, how many you can buy a day, and the chance an item loses money. When every way loses, it shows the cheapest XP, or a faster way within about 5%.
 
 ### Restoring a backup is safer
 
