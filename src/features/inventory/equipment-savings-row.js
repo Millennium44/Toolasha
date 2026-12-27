@@ -1822,18 +1822,28 @@ function ladderStart(itemHrid) {
  * reading treats an upgrade base already in the bag as free, as every other
  * craft figure in this panel does — for a ladder that is the second copy you
  * were going to spend anyway, and it is the same number the card above shows.
+ * That copy is still a sale given up, so it is named for the real cost.
+ *
+ * A craft you cannot start yet is not offered, nor one that would use up the
+ * piece you are wearing: the ladder is there to leave that one alone.
  *
  * @param {string} itemHrid - The piece
- * @returns {{price: number, crafted: boolean}} Zero when nowhere sells or makes one
+ * @returns {{price: number, crafted: boolean, consumed: {itemHrid: string, level: number}|null}} Zero when
+ *   nowhere sells or makes one
  */
 function freshBasePrice(itemHrid) {
     const market = basePrice(itemHrid);
 
     const recipe = recipeFor(itemHrid);
-    const made = recipe?.inputItems?.length ? craftMaterialsCost(itemHrid, recipe) : null;
-    if (made !== null && made > 0 && (!(market > 0) || made < market)) return { price: made, crafted: true };
+    const made = recipe?.inputItems?.length ? craftMaterialsCost(itemHrid, recipe, 0, 'current', true) : null;
+    const consumed = made?.consumed || null;
+    const usable =
+        made?.cost > 0 &&
+        made.eligibility?.status !== 'blocked' &&
+        !(consumed && heldCopyAt(consumed.itemHrid, consumed.level, wornRivalOf(itemHrid))?.worn);
+    if (usable && (!(market > 0) || made.cost < market)) return { price: made.cost, crafted: true, consumed };
 
-    return { price: market, crafted: false };
+    return { price: market, crafted: false, consumed: null };
 }
 
 /**
@@ -1846,7 +1856,8 @@ function freshBasePrice(itemHrid) {
  *
  * @param {string} itemHrid - The piece
  * @param {number} enhancementLevel - The level being aimed at
- * @returns {{cost: number, fromLevel: number, spare: boolean, base: number, crafted: boolean}|null}
+ * @returns {{cost: number, fromLevel: number, spare: boolean, base: number, crafted: boolean,
+ *   consumed: {itemHrid: string, level: number}|null}|null} `consumed` is the owned copy it uses up
  */
 function ladderOption(itemHrid, enhancementLevel) {
     const { level, spare } = ladderStart(itemHrid);
@@ -1855,12 +1866,21 @@ function ladderOption(itemHrid, enhancementLevel) {
     const run = enhancementCost(itemHrid, enhancementLevel, fromLevel);
     if (run === null) return null;
 
-    const base = spare ? { price: 0, crafted: false } : freshBasePrice(itemHrid);
+    const base = spare
+        ? { price: 0, crafted: false, consumed: { itemHrid, level: fromLevel } }
+        : freshBasePrice(itemHrid);
     // No spare and nowhere to get one: there is no second copy to ladder with,
     // and quoting the run alone would price a piece you cannot start from
     if (!spare && !(base.price > 0)) return null;
 
-    return { cost: run + base.price, fromLevel, spare, base: base.price, crafted: base.crafted };
+    return {
+        cost: run + base.price,
+        fromLevel,
+        spare,
+        base: base.price,
+        crafted: base.crafted,
+        consumed: base.consumed,
+    };
 }
 
 /**
@@ -2664,8 +2684,7 @@ function costOf(
         if (start.lower && !sameRun) addLower();
         if (start.craft) addLandingCraft();
         if (base.ladder) {
-            const spare = base.ladder.spare ? { itemHrid, level: base.ladder.fromLevel } : null;
-            add('ladder', base.ladder.cost, realOf(base.ladder.cost, spare));
+            add('ladder', base.ladder.cost, realOf(base.ladder.cost, base.ladder.consumed));
         }
         // Direct unless the ladder is pinned: Auto never climbs it on its own
         eligible = ['enhance', 'lower', 'craft'];

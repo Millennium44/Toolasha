@@ -1947,6 +1947,118 @@ describe('the ladder', () => {
         expect(text()).toContain('Ladder: enhance a fresh +0 you buy instead');
     });
 
+    describe('a fresh base you make', () => {
+        beforeEach(() => {
+            game.inventory = game.inventory.filter((item) => (item.enhancementLevel || 0) !== 2);
+            // 30 shards at 1M, against 50M for a +0 off the market
+            game.actions['/actions/make_cape'] = {
+                name: 'Sinister Cape',
+                type: '/action_types/tailoring',
+                outputItems: [{ itemHrid: '/items/sinister_cape', count: 1 }],
+                inputItems: [{ itemHrid: '/items/shard', count: 30 }],
+            };
+        });
+
+        test('is what the ladder starts from when making one is cheaper than buying', () => {
+            watchTarget('/items/sinister_cape', 7);
+            equipmentSavingsPanel.show();
+
+            expect(watchedTargets()[0].ladder).toMatchObject({
+                spare: false,
+                crafted: true,
+                base: 30_000_000,
+                cost: 30_000_000 + 154_000_000,
+            });
+            expect(text()).toContain('Ladder: enhance a fresh +0 you make instead');
+        });
+
+        test('is priced at what the crafting planner makes its materials for', () => {
+            // The planner makes the shards at 600K rather than buying them at 1M
+            window.Toolasha.Actions = {
+                craftingPlanCalculator: {
+                    computeBestCraftingPlan: (itemHrid, count) => ({
+                        itemHrid,
+                        strategy: 'craft',
+                        buyPrice: 1_000_000,
+                        totalCost: 600_000 * count,
+                        children: [],
+                    }),
+                },
+            };
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({
+                crafted: true,
+                base: 18_000_000,
+                cost: 18_000_000 + 154_000_000,
+            });
+        });
+
+        test('makes a ladder where nobody sells the piece', () => {
+            game.prices['/items/sinister_cape:0'] = null;
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({ crafted: true, base: 30_000_000 });
+        });
+
+        test('is still bought when buying is cheaper', () => {
+            game.actions['/actions/make_cape'].inputItems[0].count = 60;
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({ crafted: false, base: 50_000_000 });
+        });
+
+        test('is not offered when your level is too low to make it', () => {
+            game.skills = [{ skillHrid: '/skills/tailoring', level: 10 }];
+            game.actions['/actions/make_cape'].levelRequirement = { skillHrid: '/skills/tailoring', level: 90 };
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({ crafted: false, base: 50_000_000 });
+        });
+
+        test('counts the sale of the bag copy it uses up in the real cost', () => {
+            game.actions['/actions/make_cape'].upgradeItemHrid = '/items/plain_cape';
+            game.details['/items/plain_cape'] = {
+                name: 'Plain Cape',
+                isTradable: true,
+                equipmentDetail: { type: '/equipment_types/back' },
+            };
+            game.prices['/items/plain_cape:0'] = { ask: 20_000_000, bid: 10_000_000 };
+            game.inventory.push({
+                itemHrid: '/items/plain_cape',
+                itemLocationHrid: '/item_locations/inventory',
+                count: 3,
+            });
+            setNoSell(true);
+            watchTarget('/items/sinister_cape', 7);
+            const target = watchedTargets()[0];
+            const ladder = target.routes.find((route) => route.id === 'ladder');
+
+            expect(target.ladder).toMatchObject({ crafted: true, base: 30_000_000 });
+            expect(ladder.real).toBe(ladder.cash + 9_600_000);
+        });
+
+        test('never uses up the piece you are wearing', () => {
+            // Wearing the plain cape the recipe upgrades, and no Sinister Cape at all
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== '/items/sinister_cape');
+            game.actions['/actions/make_cape'].upgradeItemHrid = '/items/plain_cape';
+            game.details['/items/plain_cape'] = {
+                name: 'Plain Cape',
+                equipmentDetail: { type: '/equipment_types/back' },
+            };
+            game.inventory.push({
+                itemHrid: '/items/plain_cape',
+                itemLocationHrid: '/item_locations/back',
+                count: 1,
+                enhancementLevel: 3,
+            });
+            game.equipment.set('/item_locations/back', { itemHrid: '/items/plain_cape', enhancementLevel: 3 });
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({ crafted: false, base: 50_000_000 });
+        });
+    });
+
     test('with no spare and nowhere to get one there is no ladder to offer', () => {
         game.inventory = game.inventory.filter((item) => (item.enhancementLevel || 0) !== 2);
         game.prices['/items/sinister_cape:0'] = null;
