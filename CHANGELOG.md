@@ -25,6 +25,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The game leaves your worn gear on where a loadout's slot is empty. Action panels, the Skilling Optimizer, talisman tools, Combat Sim, queued fights and the Metz export now count it.
 - Action panel figures, costs, materials and budget follow the loadout you pick in the panel, not the skill's default.
 
+### Holding Enter no longer acts twice
+
+Holding Enter on a Toolasha button that acts in the game (claim, reroll, bulk sell, buy supplies, Open loot, Read books, the labyrinth's Next, talisman steps) now counts as one press, so it can't run ahead to the next one.
+
+### Enhance any item counts how many you can buy
+
+Profit per hour from a bought +N item is held to how many of those trade, instead of assuming you can always buy the next one. It says "buy-capped" when that is the limit.
+
 <!-- shipped in 3.106.0 -->
 
 ### Craft & Enhance window tidied up
