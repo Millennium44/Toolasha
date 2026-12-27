@@ -184,7 +184,6 @@ vi.mock('../../utils/experience-calculator.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getPriceAgeString: () => 'a moment ago',
 }));
 
 /**
@@ -348,6 +347,8 @@ describe('goldRates — four providers, one ranking', () => {
         const context = await buildPlannerContext();
 
         expect(context.pricedAt).toBe(12345);
+        // The note is saved with the plan, so an age in it would be wrong by the next visit
+        expect(context.pricingNote).toBe('Costs move with the book — re-price before committing.');
     });
 
     test('ranks alchemy against gathering and production on the one number', async () => {
