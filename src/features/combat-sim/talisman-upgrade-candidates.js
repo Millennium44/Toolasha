@@ -740,10 +740,10 @@ export function talismanDetailSentence(info, cost) {
  */
 export function talismanRowNote(candidate) {
     if (candidate?.type === TALISMAN_SWAP) {
-        return {
-            text: 'owned',
-            title: `A talisman you already own, put in ${candidate.talismanPooled ? 'each loadout this row reaches' : `slot ${candidate.talismanSlot}`}. It replaces ${candidate.replacesText || 'what is there'}. Free: nothing to buy.`,
-        };
+        const { talismanPooled: pooled, talismanSlot: slot, replacesSig, replacesText } = candidate;
+        const filled = `${pooled ? 'each loadout this row reaches' : `slot ${slot}`}, in place of ${replacesText || 'what is there'}`;
+        const empty = pooled ? 'an empty slot of each loadout this row reaches' : `slot ${slot}, which is empty`;
+        return { text: 'owned', title: `Yours already. It goes in ${replacesSig ? filled : empty}.` };
     }
     if (candidate?.type === TALISMAN_BELT && candidate.newTalismans) {
         const { label, costText, needs } = candidate.talismanBelt;

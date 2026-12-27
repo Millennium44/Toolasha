@@ -603,10 +603,9 @@ export const simCacheMethods = {
     },
 
     /**
-     * Whether a result's loadout kept other gear in its blank slots when it was simmed than it would now. One simmed
-     * before that gear counted carries no record of it, and was simmed with those slots empty.
-     * @param {Object|null|undefined} result - A combat clear result
-     * @returns {boolean}
+     * Whether a cache key was asked for kept gear other than what its loadout's blank slots keep now, each loadout read
+     * once for a pass over many keys.
+     * @returns {function(string): boolean}
      */
     _otherKeptGearReader() {
         if (!loadoutSnapshot.snapshotsReady) return () => false;
@@ -618,6 +617,12 @@ export const simCacheMethods = {
         };
     },
 
+    /**
+     * Whether a result's loadout kept other gear in its blank slots when it was simmed than it would now. One simmed
+     * before that gear counted carries no record of it, and was simmed with those slots empty.
+     * @param {Object|null|undefined} result - A combat clear result
+     * @returns {boolean}
+     */
     _keptGearMoved(result) {
         if (!result?.monsterHrid || !loadoutSnapshot.snapshotsReady) return false;
         return (result.keptGear || '') !== this._keptGearPart(this.getLabyrinthLoadoutId(result.monsterHrid));

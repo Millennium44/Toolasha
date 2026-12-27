@@ -465,7 +465,8 @@ describe('Lab talisman rows over real loadout builds', () => {
         const css = [...document.querySelectorAll('style')].map((el) => el.textContent).join('');
         const [desktop, phone] = css.split('@media (max-width: 768px) {\n        .mwi-lab-fight');
         expect(desktop).not.toContain('.mwi-lab-fight');
-        expect(phone).toMatch(/^ \{ flex-wrap: wrap; \}/);
+        // Every outcome under its own fight, so none reads as the next fight's
+        expect(phone).toMatch(/^ \{ flex-direction: column;/);
         expect(phone).toContain('white-space: normal !important');
     });
 

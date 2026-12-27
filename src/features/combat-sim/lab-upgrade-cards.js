@@ -156,7 +156,8 @@ export const LAB_CARD_CSS = `
         .mwi-lab-pick input { width: 18px; height: 18px; }
     }
     @media ${MARKET_MOBILE_QUERY} {
-        .mwi-lab-fight { flex-wrap: wrap; }
+        .mwi-lab-fight { flex-direction: column; gap: 0 !important; }
+        .mwi-lab-fight > :last-child { padding-left: 22px; }
         .mwi-lab-fight > * { min-width: 0; white-space: normal !important; overflow-wrap: anywhere; }
     }
 `;
