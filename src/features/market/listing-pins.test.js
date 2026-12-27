@@ -518,7 +518,10 @@ describe('storage', () => {
         build([]);
         const stored = { [pinKey('/items/gone', 0, true)]: on(Date.now() - 30 * DAY) };
         game.store.set(KEY, stored);
-        game.store.set(SEEN, { looked: Date.now(), absent: { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY } });
+        game.store.set(SEEN, {
+            looked: Date.now(),
+            absent: { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY },
+        });
         await start();
         expect(game.store.get(KEY)).toBe(stored);
     });
