@@ -123,6 +123,10 @@ In a party fight, each member's tile shows the scrolls they have running, update
 
 In dungeons your build clears every time, the Upgrade tab's profit ± is several times narrower on longer runs, so fewer real gains read "within noise".
 
+### Send a gift
+
+A line at the bottom of the Toollennium settings opens the game's gift window with Millennium44 filled in. You press Next yourself.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
