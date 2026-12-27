@@ -149,6 +149,7 @@ const {
     craftEnhancePriceStamp,
     craftEnhanceStateKey,
     craftEnhanceFingerprint,
+    enhanceWithDrinks,
     plansWorthRating,
 } = await import('./craft-enhance.js');
 const { capBestVariant } = await import('./craft-enhance-rank.js');
@@ -1480,6 +1481,23 @@ describe('protect-from plans that cost more than the cheapest', () => {
             quick,
         ]);
         expect(plansWorthRating([], [])).toEqual([]);
+    });
+
+    test('where XP counts, a plan beaten on gold and time stays while it teaches more', () => {
+        const cheap = plan(100, 600, { xp: 50 });
+        const teaches = plan(300, 900, { xp: 80 });
+        const beaten = plan(400, 950, { xp: 70 });
+        expect(plansWorthRating([cheap], [teaches, beaten])).toEqual([]);
+        expect(plansWorthRating([cheap], [beaten, teaches], { xpCounts: true })).toEqual([teaches]);
+    });
+
+    test('drinks widen the spread of the cost as they raise it', () => {
+        const run = { cost: 1000, seconds: 3600, costStdDev: 200, costMinimum: 400 };
+        expect(enhanceWithDrinks(run, { costPerHour: 500, unpriced: [] })).toMatchObject({
+            cost: 1500,
+            costStdDev: 300,
+            costMinimum: 600,
+        });
     });
 });
 

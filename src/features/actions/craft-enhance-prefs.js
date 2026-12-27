@@ -16,8 +16,8 @@
  *
  * ## A failed read
  *
- * A hidden list that could not be read is not an empty one: hides are refused until it has been read, since writing
- * over it could lose the real list.
+ * A list that could not be read is not an empty one: hides are refused until the hidden list has been read, and ticks
+ * until the ticked levels have, since writing over either could lose the real one. Each is read again on its own.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -31,7 +31,7 @@ const STORE = 'settings';
 
 /** The levels offered to everyone; a ticked level or the setting's own is offered beside them */
 export const LEVEL_CHOICES = Object.freeze([5, 7, 10, 12]);
-const MAX_LEVEL = 20;
+export const MAX_LEVEL = 20;
 
 /** @returns {string} The character the records belong to */
 const currentOwner = () => String(dataManager.getCurrentCharacterId?.() ?? 'default');
@@ -57,10 +57,11 @@ export function createCraftEnhancePrefs({ onChange }) {
     let owner = null;
     /** Null until the hidden list has been read for `owner` */
     let hidden = null;
+    /** Whether the ticked levels have been read for `owner`; `ticks` stays null when none are saved */
+    let ticksRead = false;
     let ticks = null;
-    /** Bumped by every hide, so a read or a write that lands late cannot undo a newer one in memory */
+    /** Bumped by every hide, so a write that lands late cannot undo a newer one in memory */
     let version = 0;
-    let tickVersion = 0;
 
     const isMine = () => owner !== null && owner === currentOwner();
 
@@ -68,9 +69,9 @@ export function createCraftEnhancePrefs({ onChange }) {
     function clear() {
         owner = null;
         hidden = null;
+        ticksRead = false;
         ticks = null;
         version++;
-        tickVersion++;
     }
 
     /**
@@ -83,21 +84,28 @@ export function createCraftEnhancePrefs({ onChange }) {
             clear();
             owner = reading;
         }
-        if (hidden !== null) return;
-        const at = version;
-        const tickAt = tickVersion;
+        if (hidden !== null && ticksRead) return;
         try {
+            // Null is a read that failed, apart from a record that is not there
             const [hiddenRead, levelsRead] = await Promise.all([
-                storage.tryGet(HIDDEN_KEY_PREFIX + reading, STORE),
-                storage.tryGet(LEVELS_KEY_PREFIX + reading, STORE),
+                hidden === null ? storage.tryGet(HIDDEN_KEY_PREFIX + reading, STORE) : null,
+                ticksRead ? null : storage.tryGet(LEVELS_KEY_PREFIX + reading, STORE),
             ]);
             // A switch happened while it was read: this is another character's
             if (owner !== reading || reading !== currentOwner()) return;
-            if (levelsRead?.found && ticks === null && tickAt === tickVersion) {
-                const levels = cleanLevels(levelsRead.value?.levels);
-                if (levels.length > 0) ticks = { levels, target: levelsRead.value.target };
+            // Another load may have landed first, and a choice been made on what it read
+            let brought = false;
+            if (levelsRead && !ticksRead) {
+                const saved = levelsRead.found ? cleanLevels(levelsRead.value?.levels) : [];
+                if (saved.length > 0) ticks = { levels: saved, target: levelsRead.value.target };
+                ticksRead = true;
+                brought = true;
             }
-            if (hiddenRead && at === version) hidden = hiddenRead.found ? hiddenRead.value : {};
+            if (hiddenRead && hidden === null) {
+                hidden = hiddenRead.found ? hiddenRead.value : {};
+                brought = true;
+            }
+            if (brought) onChange();
         } catch (error) {
             console.error('[CraftEnhance] Reading the saved choices failed:', error);
         }
@@ -112,20 +120,18 @@ export function createCraftEnhancePrefs({ onChange }) {
     }
 
     /**
-     * Tick or untick a level and save. The last ticked level stays ticked.
+     * Tick or untick a level and save. The last ticked level stays ticked, and nothing is until the saved ones are read.
      * @param {number} level - The level
      * @param {number} target - The Target level setting now
      * @returns {boolean} Whether anything changed
      */
     function toggleLevel(level, target) {
+        if (!isMine() || !ticksRead) return false;
         const now = levels(target);
         const next = cleanLevels(now.includes(level) ? now.filter((entry) => entry !== level) : [...now, level]);
         if (next.length === 0) return false;
-        const mine = currentOwner();
-        if (owner !== mine) return false;
         ticks = { levels: next, target };
-        tickVersion++;
-        void storage.set(LEVELS_KEY_PREFIX + mine, { levels: next, target }, STORE, true);
+        void storage.set(LEVELS_KEY_PREFIX + owner, { levels: next, target }, STORE, true);
         return true;
     }
 
@@ -181,6 +187,8 @@ export function createCraftEnhancePrefs({ onChange }) {
         setHidden,
         /** @returns {boolean} Whether the hidden list was read, so a hide can be saved */
         canHide: () => isMine() && hidden !== null,
+        /** @returns {boolean} Whether the ticked levels were read, so a tick can be saved */
+        canTick: () => isMine() && ticksRead,
     };
 }
 

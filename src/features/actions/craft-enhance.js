@@ -298,15 +298,20 @@ export function withSelfCopyCrafts(quote, selfCopy) {
  *
  * @param {Array<Object|null>} runs - The runs already offered (the cheapest plans)
  * @param {Array<Object|null>} plans - The other plans, in the same shape
+ * @param {{xpCounts?: boolean}} [options] - `xpCounts` keeps a plan that is dearer and slower but teaches more, for a
+ *   caller that weighs gold against XP
  * @returns {Array<Object>} The plans worth rating
  */
-export function plansWorthRating(runs, plans) {
+export function plansWorthRating(runs, plans, { xpCounts = false } = {}) {
     const gold = (run) => run.cost - (Number(run.extraCraftNet) || 0);
     const time = (run) => run.seconds + (Number(run.extraCraftSeconds) || 0);
     const kept = runs.filter(Boolean);
     const extra = [];
     for (const plan of plans.filter(Boolean).sort((a, b) => gold(a) - gold(b) || time(a) - time(b))) {
-        if (kept.some((run) => gold(run) <= gold(plan) && time(run) <= time(plan))) continue;
+        const beaten = kept.some(
+            (run) => gold(run) <= gold(plan) && time(run) <= time(plan) && (!xpCounts || run.xp >= plan.xp)
+        );
+        if (beaten) continue;
         kept.push(plan);
         extra.push(plan);
     }
@@ -437,11 +442,12 @@ export function levelsToRate(targetLevel, levels = null) {
  * @param {Object} args.gameData - The game's `initClientData`
  * @param {Object} args.params - The detected bench
  * @param {{costPerHour: number, unpriced: string[]}} args.drinkCost - From {@link enhancingDrinkCost}
+ * @param {boolean} [args.xpCounts=false] - See {@link plansWorthRating}
  * @returns {(itemHrid: string, startLevel: number, selfCopy: {cost: number, seconds: number, xp: number|null,
  *   otherNet?: number}|null, level: number) => Object|null} `selfCopy` is what one more copy of the item costs to craft
  *   (a complete figure), how long that takes and what it teaches; null prices a protection copy at market only
  */
-export function createEnhanceQuoter({ gameData, params, drinkCost }) {
+export function createEnhanceQuoter({ gameData, params, drinkCost, xpCounts = false }) {
     // Enhancement runs by item, starting level, END level and what a crafted protection copy costs (price, seconds,
     // XP): a run from +3 is not a run from +0, a run to +3 is not a run to +5, and the same item can be crafted by
     // two recipes at two prices
@@ -470,7 +476,7 @@ export function createEnhanceQuoter({ gameData, params, drinkCost }) {
             // (rateLevel) keeps whichever earns more an hour
             const run = crafted.run ? { ...crafted.run, marketOnly: market.run } : market.run;
             const otherPlans = run
-                ? plansWorthRating([market.run, crafted.run], [...market.others, ...crafted.others])
+                ? plansWorthRating([market.run, crafted.run], [...market.others, ...crafted.others], { xpCounts })
                 : [];
             enhanceByItem.set(key, otherPlans.length > 0 ? { ...run, otherPlans } : run);
         }

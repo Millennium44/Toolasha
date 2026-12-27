@@ -7,7 +7,7 @@
  *
  * A piece can be come by in several ways, enhanced on several protection plans and decomposed with several
  * catalyst and drink choices. Which one is best depends on the other two, so every combination is rated and the ones
- * another beats on gold, time and copies bought are dropped. What is left are the level's `variants`.
+ * another beats on gold, time, XP and copies bought are dropped. What is left are the level's `variants`.
  */
 
 import { absorbablePerHour } from '../planner/market-liquidity.js';
@@ -41,31 +41,84 @@ const NO_RUN = Object.freeze({ cost: 0, seconds: 0, xp: 0, protectFrom: 0 });
 
 const byGold = (a, b) => b.netPerUnit - a.netPerUnit || a.secondsPerUnit - b.secondsPerUnit;
 
+/** How much dearer than the cheapest XP a losing choice may be and still win by being quicker */
+const NEAR_CHEAPEST = 1.05;
+
 /**
- * Whether one figure is the better one to show: a gain beats a loss, two gains go by the hour and two losses by the
- * piece, since the smaller loss an hour is only the slower way to lose more.
- * @param {{net: number, hour: number}} a - Net per piece and per hour
- * @param {{net: number, hour: number}} b - The one to beat
- * @returns {boolean}
+ * Gold lost for each XP of both skills. The pace cancels out, so it is the same before and after the market volume.
+ * @param {Object} variant - From {@link rateDecomposeLevel}
+ * @returns {number} 0 or less when it does not lose; Infinity when it loses and teaches nothing
  */
-function beats(a, b) {
-    if (a.net > 0 !== b.net > 0) return a.net > 0;
-    return a.net > 0 ? a.hour > b.hour : a.net > b.net;
+export function costPerXp({ netPerUnit, xpPerUnit }) {
+    if (netPerUnit >= 0) return netPerUnit === 0 ? 0 : -netPerUnit / (xpPerUnit || 1);
+    return xpPerUnit > 0 ? -netPerUnit / xpPerUnit : Infinity;
 }
 
 /**
- * How many copies of the item one piece takes off the market: itself when bought, and its bought protection copies.
+ * The choice to show, between ways to do one level and between levels alike.
+ *
+ * A gain beats every loss, by net an hour. When all lose, the XP is what is being bought: the ones within 5% of the
+ * cheapest XP are kept and the one with the most XP an hour wins. It is worked out over the whole set and not pair by
+ * pair, since "within 5%" of a neighbor would let the order decide.
+ *
+ * @param {Array<Object>} choices - From {@link paceVariant}
+ * @returns {Object|null}
+ */
+function pickBest(choices) {
+    const top = (list, better) => list.reduce((best, next) => (best && !better(next, best) ? best : next), null);
+    const gains = choices.filter((choice) => choice.variant.netPerUnit > 0);
+    if (gains.length) return top(gains, (a, b) => a.netPerHour > b.netPerHour);
+    const xp = (choice) => choice.enhanceXpPerHour + choice.alchemyXpPerHour;
+    const cost = (choice) => costPerXp(choice.variant);
+    // One the market brings to a standstill teaches nothing, however cheap its XP would be
+    const moving = choices.filter((choice) => xp(choice) > 0);
+    const losses = moving.length ? moving : choices;
+    const near = Math.min(...losses.map(cost)) * NEAR_CHEAPEST;
+    return top(
+        losses.filter((choice) => cost(choice) <= near),
+        (a, b) => xp(a) > xp(b) || (xp(a) === xp(b) && cost(a) < cost(b))
+    );
+}
+
+/**
+ * The same run with its protection copies bought at the coin shop, which never runs out of them.
+ * @param {Object} run - An enhancement run
+ * @param {string} itemHrid - The item
+ * @param {number|null} shopPrice - What the shop asks for one; null when it does not sell it
+ * @returns {Array<Object>} The runs to rate: the shop's, and the market's too when a copy is cheaper there
+ */
+export function withShopCopies(run, itemHrid, shopPrice) {
+    const copies = protectionCopiesBought(run, itemHrid);
+    if (shopPrice === null || !(copies > 0) || !Number.isFinite(run.protectionPrice)) return [run];
+    const cost = run.cost + copies * (shopPrice - run.protectionPrice);
+    const scale = run.cost > 0 ? cost / run.cost : 1;
+    const shop = {
+        ...run,
+        cost,
+        shopCopies: true,
+        ...(Number.isFinite(run.costStdDev)
+            ? { costStdDev: run.costStdDev * scale, costMinimum: run.costMinimum * scale }
+            : {}),
+    };
+    return run.protectionPrice < shopPrice ? [run, shop] : [shop];
+}
+
+/** @returns {number} Copies of the item a run spends as protection that are bought, not made */
+function protectionCopiesBought(run, itemHrid) {
+    if (!(run.protectFrom > 0) || run.protectionItemHrid !== itemHrid) return 0;
+    return Math.max(0, (Number(run.protections) || 0) - (Number(run.selfCopyCrafts) || 0));
+}
+
+/**
+ * How many copies of the item one piece takes off the market: itself when bought, and its bought protection
+ * copies. What the coin shop sells is not taken off the market.
  * @param {Piece} piece - How it is come by
  * @param {Object} run - Its enhancement run
  * @param {string} itemHrid - The item
  * @returns {number}
  */
 function copiesBought(piece, run, itemHrid) {
-    const protection =
-        run.protectFrom > 0 && run.protectionItemHrid === itemHrid
-            ? Math.max(0, (Number(run.protections) || 0) - (Number(run.selfCopyCrafts) || 0))
-            : 0;
-    return (piece.via === 'buy' ? 1 : 0) + protection;
+    return (piece.via === 'buy' ? 1 : 0) + (run.shopCopies ? 0 : protectionCopiesBought(run, itemHrid));
 }
 
 /**
@@ -117,6 +170,7 @@ export function rateDecomposeLevel({ itemHrid, level, pieces, runs, decomposes, 
                     netPerUnit,
                     secondsPerUnit,
                     unitsPerHour,
+                    xpPerUnit: run.xp + decompose.xp,
                     netPerHour: netPerUnit * unitsPerHour,
                     enhanceXpPerHour: run.xp * unitsPerHour,
                     alchemyXpPerHour: decompose.xp * unitsPerHour,
@@ -129,17 +183,16 @@ export function rateDecomposeLevel({ itemHrid, level, pieces, runs, decomposes, 
 
     const variants = [];
     for (const variant of all.sort(byGold)) {
-        // Sorted by gold: one already kept that is no slower and buys no more copies is better in every way
+        // Sorted by gold: one already kept that is no slower, teaches no less and buys no more copies is better in every way
         const beaten = variants.some(
-            (kept) => kept.secondsPerUnit <= variant.secondsPerUnit && kept.copies <= variant.copies
+            (kept) =>
+                kept.secondsPerUnit <= variant.secondsPerUnit &&
+                kept.copies <= variant.copies &&
+                kept.xpPerUnit >= variant.xpPerUnit
         );
         if (!beaten) variants.push(variant);
     }
-    const best = variants.reduce((top, next) =>
-        beats({ net: next.netPerUnit, hour: next.netPerHour }, { net: top.netPerUnit, hour: top.netPerHour })
-            ? next
-            : top
-    );
+    const best = pickBest(variants.map((variant) => paceVariant(variant, undefined))).variant;
     return { ...result, status: 'ok', reasons: [], variants, best };
 }
 
@@ -176,15 +229,10 @@ export function paceVariant(variant, volume) {
  * @returns {Object|null} From {@link paceVariant}; null when the level has no figure
  */
 export function bestPaced(entry, volume) {
-    let best = null;
-    for (const variant of entry?.variants ?? []) {
-        const paced = paceVariant(variant, volume);
-        if (!best || beats(asFigure(paced), asFigure(best))) best = paced;
-    }
-    return best;
+    // Already picked when it was rated; the order of the table asks this of every row on every redraw
+    if (!volume && entry?.best) return paceVariant(entry.best, volume);
+    return pickBest((entry?.variants ?? []).map((variant) => paceVariant(variant, volume)));
 }
-
-const asFigure = (paced) => ({ net: paced.variant.netPerUnit, hour: paced.netPerHour });
 
 /**
  * The best ticked level once each is held to the market.
@@ -194,12 +242,11 @@ const asFigure = (paced) => ({ net: paced.variant.netPerUnit, hour: paced.netPer
  * @returns {{level: number, paced: Object}|null}
  */
 export function bestTickedLevel(row, levels, volume) {
-    let best = null;
-    for (const level of levels) {
-        const paced = bestPaced(entryAt(row, level), volume);
-        if (paced && (!best || beats(asFigure(paced), asFigure(best.paced)))) best = { level, paced };
-    }
-    return best;
+    const byLevel = levels
+        .map((level) => ({ level, paced: bestPaced(entryAt(row, level), volume) }))
+        .filter(({ paced }) => paced);
+    const paced = pickBest(byLevel.map((choice) => choice.paced));
+    return byLevel.find((choice) => choice.paced === paced) ?? null;
 }
 
 /**
@@ -236,6 +283,8 @@ export function lossChance({ piece, run, decompose }) {
 
 /** What the table can be sorted by, read off a row's best ticked level before the market volume is counted */
 export const DECOMPOSE_SORTS = Object.freeze({
+    // Gains are free XP: ahead of every loss, the best hour first
+    xpCost: (best) => (best.netPerUnit >= 0 ? -best.netPerHour : costPerXp(best)),
     net: (best) => best.netPerHour,
     unit: (best) => best.netPerUnit,
     cost: (best) => best.cost,
@@ -271,8 +320,9 @@ export function arrangeDecomposeRows(
         .filter(({ best }) => !profitableOnly || best?.netPerUnit > 0)
         .sort((a, b) => {
             if (!a.best || !b.best) return (a.best ? 0 : 1) - (b.best ? 0 : 1) || compareNames(a.row, b.row);
-            const difference = read(a.best) - read(b.best);
-            return (descending ? -difference : difference) || compareNames(a.row, b.row);
+            const [left, right] = [read(a.best), read(b.best)];
+            if (left === right) return compareNames(a.row, b.row);
+            return left < right === descending ? 1 : -1;
         })
         .map(({ row }) => row);
 }

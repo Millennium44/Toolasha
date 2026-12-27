@@ -33,7 +33,7 @@ import {
     enhancingDrinkCost,
 } from './craft-enhance.js';
 import { OWNED_MODES } from './craft-enhance-rank.js';
-import { rateDecomposeLevel } from './enhance-decompose-rank.js';
+import { rateDecomposeLevel, withShopCopies } from './enhance-decompose-rank.js';
 
 const ALCHEMY_TYPE = '/action_types/alchemy';
 const ESSENCE = '/items/enhancing_essence';
@@ -161,7 +161,7 @@ export async function rankEnhanceDecompose({ levels, onProgress, isCurrent = () 
     if (!gameData) return [];
     const params = getAutoDetectedParams();
     const setup = alchemySetup();
-    const quoteRun = createEnhanceQuoter({ gameData, params, drinkCost: enhancingDrinkCost(params) });
+    const quoteRun = createEnhanceQuoter({ gameData, params, drinkCost: enhancingDrinkCost(params), xpCounts: true });
     const { costCopy } = createCraftCoster({
         gameData,
         worstCase: usesWorstCaseRounding(getArtisanMaterialMode(), Infinity),
@@ -232,7 +232,11 @@ export async function rankEnhanceDecompose({ levels, onProgress, isCurrent = () 
             const { decomposes, unpricedOutputs, flags } = decomposeChoices(item, level, setup);
             const run = level > 0 ? quoteRun(item.hrid, 0, canMake ? copy : null, level) : null;
             const { marketOnly = null, otherPlans = [], ...cheapest } = run ?? {};
-            const runs = run ? [cheapest, marketOnly, ...otherPlans].filter(Boolean) : [];
+            const runs = run
+                ? [cheapest, marketOnly, ...otherPlans]
+                      .filter(Boolean)
+                      .flatMap((plan) => withShopCopies(plan, item.hrid, shop))
+                : [];
             return {
                 ...rateDecomposeLevel({ itemHrid: item.hrid, level, pieces, runs, decomposes, unpricedOutputs }),
                 ...flags,

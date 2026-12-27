@@ -15,6 +15,7 @@ import {
     arrangeDecomposeRows,
     bestPaced,
     bestTickedLevel,
+    costPerXp,
     entryAt,
     lossChance,
     paceVariant,
@@ -35,15 +36,22 @@ import {
 export const DECOMPOSE_HIDDEN_VIEW = 'decompose';
 
 export const DECOMPOSE_COLUMNS = [
+    {
+        key: 'xpCost',
+        label: 'Cost/XP',
+        title: 'Gold lost for each XP of both skills. Each row shows the cheapest XP; within 5%, the faster one.',
+    },
     { key: 'cost', label: 'Cost' },
     { key: 'net', label: 'Net/h' },
     { key: 'enhanceXp', label: 'Enh. XP/h' },
-    { key: 'alchemyXp', label: 'Alch. XP/h' },
+    // The smaller of the two XPs, so the one a phone leaves to the opened row
+    { key: 'alchemyXp', label: 'Alch. XP/h', wide: true },
     { key: 'volume', label: 'Buy/day', sort: false },
 ];
 
 /** Every order this table offers */
 export const DECOMPOSE_ORDERS = [
+    ['xpCost', 'Cost/XP'],
     ['net', 'Net/h'],
     ['unit', 'Net per item'],
     ['cost', 'Cost'],
@@ -59,6 +67,23 @@ const REASONS = {
 };
 
 const VIA = { buy: 'Bought on the market', shop: 'Bought at the shop', make: 'Made yourself' };
+
+/**
+ * @param {string} key - An order
+ * @returns {boolean} Whether it starts highest first; the cheapest XP is the best one
+ */
+export const startsDescending = (key) => key !== 'xpCost';
+
+/**
+ * @param {Object} variant - The way a level is done
+ * @returns {string} Its gold per XP; "free" when it does not lose
+ */
+function xpCostText(variant) {
+    if (variant.netPerUnit >= 0) return 'free';
+    const cost = costPerXp(variant);
+    // Under 100 a rounded coin is a visible part of it
+    return cost < 100 ? String(Math.round(cost * 10) / 10) : goldText(cost);
+}
 
 const plainName = (hrid) => (hrid || '').split('/').pop().replace(/_/g, ' ');
 const percent = (fraction) => `${Math.round(fraction * 1000) / 10}%`;
@@ -88,8 +113,8 @@ export class EnhanceDecomposeView {
      */
     constructor(host) {
         this.host = host;
-        this.sort = 'net';
-        this.descending = true;
+        this.sort = 'xpCost';
+        this.descending = startsDescending(this.sort);
         this.profitableOnly = false;
         this.generation = 0;
         this.clear();
@@ -155,12 +180,18 @@ export class EnhanceDecomposeView {
         }
     }
 
+    /** @returns {Array<Object>} The columns; the one sorted by is never left to the opened row */
+    columns() {
+        return DECOMPOSE_COLUMNS.map((column) => (column.key === this.sort ? { ...column, wide: false } : column));
+    }
+
     /** @returns {string} How the table reads */
     legend() {
         const label = DECOMPOSE_ORDERS.find(([key]) => key === this.sort)?.[1];
         return (
             'Buy or make it, enhance it, decompose it: both skills’ time is in every hour. Each row is its best ' +
-            `ticked level; tap it for the rest. Sorted by ${label}, before the market volume is counted. ` +
+            'ticked level (when all lose, the cheapest XP; within 5%, the faster one); tap it for the rest. ' +
+            `Sorted by ${label}, before the market volume is counted. ` +
             '"—": a price is missing. "*": see why in the row.'
         );
     }
@@ -230,8 +261,11 @@ export class EnhanceDecomposeView {
             note: extra,
             levelText: `+${level}${best && unrated.length ? '*' : ''}`,
             levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
-            columns: DECOMPOSE_COLUMNS,
+            columns: this.columns(),
             figures: [
+                best
+                    ? { key: 'xpCost', text: xpCostText(variant), marked: marks.net, why }
+                    : goldFigure('xpCost', null, { why }),
                 goldFigure('cost', variant?.cost ?? null, { marked: marks.cost, why: best ? '' : why }),
                 hourly('net', best?.paced.netPerHour, true),
                 hourly('enhanceXp', best?.paced.enhanceXpPerHour, false),
@@ -326,6 +360,7 @@ export class EnhanceDecomposeView {
             ['Worth decomposed (after tax)', goldText(variant.worth)],
             ['Net per item', goldText(variant.netPerUnit)],
             ['Net an hour', goldText(paced.netPerHour)],
+            ['Gold lost for each XP', xpCostText(variant)],
             [
                 'Chance an item loses money',
                 loss ? `${loss.approximate ? '~' : ''}${percent(loss.chance)}` : 'not known',
@@ -343,6 +378,9 @@ export class EnhanceDecomposeView {
             `Decomposes ${percent(decompose.successRate)} of the time with ` +
                 `${decompose.catalystHrid ? plainName(decompose.catalystHrid) : 'no catalyst'}` +
                 `${decompose.usesTea ? ' and your alchemy drinks' : ''}.`,
+            run.shopCopies
+                ? 'The copies that protect it are bought at the shop, so the market does not hold them back.'
+                : '',
             piece.estimated ? 'The cost of the item rests on an estimate, not a live order.' : '',
             piece.partial ? 'A bonus drop of making it has no price and is left out.' : '',
             run.estimatedMaterials?.length

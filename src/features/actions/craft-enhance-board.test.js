@@ -210,6 +210,7 @@ const figure = (name, key) => rowOf(name).querySelector(`[data-ce-figure="${key}
 const openRow = (name) => rowOf(name).querySelector('[aria-expanded]').click();
 const card = (name, lvl) => rowOf(name).querySelector(`[data-ce-card="${lvl}"]`).textContent;
 const details = (name) => rowOf(name).querySelector('[data-ce-details]').textContent;
+const shownLevel = (name) => rowOf(name).querySelector('[data-ce-shown-level]').textContent;
 const press = (selector) => $(selector).click();
 const pick = (selector, value) => {
     $(selector).value = value;
@@ -224,7 +225,10 @@ const flush = async () => {
 beforeEach(() => {
     resetSpriteSheetCache?.();
     document.body.innerHTML = '';
-    state.rows = [row('sword'), row('robe', { target: unpricedLevel(['sale']), base: level({ level: 0 }) })];
+    state.rows = [
+        row('sword'),
+        row('robe', { target: unpricedLevel(['sale']), base: unpricedLevel(['sale'], { level: 0 }) }),
+    ];
     state.rankCalls = [];
     state.cleared = 0;
     state.setCalls = [];
@@ -366,7 +370,12 @@ describe('the table', () => {
     });
 
     test('half a cost is no cost: a missing enhancement run leaves "—", not the craft alone', async () => {
-        state.rows = [row('b', { target: unpricedLevel(['enhance'], { enhanceCost: null }) })];
+        state.rows = [
+            row('b', {
+                target: unpricedLevel(['enhance'], { enhanceCost: null }),
+                base: unpricedLevel(['sale'], { level: 0 }),
+            }),
+        ];
         await opened();
         expect(figure('b', 'cost').textContent).toBe('—');
         openRow('b');
@@ -463,7 +472,6 @@ describe('ticked levels', () => {
             Number(chip.getAttribute('data-ce-level')),
             chip.getAttribute('aria-pressed'),
         ]);
-    const shownLevel = (name) => rowOf(name).querySelector('[data-ce-shown-level]').textContent;
 
     test("open on the setting's level, offering 5, 7, 10 and 12 beside it", async () => {
         state.settings.actions_craftEnhance_targetLevel = 3;
@@ -524,6 +532,66 @@ describe('ticked levels', () => {
         state.stored['craftEnhance_levels_c1'] = { levels: [5, 7], target: 5 };
         await opened();
         expect(shownLevel('sword')).toBe('+5*');
+    });
+
+    test('a loss at a priced level is ranked as one, not as the unpriced level ticked first', async () => {
+        const loss = (hour) => at(7, hour, { profitPerUnit: -10 });
+        state.rows = [
+            row('none', { target: unpricedLevel(['sale']), base: unpricedLevel(['sale'], { level: 0 }) }),
+            row('worse', { target: unpricedLevel(['sale']), others: [loss(-9000)] }),
+            row('bad', { target: unpricedLevel(['sale']), others: [loss(-6000)] }),
+        ].map((entry) => ({ ...entry, base: unpricedLevel(['sale'], { level: 0 }) }));
+        for (const entry of state.rows) entry.sweep[0] = entry.base;
+        state.stored['craftEnhance_levels_c1'] = { levels: [5, 7], target: 5 };
+        await opened();
+        expect(names()).toEqual(['bad', 'worse', 'none']);
+        expect(shownLevel('bad')).toBe('+7*');
+        press('[data-ce-sort="hour"]');
+        expect(names()).toEqual(['worse', 'bad', 'none']);
+    });
+
+    test('"+ level" ticks any other level up to +20, kept like the rest and unticked at its own button', async () => {
+        await opened();
+        const add = $('[data-ce-add-level]');
+        expect([...add.options].map((option) => option.value)).toEqual(
+            ['', 1, 2, 3, 4, 6, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20].map(String)
+        );
+        pick('[data-ce-add-level]', '20');
+        await flush();
+        expect(state.rankCalls.at(-1).levels).toEqual([5, 20]);
+        expect(state.stored.craftEnhance_levels_c1).toEqual({ levels: [5, 20], target: 5 });
+        expect(add.value).toBe('');
+        // Picked again it stays ticked, and the list is not rebuilt under the player
+        pick('[data-ce-add-level]', '20');
+        await flush();
+        expect(chips().at(-1)).toEqual([20, 'true']);
+        expect($('[data-ce-add-level]')).toBe(add);
+        press('[data-ce-level="20"]');
+        await flush();
+        expect(chips().map(([lvl]) => lvl)).toEqual([5, 7, 10, 12]);
+        expect(state.stored.craftEnhance_levels_c1.levels).toEqual([5]);
+    });
+
+    test('ticks that could not be read are not written over, and are read on the next opening', async () => {
+        const KEY = 'craftEnhance_levels_c1';
+        state.stored[KEY] = { levels: [7, 12], target: 5 };
+        state.unreadable.add(KEY);
+        await opened();
+        expect(chips().filter(([, on]) => on === 'true')).toEqual([[5, 'true']]);
+        expect($('[data-ce-level="10"]').disabled).toBe(true);
+        expect($('[data-ce-add-level]').disabled).toBe(true);
+        expect(board.prefs.toggleLevel(10, 5)).toBe(false);
+        // The hidden list was read, so hiding works meanwhile
+        expect($('[data-ce-hide]').disabled).toBe(false);
+        expect(state.stored[KEY].levels).toEqual([7, 12]);
+        state.unreadable.clear();
+        board.open();
+        await flush();
+        await flush();
+        expect($('[data-ce-add-level]').disabled).toBe(false);
+        press('[data-ce-level="10"]');
+        await flush();
+        expect(state.stored[KEY].levels).toEqual([7, 10, 12]);
     });
 
     test('are kept per character, and give way to a setting changed since', async () => {
@@ -618,7 +686,7 @@ describe('hidden items', () => {
     test('are not looked up on the market', async () => {
         state.stored[KEY] = { craft: ['/items/robe'] };
         await opened();
-        expect(state.volumeCalls).toEqual(['/items/sword:5']);
+        expect(state.volumeCalls).toEqual(['/items/sword:0', '/items/sword:5']);
     });
 });
 
@@ -817,12 +885,12 @@ describe('the controls', () => {
 });
 
 describe('volume', () => {
-    test('is asked for the rows on screen at the target level, once each, and unknown reads "?"', async () => {
+    test('is asked for the rows on screen at the ticked level and a priced +0, once each, and unknown reads "?"', async () => {
         state.volume = { '/items/sword': { unitsPerDay: 42, known: true } };
         openBoard();
         await flush();
         await flush();
-        expect(state.volumeCalls.sort()).toEqual(['/items/robe:5', '/items/sword:5']);
+        expect(state.volumeCalls.sort()).toEqual(['/items/robe:5', '/items/sword:0', '/items/sword:5']);
         const sword = state.panel.panel.querySelector('[data-ce-row$="/sword"] [data-ce-volume]');
         const robe = state.panel.panel.querySelector('[data-ce-row$="/robe"] [data-ce-volume]');
         expect(sword.getAttribute('data-ce-volume')).toBe('known');
@@ -847,7 +915,7 @@ describe('volume', () => {
         openBoard();
         await flush();
         await flush();
-        expect(state.volumeCalls).toEqual(['/items/sword:5']);
+        expect(state.volumeCalls).toEqual(['/items/sword:0', '/items/sword:5']);
     });
 
     test('is not asked again on a redraw', async () => {
@@ -868,7 +936,7 @@ describe('rows past the ones whose volume is looked up', () => {
         );
         await opened();
         const volume = (i) => figure(`gear_${i}`, 'volume');
-        expect(state.volumeCalls).toHaveLength(40);
+        expect(state.volumeCalls).toHaveLength(80);
         expect(volume(39).getAttribute('data-ce-volume')).toBe('unknown');
         expect(volume(40).getAttribute('data-ce-volume')).toBe('not-asked');
         expect(volume(40).textContent).toBe('?');
@@ -876,7 +944,7 @@ describe('rows past the ones whose volume is looked up', () => {
         state.volume = { '/items/gear_40': { unitsPerDay: 24, known: true } };
         openRow('gear_40');
         await flush();
-        expect(state.volumeCalls.slice(40).sort()).toEqual(['/items/gear_40:0', '/items/gear_40:5']);
+        expect(state.volumeCalls.slice(80).sort()).toEqual(['/items/gear_40:0', '/items/gear_40:5']);
         expect(figure('gear_40', 'hour').textContent).toBe('5.2K*');
     });
 });
@@ -1036,7 +1104,10 @@ describe('profit per hour held to what the market trades', () => {
         state.rows = [
             row('sword', {
                 target: viaBase,
-                sweep: [level({ level: 0 }), { ...viaBase, variants: [viaBase, direct] }],
+                sweep: [
+                    level({ level: 0, profitPerUnit: -1, profitPerHour: -1 }),
+                    { ...viaBase, variants: [viaBase, direct] },
+                ],
             }),
         ];
         state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
@@ -1075,6 +1146,8 @@ describe('profit per hour held to what the market trades', () => {
         expect(figure('unknown', 'hour').textContent).toBe('193.9K');
         expect(figure('ample', 'hour').textContent).toBe('193.9K');
         expect(figure('loss', 'hour').textContent).toBe('-3.8K');
+        openRow('loss');
+        expect(details('loss')).toContain('An hourly loss is not held to it');
     });
 
     test('rows keep their uncapped order when volumes arrive', async () => {
@@ -1089,15 +1162,42 @@ describe('profit per hour held to what the market trades', () => {
         expect(figure('sword', 'hour').textContent).toBe('0*');
     });
 
-    test('+0 is looked up only for an opened row, and held to its own volume', async () => {
-        state.rows = [row('sword', { base: level({ level: 0, profitPerUnit: 400, profitPerHour: 15000 }) })];
-        state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
-        await opened();
-        expect(state.volumeCalls).toEqual(['/items/sword:5']);
-        openRow('sword');
+    test('+0 takes the row when its own capped figure earns more, and never before its volume is known', async () => {
+        const base = level({ level: 0, enhanceCost: 0, profitPerUnit: 9000, profitPerHour: 9e9 });
+        state.rows = [row('sword', { base }), row('axe', { target: level({ profitPerHour: 9e6 }) })];
+        openBoard();
+        // Ranked, drawn, volumes still out
+        board.volumePending.set('/items/sword:0', {});
         await flush();
-        expect(state.volumeCalls).toEqual(['/items/sword:5', '/items/sword:0']);
-        expect(card('sword', 0)).toContain('Profit an hour400');
+        await flush();
+        expect(shownLevel('sword')).toBe('+5');
+        board.volumes.set('/items/sword:0', { unitsPerDay: 24, known: true });
+        state.panel.render();
+        expect(shownLevel('sword')).toBe('+5');
+        board.volumes.set('/items/sword:0', { unitsPerDay: 24 * 30, known: true });
+        state.panel.render();
+        expect(shownLevel('sword')).toBe('+0');
+        expect(figure('sword', 'hour').textContent).toBe('270.0K*');
+        expect(figure('sword', 'volume').textContent).toBe('720');
+        // The order stays that of the ticked level
+        expect(names()).toEqual(['axe', 'sword']);
+        openRow('sword');
+        expect(card('sword', 0)).toContain('+0 · best, not enhanced');
+        expect(details('sword')).not.toContain('No ticked level has a full figure');
+        // Sorted by a figure of the ticked level, the row says which level that is
+        board.sort = 'unit';
+        state.panel.render();
+        expect(rowOf('sword').querySelector('[data-ce-item-note]').textContent).toContain('Profit per item at +5 5.2K');
+    });
+
+    test('+0 stands in for ticked levels with no figure, which the level is marked for; the row stays last', async () => {
+        const base = level({ level: 0, profitPerHour: 9e9 });
+        state.rows = [row('sword', { base, target: unpricedLevel(['sale']) }), row('axe')];
+        await opened();
+        expect(names()).toEqual(['axe', 'sword']);
+        expect(shownLevel('sword')).toBe('+0*');
+        openRow('sword');
+        expect(details('sword')).toContain('No ticked level has a full figure');
     });
 });
 

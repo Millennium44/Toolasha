@@ -4,8 +4,8 @@
  * Two tables. "Enhance & decompose" is `enhance-decompose-view.js`; the first one, and what both share, is here.
  *
  * Gear whose recipe takes dungeon drops or dungeon-token shop items, crafted, enhanced and sold. One row per
- * recipe, at the ticked level that earns most an hour; opening the row shows +0 and every ticked level, with what
- * each figure is made of.
+ * recipe, at the ticked level that earns most an hour, or at +0 when selling it unenhanced earns more; opening the
+ * row shows +0 and every ticked level, with what each figure is made of.
  *
  * The ranking is `craft-enhance.js` (the game-facing half) over `craft-enhance-rank.js` (the arithmetic).
  * What is here is the window: the shared `simple-panel` shell, the controls, the table, and the button on
@@ -27,8 +27,8 @@
  *
  * ## Volume is asked for visible rows only
  *
- * Daily volume reads the pooled market history that is already set up, one lookup per row and ticked level, so it is
- * requested for the rows currently on screen (and +0 for an opened one) and cached per item and level. A volume that
+ * Daily volume reads the pooled market history that is already set up, one lookup per row and ticked level, and one
+ * for +0 where that can be sold, so it is requested for the rows currently on screen and cached per item and level. A volume that
  * could not be measured is "?", apart from a measured 0. A closed row past the first {@link VOLUME_ROWS} is never
  * asked for: it reads "?" too rather than "…" for a lookup that is not coming.
  */
@@ -58,13 +58,13 @@ import {
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
-import { LEVEL_CHOICES, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
+import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import { cappedNote, figureMarks, levelDetails, reasonText, rowNotes, shareText } from './craft-enhance-details.js';
 import {
-    DECOMPOSE_COLUMNS,
     DECOMPOSE_HIDDEN_VIEW,
     DECOMPOSE_ORDERS,
     EnhanceDecomposeView,
+    startsDescending,
 } from './enhance-decompose-view.js';
 import {
     BAD,
@@ -128,6 +128,16 @@ const SORTS = [
     ['base', 'Profit/h at +0'],
 ];
 
+/** Why no level can be ticked */
+const LEVELS_UNREAD = 'The saved levels have not been read, so none can be ticked yet';
+
+/**
+ * @param {Object} row - A ranking row
+ * @param {number} level - A level
+ * @returns {Object|undefined} The row's figures at it
+ */
+const sweepEntry = (row, level) => (row.sweep || []).find((entry) => entry.level === level);
+
 /** The hides' list for this table (see craft-enhance-prefs.js) */
 const HIDDEN_VIEW = 'craft';
 
@@ -187,7 +197,11 @@ class CraftEnhanceBoard {
         this.showHidden = false;
         this.showFilters = false;
         /** Ticked levels and hidden items */
-        this.prefs = createCraftEnhancePrefs({ onChange: () => this.redraw() });
+        this.prefs = createCraftEnhancePrefs({
+            onChange: () => {
+                if (this.panel?.panel?.querySelector('[data-ce-table]')) this.redraw();
+            },
+        });
         /** Which table is shown */
         this.view = 'craft';
         this.decompose = new EnhanceDecomposeView({
@@ -362,11 +376,11 @@ class CraftEnhanceBoard {
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
     async retryPrefs() {
-        if (this.prefs.canHide()) return;
+        if (this.prefs.canHide() && this.prefs.canTick()) return;
         const generation = this.generation;
         await this.prefs.load();
         // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
-        if (generation === this.generation && this.prefs.canHide()) this.panel?.render();
+        if (generation === this.generation) this.panel?.render();
     }
 
     /**
@@ -599,6 +613,8 @@ class CraftEnhanceBoard {
             again?.focus({ preventScroll: true });
         };
         replace('[data-ce-levels]', () => this.drawLevels());
+        // Kept, like the search box: it may be open
+        root.querySelector('[data-ce-add-level]').disabled = !this.prefs.canTick();
         replace('[data-ce-table]', () => this.drawTable());
         replace('[data-ce-status]', () => this.drawStatus());
         // A list being picked from closes when it is rebuilt; the next full draw catches up
@@ -624,8 +640,9 @@ class CraftEnhanceBoard {
         } else {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
-                `Each row is its best ticked level; tap it for the rest. Sorted by ${label}, before the market volume ` +
-                'is counted. "—": a price is missing. "*": see why in the row.';
+                'Each row is its best ticked level, or +0 when that earns more; tap it for the rest. Sorted by ' +
+                `${label}${this.sort === 'base' ? '' : ' at the best ticked level'}, before the market volume is counted. ` +
+                ' "—": a price is missing. "*": see why in the row.';
         }
         return status;
     }
@@ -640,24 +657,53 @@ class CraftEnhanceBoard {
         label.style.color = MUTED;
         levels.appendChild(label);
         for (const level of [...new Set([...LEVEL_CHOICES, target, ...ticked])].sort((a, b) => a - b)) {
-            const chip = toggleButton(`+${level}`, ticked.includes(level), () => {
-                if (!this.prefs.toggleLevel(level, target)) return;
-                // A level the rows were not rated at needs a run; any other only picks among what is held
-                const { decompose } = this;
-                const covered =
-                    this.view === 'decompose'
-                        ? decompose.rows && !decompose.computing && decompose.key === decompose.currentKey()
-                        : this.rows && !this.computing && this.rowsKey === this.currentKey();
-                if (covered) this.redraw();
-                else this.recompute({ keepVolumes: true });
-            });
+            const chip = toggleButton(`+${level}`, ticked.includes(level), () => this.toggleLevel(level));
+            chip.disabled = !this.prefs.canTick();
             chip.setAttribute('data-ce-level', String(level));
             chip.setAttribute('data-ce-focus', `level:${level}`);
             chip.setAttribute('data-panel-control', `craft-enhance-level-${level}`);
-            if (ticked.length === 1 && ticked[0] === level) chip.title = 'One level has to stay ticked';
+            if (chip.disabled) chip.title = LEVELS_UNREAD;
+            else if (ticked.length === 1 && ticked[0] === level) chip.title = 'One level has to stay ticked';
             levels.appendChild(chip);
         }
         return levels;
+    }
+
+    /**
+     * Tick or untick a level, and cost again when the rows were not rated at it.
+     * @param {number} level - The level
+     */
+    toggleLevel(level) {
+        if (!this.prefs.toggleLevel(level, this.targetLevel)) return;
+        const { decompose } = this;
+        const covered =
+            this.view === 'decompose'
+                ? decompose.rows && !decompose.computing && decompose.key === decompose.currentKey()
+                : this.rows && !this.computing && this.rowsKey === this.currentKey();
+        if (covered) this.redraw();
+        else this.recompute({ keepVolumes: true });
+    }
+
+    /** @returns {HTMLElement} Ticks any other level; its tick then stands with the others and comes off there */
+    drawAddLevel() {
+        const others = Array.from({ length: MAX_LEVEL }, (_, index) => index + 1).filter(
+            (level) => !LEVEL_CHOICES.includes(level)
+        );
+        const add = selectField(
+            [['', '+ level'], ...others.map((level) => [String(level), `+${level}`])],
+            '',
+            'Tick another level',
+            (value) => {
+                add.value = '';
+                const level = Number(value);
+                if (level && !this.ticked.includes(level)) this.toggleLevel(level);
+            }
+        );
+        add.disabled = !this.prefs.canTick();
+        add.title = 'Tick another level, from +1 to +20';
+        add.setAttribute('data-ce-add-level', 'true');
+        add.setAttribute('data-panel-control', 'craft-enhance-add-level');
+        return add;
     }
 
     /**
@@ -665,7 +711,7 @@ class CraftEnhanceBoard {
      */
     drawControls() {
         const controls = element('div', 'mwi-ce-bar');
-        controls.appendChild(this.drawLevels());
+        controls.append(this.drawLevels(), this.drawAddLevel());
 
         const skill = selectField(
             [['', 'All skills'], ...BUTTON_SKILLS.map((entry) => [entry.skillHrid, entry.label])],
@@ -758,7 +804,7 @@ class CraftEnhanceBoard {
             render();
         });
         profitable.setAttribute('data-ce-profitable', 'true');
-        profitable.title = 'Hide rows that lose money or have any price missing';
+        profitable.title = 'Hide rows no ticked level makes money on, or that have a price missing';
         const craftable = toggleButton('Craftable now', this.craftableOnly, () => {
             this.craftableOnly = !this.craftableOnly;
             render();
@@ -817,7 +863,7 @@ class CraftEnhanceBoard {
         profitable.setAttribute('data-ce-profitable', 'true');
         const sort = selectField(DECOMPOSE_ORDERS, view.sort, 'Sort by', (value) => {
             view.sort = value;
-            view.descending = true;
+            view.descending = startsDescending(value);
             this.panel?.render();
         });
         sort.setAttribute('data-ce-sort-by', 'true');
@@ -862,8 +908,9 @@ class CraftEnhanceBoard {
         const ticked = this.ticked;
         visible.forEach((row, index) => {
             const open = this.opened.has(row.actionHrid);
-            // +0 is only in the opened row, so only that asks for it
-            const levels = open ? [0, ...ticked] : index < VOLUME_ROWS ? ticked : [];
+            if (!open && index >= VOLUME_ROWS) return;
+            // +0 may be the better sale; a closed row whose +0 has no figure has nothing to compare
+            const levels = open || sweepEntry(row, 0)?.status === 'ok' ? [0, ...ticked] : ticked;
             for (const level of levels) this.requestVolume(row.itemHrid, level);
         });
     }
@@ -904,20 +951,32 @@ class CraftEnhanceBoard {
 
     /**
      * The row as the window ranks it: `target` is its best ticked level before the market volume is counted, so rows
-     * do not change places as volumes arrive. With no ticked level priced it is the lowest one, which says why.
+     * do not change places as volumes arrive. With no ticked level priced it is the lowest one, which says why, and the row
+     * goes last: +0 is not ranked, since before its volume is counted it would outrank everything.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @returns {Object}
      */
     rankedRow(row, ticked) {
-        let best = null;
-        for (const level of ticked) {
-            const entry = (row.sweep || []).find((candidate) => candidate.level === level);
-            if (!entry) continue;
-            const full = entry.status === 'ok' && Number.isFinite(entry.profitPerHour);
-            if (best === null || (full && !(best.profitPerHour >= entry.profitPerHour))) best = entry;
-        }
-        return { ...row, target: best ?? row.target };
+        const { best } = bestLevelByVolume(row.sweep || [], ticked, () => undefined);
+        const entry = sweepEntry(row, best?.level ?? ticked.find((level) => sweepEntry(row, level)));
+        return { ...row, target: entry ?? row.target };
+    }
+
+    /**
+     * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
+     * unenhanced earns more. +0 is far quicker to make, so until its volume is looked up it only stands in for ticked
+     * levels that have no figure.
+     * @param {Object} row - A ranking row
+     * @param {number[]} ticked - The ticked levels
+     * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
+     * @returns {{best: Object|null, entries: Array<Object>}} From bestLevelByVolume; `entries` are the ticked levels'
+     */
+    shownLevel(row, ticked, volumeOf) {
+        const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
+        if (best && !volumeOf(0)) return { best, entries };
+        const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
+        return { best: plain && !(best?.profitPerHour >= plain.profitPerHour) ? plain : best, entries };
     }
 
     /**
@@ -1001,11 +1060,11 @@ class CraftEnhanceBoard {
             wrap.appendChild(empty);
         } else {
             wrap.appendChild(
-                headerLine(DECOMPOSE_COLUMNS, {
+                headerLine(view.columns(), {
                     sort: view.sort,
                     descending: view.descending,
                     onSort: (key) => {
-                        view.descending = view.sort === key ? !view.descending : true;
+                        view.descending = view.sort === key ? !view.descending : startsDescending(key);
                         view.sort = key;
                         this.redraw();
                     },
@@ -1078,13 +1137,12 @@ class CraftEnhanceBoard {
         const open = this.opened.has(row.actionHrid);
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         // Held to what the market trades at each level: the run, and the level, that earn most then
-        const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
+        const { best, entries } = this.shownLevel(row, ticked, volumeOf);
         const ranked = row.target;
         const level = best?.level ?? ranked.level;
         const shown = best?.entry ?? ranked;
         const cap = best?.cap ?? null;
-        const uncapped = entries.find((item) => item.level === level);
-        const uncappedHour = (row.sweep || []).find((entry) => entry.level === level)?.profitPerHour ?? null;
+        const uncappedHour = sweepEntry(row, level)?.profitPerHour ?? null;
         const held = Boolean(cap) && (cap.capped || cap.profitPerHour !== uncappedHour);
         const volume = volumeOf(level);
         const asked = open || index < VOLUME_ROWS;
@@ -1098,7 +1156,7 @@ class CraftEnhanceBoard {
         const why = [
             held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
-            uncapped && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
+            best && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
             .join('\n');
@@ -1117,7 +1175,8 @@ class CraftEnhanceBoard {
         // A ticked level nobody can price could be the better one: the level says that it was not compared
         const unrated = entries.filter((item) => item.entry.status !== 'ok').map((item) => `+${item.level}`);
         const sorted = SORTS.find(([key]) => key === this.sort);
-        const extra = COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted);
+        const extra =
+            COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted, level);
         return itemRow({
             id: row.actionHrid,
             itemHrid: row.itemHrid,
@@ -1148,9 +1207,10 @@ class CraftEnhanceBoard {
      * The figure the table is sorted by, when no column shows it.
      * @param {Object} row - A row from {@link rankedRow}
      * @param {[string, string]} sorted - The sort's key and label
+     * @param {number} shownLevel - The level the row's figures are for
      * @returns {string}
      */
-    sortNote(row, [key, label]) {
+    sortNote(row, [key, label], shownLevel) {
         const value = {
             unit: row.target.profitPerUnit,
             craft: row.target.craftCostPerUnit,
@@ -1158,7 +1218,8 @@ class CraftEnhanceBoard {
             enhanceXp: row.target.enhanceXpPerHour,
             base: row.base?.profitPerHour,
         }[key];
-        return `${label} ${goldText(value)}`;
+        const elsewhere = key !== 'base' && row.target.level !== shownLevel ? ` at +${row.target.level}` : '';
+        return `${label}${elsewhere} ${goldText(value)}`;
     }
 
     /**
@@ -1172,10 +1233,11 @@ class CraftEnhanceBoard {
         box.style.cssText = 'display: flex; flex-direction: column; gap: 6px; padding: 4px 0 10px;';
         const cards = element('div', 'mwi-ce-cards');
         for (const level of [0, ...ticked]) {
-            const entry = (row.sweep || []).find((candidate) => candidate.level === level);
+            const entry = sweepEntry(row, level);
             if (!entry) continue;
             const details = levelDetails(row, entry, this.volumes.get(`${row.itemHrid}:${level}`));
-            const title = `+${level}${level === bestLevel ? ' · best ticked' : level === 0 ? ' · not enhanced' : ''}`;
+            const plain = level === bestLevel ? ' · best, not enhanced' : ' · not enhanced';
+            const title = `+${level}${level === 0 ? plain : level === bestLevel ? ' · best ticked' : ''}`;
             cards.appendChild(levelCard({ ...details, title }));
         }
         const go = controlButton('Open the recipe', () => {
@@ -1187,8 +1249,11 @@ class CraftEnhanceBoard {
             cards,
             ...noteLines([
                 ...rowNotes(row),
-                `Hourly figures assume you sell ${shareText()} of what trades.`,
-                bestLevel === null ? 'No ticked level has a full figure.' : '',
+                `An hourly profit counts on selling at most ${shareText()} of what trades. An hourly loss is not held to ` +
+                    'it: it is what a full hour of making them loses.',
+                ticked.every((level) => sweepEntry(row, level)?.status !== 'ok')
+                    ? 'No ticked level has a full figure.'
+                    : '',
             ]),
             go
         );

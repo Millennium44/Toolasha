@@ -1,0 +1,138 @@
+/**
+ * The saved ticks and hides when a read fails, a write is replaced, or the character changes in between.
+ */
+
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({
+    character: 'c1',
+    stored: {},
+    unreadable: new Set(),
+    gates: {},
+    setGate: null,
+    sets: [],
+}));
+
+vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId: () => state.character } }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        tryGet: async (key) => {
+            await state.gates[key];
+            return state.unreadable.has(key) ? null : { found: key in state.stored, value: state.stored[key] ?? null };
+        },
+        set: async (key, value, _store, _immediate, options) => {
+            state.sets.push(key);
+            const gate = state.setGate;
+            state.setGate = null;
+            // A write a later one replaced never lands
+            if (gate && (await gate) === 'replaced') return false;
+            state.stored[key] = options?.fold ? options.fold(state.stored[key] ?? null, value) : value;
+            return true;
+        },
+    },
+}));
+
+const { createCraftEnhancePrefs } = await import('./craft-enhance-prefs.js');
+
+const HIDDEN = 'craftEnhance_hidden_';
+const LEVELS = 'craftEnhance_levels_';
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** @returns {{promise: Promise, open: Function}} */
+const gate = () => {
+    let open;
+    const promise = new Promise((resolve) => (open = resolve));
+    return { promise, open };
+};
+let prefs;
+let changes;
+
+beforeEach(() => {
+    Object.assign(state, { character: 'c1', stored: {}, gates: {}, setGate: null, sets: [] });
+    state.unreadable.clear();
+    changes = 0;
+    prefs = createCraftEnhancePrefs({ onChange: () => changes++ });
+});
+
+describe('a read that failed', () => {
+    test('of the ticks alone refuses ticks only, and is tried again though the hides were read', async () => {
+        state.stored[`${LEVELS}c1`] = { levels: [7, 12], target: 5 };
+        state.unreadable.add(`${LEVELS}c1`);
+        await prefs.load();
+        expect([prefs.canHide(), prefs.canTick()]).toEqual([true, false]);
+        expect(prefs.toggleLevel(10, 5)).toBe(false);
+        expect(state.sets).toEqual([]);
+        prefs.setHidden('craft', ['/items/a'], true);
+        state.unreadable.clear();
+        await prefs.load();
+        expect(prefs.levels(5)).toEqual([7, 12]);
+        // The hide made meanwhile is not read over
+        expect(prefs.hiddenItems('craft')).toEqual(['/items/a']);
+        expect(prefs.toggleLevel(10, 5)).toBe(true);
+        expect(state.stored[`${LEVELS}c1`]).toEqual({ levels: [7, 10, 12], target: 5 });
+    });
+
+    test('a load that lands after a tick does not undo it, and what a load brings is drawn once', async () => {
+        const slow = gate();
+        state.stored[`${LEVELS}c1`] = { levels: [7], target: 5 };
+        state.gates[`${LEVELS}c1`] = slow.promise;
+        const late = prefs.load();
+        state.gates = {};
+        await prefs.load();
+        prefs.toggleLevel(12, 5);
+        slow.open();
+        await late;
+        expect(prefs.levels(5)).toEqual([7, 12]);
+        expect(changes).toBe(1);
+    });
+});
+
+describe('the character', () => {
+    test('a hidden list is nobody else’s, even before the new one is read', async () => {
+        state.stored[`${HIDDEN}c1`] = { craft: ['/items/a'] };
+        await prefs.load();
+        expect(prefs.hiddenItems('craft')).toEqual(['/items/a']);
+        state.character = 'c2';
+        expect(prefs.hiddenItems('craft')).toEqual([]);
+        expect(prefs.setHidden('craft', ['/items/b'], true)).toBe(false);
+        expect(prefs.toggleLevel(7, 5)).toBe(false);
+    });
+
+    test('a read that lands after a switch is dropped', async () => {
+        const slow = gate();
+        state.stored = { [`${HIDDEN}c1`]: { craft: ['/items/a'] }, [`${LEVELS}c1`]: { levels: [12], target: 5 } };
+        state.gates = { [`${HIDDEN}c1`]: slow.promise, [`${HIDDEN}c2`]: new Promise(() => {}) };
+        const late = prefs.load();
+        state.character = 'c2';
+        void prefs.load();
+        slow.open();
+        await late;
+        expect(prefs.canHide()).toBe(false);
+        expect(prefs.hiddenItems('craft')).toEqual([]);
+        expect(prefs.levels(5)).toEqual([5]);
+    });
+
+    test('a save that lands after a switch keeps the new character’s list', async () => {
+        await prefs.load();
+        const slow = gate();
+        state.setGate = slow.promise;
+        prefs.setHidden('craft', ['/items/a'], true);
+        state.character = 'c2';
+        state.stored[`${HIDDEN}c2`] = { craft: ['/items/b'] };
+        await prefs.load();
+        slow.open();
+        await flush();
+        expect(state.stored[`${HIDDEN}c1`].craft).toEqual(['/items/a']);
+        expect(prefs.hiddenItems('craft')).toEqual(['/items/b']);
+    });
+});
+
+test('a hide whose own write was replaced by the next one is saved with it', async () => {
+    await prefs.load();
+    const first = gate();
+    state.setGate = first.promise;
+    prefs.setHidden('craft', ['/items/a'], true);
+    prefs.setHidden('craft', ['/items/b'], true);
+    first.open('replaced');
+    await flush();
+    expect(state.stored[`${HIDDEN}c1`].craft.sort()).toEqual(['/items/a', '/items/b']);
+});

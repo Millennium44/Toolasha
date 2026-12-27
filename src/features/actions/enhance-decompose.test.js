@@ -216,6 +216,84 @@ describe('what a level is worth', () => {
     });
 });
 
+describe('every part of the decompose', () => {
+    test('coins, catalyst and bonus drops add up to the calculator’s own profit', async () => {
+        const { decompose, piece } = at((await rank())[0], 5).best;
+        const direct = alchemy.calculateDecomposeProfit(BOOTS, 5, false, null, null, 'none', null, { inputCost: 0 });
+        const coins = direct.requirementCosts.find((cost) => cost.itemHrid === '/items/coin').costPerAction;
+        expect(piece.cost).toBeGreaterThan(0);
+        expect(decompose.catalystHrid).toBeNull();
+        expect(coins).toBeGreaterThan(0);
+        expect(decompose.overhead).toBeCloseTo(coins, 6);
+        expect(decompose.bonus).toBeGreaterThan(0);
+        expect(
+            decompose.onSuccess * decompose.successRate + decompose.bonus - decompose.catalyst - decompose.overhead
+        ).toBeCloseTo(direct.profitPerHour / direct.actionsPerHour, 4);
+    });
+
+    test('teaches what the drinks add only when they are drunk', async () => {
+        const WISDOM = '/items/wisdom_tea';
+        game.data.itemDetailMap[WISDOM] = {
+            hrid: WISDOM,
+            name: 'Wisdom Tea',
+            consumableDetail: {
+                cooldownDuration: 300e9,
+                buffs: [{ typeHrid: '/buff_types/wisdom', ratioBoost: 0, flatBoost: 0.12 }],
+            },
+        };
+        const xp = async () => at((await rank())[0], 5).variants.map(({ decompose }) => decompose);
+        const plain = Math.max(...(await xp()).map((choice) => choice.xp));
+        game.drinks['/action_types/alchemy'] = [{ itemHrid: WISDOM }];
+        game.prices[WISDOM] = 1;
+        const drunk = (await xp()).filter((choice) => choice.usesTea);
+        expect(Math.max(...drunk.map((choice) => choice.xp))).toBeCloseTo(plain * 1.12, 6);
+        // No price, so it is rated without them
+        delete game.prices[WISDOM];
+        const without = await xp();
+        expect(without.some((choice) => choice.usesTea)).toBe(false);
+        expect(Math.max(...without.map((choice) => choice.xp))).toBeCloseTo(plain, 6);
+    });
+});
+
+describe('protection', () => {
+    const runs = async (level = 8) => at((await rank([level]))[0], level).variants.map((variant) => variant.run);
+
+    test('is rated on more plans than the cheapest', async () => {
+        expect(new Set((await runs()).map((entry) => entry.protectFrom)).size).toBeGreaterThan(1);
+    });
+
+    test('is never copies you cannot make', async () => {
+        // Far cheaper to make than to buy
+        game.prices[BOOTS] = 900_000;
+        expect((await runs()).some((entry) => entry.selfCopyCrafts > 0)).toBe(true);
+        game.levels['/skills/cheesesmithing'] = 1;
+        game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'].levelRequirement.level = 50;
+        const bought = await runs();
+        expect(bought.length).toBeGreaterThan(0);
+        expect(bought.some((entry) => entry.selfCopyCrafts > 0)).toBe(false);
+    });
+
+    test('that the coin shop sells is not a market buy', async () => {
+        game.levels['/skills/cheesesmithing'] = 1;
+        game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'].levelRequirement.level = 50;
+        const protects = ({ run }) => run.protectFrom > 0 && run.protectionItemHrid === BOOTS && run.protections > 0;
+        const variants = async () => at((await rank([8]))[0], 8).variants.filter(protects);
+        const market = await variants();
+        expect(market.length).toBeGreaterThan(0);
+        expect(market.every((variant) => variant.copies > 1)).toBe(true);
+        game.data.shopItemDetailMap = {
+            '/shop_items/cheese_boots': {
+                hrid: '/shop_items/cheese_boots',
+                itemHrid: BOOTS,
+                costs: [{ itemHrid: '/items/coin', count: 4000 }],
+            },
+        };
+        const shop = await variants();
+        expect(shop.length).toBeGreaterThan(0);
+        expect(shop.every((variant) => variant.run.shopCopies && variant.copies <= 1)).toBe(true);
+    });
+});
+
 describe('where the piece comes from', () => {
     const vias = async () => new Set(at((await rank())[0], 0).variants.map((variant) => variant.piece.via));
 
@@ -280,6 +358,22 @@ describe('a missing price', () => {
 describe('a run', () => {
     test('that has been superseded answers null', async () => {
         expect(await rankEnhanceDecompose({ levels: [5], isCurrent: () => false })).toBeNull();
+    });
+
+    test('that is superseded while the page has its turn after the last item answers null too', async () => {
+        let current = true;
+        let clock = 0;
+        const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
+        try {
+            const rows = await rankEnhanceDecompose({
+                levels: [5],
+                isCurrent: () => current,
+                onProgress: () => (current = false),
+            });
+            expect(rows).toBeNull();
+        } finally {
+            now.mockRestore();
+        }
     });
 
     test('has a key that moves with the levels, the prices, the character and the alchemy setup', () => {

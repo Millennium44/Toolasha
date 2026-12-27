@@ -36,13 +36,14 @@ const CSS = `
 .mwi-ce-card { border: 1px solid ${GAME_COLORS.border}; border-radius: 4px; padding: 6px 8px; min-width: 0; }
 .mwi-ce-pair { display: flex; justify-content: space-between; gap: 8px; }
 .mwi-ce-note { color: ${MUTED}; font-size: 11px; overflow-wrap: anywhere; }
-@container (max-width: 620px) {
+@container (max-width: 680px) {
   .mwi-ce-line { grid-template-columns: minmax(0, 1fr) auto 36px; }
   .mwi-ce-line > .mwi-ce-name { grid-area: 1 / 1; }
   .mwi-ce-line > .mwi-ce-level { grid-area: 1 / 2; }
   .mwi-ce-line > .mwi-ce-hide { grid-area: 1 / 3; }
   .mwi-ce-line > .mwi-ce-figures { grid-area: 2 / 1 / auto / -1; display: grid; column-gap: 4px; padding-bottom: 4px;
-    grid-template-columns: repeat(var(--ce-cols), minmax(0, 1fr)); }
+    grid-template-columns: repeat(var(--ce-narrow-cols), minmax(0, 1fr)); }
+  .mwi-ce-figure.mwi-ce-wide { display: none; }
   .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-hide { display: none; }
   .mwi-ce-head > .mwi-ce-figures { grid-area: 1 / 1 / auto / -1; }
   .mwi-ce-label { display: block; color: ${MUTED}; font-size: 10px; }
@@ -187,23 +188,38 @@ export function volumeFigure(key, volume, asked, shown = (units) => units) {
 }
 
 /**
- * @param {Array<{key: string, label: string, sort?: boolean}>} columns - The figure columns
+ * Tell a line how many figures it holds: all of them, and on two lines all but the `wide` ones.
+ * @param {HTMLElement} line - A header or a row
+ * @param {Array<{wide?: boolean}>} columns - The figure columns
+ */
+function sizeColumns(line, columns) {
+    line.style.setProperty('--ce-cols', String(columns.length));
+    line.style.setProperty('--ce-narrow-cols', String(columns.filter((column) => !column.wide).length));
+}
+
+const figureClass = (column) => `mwi-ce-figure${column.wide ? ' mwi-ce-wide' : ''}`;
+
+/**
+ * @param {Array<{key: string, label: string, sort?: boolean, wide?: boolean, title?: string}>} columns - The figure
+ *   columns; a `wide` one is left to the opened row when a row takes two lines
  * @param {{sort: string, descending: boolean, onSort: (key: string) => void}} order - The order in force
  * @returns {HTMLElement}
  */
 export function headerLine(columns, { sort, descending, onSort }) {
     const line = element('div', 'mwi-ce-line mwi-ce-head');
-    line.style.cssText = `--ce-cols: ${columns.length}; color: ${MUTED}; border-bottom: 1px solid rgba(255,255,255,0.2);`;
+    line.style.cssText = `color: ${MUTED}; border-bottom: 1px solid rgba(255,255,255,0.2);`;
+    sizeColumns(line, columns);
     line.append(element('span', 'mwi-ce-name', 'Item'), element('span', 'mwi-ce-level', 'Level'));
     const figures = element('span', 'mwi-ce-figures');
     for (const column of columns) {
         if (column.sort === false) {
-            figures.appendChild(element('span', 'mwi-ce-figure', column.label));
+            figures.appendChild(element('span', figureClass(column), column.label));
             continue;
         }
         const on = sort === column.key;
-        const button = element('button', 'mwi-ce-bare mwi-ce-control mwi-ce-figure');
+        const button = element('button', `mwi-ce-bare mwi-ce-control ${figureClass(column)}`);
         button.type = 'button';
+        if (column.title) button.title = column.title;
         button.textContent = `${column.label}${on ? (descending ? ' ▼' : ' ▲') : ''}`;
         button.setAttribute('data-ce-sort', column.key);
         button.setAttribute('data-ce-focus', `sort:${column.key}`);
@@ -250,7 +266,7 @@ export function itemRow({
     const row = element('div', 'mwi-ce-row');
     row.setAttribute('data-ce-row', id);
     const line = element('div', 'mwi-ce-line');
-    line.style.setProperty('--ce-cols', String(columns.length));
+    sizeColumns(line, columns);
     line.addEventListener('click', onToggle);
 
     const name = element('button', 'mwi-ce-bare mwi-ce-control mwi-ce-name');
@@ -273,7 +289,7 @@ export function itemRow({
     const values = element('span', 'mwi-ce-figures');
     columns.forEach((column, index) => {
         const figure = figures[index];
-        const cell = element('span', 'mwi-ce-figure');
+        const cell = element('span', figureClass(column));
         cell.setAttribute('data-ce-figure', column.key);
         cell.appendChild(element('span', 'mwi-ce-label', column.label));
         const value = element('span', 'mwi-ce-value', `${figure.text}${figure.marked ? '*' : ''}`);

@@ -150,6 +150,7 @@ describe('quoteDirectEnhancement with every plan', () => {
             // Protecting from the target's own level never comes into play, so it spends none
             expect(plan.protections > 0).toBe(plan.protectFrom > 0 && plan.protectFrom < 8);
             expect(plan.spreadApprox).toBe(plan.protections > 0);
+            expect(plan.protectionPrice).toBe(plan.protectFrom > 0 ? 2000 : null);
         }
     });
 

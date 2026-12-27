@@ -9,8 +9,16 @@ vi.mock('../../core/config.js', () => ({
     default: { getSettingValue: (_key, fallback) => fallback, getSetting: () => undefined, onSettingChange: () => {} },
 }));
 
-const { arrangeDecomposeRows, bestPaced, bestTickedLevel, lossChance, paceVariant, rateDecomposeLevel } =
-    await import('./enhance-decompose-rank.js');
+const {
+    arrangeDecomposeRows,
+    bestPaced,
+    bestTickedLevel,
+    costPerXp,
+    lossChance,
+    paceVariant,
+    rateDecomposeLevel,
+    withShopCopies,
+} = await import('./enhance-decompose-rank.js');
 
 const BOOTS = '/items/cheese_boots';
 const buy = (cost = 1000, over = {}) => ({ via: 'buy', cost, ...over });
@@ -90,19 +98,127 @@ describe('the way it is done', () => {
         expect(variants.map((variant) => variant.decompose.catalystHrid)).toEqual(['slow', 'quick']);
     });
 
-    test('when every way loses, the smallest loss on a piece wins, not the slowest way to lose more', () => {
-        const { best } = rate({
-            decomposes: [
-                decompose({ onSuccess: 1400, seconds: 20, catalystHrid: 'small' }),
-                decompose({ onSuccess: 1000, seconds: 9000, catalystHrid: 'slow' }),
-            ],
-        });
-        expect(best.decompose.catalystHrid).toBe('small');
+    test('a slower and dearer way that teaches more is kept: its XP can be the cheaper', () => {
+        const teaches = run({ cost: 900, seconds: 90, xp: 400, protectFrom: 3 });
+        const { best, variants } = rate({ pieces: [buy(4000)], runs: [run(), teaches] });
+        expect(variants).toHaveLength(2);
+        // 1500 lost for 140 XP, or 1900 for 440
+        expect(best.run.protectFrom).toBe(3);
+        expect(costPerXp(best)).toBeCloseTo(1900 / 440);
     });
 
     test('a gain is never passed over for a slower loss', () => {
         const entry = rate({ decomposes: [decompose({ onSuccess: 1501 }), decompose({ onSuccess: 10 })] });
         expect(entry.best.netPerUnit).toBe(1);
+    });
+});
+
+describe('when every choice loses', () => {
+    /**
+     * A way that loses `cost` gold for each of its 140 XP, `seconds` long
+     * @param {string} name - Its catalyst, to tell it by
+     * @param {number} cost - Gold for each XP
+     * @param {number} seconds - Seconds of the decompose
+     */
+    const way = (name, cost, seconds) => decompose({ onSuccess: 1500 - 140 * cost, seconds, catalystHrid: name });
+    const orders = (list) =>
+        list.length < 2
+            ? [list]
+            : list.flatMap((item, index) =>
+                  orders(list.filter((_, at) => at !== index)).map((rest) => [item, ...rest])
+              );
+    const chosen = (ways) => rate({ decomposes: ways }).best.decompose.catalystHrid;
+    const levelRow = (byLevel) => ({
+        itemName: 'x',
+        entries: Object.entries(byLevel).map(([level, only]) => rate({ level: Number(level), decomposes: [only] })),
+    });
+
+    test('the quickest XP within 5% of the cheapest wins, whatever order they come in', () => {
+        // Each is within 5% of the one before it, so pair by pair the answer would depend on where it started
+        const ways = [way('cheap', 100, 600), way('near', 104, 300), way('far', 108, 60)];
+        for (const order of orders(ways)) expect(chosen(order)).toBe('near');
+    });
+
+    test('one just outside 5% is out however quick it is, and one on it is in', () => {
+        expect(chosen([way('cheap', 100, 600), way('out', 105.1, 1)])).toBe('cheap');
+        expect(chosen([way('cheap', 100, 600), way('in', 104.9, 500)])).toBe('in');
+    });
+
+    test('equally quick, the cheaper XP wins', () => {
+        expect(chosen([way('dear', 104, 60), way('cheap', 100, 60)])).toBe('cheap');
+    });
+
+    test('levels are chosen by the same rule', () => {
+        const row = levelRow({ 5: way('a', 100, 600), 7: way('b', 104, 300), 10: way('c', 108, 60) });
+        for (const order of orders([5, 7, 10])) expect(bestTickedLevel(row, order, undefined).level).toBe(7);
+        // A gain beats every loss, though it is slower and teaches no more
+        const gain = levelRow({ 5: way('a', 100, 1), 7: decompose({ onSuccess: 1501, seconds: 9000 }) });
+        expect(bestTickedLevel(gain, [5, 7], undefined).level).toBe(7);
+    });
+
+    test('Azure Boots: a way the market brings to a crawl gives way to one 1% dearer that it does not', () => {
+        // Bought protection copies at 98.8 gold an XP, or made ones at 100.1, 20 traded a day
+        const protects = { protectFrom: 4, protectionItemHrid: BOOTS, protections: 1.26, xp: 3136, cost: 0 };
+        const entry = rate({
+            pieces: [make(313427, 100)],
+            runs: [run(protects), run({ ...protects, selfCopyCrafts: 1.26, cost: 4048, extraCraftSeconds: 4 })],
+            decomposes: [decompose({ onSuccess: 0, xp: 36 })],
+        });
+        expect(entry.best.run.selfCopyCrafts).toBeUndefined();
+        const paced = bestPaced(entry, { known: true, unitsPerDay: 20 });
+        expect(paced.variant.run.selfCopyCrafts).toBe(1.26);
+        expect(paced.capped).toBe(false);
+        expect(costPerXp(paced.variant)).toBeCloseTo(100.1, 1);
+    });
+
+    test('a way that is at a standstill is not cheap XP', () => {
+        const entry = rate({ pieces: [buy(4000), make(9000, 60)] });
+        expect(entry.best.piece.via).toBe('buy');
+        expect(bestPaced(entry, { known: true, unitsPerDay: 0 }).variant.piece.via).toBe('make');
+    });
+
+    test('XP that is not lost on costs nothing, and a loss that teaches nothing has no price', () => {
+        expect(costPerXp({ netPerUnit: 0, xpPerUnit: 10 })).toBe(0);
+        expect(costPerXp({ netPerUnit: 50, xpPerUnit: 10 })).toBeLessThan(0);
+        expect(costPerXp({ netPerUnit: -50, xpPerUnit: 0 })).toBe(Infinity);
+    });
+});
+
+describe('copies the coin shop sells', () => {
+    const protecting = run({
+        protectFrom: 2,
+        protectionItemHrid: BOOTS,
+        protections: 3,
+        protectionPrice: 100,
+        costStdDev: 50,
+        costMinimum: 100,
+    });
+    const slow = { known: true, unitsPerDay: 96 };
+
+    test('are not held to the market, at the shop’s price', () => {
+        // The market’s 100 is dearer: only the shop is left
+        const [shop, ...others] = withShopCopies(protecting, BOOTS, 80);
+        expect(others).toEqual([]);
+        expect(shop).toMatchObject({ cost: 440, shopCopies: true, costStdDev: 44, costMinimum: 88 });
+        const { best } = rate({ pieces: [{ via: 'shop', cost: 1000 }], runs: [shop] });
+        expect(best.copies).toBe(0);
+        expect(paceVariant(best, slow).capped).toBe(false);
+    });
+
+    test('cheaper on the market are weighed both ways', () => {
+        const runs = withShopCopies(protecting, BOOTS, 120);
+        expect(runs.map((entry) => entry.cost)).toEqual([500, 560]);
+        const entry = rate({ pieces: [{ via: 'shop', cost: 1000 }], runs });
+        expect(entry.best.cost).toBe(1500);
+        expect(bestPaced(entry, slow)).toMatchObject({ capped: false, variant: { cost: 1560 } });
+    });
+
+    test('change nothing for made copies, another protection, or what the shop does not sell', () => {
+        const made = { ...protecting, selfCopyCrafts: 3 };
+        const mirror = { ...protecting, protectionItemHrid: '/items/mirror_of_protection' };
+        expect(withShopCopies(made, BOOTS, 80)).toEqual([made]);
+        expect(withShopCopies(mirror, BOOTS, 80)).toEqual([mirror]);
+        expect(withShopCopies(protecting, BOOTS, null)).toEqual([protecting]);
     });
 });
 
@@ -198,6 +314,25 @@ describe('the rows', () => {
         expect(arrange(rows, { profitableOnly: true })).toEqual(['b', 'a']);
         expect(bestTickedLevel(rows[2], [5, 7], undefined).level).toBe(7);
         expect(bestTickedLevel(rows[1], [5, 7], undefined)).toBeNull();
+    });
+
+    test('by the price of XP put what is free first, the best hour ahead, and no figure last', () => {
+        const rows = [
+            row('dear', { 5: 0 }),
+            row('none', { 5: null }),
+            row('small gain', { 5: 1600 }),
+            row('cheap', { 5: 1400 }),
+            row('big gain', { 5: 9000 }),
+        ];
+        const by = { sort: 'xpCost', levels: [5] };
+        expect(arrange(rows, { ...by, descending: false })).toEqual([
+            'big gain',
+            'small gain',
+            'cheap',
+            'dear',
+            'none',
+        ]);
+        expect(arrange(rows, { ...by, descending: true })).toEqual(['dear', 'cheap', 'small gain', 'big gain', 'none']);
     });
 
     test('are filtered by skill and by name', () => {

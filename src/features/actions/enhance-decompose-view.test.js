@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
     craftCalls: 0,
     stamp: 1,
     fails: false,
+    ignoresSwitch: false,
     gate: null,
     volume: {},
     volumeCalls: [],
@@ -118,7 +119,7 @@ vi.mock('./enhance-decompose.js', () => ({
         onProgress(1, 2);
         await state.gate;
         if (state.fails) throw new Error('prices unavailable');
-        return isCurrent() ? state.rows : null;
+        return state.ignoresSwitch || isCurrent() ? state.rows : null;
     },
 }));
 
@@ -199,6 +200,7 @@ beforeEach(() => {
         craftCalls: 0,
         stamp: 1,
         fails: false,
+        ignoresSwitch: false,
         gate: null,
         volume: {},
         volumeCalls: [],
@@ -208,7 +210,7 @@ beforeEach(() => {
     state.unreadable.clear();
     board.disable();
     Object.assign(board, { view: 'craft', query: '', skillHrid: null, showFilters: false });
-    Object.assign(board.decompose, { sort: 'net', descending: true, profitableOnly: false });
+    Object.assign(board.decompose, { sort: 'xpCost', descending: false, profitableOnly: false });
 });
 afterEach(() => {
     board.disable();
@@ -281,6 +283,11 @@ describe('the second table', () => {
         ];
         await opened();
         expect(names()).toEqual(['slow', 'quick', 'none']);
+        // The one gain is free XP; the loss has a price
+        expect(figure('slow', 'xpCost').textContent).toBe('free');
+        // 500 lost for 940 XP
+        expect(figure('quick', 'xpCost').textContent).toBe('0.5');
+        expect(figure('none', 'xpCost').textContent).toBe('—');
         press('[data-ce-sort="enhanceXp"]');
         expect(names()).toEqual(['quick', 'slow', 'none']);
         press('[data-ce-sort="enhanceXp"]');
@@ -288,11 +295,54 @@ describe('the second table', () => {
     });
 });
 
+describe('the price of XP', () => {
+    test('is the order it opens in, cheapest first, and its header turns it round', async () => {
+        state.rows = [row('dear', [entry(5, 100)]), row('cheap', [entry(5, 1400)]), row('gain', [entry(5, 9000)])];
+        await opened();
+        expect(names()).toEqual(['gain', 'cheap', 'dear']);
+        const header = () => $('[data-ce-sort="xpCost"]');
+        expect(header().textContent).toBe('Cost/XP ▲');
+        expect(header().title).toContain('cheapest XP; within 5%, the faster one');
+        header().click();
+        expect(names()).toEqual(['dear', 'cheap', 'gain']);
+        // From another order it starts at the cheapest again, from the list too
+        press('[data-ce-sort="net"]');
+        expect($('[data-ce-sort="net"]').textContent).toBe('Net/h ▼');
+        header().click();
+        expect(names()).toEqual(['gain', 'cheap', 'dear']);
+        press('[data-ce-filters-toggle]');
+        const list = $('[data-ce-sort-by]');
+        for (const key of ['net', 'xpCost']) {
+            $('[data-ce-sort-by]').value = key;
+            $('[data-ce-sort-by]').dispatchEvent(new Event('change'));
+        }
+        expect(list.value).toBe('net');
+        expect(names()).toEqual(['gain', 'cheap', 'dear']);
+    });
+
+    test('a phone leaves alchemy XP to the opened row, unless it is what the table is sorted by', async () => {
+        await opened();
+        const folded = () => figure('boots', 'alchemyXp').parentElement.classList.contains('mwi-ce-wide');
+        const counts = () => {
+            const { style } = rowOf('boots').querySelector('.mwi-ce-line');
+            return [style.getPropertyValue('--ce-cols'), style.getPropertyValue('--ce-narrow-cols')];
+        };
+        expect(folded()).toBe(true);
+        expect(counts()).toEqual(['6', '5']);
+        openRow('boots');
+        expect(details('boots')).toContain('Alchemy XP an hour');
+        press('[data-ce-sort="alchemyXp"]');
+        expect(folded()).toBe(false);
+        expect(counts()).toEqual(['6', '6']);
+    });
+});
+
 describe('a figure that is missing or in doubt', () => {
     test('reads "—" with its reason in the opened row, never 0', async () => {
         state.rows = [row('boots', [entry(5, 3000, { unpricedOutputs: ['/items/enhancing_essence'] })])];
         await opened();
-        for (const key of ['cost', 'net', 'enhanceXp', 'alchemyXp']) expect(figure('boots', key).textContent).toBe('—');
+        for (const key of ['xpCost', 'cost', 'net', 'enhanceXp', 'alchemyXp'])
+            expect(figure('boots', key).textContent).toBe('—');
         openRow('boots');
         expect(details('boots')).toContain('something it decomposes into has no price (enhancing essence)');
         expect(details('boots')).toContain('No ticked level has a full figure.');
@@ -409,6 +459,18 @@ describe('a run', () => {
         await flush();
         expect(board.decompose.rows).toBeNull();
         expect(board.decompose.computing).toBe(false);
+    });
+
+    test('that ended after a newer one began does not take its place', async () => {
+        let release;
+        state.gate = new Promise((resolve) => (release = resolve));
+        // A ranking that finished its last item in the same turn it was superseded
+        state.ignoresSwitch = true;
+        await opened();
+        board.decompose.clear();
+        release();
+        await flush();
+        expect(board.decompose.rows).toBeNull();
     });
 
     test('changed prices cost it again when the window next draws', async () => {
