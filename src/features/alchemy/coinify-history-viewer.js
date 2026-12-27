@@ -52,6 +52,7 @@ import {
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
+import { attachPromise, createPromiseViewState, renderPromiseTotals } from './alchemy-promise-view.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
@@ -195,6 +196,8 @@ class CoinifyHistoryViewer {
         // Computed profit per session id — kept out of the session objects so
         // it is never persisted back to storage
         this.profitCache = new Map();
+        /** Which sessions have their "Promised vs. got" block open, and the sales matched for them */
+        this.promiseView = createPromiseViewState();
 
         // Whether the totals table sums sessions recorded before the 2026-09-23
         // tracker fix; remembered per window, read on open
@@ -241,6 +244,7 @@ class CoinifyHistoryViewer {
             this.importInput = null;
         }
         this.timerRegistry.clearAll();
+        this.promiseView = createPromiseViewState();
         this.isInitialized = false;
     }
 
@@ -258,6 +262,7 @@ class CoinifyHistoryViewer {
         // Torn down (character switch, feature off) while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
         if (!this.isInitialized) return;
+        this.promiseView = createPromiseViewState();
         this.profitCache.clear();
         this.cachedDateRange = null;
         this.applyFilters();
@@ -769,6 +774,14 @@ class CoinifyHistoryViewer {
                 row.appendChild(deleteCell);
 
                 tbody.appendChild(row);
+                attachPromise(row, {
+                    session,
+                    detail: profitDetail,
+                    timing: this.getTiming(session.inputItemHrid),
+                    columns: columns.length,
+                    nameOf: (hrid) => this.getItemName(hrid),
+                    state: this.promiseView,
+                });
             });
         }
 
@@ -867,6 +880,11 @@ class CoinifyHistoryViewer {
                     ? 'Every session in view was recorded before the fix — tick the box above to include them.'
                     : null,
         });
+        renderPromiseTotals(
+            container,
+            totalsSessions(this.filteredSessions, this.includePreFix),
+            (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+        );
     }
 
     /**

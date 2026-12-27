@@ -121,8 +121,13 @@ export function mergeSessionCopies(a, b) {
     const gaps = finite(a.editedAt) !== finite(b.editedAt) ? kept.offlineGaps : pickGaps(a.offlineGaps, b.offlineGaps);
     const merged = { ...kept };
     if (costs) merged.costs = costs;
+    // The forecast is written once, at the start, so any two copies that have one agree on it. A copy without it was
+    // brought in by a build that did not know the field, and must not erase it from the other
+    const promise = kept.promise ?? (kept === a ? b : a).promise;
+    if (promise) merged.promise = promise;
     if (gaps) merged.offlineGaps = gaps;
-    const same = merged.costs === kept.costs && merged.offlineGaps === kept.offlineGaps;
+    const same =
+        merged.costs === kept.costs && merged.offlineGaps === kept.offlineGaps && merged.promise === kept.promise;
     return withoutMistakenRepair(same ? kept : merged);
 }
 

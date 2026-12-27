@@ -24,6 +24,7 @@ import dataManager from '../../core/data-manager.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
 import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
+import { followPromise, promiseStamp } from './alchemy-promise-stamp.js';
 import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
@@ -465,6 +466,7 @@ class CoinifyHistoryTracker {
         }
         const session = this.activeSession;
         session.lastActivityTime = Date.now();
+        followPromise('coinify', session, this.extractItemHrid(action.secondaryItemHash));
 
         // Derive actual attempt count from currentCount delta (handles batched efficiency procs)
         const currentCount = action.currentCount || 0;
@@ -615,6 +617,13 @@ class CoinifyHistoryTracker {
         // played with, and all three drift. A session with no stamp is excluded
         // from calibration rather than judged against a model it never saw.
         const stamp = predictedSuccessStamp('coinify', inputItemHrid, timestamp, this.stampOptions(baseline, action));
+        // And the profit the panel quotes for it at today's prices, so the history can say later what became of it
+        const promise = promiseStamp('coinify', inputItemHrid, {
+            enhancementLevel,
+            ...this.stampOptions(baseline, action),
+            now: timestamp,
+            inventory: baseline ? (baseline.inventory ?? dataManager.characterItems) : null,
+        });
 
         this.activeSession = {
             id: `coinify_${timestamp}`,
@@ -645,6 +654,7 @@ class CoinifyHistoryTracker {
             predictedRate: stamp?.predictedRate ?? null,
             predictedAt: stamp?.predictedAt ?? null,
             predictedCatalystHrid: stamp?.predictedCatalystHrid ?? null,
+            promise,
         };
         this.itemCounts.reset();
         this.seededHrids = new Set();

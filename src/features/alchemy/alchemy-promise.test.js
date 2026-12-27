@@ -1,0 +1,765 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * Promised vs. got, end to end: the real trackers record a played-out run, the real calculator makes the forecast at
+ * its start, the real viewers work out what it got. Only the game, the order book and the store are stand-ins.
+ */
+
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    data: null,
+    inventory: [],
+    actions: [],
+    drinks: [],
+    listings: [],
+    mode: 'standard',
+    level: 120,
+    charId: 'char-1',
+}));
+const book = vi.hoisted(() => ({ prices: {} }));
+const settings = vi.hoisted(() => ({ values: {} }));
+const stored = vi.hoisted(() => ({}));
+const ledger = vi.hoisted(() => ({ ready: true, records: [] }));
+
+vi.mock('../../core/data-manager.js', () => {
+    const impl = {
+        characterData: {},
+        get characterItems() {
+            return game.inventory;
+        },
+        getInitClientData: () => game.data,
+        getItemDetails: (hrid) => game.data.itemDetailMap[hrid] || null,
+        getActionDetails: (hrid) => game.data.actionDetailMap[hrid] || null,
+        getSkills: () => [{ skillHrid: '/skills/alchemy', level: game.level, experience: 0 }],
+        getEquipment: () => new Map(),
+        getActionDrinkSlots: () => game.drinks,
+        getInventory: () => [...game.inventory, ...game.drinks.map((drink) => ({ ...drink, count: 99 }))],
+        getMarketListings: () => game.listings,
+        getHouseRooms: () => new Map(),
+        getCurrentActions: () => game.actions,
+        getCurrentCharacterId: () => game.charId,
+        getCurrentCharacterGameMode: () => game.mode,
+        getCommunityBuffLevel: () => 0,
+        getAchievementBuffFlatBoost: () => 0,
+        getPersonalBuffFlatBoost: () => 0,
+        on: () => {},
+        off: () => {},
+    };
+    return { default: new Proxy(impl, { get: (target, key) => (key in target ? target[key] : () => undefined) }) };
+});
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        getPrice: (hrid, level = 0) => {
+            const price = book.prices[level ? `${hrid}+${level}` : hrid];
+            if (!price) return null;
+            return typeof price === 'number' ? { ask: price, bid: price } : price;
+        },
+        isLoaded: () => true,
+        getDataAge: () => 0,
+        on: () => {},
+        off: () => {},
+    },
+}));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        getSettingValue: (key, fallback) => settings.values[key] ?? fallback,
+        isFeatureEnabled: () => true,
+        onSettingChange: () => () => {},
+        offSettingChange: () => {},
+        onSettingsLoaded: () => () => {},
+        COLOR_PROFIT: '#0f0',
+        COLOR_LOSS: '#f00',
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({
+    default: { on: () => {}, off: () => {}, onSocketEvent: () => {}, offSocketEvent: () => {} },
+}));
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: () => null,
+    getCustomPriceVersion: () => 0,
+}));
+vi.mock('../market/expected-value-calculator.js', () => ({
+    default: {
+        isInitialized: true,
+        getCachedValue: () => 40000,
+        calculateContainerValue: () => ({ expectedValue: 41000 }),
+        containerMissingCounts: new Map(),
+    },
+}));
+vi.mock('./alchemy-session-store.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    createAlchemySessionStore: (key) => ({
+        load: async () => structuredClone(stored[key] || []),
+        save: async (_scope, sessions) => {
+            stored[key] = structuredClone(sessions);
+        },
+        forget: () => {},
+    }),
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    tradeLedgerStore: () => ({
+        isInitialized: true,
+        isReady: () => ledger.ready,
+        getRecords: () => ledger.records,
+        hasUnreadRecords: () => false,
+    }),
+}));
+
+const { PHILOSOPHERS_STONE_ITEMS } = await import('../../__fixtures__/philosophers-stone-items.js');
+const { default: calculator } = await import('../market/alchemy-profit-calculator.js');
+const { transmuteHistoryTracker } = await import('./transmute-history-tracker.js');
+const { decomposeHistoryTracker } = await import('./decompose-history-tracker.js');
+const { coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
+const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
+const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
+const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
+const { alchemyHistoryViewer } = await import('./alchemy-history-viewer.js');
+const { sessionSplit, describeSplit, describePace, describeTotals } = await import('./alchemy-promise-view.js');
+const { promisedPerAttempt } = await import('./alchemy-promise-record.js');
+
+const TRACKERS = {
+    transmute: transmuteHistoryTracker,
+    decompose: decomposeHistoryTracker,
+    coinify: coinifyHistoryTracker,
+};
+const VIEWERS = { transmute: transmuteHistoryViewer, decompose: decomposeHistoryViewer, coinify: coinifyHistoryViewer };
+
+const STAR = '/items/star_fragment';
+const MIRROR = '/items/mirror_of_protection';
+const SWORD = '/items/cheese_sword';
+const MILK = '/items/holy_milk';
+const POUCH = '/items/bag_of_coins';
+const GEM = '/items/bulk_gem';
+const PRIME = '/items/prime_catalyst';
+const COIN = '/items/coin';
+const ESSENCE = '/items/enhancing_essence';
+const TEA = '/items/catalytic_tea';
+
+const action = (type) => ({
+    hrid: `/actions/alchemy/${type}`,
+    type: '/action_types/alchemy',
+    baseTimeCost: 20e9,
+    levelRequirement: { skillHrid: '/skills/alchemy', level: 1 },
+});
+const nameOf = (hrid) => game.data.itemDetailMap[hrid]?.name ?? hrid;
+
+beforeEach(() => {
+    vi.useRealTimers();
+    game.data = {
+        actionDetailMap: Object.fromEntries(
+            ['coinify', 'decompose', 'transmute'].map((type) => [`/actions/alchemy/${type}`, action(type)])
+        ),
+        itemDetailMap: {
+            ...structuredClone(PHILOSOPHERS_STONE_ITEMS),
+            [COIN]: { name: 'Coin' },
+            '/items/alchemy_essence': { name: 'Alchemy Essence' },
+            ...Object.fromEntries(
+                ['small', 'medium', 'large'].map((size) => [
+                    `/items/${size}_artisans_crate`,
+                    { name: `${size} crate`, isOpenable: true },
+                ])
+            ),
+            '/items/cheese': { name: 'Cheese', itemLevel: 1 },
+            [ESSENCE]: { name: 'Enhancing Essence' },
+            [PRIME]: { name: 'Prime Catalyst' },
+            [TEA]: {
+                name: 'Catalytic Tea',
+                consumableDetail: {
+                    cooldownDuration: 300e9,
+                    buffs: [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05, flatBoost: 0 }],
+                },
+            },
+            // Essence in the table as well as from the level, and one output listed twice
+            [SWORD]: {
+                name: 'Cheese Sword',
+                itemLevel: 10,
+                sellPrice: 50,
+                alchemyDetail: {
+                    bulkMultiplier: 1,
+                    isCoinifiable: true,
+                    decomposeItems: [
+                        { itemHrid: '/items/cheese', count: 6 },
+                        { itemHrid: '/items/cheese', count: 1 },
+                        { itemHrid: ESSENCE, count: 2 },
+                    ],
+                },
+            },
+            [MILK]: {
+                name: 'Holy Milk',
+                itemLevel: 20,
+                sellPrice: 30,
+                alchemyDetail: {
+                    bulkMultiplier: 10,
+                    isCoinifiable: true,
+                    decomposeItems: [{ itemHrid: '/items/cheese', count: 2 }],
+                },
+            },
+            [POUCH]: {
+                name: 'Bag of Coins',
+                itemLevel: 1,
+                sellPrice: 10,
+                alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: COIN, count: 5000 }] },
+            },
+            // Ten in, ten out, and it can hand all ten back
+            [GEM]: {
+                name: 'Bulk Gem',
+                itemLevel: 30,
+                sellPrice: 200,
+                alchemyDetail: {
+                    bulkMultiplier: 10,
+                    transmuteSuccessRate: 0.6,
+                    transmuteDropTable: [
+                        { itemHrid: GEM, dropRate: 0.3, minCount: 1, maxCount: 1 },
+                        { itemHrid: '/items/cheese', dropRate: 0.68, minCount: 1, maxCount: 1 },
+                        { itemHrid: MIRROR, dropRate: 0.02, minCount: 1, maxCount: 1 },
+                    ],
+                },
+            },
+        },
+        enhancementLevelTotalBonusMultiplierTable: [0],
+        levelExperienceTable: {},
+    };
+    Object.assign(game, { inventory: [], actions: [], drinks: [], listings: [], mode: 'standard', level: 120 });
+    book.prices = {
+        [STAR]: 5000,
+        [MIRROR]: 9_000_000,
+        '/items/sunstone': 400_000,
+        '/items/pearl': 9000,
+        '/items/amber': 12_000,
+        '/items/shard_of_protection': 60_000,
+        '/items/philosophers_stone': 200_000_000,
+        '/items/alchemy_essence': 200,
+        [SWORD]: 1700,
+        [`${SWORD}+3`]: 4000,
+        // Cheap on purpose: the tax floors to 5 of 6 here
+        '/items/cheese': 6,
+        [ESSENCE]: 300,
+        [MILK]: 40,
+        [POUCH]: 2900,
+        [GEM]: 700,
+        [PRIME]: 9000,
+        [TEA]: 5000,
+    };
+    settings.values = {};
+    for (const key of Object.keys(stored)) delete stored[key];
+    ledger.ready = true;
+    ledger.records = [];
+    for (const tracker of Object.values(TRACKERS)) {
+        tracker.activeSession = null;
+        tracker.characterId = 'char-1';
+    }
+});
+
+/** A repeatable source of chance */
+function dice(seed) {
+    let state = seed;
+    return () => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return state / 2147483648;
+    };
+}
+
+const row = (itemHrid, count, enhancementLevel = 0) => ({
+    id: `${itemHrid}+${enhancementLevel}`,
+    itemLocationHrid: '/item_locations/inventory',
+    itemHrid,
+    enhancementLevel,
+    count,
+});
+
+/**
+ * Play a run the way the server does: attempts in batches, each message holding the new total of every stack it moved.
+ * @returns {Promise<{tracker: Object, batch: Function, session: Function}>}
+ */
+async function run(kind, input, { level = 0, catalyst = null, seed = 1, owned = {} } = {}) {
+    const tracker = TRACKERS[kind];
+    const detail = game.data.itemDetailMap[input].alchemyDetail;
+    const roll = dice(seed);
+    const stacks = new Map();
+    const put = (hrid, lvl, count) => stacks.set(`${hrid}+${lvl}`, row(hrid, count, lvl));
+    put(COIN, 0, 1e9);
+    put(input, level, 1e6);
+    if (catalyst) put(catalyst, 0, 1e5);
+    const outputs = [...(detail.decomposeItems || []), ...(detail.transmuteDropTable || [])].map((o) => o.itemHrid);
+    for (const hrid of [...outputs, ESSENCE]) {
+        if (!stacks.has(`${hrid}+0`)) put(hrid, 0, owned[hrid] || 1);
+    }
+    game.inventory = [...stacks.values()];
+
+    let count = 0;
+    let slot = catalyst;
+    const queued = () => ({
+        id: 7,
+        actionHrid: `/actions/alchemy/${kind}`,
+        primaryItemHash: `char-1::/item_locations/inventory::${input}::${level}`,
+        secondaryItemHash: slot ? `char-1::/item_locations/inventory::${slot}::0` : '',
+        currentCount: count,
+        ordinal: 1,
+        isDone: false,
+    });
+    game.actions = [queued()];
+    await tracker.handleActionsUpdated();
+
+    const chance = () => {
+        const item = game.data.itemDetailMap[input];
+        const boost = calculator.catalystSuccessBonus(slot);
+        return calculator.baseSuccessRateFor(kind, item) * (1 + boost);
+    };
+    const batch = async (attempts) => {
+        const moved = new Map();
+        const move = (hrid, lvl, by) => {
+            const key = `${hrid}+${lvl}`;
+            const stack = { ...(stacks.get(key) || row(hrid, 0, lvl)) };
+            stack.count += by;
+            stacks.set(key, stack);
+            moved.set(key, stack);
+        };
+        for (let i = 0; i < attempts; i++) {
+            count += 1;
+            move(input, level, -detail.bulkMultiplier);
+            if (roll() >= chance()) continue;
+            if (slot) move(slot, 0, -1);
+            if (kind === 'coinify') {
+                move(COIN, 0, game.data.itemDetailMap[input].sellPrice * detail.bulkMultiplier * 5);
+            } else if (kind === 'decompose') {
+                for (const entry of detail.decomposeItems) move(entry.itemHrid, 0, entry.count * detail.bulkMultiplier);
+                const itemLevel = game.data.itemDetailMap[input].itemLevel;
+                if (level > 0) move(ESSENCE, 0, Math.round(2 * (0.5 + 0.1 * 1.05 ** itemLevel) * 2 ** level));
+            } else {
+                let pick = roll();
+                const drop = detail.transmuteDropTable.find((entry) => (pick -= entry.dropRate) < 0);
+                if (drop) move(drop.itemHrid, 0, drop.minCount * detail.bulkMultiplier);
+            }
+        }
+        game.inventory = [...stacks.values()];
+        await tracker.recordCompletion({ endCharacterAction: queued(), endCharacterItems: [...moved.values()] });
+    };
+    return {
+        tracker,
+        batch,
+        session: () => tracker.activeSession,
+        setCatalyst: (hrid) => {
+            slot = hrid;
+        },
+    };
+}
+
+const detailOf = (kind, session) => VIEWERS[kind].computeSessionProfit(session);
+const splitOf = (kind, session) => sessionSplit(session, detailOf(kind, session));
+
+/** The parts against the two ends, and nothing left that no rule explains */
+function expectAddsUp(split) {
+    const scale = Math.max(1, Math.abs(split.promised), Math.abs(split.got));
+    expect(Math.abs(split.promised + split.luck + split.prices + split.other - split.got) / scale).toBeLessThan(1e-9);
+    expect(Math.abs(split.unmatched) / scale).toBeLessThan(1e-9);
+}
+
+const SETUPS = [
+    ['a fragment that can hand itself back', 'transmute', STAR, {}],
+    ['a drop of many items', 'transmute', MIRROR, {}],
+    ['ten at a time, handing ten back, with a prime catalyst', 'transmute', GEM, { catalyst: PRIME }],
+    ['an enhanced item with essence twice over', 'decompose', SWORD, { level: 3 }],
+    ['ten at a time into one output', 'decompose', MILK, { catalyst: '/items/catalyst_of_decomposition' }],
+    ['a pouch of coins', 'decompose', POUCH, {}],
+    ['a coinify with a prime catalyst', 'coinify', MILK, { catalyst: PRIME }],
+    ['an enhanced coinify', 'coinify', SWORD, { level: 3 }],
+];
+
+describe.each(SETUPS)('%s', (_name, kind, input, options) => {
+    beforeEach(() => {
+        book.prices['/items/catalyst_of_decomposition'] = 1500;
+    });
+
+    test('the forecast is the calculator’s own profit per attempt for the running catalyst', async () => {
+        const played = await run(kind, input, options);
+        const choice = !options.catalyst ? 'none' : options.catalyst === PRIME ? 'prime' : 'typeSpecific';
+        const quoted =
+            kind === 'transmute'
+                ? calculator.calculateTransmuteProfit(input, false, null, choice)
+                : kind === 'coinify'
+                  ? calculator.calculateCoinifyProfit(input, options.level || 0, false, null, null, choice)
+                  : calculator.calculateDecomposeProfit(input, options.level || 0, false, null, null, choice);
+        const { promise } = played.session();
+        expect(promise.none).toBeUndefined();
+        expect(promisedPerAttempt(promise)).toBeCloseTo(quoted.netProfitPerAttempt, 6);
+        expect(promise.panelPerHour).toBeCloseTo(quoted.profitPerHour, 4);
+        expect(promise.attemptsPerHour).toBeCloseTo(quoted.actionsPerHour, 6);
+    });
+
+    test('with prices that never move, the whole gap is luck', async () => {
+        const played = await run(kind, input, { ...options, seed: 11 });
+        for (let i = 0; i < 12; i++) await played.batch(9);
+        const split = splitOf(kind, played.session());
+        expect(split.state).toBe('split');
+        expectAddsUp(split);
+        const scale = Math.max(1, Math.abs(split.promised));
+        expect(Math.abs(split.prices) / scale).toBeLessThan(1e-9);
+        expect(Math.abs(split.other) / scale).toBeLessThan(1e-9);
+        expect(split.reasons).toEqual([]);
+        expect(split.luck).not.toBe(0);
+    });
+
+    test('random runs under moving prices add up, and what no rule explains is nothing', async () => {
+        const drift = dice(99);
+        for (let seed = 1; seed <= 12; seed++) {
+            TRACKERS[kind].activeSession = null;
+            const before = { ...book.prices };
+            const played = await run(kind, input, { ...options, seed: seed * 7919 });
+            const batches = 1 + Math.floor(drift() * 8);
+            for (let i = 0; i < batches; i++) {
+                for (const hrid of Object.keys(book.prices)) {
+                    book.prices[hrid] = Math.max(1, Math.round(before[hrid] * (0.6 + drift() * 0.8)));
+                }
+                await played.batch(1 + Math.floor(drift() * 20));
+            }
+            const split = splitOf(kind, played.session());
+            expect(split.state).toBe('split');
+            expectAddsUp(split);
+            book.prices = before;
+        }
+    });
+});
+
+test('a price that moved is Prices, not luck, on both sides', async () => {
+    const played = await run('decompose', POUCH);
+    await played.batch(1);
+    book.prices[POUCH] = 3000;
+    await played.batch(40);
+    const split = splitOf('decompose', played.session());
+    // 100 coins more for each of the 40 pouches
+    expect(split.prices).toBeCloseTo(-4000, 6);
+    expectAddsUp(split);
+});
+
+test('a cheap output’s tax rounding is not called a price move', async () => {
+    const played = await run('decompose', MILK);
+    await played.batch(30);
+    book.prices['/items/cheese'] = 7;
+    await played.batch(30);
+    const session = played.session();
+    const split = splitOf('decompose', session);
+    const { count, totalValue } = session.results['/items/cheese'];
+    expect(split.prices).toBeCloseTo((totalValue - count * 6) * 0.96, 6);
+    expectAddsUp(split);
+});
+
+describe('what makes a split impossible is said, never guessed', () => {
+    const text = (split) =>
+        describeSplit(split, nameOf)
+            .map((line) => `${line.label} ${line.value ?? ''} ${line.note ?? ''}`)
+            .join('\n');
+
+    test('an output with no price at the start: no forecast, and it is named', async () => {
+        delete book.prices['/items/amber'];
+        const played = await run('transmute', STAR);
+        expect(played.session().promise).toMatchObject({ none: 'unpriced', items: ['/items/amber'] });
+        await played.batch(60);
+        const split = splitOf('transmute', played.session());
+        expect(split.state).toBe('none');
+        expect(text(split)).toContain('Amber had no price when the run started');
+        expect(text(split)).not.toMatch(/\b0\b/);
+    });
+
+    test('an unpriced input or catalyst is named too', async () => {
+        delete book.prices[STAR];
+        expect((await run('transmute', STAR)).session().promise).toMatchObject({ none: 'unpriced', items: [STAR] });
+        transmuteHistoryTracker.activeSession = null;
+        book.prices[STAR] = 5000;
+        delete book.prices[PRIME];
+        const played = await run('transmute', STAR, { catalyst: PRIME });
+        expect(played.session().promise).toMatchObject({ none: 'unpriced', items: [PRIME] });
+    });
+
+    test('an unpriced bonus drop only takes away the panel’s hourly figure', async () => {
+        delete book.prices['/items/alchemy_essence'];
+        const { promise } = (await run('transmute', STAR)).session();
+        expect(promise.none).toBeUndefined();
+        expect(promise.panelPerHour).toBeUndefined();
+    });
+
+    test('an output that lost its price during the run: promised, but not compared', async () => {
+        const played = await run('decompose', SWORD);
+        delete book.prices['/items/cheese'];
+        await played.batch(20);
+        const split = splitOf('decompose', played.session());
+        expect(split.state).toBe('incomplete');
+        expect(text(split)).toContain('Not compared: an output had no price');
+    });
+
+    test('another catalyst during the run: the whole gap is Other, with the reason', async () => {
+        const played = await run('transmute', GEM, { catalyst: PRIME });
+        await played.batch(30);
+        played.setCatalyst(null);
+        await played.batch(30);
+        const split = splitOf('transmute', played.session());
+        expect(split.state).toBe('unsplit');
+        expect(split.other).toBeCloseTo(split.got - split.promised, 6);
+        expect(text(split)).toContain('the catalyst was changed during the run');
+        expect(text(split)).not.toContain('Luck');
+    });
+
+    test('a tea that ran out: the luck line does not call it luck', async () => {
+        game.drinks = [{ itemHrid: TEA }];
+        const played = await run('transmute', GEM);
+        await played.batch(60);
+        expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
+        game.drinks = [];
+        await played.batch(60);
+        const split = splitOf('transmute', played.session());
+        expect(split.rateMoved).toBe(true);
+        expect(text(split)).toContain('your success chance changed during the run');
+        expect(text(split)).not.toContain('normal luck');
+        expectAddsUp(split);
+    });
+
+    test('a last message read after the run left the queue does not look like a changed chance', async () => {
+        const played = await run('transmute', GEM);
+        await played.batch(30);
+        game.actions = [];
+        game.drinks = [{ itemHrid: TEA }];
+        await played.batch(30);
+        expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
+    });
+
+    test('a pricing mode changed on the sell side only is said on the Prices line', async () => {
+        for (const [hrid, price] of Object.entries(book.prices)) book.prices[hrid] = { ask: price, bid: price * 0.8 };
+        settings.values.profitCalc_pricingMode = 'conservative';
+        const played = await run('decompose', SWORD);
+        await played.batch(20);
+        expect(text(splitOf('decompose', played.session()))).not.toContain('pricing mode');
+        settings.values.profitCalc_pricingMode = 'hybrid';
+        await played.batch(20);
+        const split = splitOf('decompose', played.session());
+        expect(split.modeMoved).toBe(true);
+        expect(text(split)).toContain('the pricing mode was changed during the run');
+        expectAddsUp(split);
+    });
+
+    test('a panel that leaves the sell tax out: the tax is Other, not Prices', async () => {
+        settings.values.profitCalc_excludeSellTax = true;
+        const played = await run('decompose', SWORD);
+        await played.batch(60);
+        const split = splitOf('decompose', played.session());
+        expect(split.prices).toBeCloseTo(0, 6);
+        expect(split.reasons).toEqual(['tax']);
+        expect(split.other).toBeLessThan(0);
+        expectAddsUp(split);
+    });
+
+    test('an enhanced item put into a transmute has no forecast', async () => {
+        book.prices[`${GEM}+2`] = 9000;
+        const played = await run('transmute', GEM, { level: 2 });
+        await played.batch(5);
+        expect(played.session().promise.none).toBe('enhanced');
+    });
+
+    test('an Iron Cow run is split at its own valuation, with no tax', async () => {
+        game.mode = 'ironcow';
+        const played = await run('decompose', SWORD);
+        await played.batch(60);
+        const split = splitOf('decompose', played.session());
+        expect(split.state).toBe('split');
+        expect(split.reasons).toEqual([]);
+        expect(split.promise.outputs['/items/cheese'].net).toBe(split.promise.outputs['/items/cheese'].price);
+        expectAddsUp(split);
+    });
+
+    test('a session from before forecasts were saved says nothing', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(60);
+        const session = structuredClone(played.session());
+        delete session.promise;
+        expect(splitOf('transmute', session)).toBeNull();
+    });
+
+    test('a malformed forecast is no forecast, and never throws', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(10);
+        for (const promise of [{}, { outputs: { x: null }, rate: 1 }, { rate: 'high', outputs: {} }]) {
+            const session = { ...played.session(), promise };
+            expect(splitOf('transmute', session).state).toBe('none');
+        }
+    });
+});
+
+describe('the forecast in the first moments of a run', () => {
+    test('is renewed by the first message, before any attempt counts, and keeps what was owned', async () => {
+        delete book.prices['/items/amber'];
+        const played = await run('transmute', STAR, { owned: { '/items/pearl': 40 } });
+        expect(played.session().promise.none).toBe('unpriced');
+        book.prices['/items/amber'] = 12_000;
+        await played.batch(3);
+        expect(played.session().promise.none).toBeUndefined();
+        const at = played.session().promise.at;
+        book.prices['/items/amber'] = 99_000;
+        await played.batch(3);
+        expect(played.session().promise.outputs['/items/amber'].price).toBe(12_000);
+        expect(played.session().promise.at).toBe(at);
+    });
+
+    test('is not renewed once the first message is long after the start', async () => {
+        const played = await run('transmute', STAR);
+        played.session().startTime -= 10 * 60_000;
+        book.prices['/items/amber'] = 99_000;
+        await played.batch(3);
+        expect(played.session().promise.outputs['/items/amber'].price).toBe(12_000);
+    });
+
+    test('a run begun on a build that saved none is not given one later', async () => {
+        const played = await run('transmute', STAR);
+        delete played.session().promise;
+        await played.batch(3);
+        expect(played.session().promise).toBeUndefined();
+    });
+
+    test('counts what is owned in the inventory and in open sell listings', async () => {
+        game.listings = [
+            {
+                id: 5,
+                isSell: true,
+                status: '/market_listing_status/active',
+                itemHrid: '/items/pearl',
+                enhancementLevel: 0,
+                orderQuantity: 30,
+                filledQuantity: 10,
+                unclaimedItemCount: 0,
+            },
+        ];
+        const played = await run('transmute', STAR, { owned: { '/items/pearl': 40 } });
+        expect(played.session().promise.held['/items/pearl']).toBe(60);
+    });
+});
+
+test('a forecast failure never stops a session from being recorded', async () => {
+    const broken = vi.spyOn(calculator, 'calculateTransmuteProfit').mockImplementation(() => {
+        throw new Error('no');
+    });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const played = await run('transmute', STAR);
+    await played.batch(12);
+    expect(played.session().totalAttempts).toBe(12);
+    expect(played.session().promise.none).toBe('unavailable');
+    expect(stored.transmuteSessions).toHaveLength(1);
+    broken.mockRestore();
+    quiet.mockRestore();
+});
+
+test('the hourly line keeps speed out of the split', async () => {
+    const played = await run('transmute', STAR);
+    await played.batch(100);
+    const session = played.session();
+    session.lastActivityTime = session.startTime + 3_600_000;
+    const split = splitOf('transmute', session);
+    const line = describePace(session, detailOf('transmute', session), split, { actionTime: 0, efficiency: 0 });
+    expect(line.note).toContain(`at ${Math.round(session.promise.attemptsPerHour)} attempts`);
+    expect(line.note).toContain('at 100 attempts');
+    expect(line.note).toContain('The alchemy panel said');
+});
+
+describe('in the history windows', () => {
+    const draw = (kind, sessions) => {
+        const viewer = VIEWERS[kind];
+        viewer.createModal();
+        viewer.sessions = sessions;
+        viewer.profitCache = new Map();
+        viewer.applyFilters();
+        viewer.renderTable();
+        return viewer.modal;
+    };
+    const close = (kind) => {
+        VIEWERS[kind].disable();
+        document.body.innerHTML = '';
+    };
+
+    test.each([
+        ['transmute', STAR],
+        ['decompose', SWORD],
+        ['coinify', MILK],
+    ])('%s: a tap opens and closes the block, and it survives a redraw', async (kind, input) => {
+        const played = await run(kind, input);
+        await played.batch(80);
+        const session = structuredClone(played.session());
+        const modal = draw(kind, [session]);
+        const toggle = () => modal.querySelector('.mwi-alchemy-promise-toggle');
+        expect(modal.querySelector('.mwi-alchemy-promise')).toBeNull();
+        toggle().click();
+        const block = modal.querySelector('.mwi-alchemy-promise');
+        for (const label of ['Promised', 'Luck', 'Prices', 'Got', 'Per hour'])
+            expect(block.textContent).toContain(label);
+        expect(block.querySelectorAll('[title]')).toHaveLength(0);
+        // The table's cells do not wrap; the block has to
+        expect(block.style.whiteSpace).toBe('normal');
+        expect(block.style.width).toContain('100vw');
+        VIEWERS[kind].renderTable();
+        expect(modal.querySelectorAll('.mwi-alchemy-promise')).toHaveLength(1);
+        toggle().click();
+        expect(modal.querySelector('.mwi-alchemy-promise')).toBeNull();
+        close(kind);
+        alchemyHistoryViewer.unregister(kind);
+    });
+
+    test('an old session has no button, and the totals say how many are left out', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(80);
+        const known = structuredClone(played.session());
+        const old = { ...structuredClone(known), id: 'old', startTime: known.startTime - 9e8 };
+        old.lastActivityTime = old.startTime + 1000;
+        delete old.promise;
+        const unpriced = { ...structuredClone(known), id: 'none', promise: { at: 1, none: 'unpriced', items: [] } };
+        unpriced.startTime = known.startTime - 5e8;
+        unpriced.lastActivityTime = unpriced.startTime + 1000;
+        const modal = draw('transmute', [old, unpriced, known]);
+        expect(modal.querySelectorAll('.mwi-alchemy-promise-toggle')).toHaveLength(2);
+        const line = modal.querySelector('.mwi-alchemy-promise-totals').textContent;
+        expect(line).toContain('Promised vs. got, 1 session:');
+        expect(line).toContain('Left out: 1 from before forecasts were saved, 1 with a missing price');
+        close('transmute');
+    });
+
+    test('with no forecast in view there is no totals line', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(5);
+        const old = structuredClone(played.session());
+        delete old.promise;
+        expect(describeTotals([old], (session) => detailOf('transmute', session))).toBeNull();
+    });
+
+    test('the selling line reads the character’s own sales', async () => {
+        const played = await run('decompose', SWORD);
+        await played.batch(80);
+        const session = structuredClone(played.session());
+        const made = session.results['/items/cheese'].count;
+        ledger.records = [
+            {
+                t: session.startTime + 5,
+                itemHrid: '/items/cheese',
+                enhancementLevel: 0,
+                side: 'sell',
+                quantity: made + 1,
+                price: 6,
+                coins: (made + 1) * 5,
+                listingId: 1,
+            },
+        ];
+        // All the cheese is sold; the one owned before the run went first
+        game.inventory = game.inventory.map((r) => (r.itemHrid === '/items/cheese' ? { ...r, count: 0 } : r));
+        const modal = draw('decompose', [session]);
+        modal.querySelector('.mwi-alchemy-promise-toggle').click();
+        await vi.waitFor(() => expect(modal.textContent).toContain('Selling'));
+        const block = modal.querySelector('.mwi-alchemy-promise').lastElementChild.textContent;
+        expect(block).toMatch(/sold about \d+% for/);
+        expect(block).toContain('at the booked price');
+        expect(block).toContain('you already owned');
+        close('decompose');
+
+        ledger.ready = false;
+        const again = draw('decompose', [session]);
+        again.querySelector('.mwi-alchemy-promise-toggle').click();
+        await vi.waitFor(() => expect(again.textContent).toContain('the trade ledger is off or not loaded'));
+        expect(again.textContent).not.toContain('0% ');
+        close('decompose');
+    });
+});

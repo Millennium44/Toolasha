@@ -57,6 +57,7 @@ import {
     saveIncludePreFix,
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
+import { attachPromise, createPromiseViewState, renderPromiseTotals } from './alchemy-promise-view.js';
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
@@ -168,6 +169,8 @@ class TransmuteHistoryViewer {
         // Computed profit per session id — kept out of the session objects so
         // it is never persisted back to storage
         this.profitCache = new Map();
+        /** Which sessions have their "Promised vs. got" block open, and the sales matched for them */
+        this.promiseView = createPromiseViewState();
 
         // Whether the totals table sums sessions recorded before the 2026-09-23
         // tracker fix; remembered per window, read on open
@@ -214,6 +217,7 @@ class TransmuteHistoryViewer {
             this.importInput = null;
         }
         this.timerRegistry.clearAll();
+        this.promiseView = createPromiseViewState();
         this.isInitialized = false;
     }
 
@@ -231,6 +235,7 @@ class TransmuteHistoryViewer {
         // Torn down (character switch, feature off) while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
         if (!this.isInitialized) return;
+        this.promiseView = createPromiseViewState();
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
@@ -675,6 +680,14 @@ class TransmuteHistoryViewer {
                 row.appendChild(deleteCell);
 
                 tbody.appendChild(row);
+                attachPromise(row, {
+                    session,
+                    detail: profitDetail,
+                    timing: this.getTiming(session.inputItemHrid),
+                    columns: columns.length,
+                    nameOf: (hrid) => this.getItemName(hrid),
+                    state: this.promiseView,
+                });
             });
         }
 
@@ -1001,6 +1014,11 @@ class TransmuteHistoryViewer {
                     ? 'Every session in view was recorded before the fix — tick the box above to include them.'
                     : null,
         });
+        renderPromiseTotals(
+            container,
+            totalsSessions(this.filteredSessions, this.includePreFix),
+            (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+        );
     }
 
     /**
