@@ -118,7 +118,7 @@ function getLiveOnlyEnhancingBonuses({ includeAchievement = true } = {}) {
  * @param {{equipment: Map, drinks: Array}|null} [options.actionContext=null] - Detect from this gear
  *   and these drinks (a queued row's loadout) instead of the per-skill default pick. The detected
  *   (auto) path reads all of it; manual parameters describe a bench the player typed in, and take
- *   only the talisman Specials (Conservation, Epiphany) off it, which are worn, never typed.
+ *   only the talisman lines off it, which are worn, never typed.
  * @returns {Object} Enhancement parameters for simulator, tagged with `paramsSource`
  *   ('auto' | 'manual') and `manualOverrides` (labels of edited fields)
  */
@@ -916,6 +916,25 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         });
     }
 
+    // Talismans are worn, not typed into the simulator: a manual bench takes the character's own, and the Pro kit takes
+    // none (it describes a professional's bench, not this character's belt)
+    const talismans = useShippedDefaults ? NO_TALISMANS : ownEnhancingTalismans(actionContext);
+    if (talismans.speed > 0 || talismans.rareFind > 0 || talismans.experience > 0) {
+        equipmentSpeedBonus += talismans.speed;
+        equipmentRareFind += talismans.rareFind;
+        equipmentExperience += talismans.experience;
+        equipmentSkillExperience += talismans.skillExperience;
+        slotBreakdown.push({
+            name: 'Talismans',
+            enhancementLevel: 0,
+            success: 0,
+            speed: talismans.speed,
+            rareFind: talismans.rareFind,
+            experience: talismans.experience,
+            skillExperience: talismans.skillExperience,
+        });
+    }
+
     // --- COMMUNITY BUFF ---
     const communityBuff = getGear('enhanceSim_communityBuff', { enabled: true, level: 1 }, 'Community buff');
     let communityBuffLevel;
@@ -1031,9 +1050,8 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         skillExperienceBonus: skillExperienceBonus,
         guzzlingBonus: guzzlingBonus,
         blessedTeaBonus: getBlessedTeaBonus(itemDetailMap), // Double-jump chance from item data
-        // Talisman Specials are worn, not typed into the simulator: a manual bench takes the character's own, and the
-        // Pro kit takes none (it describes a professional's bench, not this character's belt)
-        ...(useShippedDefaults ? { conservation: 0, epiphany: 0 } : ownEnhancingSpecials(actionContext)),
+        conservation: talismans.conservation,
+        epiphany: talismans.epiphany,
         teas: teas,
 
         // Display info for manual mode
@@ -1096,22 +1114,36 @@ function getGearSlotBonus(itemHrid, enhancementLevel, itemDetailMap) {
     };
 }
 
+const NO_TALISMANS = Object.freeze({
+    speed: 0,
+    rareFind: 0,
+    experience: 0,
+    skillExperience: 0,
+    conservation: 0,
+    epiphany: 0,
+});
+
 /**
- * The character's own enhancing Specials (talisman lines), read off the given gear (a queued row's loadout), else
+ * What the character's own talisman lines give an enhance, read off the given gear (a queued row's loadout), else
  * off the gear resolveActionContext picks: the running enhance's own loadout (the worn kit for No Loadout), else
  * the skill's default loadout.
  * @param {{equipment: Map}|null} [actionContext=null] - The gear to read the lines off
- * @returns {{conservation: number, epiphany: number}} Chances as decimals; 0 with no talisman line (or off the test
- *   server, where there are no talismans)
+ * @returns {{speed: number, rareFind: number, experience: number, skillExperience: number, conservation: number,
+ *   epiphany: number}} The gear-like lines in percent, as {@link getGearSlotBonus} gives them; the Specials' chances as
+ *   decimals. All 0 with no talisman line
  */
-function ownEnhancingSpecials(actionContext = null) {
+function ownEnhancingTalismans(actionContext = null) {
     try {
         const { equipment } = actionContext ?? resolveActionContext('/action_types/enhancing');
         return {
+            speed: talismanStat(equipment, 'enhancingSpeed', 'skillingSpeed') * 100,
+            rareFind: talismanStat(equipment, 'enhancingRareFind', 'skillingRareFind') * 100,
+            experience: talismanStat(equipment, 'enhancingExperience', 'skillingExperience') * 100,
+            skillExperience: talismanStat(equipment, 'enhancingExperience') * 100,
             conservation: talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation),
             epiphany: talismanStat(equipment, SKILLING_SPECIAL_STATS.epiphany),
         };
     } catch {
-        return { conservation: 0, epiphany: 0 };
+        return NO_TALISMANS;
     }
 }

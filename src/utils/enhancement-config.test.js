@@ -624,6 +624,56 @@ describe('the enhancing talisman Specials (Conservation and Epiphany)', () => {
     });
 });
 
+describe('the talisman lines an enhance reads like gear (speed, experience, rare find)', () => {
+    // Skilling Speed G3 and Enhancing Speed G2, Skilling Experience G1 and Enhancing Experience G3, Rare Find G2: the
+    // names and values `talismanModifierDetailMap` gives them
+    const LINES = {
+        skillingSpeed: 0.02,
+        enhancingSpeed: 0.03,
+        skillingExperience: 0.01,
+        enhancingExperience: 0.04,
+        skillingRareFind: 0.045,
+    };
+    const worn = (noncombat) => talismanModule.attachTalismanBonuses(new Map(), { noncombat, buffs: {}, combat: {} });
+
+    beforeEach(() => {
+        character.settings = { enhanceSim_autoDetect: false, ...SHIPPED };
+    });
+    afterEach(() => {
+        character.equipment = new Map();
+    });
+
+    test('an untouched manual bench counts them, as detection does', () => {
+        character.equipment = worn(LINES);
+        const manual = getEnhancingParams();
+        const detected = getAutoDetectedParams();
+
+        expect(manual.equipmentSpeedBonus).toBeCloseTo(5, 9);
+        for (const field of [
+            'speedBonus',
+            'rareFindBonus',
+            'experienceBonus',
+            'wisdomExperienceBonus',
+            'skillExperienceBonus',
+        ]) {
+            expect(manual[field], field).toBeCloseTo(detected[field], 9);
+        }
+        // The panel's per-item list still adds up to its Equipment line
+        expect(manual.slotBreakdown.reduce((sum, slot) => sum + slot.speed, 0)).toBeCloseTo(5, 9);
+    });
+
+    test("a queued row's own gear is read, and the pro kit takes none", () => {
+        const pro = getProRatesParams().speedBonus;
+        const row = { equipment: worn(LINES), drinks: [] };
+        expect(getEnhancingParams({ actionContext: row }).speedBonus - getEnhancingParams().speedBonus).toBeCloseTo(
+            5,
+            9
+        );
+        character.equipment = worn(LINES);
+        expect(getProRatesParams().speedBonus).toBe(pro);
+    });
+});
+
 describe('the detection memo', () => {
     test("misses when the buff state version moves (the running action's loadout id changed)", async () => {
         let version = 1;
