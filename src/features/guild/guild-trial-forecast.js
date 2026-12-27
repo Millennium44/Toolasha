@@ -38,12 +38,12 @@
  *
  * ## What a forecast is allowed to be built on
  *
- * Three sources, ranked, and every result carries which one it used:
- *
  * 1. **Measured** — the party's own DPS or fill rate, off this trial.
- * 2. **Estimated** — summed from the loadouts captured for the members who
- *    signed up, for a combat trial that has not started. Rough, and captioned.
- * 3. **Nothing** — reported as unavailable, never as zero.
+ * 2. **Nothing** — reported as unavailable, never as zero.
+ *
+ * Not the captured loadouts. A sheet's `autoAttackDamage` is a bonus on the weapon's own hit (0.69 is +69%, a mage's
+ * is -0.5), not an amount; summed as one, a whole party came to a few points a second, and every fight read as
+ * clearing nothing more. A real figure needs the hit, the boss's armor and every ability: the combat simulator's work.
  */
 
 import {
@@ -154,33 +154,6 @@ export function trialWave(name, clientData) {
     }
 
     return monsters.length ? { hrid, monsters, baseHp, count: monsters.length } : null;
-}
-
-/**
- * A rough damage estimate for a party, from the loadouts that have been captured.
- *
- * Deliberately crude and labelled as such. A real answer is the combat
- * simulator's, which needs a full unit on both sides and a worker to run it in;
- * what this does is add up what each member's own sheet says their auto-attack
- * is worth per second and call the result an estimate. It is here so that a
- * trial which has not started can say *something* honest about whether the party
- * is in the right order of magnitude, and it must never be presented as measured.
- *
- * @param {Array<Object>} loadouts - Snapshots from `guild-loadouts.js`
- * @returns {{dps: number|null, members: number}} The estimate and how many it covers
- */
-export function estimatePartyDamage(loadouts) {
-    let dps = 0;
-    let members = 0;
-
-    for (const loadout of loadouts || []) {
-        const own = autoAttackDps(loadout?.stats);
-        if (own === null) continue;
-        dps += own;
-        members += 1;
-    }
-
-    return { dps: members ? dps : null, members };
 }
 
 /**
@@ -476,17 +449,16 @@ export function forecastSkillingTier({
  * @param {Object} [input.clientData] - `initClientData`, for the monster sheets
  * @param {string} [input.name] - The trial's name
  * @param {number} [input.participants] - Members signed up
- * @param {Array<Object>} [input.loadouts] - Captured loadouts for the party
  * @param {number|null} [input.measuredDps] - Party DPS the trial itself produced
+ * @param {boolean} [input.scheduled] - The trial has not started, so whatever rate is held is the last cycle's
  * @returns {{tier: number|null, tiersCleared: number, source: string, limitedBy: string,
- *   coverage: {known: number, of: number}|null, reason: string|null}} The forecast
+ *   reason: string|null}} The forecast
  */
 export function forecastTrial({
-    analysis: read,
+    analysis,
     clientData = null,
     name = '',
     participants = 0,
-    loadouts = [],
     measuredDps = null,
     scheduled = false,
 } = {}) {
@@ -495,19 +467,13 @@ export function forecastTrial({
         tiersCleared: 0,
         source: 'none',
         limitedBy: 'unknown',
-        coverage: null,
         reason,
     });
 
-    // A trial that has not started has no live tier or clock to read — but it
-    // does not need one: every trial opens on tier 1 with the whole hour ahead
-    // of it, which is exactly the case this module's ladder walk was built for.
-    // The skilling gate below still holds (nothing is measured before the
-    // start), so a scheduled forecast is the combat estimate off captured
-    // loadouts, priced from the game's own tier data.
     // Whatever the card's record still holds is the last cycle's: its tier, its
-    // bar and its banked count belong to a trial that is over.
-    const analysis = scheduled ? { kind: read?.kind, tier: 1, timeLeftMs: TRIAL_DURATION_MS } : read;
+    // bar, its rate and its banked count belong to a trial that is over.
+    if (scheduled) return nothing('nothing is measured until the trial starts');
+
     const tier = Number.isFinite(analysis?.tier) ? analysis.tier : null;
     const clockMs = Number.isFinite(analysis?.timeLeftMs) ? analysis.timeLeftMs : null;
     if (tier === null) return nothing('the tier is not known — open the Trials tab once');
@@ -561,7 +527,6 @@ export function forecastTrial({
             tier: total > 0 ? total : null,
             tiersCleared: total,
             source: 'measured',
-            coverage: null,
             reason: null,
             decline,
         };
@@ -570,10 +535,10 @@ export function forecastTrial({
     const wave = trialWave(name, clientData);
     if (!wave) return nothing('this trial’s monsters are not in the game data this script can read');
 
-    const measured = Number.isFinite(measuredDps) && measuredDps > 0 ? measuredDps : null;
-    const estimate = measured === null ? estimatePartyDamage(loadouts) : null;
-    const dps = measured ?? estimate?.dps ?? null;
-    if (!dps) return nothing('no party damage measured, and no loadouts captured to estimate one from');
+    const dps = Number.isFinite(measuredDps) && measuredDps > 0 ? measuredDps : null;
+    if (!dps) {
+        return nothing('no party damage measured yet, and captured loadouts do not say enough to work it out');
+    }
 
     const walk = forecastCombatTier({
         baseHp: wave.baseHp,
@@ -612,8 +577,7 @@ export function forecastTrial({
         tier: total > 0 ? total : null,
         tiersCleared: total,
         range,
-        source: measured === null ? 'estimated' : 'measured',
-        coverage: estimate ? { known: estimate.members, of: Math.max(estimate.members, participants) } : null,
+        source: 'measured',
         reason: null,
     };
 }

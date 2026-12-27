@@ -7858,23 +7858,6 @@ describe('the expected-tier row', () => {
         expect(html).toContain('held flat, ignoring the slowdown');
     });
 
-    test('an estimated one says how many loadouts it rests on', () => {
-        const html = renderTrialBlock(analyseTrial(record({ tier: 2 }), {}), 8, breakdown, {
-            phase: 'live',
-            forecast: {
-                tier: 4,
-                tiersCleared: 4,
-                source: 'estimated',
-                limitedBy: 'time',
-                coverage: { known: 3, of: 8 },
-            },
-        });
-
-        expect(html).toContain('4 tiers → T4');
-        expect(html).toContain('3 of 8 members');
-        expect(html).toContain('rough shape rather than a measurement');
-    });
-
     test('a long fight is reported as enraged, not as impossible', () => {
         // Enrage is a stacking buff — one stack a minute to ten, +10% accuracy
         // and +10% damage each — so a fight past ten minutes is dangerous
@@ -8785,12 +8768,11 @@ describe('a combat trial only mates joined', () => {
         expect(bare).toContain('Last tier');
     });
 
-    test('a loadout estimate does not overrule the walk timed from its clears', async () => {
+    test('a fight nobody here measured is walked from its clears, captured loadouts or not', async () => {
         game.clientData = clientData;
         const capture = (await import('./guild-loadout-capture.js')).default;
-        // A captured sheet whose auto-attack alone is a few hundred a second
         vi.spyOn(capture, 'seen').mockReturnValue([
-            { name: 'Mate', stats: { attackInterval: 3_000_000_000, autoAttackDamage: 900 } },
+            { name: 'Mate', stats: { attackInterval: 2_966_101_694, autoAttackDamage: 0.6912 } },
         ]);
         const record = badger();
         const analysis = analyseTrial(record, { phase: 'live', participants: 36, timeLeftMs: 57 * 60_000, now });
@@ -8803,17 +8785,6 @@ describe('a combat trial only mates joined', () => {
             bankedTiers: 7,
         });
         const forecast = guildTrials._forecast({ name: 'Trial Badger', kind: 'combat' }, analysis, 36, 'live', timing);
-
-        // What the card drew before: the loadout guess, banked 7 and not one more
-        const guessed = forecastTrial({
-            analysis,
-            clientData,
-            name: 'Trial Badger',
-            participants: 36,
-            loadouts: capture.seen(),
-            measuredDps: null,
-        });
-        expect(guessed).toMatchObject({ source: 'estimated', tier: 7 });
 
         expect(forecast.source).toBe('tier-timing');
         expect(forecast.tier).toBe(timing.expectedTier);
@@ -8834,122 +8805,39 @@ describe('a combat trial only mates joined', () => {
         expect(timing.range.high).toBeGreaterThanOrEqual(timing.expectedTier);
     });
 
-    test('a scheduled trial whose forecast is too early to say does not print a bare tier', () => {
-        const forecast = {
-            tier: 9,
-            tiersCleared: 9,
-            source: 'estimated',
-            limitedBy: 'time',
-            range: { low: 0, high: 9, point: 9, early: true },
-        };
-        const html = renderTrialBlock(
-            analyseTrial(badger(), { phase: 'scheduled', participants: 0, now }),
-            0,
-            undefined,
-            { phase: 'scheduled', forecast }
-        );
-        expect(html).toContain('If it started now');
-        expect(html).toContain('too early to say');
-        expect(html).not.toContain('~T9');
-        const settled = renderTrialBlock(
-            analyseTrial(badger(), { phase: 'scheduled', participants: 0, now }),
-            0,
-            undefined,
-            { phase: 'scheduled', forecast: { ...forecast, range: null } }
-        );
-        expect(settled).toContain('~T9');
-    });
-
-    test('a scheduled trial is forecast only from the loadouts of members signed up for it', async () => {
+    test('a fight nobody measured says it is not projectable, not that it ends where it stands', async () => {
         game.clientData = clientData;
         const capture = (await import('./guild-loadout-capture.js')).default;
         const seen = vi
             .spyOn(capture, 'seen')
-            .mockReturnValue([{ name: 'Mate', stats: { attackInterval: 3_000_000_000, autoAttackDamage: 900 } }]);
-        const tile = { name: 'Trial Badger', kind: 'combat' };
-        const scheduledAnalysis = analyseTrial(badger(), { phase: 'scheduled', participants: 0, now });
-        const savedMembers = game.members;
-        const savedWeek = game.currentWeek;
+            .mockReturnValue([{ name: 'Mate', stats: { attackInterval: 2_966_101_694, autoAttackDamage: 0.6912 } }]);
         try {
-            // Just rolled over: nobody has signed up, so last week's captured loadouts forecast nothing
-            game.currentWeek = '2026-10-15T00:00:00Z';
-            game.members = [];
-            const none = guildTrials._forecast(tile, scheduledAnalysis, 0, 'scheduled', null);
-            expect(none?.tier ?? null).toBeNull();
-            expect(
-                renderTrialBlock(scheduledAnalysis, 0, undefined, { phase: 'scheduled', forecast: none })
-            ).not.toContain('If it started now');
-
-            // Mate signs up for the Badger: now the Badger has a party to estimate from
-            game.members = [
-                {
-                    characterID: 1,
-                    name: 'Mate',
-                    signupWeekStartAt: '2026-10-15T00:00:00Z',
-                    signedUpCombatTrialHrid: '/guild_combat/badger',
-                },
-            ];
-            const signed = guildTrials._forecast(tile, scheduledAnalysis, 1, 'scheduled', null);
-            expect(signed?.tier).toBeGreaterThan(0);
+            const analysis = analyseTrial(badger(), { phase: 'live', participants: 36, timeLeftMs: 57 * 60_000, now });
+            const forecast = guildTrials._forecast(
+                { name: 'Trial Badger', kind: 'combat' },
+                analysis,
+                36,
+                'live',
+                null
+            );
+            const html = renderTrialBlock(analysis, 36, undefined, { phase: 'live', forecast });
+            expect(html).not.toContain('~T7');
+            expect(html).toContain('not projectable');
+            expect(html).toContain('no party damage measured yet');
         } finally {
-            game.members = savedMembers;
-            game.currentWeek = savedWeek;
             seen.mockRestore();
         }
     });
 
-    test('a live estimate leaves out captured members known to be on another trial; unknown ones stay', async () => {
+    test('a scheduled fight has one line, even with last cycle’s damage still on its record', () => {
         game.clientData = clientData;
-        const capture = (await import('./guild-loadout-capture.js')).default;
-        const mate = { name: 'Mate', stats: { attackInterval: 3_000_000_000, autoAttackDamage: 900 } };
-        const other = { name: 'Other', stats: { attackInterval: 1_000_000_000, autoAttackDamage: 60_000 } };
-        const seen = vi.spyOn(capture, 'seen').mockReturnValue([mate, other]);
+        const scheduled = { ...analyseTrial(badger(), { phase: 'scheduled', participants: 36, now }), rate: 50 };
         const tile = { name: 'Trial Badger', kind: 'combat' };
-        const analysis = analyseTrial(badger(), { phase: 'live', participants: 2, timeLeftMs: 57 * 60_000, now });
-        const estimate = (loadouts) =>
-            forecastTrial({ analysis, clientData, name: tile.name, participants: 2, loadouts, measuredDps: null });
-        const week = '2026-10-15T00:00:00Z';
-        const savedMembers = game.members;
-        const savedWeek = game.currentWeek;
-        try {
-            game.currentWeek = week;
-            // Nobody on record: both are unknown, so both stay counted (as before)
-            game.members = [];
-            expect(guildTrials._forecast(tile, analysis, 2, 'live', null)).toEqual(estimate([mate, other]));
-            expect(estimate([mate, other])).not.toEqual(estimate([mate]));
-
-            // Mate is on this Badger, Other on the Chameleon this week: only Mate is in the Badger's party
-            game.members = [
-                {
-                    characterID: 1,
-                    name: 'Mate',
-                    signupWeekStartAt: week,
-                    signedUpCombatTrialHrid: '/guild_combat/badger',
-                },
-                {
-                    characterID: 2,
-                    name: 'Other',
-                    signupWeekStartAt: week,
-                    signedUpCombatTrialHrid: '/guild_combat/chameleon',
-                },
-            ];
-            expect(guildTrials._forecast(tile, analysis, 2, 'live', null)).toEqual(estimate([mate]));
-
-            // Other's chameleon sign-up is last week's, or a skilling one: not elsewhere for this combat trial
-            game.members[1] = { ...game.members[1], signupWeekStartAt: '2026-10-08T00:00:00Z' };
-            expect(guildTrials._forecast(tile, analysis, 2, 'live', null)).toEqual(estimate([mate, other]));
-            game.members[1] = {
-                characterID: 2,
-                name: 'Other',
-                signupWeekStartAt: week,
-                signedUpSkillingTrialHrid: '/guild_skilling/crafting',
-            };
-            expect(guildTrials._forecast(tile, analysis, 2, 'live', null)).toEqual(estimate([mate, other]));
-        } finally {
-            game.members = savedMembers;
-            game.currentWeek = savedWeek;
-            seen.mockRestore();
-        }
+        const forecast = guildTrials._forecast(tile, scheduled, 36, 'scheduled', null);
+        expect(forecast.tier).toBeNull();
+        const html = renderTrialBlock(scheduled, 36, undefined, { phase: 'scheduled', forecast });
+        expect(html).toContain('scheduled');
+        expect(html).not.toContain('If it started now');
     });
 
     test('a scheduled trial is not forecast from the last cycle’s clears', () => {

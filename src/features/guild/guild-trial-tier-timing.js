@@ -806,7 +806,6 @@ export function tierTimingAsForecast(timing) {
         clears: timing.clears,
         source: 'tier-timing',
         limitedBy: timing.limitedBy,
-        coverage: null,
         reason: null,
         decline: Number.isFinite(timing.declinePerTier)
             ? { perTier: timing.declinePerTier, observations: timing.intervals ?? 0 }

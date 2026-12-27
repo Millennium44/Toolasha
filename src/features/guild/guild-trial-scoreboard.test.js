@@ -937,7 +937,7 @@ describe('the panel', () => {
     test('a forecast that is too early to say reads as a sentence, not a tier that is too early', () => {
         guildTrialScoreboard.noteForecast({
             tier: 21,
-            source: 'estimated',
+            source: 'measured',
             limitedBy: 'time',
             range: { low: 0, high: 21, point: 21, early: true },
         });
@@ -949,11 +949,10 @@ describe('the panel', () => {
     });
 
     test('an enraged forecast says so here too, without calling it a wall', () => {
-        guildTrialScoreboard.noteForecast({ tier: 3, source: 'estimated', limitedBy: 'time', enragedFrom: 3 });
+        guildTrialScoreboard.noteForecast({ tier: 3, source: 'measured', limitedBy: 'time', enragedFrom: 3 });
         guildTrialScoreboard.open();
 
         expect(text()).toContain('with the boss fully enraged by then');
-        expect(text()).toContain('estimated from captured loadouts');
         expect(text()).not.toContain('walled');
     });
 

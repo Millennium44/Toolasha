@@ -1532,14 +1532,13 @@ class GuildTrialScoreboard {
             : forecastRange.high > forecastRange.low
               ? `T${forecastRange.low}–${forecastRange.high}`
               : `T${forecast.tier}`;
-        const basis = `${forecast?.source === 'measured' ? 'from the party’s measured rate' : 'estimated from captured loadouts'}`;
         const expected =
             forecast && forecast.tier !== null
                 ? `<div style="color:${DIM}; font-size:10px; margin-top:6px;">` +
                   (forecastRange?.early
                       ? `<span style="color:${GOOD}; font-weight:600;">Too early to say</span> what tier it will reach in the hour`
                       : `Expected to reach <span style="color:${GOOD}; font-weight:600;">${reach}</span> in the hour`) +
-                  ` — ${basis}` +
+                  ' — from the party’s measured rate' +
                   `${Number.isFinite(forecast.enragedFrom) ? ', with the boss fully enraged by then' : ''}.</div>`
                 : '';
 

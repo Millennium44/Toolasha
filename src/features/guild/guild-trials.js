@@ -1182,42 +1182,6 @@ export function signedUpMembers(trialName, tracker = guildXPTracker) {
 }
 
 /**
- * Who is known to have signed up for a *different* trial of the same kind this week.
- *
- * Membership is only ever excluded on explicit current-week metadata: a member with no sign-up on record
- * (or a stale week) is unknown, not elsewhere, and stays in whatever roster the caller is estimating.
- *
- * @param {string} trialName - The card's trial name
- * @param {string|null} kind - 'combat' or 'skilling'; anything else compares both kinds
- * @param {Object} [tracker] - The XP tracker, injectable for tests
- * @returns {Set<string>} Lowercased names of members signed up for another trial
- */
-export function signedUpElsewhere(trialName, kind, tracker = guildXPTracker) {
-    const currentWeek = tracker?.getCurrentWeekStartAt?.() || null;
-    const names = new Set();
-
-    for (const member of tracker?.getMemberList?.() || []) {
-        const meta = tracker?.getMemberMeta?.(member.characterID) || member;
-        // No known current week means no way to tell a stale sign-up from a live one: exclude nobody
-        if (!currentWeek || meta?.signupWeekStartAt !== currentWeek) continue;
-
-        const hrids =
-            kind === 'combat'
-                ? [meta?.signedUpCombatTrialHrid]
-                : kind === 'skilling'
-                  ? [meta?.signedUpSkillingTrialHrid]
-                  : [meta?.signedUpSkillingTrialHrid, meta?.signedUpCombatTrialHrid];
-        const joined = hrids.filter(Boolean);
-        if (!joined.length || matchTrialHrid(trialName, joined)) continue;
-
-        const name = meta?.name || member?.name || null;
-        if (name) names.add(String(name).toLowerCase());
-    }
-
-    return names;
-}
-
-/**
  * A number, or a dash.
  * @param {number|null} value - The number
  * @returns {string} Formatted
@@ -1566,40 +1530,16 @@ export function renderTrialBlock(
                 'What it banked stands below.'
         );
 
-    // Nothing has started. One line, the countdown the header already states —
-    // and the one number that CAN be said in advance: a combat trial opens on
-    // tier 1 with the whole hour ahead, so the captured loadouts price a rough
-    // projection before anything is measured.
+    // Nothing has started. One line, the countdown the header already states
     if (phase === 'scheduled') {
         const when = Number.isFinite(startsInMs) && startsInMs > 0 ? ` — starts in ${formatEta(startsInMs)}` : '';
-        const scheduledRows = [
-            line(
-                'Trial',
-                `scheduled${when}`,
-                DIM,
-                'The guild panel says this cycle has not started. Nothing is measured until it does, and ' +
-                    'anything this script already holds belongs to the previous cycle.'
-            ),
-        ];
-        if (forecast && forecast.tier !== null) {
-            // The scoreboard's verdict on this same forecast: nothing is banked on a trial that has not
-            // started, so a range that is early says "too early to say" here as there, never a bare tier
-            const early = rangedPace(forecast.range);
-            scheduledRows.push(
-                line(
-                    'If it started now',
-                    (early ? early.text : `~T${forecast.tiersCleared}`) +
-                        (Number.isFinite(forecast.enragedFrom) ? ' · fully enraged' : ''),
-                    WARN,
-                    'Walked from tier 1 over a full hour, at the party damage estimated from the loadouts ' +
-                        'captured so far' +
-                        (forecast.coverage ? ` (${forecast.coverage.known} of ${forecast.coverage.of} members)` : '') +
-                        ' — a rough shape before anything is measured, priced from the game’s own tier data.' +
-                        (early ? early.hover : '')
-                )
-            );
-        }
-        return scheduledRows.join('');
+        return line(
+            'Trial',
+            `scheduled${when}`,
+            DIM,
+            'The guild panel says this cycle has not started. Nothing is measured until it does, and ' +
+                'anything this script already holds belongs to the previous cycle.'
+        );
     }
 
     // Over. Results only: what it reached, what that is worth, and the rate it
@@ -1931,7 +1871,7 @@ export function renderTrialBlock(
                     : combatRanged
                       ? `${combatRanged.text}${forecast.range.early ? '' : margin}`
                       : `${cleared} tier${cleared === 1 ? '' : 's'}${cleared ? ` → T${cleared}` : ''}${margin}`,
-                forecast.source === 'estimated' || combatRanged ? WARN : GOOD,
+                combatRanged ? WARN : GOOD,
                 timing
                     ? 'Walked from what each tier actually needs — derived from the game’s own ladder ' +
                           '— at the rate this guild is measured to be clearing them, taken from the ' +
@@ -1946,31 +1886,26 @@ export function renderTrialBlock(
                                 'is what turns a reading into a trend.') +
                           '\nThe whole guild’s pace, not your own contribution.' +
                           rangeHover(range)
-                    : forecast.source === 'measured'
-                      ? 'Walked from the work or health each tier actually needs — derived from the game’s own ' +
-                        'data and rules, not fitted — at the rate this party is measured to be producing.' +
-                        (slowdown
-                            ? `\nAssumes your success rate keeps falling about ${Math.abs(
-                                  slowdown.perTier * 100
-                              ).toFixed(1)} points a tier to its 5% floor, as measured across ` +
-                              `${slowdown.observations} tiers. Past that point a tier is slow rather than ` +
-                              'impossible.' +
-                              (Number.isFinite(flat)
-                                  ? '\nThe same rate held flat, ignoring the slowdown, would reach ' +
-                                    `T${flat} — which is why that flatter number is not shown as the estimate.`
-                                  : '')
-                            : '') +
-                        (Number.isFinite(forecast.enragedFrom)
-                            ? `\nA fight this long reaches full enrage from T${forecast.enragedFrom}: the ` +
-                              'boss gains a stack a minute to ten, ending at +100% damage and +100% ' +
-                              'accuracy. Still killable — but expect deaths to slow this beyond the ' +
-                              'projection.'
-                            : '') +
-                        combatNote
-                      : 'Estimated from the loadouts captured so far' +
-                        (forecast.coverage ? ` (${forecast.coverage.known} of ${forecast.coverage.of} members)` : '') +
-                        ' — a rough shape rather than a measurement, until the party’s own damage has been seen.' +
-                        combatNote
+                    : 'Walked from the work or health each tier actually needs — derived from the game’s own ' +
+                          'data and rules, not fitted — at the rate this party is measured to be producing.' +
+                          (slowdown
+                              ? `\nAssumes your success rate keeps falling about ${Math.abs(
+                                    slowdown.perTier * 100
+                                ).toFixed(1)} points a tier to its 5% floor, as measured across ` +
+                                `${slowdown.observations} tiers. Past that point a tier is slow rather than ` +
+                                'impossible.' +
+                                (Number.isFinite(flat)
+                                    ? '\nThe same rate held flat, ignoring the slowdown, would reach ' +
+                                      `T${flat} — which is why that flatter number is not shown as the estimate.`
+                                    : '')
+                              : '') +
+                          (Number.isFinite(forecast.enragedFrom)
+                              ? `\nA fight this long reaches full enrage from T${forecast.enragedFrom}: the ` +
+                                'boss gains a stack a minute to ten, ending at +100% damage and +100% ' +
+                                'accuracy. Still killable — but expect deaths to slow this beyond the ' +
+                                'projection.'
+                              : '') +
+                          combatNote
             )
         );
     } else if (forecast?.reason) {
@@ -5325,29 +5260,13 @@ class GuildTrials {
                     ? analysis.rate * 1000
                     : (breakdown?.measured && breakdown.partyDps) || null;
 
-            // Before the start nothing is measured, so the estimate is the party's captured loadouts — and the
-            // party is whoever has signed up for THIS trial this week. Every captured loadout (last week's
-            // fighters included) forecast a trial nobody had joined yet, and the same party for each trial.
-            let loadouts = guildLoadoutCapture.seen?.() || [];
-            if (phase === 'scheduled') {
-                const signed = new Set(signedUpMembers(tile.name).map((name) => name.toLowerCase()));
-                loadouts = loadouts.filter((entry) => signed.has(String(entry?.name || '').toLowerCase()));
-            } else {
-                // A live (or ended) estimate: a captured fighter known to be on another trial is not in this
-                // one. A member with no sign-up on record stays counted, as before
-                const elsewhere = signedUpElsewhere(tile.name, analysis.kind ?? null);
-                if (elsewhere.size) {
-                    loadouts = loadouts.filter((entry) => !elsewhere.has(String(entry?.name || '').toLowerCase()));
-                }
-            }
             const forecast = forecastTrial({
                 analysis,
                 clientData: dataManager.getInitClientData?.() || null,
                 name: tile.name,
                 participants,
-                loadouts,
                 measuredDps,
-                // A scheduled trial forecasts from tier 1 with the whole hour
+                // Nothing is measured before the start: a rate held then is last cycle's
                 scheduled: phase === 'scheduled',
             });
             // A trial nobody here joined never streams a bar, so the skilling
@@ -5356,16 +5275,8 @@ class GuildTrials {
             // cards had no expected tier while the joined Alchemy card did.
             // Tier-clear timing is what those cards *can* be projected from,
             // and it stands in wherever it has something to say.
-            //
-            // A combat forecast with no measured damage is a guess from captured
-            // loadouts; beside a walk timed from the guild's own clears it was a
-            // second, contradicting verdict ("7 tiers → T7" over "~14 more tiers")
-            // on a trial only mates joined. The measured clears win.
-            if (
-                (!forecast || forecast.tier === null || forecast.source !== 'measured') &&
-                timing &&
-                phase !== 'scheduled'
-            ) {
+            // The same for a combat trial only mates joined, whose damage nothing here measured.
+            if ((!forecast || forecast.tier === null) && timing && phase !== 'scheduled') {
                 const fromTiming = tierTimingAsForecast(timing);
                 if (fromTiming) return fromTiming;
             }

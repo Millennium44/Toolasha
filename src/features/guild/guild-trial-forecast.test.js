@@ -8,9 +8,10 @@
 
 import { describe, test, expect } from 'vitest';
 
+import { CHARACTER_STATS_UPDATED } from '../../__fixtures__/wire/character-stats-updated.js';
+
 import {
     ENRAGE_MS,
-    estimatePartyDamage,
     forecastCombatTier,
     forecastSkillingTier,
     forecastTrial,
@@ -99,24 +100,6 @@ describe('trialWave', () => {
         expect(trialWave('Trial Chameleon', {})).toBeNull();
         expect(trialWave('Milking', clientData)).toBeNull();
         expect(trialWave('', clientData)).toBeNull();
-    });
-});
-
-describe('estimatePartyDamage', () => {
-    test('adds up the sheets it has and says how many that was', () => {
-        const estimate = estimatePartyDamage([
-            { stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.39 } },
-            { stats: { attackInterval: 2_000_000_000, autoAttackDamage: 0.5 } },
-            { stats: {} },
-        ]);
-
-        expect(estimate.members).toBe(2);
-        expect(estimate.dps).toBeGreaterThan(0);
-    });
-
-    test('no usable sheet is no estimate rather than nought', () => {
-        expect(estimatePartyDamage([]).dps).toBeNull();
-        expect(estimatePartyDamage([{ stats: { attackInterval: 0, autoAttackDamage: 1 } }]).dps).toBeNull();
     });
 });
 
@@ -362,72 +345,33 @@ describe('forecastTrial', () => {
         expect(forecast.tier).toBeGreaterThan(2);
     });
 
-    test('without one it estimates from the loadouts, and says how many it had', () => {
+    test('with no measured damage a fight is not projected, whatever the captured sheets say', () => {
+        // Real sheets: the bonus is a fraction (0.69 is +69%, a mage's is -0.5) and the interval nanoseconds.
+        // Taken for amounts, thirty of them came to seven points a second, and seven banked read as ending at T7
+        const worn = [CHARACTER_STATS_UPDATED.combatUnit.combatDetails.combatStats];
+        for (let n = 0; n < 30; n += 1) worn.push({ attackInterval: 2_966_101_694, autoAttackDamage: 0.6912 });
         const forecast = forecastTrial({
-            analysis: analysis(),
+            analysis: analysis({ tier: 8, tiersClearedSoFar: 7 }),
             clientData,
             name: 'Trial Chameleon',
-            participants: 5,
-            loadouts: [
-                { stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.39 } },
-                { stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.39 } },
-            ],
+            participants: 31,
+            loadouts: worn.map((stats) => ({ stats })),
         });
 
-        expect(forecast.source).toBe('estimated');
-        expect(forecast.coverage).toEqual({ known: 2, of: 5 });
+        expect(forecast).toMatchObject({ source: 'none', tier: null });
+        expect(forecast.reason).toContain('no party damage measured');
     });
 
-    test('a scheduled trial forecasts from tier 1 over the whole hour', () => {
-        // No live tier, no clock — nothing to read, but nothing needed: every
-        // trial opens on tier 1 with the hour ahead of it
-        const scheduled = forecastTrial({
-            analysis: analysis({ tier: null, timeLeftMs: null }),
-            clientData,
-            name: 'Trial Chameleon',
-            participants: 3,
-            measuredDps: 2000,
-            scheduled: true,
-        });
-        expect(scheduled.tier).toBeGreaterThanOrEqual(1);
-        expect(scheduled.reason).toBeNull();
-
-        // Without the flag the gates hold exactly as before
-        const unscheduled = forecastTrial({
-            analysis: analysis({ tier: null, timeLeftMs: null }),
-            clientData,
-            name: 'Trial Chameleon',
-            measuredDps: 2000,
-        });
-        expect(unscheduled.source).toBe('none');
-        expect(unscheduled.reason).toContain('tier is not known');
-    });
-
-    test('a scheduled trial does not start from what the last cycle left on the card', () => {
+    test('a scheduled trial is not projected, whatever the last cycle left on the card', () => {
         const input = { clientData, name: 'Trial Chameleon', participants: 3, measuredDps: 2000, scheduled: true };
-        const fresh = forecastTrial({ ...input, analysis: analysis({ tier: null, timeLeftMs: null }) });
-        const leftover = forecastTrial({
-            ...input,
-            analysis: analysis({ tier: 9, remaining: 5000, total: 900_000, tiersClearedSoFar: 8, timeLeftMs: 60_000 }),
-        });
-        expect(leftover).toEqual(fresh);
-        expect(leftover.clears[0].tier).toBe(1);
-
-        // Nor does last cycle's fill rate forecast a skilling trial that has not begun
-        const skilling = forecastTrial({
-            analysis: analysis({ kind: 'skilling', tier: 9, rate: 0.106, tiersClearedSoFar: 8 }),
-            scheduled: true,
-        });
-        expect(skilling.source).toBe('none');
-    });
-
-    test('a scheduled skilling trial still refuses honestly — nothing is measured yet', () => {
-        const forecast = forecastTrial({
-            analysis: analysis({ kind: 'skilling', tier: null, timeLeftMs: null, rate: null }),
-            scheduled: true,
-        });
-        expect(forecast.source).toBe('none');
-        expect(forecast.reason).toContain('measured fill rate');
+        for (const kind of ['combat', 'skilling']) {
+            const leftover = forecastTrial({
+                ...input,
+                analysis: analysis({ kind, tier: 9, rate: 0.106, total: 900_000, tiersClearedSoFar: 8 }),
+            });
+            expect(leftover).toMatchObject({ source: 'none', tier: null });
+            expect(leftover.reason).toContain('until the trial starts');
+        }
     });
 
     test('a skilling trial is only projected from a measured fill rate', () => {
