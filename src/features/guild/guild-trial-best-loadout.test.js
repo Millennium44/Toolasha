@@ -386,10 +386,10 @@ describe('the line in the sign-up window', () => {
 
     test('says which loadout would do the most were the guild to stop at half that tier', () => {
         lateWinner();
-        guildTrialBestLoadout.initialize(held([[['Foraging', 4]]]));
+        guildTrialBestLoadout.initialize(held([[['Foraging', 2]]]));
         game.modal(openWindow({ picked: 0 }).modal);
         expect(line().textContent).toBe('Best saved loadout for this trial: Lucky');
-        expect(line().title).toContain('\nPlain does the most up to tier 2.');
+        expect(line().title).toContain('\nPlain does the most up to tier 1.');
     });
 
     test('a changed sign-up redraws a frame later', async () => {
