@@ -91,6 +91,7 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Nor is one that was cut short, by another tab that had lost its storage connection.
 - Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
 - Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+- Restoring an older backup no longer brings back the November seal scroll jump as net worth growth.
 
 ### Go back to yesterday's settings
 
