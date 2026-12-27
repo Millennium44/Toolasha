@@ -15,13 +15,19 @@ const MENU_SELECTOR = '[class*="Item_actionMenu"]';
 const SELECTED_SELECTOR = '[class*="Inventory_items"] [class*="Item_selected"]';
 const TILE_SELECTOR = '[class*="Inventory_items"] [class*="Item_itemContainer"]';
 
+/** @returns {HTMLElement[]} The game's "Opened Loot" windows on the page */
+export function lootModals(root = document) {
+    return [...root.querySelectorAll('[class*="Modal_modalContainer"]')].filter((modal) =>
+        modal.querySelector('[class*="Inventory_gainedItems"]')
+    );
+}
+
 /**
  * Close the game's "Opened Loot" window if it is up (client state).
  * @returns {boolean} Whether a close button was pressed
  */
 export function closeLootModal(root = document) {
-    for (const modal of root.querySelectorAll('[class*="Modal_modalContainer"]')) {
-        if (!modal.querySelector('[class*="Inventory_gainedItems"]')) continue;
+    for (const modal of lootModals(root)) {
         const buttons = [...modal.querySelectorAll('button')].filter((b) => !/(^|\s)mwi-/.test(b.className));
         const close = modal.querySelector('[class*="Modal_closeButton"]') || (buttons.length === 1 ? buttons[0] : null);
         return close ? clickThroughReact(close, { reactFirst: true }) !== 'none' : false;

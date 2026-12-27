@@ -25,7 +25,8 @@
  * popup for the stack, with the amount set: client state only. The second presses the game's button once, on the
  * live button found again on the next task, through its own React handler. The stack is finished only when the
  * server answers, so a press the game ignores is reported, never assumed. A press of the game's own button counts
- * the same. Nothing advances to the next stack by itself.
+ * the same. Nothing advances to the next stack by itself. After the last one the walk is over: it stands in nothing
+ * else's way, and ends by itself once its result has been up a moment.
  *
  * The walk lives in memory: a reload, a character switch, the tab's button going away or the x ends it. One walk at
  * a time, of any kind.
@@ -69,6 +70,8 @@ const MAX_DISMISSALS = 2;
 /** How often the header is checked for the tab's button, and how long it may be missing (a redraw) */
 const WATCH_MS = 250;
 const HEADER_GONE_MS = 1000;
+/** How long Done stays after the last stack, so a second click of a double click still lands on it */
+export const DONE_MS = 2000;
 /** How long the closing summary stays when nothing is pressed */
 export const SUMMARY_MS = 15000;
 /** The main button's width for the whole walk, so no label moves either of its edges */
@@ -110,6 +113,22 @@ function textsFor(verb, gameButton) {
     };
 }
 
+/**
+ * Items by a worth, most first. One with no worth (null) goes last, and equals keep their order.
+ * @template {{hrid: string}} T
+ * @param {Array<T>} items
+ * @param {(hrid: string) => number|null} worthOf
+ * @returns {Array<T>} A new list
+ */
+export function mostFirst(items, worthOf) {
+    const worth = new Map();
+    for (const { hrid } of items) {
+        const value = worthOf(hrid);
+        worth.set(hrid, Number.isFinite(value) ? value : -1);
+    }
+    return [...items].sort((a, b) => worth.get(b.hrid) - worth.get(a.hrid));
+}
+
 /** Every walk there is, so that only one runs and only one summary shows */
 const WALKS = new Set();
 
@@ -141,6 +160,10 @@ export class TabWalk {
         this.result = null;
         /** Set with `result` when the same stack has more to do, so Next brings it up again */
         this.again = false;
+        /** When `result` was last set */
+        this.finishedAt = 0;
+        /** Whether the steps came in the order the tab shows a value sort in */
+        this.sorted = false;
         /** A state to say, as `[sentence, few words]` */
         this.message = null;
         /** The header button's rectangle at the press that started the walk */
@@ -159,6 +182,11 @@ export class TabWalk {
         this.syntheticAt = 0;
     }
 
+    /** Whether every stack is dealt with and only the result is still up: nothing else has to wait for it */
+    get finished() {
+        return this.active && Boolean(this.result) && !this.again && this.index + 1 >= this.steps.length;
+    }
+
     /** The step waiting to be opened, or null */
     currentStep() {
         return this.active && !this.result ? this.steps[this.index] || null : null;
@@ -171,10 +199,12 @@ export class TabWalk {
 
     /**
      * Start a walk over a tab's items and bring up the first stack's popup.
-     * @param {{tabId: string, anchor: Element, entries: Array<string>}} params - `anchor`: the header button pressed
+     * @param {{tabId: string, anchor: Element, entries: Array<string>, sorted: boolean}} params - `anchor`: the header
+     *   button pressed. `sorted`: `entries` are in the order a value sort shows them in, which the walk then keeps
      * @returns {{started: boolean, message: string}}
      */
-    start({ tabId = null, anchor = null, entries = [] } = {}) {
+    start({ tabId = null, anchor = null, entries = [], sorted = false } = {}) {
+        for (const walk of WALKS) if (walk.finished) walk._giveWay();
         const running = [...WALKS].find((walk) => walk.active);
         if (running) {
             const message = running === this ? this.kind.running : `Stop the ${running.kind.name} walk first.`;
@@ -189,10 +219,11 @@ export class TabWalk {
         if (craftingPlanWalk?.active) return { started: false, message: 'Stop the crafting walk first.' };
         const refusal = this.kind.refusal();
         if (refusal) return { started: false, message: refusal };
-        const { items, skipped } = this.kind.classify(entries);
+        const { items, skipped } = this.kind.classify(entries, { sorted });
         if (items.length === 0) return { started: false, message: this.kind.nothing(skipped) };
         this._reset();
         this.tabId = tabId;
+        this.sorted = sorted;
         this.spot = anchor?.getBoundingClientRect() || null;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
         this.skipped = [...skipped];
@@ -214,6 +245,16 @@ export class TabWalk {
         let missingSince = null;
         const look = () => {
             if (!this.active) return;
+            if (this.finished) {
+                if (transmuteQueueWalk?.active || craftingPlanWalk?.active) {
+                    this._giveWay();
+                    return;
+                }
+                if (Date.now() - this.finishedAt >= DONE_MS && !this.kind.resultOpen()) {
+                    this._end('over');
+                    return;
+                }
+            }
             this._avoidDialogs();
             const drawn = [...document.querySelectorAll(`.${this.kind.buttonClass}`)].some(
                 (button) => button.dataset.tabId === this.tabId
@@ -487,7 +528,14 @@ export class TabWalk {
         this.waiting = false;
         this.message = null;
         this.result = text;
+        this.finishedAt = Date.now();
         this._render();
+    }
+
+    /** End a finished walk because another one is starting: its windows close and it says nothing more. @private */
+    _giveWay() {
+        this.kind.beforePresent();
+        this._end('replaced');
     }
 
     /** @private */
@@ -498,7 +546,7 @@ export class TabWalk {
     }
 
     /**
-     * @param {'done'|'stopped'|'switched'|'left'} how
+     * @param {'done'|'over'|'stopped'|'switched'|'left'|'replaced'} how - 'over': finished, and ended by itself
      * @private
      */
     _end(how) {
@@ -512,9 +560,10 @@ export class TabWalk {
         // A summary only for a walk the player finished, with something to say
         let summary = this.kind.summary(this);
         if (unconfirmed) summary += ` · last ${this.kind.verb.toLowerCase()} unconfirmed`;
-        if ((how === 'done' || how === 'stopped') && summary !== this.kind.empty) this._showSummary(summary);
+        if (['done', 'over', 'stopped'].includes(how) && summary !== this.kind.empty) this._showSummary(summary);
         else this._removeControls();
-        this._closePopups();
+        // No press asked for this end, or it asked for another walk: a popup up now is not this walk's to close
+        if (how !== 'over' && how !== 'replaced') this._closePopups();
     }
 
     /** Close the walk's last popup, look again once a fading one should have gone, and say if it stayed. @private */
@@ -761,7 +810,8 @@ export class TabWalk {
     _render() {
         if (typeof document === 'undefined' || !this.active) return;
         const box = this._ensureControls();
-        box.dataset.active = 'true';
+        // The alchemy walk reads this off the page before it starts
+        box.dataset.active = String(!this.finished);
         box.dataset.kind = this.kind.id;
         const role = (name) => box.querySelector(`[data-role="${name}"]`);
         const open = role('open');

@@ -1,6 +1,6 @@
 /**
- * The Read books walk: a custom inventory tab's ability books, each read at the full stack. The walk itself is in
- * `tab-walk.js`.
+ * The Read books walk: a custom inventory tab's ability books, each read at the full stack, in the tab's
+ * own order while a value sort is on, else the most expensive stack first. The walk itself is in `tab-walk.js`.
  *
  * Reading cannot be undone, so the first press of a book only brings up its popup. The game answers a read with
  * `items_updated` (the smaller stack) and then `abilities_updated`; there is no window to close. An ability not
@@ -10,7 +10,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
-import { TabWalk } from './tab-walk.js';
+import { TabWalk, mostFirst } from './tab-walk.js';
 import { findItemMenu, findLearnButton, setAmount } from './open-loot-game.js';
 import {
     abilityLevel,
@@ -20,6 +20,7 @@ import {
     readableNow,
 } from '../../utils/read-book-items.js';
 import { heldLoot } from '../../utils/open-loot-items.js';
+import { getItemPrices } from '../../utils/market-data.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 
 /** How long a stack that shrank waits for its `abilities_updated` before it is taken for something else */
@@ -32,6 +33,23 @@ const counted = (count, one, many) => `${formatWithSeparator(count)} ${count ===
 
 /** @param {number|null} from - null for an ability learned in this walk @param {number} to @returns {string} */
 const levels = (from, to) => (from === null ? `learned, Lv ${to}` : `Lv ${from} → ${to}`);
+
+/** What a stack of books costs to buy (the bid when nobody sells one), or null @param {string} hrid */
+function stackPrice(hrid) {
+    const prices = getItemPrices(hrid);
+    const each = prices?.ask ?? prices?.bid;
+    return each > 0 ? each * heldLoot(hrid) : null;
+}
+
+/**
+ * The books to read and the ones left out: in the order given when that is the tab's value sort, else by price.
+ * @param {Array<string>} entries
+ * @param {{sorted?: boolean}} [options]
+ */
+function classify(entries, { sorted = false } = {}) {
+    const { items, skipped } = classifyBookEntries(entries);
+    return { items: sorted ? items : mostFirst(items, stackPrice), skipped };
+}
 
 /** The server's answer to a read, whoever pressed Learn */
 function onAbilities(walk, data, context) {
@@ -67,11 +85,12 @@ export const booksKind = {
     refusal: () => (isFighting() ? COMBAT_REFUSAL : ''),
     nothing: (skipped) =>
         skipped.length ? `Nothing here can be read: ${skipped[0].reason}` : 'Nothing here can be read.',
-    classify: classifyBookEntries,
+    classify,
     now: readableNow,
     findButton: findLearnButton,
     blocked: () => (isFighting() ? COMBAT : null),
     beforePresent() {},
+    resultOpen: () => false,
     started() {},
 
     /** Learn disabled outside a fight: the book is left out, in the game's own words. In a labyrinth it is the fight */

@@ -7,7 +7,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ inventory: [], walk: null }));
+const state = vi.hoisted(() => ({ inventory: [], walk: null, sort: { currentMode: 'none' } }));
 
 vi.mock('../../../core/config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_key, fallback = null) => fallback },
@@ -35,7 +35,7 @@ vi.mock('../../../core/data-manager.js', () => ({
             })[hrid] || null,
     },
 }));
-vi.mock('../inventory-sort.js', () => ({ default: {} }));
+vi.mock('../inventory-sort.js', () => ({ default: state.sort }));
 vi.mock('../inventory-badge-manager.js', () => ({ default: {} }));
 vi.mock('../../combat/loadout-snapshot.js', () => ({ default: {} }));
 vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
@@ -52,7 +52,7 @@ const data = await import('./custom-tabs-data.js');
 const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
 
 const CHEST = '/items/small_treasure_chest';
-const button = (tab) => CustomTabsUI.prototype._openLootButton.call({}, tab);
+const button = (tab) => CustomTabsUI.prototype._openLootButton.call(Object.create(CustomTabsUI.prototype), tab);
 const on = { name: 'Loot', openLootButton: true, items: [CHEST] };
 
 beforeEach(() => {
@@ -86,8 +86,8 @@ describe('the header button', () => {
             el.click();
         }
         expect(state.walk.start.mock.calls.map(([arg]) => arg)).toEqual([
-            { tabId: 'a', anchor: expect.anything(), entries: [CHEST] },
-            { tabId: 'b', anchor: expect.anything(), entries: [CHEST] },
+            { tabId: 'a', anchor: expect.anything(), entries: [CHEST], sorted: false },
+            { tabId: 'b', anchor: expect.anything(), entries: [CHEST], sorted: false },
         ]);
         expect(headerClick).not.toHaveBeenCalled();
     });
@@ -105,6 +105,51 @@ describe('the header button', () => {
         expect(header.classList.contains('toolasha-ct-section-header--loot')).toBe(true);
         expect(header.querySelector('.toolasha-ct-loot-btn')).not.toBeNull();
         expect(PANEL_CSS).toMatch(/--loot \.toolasha-ct-section-name,[^{]*\{[^}]*position: static;/);
+    });
+});
+
+describe('the order a press hands over', () => {
+    const [A, B, C] = ['/items/a', '/items/b', '/items/c'];
+    /** Tiles as the layout leaves them: [hrid, place, level, tab] */
+    const shown = (tiles, entries, mode = 'ask') => {
+        state.sort.currentMode = mode;
+        const container = document.createElement('div');
+        for (const [hrid, order, level = 0, tabId = 't'] of tiles) {
+            const tile = document.createElement('div');
+            tile.className = 'Item_itemContainer__x';
+            tile.innerHTML =
+                `<svg><use href="/items_sprite.svg#${hrid.split('/').pop()}"></use></svg>` +
+                (level ? `<div class="Item_enhancementLevel__x">+${level}</div>` : '');
+            tile.style.order = String(order);
+            tile.dataset.toolashaTabId = tabId;
+            container.appendChild(tile);
+        }
+        const ui = Object.assign(Object.create(CustomTabsUI.prototype), { _invContainer: container });
+        return ui._asShown({ id: 't' }, entries);
+    };
+
+    test('the tiles as they stand, whatever order the tab was filled in; no tile goes last', () => {
+        const tiles = [
+            [A, 7],
+            [B, 5],
+            [A, 1, 0, 'other'],
+        ];
+        expect(shown(tiles, [C, A, B])).toEqual({ entries: [B, A, C], sorted: true });
+        expect(shown(tiles, [C, A, B], 'none')).toEqual({ entries: [B, A, C], sorted: false });
+    });
+
+    test('a level of its own keeps its own place; an entry without one takes its first tile', () => {
+        const tiles = [
+            [A, 9, 3],
+            [B, 5],
+            [A, 2, 10],
+        ];
+        expect(shown(tiles, [B, `${A}+3`, `${A}+10`]).entries).toEqual([`${A}+10`, B, `${A}+3`]);
+        expect(shown(tiles, [B, A]).entries).toEqual([A, B]);
+    });
+
+    test('a closed tab shows no tile: its entries as saved, not called sorted', () => {
+        expect(shown([[A, 1, 0, 'other']], [C, A])).toEqual({ entries: [C, A], sorted: false });
     });
 });
 

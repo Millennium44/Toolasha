@@ -51,7 +51,8 @@ const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js')
 const { addTab, setTabTransmuteButton, findTab, shownTabEntries } = await import('./custom-tabs-data.js');
 
 const INV = '/item_locations/inventory';
-const button = (tab) => CustomTabsUI.prototype._transmuteButton.call({}, tab);
+const drawnBy = (config) => Object.assign(Object.create(CustomTabsUI.prototype), { _config: config });
+const button = (tab) => CustomTabsUI.prototype._transmuteButton.call(drawnBy(), tab);
 
 beforeEach(() => {
     state.inventory = ['crystal_shard', 'plum', 'book'].map((n) => ({
@@ -144,7 +145,7 @@ describe('Queue alchemy header button', () => {
 
         test('an item an earlier tab shows is left out of the walk, in the render order, and of the count', () => {
             const tx = config.tabs[1];
-            const el = CustomTabsUI.prototype._transmuteButton.call({ _config: config }, tx);
+            const el = CustomTabsUI.prototype._transmuteButton.call(drawnBy(config), tx);
             expect(el).not.toBeNull();
             el.click();
             expect(state.walk.start).toHaveBeenCalledWith({
@@ -156,7 +157,7 @@ describe('Queue alchemy header button', () => {
 
         test('a tab whose items an earlier tab claims entirely has no button', () => {
             const only = { ...config, tabs: [config.tabs[0], { ...config.tabs[1], items: ['/items/plum'] }] };
-            expect(CustomTabsUI.prototype._transmuteButton.call({ _config: only }, only.tabs[1])).toBeNull();
+            expect(CustomTabsUI.prototype._transmuteButton.call(drawnBy(only), only.tabs[1])).toBeNull();
         });
 
         test('the first tab keeps everything, line breaks dropped', () => {

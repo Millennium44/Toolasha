@@ -975,7 +975,7 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     button.addEventListener('click', (event) => {
         // The header's own click opens and closes the tab; the game's popups close on a press outside them
         event.stopPropagation();
-        const result = getWalk()?.start({ tabId: tab.id, anchor: button, entries: entries() });
+        const result = getWalk()?.start({ tabId: tab.id, anchor: button, ...ui._asShown(tab, entries()) });
         if (result && !result.started && result.message) {
             button.textContent = result.message;
             setTimeout(() => {
@@ -3702,6 +3702,33 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * A tab's entries in the order its tiles stand on screen. One with no tile there goes last; a closed tab shows
+     * none, so its entries stay as saved.
+     * @param {Object} tab
+     * @param {Array<string>} entries
+     * @returns {{entries: Array<string>, sorted: boolean}} `sorted`: a value sort put the tiles in that order
+     */
+    _asShown(tab, entries) {
+        const places = new Map();
+        const place = (hrid, order) => places.set(hrid, Math.min(order, places.get(hrid) ?? order));
+        for (const tile of this._invContainer?.querySelectorAll('[class*="Item_itemContainer"]') || []) {
+            if (tile.dataset.toolashaTabId !== tab.id) continue;
+            const hrid = this._getHridFromTile(tile);
+            const order = parseInt(tile.style.order, 10);
+            if (!hrid || Number.isNaN(order)) continue;
+            place(hrid, order);
+            // An entry saved without a level shows every level of its item
+            if (getBaseHrid(hrid) !== hrid) place(getBaseHrid(hrid), order);
+        }
+        if (places.size === 0) return { entries, sorted: false };
+        const at = (hrid) => places.get(hrid) ?? Number.MAX_SAFE_INTEGER;
+        return {
+            entries: [...entries].sort((a, b) => at(a) - at(b)),
+            sorted: ['ask', 'bid'].includes(inventorySort.currentMode),
+        };
+    }
+
+    /**
      * The header's "Queue alchemy" button, for a tab the player turned it on for (the editor's "Show a Queue
      * alchemy button", off by default; stored as `transmuteButton`) that holds at least one item the alchemy queue
      * walk can take.
@@ -3735,12 +3762,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
-            const result = walk?.start({
-                tabName: tab.name,
-                entries: shownTabEntries(this._config, tab, {
-                    topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
-                }),
+            const entries = shownTabEntries(this._config, tab, {
+                topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
             });
+            const result = walk?.start({ tabName: tab.name, entries: this._asShown(tab, entries).entries });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {

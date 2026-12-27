@@ -12,6 +12,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Labyrinth tiles, clear chances and the Lab Simulator now count the gear, belt and talismans you keep on where a loadout's slot is empty.
 - The time left on a long upgrade run is accurate, with one progress bar for the whole run.
 
+### Read books and Open loot order
+
+Read books and Open loot now go through a tab in the order you see when your inventory is sorted by ask or bid, and start with the most expensive stack when it isn't. When the last one is done they finish by themselves, so you can start another right away without pressing Done.
+
 ### What the patch changed
 
 - After a game update that touches your character, a one-time notice opens a list: gear, abilities, food and talismans you use with old and new values, and alchemy changes for items you hold.

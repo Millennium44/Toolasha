@@ -479,7 +479,8 @@ class CraftingPlanWalk {
      * @returns {string} The line to show, or ''
      */
     blockedBy() {
-        if (openLootWalk()?.active) return 'Stop the Open loot walk first.';
+        const loot = openLootWalk();
+        if (loot?.active && !loot.finished) return 'Stop the Open loot walk first.';
         if (transmuteQueueWalk()?.active) return 'Stop the alchemy walk first.';
         return '';
     }

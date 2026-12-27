@@ -1006,4 +1006,10 @@ describe('another walk is running', () => {
         expect(stripText()).toContain('Step 1 of 1');
         craftingPlanWalk.stop();
     });
+
+    test('an Open loot walk with nothing left but its Done does not stand in the way', () => {
+        window.Toolasha = { Actions: { openLootWalk: { active: true, finished: true } } };
+        expect(craftingPlanWalk.start([step('/actions/crafting/a')])).toBe(true);
+        craftingPlanWalk.stop();
+    });
 });

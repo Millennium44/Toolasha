@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
     favorite: new Set(),
     dmHandlers: new Map(),
     wsHandlers: new Map(),
+    prices: {},
     otherWalk: { active: false },
     craftingWalk: { active: false },
     walk: null,
@@ -52,7 +53,9 @@ vi.mock('../../core/websocket.js', () => ({
         off: (event, fn) => state.wsHandlers.get(event)?.delete(fn),
     },
 }));
-vi.mock('../../api/marketplace.js', () => ({ default: { priceVersion: 0, on: () => {}, off: () => {} } }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: { priceVersion: 0, on: () => {}, off: () => {}, getPrice: (hrid) => state.prices[hrid] || null },
+}));
 vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => false, getSettingValue: (_key, fallback = null) => fallback, Z_FLOATING_PANEL: 1100 },
@@ -271,6 +274,7 @@ beforeEach(() => {
         actions: [],
         locked: new Set(),
         favorite: new Set(),
+        prices: {},
         dmHandlers: new Map(),
         wsHandlers: new Map(),
     });
@@ -482,6 +486,86 @@ describe('two presses per book', () => {
         tap(header.querySelector('.toolasha-ct-books-btn'));
         await tick(2000);
         expect(label()).toBe('Read 1 · 1/1');
+    });
+});
+
+describe('the order of the books', () => {
+    const order = () => walk.steps.map((step) => step.hrid);
+
+    test('the most expensive stack first, not the dearest book; the bid stands in, no price goes last', () => {
+        // 9 × 40 = 360, 10 × 30 = 300, 1 × 200 = 200
+        state.prices = { [INVINCIBLE]: { ask: 30, bid: 20 }, [FIREBALL]: { ask: null, bid: 40 }, [HEAL]: { ask: 200 } };
+        walk.start({ entries: [HEAL, INVINCIBLE, FIREBALL] });
+        expect(order()).toEqual([FIREBALL, INVINCIBLE, HEAL]);
+        walk.reset();
+        delete state.prices[FIREBALL];
+        walk.start({ entries: [FIREBALL, HEAL, INVINCIBLE] });
+        expect(order()).toEqual([INVINCIBLE, HEAL, FIREBALL]);
+    });
+
+    test('a tab sorted by value keeps the order it shows', () => {
+        state.prices = { [INVINCIBLE]: { ask: 30 }, [FIREBALL]: { ask: 40 }, [HEAL]: { ask: 200 } };
+        walk.start({ entries: [HEAL, INVINCIBLE, FIREBALL], sorted: true });
+        expect(order()).toEqual([HEAL, INVINCIBLE, FIREBALL]);
+    });
+});
+
+describe('after the last book', () => {
+    const finish = async () => {
+        await start([FIREBALL]);
+        await press();
+        answer();
+        expect(label()).toBe('Done · 1/1');
+    };
+
+    test('Done stays for a second click, then the walk ends by itself and sums up', async () => {
+        await finish();
+        await tick(1500);
+        expect(label()).toBe('Done · 1/1');
+        // A popup the player opened meanwhile is theirs
+        buildMenu(HEAL);
+        await tick(1000);
+        expect(walk.active).toBe(false);
+        expect(panel()).toBeNull();
+        expect(note()).toBe('Read 9 books · 1 ability');
+        expect(menus()).toHaveLength(1);
+        expect(sent).toHaveLength(1);
+    });
+
+    test('Open loot starts at once over a finished walk, but not over one with a book left', async () => {
+        await finish();
+        expect(lootWalk.start({ entries: [CHEST] }).started).toBe(true);
+        expect(walk.active).toBe(false);
+        expect(panel().dataset.kind).toBe('loot');
+        lootWalk.reset();
+        hold({ [FIREBALL]: 9, [HEAL]: 1, [CHEST]: 2 });
+        await start([FIREBALL, HEAL]);
+        await press();
+        answer();
+        expect(label()).toBe('Next · 2/2');
+        expect(lootWalk.start({ entries: [CHEST] }).message).toBe('Stop the Read books walk first.');
+    });
+
+    test('a book with copies left to read does not end by itself', async () => {
+        await start([INVINCIBLE]);
+        await press();
+        answer();
+        await tick(10_000);
+        expect(walk.active).toBe(true);
+        expect(label()).toBe('Read 9 more · 1/1');
+    });
+
+    test('the alchemy or crafting walk starting ends it, with nothing said', async () => {
+        for (const other of [state.otherWalk, state.craftingWalk]) {
+            await finish();
+            expect(panel().dataset.active).toBe('false');
+            other.active = true;
+            await tick(300);
+            expect(walk.active).toBe(false);
+            expect(note()).toBe('');
+            other.active = false;
+            hold({ [FIREBALL]: 9 });
+        }
     });
 });
 

@@ -350,6 +350,20 @@ describe('the order of the walk', () => {
         expect(order()).toEqual([CHIM, BIG, SMALL]);
     });
 
+    test('a value sort on the tab is kept, also when values arrive later', async () => {
+        worth({ [SMALL]: 1, [BIG]: 10, [CHIM]: 100 });
+        walk.start({ entries: [SMALL, BIG, CHIM], sorted: true });
+        expect(order()).toEqual([SMALL, BIG, CHIM]);
+        walk.reset();
+        state.calculator.isInitialized = false;
+        state.calculator.initialize = async () => {
+            state.calculator.isInitialized = true;
+        };
+        walk.start({ entries: [SMALL, BIG, CHIM], sorted: true });
+        await tick(100);
+        expect(order()).toEqual([SMALL, BIG, CHIM]);
+    });
+
     test('values that arrive after the walk began order the stacks after the one already up', async () => {
         worth({ [SMALL]: 1, [BIG]: 10, [CHIM]: 100 });
         state.calculator.isInitialized = false;
@@ -506,6 +520,22 @@ describe('two presses per stack', () => {
         expect(note()).not.toBe('');
         await tick(SUMMARY_MS);
         expect(note()).toBe('');
+    });
+
+    test('after the last stack it ends by itself, once the loot window is closed', async () => {
+        await start([SMALL]);
+        await press();
+        const modal = buildLootModal();
+        opened(SMALL, 21);
+        await tick(30_000);
+        expect(label()).toBe('Done · 1/1');
+        expect(walk.finished).toBe(true);
+        expect(panel().dataset.active).toBe('false');
+        modal.remove();
+        await tick(500);
+        expect(walk.active).toBe(false);
+        expect(panel()).toBeNull();
+        expect(note()).toBe('Opened 21 · 1.0K');
     });
 
     test("the game's own Open button counts, even when the stack empties before its answer", async () => {
@@ -903,7 +933,7 @@ describe('where the button is', () => {
         hold({});
         opened(SMALL, 21);
         expect(drawHeader([SMALL])).not.toBeNull();
-        await tick(3000);
+        await tick(1500);
         expect(walk.active).toBe(true);
         expect(label()).toBe('Done · 1/1');
     });
