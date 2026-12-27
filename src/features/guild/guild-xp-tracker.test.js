@@ -280,6 +280,37 @@ describe('the XP history cannot be wiped by a failed read or a stale copy', () =
         expect(guildXPTracker.memberXPHistory[101].map((s) => s.t)).toEqual([1, expect.any(Number)]);
     });
 
+    test('dropping a departed member after a failed read does not write a partial history over the stored one', async () => {
+        const MEMBERS = 'memberXP_g1';
+        const at = (t) => ({ t, xp: t });
+        storageMock.store.set(MEMBERS, { 101: [at(1), at(2)], 102: [at(1), at(2)], 999: [at(1)] });
+        // A reconnect: this tab holds less than storage does, and 999 has left the guild
+        guildXPTracker.ownGuildName = 'Milky';
+        guildXPTracker.ownGuildID = 'g1';
+        guildXPTracker.memberXPHistory = { 101: [at(2)], 999: [at(1)] };
+        const real = storageMock.tryGet.getMockImplementation();
+        let failed = false;
+        storageMock.tryGet.mockImplementation(async (key) => {
+            if (key === MEMBERS && !failed) {
+                failed = true;
+                return null;
+            }
+            return real(key);
+        });
+
+        await guildXPTracker._onCharacterInit(initData());
+        await guildXPTracker._saveChains.get(MEMBERS);
+        storageMock.tryGet.mockImplementation(real);
+
+        expect(failed).toBe(true);
+        expect(
+            stored(MEMBERS)[101]
+                .map((s) => s.t)
+                .slice(0, 2)
+        ).toEqual([1, 2]);
+        expect(stored(MEMBERS)[102].map((s) => s.t)).toEqual([1, 2]);
+    });
+
     test('a save while storage cannot be read is skipped, not written blind over the stored history', async () => {
         storageMock.store.set(GUILD_KEY, {
             Milky: [
