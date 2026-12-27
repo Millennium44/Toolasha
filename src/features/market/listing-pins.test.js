@@ -77,7 +77,7 @@ import { installRowKeys, removeRowKeys } from '../../__fixtures__/react-row-keys
 
 const { default: listingPins, mergeListingPins, pinKey } = await import('./listing-pins.js');
 const { announceSyncPullApplied, isLiveSafeKey, mergeForKey } = await import('../../utils/sync-merge-registry.js');
-const { ownsKey } = await import('../sync/sync-ownership.js');
+const { payloadCarriesKey } = await import('../sync/sync-payload.js');
 const { default: dragOrder } = await import('./listing-drag-order.js');
 const { default: collectable } = await import('./collectable-listings-sort.js');
 const { default: priceDisplay } = await import('./listing-price-display.js');
@@ -405,6 +405,19 @@ describe('with the other sorters', () => {
         expect(game.store.get('marketListingDragOrder_30404')).toEqual(['1', '4', '3', '2']);
     });
 
+    test('a pinned row dragged past another does not save the collectable lift', async () => {
+        build([listing(1), listing(2), listing(3), listing(4)], { 4: { collect: true } });
+        game.store.set('marketListingDragOrder_30404', ['1', '2', '3', '4']);
+        await start({ drag: true, collect: true });
+        for (const id of [1, 2, 4]) await press(id);
+        expect(order()).toEqual([4, 1, 2, 3]);
+        const handle = row(2).querySelector('.mwi-listing-drag-handle');
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+        await settle();
+        expect(order()).toEqual([4, 2, 1, 3]);
+        expect(game.store.get('marketListingDragOrder_30404')).toEqual(['2', '1', '3', '4']);
+    });
+
     test('the first drag ever does not remember a pinned row at the top', async () => {
         build([listing(1), listing(2), listing(3)]);
         await start({ drag: true });
@@ -475,24 +488,37 @@ describe('storage', () => {
             [pressedLately]: on(now - 6 * DAY),
             [live]: on(now - 20 * DAY),
         });
-        game.store.set(SEEN, { [gone]: now - 8 * DAY, [pressedLately]: now - 8 * DAY, [live]: now - 8 * DAY });
+        const eight = now - 8 * DAY;
+        game.store.set(SEEN, { looked: now - DAY, absent: { [gone]: eight, [pressedLately]: eight, [live]: eight } });
         await start();
         expect(pinnedKeys().sort()).toEqual([live, pressedLately, unwatched].sort());
         expect(game.store.get(KEY)[gone]).toEqual({ pinned: false, at: expect.any(Number) });
         // The live one is no longer counted absent; the newly absent one starts its week now
-        expect(Object.keys(game.store.get(SEEN)).sort()).toEqual([gone, pressedLately, unwatched].sort());
-        expect(game.store.get(SEEN)[unwatched]).toBeGreaterThanOrEqual(now);
+        expect(Object.keys(game.store.get(SEEN).absent).sort()).toEqual([gone, pressedLately, unwatched].sort());
+        expect(game.store.get(SEEN).absent[unwatched]).toBeGreaterThanOrEqual(now);
         // Nothing but a press or a drop writes the synced record
         const record = game.store.get(KEY);
         await heartbeat();
         expect(game.store.get(KEY)).toBe(record);
     });
 
+    test('a device that was closed for days does not count them against a pin', async () => {
+        build([listing(1)]);
+        const now = Date.now();
+        const key = pinKey('/items/sword', 0, true);
+        game.store.set(KEY, { [key]: on(now - 20 * DAY) });
+        // Saw none eight days ago and closed; another device may have listed and cancelled since
+        game.store.set(SEEN, { looked: now - 8 * DAY, absent: { [key]: now - 8 * DAY } });
+        await start();
+        expect(pinnedKeys()).toEqual([key]);
+        expect(game.store.get(SEEN).absent[key]).toBeGreaterThanOrEqual(now);
+    });
+
     test('nothing is dropped while no listings are loaded', async () => {
         build([]);
         const stored = { [pinKey('/items/gone', 0, true)]: on(Date.now() - 30 * DAY) };
         game.store.set(KEY, stored);
-        game.store.set(SEEN, { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY });
+        game.store.set(SEEN, { looked: Date.now(), absent: { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY } });
         await start();
         expect(game.store.get(KEY)).toBe(stored);
     });
@@ -636,9 +662,8 @@ describe('the synced record', () => {
 
     test('is taken live by a pull, and the sightings stay on this device', () => {
         expect(isLiveSafeKey('settings', KEY)).toBe(true);
-        expect(ownsKey('settings', KEY)).toBe(true);
-        expect(isLiveSafeKey('settings', SEEN)).toBe(false);
-        expect(SEEN.startsWith('toolasha_local_')).toBe(true);
+        expect(payloadCarriesKey('settings', KEY)).toBe(true);
+        expect(payloadCarriesKey('settings', SEEN)).toBe(false);
     });
 });
 

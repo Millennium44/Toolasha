@@ -614,12 +614,17 @@ class ListingDragOrder {
         const saved = new Set(this.savedOrder);
         const unsaved = asGameDraws.map((row) => row.dataset.listingId).filter((id) => id && !saved.has(id));
         const base = [...this.savedOrder, ...unsaved];
-        const pinnedIds = pinned.map((row) => row.dataset.listingId);
-        const isPinnedId = new Set(pinnedIds);
+        const isPinnedId = new Set(pinned.map((row) => row.dataset.listingId));
 
         if (moved && isRowPinned(moved)) {
+            // A row that is only up there to be collected keeps its own place; the rest swap among theirs
+            const lifted = this._collectableRows(pinned);
+            lifted.delete(moved);
+            const shown = pinned.filter((row) => !lifted.has(row) || !saved.has(row.dataset.listingId));
+            const shownIds = shown.map((row) => row.dataset.listingId);
+            const isShown = new Set(shownIds);
             let next = 0;
-            return base.map((id) => (isPinnedId.has(id) ? pinnedIds[next++] : id)).filter((id) => visible.includes(id));
+            return base.map((id) => (isShown.has(id) ? shownIds[next++] : id)).filter((id) => visible.includes(id));
         }
 
         const ids = this._orderShown(

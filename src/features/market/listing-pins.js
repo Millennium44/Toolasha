@@ -10,8 +10,9 @@
  *
  * Two records per character. The synced one, `marketListingPins_<id>`, holds only the player's presses,
  * `{ pinKey: { pinned, at } }`: an unpin is kept as a tombstone for 30 days, and two copies merge per key
- * with the newest press winning. The other stays on this device: since when it has seen no listing for a
- * pin. A pin absent for seven days by this device's own evidence is dropped, which writes a tombstone.
+ * with the newest press winning. The other stays on this device: when it last looked, and since when it has
+ * seen no listing for a pin. A pin absent for seven days of looking is dropped, which writes a tombstone; a
+ * gap in the looking starts the count again, since another device may have relisted in it.
  * Every write is a `storage.update` folding its own change over what is stored, so another tab's pins are
  * not written over and a failed read writes nothing.
  */
@@ -41,6 +42,8 @@ const STYLE_ID = 'mwi-listing-pin-styles';
 const PIN_CLASS = 'mwi-listing-pin';
 const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 const TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Looks further apart than this leave a gap in which this device knows nothing */
+const LOOK_GAP_MS = 36 * 60 * 60 * 1000;
 
 // The glyph is drawn by CSS so the status cell's text, which other features read, is unchanged
 const CSS = `
@@ -126,11 +129,6 @@ registerSyncMerge({
 function sanitizeTimes(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     return Object.fromEntries(Object.entries(value).filter(([, at]) => Number.isFinite(at)));
-}
-
-/** @param {Object<string, number>} a @param {Object<string, number>} b @returns {boolean} */
-function sameTimes(a, b) {
-    return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => a[key] === b[key]);
 }
 
 class ListingPins {
@@ -455,14 +453,14 @@ class ListingPins {
         const live = new Set(listings.map((l) => pinKey(l.itemHrid, l.enhancementLevel, l.isSell)));
         const now = serverNow();
         const seen = await this._update(`${SEEN_KEY_PREFIX}_${this.characterId}`, (stored) => {
-            const held = sanitizeTimes(stored);
-            const absent = pinned.filter((key) => !live.has(key));
-            const next = Object.fromEntries(absent.map((key) => [key, held[key] ?? now]));
-            return sameTimes(held, next) ? undefined : next;
+            // Times from before a gap in the looking say nothing about what happened in it
+            const held = now - stored?.looked <= LOOK_GAP_MS ? sanitizeTimes(stored.absent) : {};
+            const absent = pinned.filter((key) => !live.has(key)).map((key) => [key, held[key] ?? now]);
+            return { looked: now, absent: Object.fromEntries(absent) };
         });
         if (!stillOurs(ticket) || !seen) return;
 
-        const absent = sanitizeTimes(seen.value);
+        const absent = sanitizeTimes(seen.value?.absent);
         // A week since the later of the press and the first look that found nothing
         const due = (pins, key) =>
             Boolean(pins[key]?.pinned) && key in absent && now - Math.max(pins[key].at, absent[key]) > EXPIRY_MS;
