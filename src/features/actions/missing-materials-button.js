@@ -607,7 +607,7 @@ function updateButtonForPanel(panel, value) {
     // now — that case gets no discount at all, and required-materials.js already
     // says so.
     if (numActions > 0) {
-        const shortfalls = artisanTeaShortfall(actionHrid, numActions);
+        const shortfalls = artisanTeaShortfall(actionHrid, numActions, loadoutId);
         if (shortfalls.length > 0) {
             const warning = document.createElement('div');
             warning.className = 'mwi-artisan-shortfall-warning';
