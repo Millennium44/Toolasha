@@ -300,6 +300,43 @@ describe('switching the badge setting while listing notifications keep the modul
         expect(marketBadge().textContent).toBe('4');
     });
 
+    test('off puts the game’s own count back', () => {
+        game.listings = [listing({ id: 1 }), listing({ id: 2, filledQuantity: 30, unclaimedItemCount: 30 })];
+        badgeFilter.initialize();
+        expect(marketBadge().textContent).toBe('1');
+
+        setBadgeSetting(false);
+        expect(marketBadge().textContent).toBe('7');
+    });
+
+    test('off puts back what the game wrote last, not what it said when we started', async () => {
+        game.listings = [listing({ id: 1 })];
+        badgeFilter.initialize();
+
+        marketBadge().textContent = '3';
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(marketBadge().textContent).toBe('1');
+        // Our own count moving is not the game's
+        game.listings = [listing({ id: 1 }), listing({ id: 2 })];
+        badgeFilter.refresh();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(marketBadge().textContent).toBe('2');
+
+        badgeFilter.disable();
+        expect(marketBadge().textContent).toBe('3');
+    });
+
+    test('a badge hidden after we wrote in it comes back with the game’s count', () => {
+        game.listings = [listing({ id: 1 })];
+        badgeFilter.initialize();
+        game.listings = [listing({ filledQuantity: 30, unclaimedItemCount: 30 })];
+        badgeFilter.refresh();
+        expect(hiding()).toBe(true);
+
+        setBadgeSetting(false);
+        expect(marketBadge().textContent).toBe('7');
+    });
+
     test('on takes effect at once, not at the next listing change', () => {
         game.settings[SETTING] = false;
         badgeFilter.initialize();

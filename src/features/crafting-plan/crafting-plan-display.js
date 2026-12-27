@@ -1540,6 +1540,11 @@ class CraftingPlanDisplay {
         this._watchForPanelClose(panel);
     }
 
+    /** Whether the walk now running was started from a plan panel, not by the merged task walk or another surface */
+    ownsRunningWalk() {
+        return walkIsLive();
+    }
+
     disable() {
         planSession++;
         this.unregisterHandlers.forEach((fn) => fn());

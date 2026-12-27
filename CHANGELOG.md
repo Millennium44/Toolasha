@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See whether extra labyrinth beacons pay
+
+The Consumables panel's Labyrinth block compares your runs by beacons used on the same floors and says whether the extra ones earned back their cost. Loot per floor is recorded from this version on, so it needs five runs with each of two beacon counts first.
+
 ### Two tabs or a sync no longer drop each other's records
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
@@ -104,9 +108,14 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
-### See whether extra labyrinth beacons pay
+### Two switches work without a reload
 
-The Consumables panel's Labyrinth block compares your runs by beacons used on the same floors and says whether the extra ones earned back their cost. Loot per floor is recorded from this version on, so it needs five runs with each of two beacon counts first.
+- Turning "Show best crafting plan" on or off works right away while the guided walk or merged crafting walk is on.
+- Turning off the finished-listings-only Marketplace badge puts the game's own count back right away.
+
+### Tighter profit ranges for dungeons you always clear
+
+In dungeons your build clears every time, the Upgrade tab's profit ± is several times narrower on longer runs, so fewer real gains read "within noise".
 
 ### Restoring a backup is safer
 
