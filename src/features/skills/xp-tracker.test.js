@@ -524,6 +524,67 @@ describe('the ten-minute rate of a long run', () => {
         return rates;
     }
 
+    test('time spent idle or on another skill is not counted against the rate', () => {
+        const start = Date.UTC(2026, 0, 1);
+        const complete = (at, experience) => {
+            vi.setSystemTime(start + at);
+            xpTracker._onActionCompleted({
+                endCharacterSkills: [
+                    { skillHrid: '/skills/milking', experience, updatedAt: new Date(start + at).toISOString() },
+                ],
+            });
+        };
+        const rate = () => xpTracker._rateFor('milking', xpTracker.xpHistory.milking);
+        // The login reading, five idle minutes, then 100 XP every ten seconds: 36k an hour
+        xpTracker.characterId = 'char1';
+        vi.setSystemTime(start);
+        xpTracker.xpHistory.milking = [{ t: start, xp: 1000 }];
+        for (let i = 1; i <= 6; i++) complete(300_000 + i * 10_000, 1000 + i * 100);
+        expect(rate()).toBeCloseTo(36_000);
+        // Three minutes on another skill in between
+        for (let i = 1; i <= 3; i++) complete(540_000 + i * 10_000, 1600 + i * 100);
+        expect(rate()).toBeCloseTo(36_000);
+    });
+
+    test('a switch to a slower action in the same skill moves the rate, rather than reading as breaks', () => {
+        const start = Date.UTC(2026, 0, 1);
+        xpTracker.characterId = 'char1';
+        let at = start;
+        let xp = 1000;
+        const complete = (ms, gain) => {
+            at += ms;
+            xp += gain;
+            vi.setSystemTime(at);
+            const updatedAt = new Date(at).toISOString();
+            xpTracker._onActionCompleted({
+                endCharacterSkills: [{ skillHrid: '/skills/milking', experience: xp, updatedAt }],
+            });
+        };
+        const rate = () => xpTracker._rateFor('milking', xpTracker.xpHistory.milking);
+        // 72k an hour, then a 90 s action at 40k
+        for (let i = 0; i < 120; i++) complete(5_000, 100);
+        expect(rate()).toBeCloseTo(72_000);
+        for (let i = 0; i < 3; i++) complete(90_000, 1_000);
+        // 270 s of the last 600 were the slow action
+        expect(rate()).toBeGreaterThan(55_000);
+        expect(rate()).toBeLessThan(60_000);
+        for (let i = 0; i < 4; i++) complete(90_000, 1_000);
+        expect(rate()).toBeCloseTo(40_000);
+    });
+
+    test('completions minutes apart are slow actions, not breaks', () => {
+        const start = Date.UTC(2026, 0, 1);
+        xpTracker.characterId = 'char1';
+        for (let i = 0; i <= 3; i++) {
+            vi.setSystemTime(start + i * 150_000);
+            const updatedAt = new Date(start + i * 150_000).toISOString();
+            xpTracker._onActionCompleted({
+                endCharacterSkills: [{ skillHrid: '/skills/milking', experience: 1000 + i * 500, updatedAt }],
+            });
+        }
+        expect(xpTracker._rateFor('milking', xpTracker.xpHistory.milking)).toBeCloseTo(12_000);
+    });
+
     test('stays on ten minutes of completions instead of falling back to a single one', () => {
         // One, one and two repeats' worth of XP: 100 on average every 6 seconds, 60K an hour
         const rates = play(6_000, [75, 75, 150]);

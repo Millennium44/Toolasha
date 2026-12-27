@@ -20,6 +20,9 @@ import { serverNow } from '../../core/server-clock.js';
 const STORE_NAME = 'xpHistory';
 const WINDOW_10M = 10 * 60 * 1000;
 const WINDOW_1H = 60 * 60 * 1000;
+/** A gap between two completions is a break, not a slow action, past this many times the gaps beside it and this long */
+const BREAK_GAPS = 3;
+const BREAK_MIN_MS = 60 * 1000;
 const WINDOW_1W = 7 * 24 * 60 * 60 * 1000;
 /**
  * How often the sidebar rates are redrawn with no game event behind it. A rate is only recomputed when an
@@ -262,6 +265,24 @@ function calcXPH(prev, cur) {
     const tDeltaMs = cur.t - prev.t;
     if (tDeltaMs <= 0) return 0;
     return (xpDelta / tDeltaMs) * 3600000;
+}
+
+/**
+ * XP/hr over the time a skill was being trained: a stretch with no completion for far longer than the ones beside
+ * it (the queue was empty, or another skill ran) is left out, its time and its XP both. Judged against its
+ * neighbors, not the whole window, so a switch to a slower action of the same skill is not a row of breaks.
+ * @param {Array<{t: number, xp: number}>} samples - Completions, oldest first
+ * @returns {number} 0 with nothing to measure
+ */
+function trainingXPH(samples) {
+    const steps = samples.slice(1).map((cur, i) => ({ ms: cur.t - samples[i].t, xp: cur.xp - samples[i].xp }));
+    const isBreak = ({ ms }, i) => {
+        const beside = Math.max(steps[i - 1]?.ms ?? 0, steps[i + 1]?.ms ?? 0);
+        return steps.length > 1 && ms > Math.max(BREAK_MIN_MS, BREAK_GAPS * beside);
+    };
+    const worked = steps.filter((step, i) => !isBreak(step, i));
+    const ms = worked.reduce((sum, step) => sum + step.ms, 0);
+    return ms > 0 ? (worked.reduce((sum, step) => sum + step.xp, 0) / ms) * 3600000 : 0;
 }
 
 /**
@@ -549,12 +570,19 @@ class XPTracker {
     }
 
     /**
-     * XP/hr over the last ten minutes, from the stored samples and the ones held in memory.
+     * XP/hr over the last ten minutes: from the completions held in memory, or with fewer than two of those from
+     * the stored samples as well.
      * @param {string} skillId
      * @param {Array} history - That skill's stored history
      * @returns {number} 0 when fewer than two samples are that recent
      */
     _tenMinuteRate(skillId, history) {
+        // This session's own completions say what the skill earns while it runs. The stored series holds the first
+        // and last reading of the window only, the first one often from login or before a pause
+        const completions = inLastInterval(this.recentXP[skillId], WINDOW_10M);
+        const training = trainingXPH(completions);
+        if (training > 0) return training;
+
         const samples = inLastInterval([...(history || []), ...(this.recentXP[skillId] || [])], WINDOW_10M);
         if (samples.length < 2) return 0;
         samples.sort((a, b) => a.t - b.t);
