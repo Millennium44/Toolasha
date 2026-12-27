@@ -57,8 +57,8 @@ const RENDER_TIME_BUDGET_MS = 8;
 const PRICED_TILE_REUSE_MS = 30_000;
 
 /**
- * Wait after the game draws item tiles before pricing them. Longer than CALCULATION_COOLDOWN, so the
- * pricing pass is never skipped for one that ran just before the tiles appeared.
+ * Wait after the game draws item tiles before pricing them, so a pass another trigger makes for them
+ * in that time is not repeated.
  */
 const NEW_TILES_DELAY_MS = 300;
 
@@ -181,6 +181,10 @@ class InventoryBadgeManager {
             newTilesTimer = null;
             const unpriced = '[class*="Item_itemContainer"]:not([data-ask-value])';
             if (this.providers.size === 0 || !this.currentInventoryElem?.querySelector(unpriced)) return;
+            // Another pass may have run since these tiles were drawn without seeing them, and nothing asks
+            // again: the cooldowns must not drop this request
+            this.lastCalculationTime = 0;
+            this.lastRenderTime = 0;
             try {
                 await this.renderAllBadges();
             } catch (error) {

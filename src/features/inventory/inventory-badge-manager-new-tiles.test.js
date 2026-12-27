@@ -166,6 +166,21 @@ describe('tiles drawn in an inventory that stays open', () => {
         expect(shown('.mwi-badge-price-ask')).toEqual(['10', '5K', '700']);
     });
 
+    test('tiles drawn just after another pass are priced all the same', async () => {
+        mocks.settings = { invSort: false, inv_valueBadges: 'prices' };
+        badgeManager.initialize();
+        badgePrices.initialize();
+        await wait(400);
+        grid.append(tile('log', 1)); // arms the wait for new tiles
+        await wait(150);
+        badgeManager.lastRenderTime = 0;
+        badgeManager.lastCalculationTime = 0;
+        await badgeManager.renderAllBadges(); // another feature's pass, inside that wait
+        grid.append(tile('ore', 1)); // a second batch, which that pass never saw
+        await wait(600);
+        expect(shown('.mwi-badge-price-ask')).toEqual(['10', '5K']);
+    });
+
     test('a pass that already priced the new tiles is not repeated, and nothing runs once off', async () => {
         mocks.settings = { invSort: false, inv_valueBadges: 'prices' };
         badgeManager.initialize();
