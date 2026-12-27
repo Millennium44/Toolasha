@@ -13,6 +13,7 @@ const {
     earlyStopShortHours,
     isClearLoser,
     isOutOfPlaces,
+    onBaseline,
     poolStretches,
     rankReading,
     stageHours,
@@ -218,6 +219,14 @@ describe('stages', () => {
         expect(pooled.metrics.unpricedCostRates.tea).toBeCloseTo((6 * 110 + 18 * 102) / 24);
     });
 
+    test('profit’s error is added up as gold, whatever each stretch’s baseline earned', () => {
+        const part = (hours, base) => ({ ...stretch(hours, 100, 1), base: metrics(base), metrics: metrics(base) });
+        const [a, b] = [part(6, 1_000_000), part(6, 3_000_000)];
+        const scale = ({ base: m }) => Math.max(Math.abs(m.profitPerHour), m.revenuePerHour, m.costPerHour);
+        const pooled = poolStretches([a, b]);
+        expect(pooled.noise.profit * scale(pooled)).toBeCloseTo(Math.hypot(scale(a), scale(b)) / 2);
+    });
+
     test('one stretch with an assumed error leaves the metric unmeasured; deaths are judged on all their counts', () => {
         const assumed = stretch(18, 102, 2, { deaths: { baseline: 1, upgraded: 4 } });
         assumed.noise.pairedBy = { ...assumed.noise.pairedBy, dps: false };
@@ -225,6 +234,43 @@ describe('stages', () => {
         expect(pooled.noise.pairedBy).toMatchObject({ dps: false, xp: true, deaths: false });
         expect(pooled.deaths).toEqual({ baseline: 4, upgraded: 4 });
         expect(pooled.noise.deaths).toBeCloseTo((Math.sqrt(8) / 4) * 100);
+    });
+});
+
+describe('onBaseline', () => {
+    const measured = (extra = {}) => ({
+        hours: 6,
+        metrics: metrics(540_000, { dps: 110, deathsPerHour: 0 }),
+        base: metrics(500_000, { deathsPerHour: 2 }),
+        noise: { dps: 2, xp: 1, profit: 1, encounters: 1, deaths: 50 },
+        deaths: { baseline: 12, upgraded: 0 },
+        ...extra,
+    });
+
+    test('rates keep their share, profit its gold and the gold of its error, deaths their difference', () => {
+        const table = metrics(1_000_000, { dps: 200, deathsPerHour: 1 });
+        const moved = onBaseline(measured(), table);
+        expect(moved.metrics.dps).toBeCloseTo(220);
+        expect(moved.noise.dps).toBe(2);
+        expect(moved.metrics.profitPerHour).toBe(1_040_000);
+        const scale = (m) => Math.max(Math.abs(m.profitPerHour), m.revenuePerHour, m.costPerHour);
+        expect(moved.noise.profit * scale(table)).toBeCloseTo(scale(measured().base));
+        // A count never goes below nothing
+        expect(moved.metrics.deathsPerHour).toBe(0);
+        expect(moved.noise.deaths).toBe(100);
+        expect(moved).toMatchObject({ base: table, paired: measured().base, deaths: { baseline: 12, upgraded: 0 } });
+    });
+
+    test('a rate the paired baseline had none of keeps its difference, and nothing is NaN', () => {
+        const none = measured({ base: metrics(0, { dps: 0 }), metrics: metrics(-5, { dps: 10 }) });
+        const moved = onBaseline(none, metrics(0, { dps: 100 }));
+        expect(moved.metrics).toMatchObject({ dps: 110, profitPerHour: -5 });
+        expect(Object.values(moved.noise).every(Number.isFinite)).toBe(true);
+    });
+
+    test('its own baseline changes nothing', () => {
+        const same = measured();
+        expect(onBaseline(same, same.base)).toBe(same);
     });
 });
 

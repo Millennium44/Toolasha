@@ -7,6 +7,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { RING, ZONE_HRID, fighter, fightGameData } from './same-fight.fixture.js';
 
+/** Running costs per hour, beside the gold a run keeps */
+const running = vi.hoisted(() => ({ cost: 0 }));
 vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
     ...(await importOriginal()),
     runSimulation: vi.fn(),
@@ -15,11 +17,11 @@ vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({
     ...(await importOriginal()),
     calculateSimRevenue: vi.fn((result, _gameData, _hrid, hours) => {
         const perHour = (result.lootStates?.gold || 0) / hours;
-        return { netPerHour: perHour, revenuePerHour: perHour, costPerHour: 0 };
+        return { netPerHour: perHour, revenuePerHour: perHour + running.cost, costPerHour: running.cost };
     }),
 }));
 
-const { runUpgradeAnalysis, markCloseCalls, RANK_PLACES } = await import('./upgrade-advisor.js');
+const { computeDeltas, runUpgradeAnalysis, markCloseCalls, RANK_PLACES } = await import('./upgrade-advisor.js');
 const { runSimulation } = await import('./combat-sim-runner.js');
 const { OUT_OF_PLACES } = await import('./early-stop.js');
 const { default: config } = await import('../../core/config.js');
@@ -32,8 +34,10 @@ let settings = {};
 let clock = 0;
 /** Ring level → gain on everything, in percent of the worn +2 */
 let gainOf = () => 0;
-/** Ring level → deaths in every run of it */
+/** Ring level and run → deaths in it */
 let deathsOf = () => 0;
+/** Ring level and run → gold per hour, when it is not the gain on everything */
+let goldOf = null;
 /** Size of an hour's own luck; a longer window's averages out */
 let wobble = 0.05;
 
@@ -63,14 +67,14 @@ function simOf(params) {
             encounters: amount,
             damage: { [ME]: amount * 10 },
             xp: { [ME]: amount * 5 },
-            lootStates: { gold: amount * 20 },
+            lootStates: { gold: goldOf ? (hours / count) * goldOf(level, params, luck) : amount * 20 },
         };
     });
     const sum = (read) => timeChunks.reduce((total, chunk) => total + read(chunk), 0);
     return {
         simulatedTime: hours * NS,
         encounters: sum((c) => c.encounters),
-        deaths: deathsOf(level) ? { [ME]: deathsOf(level) } : {},
+        deaths: deathsOf(level, params) ? { [ME]: deathsOf(level, params) } : {},
         totalDamageDealt: { [ME]: sum((c) => c.damage[ME]) },
         experienceGained: { [ME]: { melee: sum((c) => c.xp[ME]) } },
         lootStates: { gold: sum((c) => c.lootStates.gold) },
@@ -83,6 +87,8 @@ beforeEach(() => {
     clock = 0;
     gainOf = () => 0;
     deathsOf = () => 0;
+    goldOf = null;
+    running.cost = 0;
     wobble = 0.05;
     const value = config.getSettingValue.bind(config);
     const get = config.getSetting.bind(config);
@@ -278,6 +284,114 @@ describe('a search in stages', () => {
         expect(second[12].metrics).toEqual(first[12].metrics);
     });
 
+    /** Every sim of a search, kept as a reload would find it: rows and stages, each as it was handed over */
+    function keep() {
+        const saved = { rows: [], stages: new Map() };
+        const checkpoint = {
+            onStart: (info) => Object.assign(saved, info, { rows: [...info.rows], stages: new Map(info.stages) }),
+            onBaseline: (value) => (saved.baselineDigest = value),
+            onRow: (index, row) => saved.rows.push([index, structuredClone(row)]),
+            onStage: (index, stage) => saved.stages.set(index, structuredClone(stage)),
+        };
+        return { checkpoint, resume: () => structuredClone({ ...saved, stages: [...saved.stages] }) };
+    }
+
+    test.each([
+        ['after Stop', true],
+        ['after a reload', false],
+    ])('%s a resumed run goes on from the stages that finished: no hour twice, none lost', async (_name, pressStop) => {
+        gainOf = spread;
+        const whole = await search(setup());
+        runSimulation.mockClear();
+        let sims = 0;
+        let stopped = false;
+        let snapshot = null;
+        const first = keep();
+        runSimulation.mockImplementation(async (params) => {
+            if (++sims === 40) {
+                snapshot = first.resume();
+                stopped = true;
+            }
+            if (stopped) throw new Error('Cancelled');
+            return simOf(params);
+        });
+        const cut = await search(setup(), { abortSignal: () => stopped, checkpoint: first.checkpoint });
+        // Nothing cut short is among the finished rows, and it says so in the table
+        const resume = pressStop ? first.resume() : snapshot;
+        const finished = new Set(resume.rows.map(([index]) => index));
+        expect(resume.stages.filter(([index]) => !finished.has(index)).length).toBeGreaterThan(5);
+        for (const [, row] of resume.rows) expect(row.stoppedEarly?.reason).not.toBe('stop');
+        expect(cut.results.filter((row) => row.stoppedEarly?.reason === 'stop').length).toBeGreaterThan(5);
+        const done = new Map(resume.stages.map(([index, stage]) => [index + 3, stage.measured.hours]));
+
+        runSimulation.mockReset();
+        runSimulation.mockImplementation(async (params) => simOf(params));
+        const seen = [];
+        const again = await search(setup(), { checkpoint: { resume } }, (progress) => seen.push(progress));
+        for (const [level, row] of Object.entries(byLevel(again))) {
+            const ran = hoursOf(Number(level)).reduce((sum, hours) => sum + hours, 0);
+            expect(ran + (done.get(Number(level)) ?? 0)).toBe(row.stoppedEarly?.hours ?? 96);
+        }
+        expect(byLevel(again)).toEqual(byLevel(whole));
+        expect(seen[seen.length - 1]).toMatchObject({ current: 17, total: 17, remainingMs: 0 });
+    });
+
+    test('a saved stage that is not this run’s is measured again', async () => {
+        gainOf = spread;
+        const first = keep();
+        await search(setup(), { checkpoint: first.checkpoint });
+        const resume = { ...first.resume(), rows: [] };
+        const odd = [12, 13, 14];
+        const [seeds, hours, none] = odd.map((level) => resume.stages.find(([index]) => index === level - 3)[1]);
+        seeds.seeds[0] += 1;
+        hours.measured.hours -= 1;
+        none.measured = null;
+        runSimulation.mockClear();
+        await search(setup(), { checkpoint: { resume } });
+        const again = [...Array(16).keys()].map((i) => i + 3).filter((level) => hoursOf(level).length);
+        expect(again).toEqual(odd);
+    });
+
+    test.each([
+        ['twice the short stage’s', 500_000, 1_000_000],
+        ['near nothing', -200_000, 1_000],
+        ['a loss', 300_000, -500_000],
+    ])('a stopped row never sorts above one ahead of it: the table’s profit %s', async (_name, short, table) => {
+        wobble = 0;
+        const gold = (level) => (level === 2 ? 0 : level <= 8 ? 60_000 + level : level === 9 ? 40_000 : 0);
+        goldOf = (level, { hours }) => (hours === 6 ? short : table) + gold(level);
+        const result = await search();
+        const rows = byLevel(result);
+        expect(rows[9].stoppedEarly).toEqual({ hours: 6, reason: 'places' });
+        const ranked = [...result.results].sort((a, b) => a.goldPer.profit - b.goldPer.profit);
+        expect(ranked.findIndex((row) => row === rows[9])).toBe(6);
+        expect(rows[9].rankPoints.profit).toBeUndefined();
+        for (const row of result.results) {
+            // One baseline for the figure and for its share, on every metric
+            const read = computeDeltas(result.baseline, row.metrics);
+            for (const [key, value] of Object.entries(read)) expect(row.deltas[key]).toBeCloseTo(value, 8);
+            const gain = row.metrics.profitPerHour - result.baseline.profitPerHour;
+            expect(gain).toBeCloseTo(gold(row.candidate.upgradeLevel), 3);
+            expect(row.economics.profitGainPerHour).toBeCloseTo(gain, 6);
+        }
+    });
+
+    test('a close pair on profit keeps its mark when the stages earned less than the table’s baseline', async () => {
+        wobble = 0;
+        // The gold moving is mostly spent again: profit's error is many times its share of the net
+        running.cost = 3_000_000;
+        let tableSeed = null;
+        const gold = (level) => (level === 3 ? 100_000 : level === 4 ? 60_000 : 0);
+        goldOf = (level, { seed, hours }, luck) => {
+            tableSeed ??= seed;
+            const own = gold(level) ? (300_000 * luck()) / Math.sqrt(hours / Math.min(50, hours * 4)) : 0;
+            return (seed === tableSeed ? 1_000_000 : 250_000) + gold(level) + own;
+        };
+        const rows = byLevel(await search());
+        expect(rows[3].closeCall).toEqual(['profit']);
+        expect(rows[4].closeCall).toEqual(['profit']);
+    });
+
     test('a failing sim fails the search', async () => {
         runSimulation.mockImplementation(async (params) => {
             if (params.hours === 18) throw new Error('worker died');
@@ -339,6 +453,47 @@ describe('close calls', () => {
         expect(new Set(seeds).size).toBe(3);
     });
 
+    test('a second round adds to the deaths that were counted, not to ones worked back from a rate', async () => {
+        gainOf = two;
+        wobble = 0.5;
+        // By how many runs of 40 h came before: the table's, the 2x round's, the 4x round's
+        const counts = { 2: [5, 10, 20], 4: [5, 2, 6] };
+        const seeds = [];
+        deathsOf = (level, { seed }) => {
+            if (!seeds.includes(seed)) seeds.push(seed);
+            return counts[level]?.[seeds.indexOf(seed)] ?? 0;
+        };
+        const result = await search(setup(4, { resimCloseCalls: true, hours: 40 }));
+        const row = byLevel(result)[4];
+        expect(row.resim.rounds).toBe(2);
+        // 35 against 13 deaths in 160 h, as a share of the table's own rate
+        expect(row.noise.deaths).toBeCloseTo(((Math.sqrt(35 + 13) / 35) * 100 * (35 / 160)) / (5 / 40), 6);
+        expect(row.significantBy.deaths).toBe(true);
+    });
+
+    test('options that are one fight are run on once, together, and are not close to each other', async () => {
+        gainOf = two;
+        wobble = 0.5;
+        const params = setup(4, { resimCloseCalls: true, hours: 40 });
+        // Another ring with the same stats
+        const data = structuredClone(gameData);
+        data.itemDetailMap['/items/twin_ring'] = { ...data.itemDetailMap['/items/ring'], name: 'Twin' };
+        params.extraCandidates.push({ ...ring(3), upgradeHrid: '/items/twin_ring', description: 'twin +3' });
+        const result = await search(params, { gameData: data });
+        const threes = result.results.filter((row) => row.candidate.upgradeLevel === 3);
+        expect(hoursOf(3)).toEqual([40, 40, 80]);
+        expect(threes.map((row) => row.resim?.multiplier)).toEqual([4, 4]);
+        expect(threes[0].deltas).toEqual(threes[1].deltas);
+
+        // On its own at the top, a fight is settled however many options come out as it
+        gainOf = (level) => (level === 3 ? 10 : level === 4 ? 1 : 0);
+        wobble = 0.001;
+        runSimulation.mockClear();
+        const alone = await search(params, { gameData: data });
+        expect(alone.resim.rounds).toBe(0);
+        expect(alone.results.some((row) => row.closeCall)).toBe(false);
+    });
+
     test('a row that led on a lucky first run loses the lead', async () => {
         gainOf = (level) => (level === 4 ? 10 : level === 3 ? 8.5 : 0);
         wobble = 0.2;
@@ -397,6 +552,17 @@ describe('close calls', () => {
         markCloseCalls([...rows, ...left]);
         expect(rows.map((row) => row.closeCall)).toEqual([...new Array(5).fill(['dps']), undefined]);
         expect(left.every((row) => row.closeCall === undefined)).toBe(true);
+    });
+
+    test('a leader whose own gain is inside its error is marked as that', () => {
+        const rows = [plain(10, 8), plain(2, 0.1)];
+        markCloseCalls(rows);
+        expect(rows.map((row) => row.closeCallUnsure)).toEqual([['dps'], ['dps']]);
+        const near = [plain(10, 1), plain(9.9, 1)];
+        near[0].closeCallUnsure = ['dps'];
+        markCloseCalls(near);
+        expect(near.map((row) => row.closeCallUnsure)).toEqual([undefined, undefined]);
+        expect(near.map((row) => row.closeCall)).toEqual([['dps'], ['dps']]);
     });
 
     test('one cut short by Stop still counts: its range is its own', () => {

@@ -96,6 +96,7 @@ import {
     createCheckpointWriter,
     describeCheckpointMismatch,
     loadCheckpoint,
+    partWayCount,
 } from './upgrade-checkpoint.js';
 import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
@@ -2012,6 +2013,9 @@ export function stoppedEarlyChipHtml(result) {
     return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`;
 }
 
+/** How many rows Stop cut short: shown with the figures they had, not measured as the run set out to */
+const rowsCutByStop = (rows) => (rows || []).filter((row) => row.stoppedEarly?.reason === STOPPED_BY_PLAYER).length;
+
 /** What a close call is judged on, as the hover and the CSV name it */
 const CLOSE_CALL_NAMES = { dps: 'DPS', xp: 'EXP', profit: 'profit', encounters: 'encounters' };
 
@@ -2021,8 +2025,9 @@ const CLOSE_CALL_NAMES = { dps: 'DPS', xp: 'EXP', profit: 'profit', encounters: 
  * @returns {string}
  */
 function closeCallText(result) {
-    return (result?.closeCall || []).map((key) => CLOSE_CALL_NAMES[key] || key).join(', ');
+    return closeCallNames(result?.closeCall);
 }
+const closeCallNames = (keys) => (keys || []).map((key) => CLOSE_CALL_NAMES[key] || key).join(', ');
 
 /**
  * The "close" chip of a row at the top that cannot be told apart from the others there; empty for every other row.
@@ -2032,9 +2037,19 @@ function closeCallText(result) {
 export function closeCallChipHtml(result) {
     const on = closeCallText(result);
     if (!on) return '';
-    const title =
-        `Too close to call on gold per ${on}: the gap between this row and the others at the top is inside the ` +
-        'sampling error, so any of them could be the better buy. More hours may separate them.';
+    const unsure = result.closeCallUnsure || [];
+    const near = closeCallNames(result.closeCall.filter((key) => !unsure.includes(key)));
+    const title = [
+        near &&
+            `Too close to call on gold per ${near}: the gap between this row and the others at the top is inside the ` +
+                'sampling error, so any of them could be the better buy.',
+        unsure.length &&
+            `On gold per ${closeCallNames(unsure)} even the first row's gain is inside its sampling error, so the ` +
+                'order at the top is not settled there.',
+        'More hours may separate them.',
+    ]
+        .filter(Boolean)
+        .join(' ');
     return `<span data-close-call title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">close</span>`;
 }
 
@@ -14991,7 +15006,7 @@ class CombatSimUI {
     _stampStoppedRun(results, completed, upgradeModes) {
         const total = Number.isFinite(results.candidateCount) ? results.candidateCount : null;
         // One Stop cut short is shown with the figures it had, but it was not measured as the run set out to
-        const cut = (results.results || []).filter((row) => row.stoppedEarly?.reason === STOPPED_BY_PLAYER).length;
+        const cut = rowsCutByStop(results.results);
         if (total == null || completed - cut < total) {
             results.stopped = { completed: completed - cut, total };
         } else if (upgradeModes.includes('food')) {
@@ -16514,7 +16529,8 @@ class CombatSimUI {
                     return 'nothing to compare';
                 case 'stopped': {
                     const of = entry.results?.stopped?.total != null ? ` of ${entry.results.stopped.total}` : '';
-                    return `stopped: ${count}${of} candidate${count === 1 && !of ? '' : 's'} measured`;
+                    const whole = entry.results?.stopped?.completed ?? count;
+                    return `stopped: ${whole}${of} candidate${count === 1 && !of ? '' : 's'} measured`;
                 }
                 case 'failed':
                     return `failed: ${entry.error}`;
@@ -17210,12 +17226,14 @@ class CombatSimUI {
                                         candidateKeys: resumeRecord.candidateKeys,
                                         baselineDigest: resumeRecord.baselineDigest,
                                         rows: resumeRecord.rows,
+                                        stages: Array.isArray(resumeRecord.stages) ? resumeRecord.stages : [],
                                         firstPassMs: resumeRecord.firstPassMs,
                                     }
                                   : null,
                               onStart: (info) => checkpointWriter.begin(info),
                               onBaseline: (value) => checkpointWriter.baseline(value),
                               onRow: (index, row, firstPassMs) => checkpointWriter.row(index, row, firstPassMs),
+                              onStage: (index, stage, ms) => checkpointWriter.stage(index, stage, ms),
                           }
                         : null,
                 }
@@ -17285,8 +17303,11 @@ class CombatSimUI {
                     // during the food search, which runs after every candidate, leaves the upgrades whole
                     this._stampStoppedRun(results, completed, upgradeModes);
                     this._renderUpgradeResults(results);
+                    const cut = rowsCutByStop(results.results);
+                    const whole = completed - cut;
                     this._setStatus(
-                        `Analysis cancelled — showing ${completed} completed candidate${completed === 1 ? '' : 's'}.`
+                        `Analysis cancelled — showing ${whole} completed candidate${whole === 1 ? '' : 's'}` +
+                            `${cut ? ` and ${cut} cut short` : ''}.`
                     );
                 } else {
                     drewNothing = true;
@@ -21991,12 +22012,14 @@ class CombatSimUI {
                 : '';
             const blocked = this._checkpointBlocked?.runId === record.runId ? this._checkpointBlocked : null;
             const changed = blocked ? joinReasons(blocked.reasons) : '';
+            const partWay = partWayCount(record);
             text = blocked?.final
                 ? `Can't resume the analysis saved at ${when}: ${changed} changed since. Analyze starts a fresh one.`
                 : blocked
                   ? `Can't resume the analysis saved at ${when} yet: ${changed} changed since. ` +
                     'Put it back and Resume, or Analyze to start fresh.'
-                  : `Interrupted analysis: ${record.rows.length} of ${record.candidates.length} upgrades measured, ` +
+                  : `Interrupted analysis: ${record.rows.length} of ${record.candidates.length} upgrades measured` +
+                    `${partWay ? ` and ${partWay} more part-way` : ''}, ` +
                     `saved ${when}${where}. Resume runs the rest at the prices read when it started.`;
             buttons =
                 (blocked?.final

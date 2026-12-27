@@ -64,6 +64,7 @@ import {
     hasUncertainProfit,
     isClearLoser,
     isOutOfPlaces,
+    onBaseline,
     poolStretches,
     rankReading,
     stageHours,
@@ -6564,8 +6565,9 @@ const RESIM_SEED_INDEX = 3000;
  *   `checkpoint` keeps the first pass
  *   resumable (see upgrade-checkpoint.js): `onStart({seed, priceEntries, candidates, candidateKeys, rows,
  *   firstPassMs})` once the candidates and prices are fixed, `onBaseline(digest)` once the baseline is measured,
- *   `onRow(index, row, firstPassMs)` per finished candidate, and `resume`: a saved `{seed, priceEntries,
- *   candidates, candidateKeys, baselineDigest, rows, firstPassMs}` whose rows are reused only when the candidate
+ *   `onRow(index, row, firstPassMs)` per finished candidate, `onStage(index, stage, firstPassMs)` per stage of a staged
+ *   search that ends, with what the fight of that candidate has measured so far, and `resume`: a saved `{seed,
+ *   priceEntries, candidates, candidateKeys, baselineDigest, rows, stages, firstPassMs}` whose rows are reused only when the candidate
  *   list regenerated now has the same keys in the same order and the baseline re-run under the saved seed and
  *   prices reproduces the saved digest. Otherwise the run returns at once with `resumeRejected` ('candidates' or
  *   'baseline') and no rows
@@ -6693,8 +6695,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Saved rows reused, by place in the candidate list. Not a combat level's: its time to level is read from the
     // live character's XP when the row is built, which has moved since, so it is measured again
     const savedRows = new Map(
-        (resume ? resume.rows : []).filter(([index]) => candidatesWithCost[index]?.type !== 'combat_level')
+        (resume ? resume.rows : [])
+            .filter(([index]) => candidatesWithCost[index]?.type !== 'combat_level')
+            // The list's own candidate, which is what the maps below know it by
+            .map(([index, row]) => [index, { ...row, candidate: candidatesWithCost[index] }])
     );
+    // What each option was measured at against the baselines it was paired with, before it was put on the table's
+    const measuredOf = new Map();
     const priorFirstPassMs = resume ? resume.firstPassMs || 0 : 0;
 
     // Clear losers stop after a short run (see early-stop.js). Read once, so a change mid-run changes nothing
@@ -6753,6 +6760,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         candidates: candidatesWithCost,
         candidateKeys: candidatesWithCost.map(candidateAssignmentKey),
         rows: [...savedRows.entries()],
+        stages: resume?.stages || [],
         firstPassMs: priorFirstPassMs,
     });
 
@@ -7004,7 +7012,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
      * @param {{metrics: Object, result: Object, hours: number}} base - The paired baseline and the hours both ran
      * @returns {Object} Row
      */
-    const measureRow = (candidate, simResult, base) => rowOf(candidate, measureRun(simResult, base));
+    const measureRow = (candidate, simResult, base) => {
+        const measured = measureRun(simResult, base);
+        measuredOf.set(candidate, measured);
+        return rowOf(candidate, measured);
+    };
 
     /**
      * One sim's figures against the baseline it was paired with.
@@ -7034,19 +7046,20 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     /**
      * A result row from a candidate's measurement: one run's, or several stretches pooled.
      * @param {Object} candidate - The candidate
-     * @param {Object} measured - From `measureRun` or `poolStretches`
+     * @param {Object} measured - From `measureRun`, `poolStretches` or `onBaseline`
      * @returns {Object} Row
      */
-    const rowOf = (candidate, { metrics, base: baseMetrics, noise, deaths }) => {
+    const rowOf = (candidate, { metrics, base: baseMetrics, noise, deaths, paired = baseMetrics }) => {
         const deltas = computeDeltas(baseMetrics, metrics);
         const goldPer = computeGoldPerImprovement(candidate.cost, deltas);
 
         // An extra coffee or key nothing priced is counted as free in the profit: the row's profit gain is a ceiling
         // until it is priced, so it is neither ranked as a gain, budgeted as one, nor given a payback
-        const costUnpricedBaseline = unpricedReplacedDrinks(baseMetrics, [candidate]);
-        const costUnpriced = [...new Set([...newlyUnpricedCosts(baseMetrics, metrics), ...costUnpricedBaseline])];
+        // Use is compared with the paired run's: the luck of another baseline's would read as more of it
+        const costUnpricedBaseline = unpricedReplacedDrinks(paired, [candidate]);
+        const costUnpriced = [...new Set([...newlyUnpricedCosts(paired, metrics), ...costUnpricedBaseline])];
         // A running cost priced from the game's market value (no order book) moves the gain: still counted, marked
-        const costEstimated = newlyEstimatedCosts(baseMetrics, metrics);
+        const costEstimated = newlyEstimatedCosts(paired, metrics);
         const economics = withUnknownCost(
             computeEconomics(candidate.cost, baseMetrics, metrics),
             costUnpriced,
@@ -7109,23 +7122,15 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     };
 
     /**
-     * A row measured against another baseline than the table's, placed on the table's: every reader that takes
-     * `metrics − baseline` then reads the paired gain it measured.
-     * @param {Object} row - Changed in place
-     * @param {Object} pairedMetrics - The baseline it was measured against
-     * @returns {Object} The row
+     * The row the table shows for a measurement: every figure of it, percentages, errors and time to afford included,
+     * is read against the table's own baseline, whichever baseline it was paired with (see `onBaseline`).
+     * @param {Object} candidate - The candidate
+     * @param {Object} measured - From `measureRun` or `poolStretches`
+     * @returns {Object} Row
      */
-    const onTableBaseline = (row, pairedMetrics) => {
-        row.metrics = alignResimMetrics(row.metrics, pairedMetrics, baselineMetrics);
-        // Time to afford divides by the table's profit rate, as every full row's does
-        row.economics = freeSwapEconomics({
-            ...row,
-            economics: {
-                ...row.economics,
-                paybackHours: computeEconomics(row.candidate.cost, baselineMetrics, baselineMetrics).paybackHours,
-            },
-        });
-        return row;
+    const tableRow = (candidate, measured) => {
+        measuredOf.set(candidate, measured);
+        return rowOf(candidate, onBaseline(measured, baselineMetrics));
     };
 
     /**
@@ -7172,7 +7177,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 if (planned) work.cancel(kind, 1);
                 progress.current++;
                 reportProgress({ current: progress.current, total, description: candidate.description });
-                return { ...onTableBaseline(row, shortBase.metrics), stoppedEarly: { hours: shortHours } };
+                return { ...tableRow(candidate, measuredOf.get(candidate)), stoppedEarly: { hours: shortHours } };
             }
         }
         const job = startSim(candidate, kind, 1, hours, planned);
@@ -7461,6 +7466,17 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     const runStaged = async () => {
         const stretches = stageHours(hours, shortHours);
         const seedOf = (stage) => deriveSeed(simSeed, STAGE_SEED_INDEX + stage);
+        const stageUnits = (stage) => stretches[stage] / hours;
+        // What an earlier session measured of each fight: taken up only when it is these very stages
+        const savedStages = new Map(resume?.stages || []);
+        const heldStage = (index) => {
+            const held = savedStages.get(index);
+            const { stages, seeds, measured } = held || {};
+            if (!(stages >= 1 && stages <= stretches.length) || !measured?.metrics || !measured.base) return null;
+            if (seeds?.length !== stages || seeds.some((seed, stage) => seed !== seedOf(stage))) return null;
+            const ran = stretches.slice(0, stages).reduce((sum, simHours) => sum + simHours, 0);
+            return Math.abs(measured.hours - ran) < 1e-6 ? held : null;
+        };
         const readings = new Array(candidatesWithCost.length).fill(null);
         for (const [index, row] of savedRows) readings[index] = rankReading(row, baselineMetrics, `saved:${index}`);
         // Options without a price or a stage of their own ran in full before this
@@ -7472,15 +7488,27 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         const waiting = [];
         for (const group of stagedGroups) {
             const open = group.filter((index) => !savedRows.has(index));
+            const held = heldStage(group[0]);
             for (const index of group) {
+                if (held) measuredOf.set(candidatesWithCost[index], held.measured);
                 if (!savedRows.has(index)) continue;
                 rowByIndex[index] = savedRows.get(index);
                 if (readings[index]) readings[index].fight = group;
                 progress.current++;
             }
-            if (open.length)
-                waiting.push({ group, open, parts: [], kind: candidateWorkKind(candidatesWithCost[open[0]]) });
+            if (!open.length) continue;
+            const kind = candidateWorkKind(candidatesWithCost[open[0]]);
+            if (held) work.cancel(kind, held.measured.hours / hours);
+            waiting.push({ group, open, kind, stages: held?.stages ?? 0, measured: held?.measured ?? null });
         }
+        /** What a fight's options read as so far, for the others to be judged against */
+        const read = (fight) => {
+            for (const index of fight.open) {
+                const row = tableRow(candidatesWithCost[index], fight.measured);
+                readings[index] = rankReading(row, baselineMetrics, fight.group);
+            }
+        };
+        for (const fight of waiting) if (fight.measured) read(fight);
         const live = new Set(waiting);
         /** Finished options, plus the finished share of the ones still running */
         const report = (description) => {
@@ -7488,14 +7516,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             for (const fight of live) share += (fight.open.length * poolHours(fight)) / hours;
             reportProgress({ current: progress.current + Math.floor(share + 1e-9), total, description });
         };
-        const poolHours = (fight) => fight.parts.reduce((sum, part) => sum + part.hours, 0);
+        const poolHours = (fight) => fight.measured?.hours ?? 0;
 
         const bases = [];
         /** A stage's baseline, run by the first lane that needs it; null when stopped */
         const baseOf = (stage) => {
             bases[stage] ??= (async () => {
-                const units = stretches[stage] / hours;
-                const job = work.start('baseline', units);
+                const job = work.start('baseline', stageUnits(stage));
                 try {
                     const result = await fights.run(
                         {
@@ -7528,27 +7555,27 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         /** Take a fight's rows as they are now; `reason` when it did not run in full */
         const settle = (fight, stopped = null) => {
             live.delete(fight);
-            const pooled = poolStretches(fight.parts);
             for (const index of fight.open) {
-                const row = onTableBaseline(rowOf(candidatesWithCost[index], pooled), pooled.base);
+                const row = tableRow(candidatesWithCost[index], fight.measured);
                 if (stopped) {
                     const reason = stopped(index);
-                    row.stoppedEarly = { hours: pooled.hours, ...(reason ? { reason } : {}) };
+                    row.stoppedEarly = { hours: fight.measured.hours, ...(reason ? { reason } : {}) };
                 }
                 rowByIndex[index] = row;
-                // One cut short by Stop is measured again when the run is resumed
+                // One cut short by Stop is no finished row: a resumed run goes on from its stages (`onStage`)
                 if (row.stoppedEarly?.reason === STOPPED_BY_PLAYER) continue;
                 progress.current++;
                 checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
             }
-            reusedSims += ((fight.open.length - 1) * pooled.hours) / hours;
+            reusedSims += ((fight.open.length - 1) * fight.measured.hours) / hours;
         };
 
         /** Stop a fight every option of which may stop, on what is measured so far */
         const mayEnd = (fight) => {
-            const pooled = poolStretches(fight.parts);
+            const pooled = fight.measured;
             const reasons = new Map();
             for (const index of fight.open) {
+                // A loser is told against the runs it was paired with, a place on the table's figures
                 const row = rowOf(candidatesWithCost[index], pooled);
                 const input = { row, base: { metrics: pooled.base }, fullBaseline: baselineResult, playerHrid };
                 if (isClearLoser(input)) reasons.set(index, undefined);
@@ -7567,11 +7594,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             for (;;) {
                 let least = -1;
                 for (let i = 0; i < waiting.length; i++) {
-                    if (least < 0 || waiting[i].parts.length < waiting[least].parts.length) least = i;
+                    if (least < 0 || waiting[i].stages < waiting[least].stages) least = i;
                 }
                 if (least < 0) return null;
                 const [fight] = waiting.splice(least, 1);
-                if (!fight.parts.length || !mayEnd(fight)) return fight;
+                if (!fight.stages) return fight;
+                if (fight.stages === stretches.length) settle(fight);
+                else if (!mayEnd(fight)) return fight;
             }
         };
 
@@ -7579,7 +7608,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             while (!searchFailed && !stoppedHere()) {
                 const fight = next();
                 if (!fight) return;
-                const stage = fight.parts.length;
+                const stage = fight.stages;
                 const simHours = stretches[stage];
                 const candidate = candidatesWithCost[fight.open[0]];
                 // The first lane at a stage runs its baseline before its own fight
@@ -7601,20 +7630,38 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 }
                 const base = await baseOf(stage);
                 if (!base || stoppedHere()) return;
-                fight.parts.push(measureRun(simResult, base));
-                const pooled = poolStretches(fight.parts);
-                for (const index of fight.open) {
-                    readings[index] = rankReading(rowOf(candidatesWithCost[index], pooled), pooled.base, fight.group);
-                }
-                if (fight.parts.length === stretches.length) settle(fight);
+                // One figure per fight, grown stage by stage, so a run that is resumed adds up exactly as this one does
+                const part = measureRun(simResult, base);
+                fight.measured = fight.measured ? poolStretches([fight.measured, part]) : part;
+                fight.stages++;
+                read(fight);
+                checkpoint?.onStage?.(
+                    fight.group[0],
+                    {
+                        stages: fight.stages,
+                        seeds: stretches.slice(0, fight.stages).map((_, i) => seedOf(i)),
+                        measured: fight.measured,
+                    },
+                    priorFirstPassMs + Math.max(0, now() - firstPassStartedAt)
+                );
+                if (fight.stages === stretches.length) settle(fight);
                 else waiting.push(fight);
-                report(`${candidate.description} (${formatShortHours(pooled.hours)} of ${formatShortHours(hours)} h)`);
+                report(
+                    `${candidate.description} (${formatShortHours(poolHours(fight))} of ${formatShortHours(hours)} h)`
+                );
             }
         };
+        // The stages every fight left has behind it need no baseline again
+        const firstStage = Math.min(stretches.length, ...waiting.map((fight) => fight.stages));
+        for (let stage = 0; stage < firstStage; stage++) work.cancel('baseline', stageUnits(stage));
         await mapConcurrent(new Array(lanes).fill(null), orFailSearch(lane), lanes);
         // Stop: what has a figure is kept with it, and says how long it ran
         if (stoppedHere()) {
-            for (const fight of [...live]) if (fight.parts.length) settle(fight, () => STOPPED_BY_PLAYER);
+            for (const fight of [...live]) if (fight.stages) settle(fight, () => STOPPED_BY_PLAYER);
+        }
+        // A stage no fight was left for ran no baseline
+        for (let stage = firstStage; stage < stretches.length; stage++) {
+            if (!bases[stage]) work.cancel('baseline', stageUnits(stage));
         }
     };
 
@@ -7632,6 +7679,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     if (staged) await runStaged();
     const results = rowByIndex.filter(Boolean);
     current = progress.current;
+
+    // Options that are one fight have one figure between them: a close-call round runs it once, for all of them
+    const groupOf = new Map();
+    for (const group of fightGroups) for (const index of group) groupOf.set(candidatesWithCost[index], group);
+    const fightOf = (row) => groupOf.get(row.candidate) ?? row;
 
     // Close calls: rows the first pass could not tell from the leader are simulated again for longer
     let resim = null;
@@ -7666,12 +7718,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 (step) => RESIM_MULTIPLIERS[step] > from && RESIM_MULTIPLIERS[step] <= multiplier
             );
         };
-        /** What a row was measured at so far, as one stretch; its metrics are on the table's baseline */
+        /**
+         * What a row was measured at so far, against the baselines it was paired with. A row an earlier session ran
+         * in one go has only its figures, which are the run's own: its deaths are its rate over the hours
+         */
         const measurementOf = (row) => {
-            const ran = hours * resimmedTo(row);
-            const deaths = (metrics) => Math.round((Number(metrics.deathsPerHour) || 0) * ran);
+            const held = measuredOf.get(row.candidate);
+            if (held) return held;
+            const deaths = (metrics) => Math.round((Number(metrics.deathsPerHour) || 0) * hours);
             return {
-                hours: ran,
+                hours,
                 metrics: row.metrics,
                 base: baselineMetrics,
                 noise: row.noise,
@@ -7712,6 +7768,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             now,
             abortSignal,
             lanes,
+            pickClose: (rows) => closeCallRows(rows, fightOf),
+            onMeasured: (row) => {
+                const measured = measuredOf.get(row.candidate);
+                for (const index of groupOf.get(row.candidate) ?? []) {
+                    const candidate = candidatesWithCost[index];
+                    const at = results.findIndex((other) => other.candidate === candidate);
+                    if (at === -1 || candidate === row.candidate) continue;
+                    results[at] = { ...tableRow(candidate, measured), resim: { ...row.resim } };
+                }
+            },
             addedMultiplier: (rows, multiplier) => Math.max(...rows.map((row) => multiplier - resimmedTo(row))),
             onRoundStart: (rows, multiplier) => {
                 total += rows.length + 1;
@@ -7790,19 +7856,17 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                             phase: 'resim',
                             description: `Close call to ${hours * multiplier}h: ${candidate.description}`,
                         });
-                        const pooled = poolStretches(parts);
-                        // The repayment and ROI keep the paired gain measured over all of it
-                        return onTableBaseline(rowOf(candidate, pooled), pooled.base);
+                        return { candidate, measured: poolStretches(parts) };
                     }),
                     lanes
                 );
                 // A round Stop cut short changes nothing: every row keeps its previous figures
-                if (abortSignal?.() || measured.some((row) => !row)) return null;
-                return measured;
+                if (abortSignal?.() || measured.some((entry) => !entry)) return null;
+                return measured.map((entry) => tableRow(entry.candidate, entry.measured));
             },
         });
     }
-    markCloseCalls(results);
+    markCloseCalls(results, fightOf);
 
     // Score only what can actually be bought — combat levels have no gold cost,
     // so ranking them alongside gear would seed the ladders with non-purchases
@@ -7900,41 +7964,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
  */
 export const RESIM_MAX_BUDGET_MS = DEFAULT_RESIM_MAX_MINUTES * 60 * 1000;
 
-/** The per-hour rates on a metrics record that readers subtract the table's baseline from */
-const RESIM_ALIGNED_RATES = [
-    'dps',
-    'xpPerHour',
-    'profitPerHour',
-    'revenuePerHour',
-    'costPerHour',
-    'deathsPerHour',
-    'encountersPerHour',
-];
-
-/**
- * A re-simmed row's metrics placed on the table's baseline: each rate is the table baseline plus the gain the
- * longer run measured against its own baseline (`metrics − pairedBaseline`). The table subtracts its one baseline
- * from every row's metrics, and a re-simmed row's raw figures belong to another, longer baseline: subtracting
- * the wrong one could even give a gain the opposite sign to the row's own percentage. Counts never go below 0.
- * The percentage deltas, noise and economics stay as measured against the paired baseline.
- * @param {Object} metrics - The re-simmed row's metrics
- * @param {Object} pairedBaseline - The baseline it was paired with
- * @param {Object} tableBaseline - The first pass's baseline, which the table shows
- * @returns {Object} New metrics
- */
-export function alignResimMetrics(metrics, pairedBaseline, tableBaseline) {
-    const aligned = { ...metrics };
-    for (const key of RESIM_ALIGNED_RATES) {
-        const value = Number(metrics?.[key]);
-        const paired = Number(pairedBaseline?.[key]);
-        const table = Number(tableBaseline?.[key]);
-        if (!Number.isFinite(value) || !Number.isFinite(paired) || !Number.isFinite(table)) continue;
-        const shifted = table + (value - paired);
-        aligned[key] = key === 'profitPerHour' ? shifted : Math.max(0, shifted);
-    }
-    return aligned;
-}
-
 /**
  * The kind of work a candidate is for the time estimate: its type, which is what decides how many sims it takes
  * (a combat level runs three) and how heavy each is.
@@ -7979,33 +8008,39 @@ function rowErrorPct(row, key) {
  * ± {@link SIGNIFICANCE_Z} errors; a gain whose lower end is at or below zero has no upper bound, so it overlaps
  * whenever its best case reaches the leader's worst. Only priced purchases with a gain take part (free rows and
  * combat levels are not ranked on gold, unpriced rows have nothing to compare). Closest first, at most
- * {@link RESIM_MAX_ROWS}.
+ * {@link RESIM_MAX_ROWS}. Of rows that are one fight, only the closest: one run measures them all.
  *
  * @param {Array<Object>} rows - Result rows
+ * @param {Function} [fightOf] - (row) => which fight it is, the same value for rows that are one
  * @returns {Array<Object>} The close-call rows (the leaders included), an empty array when every leader is clear
  */
-export function closeCallRows(rows) {
+export function closeCallRows(rows, fightOf = (row) => row) {
     const picked = new Map();
-    for (const { leader, close } of closeLadders(rows)) {
+    for (const { leader, close } of closeLadders(rows, fightOf)) {
         for (const entry of [leader, ...close]) {
             const closeness = entry.value / leader.value;
             const was = picked.get(entry.row);
             if (was === undefined || closeness < was) picked.set(entry.row, closeness);
         }
     }
+    const fights = new Set();
     return [...picked.entries()]
         .sort((a, b) => a[1] - b[1])
-        .slice(0, RESIM_MAX_ROWS)
-        .map(([row]) => row);
+        .map(([row]) => row)
+        .filter((row) => !fights.has(fightOf(row)) && fights.add(fightOf(row)))
+        .slice(0, RESIM_MAX_ROWS);
 }
 
 /**
  * Per value metric with a close call, its leader and the rows whose range overlaps the leader's, best first. A row
- * settled out of the top places early is not close, whatever its wider range says.
+ * settled out of the top places early is not close, whatever its wider range says. Nor is one that is the leader's own
+ * fight: they share every draw, so the cost alone decides between them.
  * @param {Array<Object>} rows - Result rows
- * @returns {Array<{key: string, leader: Object, close: Array<Object>}>} Entries are `{row, value, place, ...}`
+ * @param {Function} fightOf - As {@link closeCallRows} takes it
+ * @returns {Array<{key: string, leader: Object, close: Array<Object>, unsure: boolean}>} Entries are `{row, value,
+ *   place, ...}`; `unsure` when the leader's own gain is inside its error, which puts every row near it
  */
-function closeLadders(rows) {
+function closeLadders(rows, fightOf) {
     const eligible = rows.filter(
         (row) =>
             row?.candidate?.type !== 'combat_level' &&
@@ -8032,8 +8067,8 @@ function closeLadders(rows) {
             .sort((a, b) => a.value - b.value);
         ranged.forEach((entry, i) => (entry.place = i + 1));
         const [leader, ...rest] = ranged;
-        const close = rest.filter((entry) => entry.best <= leader.worst);
-        if (close.length) ladders.push({ key, leader, close });
+        const close = rest.filter((entry) => entry.best <= leader.worst && fightOf(entry.row) !== fightOf(leader.row));
+        if (close.length) ladders.push({ key, leader, close, unsure: leader.worst === Infinity });
     }
     return ladders;
 }
@@ -8041,15 +8076,23 @@ function closeLadders(rows) {
 /**
  * Say on the rows at the top which of them cannot be told apart: `closeCall` lists the value metrics on which a row
  * leads, or is within the first {@link RANK_PLACES}, with its range overlapping the leader's (or a runner-up's
- * overlapping its own). Judged as {@link closeCallRows} does, on the figures the table ends up with.
+ * overlapping its own), and `closeCallUnsure` those of them whose leader's own gain is inside its error. Judged as
+ * {@link closeCallRows} does, on the figures the table ends up with.
  * @param {Array<Object>} rows - Result rows, stamped in place
+ * @param {Function} [fightOf] - As {@link closeCallRows} takes it
  */
-export function markCloseCalls(rows) {
-    for (const row of rows) delete row.closeCall;
-    for (const { key, leader, close } of closeLadders(rows)) {
+export function markCloseCalls(rows, fightOf = (row) => row) {
+    for (const row of rows) {
+        delete row.closeCall;
+        delete row.closeCallUnsure;
+    }
+    for (const { key, leader, close, unsure } of closeLadders(rows, fightOf)) {
         const top = close.filter((entry) => entry.place <= RANK_PLACES);
         if (!top.length) continue;
-        for (const { row } of [leader, ...top]) (row.closeCall ??= []).push(key);
+        for (const { row } of [leader, ...top]) {
+            (row.closeCall ??= []).push(key);
+            if (unsure) (row.closeCallUnsure ??= []).push(key);
+        }
     }
 }
 
@@ -8083,11 +8126,12 @@ export function markCloseCalls(rows) {
  *   when stopped
  * @param {Function} [context.pickClose] - (rows) => the close calls; {@link closeCallRows} when omitted. The talisman
  *   line ranking passes its own (rows near the recommended set's cut line), since its rows carry no cost
+ * @param {Function} [context.onMeasured] - (row) after a re-measured row took its place in `results`
  * @returns {Promise<{ran: boolean, rounds: number, rows: number, reason: string, hours: number, budgetMs: number}>}
  */
 export async function resimCloseCallRows(results, context) {
     const { firstPassMs, firstPassSims, hours, now, abortSignal, lanes = 1, onRoundStart, runRound } = context;
-    const pickClose = typeof context.pickClose === 'function' ? context.pickClose : closeCallRows;
+    const pickClose = typeof context.pickClose === 'function' ? context.pickClose : (rows) => closeCallRows(rows);
     // The setting's ceiling; Infinity means no time cap (the phase then ends on separation, the round limit or Stop)
     const maxBudgetMs = typeof context.maxBudgetMs === 'number' ? context.maxBudgetMs : resimMaxBudgetMs();
     // Wall time one first-pass sim took, given how many ran at once
@@ -8137,6 +8181,7 @@ export async function resimCloseCallRows(results, context) {
             row.resim = { hours: roundHours, multiplier, rounds: (old.resim?.rounds || 0) + 1, noiseBefore: first };
             results[index] = row;
             touched.add(row.candidate);
+            context.onMeasured?.(row);
         }
         reason = multiplier === RESIM_MULTIPLIERS[RESIM_MULTIPLIERS.length - 1] ? 'max-hours' : 'separated';
     }

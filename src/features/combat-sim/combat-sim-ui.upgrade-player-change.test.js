@@ -2681,6 +2681,30 @@ describe('resuming an interrupted upgrade analysis', () => {
         expect(button('resume')).not.toBeNull();
     });
 
+    test('stages part-way are saved, named on the Resume line and handed back', async () => {
+        await openPanel();
+        advisorRun({ upTo: 2, stop: true });
+        const run = mocks.onRun;
+        const stage = { stages: 1, seeds: [5], measured: { hours: 6 } };
+        mocks.onRun = (...args) => {
+            run(...args);
+            args[2].checkpoint.onStage(2, stage, 300);
+        };
+        await ui._onUpgradeAnalyze();
+        await settle();
+        expect(banner().textContent).toContain('2 of 3 upgrades measured and 1 more part-way');
+        let handed = null;
+        advisorRun({ upTo: 3, resumedRows: 2 });
+        const resumed = mocks.onRun;
+        mocks.onRun = (...args) => {
+            handed = args[2].checkpoint.resume;
+            resumed(...args);
+        };
+        button('resume').click();
+        await settle();
+        expect(handed.stages).toEqual([[2, stage]]);
+    });
+
     test('Resume runs the same analysis with the saved rows, then clears the checkpoint', async () => {
         await stoppedRun();
         let handed = null;

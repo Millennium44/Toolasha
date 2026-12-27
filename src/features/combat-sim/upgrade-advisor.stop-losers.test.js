@@ -421,8 +421,8 @@ describe('stopping clear losers early', () => {
         const row = byLevel(result)[7];
         const short = simOf(6, WORN);
         const lose = simOf(6, PROFILES[7]);
-        const gain = (lose.totalDamageDealt[ME] - short.totalDamageDealt[ME]) / (6 * 3600);
-        expect(row.metrics.dps).toBeCloseTo(result.baseline.dps + gain);
+        const share = lose.totalDamageDealt[ME] / short.totalDamageDealt[ME];
+        expect(row.metrics.dps).toBeCloseTo(result.baseline.dps * share, 8);
         expect(row.deltas.dps).toBeCloseTo(-20);
         expect(row.economics.paybackHours).toBeCloseTo(row.cost / result.baseline.profitPerHour);
         expect(row.economics.repayHours).toBe(Infinity);

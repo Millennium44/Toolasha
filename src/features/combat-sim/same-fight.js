@@ -211,6 +211,8 @@ export function otherExperience(known, wanted) {
             const was = a.shares.get(hrid);
             const now = b.shares.get(hrid);
             if (!was || !now) continue;
+            // Nothing of this player's changed: the same figure to the last digit, not one worked out again
+            if (was.size === now.size && [...was].every(([type, share]) => now.get(type) === share)) continue;
             const total = Object.values(gained).reduce((sum, value) => sum + value, 0);
             // Every point of experience goes to the skills by fixed shares, so one skill's total tells the points
             const points = total / [...was.values()].reduce((sum, value) => sum + value, 0);

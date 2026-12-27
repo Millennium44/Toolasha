@@ -284,6 +284,16 @@ describe('a build that differs in experience alone', () => {
         expect(from).toEqual(before);
     });
 
+    test('a fight that is the same one keeps its result to the last digit', () => {
+        for (let seed = 1; seed <= 40; seed++) {
+            const known = at(() => {}, { seed });
+            // Task damage is off, so the badge's level changes nothing
+            const wanted = at(level(TRINKET, 10), { seed });
+            const from = runEngine(known);
+            expect(otherExperience(known, wanted)(from)).toEqual(from);
+        }
+    });
+
     test('for another party member, only theirs changes', () => {
         const known = at();
         const wanted = at();

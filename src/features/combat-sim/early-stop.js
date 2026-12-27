@@ -113,6 +113,10 @@ function poolMetrics(records, weights) {
     return pooled;
 }
 
+/** The gold moving through a run per hour, which profit's error is a share of */
+const goldScale = (metrics) =>
+    profitScale({ profit: metrics.profitPerHour, revenue: metrics.revenuePerHour, cost: metrics.costPerHour });
+
 /**
  * A candidate's stretches as one measurement. Each stretch was paired with a baseline of its own hours and seed, so
  * the stretches are independent and their errors add in quadrature, by hours. A metric counts as measured from the
@@ -138,30 +142,68 @@ export function poolStretches(parts) {
     if (!pairedBy.deaths && deaths.baseline + deaths.upgraded > 0) {
         noise.deaths = (Math.sqrt(deaths.baseline + deaths.upgraded) / (deaths.baseline || deaths.upgraded)) * 100;
     }
+    const base = poolMetrics(
+        parts.map((part) => part.base),
+        weights
+    );
+    // Profit's error is a share of the gold in its own stretch: added up as gold
+    noise.profit =
+        Math.hypot(...parts.map((part, i) => weights[i] * part.noise.profit * goldScale(part.base))) / goldScale(base);
     return {
         hours,
         metrics: poolMetrics(
             parts.map((part) => part.metrics),
             weights
         ),
-        base: poolMetrics(
-            parts.map((part) => part.base),
-            weights
-        ),
+        base,
         noise,
         deaths,
     };
 }
 
-/** The gold moving through a run per hour, which profit's error is a share of */
-const goldScale = (metrics) =>
-    profitScale({ profit: metrics.profitPerHour, revenue: metrics.revenuePerHour, cost: metrics.costPerHour });
+/** Rates a run's gain on is a share of, so another baseline moves the figure and not the share */
+const SHARED_RATES = { dps: 'dps', xp: 'xpPerHour', encounters: 'encountersPerHour' };
+
+/**
+ * A measurement read against another baseline than the one it was paired with: the figures the paired runs differ by,
+ * on `table`. Every reader then takes `metrics` against that one baseline, and rows paired with different baselines
+ * (a stopped row's few hours, a finished one's all, a re-simmed one's more) compare on one scale.
+ *
+ * DPS, EXP and encounters keep the percentage they were measured at, error included. Profit keeps its gold per hour,
+ * since its baseline can be anything down to a loss, and its error the gold it stands for. Deaths keep their
+ * difference; counts never go below 0.
+ * @param {Object} measured - From {@link poolStretches} or a single run
+ * @param {Object} table - The baseline metrics to read it against
+ * @returns {Object} A measurement whose `base` is `table`, and `paired` the baseline it was measured against
+ */
+export function onBaseline(measured, table) {
+    const { metrics, base, noise } = measured;
+    if (base === table) return measured;
+    const moved = { ...metrics };
+    const error = { ...noise };
+    const shifted = (name) => {
+        const value = table[name] + (metrics[name] - base[name]);
+        return Number.isFinite(value) ? value : metrics[name];
+    };
+    for (const name of Object.values(SHARED_RATES)) {
+        moved[name] =
+            base[name] > 0 && table[name] > 0 ? table[name] * (metrics[name] / base[name]) : Math.max(0, shifted(name));
+    }
+    for (const name of ['profitPerHour', 'revenuePerHour', 'costPerHour']) moved[name] = shifted(name);
+    error.profit = (noise.profit * goldScale(base)) / goldScale(table);
+    moved.deathsPerHour = Math.max(0, shifted('deathsPerHour'));
+    if (base.deathsPerHour > 0 && table.deathsPerHour > 0) {
+        error.deaths = (noise.deaths * base.deathsPerHour) / table.deathsPerHour;
+    }
+    return { ...measured, metrics: moved, base: table, noise: error, paired: base };
+}
 
 /**
  * A row's gain and its error on each ranked metric, for {@link isOutOfPlaces}: percent for DPS, EXP and encounters,
  * gold per hour for profit.
  * @param {Object} row - Result row
- * @param {Object} base - Metrics of the baseline `row.metrics` are read against
+ * @param {Object} base - Metrics of the baseline `row` is read against: the table's, so that what is judged here is
+ *   what the table sorts by
  * @param {*} fight - Which fight it is: rows of one fight share their luck and count once
  * @returns {{fight: *, cost: number, gains: Object}|null} Null for a row the rankings leave out
  */

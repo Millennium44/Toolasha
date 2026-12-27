@@ -1996,6 +1996,25 @@ describe('the panel', () => {
         expect(ui._upgradeRunning).toBe(false);
     });
 
+    test('rows Stop cut short are not counted as completed, on the status line or above the table', async () => {
+        const cut = { stoppedEarly: { hours: 24, reason: 'stop' } };
+        mocks.upgradeResult = {
+            baseline: BASELINE,
+            results: [
+                row('Cheap ring', { slot: '/equipment_types/ring', cost: 100, profitGain: 50 }),
+                { ...row('Boots', { slot: '/equipment_types/feet', cost: 100, profitGain: 40 }), ...cut },
+                { ...row('Hat', { slot: '/equipment_types/head', cost: 100, profitGain: 30 }), ...cut },
+            ],
+            candidateCount: 3,
+            food: null,
+        };
+        selectZone();
+        mocks.onRun = () => ui.panel.querySelector('#mwi-csim-upgrade-stop').click();
+        await ui._onUpgradeAnalyze();
+        expect(text()).toContain('showing 1 completed candidate and 2 cut short.');
+        expect(ui.panel.querySelector('[data-upgrade-stopped]').textContent).toContain('1 of 3 candidates');
+    });
+
     test('a build that carries more than it can use is warned about, and an unpriced running cost is named on its row', async () => {
         mocks.upgradeResult = {
             baseline: BASELINE,

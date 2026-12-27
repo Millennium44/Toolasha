@@ -46,6 +46,7 @@ const {
     describeCheckpointMismatch,
     isResumableCheckpoint,
     loadCheckpoint,
+    partWayCount,
 } = await import('./upgrade-checkpoint.js');
 
 const KEY = 'combatSimUpgradeCheckpoint_101';
@@ -209,6 +210,27 @@ describe('the writer', () => {
         // Infinity survives (IndexedDB stores by structured clone)
         expect(saved.rows[0][1].goldPer.dps).toBe(Infinity);
         expect(writer.status).toBe('saved');
+    });
+
+    test('what a staged search has of each fight is kept beside the rows, and a resumed run keeps it', async () => {
+        const writer = startedWriter();
+        await writer.claim();
+        begin(writer);
+        writer.baseline('d');
+        writer.stage(0, { stages: 1, seeds: [5], measured: { hours: 6 } }, 100);
+        writer.stage(0, { stages: 2, seeds: [5, 6], measured: { hours: 24 } }, 200);
+        writer.stage(1, { stages: 1, seeds: [5], measured: { hours: 6 } }, 300);
+        writer.row(0, { candidate: { description: 'a' } }, 400);
+        await writer.close({ finished: false });
+        const saved = await loadCheckpoint(KEY, { ownerId: '101' });
+        expect(saved.stages).toEqual([
+            [0, { stages: 2, seeds: [5, 6], measured: { hours: 24 } }],
+            [1, { stages: 1, seeds: [5], measured: { hours: 6 } }],
+        ]);
+        expect(saved.firstPassMs).toBe(400);
+        // The first has its row; only the other is part-way
+        expect(partWayCount(saved)).toBe(1);
+        expect(partWayCount({ rows: [] })).toBe(0);
     });
 
     test('the baseline lands at once, and a row after a quiet spell does too: a reload right after loses nothing', async () => {

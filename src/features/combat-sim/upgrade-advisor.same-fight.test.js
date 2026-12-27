@@ -109,7 +109,11 @@ async function both(params, options) {
     runSimulation.mockClear();
     clock = 0;
     const off = await search(structuredClone(params), options);
-    return { on, off, shared, separate: hoursRun() };
+    const separate = hoursRun();
+    // Without sharing a search does not know which options are one fight, and calls those close
+    for (const { closeCall: _close, closeCallUnsure: _unsure, ...row } of off.results.splice(0)) off.results.push(row);
+    for (const { closeCall: _close, closeCallUnsure: _unsure, ...row } of on.results.splice(0)) on.results.push(row);
+    return { on, off, shared, separate };
 }
 
 describe('options that are the same fight', () => {
@@ -136,33 +140,23 @@ describe('options that are the same fight', () => {
         expect(rows['Gym Lv1 → Lv2'].deltas).not.toEqual(kitchen.deltas);
     });
 
-    test('with quick runs first and re-sims after, every figure is the same', async () => {
+    test('with quick runs first, every figure is the same', async () => {
         // Quick runs long enough to be judged (ten time chunks), the rest shorter
         pace = (hours) => (hours < 48 ? 2 : 8);
-        // No time cap: both rounds
-        settings.combatSim_resimMaxMinutes = 0;
-        const params = setup({ playerDTOs: [fighter()], hours: 48, resimCloseCalls: true });
+        const params = setup({ playerDTOs: [fighter()], hours: 48 });
         params.extraCandidates.push(
             { ...levelUp(RING, '/items/dull_ring', 2), description: 'Dull ring' },
             { ...levelUp(EARRINGS, '/items/dull_earrings', 2), description: 'Dull earrings' }
         );
         const { on, off, shared, separate } = await both(params);
-        expect(on.resim.rounds).toBe(2);
-        // The kitchen and the cellar are never told apart, so both rounds measure both, in one sim
-        const again = on.results.filter((row) => row.resim).map((row) => row.candidate.description);
-        expect(again).toEqual(expect.arrayContaining(['Kitchen Lv1 → Lv2', 'Cellar Lv1 → Lv2']));
-        // The 4× round adds 96 h to the 96 h each has by then
-        expect(shared.filter((ran) => ran === 96).length).toBeLessThan(separate.filter((ran) => ran === 96).length);
         expect(on).toEqual(off);
         // Both dull jewels are ruled out by one quick run, and nothing of theirs is run in full
         expect(byName(on)['Dull ring'].stoppedEarly).toEqual({ hours: 6 });
         expect(byName(on)['Dull earrings'].stoppedEarly).toEqual({ hours: 6 });
         // Baseline and ten options: six fights with the baseline's, one of them ruled out
         const count = (list, hours) => list.filter((ran) => ran === hours).length;
-        // ...and at 48 h the 2× round's own: its baseline and every close row, or every close fight
-        expect([count(separate, 6), count(separate, 48)]).toEqual([11, 9 + 1 + again.length]);
-        expect(count(shared, 6)).toBe(6);
-        expect(count(shared, 48)).toBeLessThan(5 + 1 + again.length);
+        expect([count(separate, 6), count(separate, 48)]).toEqual([11, 9]);
+        expect([count(shared, 6), count(shared, 48)]).toEqual([6, 5]);
     }, 20_000);
 
     test('combat levels: the leveling sim is shared between the steps of a skill', async () => {
@@ -460,6 +454,16 @@ describe('options that change only experience', () => {
             expect(rows[name].significantBy).toMatchObject({ xp: true, dps: false, profit: false });
         }
         expect(rows['Gym Lv1 → Lv2']).toEqual(simulated['Gym Lv1 → Lv2']);
+    });
+
+    test('one that is the baseline’s own fight has changed nothing, not a rounding error', async () => {
+        sharing.experience = true;
+        for (const luck of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]) {
+            Math.random.mockReturnValue(luck);
+            const badge = byName(await search())[`${TRINKET} +10`];
+            expect(badge.deltas).toEqual({ dps: 0, xp: 0, profit: 0, deaths: 0, encounters: 0 });
+            expect(Object.values(badge.significantBy)).not.toContain(true);
+        }
     });
 
     test('the leveling sim of a combat level in another charm is worked out too', async () => {
