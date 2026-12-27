@@ -54,6 +54,7 @@ import { registerCommand, unregisterCommand, registeredCommands } from '../../ut
 import { showToast } from '../../utils/toast.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { isTypingTarget } from '../../utils/dom.js';
+import { isTrialMaxxingTab } from '../../utils/trialmaxxing-dom.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import overlayPanel from './overlay-panel.js';
 import pformancePanel from '../dev/pformance-panel.js';
@@ -527,7 +528,10 @@ export async function openGuildTrials() {
         // so In Progress is preferred and Trials is only the fallback.
         const tabList = guildPanelTabList(panel);
         const tabs = tabList
-            ? [...tabList.querySelectorAll('[role="tab"]')].filter((tab) => tab.closest('[role="tablist"]') === tabList)
+            ? [...tabList.querySelectorAll('[role="tab"]')].filter(
+                  // The "TrialMaxxing" tab answers to "trial" where the game's own labels are not English
+                  (tab) => tab.closest('[role="tablist"]') === tabList && !isTrialMaxxingTab(tab)
+              )
             : [];
         const named = (pattern) => tabs.find((tab) => pattern.test((tab.textContent || '').trim()));
         const trialsTab = named(/in\s*progress/i) || named(/trial/i);

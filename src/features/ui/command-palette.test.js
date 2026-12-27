@@ -879,6 +879,23 @@ describe('the Guild Trials entry', () => {
         expect(dom.block.scrollIntoView).toHaveBeenCalled();
     });
 
+    test('never opens the tab TrialMaxxing adds, in a game that is not in English', async () => {
+        const dom = buildGuildDom();
+        // The nav label is translated too, so the entry only gets this far with the guild page already open
+        document.querySelector('[class*="NavigationBar_minorNavigationLink"]').textContent = '公会';
+        const strip = dom.panel.querySelector('[role="tablist"]');
+        ['成员', '试炼', '进行中'].forEach((label, index) => (strip.children[index].textContent = label));
+        const added = document.createElement('button');
+        added.id = 'tm-guild-tab';
+        added.setAttribute('role', 'tab');
+        added.textContent = 'TrialMaxxing';
+        added.addEventListener('click', () => dom.clicks.push('trialmaxxing'));
+        strip.append(added);
+
+        expect(await openGuildTrials()).toBe(true);
+        expect(dom.clicks).toEqual([]);
+    });
+
     test('says so when there is nothing drawn yet, rather than leaving you on a page', async () => {
         // Which is the ordinary case: readings are only taken while the tab is
         // open, so a player arriving from the palette has not fed it anything
