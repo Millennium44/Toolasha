@@ -16,6 +16,7 @@ const game = vi.hoisted(() => ({
     taskAction: false,
     data: null,
     talismans: [],
+    slottedTalismans: [],
     drinkSlots: [],
     level: 40,
     onReady: null,
@@ -66,7 +67,7 @@ vi.mock('../../core/data-manager.js', () => ({
         }),
         isTaskAction: () => game.taskAction,
         getCharacterTalismans: () => game.talismans,
-        getSlottedTalismans: () => [],
+        getSlottedTalismans: () => game.slottedTalismans,
         noteLoadoutsChanged: () => {},
         // The real one moves with worn gear and loadouts; an edit here stands for either
         getBuffStateVersion: () => JSON.stringify([[...game.equipment], game.version]),
@@ -234,6 +235,7 @@ beforeEach(() => {
     game.settings = { loadoutGearWarning: true, loadoutSnapshot: true };
     game.taskAction = false;
     game.talismans = [];
+    game.slottedTalismans = [];
     game.drinkSlots = [];
     game.level = 40;
     gameObject.current = { handleLoadLoadout: vi.fn() };
@@ -883,5 +885,107 @@ describe('talismans', () => {
         expect(suggest()).toBeNull();
         game.talismans = [];
         expect(suggest()).toMatchObject({ name: 'All Skills' });
+    });
+});
+
+describe('talismans after a loadout is put on', () => {
+    const BELT = '/item_locations/belt';
+    const modifier = (hrid, key) => ({
+        hrid,
+        targetHrid: '/talisman_modifier_targets/noncombat_stat',
+        keys: [key],
+        gradeValues: [0.2],
+    });
+    const SPEED = '/talisman_modifiers/foraging_speed';
+    const RARE = '/talisman_modifiers/rare_find';
+    const rows = (...list) => list.map(([id, slotIndex, hrid]) => ({ id, slotIndex, modifiers: [{ hrid, grade: 1 }] }));
+    const belted = (id, talismanIdMap) =>
+        loadout(id, `L${id}`, [piece(TOOL, '/items/azure_shears'), piece(BELT, '/items/talisman_belt')], {
+            ...(talismanIdMap === undefined ? {} : { talismanIdMap }),
+        });
+    /** Rare find slotted in slot 2, a speed talisman in the bag; the worn belt is the loadout's */
+    const setup = () => {
+        game.data = {
+            ...GAME_DATA,
+            itemDetailMap: {
+                ...GAME_DATA.itemDetailMap,
+                '/items/talisman_belt': {
+                    equipmentDetail: { noncombatStats: {}, combatStats: { talismanSlots: 3, talismanPower: 0 } },
+                },
+            },
+            talismanModifierDetailMap: {
+                [SPEED]: modifier(SPEED, 'ForagingSpeed'),
+                [RARE]: modifier(RARE, 'SkillingRareFind'),
+            },
+        };
+        game.items.push(...own('/items/talisman_belt'));
+        game.equipment.set(BELT, piece(BELT, '/items/talisman_belt'));
+        game.talismans = rows([77, null, SPEED], [88, 2, RARE]);
+        game.slottedTalismans = rows([88, 2, RARE]);
+    };
+    // The worn gear carries the slotted rare find, as dataManager.getEquipment does
+    const worn = async () => {
+        const { attachTalismanBonuses, computeLoadoutTalismanBonuses } =
+            await import('../../utils/talisman-bonuses.js');
+        attachTalismanBonuses(
+            game.equipment,
+            computeLoadoutTalismanBonuses({
+                talismanIdMap: { 2: 88 },
+                equipment: [...game.equipment.values()],
+                ownedTalismans: game.talismans,
+                itemDetailMap: game.data.itemDetailMap,
+                modifierDetailMap: game.data.talismanModifierDetailMap,
+            })
+        );
+    };
+    const offered = async (talismanIdMap) => {
+        setup();
+        await worn();
+        setLoadouts(belted(1, talismanIdMap));
+        open({ actions: farmland() });
+        return suggest();
+    };
+
+    test('every slot blank unslots them all, so the rare find is lost and it is not offered', async () => {
+        expect(await offered({ 1: 0, 2: 0, 3: 0 })).toBeNull();
+    });
+
+    test('naming only slot 1 keeps the talisman in slot 2 and adds the named one', async () => {
+        const result = await offered({ 1: 77, 2: 0, 3: 0 });
+        // Azure shears and the slot 1 speed talisman, against cheese shears
+        expect(result.gain).toBeCloseTo((1 + 0.3 + 0.2) / 1.15 - 1, 6);
+    });
+
+    test('a loadout with no talisman field keeps the slotted ones', async () => {
+        const result = await offered(undefined);
+        expect(result.gain).toBeCloseTo(1.3 / 1.15 - 1, 6);
+    });
+
+    test('a talisman the map moves to another slot is not counted twice', async () => {
+        setup();
+        game.talismans = rows([77, 2, SPEED]);
+        game.slottedTalismans = rows([77, 2, SPEED]);
+        setLoadouts(belted(1, { 1: 77, 2: 0 }));
+        open({ actions: farmland() });
+        expect(suggest().gain).toBeCloseTo(1.5 / 1.15 - 1, 6);
+    });
+
+    test('a picked loadout with every slot blank starts with no talismans', async () => {
+        setup();
+        await worn();
+        setLoadouts(belted(1, { 1: 77, 2: 0 }), belted(5, { 1: 0, 2: 0 }));
+        open({ picker: pick(5, [1, 5]) });
+        expect(suggest()).toMatchObject({ name: 'L1' });
+        expect(suggest().gain).toBeCloseTo(1.5 / 1.3 - 1, 6);
+    });
+});
+
+describe('the button', () => {
+    test('is a small quiet one, not filled and not the warning color', async () => {
+        await start();
+        const css = [...document.querySelectorAll('style')].map((style) => style.textContent).join();
+        const rule = css.slice(css.indexOf('.mwi-gear-warning button {'));
+        expect(rule).toContain('height: 30px');
+        expect(rule.slice(0, rule.indexOf('}'))).not.toContain('currentColor');
     });
 });

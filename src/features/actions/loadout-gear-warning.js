@@ -67,8 +67,10 @@ const STYLES = `
     margin: 6px 0; grid-column: 1 / -1; max-width: 100%; color: var(--color-warning, #f0ad4e);
     font-size: 0.875rem; line-height: 1.3; text-align: center; }
 .${LINE_CLASS} span { min-width: 0; overflow-wrap: anywhere; }
-.${LINE_CLASS} button { min-height: 36px; padding: 0 14px; border-radius: 4px; border: 1px solid currentColor;
-    background: transparent; color: inherit; cursor: pointer; touch-action: manipulation; }
+.${LINE_CLASS} button { flex: 0 0 auto; width: auto; height: 30px; min-width: 64px; margin: 0; padding: 0 10px;
+    border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.25); background: transparent;
+    color: var(--text-color-secondary, #b8b8c8); font-size: 0.8125rem; font-weight: 400; cursor: pointer;
+    touch-action: manipulation; }
 .${LINE_CLASS} button:disabled { opacity: 0.5; cursor: default; }
 `;
 
@@ -131,31 +133,36 @@ function wornSide(type) {
 }
 
 /**
+ * The talismans slotted after a loadout is put on (measured live): a map with every slot blank unslots them all, a map
+ * naming some slots keeps what is in the others, and a loadout with no map (saved before talismans, or a server without
+ * them) says nothing, so the slotted ones stay. A talisman the map puts in one slot leaves the slot it was in.
+ *
+ * @param {Object<string, number>|undefined} named - The loadout's `talismanIdMap`; 0 is a blank slot
+ * @returns {Object<string, number>} Slot to talisman id
+ */
+function talismansAfter(named) {
+    const slotted = (dataManager.getSlottedTalismans?.() || []).map((row) => [String(row.slotIndex), row.id]);
+    const slots = Object.entries(named || {});
+    if (!slots.length) return Object.fromEntries(slotted);
+    const chosen = slots.filter(([, id]) => id);
+    if (!chosen.length) return {};
+    const moved = new Set(chosen.map(([, id]) => String(id)));
+    return Object.fromEntries([...slotted.filter(([, id]) => !moved.has(String(id))), ...chosen]);
+}
+
+/**
  * The gear, talismans and teas after a loadout is put on over what is worn.
- *
- * What the game does with a talisman slot a loadout leaves blank is not measured, so each side is read the way that
- * says less: a candidate wears only the talismans it names, the loadout picked to start in also keeps those slotted.
- * A loadout with no talisman map (a server without talismans) keeps them either way.
- *
  * @returns {{gear: Map, drinks: Array}|null} Null when it names a piece that is not owned
  */
-function loadoutSide(type, snapshot, { keepSlotted = false } = {}) {
+function loadoutSide(type, snapshot) {
     const pieces = namedPieces(loadoutStore(), snapshot);
     if (!pieces) return null;
     const gear = overlay(dataManager.getEquipment(), pieces);
     const data = dataManager.getInitClientData();
-    const slotted = Object.fromEntries(
-        (dataManager.getSlottedTalismans?.() || []).map((row) => [row.slotIndex, row.id])
-    );
-    const named = snapshot.talismanIdMap;
-    let talismanIdMap = named || slotted;
-    if (named && keepSlotted) {
-        talismanIdMap = { ...slotted, ...Object.fromEntries(Object.entries(named).filter(([, id]) => id)) };
-    }
     attachTalismanBonuses(
         gear,
         computeLoadoutTalismanBonuses({
-            talismanIdMap,
+            talismanIdMap: talismansAfter(snapshot.talismanIdMap),
             equipment: [...gear].map(([slot, item]) => ({ ...item, itemLocationHrid: slot })),
             ownedTalismans: dataManager.getCharacterTalismans?.() || [],
             itemDetailMap: data?.itemDetailMap,
@@ -436,7 +443,7 @@ export function suggestionFor(panel, memo = new Map(), found = new WeakMap()) {
     if (picker.id > 0) {
         const store = loadoutStore();
         const chosen = store.getAllSnapshots().find((snapshot) => String(snapshot.id) === String(picker.id));
-        current = chosen && loadoutSide(panelAction.type, chosen, { keepSlotted: true });
+        current = chosen && loadoutSide(panelAction.type, chosen);
         if (!current) return null;
         currentKey = String(picker.id);
     }
