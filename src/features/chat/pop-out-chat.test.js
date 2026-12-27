@@ -835,3 +835,23 @@ describe('pop-out chat window: custom regex filter', () => {
         expect(['/BUY/g', '/BUY/gy', '/BUY/gi', '/BUY/'].map(matches)).toEqual([false, false, true, true]);
     });
 });
+
+describe('another script\u2019s tab in the strip', () => {
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('it is neither listed as a channel nor picked for a send', () => {
+        document.body.innerHTML =
+            '<div class="GamePage_chatPanel__a"><div class="Chat_tabsComponentContainer__b">' +
+            '<button role="tab" class="tm-gn-tab">Guild Network</button>' +
+            '<button role="tab">Guild</button></div></div>';
+        const chat = new PopOutChat();
+        const theirs = vi.fn();
+        document.querySelector('.tm-gn-tab').addEventListener('click', theirs);
+
+        expect(chat._getLiveChannels().map((c) => c.name)).toEqual(['Guild']);
+        chat._executeSend('__label__/Guild Network', 'hi');
+        expect(theirs).not.toHaveBeenCalled();
+    });
+});

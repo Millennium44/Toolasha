@@ -8,6 +8,7 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import domObserver from '../../core/dom-observer.js';
 import mentionPopup from './mention-popup.js';
+import { isOtherTab, OTHER_TAB_CLASS } from './chat-other-scripts.js';
 
 /**
  * Chat tab text → channel. Help is left out on purpose: the tag this puts on a tab also
@@ -49,6 +50,7 @@ class MentionTracker {
         this.handlers = {};
         this.unregisterObserver = null;
         this.unregisterReady = null;
+        this.unregisterOtherTab = null;
     }
 
     /**
@@ -93,6 +95,11 @@ class MentionTracker {
             (tabsContainer) => {
                 this.setupTabBadges(tabsContainer);
             }
+        );
+
+        // Another script's tab is a clone of the Guild tab, mounted long after ours were tagged
+        this.unregisterOtherTab = domObserver.onClass('MentionTrackerOtherTab', OTHER_TAB_CLASS, (button) =>
+            this.untagTab(button)
         );
 
         // @run-at document-start: tabs rendered before the shared observer attaches to
@@ -252,6 +259,10 @@ class MentionTracker {
         const tabButtons = tabsContainer.querySelectorAll('.MuiButtonBase-root');
 
         for (const button of tabButtons) {
+            if (isOtherTab(button)) {
+                this.untagTab(button);
+                continue;
+            }
             const tabName = button.textContent?.trim();
             if (!tabName) continue;
 
@@ -281,6 +292,16 @@ class MentionTracker {
     }
 
     /**
+     * Take what was copied from the Guild tab off another script's clone of it: the channel tag and the badge.
+     * @param {HTMLElement} button - Its tab button
+     */
+    untagTab(button) {
+        delete button.dataset.mentionChannel;
+        delete button.dataset.mentionClickBound;
+        button.querySelectorAll('.mwi-mention-badge').forEach((badge) => badge.remove());
+    }
+
+    /**
      * Get channel HRID from tab display name
      * @param {string} tabName - Tab display name (may have number suffix like "General2")
      * @returns {string|null} Channel HRID
@@ -297,7 +318,7 @@ class MentionTracker {
      * @param {string} channel - Channel HRID
      */
     updateBadge(channel) {
-        const selector = `.Chat_tabsComponentContainer__3ZoKe .MuiButtonBase-root[data-mention-channel="${channel}"]`;
+        const selector = `.Chat_tabsComponentContainer__3ZoKe .MuiButtonBase-root[data-mention-channel="${channel}"]:not(.${OTHER_TAB_CLASS})`;
         const button = document.querySelector(selector);
 
         if (button) {
@@ -401,6 +422,11 @@ class MentionTracker {
             if (this.unregisterReady) {
                 this.unregisterReady();
                 this.unregisterReady = null;
+            }
+
+            if (this.unregisterOtherTab) {
+                this.unregisterOtherTab();
+                this.unregisterOtherTab = null;
             }
 
             // Close popup if open

@@ -220,6 +220,7 @@ import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownershi
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { openPlayerProfile, VALID_PLAYER_NAME_RE } from '../../utils/profile-command.js';
 import { RANK_BADGE_ATTR, RANK_BADGE_SELECTOR } from '../../utils/rank-badge-data.js';
+import { stripOtherAdditions } from './chat-other-scripts.js';
 import {
     isWireLine,
     WHISPER_CHANNEL,
@@ -411,6 +412,8 @@ export function serializeMessage(node) {
     // A rank badge is a decoration of this session: its rank goes stale, and its digits would make the
     // same line badged and unbadged two different messages to {@link messageIdentity}.
     copy.querySelectorAll(RANK_BADGE_SELECTOR).forEach((badge) => badge.remove());
+    // Another script's buttons and short stamp are its own to redraw.
+    stripOtherAdditions(copy);
 
     const html = copy.outerHTML;
     if (typeof html !== 'string' || !html || html.length > MAX_MESSAGE_CHARS) return null;
@@ -530,6 +533,8 @@ export function parseStoredMessage(html) {
     // Records written before the serializer dropped badges still carry one, with whatever rank it had then
     // (and shown even with badges switched off). The badge module redraws a current one if it has one.
     el.querySelectorAll(RANK_BADGE_SELECTOR).forEach((badge) => badge.remove());
+    // Likewise for another script's buttons, whose clicks nothing would answer without it.
+    stripOtherAdditions(el);
 
     // Mark it as scrollback from a previous session. The dungeon tracker scans
     // every `ChatMessage_chatMessage` in the document, buffer included, and

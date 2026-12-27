@@ -370,3 +370,24 @@ describe('character switch, disable and the setting', () => {
         expect(game.ws.chat_message_received).toBeUndefined();
     });
 });
+
+describe('another script\u2019s tab over the chat', () => {
+    test('pressing Whisper from it fills, though the game tab stayed selected underneath', async () => {
+        const input = mountChat();
+        whisperBack.initialize();
+        hear(whisper('Ann'));
+        await press('whisper');
+        type(input, '');
+        const theirs = document.createElement('button');
+        theirs.className = 'tm-gn-tab';
+        theirs.setAttribute('role', 'tab');
+        theirs.setAttribute('aria-selected', 'true');
+        document.querySelector('[role="tablist"]').append(theirs);
+        // Their tab closes as soon as one of the game's is clicked
+        document.querySelector('[role="tablist"]').addEventListener('click', () => theirs.remove(), true);
+
+        await press('whisper');
+
+        expect(input.value).toBe('/w Ann ');
+    });
+});

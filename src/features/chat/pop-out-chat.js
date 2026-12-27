@@ -12,6 +12,7 @@ import { isTwelveHourClock } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { initVisualViewportTracking } from '../../utils/visual-viewport.js';
 import { chatBlockList } from './chat-block-list.js';
+import { isOtherTab } from './chat-other-scripts.js';
 import {
     ANNOUNCE_RE,
     KICK_RE,
@@ -409,7 +410,7 @@ class PopOutChat {
     _getLiveChannels() {
         const tabButtons = Array.from(
             document.querySelectorAll('[class*="Chat_tabsComponentContainer"] button[role="tab"]')
-        );
+        ).filter((btn) => !isOtherTab(btn));
 
         let domChannels;
         if (tabButtons.length === 0) {
@@ -634,7 +635,9 @@ class PopOutChat {
         }
         if (!channelName) return;
 
-        const tabButtons = Array.from(chatPanel.querySelectorAll('button[role="tab"]'));
+        const tabButtons = Array.from(chatPanel.querySelectorAll('button[role="tab"]')).filter(
+            (btn) => !isOtherTab(btn)
+        );
         const tabBtn =
             tabButtons.find((btn) => btn.getAttribute('data-mention-channel') === channelHrid) ||
             tabButtons.find((btn) => {

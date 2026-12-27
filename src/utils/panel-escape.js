@@ -48,6 +48,19 @@ import { isTypingTarget } from './dom.js';
  */
 const GAME_ESCAPE_OWNERS = '[class*="Modal_modalContainer"], .MuiModal-root, .MuiPopover-root';
 
+/**
+ * The quick view card of another userscript (TrialMaxxing). It removes the card from a `document` keydown, which
+ * runs before this module's `window` one, so whether it was up is noted on the way down.
+ */
+const OTHER_SCRIPT_CARD = '.tmx-mb-card';
+
+/** Keydowns that arrived with that card up: the card's to spend */
+const spentOnCard = new WeakSet();
+
+function onKeydownCapture(event) {
+    if (event.key === 'Escape' && document.querySelector(OTHER_SCRIPT_CARD)) spentOnCard.add(event);
+}
+
 /** Open panels, in the order they were opened or last raised. Last is front. */
 const stack = [];
 
@@ -64,6 +77,7 @@ function onKeydown(event) {
         if (isHolding()) return;
     }
     if (document.querySelector(GAME_ESCAPE_OWNERS)) return;
+    if (spentOnCard.has(event)) return;
 
     const front = stack[stack.length - 1];
     if (!front) return;
@@ -78,8 +92,13 @@ function syncListener() {
     const wanted = stack.length > 0;
     if (wanted === listening) return;
     listening = wanted;
-    if (wanted) window.addEventListener('keydown', onKeydown);
-    else window.removeEventListener('keydown', onKeydown);
+    if (wanted) {
+        window.addEventListener('keydown', onKeydownCapture, true);
+        window.addEventListener('keydown', onKeydown);
+    } else {
+        window.removeEventListener('keydown', onKeydownCapture, true);
+        window.removeEventListener('keydown', onKeydown);
+    }
 }
 
 /**

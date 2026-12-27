@@ -31,6 +31,7 @@ import chatHistoryPersistence, {
     lineGateTime,
 } from './chat-history-persistence.js';
 import { findChatComponent, tabChannelsByFiber } from './party-badge-split.js';
+import { isOtherTab, isOtherTabOpen } from './chat-other-scripts.js';
 
 const SETTING = 'chat_whisperBack';
 const STRIP_SELECTOR = '[class*="Chat_tabsComponentContainer"]';
@@ -85,6 +86,17 @@ function isBlocked(whisper) {
     if (whisper.id != null && Object.prototype.hasOwnProperty.call(blocked, String(whisper.id))) return true;
     const name = whisper.name.toLowerCase();
     return Object.values(blocked).some((entry) => String(entry).toLowerCase() === name);
+}
+
+/**
+ * Whether a tab is the one on screen. Another script's tab covers the game's selected one, so pressing that one
+ * from there opens it.
+ * @param {HTMLElement} button
+ * @returns {boolean}
+ */
+function isOnScreen(button) {
+    if (button.getAttribute('aria-selected') !== 'true') return false;
+    return isOtherTab(button) || !isOtherTabOpen();
 }
 
 class WhisperBack {
@@ -183,6 +195,7 @@ class WhisperBack {
      * @param {HTMLElement} button
      */
     isWhisperTab(button) {
+        if (isOtherTab(button)) return false;
         if (!this.tabChannels.has(button)) {
             try {
                 const found = tabChannelsByFiber([button]);
@@ -198,7 +211,7 @@ class WhisperBack {
 
     onDown(event) {
         const button = event.target?.closest?.(TAB_SELECTOR);
-        this.pressed = button ? { button, wasOpen: button.getAttribute('aria-selected') === 'true' } : null;
+        this.pressed = button ? { button, wasOpen: isOnScreen(button) } : null;
     }
 
     onClick(event) {
@@ -215,7 +228,7 @@ class WhisperBack {
             this.clearFill();
             return;
         }
-        const wasOpen = pressed?.button === button ? pressed.wasOpen : button.getAttribute('aria-selected') === 'true';
+        const wasOpen = pressed?.button === button ? pressed.wasOpen : isOnScreen(button);
         if (wasOpen) return;
         // After the game has switched
         this.timer = setTimeout(() => {

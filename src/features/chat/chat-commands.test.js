@@ -609,3 +609,19 @@ describe('setupGameCore', () => {
         observerReady.domReady = true;
     });
 });
+
+describe('another script\u2019s chat list', () => {
+    test('a local message is never put into it', async () => {
+        // Their panel sits before a tab opened later, so it is found first
+        document.body.innerHTML =
+            '<div><div class="TabPanel_tabPanel__a tm-gn-panel"><div><div class="ChatHistory_chatHistory__b tm-gn-history">' +
+            '</div></div></div>' +
+            '<div class="TabPanel_tabPanel__a"><div><div class="ChatHistory_chatHistory__b game"></div></div></div></div>';
+
+        const commands = await chatCommandsFeature.initialize();
+
+        expect(commands._visibleChatHistory()).toBe(document.querySelector('.game'));
+        chatCommandsFeature.cleanup(commands);
+        document.body.innerHTML = '';
+    });
+});

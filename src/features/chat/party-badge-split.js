@@ -26,6 +26,7 @@
 
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
+import { isOtherTab } from './chat-other-scripts.js';
 
 const PARTY_CHANNEL = '/chat_channel_types/party';
 const CHANNEL_KEY_PREFIX = '.$/chat_channel_types/';
@@ -237,7 +238,7 @@ class PartyBadgeSplit {
 
     findPartyButton() {
         if (!this.tablist || !this.tablist.isConnected) return null;
-        const buttons = [...this.tablist.querySelectorAll('[role="tab"]')];
+        const buttons = [...this.tablist.querySelectorAll('[role="tab"]')].filter((button) => !isOtherTab(button));
         const unresolved = [];
         for (const button of buttons) {
             if (button.dataset.mentionChannel === PARTY_CHANNEL) return button;

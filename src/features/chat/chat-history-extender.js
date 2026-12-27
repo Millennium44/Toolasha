@@ -17,6 +17,7 @@ import { addStyles, removeStyles } from '../../utils/dom.js';
 import { VALID_PLAYER_NAME_RE } from '../../utils/profile-command.js';
 import { RANK_BADGE_SELECTOR } from '../../utils/rank-badge-data.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { gameTabButtons, isInOtherPanel, isOtherTabOpen, OTHER_LINE_BUTTONS_SELECTOR } from './chat-other-scripts.js';
 import chatHistoryPersistence, {
     extractStoredMessageId,
     handleRestoredClick,
@@ -133,7 +134,7 @@ function ownLabel(button, buttons) {
  * @returns {string} The namespaced label, or '' when the button names nothing or not uniquely
  */
 function tabLabel(button, strip = null) {
-    const buttons = strip ? [...strip.querySelectorAll('button[role="tab"]')] : [];
+    const buttons = strip ? gameTabButtons(strip) : [];
     const label = ownLabel(button, buttons);
     if (!label.startsWith('name:')) return label;
     const folded = label.toLowerCase();
@@ -175,19 +176,31 @@ function tabLabel(button, strip = null) {
  * it. A tab whose history is missing is recoverable; a private conversation in
  * a public tab's scrollback is not.
  *
+ * Another script's tab (`chat-other-scripts.js`) is no tab of the game's: its
+ * button and list are never counted, and while it is the one on screen nothing
+ * is keyed, though the game's own tab stays selected underneath.
+ *
  * @param {Element} containerEl - A `ChatHistory_chatHistory` element
  * @returns {string|null} `tab2:<label>`, or null when the tab cannot be named
  */
 export function chatTabKey(containerEl) {
+    return isOtherTabOpen() ? null : gameTabKey(containerEl);
+}
+
+/**
+ * {@link chatTabKey} for the game's own selected tab, whether or not another script's tab covers it. Only for
+ * telling which tab a list is; anything that saves or restores checks `isOtherTabOpen` as well.
+ * @param {Element} containerEl
+ * @returns {string|null}
+ */
+function gameTabKey(containerEl) {
     try {
         if (!containerEl || !containerEl.isConnected) return null;
 
         const strip = document.querySelector(TAB_STRIP_SELECTOR);
         if (!strip) return null;
 
-        const selected = [...strip.querySelectorAll('button[role="tab"]')].filter(
-            (button) => button.getAttribute('aria-selected') === 'true'
-        );
+        const selected = gameTabButtons(strip).filter((button) => button.getAttribute('aria-selected') === 'true');
         // Zero means the strip has not settled; more than one means the markup
         // no longer means what this reads it as. Neither is a tab identity.
         if (selected.length !== 1) return null;
@@ -199,7 +212,7 @@ export function chatTabKey(containerEl) {
         const panel = panelId ? document.getElementById(panelId) : null;
         if (panel) return panel.contains(containerEl) ? `${TAB_KEY_PREFIX}${label}` : null;
 
-        const containers = document.querySelectorAll(CHAT_CONTAINER_SELECTOR);
+        const containers = [...document.querySelectorAll(CHAT_CONTAINER_SELECTOR)].filter((el) => !isInOtherPanel(el));
         if (containers.length !== 1 || containers[0] !== containerEl) return null;
         return `${TAB_KEY_PREFIX}${label}`;
     } catch {
@@ -883,6 +896,8 @@ class ChatTabHandler {
         this.needsRefill = false;
         /** Saved live allowance at the last restore; read only by {@link ChatTabHandler#_pendingOverlap}. */
         this._restoredAllowance = 0;
+        /** A restore was turned away, or a tab changed, while another script's tab covered the game's. */
+        this._restoreAfterCover = false;
         /** Guards the one re-run of a restore whose failed answer raced a recovery. */
         this._retriedRestore = false;
         /** Whether a restore has already been fired for this tab; see {@link _resolveTabKey}. */
@@ -971,6 +986,7 @@ class ChatTabHandler {
      */
     _recordLive(node, tabKey) {
         if (!tabKey || !node.isConnected || node.parentNode !== this.container) return null;
+        if (isOtherTabOpen()) return null;
         if (node.dataset.mwiSkipStore === '1') return null;
         if (node.dataset.mwiMsgId && this.deletedIds?.has(node.dataset.mwiMsgId)) return null;
         let html = serializeMessage(node);
@@ -1154,7 +1170,7 @@ class ChatTabHandler {
      * @returns {string|null} `tab2:<label>`, or null while the tab is unnamed
      */
     _resolveTabKey() {
-        const key = chatTabKey(this.container);
+        const key = gameTabKey(this.container);
         if (key === this.tabKey) return key;
 
         const previous = this.tabKey;
@@ -1192,6 +1208,7 @@ class ChatTabHandler {
      */
     async restore(tabKey) {
         if (!tabKey) return 0;
+        if (this._turnedAwayByCover()) return 0;
         this.restoreStarted = true;
         this.needsRefill = false;
 
@@ -1207,11 +1224,12 @@ class ChatTabHandler {
         // by a disable or a character switch. Nothing below may touch it, and
         // a departed handler must not refill the arriving character's tabs.
         if (!this.bufferEl.isConnected) return 0;
+        if (this._turnedAwayByCover()) return 0;
         // The pane became another tab while the read was in flight: that tab's own restore fills it. Drawing this
         // one's history (a Party or whisper line in Trade) or filing the pane's live count under this key would be
         // wrong. Read from the strip now: a switch between two empty panes changes no child, so no batch has
         // updated `tabKey`. A pane the strip has merely stopped naming is still this tab.
-        const current = chatTabKey(this.container) || this.tabKey;
+        const current = gameTabKey(this.container) || this.tabKey;
         if (current && current !== tabKey) return 0;
         // A failed read answers `{}`, the same as an empty record. Only a
         // successful one is the persistence layer's own snapshot object.
@@ -1388,7 +1406,7 @@ class ChatTabHandler {
      * one recovery restores a tab once.
      */
     refillIfNeeded() {
-        if (!this.needsRefill || !this.tabKey || !this.bufferEl.isConnected) return;
+        if (!this.needsRefill || !this.tabKey || !this.bufferEl.isConnected || isOtherTabOpen()) return;
         // A container that has since become another tab restores that tab
         // itself, from `_resolveTabKey`; this key would be the old one.
         const current = chatTabKey(this.container);
@@ -1397,6 +1415,41 @@ class ChatTabHandler {
         this.restore(this.tabKey).catch((error) => {
             console.error('[ChatHistoryExtender] Refill failed:', error);
         });
+    }
+
+    /**
+     * Whether a restore has to wait because another script's tab is on screen; it then runs with the first
+     * change of the pane after that tab closes.
+     * @returns {boolean}
+     */
+    _turnedAwayByCover() {
+        if (!isOtherTabOpen()) return false;
+        this.restoreStarted = false;
+        this._restoreAfterCover = true;
+        return true;
+    }
+
+    /**
+     * A batch while another script's tab covers the game's list: nothing is recorded, buffered or restored, and
+     * `tabKey` stays the list's real one, so the switch back is still compared against it. New lines still get
+     * their handlers and ids (a later deletion finds them by id). Should the game change its own tab underneath,
+     * the buffer is emptied at once: the other script closes only after this batch.
+     * @param {MutationRecord[]} mutations
+     */
+    _onCoveredMutation(mutations) {
+        const key = gameTabKey(this.container);
+        if (key && key !== this.tabKey) {
+            if (this.tabKey) this._clearBuffer();
+            this.tabKey = key;
+            this.restoreStarted = false;
+            this._restoreAfterCover = true;
+        }
+        const added = mutations
+            .flatMap((mut) => [...mut.addedNodes])
+            .filter((node) => node.nodeType === 1 && node.className?.includes('ChatMessage_chatMessage'));
+        this.hydrateMessages(added);
+        for (const node of added) this._tagMessageId(node, this.tabKey);
+        if (this.container.firstChild !== this.bufferEl) this.container.prepend(this.bufferEl);
     }
 
     /**
@@ -1447,7 +1500,7 @@ class ChatTabHandler {
             if (messageNode.dataset.mwiHydrated) continue;
             // A rank badge has no fiber, and the walk only stops early once every element it was given is found
             const elements = [messageNode, ...messageNode.querySelectorAll('*')].filter(
-                (el) => !el.closest(RANK_BADGE_SELECTOR)
+                (el) => !el.closest(RANK_BADGE_SELECTOR) && !el.closest(OTHER_LINE_BUTTONS_SELECTOR)
             );
             pending.push({ messageNode, elements });
         }
@@ -1680,6 +1733,10 @@ class ChatTabHandler {
      * @param {MutationRecord[]} mutations
      */
     _onMutation(mutations) {
+        if (isOtherTabOpen()) {
+            this._onCoveredMutation(mutations);
+            return;
+        }
         const isAtBottom = this.container.scrollHeight - this.container.scrollTop - this.container.clientHeight < 50;
         const maxHistory = this.getMaxHistory();
         // Once per batch, before anything is buffered or recorded: a tab switch
@@ -1687,6 +1744,14 @@ class ChatTabHandler {
         // under, or rendered beside, the tab that was open a moment ago.
         const previousKey = this.tabKey;
         const tabKey = this._resolveTabKey();
+        if (this._restoreAfterCover && tabKey) {
+            this._restoreAfterCover = false;
+            if (!this.restoreStarted) {
+                this.restore(tabKey).catch((error) => {
+                    console.error('[ChatHistoryExtender] Restore after another tab failed:', error);
+                });
+            }
+        }
         // A switch tears the outgoing tab's messages out of the pane, and those
         // removals look exactly like evictions. They are not: the buffer has
         // just been emptied for the incoming tab, and treating them as
@@ -1947,12 +2012,13 @@ class ChatHistoryExtender {
         this._offBeforeTeardown = storage.onBeforeTeardown?.(this._onPageLeaving) ?? null;
 
         const attachHandler = (containerEl) => {
-            if (this.tabHandlers.has(containerEl)) return;
+            // Another script's list (`chat-other-scripts.js`) holds its lines, not the game's
+            if (this.tabHandlers.has(containerEl) || isInOtherPanel(containerEl)) return;
             const handler = new ChatTabHandler(
                 containerEl,
                 this.interactionCache,
                 getMaxHistory,
-                chatTabKey(containerEl),
+                gameTabKey(containerEl),
                 this.messageIds,
                 this.deletedIds
             );
@@ -1963,7 +2029,7 @@ class ChatHistoryExtender {
             // this is said the cap only knows the saved allowance. Only a raise,
             // as in a switch batch; an empty pane is a backlog yet to arrive, not
             // a report of none.
-            if (handler.tabKey) {
+            if (handler.tabKey && !isOtherTabOpen()) {
                 const count = handler._liveMessageNodes().length;
                 const saved = chatHistoryPersistence.liveCountFor(handler.tabKey);
                 if (count > 0 && (saved === null || count > saved)) {

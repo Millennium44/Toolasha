@@ -24,6 +24,7 @@ import { resetAdoptionDecision, requestAdoptionConsent } from '../../utils/adopt
 import * as bundledTrialExport from '../guild/guild-trial-recorder.js';
 import { guildTrialsStore, guildXpTracker, guildTrialExport } from '../../utils/bundle-bridge.js';
 import { clearTrialStorage } from '../guild/guild-trials-store.js';
+import { isInOtherPanel } from './chat-other-scripts.js';
 import bundledGuildXPTracker from '../guild/guild-xp-tracker.js';
 import { guildTrials as bundledGuildTrials } from '../guild/guild-trials.js';
 
@@ -517,6 +518,7 @@ class ChatCommands {
     _visibleChatHistory() {
         const allChatHistories = document.querySelectorAll('[class*="ChatHistory_chatHistory"]');
         for (const history of allChatHistories) {
+            if (isInOtherPanel(history)) continue;
             const grandparent = history.parentElement?.parentElement;
             if (grandparent && !grandparent.classList.contains('TabPanel_hidden__26UM3')) {
                 return history;
