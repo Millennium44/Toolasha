@@ -112,11 +112,12 @@ import {
     gameStatusRow,
     inTrialMaxxingAddition,
     isTrialMaxxingNode,
+    liftAboveTrialMaxxingIntro,
     pastCombatAssignment,
-    rowUnderTrialMaxxingIntro,
     textOutsideTrialMaxxing,
     trialMaxxingIntro,
     trialMaxxingIntroBox,
+    unfollowTrialMaxxingIntro,
 } from '../../utils/trialmaxxing-dom.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { approxEta, formatEta } from '../../utils/progress-eta.js';
@@ -3274,6 +3275,7 @@ class GuildTrials {
         this._followTracking();
         // The Capture inputs button follows the Trial Simulator setting at once,
         // not on the next sample
+        this.unregister.push(unfollowTrialMaxxingIntro);
         this.unregister.push(config.onSettingChange('guildTrialSim', () => this._render(findTrialsRoot())));
         // The record is live-safe: a pull that wrote it is folded into memory here rather than latched
         this.unregister.push(onSyncPullApplied((written) => this._adoptPulledRecord(written)));
@@ -5821,36 +5823,11 @@ class GuildTrials {
     _besideIntroStyle(root) {
         const intro = trialMaxxingIntro(root);
         if (!intro) return '';
-        this._followIntro(intro);
         const box = trialMaxxingIntroBox(intro);
         const size = box
             ? `width:${box.width}; max-width:${box.maxWidth}; margin-left:${box.marginLeft};`
             : 'width:100%;';
         return `box-sizing:border-box; grid-column:1 / -1; ${size}`;
-    }
-
-    /**
-     * Resize the payout when the fold button is resized, without waiting for a redraw. Writes only to our
-     * own block, so it cannot set off the button's owner.
-     * @param {HTMLElement} intro - The fold button
-     */
-    _followIntro(intro) {
-        if (this._introWatched === intro) return;
-        if (!this._introObserver) {
-            this._introObserver = new MutationObserver(() => {
-                const box = this._introWatched && trialMaxxingIntroBox(this._introWatched);
-                const block = this._introWatched?.parentElement?.querySelector('[data-mwi-block="payout"]');
-                if (box && block) Object.assign(block.style, box);
-            });
-            this.unregister.push(() => {
-                this._introObserver?.disconnect();
-                this._introObserver = null;
-                this._introWatched = null;
-            });
-        }
-        this._introObserver.disconnect();
-        this._introObserver.observe(intro, { attributes: true, attributeFilter: ['style'] });
-        this._introWatched = intro;
     }
 
     /**
@@ -6103,8 +6080,8 @@ class GuildTrials {
             // boss card remounting after it can never leave the payout
             // stranded mid-list
             anchored: (block) => {
-                const introRow = rowUnderTrialMaxxingIntro(root);
-                if (introRow) return introRow.nextElementSibling === block;
+                const intro = trialMaxxingIntro(root);
+                if (intro) return intro.previousElementSibling === block;
                 const statusRow = gameStatusRow(root);
                 if (statusRow) return statusRow.nextElementSibling === block;
                 if (firstTile?.isConnected) {
@@ -6147,12 +6124,10 @@ class GuildTrials {
                 // in first, so the block takes its own full-width line above the
                 // roster instead of squeezing in beside the card (the skilling
                 // panel nests the card two rows deep).
-                const introRow = rowUnderTrialMaxxingIntro(root);
+                if (liftAboveTrialMaxxingIntro(root, block)) return;
                 const statusRow = gameStatusRow(root);
                 const monstersArea = firstTile?.closest?.('[class*="BattlePanel_monstersArea"]');
-                if (introRow) {
-                    introRow.insertAdjacentElement('afterend', block);
-                } else if (statusRow) {
+                if (statusRow) {
                     statusRow.insertAdjacentElement('afterend', block);
                 } else if (monstersArea?.parentElement && root.contains(monstersArea)) {
                     // Above the whole battle row — the row holding the roster
@@ -6174,6 +6149,8 @@ class GuildTrials {
                 this._wireFolds(block, root, () => this._renderPayout(root, trials, firstTile, bonuses));
             },
         });
+        // The sign-up list may have been drawn before the fold button was there
+        liftAboveTrialMaxxingIntro(root);
 
         // Kept while it is on screen: by the time the cycle reads "Completed"
         // the cards have been zeroed and there would be nothing left to report.

@@ -15,7 +15,9 @@ import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
 import {
     ensureTrialMaxxingStyle,
     gameStatusRow,
+    liftAboveTrialMaxxingIntro,
     removeTrialMaxxingStyle,
+    unfollowTrialMaxxingIntro,
     syncTrialMaxxingTable,
 } from '../../utils/trialmaxxing-dom.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
@@ -1316,9 +1318,11 @@ class GuildXPDisplay {
         const statusRow = gameStatusRow(trialsContentEl);
         const firstCard = trialsContentEl.querySelector('[class*="GuildPanel_tileSummary"]');
         const anchor = firstCard?.closest('[class*="GuildPanel_tile"]:not([class*="GuildPanel_tileSummary"])');
-        if (statusRow) statusRow.insertAdjacentElement('afterend', wrapper);
-        else if (anchor) anchor.insertAdjacentElement('beforebegin', wrapper);
-        else trialsContentEl.insertAdjacentElement('afterbegin', wrapper);
+        if (!liftAboveTrialMaxxingIntro(trialsContentEl, wrapper)) {
+            if (statusRow) statusRow.insertAdjacentElement('afterend', wrapper);
+            else if (anchor) anchor.insertAdjacentElement('beforebegin', wrapper);
+            else trialsContentEl.insertAdjacentElement('afterbegin', wrapper);
+        }
 
         wrapper.querySelectorAll('.mwi-trial-name').forEach((el) => {
             el.title = 'Click to draft a whisper. Right-click to open their profile.';
@@ -1493,6 +1497,7 @@ class GuildXPDisplay {
         document.querySelectorAll(`.${CSS_PREFIX}__tooltip`).forEach((el) => el.remove());
         document.getElementById('mwi-guild-activity-hide')?.remove();
         removeTrialMaxxingStyle();
+        unfollowTrialMaxxingIntro();
 
         this.initialized = false;
     }

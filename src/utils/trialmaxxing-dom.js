@@ -8,7 +8,7 @@
  *   game's trials classes;
  * - its fold button on the Trials tab (`tm-trials-intro`), placed before the game's first row and holding
  *   a copy of the game's status row. Folded, its styles hide that first row, and it moves its button back
- *   whenever anything comes between the button and the row;
+ *   whenever anything comes between the button and the row, so our blocks stand above the button;
  * - the class it puts on the members table (`tm-gm`): the rows become a grid with one track per header, it
  *   takes over every header click, sorts by the first number in a cell's text and places the cells by
  *   position on phones.
@@ -145,21 +145,63 @@ export function trialMaxxingIntro(root) {
     return root.querySelector(`#${INTRO_ID}`);
 }
 
+/** Our blocks that stand above the fold button, top to bottom: opening it then never moves them */
+const ABOVE_INTRO = ['.mwi-trial-signups', '[data-mwi-block="payout"]'];
+
 /**
- * Where a block of ours goes while the fold button is there: directly after the direct child of the Trials
- * tab that holds the game's status row, folded or open, so folding never moves it. Without a status row,
- * after the game's first row. Never between the button and the row under it.
+ * Stand our sign-up list and payout directly above the fold button, in that order, as wide as it is. Moves and
+ * writes only what differs, so it can run on every pass. The button itself stays next to the game's first row,
+ * where its owner puts it back.
  * @param {Element} root - The trials root
- * @returns {Element|null} The element to follow, or null without the button
+ * @param {HTMLElement|null} [added] - One of the two that is not on the page yet
+ * @returns {boolean} False without the button: the caller places its block itself
  */
-export function rowUnderTrialMaxxingIntro(root) {
-    const content = trialMaxxingIntro(root)?.parentElement;
-    if (!content) return null;
-    let holder = gameStatusRow(content);
-    while (holder && holder.parentElement !== content) holder = holder.parentElement;
-    return (
-        holder || Array.from(content.children).find((el) => String(el.className).includes('SkillActionGrid')) || null
-    );
+export function liftAboveTrialMaxxingIntro(root, added = null) {
+    const intro = trialMaxxingIntro(root);
+    const content = intro?.parentElement;
+    if (!content) return false;
+    followIntro(intro);
+    let next = intro;
+    for (const selector of [...ABOVE_INTRO].reverse()) {
+        const block = added?.matches(selector) ? added : content.querySelector(selector);
+        if (!block) continue;
+        if (block.nextElementSibling !== next) next.before(block);
+        sizeLikeIntro(block, intro);
+        next = block;
+    }
+    return true;
+}
+
+/** Size a block standing beside the game's rows as the fold button is, or full width until that is sized */
+function sizeLikeIntro(block, intro) {
+    const box = trialMaxxingIntroBox(intro) || { width: '100%' };
+    for (const [property, value] of Object.entries({ boxSizing: 'border-box', gridColumn: '1 / -1', ...box })) {
+        if (block.style[property] !== value) block.style[property] = value;
+    }
+}
+
+let introObserver = null;
+let followedIntro = null;
+
+/** Resize our blocks when the fold button is resized, without waiting for a redraw. Writes only to ours. */
+function followIntro(intro) {
+    if (followedIntro === intro) return;
+    introObserver?.disconnect();
+    introObserver = new MutationObserver(() => {
+        for (const selector of ABOVE_INTRO) {
+            const block = intro.parentElement?.querySelector(selector);
+            if (block) sizeLikeIntro(block, intro);
+        }
+    });
+    introObserver.observe(intro, { attributes: true, attributeFilter: ['style'] });
+    followedIntro = intro;
+}
+
+/** Stop following the fold button. A feature still drawing follows it again on its next pass. */
+export function unfollowTrialMaxxingIntro() {
+    introObserver?.disconnect();
+    introObserver = null;
+    followedIntro = null;
 }
 
 /**

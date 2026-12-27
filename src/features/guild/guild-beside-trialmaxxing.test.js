@@ -637,7 +637,7 @@ describe('beside its features', () => {
     test.each([
         ['folded', 'closed'],
         ['open', 'open'],
-    ])('the sign-up list goes into the game’s row, not into its %s fold button', (_name, state) => {
+    ])('the sign-up list goes above its %s fold button, and above our payout', (_name, state) => {
         guildPanel(gameTab);
         const content = document.querySelector('[class*="GuildPanel_trialsContent"]');
         const status = content.querySelector('[class*="GuildPanel_eventStatusRow"]');
@@ -653,6 +653,16 @@ describe('beside its features', () => {
 
         const block = document.querySelector('.mwi-trial-signups');
         expect(intro.contains(block)).toBe(false);
-        expect(status.nextElementSibling).toBe(block);
+        expect(intro.previousElementSibling).toBe(block);
+
+        // Drawn again with the payout there, it stays on top
+        const payout = document.createElement('div');
+        payout.dataset.mwiBlock = 'payout';
+        intro.before(payout);
+        game.observers['GuildPanel_trialsTab']();
+        const again = document.querySelectorAll('.mwi-trial-signups');
+        expect(again).toHaveLength(1);
+        expect(payout.previousElementSibling).toBe(again[0]);
+        expect(intro.previousElementSibling).toBe(payout);
     });
 });

@@ -2609,7 +2609,7 @@ describe('the panel, end to end', () => {
             return intro;
         }
 
-        test.each(['closed', 'open'])('with the intro %s the payout follows the game’s first row', (state) => {
+        test.each(['closed', 'open'])('with the intro %s the payout stands directly above it', (state) => {
             realTab();
             const intro = addIntro(state);
             fire();
@@ -2617,15 +2617,32 @@ describe('the panel, end to end', () => {
             expect(intro.contains(payout())).toBe(false);
             expect(intro.nextElementSibling).toBe(firstRow);
             expect(payout().parentElement).toBe(content);
-            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.previousElementSibling).toBe(payout());
 
-            const moved = vi.spyOn(firstRow, 'insertAdjacentElement');
+            const moved = vi.spyOn(intro, 'before');
             vi.setSystemTime(now + 5000);
             fire();
             expect(moved).not.toHaveBeenCalled();
         });
 
-        test('the payout follows the row holding the status line, not the description above it', () => {
+        test('a sign-up list drawn before the button joins the payout above it, as wide as the button', async () => {
+            realTab();
+            const signups = Object.assign(document.createElement('div'), { className: 'mwi-trial-signups' });
+            firstRow.firstElementChild.after(signups);
+            const intro = addIntro('closed');
+            intro.style.width = '584px';
+            intro.style.marginLeft = '58px';
+            fire();
+
+            expect([...content.children].slice(0, 4)).toEqual([signups, payout(), intro, firstRow]);
+            expect([signups.style.width, signups.style.marginLeft]).toEqual(['584px', '58px']);
+
+            intro.style.width = '320px';
+            await vi.advanceTimersByTimeAsync(20);
+            expect([signups.style.width, payout().style.width]).toEqual(['320px', '320px']);
+        });
+
+        test('folding and unfolding leaves the payout where it is, and the button on its row', () => {
             realTab();
             const description = document.createElement('div');
             description.className = 'SkillActionGrid_skillActionGrid__s';
@@ -2637,14 +2654,14 @@ describe('the panel, end to end', () => {
             description.before(intro);
             fire();
 
-            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.previousElementSibling).toBe(payout());
             expect(intro.nextElementSibling).toBe(description);
 
             intro.appendChild(firstRow.firstElementChild.cloneNode(true));
             content.dataset.tmIntro = 'closed';
             vi.setSystemTime(now + 5000);
             fire();
-            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.previousElementSibling).toBe(payout());
             expect(intro.nextElementSibling).toBe(description);
         });
 
@@ -2693,7 +2710,7 @@ describe('the panel, end to end', () => {
 
             const intro = addIntro('closed');
             fire();
-            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.previousElementSibling).toBe(payout());
 
             intro.remove();
             fire();
