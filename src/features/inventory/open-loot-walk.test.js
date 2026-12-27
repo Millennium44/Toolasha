@@ -575,6 +575,9 @@ describe('two presses per stack', () => {
         opened(BIG, 3);
         expect(label()).toBe('Open 21 · 1/2');
         expect(role('open').disabled).toBe(true);
+        // Dimmed but solid, or the header's button behind it shows through
+        expect(role('open').style.opacity).toBe('');
+        expect(role('open').style.filter).toBe('brightness(0.6)');
     });
 
     test('a popup closed or showing another item is brought back, and that press opens nothing', async () => {

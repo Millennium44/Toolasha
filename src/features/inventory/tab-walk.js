@@ -856,7 +856,8 @@ export class TabWalk {
         title.push(...this._skippedLines());
         open.title = title.join('\n');
         open.disabled = this.waiting;
-        open.style.opacity = this.waiting ? '0.5' : '1';
+        // Dimmed, not see-through: the header's own button lies behind it
+        open.style.filter = this.waiting ? 'brightness(0.6)' : '';
         skip.hidden = !step;
         skip.disabled = this.waiting;
         // A warning colors the button it is about: Skip when selling beats opening
