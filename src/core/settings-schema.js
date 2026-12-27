@@ -5394,7 +5394,7 @@ export const settingsGroups = {
                 get hidden() {
                     return !isTrialMaxxingInstalled();
                 },
-                help: 'In a skilling trial sign-up window beside TrialMaxxing, names the saved loadout expected to do the most work over the trial and compares the picked one. Gear only, teas do not count. It never picks for you.',
+                help: 'In a skilling trial sign-up beside TrialMaxxing, names the saved loadout expected to do the most work and compares the picked one. Teas do not count; house, shrine, achievement and community bonuses do. Needs saved loadout snapshots in profit calculations. Never picks for you.',
             },
             guildTrialAutoOpenScoreboard: {
                 id: 'guildTrialAutoOpenScoreboard',

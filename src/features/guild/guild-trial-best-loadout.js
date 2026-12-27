@@ -15,6 +15,9 @@ import { fiberFor } from '../../utils/react-click.js';
 import { trialSignup } from '../../utils/trial-signup.js';
 import { isTrialMaxxingInstalled } from '../../utils/trialmaxxing-dom.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
+import { clearedTier, FOREIGN_CYCLE_REASON } from './guild-trial-history.js';
+import { matchTrialHrid } from './guild-trials-scrape.js';
+import { recordProvenance } from './guild-trials-store.js';
 
 const SETTING = 'guildTrialBestLoadout';
 const LINE_CLASS = 'mwi-trial-best-loadout';
@@ -25,6 +28,8 @@ export const TRIAL_TIER_SECONDS = Object.freeze([
     12, 13, 12, 15, 21, 16, 18, 17, 20, 22, 28, 25, 27, 29, 39, 34, 43, 48, 57, 70, 89,
 ]);
 
+const MAX_TIER = TRIAL_TIER_SECONDS.length;
+const PROFIT_SNAPSHOT_SETTING = 'loadoutSnapshot';
 const BASE_ACTION_MS = 10000;
 /** Loadouts within this share of each other do the same work */
 const EQUAL_SHARE = 0.005;
@@ -42,7 +47,7 @@ const SKILLING_SKILLS = [
 const TRIAL_HRID = /^\/guild_(skilling|combat)\/([a-z_]+)$/;
 const HELP_TEXT =
     'Expected work over the trial; later tiers count more because they take longer.\n' +
-    'Gear only, teas do not count.\n' +
+    'Teas do not count. House, shrine, achievement and community bonuses are included.\n' +
     'Gear changes in a saved loadout count from the next tier, even during a trial.';
 
 /**
@@ -72,13 +77,15 @@ function buildingLevelBonus(skillId) {
  * @param {number|string} loadoutId - A characterLoadoutID
  * @param {string} skillId - e.g. 'foraging'
  * @returns {Object|null} Inputs for `memberTierRates` plus `efficiency` and `actionMs`; null while the level,
- *   game data or loadout is not loaded
+ *   game data, building levels or loadout is not loaded
  */
 export function trialLoadoutStats(loadoutId, skillId) {
     const character = dataManager.characterData;
     const reader = labyrinthClearRate();
     const level = dataManager.getSkills?.()?.find((skill) => skill.skillHrid === `/skills/${skillId}`)?.level;
     if (!character || !reader || !(level > 0) || !dataManager.getInitClientData?.()?.itemDetailMap) return null;
+    // Levels not sent yet are not the same as no building
+    if (!dataManager.isGuildBuildingMapKnown?.()) return null;
     if (!loadoutSnapshot()?.snapshots?.[loadoutId]) return null;
 
     const actionType = `/action_types/${skillId}`;
@@ -123,11 +130,87 @@ export function trialLoadoutStats(loadoutId, skillId) {
 
 /**
  * @param {Object} stats - From {@link trialLoadoutStats}
- * @returns {number} Expected work over the measured tiers
+ * @param {number} [tiers] - The last tier counted
+ * @returns {number} Expected work over the measured tiers up to it
  */
-export function expectedTrialWork(stats) {
+export function expectedTrialWork(stats, tiers = MAX_TIER) {
     const rates = memberTierRates(stats);
-    return TRIAL_TIER_SECONDS.reduce((sum, seconds, index) => sum + seconds * rates[index + 1], 0);
+    return TRIAL_TIER_SECONDS.slice(0, tiers).reduce((sum, seconds, index) => sum + seconds * rates[index + 1], 0);
+}
+
+/**
+ * How far this guild gets in a skilling trial, from the record's archived cycles.
+ *
+ * @param {{record: Object|null, guildId: *, guildName: string|null}|null|undefined} held - The trials record and the
+ *   guild it is held for
+ * @param {string} trialHrid - The window's trial
+ * @returns {{tier: number, last: boolean}|null} The tier this trial finished on last (`last`), else the median of
+ *   the guild's archived skilling trials; null without either, or for another guild's record
+ */
+export function reachedTier(held, trialHrid) {
+    const record = held?.record;
+    if (!record || !held.guildName || recordProvenance(record, held) === 'foreign') return null;
+
+    const finished = [];
+    let last = null;
+    for (const cycle of Array.isArray(record.history) ? record.history : []) {
+        if (!cycle || cycle.reason === FOREIGN_CYCLE_REASON) continue;
+        for (const tile of Object.values(cycle.tiles || {})) {
+            // A tile last read while the trial ran states how far it had got, not where it stopped
+            if (tile?.kind !== 'skilling' || !(tile.serverDone || tile.completed)) continue;
+            const tier = clearedTier(tile);
+            if (tier === null) continue;
+            finished.push(tier);
+            // The archive is oldest first
+            if (matchTrialHrid(tile.name, [trialHrid]) === trialHrid) last = tier;
+        }
+    }
+    if (last !== null) return { tier: last, last: true };
+    if (!finished.length) return null;
+    finished.sort((x, y) => x - y);
+    const middle = (finished.length - 1) / 2;
+    return { tier: Math.floor((finished[Math.floor(middle)] + finished[Math.ceil(middle)]) / 2), last: false };
+}
+
+/** Whether two work figures are the same work */
+function sameWork(a, b) {
+    return Math.max(a, b) / Math.min(a, b) - 1 < EQUAL_SHARE;
+}
+
+/** The loadouts by expected work up to a tier, most first; equals keep their order */
+function rankTo(rows, tiers) {
+    return rows.map((row) => ({ ...row, work: expectedTrialWork(row.stats, tiers) })).sort((a, b) => b.work - a.work);
+}
+
+/** Whether a loadout is among the best up to a tier */
+function winsAt(rows, id, tiers) {
+    const ranked = rankTo(rows, tiers);
+    return sameWork(ranked.find((row) => row.id === id).work, ranked[0].work);
+}
+
+/**
+ * For a guild whose stopping tier is not known: whether the winner depends on it.
+ * @returns {{first: Object, last: Object, upTo: number}|null} Null when one loadout wins wherever the trial stops
+ */
+function winnerChange(rows) {
+    const stops = Array.from({ length: MAX_TIER }, (_, index) => index + 1);
+    const first = rankTo(rows, 1)[0];
+    const last = rankTo(rows, MAX_TIER)[0];
+    if ([first, last].some((row) => stops.every((tiers) => winsAt(rows, row.id, tiers)))) return null;
+    const upTo = Math.max(...stops.filter((tiers) => winsAt(rows, first.id, tiers)));
+    return { first, last, upTo };
+}
+
+/** What the hover says about how far the count goes */
+function reachText(rows, reach, named) {
+    if (!reach) return 'How far your guild gets is not known yet.';
+    const counted = Math.min(MAX_TIER, reach.tier + 1);
+    const where = reach.last ? 'where your guild stopped last time' : "about where your guild's skilling trials stop";
+    const elsewhere = [MAX_TIER, Math.max(1, Math.floor(reach.tier / 2))]
+        .filter((tiers) => !winsAt(rows, named.id, tiers))
+        .map((tiers) => `${rankTo(rows, tiers)[0].name} up to tier ${tiers}`);
+    const other = elsewhere.length ? `\nAnother loadout does the most ${elsewhere.join(', ')}.` : '';
+    return `Counted up to tier ${counted}, ${where}.${other}`;
 }
 
 /** The first trial hrid stated by the window or the components just above it */
@@ -212,9 +295,10 @@ function signedUpLoadout(trialHrid) {
 /**
  * The line and its hover for the window, or null when there is nothing to say or something is not loaded.
  * @param {Element} modal - The window
+ * @param {Function|null} [trialsRecord] - Gives the held trials record, see {@link reachedTier}
  * @returns {{text: string, title: string, picker: Element|null}|null}
  */
-export function bestLoadoutLine(modal) {
+export function bestLoadoutLine(modal, trialsRecord = null) {
     const store = loadoutSnapshot();
     const loadouts = dataManager.characterData?.characterLoadoutMap;
     if (dataManager.isCharacterSwitching || !store?.snapshotsReady || !loadouts) return null;
@@ -225,36 +309,57 @@ export function bestLoadoutLine(modal) {
     const [, kind, skillId] = TRIAL_HRID.exec(view.trialHrid || '') || [];
     if (kind !== 'skilling') return null;
 
-    const score = (id) => {
-        const snapshot = known.has(id) ? store.snapshots[id] : null;
-        const stats = snapshot && trialLoadoutStats(id, skillId);
-        return stats ? { id, name: snapshot.name, work: expectedTrialWork(stats) } : null;
+    const tagged = (id) => {
+        const type = store.snapshots[id]?.actionTypeHrid;
+        return type === '' || type === `/action_types/${skillId}`;
     };
-    const ranked = [...known]
-        .filter((id) => {
-            const type = store.snapshots[id]?.actionTypeHrid;
-            return type === '' || type === `/action_types/${skillId}`;
+    const candidates = [...known].filter(tagged);
+    if (!candidates.length) return null;
+    const pickedId = view.picked ?? signedUpLoadout(view.trialHrid) ?? '';
+    // The picked one is ranked whatever it is tagged with, so it is never called best over a stronger one
+    const ids = known.has(pickedId) && !candidates.includes(pickedId) ? [...candidates, pickedId] : candidates;
+    const rows = ids
+        .sort((a, b) => (store.snapshots[a]?.ordinal || 0) - (store.snapshots[b]?.ordinal || 0))
+        .map((id) => {
+            const stats = store.snapshots[id] && trialLoadoutStats(id, skillId);
+            return stats ? { id, name: store.snapshots[id].name, stats } : null;
         })
-        .sort((a, b) => (store.snapshots[a].ordinal || 0) - (store.snapshots[b].ordinal || 0))
-        .map(score)
-        .filter(Boolean)
-        .sort((a, b) => b.work - a.work);
+        .filter((row) => row && expectedTrialWork(row.stats) > 0);
+    if (!rows.length) return null;
+
+    const reach = reachedTier(trialsRecord?.(), view.trialHrid);
+    const ranked = rankTo(rows, reach ? Math.min(MAX_TIER, reach.tier + 1) : MAX_TIER);
     const best = ranked[0];
-    if (!(best?.work > 0)) return null;
+    const picked = ranked.find((row) => row.id === pickedId);
+    const change = reach ? null : winnerChange(rows);
 
-    const picked = score(view.picked ?? signedUpLoadout(view.trialHrid) ?? '');
-    const gain = picked?.work > 0 ? best.work / picked.work - 1 : null;
+    // The one the line calls best: the picked one where it does the same work
+    const named = picked && sameWork(picked.work, best.work) ? picked : best;
     let text = `Best saved loadout for this trial: ${best.name}`;
-    if (gain !== null && gain < EQUAL_SHARE) text = `Best saved loadout for this trial: ${picked.name} (picked)`;
-    else if (gain !== null)
-        text = `${best.name} does ${Math.max(1, Math.round(gain * 100))}% more work than ${picked.name}`;
+    if (change) {
+        const { first, last, upTo } = change;
+        const later = first.name === last.name ? `another loadout named ${last.name}` : last.name;
+        text = `${first.name} up to tier ${upTo}, ${later} beyond`;
+    } else if (named === picked) {
+        text = `Best saved loadout for this trial: ${picked.name} (picked)`;
+    } else if (picked) {
+        const more = `${Math.max(1, Math.round((best.work / picked.work - 1) * 100))}% more work than`;
+        text =
+            best.name === picked.name
+                ? `Another loadout named ${best.name} does ${more} the picked one`
+                : `${best.name} does ${more} ${picked.name}`;
+    }
 
-    const rows = ranked.map((row, index) => {
-        const short = 1 - row.work / best.work;
-        const share = index === 0 ? 'best' : short < EQUAL_SHARE ? 'same' : `-${(short * 100).toFixed(1)}%`;
+    const list = ranked.map((row, index) => {
+        const less = `${((1 - row.work / best.work) * 100).toFixed(1)}% less`;
+        const share = index === 0 ? 'best' : sameWork(row.work, best.work) ? 'same' : less;
         return `${index + 1}. ${row.name}: ${share}${row.id === picked?.id ? ' (picked)' : ''}`;
     });
-    return { text, title: `${rows.join('\n')}\n\n${HELP_TEXT}`, picker: view.picker };
+    return {
+        text,
+        title: `${list.join('\n')}\n\n${reachText(rows, reach, named)}\n${HELP_TEXT}`,
+        picker: view.picker,
+    };
 }
 
 class GuildTrialBestLoadout {
@@ -263,12 +368,20 @@ class GuildTrialBestLoadout {
         this.modal = null;
         this.node = null;
         this.observer = null;
-        this.redraw = () => this.refresh();
+        this.watched = null;
+        this.trialsRecord = null;
+        this.frame = null;
+        this.onVisible = null;
+        this.redraw = () => this.schedule();
     }
 
-    /** Follow the sign-up window and everything that can change its line */
-    initialize() {
+    /**
+     * Follow the sign-up window and everything that can change its line
+     * @param {Function|null} [trialsRecord] - Gives `{record, guildId, guildName}` of the held trials record
+     */
+    initialize(trialsRecord = null) {
         if (this.unregister.length) return;
+        this.trialsRecord = trialsRecord;
         this.unregister.push(
             domObserver.onClass('GuildTrialBestLoadout', 'GuildPanel_signupModal', (modal) => this._attach(modal))
         );
@@ -277,6 +390,7 @@ class GuildTrialBestLoadout {
             'talismans_updated',
             'skills_updated',
             'buffs_updated',
+            'guild_shrine_levels_updated',
             'character_initialized',
         ]) {
             dataManager.on?.(event, this.redraw);
@@ -293,16 +407,54 @@ class GuildTrialBestLoadout {
         // Parts of the window can carry the same class prefix; the window is the outermost
         let modal = element;
         while (modal.parentElement?.closest(MODAL_SELECTOR)) modal = modal.parentElement.closest(MODAL_SELECTOR);
+        if (modal === this.modal) {
+            this.schedule();
+            return;
+        }
+        this._unwatch();
         this.modal = modal;
         this.observer ||= new MutationObserver(this.redraw);
-        this.observer.disconnect();
         this.observer.observe(modal, {
             childList: true,
             subtree: true,
             characterData: true,
             attributeFilter: ['value'],
         });
+        // A pick in a controlled select changes no attribute, and the game re-renders after this event
+        modal.addEventListener('change', this.redraw, true);
+        this.watched = modal;
         this.refresh();
+    }
+
+    _unwatch() {
+        this.observer?.disconnect();
+        this.watched?.removeEventListener('change', this.redraw, true);
+        this.watched = null;
+    }
+
+    /** Redraw on the next frame, once however much asked for it; a hidden page waits until it is shown */
+    schedule() {
+        if (!this.unregister.length || !this.modal || this.frame !== null || this.onVisible) return;
+        if (document.hidden) {
+            this.onVisible = () => {
+                if (document.hidden) return;
+                this._cancel();
+                this.schedule();
+            };
+            document.addEventListener('visibilitychange', this.onVisible);
+            return;
+        }
+        this.frame = requestAnimationFrame(() => {
+            this.frame = null;
+            this.refresh();
+        });
+    }
+
+    _cancel() {
+        if (this.frame !== null) cancelAnimationFrame(this.frame);
+        this.frame = null;
+        if (this.onVisible) document.removeEventListener('visibilitychange', this.onVisible);
+        this.onVisible = null;
     }
 
     /** Bring the line in line with the window. Writes nothing that already stands */
@@ -313,7 +465,9 @@ class GuildTrialBestLoadout {
             return;
         }
         try {
-            if (!config.getSetting(SETTING, true) || !isTrialMaxxingInstalled()) {
+            // Without loadout reading the store is left alone: subscribing to it would start it
+            const wanted = config.getSetting(SETTING, true) && config.getSetting(PROFIT_SNAPSHOT_SETTING, true);
+            if (!wanted || !isTrialMaxxingInstalled()) {
                 this._removeNode();
                 return;
             }
@@ -325,8 +479,7 @@ class GuildTrialBestLoadout {
         }
     }
 
-    /** Follow the loadouts and sign-ups. A player who turned loadout reading off gets no line: other panels read that
-     * store too, so it is not started from here */
+    /** Follow the loadouts and sign-ups */
     _follow() {
         const tracker = guildXpTracker();
         if (tracker?.onMetaChanged && !this.offMeta) this.offMeta = tracker.onMetaChanged(this.redraw);
@@ -338,7 +491,7 @@ class GuildTrialBestLoadout {
     }
 
     _draw() {
-        const line = bestLoadoutLine(this.modal);
+        const line = bestLoadoutLine(this.modal, this.trialsRecord);
         if (!line) {
             this._removeNode();
             return;
@@ -378,7 +531,8 @@ class GuildTrialBestLoadout {
     /** Take the line down and let the window go */
     remove() {
         this._removeNode();
-        this.observer?.disconnect();
+        this._cancel();
+        this._unwatch();
         this.modal = null;
         this.offMeta?.();
         this.offMeta = null;
@@ -390,6 +544,7 @@ class GuildTrialBestLoadout {
         for (const off of this.unregister.splice(0)) off();
         this.remove();
         this.observer = null;
+        this.trialsRecord = null;
     }
 }
 

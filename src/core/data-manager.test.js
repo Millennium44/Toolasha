@@ -565,6 +565,7 @@ describe('guild shrine levels', () => {
 
         expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(4);
         expect(dataManager.getGuildBuildingLevel('/guild_shrines/force')).toBe(6);
+        expect(dataManager.isGuildBuildingMapKnown()).toBe(true);
         expect(dataManager.getGuildShrineCapturedAt()).toBeGreaterThan(0);
         expect(dataManager.isGuildShrineHydrated()).toBe(false);
 

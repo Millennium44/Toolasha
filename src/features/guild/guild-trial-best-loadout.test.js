@@ -10,11 +10,13 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import guildTrialBestLoadout, {
     TRIAL_TIER_SECONDS,
     expectedTrialWork,
+    reachedTier,
     trialLoadoutStats,
 } from './guild-trial-best-loadout.js';
 import labyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
+import { archiveCycle, emptyRecord, recordServerTiers, tileKey } from './guild-trials-store.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import {
     BUFF_MAPS,
@@ -43,6 +45,7 @@ const game = vi.hoisted(() => ({
     worn: [],
     meta: null,
     lab: true,
+    buildingsKnown: true,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -81,6 +84,7 @@ vi.mock('../../core/data-manager.js', () => ({
         ],
         getInitClientData: () => game.clientData,
         getGuildBuildingLevel: (hrid) => game.buildings[hrid] || 0,
+        isGuildBuildingMapKnown: () => game.buildingsKnown,
         getEquipment: () => new Map(game.worn.map((item) => [item.itemLocationHrid, item])),
         getInventory: () => [],
         getCharacterTalismans: () => [],
@@ -165,11 +169,38 @@ function open(options) {
 }
 
 const line = () => document.querySelector('.mwi-trial-best-loadout');
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+/** The trials record after these cycles, made by the store's own writers; `[trial name, tier, done]` per tile */
+function recordOf(cycles, { guildName = 'Ours' } = {}) {
+    let record = emptyRecord(Date.parse('2026-11-01T00:00:00Z'), { guildName });
+    cycles.forEach((tiles, index) => {
+        const at = Date.parse('2026-11-01T00:00:00Z') + index * 3600_000;
+        for (const [name, tier, done = true] of tiles) {
+            const create = { name, kind: 'skilling' };
+            record = recordServerTiers(record, tileKey(create), { bankedTier: tier, done, at, create });
+        }
+        record = archiveCycle(record, 'an earlier cycle of this week', at, { cycleFrom: at });
+    });
+    return record;
+}
+const held = (cycles) => () => ({ record: recordOf(cycles), guildId: null, guildName: 'Ours' });
+
+/** A tool of efficiency against a tool of Challenge Success: the first leads early, the second late */
+function lateWinner() {
+    game.clientData.itemDetailMap = {
+        ...ITEM_DETAILS,
+        '/items/plain_tool': { equipmentDetail: { noncombatStats: { foragingEfficiency: 0.3 } } },
+        '/items/lucky_tool': { equipmentDetail: { noncombatStats: { foragingChallengeSuccess: 0.6 } } },
+    };
+    save([101, 'Plain', { body: null, tool: 'plain_tool' }], [102, 'Lucky', { body: null, tool: 'lucky_tool' }]);
+}
 
 beforeEach(() => {
     game.settings = {};
     game.character = 7;
     game.lab = true;
+    game.buildingsKnown = true;
     game.meta = null;
     game.worn = [];
     game.buildings = { [GARDEN_HRID]: GARDEN_LEVEL };
@@ -261,9 +292,11 @@ describe('the line in the sign-up window', () => {
         // floor(139 x 1.94) / floor(139 x 1.74)
         expect(line().textContent).toBe('Forager kit does 12% more work than Chef kit');
         expect(picker.nextElementSibling).toBe(line());
-        expect(line().title).toContain('1. Forager kit: best\n2. Chef kit: -');
+        expect(line().title).toContain('1. Forager kit: best\n2. Chef kit: 10');
         expect(line().title).toContain('(picked)');
-        expect(line().title).toContain('teas do not count');
+        expect(line().title).toContain(
+            'Teas do not count. House, shrine, achievement and community bonuses are included.'
+        );
     });
 
     test('takes the whole window when a part of it carries the same class prefix', () => {
@@ -301,21 +334,116 @@ describe('the line in the sign-up window', () => {
     });
 
     test('success gear can win on the late tiers alone, with a name shown as text', () => {
-        game.clientData.itemDetailMap = {
-            ...ITEM_DETAILS,
-            '/items/plain_tool': { equipmentDetail: { noncombatStats: { foragingEfficiency: 0.3 } } },
-            '/items/lucky_tool': { equipmentDetail: { noncombatStats: { foragingChallengeSuccess: 0.6 } } },
-        };
-        save(
-            [101, 'Plain', { body: null, tool: 'plain_tool' }],
-            [102, '<b>Lucky</b>', { body: null, tool: 'lucky_tool' }]
-        );
+        lateWinner();
+        loadoutSnapshot.snapshots[102].name = '<b>Lucky</b>';
         const [plain, lucky] = [101, 102].map((id) => trialLoadoutStats(id, 'foraging'));
         expect(memberTierRates(plain)[1]).toBeGreaterThan(memberTierRates(lucky)[1]);
         expect(expectedTrialWork(lucky)).toBeGreaterThan(expectedTrialWork(plain));
-        open({ picked: 101 });
+        guildTrialBestLoadout.initialize(held([[['Foraging', 20]]]));
+        game.modal(openWindow({ picked: 101 }).modal);
         expect(line().textContent).toMatch(/^<b>Lucky<\/b> does \d+% more work than Plain$/);
         expect(line().querySelector('b')).toBeNull();
+    });
+
+    test('names both when the winner depends on how far the guild gets and that is not known', () => {
+        lateWinner();
+        open({ picked: 101 });
+        const upTo = Number(line().textContent.match(/^Plain up to tier (\d+), Lucky beyond$/)[1]);
+        const [plain, lucky] = [101, 102].map((id) => trialLoadoutStats(id, 'foraging'));
+        expect(expectedTrialWork(plain, upTo) * 1.005).toBeGreaterThan(expectedTrialWork(lucky, upTo));
+        expect(expectedTrialWork(lucky, upTo + 1)).toBeGreaterThan(expectedTrialWork(plain, upTo + 1) * 1.005);
+        expect(line().title).toContain('How far your guild gets is not known yet.');
+    });
+
+    test('counts to the tier after the last one this trial finished on', () => {
+        lateWinner();
+        guildTrialBestLoadout.initialize(held([[['Foraging', 1]], [['Cooking', 20]]]));
+        game.modal(openWindow({ picked: 101 }).modal);
+        expect(line().textContent).toBe('Best saved loadout for this trial: Plain (picked)');
+        expect(line().title).toContain('Counted up to tier 2, where your guild stopped last time.');
+        expect(line().title).toContain('Another loadout does the most Lucky up to tier 21.');
+    });
+
+    test('takes the median of the other skilling trials, and says so', () => {
+        lateWinner();
+        guildTrialBestLoadout.initialize(
+            held([
+                [['Cooking', 4]],
+                [
+                    ['Milking', 8],
+                    ['Brewing', 5],
+                ],
+            ])
+        );
+        game.modal(openWindow().modal);
+        expect(line().title).toContain("Counted up to tier 6, about where your guild's skilling trials stop.");
+    });
+
+    test('reads only finished tiers of this guild', () => {
+        const at = (cycles, context) =>
+            reachedTier({ record: recordOf(cycles), guildName: 'Ours', ...context }, '/guild_skilling/foraging');
+        expect(at([[['Foraging', 9]], [['Foraging', 12]]])).toEqual({ tier: 12, last: true });
+        // Last read while it ran
+        expect(at([[['Foraging', 9]], [['Foraging', 3, false]]])).toEqual({ tier: 9, last: true });
+        expect(at([[['Foraging', 9]]], { guildName: 'Theirs' })).toBeNull();
+        expect(at([[['Foraging', 9]]], { guildName: null })).toBeNull();
+        expect(at([])).toBeNull();
+    });
+
+    test('ranks a picked loadout of another skill or of combat, so it is not called best over a stronger one', () => {
+        for (const actionType of ['/action_types/cooking', '/action_types/combat']) {
+            save([101, 'Chef kit', CHEF], [102, 'Elsewhere', FORAGER, actionType]);
+            open({ picked: 102 });
+            expect(line().textContent).toBe('Best saved loadout for this trial: Elsewhere (picked)');
+            expect(line().title).toContain('1. Elsewhere: best (picked)\n2. Chef kit: 10.');
+            guildTrialBestLoadout.cleanup();
+        }
+    });
+
+    test('uses one equality test and says less in the hover; same names are told apart', () => {
+        save([101, 'Kit', CHEF], [102, 'Kit', FORAGER]);
+        open({ picked: 101 });
+        expect(line().textContent).toMatch(/^Another loadout named Kit does 12% more work than the picked one$/);
+        expect(line().title).toMatch(/2\. Kit: 10\.\d% less \(picked\)/);
+    });
+
+    test('a pick in a controlled select redraws a frame later, though no attribute changes', async () => {
+        const { picker } = open({ picked: 101 });
+        game.fiber.memoizedProps.value = 102;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+        await frame();
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
+    });
+
+    test('redraws once a frame, and a hidden page waits until it is shown', async () => {
+        open({ picked: 101 });
+        const draw = vi.spyOn(guildTrialBestLoadout, '_draw');
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        game.events.items_updated();
+        game.events.buffs_updated();
+        await frame();
+        expect(draw).not.toHaveBeenCalled();
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        game.events.items_updated();
+        await frame();
+        await frame();
+        expect(draw).toHaveBeenCalledTimes(1);
+        game.events.items_updated();
+        guildTrialBestLoadout.cleanup();
+        await frame();
+        expect(draw).toHaveBeenCalledTimes(1);
+        draw.mockRestore();
+        hidden.mockRestore();
+    });
+
+    test('with loadout reading off it neither subscribes to the store nor draws', () => {
+        game.settings.loadoutSnapshot = false;
+        const onUpdate = vi.spyOn(loadoutSnapshot, 'onUpdate');
+        open();
+        expect(onUpdate).not.toHaveBeenCalled();
+        expect(line()).toBeNull();
+        onUpdate.mockRestore();
     });
 
     test('without a picker it takes the sign-up for this trial, above the buttons', () => {
@@ -348,6 +476,7 @@ describe('the line in the sign-up window', () => {
         ['no saved loadout for the skill', () => void save([101, 'Cook', CHEF, '/action_types/cooking'])],
         ['loadouts not loaded', () => void delete game.characterData.characterLoadoutMap],
         ['game data not loaded', () => void (game.clientData = null)],
+        ['building levels not loaded', () => void (game.buildingsKnown = false)],
         ['no character', () => void (game.characterData = null)],
         ['the combat bundle absent', () => void (game.lab = false)],
     ])('draws nothing for %s', (_, arrange) => {
@@ -368,32 +497,38 @@ describe('the line in the sign-up window', () => {
         const observer = new MutationObserver((records) => writes.push(...records));
         observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
         game.events.items_updated();
+        await frame();
         guildTrialBestLoadout.refresh();
-        await Promise.resolve();
+        await frame();
+        await frame();
         expect(writes).toEqual([]);
         observer.disconnect();
 
         game.fiber.memoizedProps.value = 102;
         game.events.items_updated();
+        await frame();
         expect(line()).toBe(node);
         expect(node.textContent).toContain('(picked)');
 
         game.settings.guildTrialBestLoadout = false;
         game.listeners.guildTrialBestLoadout();
+        await frame();
         expect(line()).toBeNull();
         game.settings.guildTrialBestLoadout = true;
         game.listeners.guildTrialBestLoadout();
+        await frame();
         expect(line()).not.toBeNull();
     });
 
-    test('follows the loadouts being saved again', () => {
+    test('follows the loadouts being saved again', async () => {
         open({ picked: 101 });
         save([101, 'Renamed', FORAGER], [102, 'Forager kit', CHEF]);
         loadoutSnapshot._emitUpdate();
+        await frame();
         expect(line().textContent).toBe('Best saved loadout for this trial: Renamed (picked)');
     });
 
-    test('says nothing while the loadouts are not read, never starts the store, and follows once they are', () => {
+    test('says nothing while the loadouts are not read, never starts the store, and follows once they are', async () => {
         const initialize = vi.spyOn(loadoutSnapshot, 'initialize').mockResolvedValue();
         loadoutSnapshot.snapshotsReady = false;
         open();
@@ -401,14 +536,16 @@ describe('the line in the sign-up window', () => {
         expect(initialize).not.toHaveBeenCalled();
         loadoutSnapshot.snapshotsReady = true;
         loadoutSnapshot._emitUpdate();
+        await frame();
         expect(line()).not.toBeNull();
         initialize.mockRestore();
     });
 
-    test('is taken down with the window and on cleanup', () => {
+    test('is taken down with the window and on cleanup', async () => {
         const { modal } = open();
         modal.remove();
         game.events.items_updated();
+        await frame();
         expect(line()).toBeNull();
         guildTrialBestLoadout.cleanup();
         expect(game.events.items_updated).toBeUndefined();

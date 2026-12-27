@@ -3538,6 +3538,15 @@ class DataManager {
     }
 
     /**
+     * Whether the building levels have been read, live or from the saved reading. Without this a level of 0 may
+     * only mean that nothing has said yet
+     * @returns {boolean}
+     */
+    isGuildBuildingMapKnown() {
+        return this._guildBuildingMapKnown || Object.keys(this.guildBuildingLevelMap).length > 0;
+    }
+
+    /**
      * Get active drink items for an action type
      * @param {string} actionTypeHrid - Action type HRID (e.g., "/action_types/brewing")
      * @returns {Array} Array of drink items (empty if none)
