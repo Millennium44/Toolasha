@@ -127,16 +127,17 @@ function save(...rows) {
 }
 
 /**
- * The window: a component stating the trial, the modal under it, and a controlled picker in the modal.
+ * The window as read off the test server on 2026-12-27: the trial and the pick are state of a class component 16
+ * above the modal, and the picker is a controlled select of number values. The fibers between are stand-ins.
  * @returns {{modal: Element, picker: Element}}
  */
-function openWindow({ trial = '/guild_skilling/foraging', picked = 101, picker = true } = {}) {
+function openWindow({ trial = '/guild_skilling/foraging', picked = 101, picker = true, held = undefined, above = {} } = {}) {
     document.body.innerHTML = '';
     const root = document.createElement('div');
     root.id = 'root';
     const modal = document.createElement('div');
     modal.className = 'GuildPanel_signupModal__x';
-    const select = document.createElement('div');
+    const select = document.createElement('select');
     const members = document.createElement('div');
     members.className = 'GuildPanel_memberList__x';
     const buttons = document.createElement('div');
@@ -155,9 +156,15 @@ function openWindow({ trial = '/guild_skilling/foraging', picked = 101, picker =
           }
         : null;
     const modalFiber = { stateNode: modal, memoizedProps: {}, child: pickerFiber };
-    const owner = { memoizedProps: trial ? { trialHrid: trial } : {}, child: modalFiber };
-    modalFiber.return = owner;
-    root._reactRootContainer = { current: owner };
+    const state = trial ? { selectedTrialHrid: trial, signupLoadoutId: held, trialLoadoutPrefs: {} } : {};
+    let top = modalFiber;
+    for (let hops = 1; hops <= 16; hops++) {
+        const fiber = { memoizedProps: hops === 3 ? above : {}, child: top };
+        if (hops === 16) fiber.stateNode = { state };
+        top.return = fiber;
+        top = fiber;
+    }
+    root._reactRootContainer = { current: top };
     game.fiber = pickerFiber;
     return { modal, picker: select };
 }
@@ -462,6 +469,19 @@ describe('the line in the sign-up window', () => {
         game.meta.signedUpSkillingTrialHrid = '/guild_skilling/cooking';
         open({ picker: false });
         expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit');
+    });
+
+    test('reads no other trial-named prop on the way up', () => {
+        open({ above: { trialHrid: '/guild_combat/hedgehog' } });
+        expect(line()).not.toBeNull();
+        guildTrialBestLoadout.cleanup();
+        open({ trial: null, above: { trialHrid: '/guild_skilling/foraging' } });
+        expect(line()).toBeNull();
+    });
+
+    test("without a picker takes the window's own record of the pick", () => {
+        open({ picker: false, held: 102 });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
     });
 
     test('takes the trial from a skill icon when nothing states it', () => {

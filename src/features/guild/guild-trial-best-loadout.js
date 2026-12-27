@@ -213,18 +213,14 @@ function reachText(rows, reach, named) {
     return `Counted up to tier ${counted}, ${where}.${other}`;
 }
 
-/** The first trial hrid stated by the window or the components just above it */
-function trialFromFiber(fiber) {
-    for (let hops = 0; fiber && hops < 8; hops++, fiber = fiber.return) {
-        for (const source of [fiber.memoizedProps, fiber.stateNode?.state]) {
-            if (!source || typeof source !== 'object') continue;
-            for (const [key, value] of Object.entries(source)) {
-                // A sign-up held by a parent names whichever trial was signed up for, not this window's
-                if (!/trial/i.test(key) || /signedup/i.test(key)) continue;
-                const hrid = typeof value === 'string' ? value : (value?.trialHrid ?? value?.hrid);
-                if (typeof hrid === 'string' && TRIAL_HRID.test(hrid)) return hrid;
-            }
-        }
+/**
+ * The state of the component that holds the window's trial and pick (`selectedTrialHrid`, `signupLoadoutId`). Read
+ * off the test server on 2026-12-27: a class component 16 above the window, with no trial prop anywhere between
+ */
+function signupState(fiber) {
+    for (let hops = 0; fiber && hops <= 30; hops++, fiber = fiber.return) {
+        const state = fiber.stateNode?.state;
+        if (typeof state?.selectedTrialHrid === 'string' && TRIAL_HRID.test(state.selectedTrialHrid)) return state;
     }
     return null;
 }
@@ -265,20 +261,22 @@ function findPicker(modalFiber, known) {
 }
 
 /**
- * What the sign-up window says: its trial and its loadout picker. The only place that knows the window's shape.
+ * What the sign-up window says: its trial and the loadout picked in it. The only place that knows the window's shape.
  *
  * @param {Element} modal - The window
  * @param {Set<string>} known - This character's loadout ids
- * @returns {{trialHrid: string|null, picked: string|null, picker: Element|null}} `picked` is '0' or '' for none
- *   picked, and null when no picker was found
+ * @returns {{trialHrid: string|null, picked: string|null, picker: Element|null}} `picked` is the picker's value, else
+ *   the window's own record of the sign-up ('0' or '' for none), and null when neither is found
  */
 export function readSignupWindow(modal, known) {
     const fiber = fiberFor(modal);
+    const state = signupState(fiber);
     const picker = findPicker(fiber, known);
     const element = picker?.element && modal.contains(picker.element) ? picker.element : null;
+    const held = typeof state?.signupLoadoutId === 'number' ? String(state.signupLoadoutId) : null;
     return {
-        trialHrid: trialFromFiber(fiber) || trialFromIcons(modal, element),
-        picked: picker ? picker.value : null,
+        trialHrid: state?.selectedTrialHrid || trialFromIcons(modal, element),
+        picked: picker ? picker.value : held,
         picker: element,
     };
 }
