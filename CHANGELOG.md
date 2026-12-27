@@ -20,6 +20,15 @@ Each order in My Listings has a pin. Pinned orders stay at the top whichever way
 
 Read books and Open loot now go through a tab in the order you see when your inventory is sorted by ask or bid, and start with the most expensive stack when it isn't. When the last one is done they finish by themselves, so you can start another right away without pressing Done.
 
+### Guild trial help for TrialMaxxing users
+
+Shown only when TrialMaxxing is installed too, each with its own switch:
+
+- The sign-up window of a skilling trial names your best saved loadout for it, and how much more work it does than the picked one.
+- The Trials tab lists assigned abilities you have not learned, with what the books cost.
+- A notice comes 12 hours before the skilling trial if you have not signed up. You can change the hours.
+- A warning comes when a piece of a signed-up loadout is gone, and item tooltips name the trial loadout they belong to.
+
 ### Works alongside TrialMaxxing
 
 - With both on, the guild Members table shows and sorts all its columns, the Trials tab keeps the payout box, and our sign-up list shows when theirs is empty.
