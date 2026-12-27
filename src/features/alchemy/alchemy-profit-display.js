@@ -181,28 +181,13 @@ class AlchemyProfitDisplay {
             ) {
                 return;
             }
-            // Debounce to avoid excessive updates
-            clearTimeout(this.equipmentChangeTimeout);
-            this.equipmentChangeTimeout = setTimeout(() => {
-                if (this.isActive) {
-                    // Clear fingerprint to force update since equipment affects calculations
-                    this.lastFingerprint = null;
-                    this.checkAndUpdateDisplay();
-                }
-            }, 100);
+            // Clear fingerprint to force update since equipment affects calculations
+            this._queueRedraw(100);
         };
         dataManager.on('items_updated', this.equipmentChangeHandler);
 
         // Listen for tea/drink slot changes
-        this.consumablesChangeHandler = () => {
-            clearTimeout(this.consumablesChangeTimeout);
-            this.consumablesChangeTimeout = setTimeout(() => {
-                if (this.isActive) {
-                    this.lastFingerprint = null;
-                    this.checkAndUpdateDisplay();
-                }
-            }, 300);
-        };
+        this.consumablesChangeHandler = () => this._queueRedraw(300);
         dataManager.on('consumables_updated', this.consumablesChangeHandler);
         // A community, guild, house or scroll buff and a level-up move the rates with nothing on the panel changing
         dataManager.on('buffs_updated', this.consumablesChangeHandler);
@@ -253,6 +238,26 @@ class AlchemyProfitDisplay {
         ];
 
         this.isActive = true;
+    }
+
+    /**
+     * One rebuild for the game's updates that arrive together: a finished action sends both an items and a
+     * consumables update, and a timer each rebuilt the line twice. The later of the two times wins.
+     * @param {number} delayMs - How long this update waits for the panel to catch up
+     * @private
+     */
+    _queueRedraw(delayMs) {
+        const due = Date.now() + delayMs;
+        if (this.redrawTimeout && this.redrawDue >= due) return;
+        clearTimeout(this.redrawTimeout);
+        this.redrawDue = due;
+        this.redrawTimeout = setTimeout(() => {
+            this.redrawTimeout = null;
+            if (this.isActive) {
+                this.lastFingerprint = null;
+                this.checkAndUpdateDisplay();
+            }
+        }, delayMs);
     }
 
     /**
@@ -347,9 +352,23 @@ class AlchemyProfitDisplay {
             });
         }
 
+        const itemAreas = ['SkillActionDetail_itemRequirements', 'SkillActionDetail_primaryItemSelectorContainer'];
+        const isItemArea = (node) =>
+            typeof node?.className === 'string' && itemAreas.some((name) => node.className.includes(name));
+
         // Observer for content changes (item selection)
         this.contentObserver = new MutationObserver((mutations) => {
             for (const mutation of mutations) {
+                // Taking the item out of the slot only removes nodes: no section is added and no href changes
+                if (mutation.type === 'childList' && mutation.removedNodes.length > 0) {
+                    let el = mutation.target;
+                    while (el && el !== alchemyComponent && !isItemArea(el)) el = el.parentElement;
+                    if (isItemArea(el) || Array.from(mutation.removedNodes).some(isItemArea)) {
+                        triggerUpdate();
+                        return;
+                    }
+                }
+
                 // Watch for childList changes (sections being added/removed)
                 if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
                     // Trigger when mutation happens inside the catalyst container
@@ -2287,19 +2306,14 @@ class AlchemyProfitDisplay {
                 this.updateTimeout = null;
             }
 
-            if (this.equipmentChangeTimeout) {
-                clearTimeout(this.equipmentChangeTimeout);
-                this.equipmentChangeTimeout = null;
+            if (this.redrawTimeout) {
+                clearTimeout(this.redrawTimeout);
+                this.redrawTimeout = null;
             }
 
             if (this.equipmentChangeHandler) {
                 dataManager.off('items_updated', this.equipmentChangeHandler);
                 this.equipmentChangeHandler = null;
-            }
-
-            if (this.consumablesChangeTimeout) {
-                clearTimeout(this.consumablesChangeTimeout);
-                this.consumablesChangeTimeout = null;
             }
 
             if (this.consumablesChangeHandler) {

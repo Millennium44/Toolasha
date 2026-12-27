@@ -747,6 +747,28 @@ describe('a login snapshot sent again on a reconnect', () => {
         expect(held()).toEqual([]);
     });
 
+    test('ending a sort does not put back the row of a listing that left on a reconnect', () => {
+        document.body.innerHTML =
+            '<table class="MarketplacePanel_myListingsTable__a"><thead><tr><th>Status</th></tr></thead><tbody>' +
+            '<tr id="r1"><td>Filled</td></tr><tr id="r2"><td>Active</td></tr><tr id="r3"><td>Filled</td></tr>' +
+            '</tbody></table>';
+        const node = document.querySelector('table');
+        const rowIds = () => [...node.querySelectorAll('tbody tr')].map((tr) => tr.id);
+        login([1, 2, 3].map((id) => buildPlacedListing({ id })));
+        listingPriceDisplay.wireHeaderSorting(node);
+        const header = node.querySelector('th');
+        header.click();
+        expect(rowIds()).toEqual(['r2', 'r1', 'r3']);
+        header.click();
+
+        // Listing 3 was collected on another device: the login list lacks it and the game takes its row out
+        login([1, 2].map((id) => buildPlacedListing({ id })));
+        document.getElementById('r3').remove();
+        header.click();
+        expect(rowIds()).toEqual(['r1', 'r2']);
+        listingPriceDisplay.clearDisplays();
+    });
+
     test('a listing update merged while the login was processed is not undone', () => {
         // The message as sent holds 1 and 2; before the event arrived 2 was canceled and 3 placed
         const asSent = [buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 })];

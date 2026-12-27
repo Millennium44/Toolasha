@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     ironCow: false,
     otherWalk: { active: false },
     walk: null,
+    closedOpenings: 0,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -69,6 +70,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     ...(await importOriginal()),
     expectedValueCalculator: () => state.calculator,
     openLootWalk: () => state.walk,
+    treasureTracker: () => ({ closeOpening: () => state.closedOpenings++ }),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
@@ -310,6 +312,7 @@ beforeEach(() => {
         },
     });
     state.otherWalk.active = false;
+    state.closedOpenings = 0;
     hold({ [SMALL]: 21, [BIG]: 3, [CHIM]: 30, [KEY]: 10, [SEAL]: 4, [BAG]: 2, [CHEESE]: 9 });
     installRoot();
     buildInventory([SMALL, BIG, CHIM]);
@@ -320,6 +323,60 @@ afterEach(() => {
     walk.reset();
     document.removeEventListener('mousedown', clickAway);
     vi.useRealTimers();
+});
+
+describe('the order of the walk', () => {
+    const worth = (map) => {
+        state.calculator.calculateContainerValue = (hrid) => ({
+            expectedValue: map[hrid] ?? null,
+            missingCount: 0,
+            estimatedCount: 0,
+        });
+    };
+    const order = () => walk.steps.map((step) => step.hrid);
+
+    test('the stack worth most goes first: contents times how many can be opened, not the price of one', async () => {
+        // 21 × 10 = 210, 3 × 100 = 300, and 30 chests but keys for 10: 10 × 25 = 250, not 750
+        worth({ [SMALL]: 10, [BIG]: 100, [CHIM]: 25 });
+        await start([SMALL, CHIM, BIG]);
+        expect(order()).toEqual([BIG, CHIM, SMALL]);
+        expect(label()).toContain('Open 3');
+    });
+
+    test('a chest with no value goes last, and equals keep the order of the tab', async () => {
+        hold({ [SMALL]: 2, [BIG]: 2, [CHIM]: 2, [KEY]: 2 });
+        worth({ [CHIM]: 5, [BIG]: 5 });
+        await start([SMALL, CHIM, BIG]);
+        expect(order()).toEqual([CHIM, BIG, SMALL]);
+    });
+
+    test('values that arrive after the walk began order the stacks after the one already up', async () => {
+        worth({ [SMALL]: 1, [BIG]: 10, [CHIM]: 100 });
+        state.calculator.isInitialized = false;
+        state.calculator.initialize = async () => {
+            state.calculator.isInitialized = true;
+        };
+        await start([SMALL, BIG, CHIM]);
+        expect(order()).toEqual([SMALL, CHIM, BIG]);
+        expect(walk.currentStep().hrid).toBe(SMALL);
+    });
+});
+
+describe('the figures of the last opening', () => {
+    test('go when the walk moves on, when it is done and when it is stopped', async () => {
+        await start([SMALL, BIG]);
+        const before = state.closedOpenings;
+        await press();
+        opened(SMALL, 21);
+        expect(state.closedOpenings).toBe(before);
+        await press();
+        expect(state.closedOpenings).toBeGreaterThan(before);
+        await press();
+        opened(BIG, 3);
+        const last = state.closedOpenings;
+        tap(role('stop'));
+        expect(state.closedOpenings).toBeGreaterThan(last);
+    });
 });
 
 describe('what can be opened', () => {
@@ -547,6 +604,8 @@ describe('two presses per stack', () => {
 
     test('a count of 1 is not confused with the "1" quick button, and grouped digits are read', async () => {
         hold({ [SMALL]: 1, [BIG]: 4227 });
+        // No values: the order of the tab
+        state.calculator.calculateContainerValue = () => ({ expectedValue: null });
         openLabel = (hrid, count) => `Open ${count.toLocaleString('en-US')}`;
         await start();
         await press();

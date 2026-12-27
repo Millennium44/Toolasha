@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Badges keep up with the inventory
+
+- Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.
+- Item price badges show when the game loads even with Inventory Sort off.
+- Items above your Alchemy level stay dimmed when you use the item picker's filter.
+- Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
+- A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
+
 ### Effective DPS and time at low health in the Combat Sim
 
 - Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.
@@ -57,13 +65,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with the Scroll badges setting.
 
-### Badges keep up with the inventory
+### Unknown prices and finished goals read plainly
 
-- Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.
-- Item price badges show when the game loads even with Inventory Sort off.
-- Items above your Alchemy level stay dimmed when you use the item picker's filter.
-- Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
-- A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
+- The crafting plan says which material has no price instead of showing an infinite craft cost.
+- A piece you already own reads Reached in Equipment Watch, with nothing left to buy listed, and a copy nobody bids for is no longer shown as a sale of 0.
+- The reroll walk's button says how many cards it skipped, and a line below it says why.
+- The alchemy profit line no longer stays behind after you take the item out of the slot.
+
+### Market listings and history
+
+- Your own orders of 100,000 or more below the top 20 of an order book show their listing age instead of ~Unknown.
+- Clearing a Market History of more than 1,000 listings no longer brings some of them back after a sync.
+- Ending a My Listings column sort no longer brings back the row of a listing that has gone.
 
 ### Restoring a backup is safer
 
@@ -78,7 +91,7 @@ Toollennium keeps a copy of each character's settings for every day you play. Pr
 
 ### Open loot button on custom inventory tabs
 
-Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
+Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches, the stack worth most first. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
 
 ### Skilling Optimizer starts from your loadout and plans alchemy for profit
 

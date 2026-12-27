@@ -1,7 +1,7 @@
 /**
  * The walk behind a custom inventory tab's "Open loot" and "Read books" buttons.
  *
- * It takes the tab's stacks one at a time, in tab order. There is no panel: while it runs, the walk's controls sit
+ * It takes the tab's stacks one at a time, in the order its kind gives them. There is no panel: while it runs, the walk's controls sit
  * on the spot where the header button was pressed, above the game's windows, and do not move when the inventory
  * scrolls or redraws. The main button covers that spot at one width for the whole walk. What a stack is, which game
  * button acts on it and what counts as done belong to the walk's kind.
@@ -427,8 +427,10 @@ export class TabWalk {
 
     /** The player's x. */
     stop() {
-        if (this.active) this._end('stopped');
-        else this._removeControls();
+        if (this.active) {
+            this.kind.beforePresent();
+            this._end('stopped');
+        } else this._removeControls();
     }
 
     /** @private */

@@ -260,7 +260,7 @@ describe('saying a velocity the way somebody reading a chart would', () => {
     });
 
     test('says so outright when nothing traded', () => {
-        expect(describeVelocity({ unitsPerDay: 0, known: true })).toBe('none traded');
+        expect(describeVelocity({ unitsPerDay: 0, known: true })).toBe('has not traded');
     });
 });
 
@@ -589,6 +589,13 @@ describe('flagging an input nobody is selling either', () => {
         expect(noted.goldPerHour).toBe(1_000_000);
         expect(noted.limits[0].kind).toBe('input');
         expect(noted.limits[0].note).toBe('restocking Master Tailoring Charm means buying into a ~1/week book');
+    });
+
+    test('an input that has not traded says so in words', async () => {
+        history.rows['/items/master_tailoring_charm'] = tradedAt(0);
+        const noted = await applyInputNote(decompose);
+
+        expect(noted.limits[0].note).toBe('restocking Master Tailoring Charm means buying an item that has not traded');
     });
 
     test('an input that trades freely is not worth a line', async () => {
