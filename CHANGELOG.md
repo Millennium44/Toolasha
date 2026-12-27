@@ -85,6 +85,13 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Clearing a Market History of more than 1,000 listings no longer brings some of them back after a sync.
 - Ending a My Listings column sort no longer brings back the row of a listing that has gone.
 
+### Enhancing counts your talismans without auto-detect
+
+- Enhancing time, XP and rare find count your talisman's speed, experience and rare find lines when auto-detect is off.
+- A Necklace of Wisdom counts there too, and the Neck picker offers it.
+- The tea popup says what Catalytic Tea does.
+- The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
