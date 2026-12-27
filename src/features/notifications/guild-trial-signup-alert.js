@@ -35,7 +35,7 @@ export const SIGNUP_TOLD_KEY = 'toolasha_local_trialSignupTold';
 const CHECK_MS = 60_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
-const WEEK_MS = 7 * 24 * HOUR_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 /** A panel countdown this close to the computed start agrees with it */
 const PANEL_TOLERANCE_MS = 5 * MINUTE_MS;
@@ -136,8 +136,10 @@ class GuildTrialSignupAlert {
             panel.kind === 'combat' ||
             (!panel.kind && computed !== null && Math.abs(stated - computed - HOUR_MS) <= PANEL_TOLERANCE_MS);
         if (combat) stated -= HOUR_MS;
-        const weekMs = Date.parse(week);
-        if (!(stated >= weekMs && stated < weekMs + WEEK_MS)) return computed;
+        // A countdown past this cycle (a day on the test server, a week live) is to the next one's trials
+        const cycleStart = Date.parse(week);
+        const cycleMs = isTestServer() ? DAY_MS : 7 * DAY_MS;
+        if (!(stated >= cycleStart && stated < cycleStart + cycleMs)) return computed;
         if (computed === null) return stated;
 
         const apart = Math.abs(stated - computed);
@@ -242,7 +244,16 @@ class GuildTrialSignupAlert {
                     { title: 'Not signed up for guild trials', setting: SIGNUP_SETTING }
                 )?.fired;
             }
-            if (!fired) await storage.update(key, () => ({ week: due.week, kinds: before }));
+            // Take back only what this call claimed: another tab may have written since
+            if (!fired) {
+                await storage.update(key, (current) => {
+                    if (current?.week !== due.week) return undefined;
+                    const kinds = (current.kinds || []).filter(
+                        (kind) => before.includes(kind) || !claimed.includes(kind)
+                    );
+                    return { week: due.week, kinds };
+                });
+            }
         } catch (error) {
             console.error('[GuildTrialSignupAlert] Check failed:', error);
         } finally {

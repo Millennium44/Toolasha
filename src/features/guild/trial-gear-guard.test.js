@@ -147,7 +147,16 @@ describe('what is warned about', () => {
         expect(game.sent).toEqual([]);
         game.items = [item(BELT, 0), item(BELT, 11)];
         await look();
-        expect(messages()).toEqual(["Your Orion's Belt is now +11, but your Trial DPS trial loadout needs +10."]);
+        expect(messages()).toEqual([
+            "Your Trial DPS trial loadout needs Orion's Belt +10, but you now have it only at +11.",
+        ]);
+    });
+
+    test('with the +10 sold and a +0 kept, it says which is left', async () => {
+        game.loadouts = { 41111: loadout({ useExactEnhancement: true }) };
+        game.items = [item(BELT, 0)];
+        await look();
+        expect(messages()[0]).toContain("needs Orion's Belt +10, but you now have it only at +0.");
     });
 
     test('a piece in two slots needs two copies; a count of zero is none', async () => {

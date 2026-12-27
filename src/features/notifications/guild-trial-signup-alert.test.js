@@ -139,6 +139,7 @@ describe('when nothing is said', () => {
         ['guild trials are off', () => (game.settings.guildTrialsInfo = false)],
         ['there is no guild', () => (game.guildName = null)],
         ['there is no row', () => (game.meta = null)],
+        ['the row was not carried, so it has no stamp', () => (game.meta = row({ signupWeekStartAt: null }))],
         ['the cycle is unknown', () => (game.week = null)],
         ['the start is unknown', () => setScheduleHourOffset(null)],
         ['the row is ahead of the guild', () => (game.meta = row({ signupWeekStartAt: '2026-11-13T00:00:00Z' }))],
@@ -234,6 +235,13 @@ describe('the guild panel’s countdown', () => {
         expect(guildTrialSignupAlert.startAt(game.week)).toBe(START);
         panel(before(50, 30), 50 * HOUR);
         expect(guildTrialSignupAlert.startAt(game.week)).toBe(START);
+    });
+
+    test('is not taken for this cycle when it counts to tomorrow’s on the test server', () => {
+        game.testServer = true;
+        setScheduleHourOffset(21);
+        panel(Date.parse('2026-11-06T23:00:00Z'), 22 * HOUR);
+        expect(guildTrialSignupAlert.startAt(game.week)).toBe(Date.parse('2026-11-06T21:00:00Z'));
     });
 
     test('stands alone with no offset, and is dropped with the week or the character', () => {

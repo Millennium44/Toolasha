@@ -10,8 +10,10 @@
  *
  * So the offset is **whole hours after the cycle's start (00:00 UTC of `currentWeekStartAt`) at which the
  * skilling trial begins**; the combat trial follows one trial hour later. 0 is a real value (the cycle's own
- * midnight), not "missing". On the test server a cycle is a day; on live it is a trial week, where the same
- * field is applied the same way but has not been measured.
+ * midnight), not "missing". On the test server a cycle is a day, so the value is a time of day there; on live
+ * it is a trial week, where the hours run past the first day. The raw live value has not been read off the wire
+ * yet. It is inferred from a live guild's own trial records: weeks start Friday 00:00 UTC, combat trials ended
+ * 96.01 h later (four weeks), 95.01 h, and once 143.01 h, which puts the skilling start at 94, 93 and 141 hours.
  *
  * The value is held here, written by the guild XP tracker from the messages it already handles, and cleared
  * when the guild or the character changes. A missing or unreadable value is `null` and callers fall back to

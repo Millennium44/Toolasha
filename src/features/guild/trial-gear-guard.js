@@ -58,8 +58,8 @@ export function gearMessage(loadoutName, missing) {
     }
     for (const piece of missing.filter((entry) => entry.heldLevel !== null)) {
         parts.push(
-            `Your ${itemName(piece.itemHrid)} is now +${piece.heldLevel}, ` +
-                `but your ${loadoutName} trial loadout needs +${piece.level}.`
+            `Your ${loadoutName} trial loadout needs ${itemName(piece.itemHrid)} +${piece.level}, ` +
+                `but you now have it only at +${piece.heldLevel}.`
         );
     }
     return parts.join(' ');
@@ -204,7 +204,14 @@ class TrialGearGuard {
                 title: 'Trial gear missing',
                 setting: GEAR_GUARD_SETTING,
             })?.fired;
-        if (!fired) await storage.update(key, () => ({ week, sets: before }));
+        // Take back only what this call claimed: another tab may have written since
+        if (!fired) {
+            await storage.update(key, (current) =>
+                current?.week === week
+                    ? { week, sets: (current.sets || []).filter((held) => held !== signature) }
+                    : undefined
+            );
+        }
     }
 }
 

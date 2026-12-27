@@ -884,6 +884,14 @@ describe('applyPolicy when storage does not answer', () => {
         expect(mocks.saved.length).toBe(1);
     });
 
+    test('a setting this page hides is not listed as new', async () => {
+        defineSchema(['newFeatureA', 'needsAnotherScript']);
+        mocks.definitions.needsAnotherScript.hidden = true;
+        mocks.stateRead = { found: true, value: { fork: 'Toollennium', version: '0.0.1', knownIds: [] } };
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending.newIds).toEqual(['newFeatureA']);
+    });
+
     test('a load whose settings fell back to defaults reconciles nothing and saves no state', async () => {
         defineSchema(['newFeatureA']);
         mocks.stateRead = { found: true, value: { fork: 'Toollennium', version: '0.0.1', knownIds: [] } };
