@@ -123,6 +123,19 @@ describe('what is warned about', () => {
         expect(messages()).toEqual(["You no longer have Orion's Belt +10, used in your Trial DPS trial loadout."]);
     });
 
+    test('a loadout whose name ends in "trial" is not called a trial loadout twice', async () => {
+        game.loadouts = { 41111: loadout({ name: 'Magic Healer TRIAL' }) };
+        await look();
+        expect(messages()).toEqual(["You no longer have Orion's Belt +10, used in your Magic Healer TRIAL loadout."]);
+        trialGearGuard.disable();
+        game.store = new Map();
+        game.sent = [];
+        game.loadouts = { 41111: loadout({ name: 'Magic Healer Trial', useExactEnhancement: true }) };
+        game.items = [item(BELT, 0)];
+        await look();
+        expect(messages()[0]).toContain("Your Magic Healer Trial loadout needs Orion's Belt +10,");
+    });
+
     test('a single look never warns, and a piece back before the second is forgotten', async () => {
         await trialGearGuard.check(START - 5 * HOUR);
         expect(game.sent).toEqual([]);

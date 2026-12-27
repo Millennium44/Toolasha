@@ -45,6 +45,11 @@ function named(itemHrid, level) {
     return level ? `${itemName(itemHrid)} +${level}` : itemName(itemHrid);
 }
 
+/** @returns {string} "<name> trial loadout", without the word twice */
+function trialLoadoutOf(name) {
+    return /trial$/i.test(String(name).trim()) ? `${name} loadout` : `${name} trial loadout`;
+}
+
 /**
  * @param {string} loadoutName
  * @param {Array<Object>} missing - From `missingPieces`
@@ -55,14 +60,14 @@ export function gearMessage(loadoutName, missing) {
     const parts = [];
     if (gone.length) {
         const list = gone.map((piece) => named(piece.itemHrid, piece.level)).join(', ');
-        parts.push(`You no longer have ${list}, used in your ${loadoutName} trial loadout.`);
+        parts.push(`You no longer have ${list}, used in your ${trialLoadoutOf(loadoutName)}.`);
     }
     for (const piece of missing.filter((entry) => entry.heldLevel !== null)) {
         const held =
             piece.heldLevel > piece.level
                 ? `but yours is now +${piece.heldLevel}`
                 : `but you now have it only at +${piece.heldLevel}`;
-        parts.push(`Your ${loadoutName} trial loadout needs ${itemName(piece.itemHrid)} +${piece.level}, ${held}.`);
+        parts.push(`Your ${trialLoadoutOf(loadoutName)} needs ${itemName(piece.itemHrid)} +${piece.level}, ${held}.`);
     }
     return parts.join(' ');
 }

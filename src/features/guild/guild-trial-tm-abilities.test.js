@@ -197,13 +197,19 @@ describe('what it lists', () => {
     });
 
     test('nothing priced is never a total of 0, and nothing left to buy has no total', () => {
-        expect(totalText([{ held: false, cost: null }])).toBe('Total so far: no price');
+        expect(totalText([{ held: false, cost: null }])).toBe('');
         expect(
             totalText([
                 { held: true, cost: 0 },
                 { held: false, cost: null },
             ])
-        ).toBe('Total so far: no price');
+        ).toBe('');
+        expect(
+            totalText([
+                { held: false, cost: 1200 },
+                { held: false, cost: null },
+            ])
+        ).toBe('Total so far: 1.2K');
         expect(totalText([{ held: true, cost: 0 }])).toBe('');
     });
 

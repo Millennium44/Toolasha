@@ -60,15 +60,16 @@ export function unlearnedAssignedAbilities(panel) {
 
 /**
  * @param {Array<Object>} rows - From {@link unlearnedAssignedAbilities}
- * @returns {string} The total line, or '' when nothing is left to buy
+ * @returns {string} The total line, or '' when nothing left to buy has a price
  */
 export function totalText(rows) {
     const buying = rows.filter((row) => !row.held);
-    if (!buying.length) return '';
     const priced = buying.filter((row) => row.cost !== null);
+    // A total of nothing priced says nothing the rows do not
+    if (!priced.length) return '';
     const sum = priced.reduce((total, row) => total + row.cost, 0);
     const label = priced.length === buying.length ? 'Total' : 'Total so far';
-    return `${label}: ${priced.length ? formatKMB(sum) : 'no price'}`;
+    return `${label}: ${formatKMB(sum)}`;
 }
 
 /** @returns {HTMLElement} A span of text with its style */
