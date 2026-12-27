@@ -564,17 +564,21 @@ export const simCacheMethods = {
         const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
         // Which slots it names is enough here: their levels are in the fingerprint
         const pieces = snapshot.equipment || [];
+        const worn = dataManager.getEquipment?.();
         const kit = fightKitOf(snapshot, pieces, {
-            worn: dataManager.getEquipment?.(),
+            worn,
             slotted: dataManager.getSlottedTalismans?.(),
             owned: dataManager.getCharacterTalismans?.(),
             itemDetailMap,
         });
+        // A kept belt always counts, its own figures or not: it carries the talismans and sets how many and how strong
+        const wornBelt = worn?.get?.(BELT_LOCATION);
+        const belt = kit.equipment.find((item) => item.itemLocationHrid === BELT_LOCATION) || wornBelt;
+        if (belt && !kit.equipment.includes(belt)) kit.equipment.push(belt);
         const gear = kit.equipment
             .filter((item) => !pieces.includes(item))
             .map((item) => `${item.itemLocationHrid}=${item.itemHrid}+${item.enhancementLevel || 0}`)
             .sort();
-        const belt = kit.equipment.find((item) => item.itemLocationHrid === BELT_LOCATION);
         const named = new Set(Object.values(snapshot.talismanIdMap || {}).map(String));
         const talismans = belt
             ? talismanLinesOf(

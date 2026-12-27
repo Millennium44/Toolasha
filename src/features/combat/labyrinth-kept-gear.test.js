@@ -81,6 +81,7 @@ vi.mock('../combat-sim/combat-sim-runner.js', () => ({
 const { CURRENT_BELT_ITEMS, MODIFIER_DETAILS, TALISMAN_ENHANCEMENT_TABLE } =
     await import('../../__fixtures__/talisman-bonuses.js');
 const { default: store } = await import('./loadout-snapshot.js');
+const { simBuild } = await import('../../utils/script-version.js');
 const { default: lab } = await import('./labyrinth-clear-rate.js');
 
 const RAT = '/monsters/rat';
@@ -276,7 +277,7 @@ describe('the clear rate saved for a room', () => {
             result: { clearChance: 0.1, trials: 50, monsterHrid: hrid, type: 'combat', roomLevel: 130 },
             computedAt: Date.now(),
             snapshotFingerprint: lab._snapshotContentFingerprint(),
-            scriptVersion: null,
+            scriptVersion: simBuild(),
         });
         const { characterKey } = await import('../../utils/character-key.js');
         stored.map.set(characterKey('labyrinthCombatSimCache'), { version: 3, entries: [old(RAT, 7), old(BAT, 8)] });
@@ -314,6 +315,33 @@ describe('the clear rate saved for a room', () => {
         // A reroll keeps the id
         live.talismans = [talisman(1, 3, 1)];
         expect(marked()).toBe(true);
+    });
+
+    test.each([
+        ['as the game has it', (belt) => belt],
+        [
+            'a belt with no combat figures of its own',
+            (belt) => ({ ...belt, combatStats: {}, combatEnhancementBonuses: {} }),
+        ],
+    ])('a kept belt under a loadout naming its own talismans: %s', async (_name, shape) => {
+        live.init.itemDetailMap = Object.fromEntries(
+            Object.entries(ITEMS).map(([hrid, item]) => [
+                hrid,
+                hrid.includes('_belt') ? { ...item, equipmentDetail: shape(item.equipmentDetail) } : item,
+            ])
+        );
+        live.talismans = [talisman(1, 2), talisman(2, 3), talisman(3, 6)];
+        save({ 7: loadout('Own talismans', { helmet: 5 }, { 1: 1, 2: 2, 3: 3 }) });
+        wear({ orions_belt: 0 });
+        const result = await lab.computeCombatClear(RAT, 130, { precisionPct: 0.5 });
+        expect(gradesOf(sim.dtos[0])).toEqual({ 1: 2, 2: 3, 3: 6 });
+        for (const belt of [{ dragon_belt: 0 }, { orions_belt: 5 }, {}]) {
+            wear(belt);
+            expect(lab._markGearChanged(document.createElement('div'), result)).toBe(true);
+            expect(lab.peekCombatClear(RAT, 130, { precisionPct: 0.5 })).toBeNull();
+        }
+        wear({ orions_belt: 0 });
+        expect(lab.peekCombatClear(RAT, 130, { precisionPct: 0.5 })).toBeTruthy();
     });
 
     test('a swap while the sim runs files the result under the piece it was simmed with', async () => {

@@ -466,6 +466,84 @@ describe('Lab talisman rows over real loadout builds', () => {
         expect(phone).toContain('white-space: normal !important');
     });
 
+    const wearAll = (belt, necklaceLevel) => {
+        wear(belt);
+        const neck = '/item_locations/neck';
+        live.worn.set(neck, { itemHrid: '/items/neck', enhancementLevel: necklaceLevel, itemLocationHrid: neck });
+        live.init.itemDetailMap = {
+            ...live.init.itemDetailMap,
+            '/items/neck': { equipmentDetail: { type: '/equipment_types/neck', combatStats: { armor: 1 } } },
+        };
+    };
+    const kitOf = ({ equipment, talismans, abilities, food, drinks }) =>
+        structuredClone({
+            equipment: Object.fromEntries(Object.entries(equipment).filter(([, item]) => item)),
+            slots: slotsOf({ talismans }),
+            abilities,
+            food,
+            drinks,
+        });
+
+    test('one loadout with blank slots is one build in the tiles, in Configure and in All fights', async () => {
+        wearAll(TWO, 7);
+        live.talismans = [owned(1, 2, 1), owned(2, 3, 2), owned(3, 6), owned(4, 5, 3)];
+        saveLoadouts({ 7: loadout('Blank', null, { 1: 3, 2: 0, 3: 0 }) }, [7, 7]);
+        await open('all');
+        const tile = kitOf(clearRate.buildLabyrinthPlayerDTO(7));
+        expect(tile.equipment[BELT]).toEqual({ hrid: TWO, enhancementLevel: 0 });
+        expect(tile.equipment['/equipment_types/neck']).toEqual({ hrid: '/items/neck', enhancementLevel: 7 });
+        // Slot 3 is past the belt
+        expect(tile.slots).toEqual({ 1: '6', 2: '3' });
+
+        const editor = ui._editor;
+        setBox('#mwi-labsim-monster', BAT);
+        expect(kitOf(editor._editedDTOs[editor._activeEditPlayer])).toEqual(tile);
+        expect(kitOf(editor._loadoutBaselineDTOs[editor._activeEditPlayer])).toEqual(tile);
+        await analyze();
+        // The ranking simulates changed belts first; the baseline is this build
+        expect(simmed(RAT).map(kitOf)).toContainEqual(tile);
+        expect(simmed(BAT).map(kitOf)).toContainEqual(tile);
+    });
+
+    test('another player’s tab in Configure takes nothing from this character’s worn gear', async () => {
+        wearAll(TWO, 7);
+        live.talismans = [owned(1, 2, 1), owned(2, 3, 2), owned(3, 6)];
+        saveLoadouts({ 7: loadout('Blank', null, { 1: 3, 2: 0, 3: 0 }) }, [7, 7]);
+        await open('all');
+        const editor = ui._editor;
+        const other = structuredClone(editor._editedDTOs[editor._activeEditPlayer]);
+        Object.assign(other, { hrid: 'player2', equipment: {}, talismans: [] });
+        editor._editedDTOs.player2 = other;
+        editor._originalDTOs.player2 = structuredClone(other);
+        const self = structuredClone(editor._editedDTOs[editor._selfHrid]);
+        editor._activeEditPlayer = 'player2';
+        setBox('#mwi-labsim-monster', BAT);
+        for (const dto of [editor._editedDTOs.player2, editor._loadoutBaselineDTOs.player2]) {
+            expect(kitOf(dto).equipment).toEqual({});
+            // Only what the loadout names, never the slotted ones
+            expect(Object.values(slotsOf(dto)).filter((grade) => grade !== '6')).toEqual([]);
+        }
+        expect(editor._editedDTOs[editor._selfHrid]).toEqual(self);
+    });
+
+    test('Stop in the Current scope: the status does not call the run complete', async () => {
+        wear(TWO);
+        live.talismans = [owned(1, 2, 1), owned(2, 6), owned(3, 4)];
+        saveLoadouts({ 7: loadout('Seven', TWO, { 1: 1, 2: 0, 3: 0 }) }, [7, 7]);
+        await open('single');
+        const text = ui.panel.querySelector('#mwi-labsim-upgrade-progress-text');
+        let inRows = 0;
+        sim.before = async () => {
+            if (/ → |swap/i.test(text.textContent) && ++inRows === 2) {
+                ui.panel.querySelector('#mwi-labsim-upgrade-stop').click();
+            }
+        };
+        await analyze();
+        expect(rows().length).toBeGreaterThan(0);
+        expect(status()).toContain(`Upgrade analysis stopped: ${rows().length} upgrade`);
+        expect(status()).not.toMatch(/complete/i);
+    });
+
     test('Stop between simulations: the status says stopped, and counts what ran', async () => {
         wear(TWO);
         live.talismans = [owned(1, 2, 1), owned(2, 6), owned(3, 4)];

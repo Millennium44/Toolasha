@@ -6717,6 +6717,12 @@ class LabSimUI {
                 drewRows = Boolean(analysisResult?.results?.length);
                 tableDone = !this._upgradeAborted;
                 singleAnalysis = analysisResult;
+                if (this._upgradeAborted && drewRows) {
+                    const count = analysisResult.results.length;
+                    this._setStatus(
+                        `Upgrade analysis stopped: ${count} upgrade${count === 1 ? '' : 's'} analyzed before Stop.`
+                    );
+                }
                 if (queued && !analysisResult?.results?.length) {
                     const note = this._describeQueuedRun(queued, analysisResult, gameData);
                     if (note.trailer)
