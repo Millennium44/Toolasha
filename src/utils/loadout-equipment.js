@@ -90,3 +90,33 @@ export function resolveEnhancementLevel(snapshot, equip, owned) {
     const highest = owned?.get(equip?.itemHrid);
     return highest === undefined ? stored : highest;
 }
+
+const HAND_SLOTS = ['/item_locations/main_hand', '/item_locations/off_hand'];
+const TWO_HAND_SLOT = '/item_locations/two_hand';
+
+/**
+ * The gear worn after a loadout is put on over what is worn now (measured live): the slots the loadout names take its
+ * pieces, every slot it leaves blank keeps the worn piece. A two-handed piece takes both hands, and a one-hand or
+ * off-hand piece puts a worn two-hander away.
+ *
+ * `worn` must be the gear of the character the loadout belongs to.
+ *
+ * @param {Map<string, Object>|null|undefined} worn - itemLocationHrid to item
+ * @param {Array<Object>} pieces - The loadout's pieces, each with its itemLocationHrid
+ * @param {Object} [itemDetailMap] - For which pieces are two-handed
+ * @returns {Map<string, Object>} A new Map
+ */
+export function overlayLoadoutOnWorn(worn, pieces, itemDetailMap) {
+    const twoHanded = (item) => itemDetailMap?.[item?.itemHrid]?.equipmentDetail?.type === '/equipment_types/two_hand';
+    const gear = new Map(worn || []);
+    const named = new Set(pieces.map((piece) => piece.itemLocationHrid));
+    const both = named.has(TWO_HAND_SLOT) || pieces.some(twoHanded);
+    const hand = pieces.some((piece) => HAND_SLOTS.includes(piece.itemLocationHrid) && !twoHanded(piece));
+    for (const [slot, item] of gear) {
+        if (named.has(slot)) continue;
+        const inHands = HAND_SLOTS.includes(slot) || slot === TWO_HAND_SLOT;
+        if ((both && inHands) || (hand && (slot === TWO_HAND_SLOT || twoHanded(item)))) gear.delete(slot);
+    }
+    for (const piece of pieces) gear.set(piece.itemLocationHrid, piece);
+    return gear;
+}

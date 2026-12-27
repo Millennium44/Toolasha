@@ -443,6 +443,26 @@ export function resolveLoadoutTalismans(talismanIdMap, ownedTalismans) {
 }
 
 /**
+ * The talismans slotted after a loadout is put on over the slotted ones (measured live): a map with every slot blank
+ * unslots them all, a map naming some slots keeps what is in the others, and a loadout with no map (saved before
+ * talismans, or a server without them) says nothing, so the slotted ones stay. A talisman the map puts in one slot
+ * leaves the slot it was in.
+ *
+ * @param {Object<string, number>|null|undefined} talismanIdMap - A loadout's map; 0 is a blank slot
+ * @param {Array<Object>|null|undefined} slotted - `dataManager.getSlottedTalismans()` of the loadout's own character
+ * @returns {Object<string, number>} Slot to talisman id, the shape of a loadout's map
+ */
+export function talismanIdsAfterLoadout(talismanIdMap, slotted) {
+    const worn = (slotted || []).map((row) => [String(row.slotIndex), row.id]);
+    const slots = Object.entries(talismanIdMap || {});
+    if (!slots.length) return Object.fromEntries(worn);
+    const chosen = slots.filter(([, id]) => id);
+    if (!chosen.length) return {};
+    const moved = new Set(chosen.map(([, id]) => String(id)));
+    return Object.fromEntries([...worn.filter(([, id]) => !moved.has(String(id))), ...chosen]);
+}
+
+/**
  * The unscaled form of a talisman list that a sim player carries: slot and modifier lines only. The scaled
  * values depend on the belt, which the editor can change, so they are worked out where they are used.
  * @param {Array<Object>} talismans - Talisman records

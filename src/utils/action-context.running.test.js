@@ -52,7 +52,8 @@ const LOADOUT_EQ = new Map([['/item_locations/hands', { itemHrid: '/items/loadou
 const WORN_DRINKS = [{ itemHrid: '/items/worn_tea' }];
 const DEFAULT_DRINKS = [{ itemHrid: '/items/default_tea' }];
 
-// The All Skills default (no talismans) and a saved enhancing loadout (one talisman), as the store holds them
+// As the store holds them: the All Skills default (no talisman map, so the slotted ones stay) and a saved
+// enhancing loadout (one talisman)
 const ALL_SKILLS_DEFAULT = {
     name: 'All Skills',
     isDefault: true,
@@ -165,7 +166,7 @@ describe('the skill default is kept', () => {
 
         expect(resolveActionContext(ENHANCING).equipment).toBe(DEFAULT_EQ);
         expect(resolveActionContext(ENHANCING).drinks).toEqual(DEFAULT_DRINKS);
-        expect(resolveActionTalismans(ENHANCING)).toEqual([]);
+        expect(resolveActionTalismans(ENHANCING)).toEqual(SLOTTED);
         expect(describeActionContextSource(ENHANCING).key).toBe(`skill:${ENHANCING}:All Skills`);
     });
 
@@ -189,7 +190,7 @@ describe('the skill default is kept', () => {
         );
 
         expect(resolveActionContext(ENHANCING).equipment).toBe(DEFAULT_EQ);
-        expect(resolveActionTalismans(ENHANCING)).toEqual([]);
+        expect(resolveActionTalismans(ENHANCING)).toEqual(SLOTTED);
     });
 });
 
