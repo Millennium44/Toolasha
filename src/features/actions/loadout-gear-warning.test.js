@@ -16,6 +16,9 @@ const game = vi.hoisted(() => ({
     taskAction: false,
     data: null,
     talismans: [],
+    drinkSlots: [],
+    level: 40,
+    onReady: null,
     version: 0,
 }));
 const gameObject = vi.hoisted(() => ({ current: null }));
@@ -46,17 +49,21 @@ vi.mock('../../core/data-manager.js', () => ({
             return game.items;
         },
         getInventory: () => [...game.items],
-        getSkills: () => [{ skillHrid: '/skills/foraging', level: 40 }],
+        getSkills: () => [{ skillHrid: '/skills/foraging', level: game.level }],
         getInitClientData: () => game.data,
         getActionDetails: (hrid) => game.data.actionDetailMap[hrid] || null,
         getItemDetails: (hrid) => game.data.itemDetailMap[hrid] || null,
-        getActionDrinkSlots: () => [],
+        getActionDrinkSlots: () => game.drinkSlots,
         getHouseRooms: () => new Map(),
         getHouseRoomLevel: () => 0,
         getPersonalBuffFlatBoost: () => 0,
         getAchievementBuffFlatBoost: () => 0,
         getCommunityBuffLevel: () => 0,
         getTaskSpeedBonus: () => 0,
+        getTaskSpeedParts: (detail, level) => ({
+            base: detail.equipmentDetail.noncombatStats.taskSpeed || 0,
+            enhancement: (detail.equipmentDetail.noncombatEnhancementBonuses?.taskSpeed || 0) * level,
+        }),
         isTaskAction: () => game.taskAction,
         getCharacterTalismans: () => game.talismans,
         getSlottedTalismans: () => [],
@@ -81,7 +88,12 @@ vi.mock('../../utils/item-navigation.js', async (importOriginal) => ({
     getGameObject: () => gameObject.current,
 }));
 
-import loadoutGearWarning, { ANSWER_TIMEOUT_MS, findBetterLoadout } from './loadout-gear-warning.js';
+import loadoutGearWarning, {
+    ANSWER_TIMEOUT_MS,
+    findBetterLoadout,
+    readPanelLoadoutChoice,
+    suggestionFor,
+} from './loadout-gear-warning.js';
 import store from '../combat/loadout-snapshot.js';
 
 const TOOL = '/item_locations/foraging_tool';
@@ -89,6 +101,7 @@ const BODY = '/item_locations/body';
 const RING = '/item_locations/ring';
 
 const gear = (noncombatStats) => ({ equipmentDetail: { noncombatStats } });
+const tea = (buffs) => ({ consumableDetail: { cooldownDuration: 300e9, buffs } });
 const GAME_DATA = {
     actionDetailMap: {
         '/actions/foraging/farmland': {
@@ -111,6 +124,17 @@ const GAME_DATA = {
         '/items/foragers_top': gear({ foragingEfficiency: 0.1 }),
         '/items/ring_of_rare_find': gear({ skillingRareFind: 0.05 }),
         '/items/tiny_shears': gear({ foragingSpeed: 0.02 }),
+        '/items/plain_ring': gear({}),
+        '/items/badge_low': gear({ taskSpeed: 0.1 }),
+        '/items/badge_high': {
+            equipmentDetail: { noncombatStats: { taskSpeed: 0.1 }, noncombatEnhancementBonuses: { taskSpeed: 0.02 } },
+        },
+        '/items/big_shears': {
+            equipmentDetail: { type: '/equipment_types/two_hand', noncombatStats: { foragingSpeed: 0.6 } },
+        },
+        '/items/explorers_boots': gear({ foragingEfficiency: 0.03 }),
+        '/items/efficiency_tea': tea([{ typeHrid: '/buff_types/efficiency', flatBoost: 0.1 }]),
+        '/items/wisdom_tea': tea([{ typeHrid: '/buff_types/wisdom', flatBoost: 0.12 }]),
     },
     enhancementLevelTotalBonusMultiplierTable: {},
 };
@@ -210,6 +234,8 @@ beforeEach(() => {
     game.settings = { loadoutGearWarning: true, loadoutSnapshot: true };
     game.taskAction = false;
     game.talismans = [];
+    game.drinkSlots = [];
+    game.level = 40;
     gameObject.current = { handleLoadLoadout: vi.fn() };
     setLoadouts(ALL_SKILLS());
 });
@@ -370,7 +396,7 @@ describe('before Start', () => {
 });
 
 describe('which loadouts count', () => {
-    const better = () => findBetterLoadout('/actions/foraging/farmland', game.equipment);
+    const better = () => findBetterLoadout('/actions/foraging/farmland');
 
     test('no saved loadout, a loadout without gear, and a store not loaded yet say nothing', () => {
         setLoadouts();
@@ -405,11 +431,9 @@ describe('which loadouts count', () => {
         expect(better()).toBeNull();
     });
 
-    test('pieces no longer owned do not count toward the gain', () => {
-        game.items = own('/items/cheese_shears', '/items/foragers_top');
-        // Only the top is left: 1.10 / 6 against 1.15 / 6 worn, so nothing
-        expect(better()).toBeNull();
-        game.items = [];
+    test('a loadout naming a piece not owned is not offered, however much the rest would gain', () => {
+        // The shears alone would gain 13%
+        game.items = own('/items/cheese_shears', '/items/azure_shears');
         expect(better()).toBeNull();
     });
 
@@ -424,7 +448,12 @@ describe('which loadouts count', () => {
 
     test('faster but giving up rare find is not called better', () => {
         game.equipment.set(RING, piece(RING, '/items/ring_of_rare_find'));
-        game.items.push(...own('/items/ring_of_rare_find'));
+        game.items.push(...own('/items/ring_of_rare_find', '/items/plain_ring'));
+        setLoadouts(
+            loadout(1, 'Plain', [piece(TOOL, '/items/azure_shears'), piece(RING, '/items/plain_ring')], {
+                isDefault: true,
+            })
+        );
         expect(better()).toBeNull();
     });
 
@@ -510,5 +539,347 @@ describe('lifecycle', () => {
         expect(panel.querySelectorAll('.mwi-gear-warning')).toHaveLength(1);
         expect(spy).toHaveBeenCalledTimes(1);
         spy.mockRestore();
+    });
+});
+
+const BOOTS = '/item_locations/feet';
+const TRINKET = '/item_locations/trinket';
+const suggest = () => {
+    const panel = document.querySelector('.SkillActionDetail_skillActionDetail__1p3aX');
+    return suggestionFor(panel);
+};
+const open = (options) => {
+    game.actions = options.actions ?? [];
+    const mounted = mountPanel(options);
+    setRoot(mounted.fiber);
+    return mounted;
+};
+const pick = (value, options = [41730]) => ({ value, onChange: vi.fn(), options });
+const tool = (id, name, hrid, extra) => loadout(id, name, [piece(TOOL, hrid)], extra);
+const teaStock = (...hrids) =>
+    hrids.map((itemHrid) => ({ itemHrid, count: 5, itemLocationHrid: '/item_locations/inventory' }));
+
+describe('what each side is made of', () => {
+    test('a blank slot keeps the worn piece, so a worn ring is not lost', () => {
+        game.equipment.set(RING, piece(RING, '/items/ring_of_rare_find'));
+        game.items.push(...own('/items/ring_of_rare_find'));
+        open({});
+        expect(suggestionFor(document.body.firstElementChild)).toBeNull();
+        game.actions = farmland();
+        expect(suggest()).toMatchObject({ mode: 'running', name: 'All Skills' });
+    });
+
+    test('a worn piece in a blank slot counts for the loadout too', () => {
+        // 10% from the worn top on both sides: only the shears differ
+        game.equipment.set(BODY, piece(BODY, '/items/foragers_top'));
+        setLoadouts(tool(1, 'Tool', '/items/azure_shears'));
+        open({ actions: farmland() });
+        expect(suggest().gain).toBeCloseTo(1.3 / 1.15 - 1, 6);
+    });
+
+    test('a two-handed piece puts the worn hands away', () => {
+        game.equipment.set('/item_locations/main_hand', piece('/item_locations/main_hand', '/items/ring_of_rare_find'));
+        game.items.push(...own('/items/big_shears'));
+        setLoadouts(loadout(1, 'Big', [piece('/item_locations/two_hand', '/items/big_shears')]));
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
+    });
+
+    test('an exact level that is gone is not offered even when other pieces gain', () => {
+        setLoadouts({
+            ...ALL_SKILLS(),
+            useExactEnhancement: true,
+            equipment: [piece(TOOL, '/items/azure_shears'), piece(BODY, '/items/foragers_top', 3)],
+        });
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
+    });
+
+    test('a highest-owned loadout is scored at the copy owned now, not the level it was saved at', () => {
+        game.data = {
+            ...GAME_DATA,
+            itemDetailMap: {
+                ...GAME_DATA.itemDetailMap,
+                '/items/tiny_shears': {
+                    equipmentDetail: {
+                        noncombatStats: { foragingSpeed: 0.02 },
+                        noncombatEnhancementBonuses: { foragingSpeed: 0.05 },
+                    },
+                },
+            },
+        };
+        game.equipment = new Map();
+        game.items = own('/items/tiny_shears');
+        setLoadouts(loadout(1, 'Sold', [piece(TOOL, '/items/tiny_shears', 10)]));
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
+    });
+
+    test('a picked loadout that cannot be worn says nothing', () => {
+        setLoadouts(ALL_SKILLS(), tool(5, 'Gone', '/items/tiny_shears'));
+        open({ picker: pick(5, [41730, 5]) });
+        expect(suggest()).toBeNull();
+    });
+
+    test('a picker with one value that is no loadout is not the picker', () => {
+        const { panel } = open({ picker: pick(0, [41730, 77]) });
+        expect(readPanelLoadoutChoice(panel)).toBeNull();
+    });
+});
+
+describe('teas', () => {
+    beforeEach(() => {
+        game.items.push(...teaStock('/items/efficiency_tea', '/items/wisdom_tea'));
+    });
+
+    test('a loadout naming no teas keeps the slotted ones, and is not credited with a skill default', () => {
+        game.drinkSlots = [{ itemHrid: '/items/efficiency_tea' }];
+        setLoadouts(ALL_SKILLS());
+        open({ actions: farmland() });
+        expect(suggest().gain).toBeCloseTo((1.2 * 1.3) / (1.1 * 1.15) - 1, 6);
+    });
+
+    test('a loadout that loses a tea effect is not offered', () => {
+        game.drinkSlots = [{ itemHrid: '/items/wisdom_tea' }];
+        setLoadouts({ ...ALL_SKILLS(), drinks: [{ itemHrid: '/items/efficiency_tea' }] });
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
+    });
+
+    test("a loadout's own tea counts toward its speed", () => {
+        setLoadouts(
+            loadout(1, 'Teas', [piece(TOOL, '/items/cheese_shears')], {
+                drinks: [{ itemHrid: '/items/efficiency_tea' }],
+            })
+        );
+        open({ actions: farmland() });
+        expect(suggest().gain).toBeCloseTo(0.1, 6);
+    });
+
+    test('No Loadout in the picker starts with the slotted teas, not the default loadout teas', () => {
+        setLoadouts({ ...ALL_SKILLS(), drinks: [{ itemHrid: '/items/efficiency_tea' }] });
+        open({ picker: pick(0) });
+        expect(suggest().gain).toBeCloseTo((1.2 * 1.3) / 1.15 - 1, 6);
+    });
+});
+
+describe('task badge', () => {
+    beforeEach(() => {
+        game.taskAction = true;
+        game.items.push(...own('/items/badge_low', '/items/badge_high'));
+        game.items.push({
+            itemHrid: '/items/badge_high',
+            count: 1,
+            enhancementLevel: 5,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+    });
+
+    test('each side gets its own badge at its own level', () => {
+        game.equipment.set(TRINKET, piece(TRINKET, '/items/badge_low'));
+        setLoadouts(loadout(1, 'Badge', [piece(TRINKET, '/items/badge_high', 5)], { useExactEnhancement: true }));
+        open({ actions: farmland() });
+        expect(suggest().gain).toBeCloseTo(1.2 / 1.1 - 1, 6);
+    });
+
+    test('a faster loadout that gives up task speed is not offered', () => {
+        game.equipment.set(TRINKET, piece(TRINKET, '/items/badge_high', 5));
+        setLoadouts(loadout(1, 'Fast', [piece(TOOL, '/items/azure_shears'), piece(TRINKET, '/items/badge_low')]));
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
+    });
+});
+
+describe('the header pill', () => {
+    const boots = () => {
+        game.settings.equipmentMismatchWarning = true;
+        game.items.push(...own('/items/explorers_boots'));
+        open({ actions: farmland() });
+    };
+
+    test('a loadout without the bag piece the pill names is not offered while running', () => {
+        boots();
+        expect(suggest()).toBeNull();
+    });
+
+    test('a loadout wearing it is', () => {
+        setLoadouts({
+            ...ALL_SKILLS(),
+            equipment: [...ALL_SKILLS().equipment, piece(BOOTS, '/items/explorers_boots')],
+        });
+        boots();
+        expect(suggest()).toMatchObject({ name: 'All Skills' });
+    });
+
+    test('with the pill off it does not filter', () => {
+        boots();
+        game.settings.equipmentMismatchWarning = false;
+        expect(suggest()).toMatchObject({ name: 'All Skills' });
+    });
+});
+
+describe('while running', () => {
+    beforeEach(() => {
+        game.data = {
+            ...GAME_DATA,
+            actionDetailMap: {
+                ...GAME_DATA.actionDetailMap,
+                '/actions/foraging/misty': {
+                    hrid: '/actions/foraging/misty',
+                    name: 'Misty',
+                    type: '/action_types/foraging',
+                    baseTimeCost: 6e9,
+                    levelRequirement: { level: 30 },
+                },
+            },
+        };
+    });
+
+    test("another action's panel shows its own advice, not the running one's", () => {
+        open({ actions: farmland(), actionHrid: '/actions/foraging/misty', name: 'Misty' });
+        expect(suggest()).toBeNull();
+        document.body.innerHTML = '';
+        open({ actions: farmland(), actionHrid: '/actions/foraging/misty', name: 'Misty', picker: pick(0) });
+        expect(suggest()).toMatchObject({ mode: 'start' });
+        expect(suggest().gain).not.toBeCloseTo((1.1 * 1.3) / 1.15 - 1, 6);
+    });
+});
+
+describe('redrawing', () => {
+    test('a second read follows the remembered path instead of walking the tree', () => {
+        const { panel, fiber } = open({ picker: pick(0) });
+        const found = new WeakMap();
+        expect(readPanelLoadoutChoice(panel, found)).not.toBeNull();
+        let walked = 0;
+        const bystander = {
+            get stateNode() {
+                walked++;
+                return null;
+            },
+        };
+        fiber.child.sibling.sibling = bystander;
+        expect(readPanelLoadoutChoice(panel, found).id).toBe(0);
+        expect(walked).toBe(0);
+    });
+
+    test('a replaced picker node is found again', () => {
+        const { panel, fiber } = open({ picker: pick(0) });
+        const found = new WeakMap();
+        readPanelLoadoutChoice(panel, found);
+        const node = document.createElement('div');
+        panel.querySelector('.pick').replaceWith(node);
+        fiber.child.sibling.child.stateNode = node;
+        expect(readPanelLoadoutChoice(panel, found).element).toBe(node);
+    });
+
+    test('loadout snapshots switched off takes the line away', async () => {
+        const { panel } = await start();
+        game.settings.loadoutSnapshot = false;
+        game.settingCallbacks.filter((entry) => entry.key === 'loadoutSnapshot').forEach((entry) => entry.fn(false));
+        await settle();
+        expect(line(panel)).toBeNull();
+    });
+
+    test('a changed buff clears what was remembered', async () => {
+        const { panel } = await start();
+        const before = text(panel);
+        // Nothing in the key moves for a house or community buff
+        game.data = {
+            ...GAME_DATA,
+            itemDetailMap: { ...GAME_DATA.itemDetailMap, '/items/azure_shears': gear({ foragingSpeed: 0.6 }) },
+        };
+        emit('buffs_updated');
+        await settle();
+        expect(text(panel)).not.toBe(before);
+    });
+
+    test('a level up is its own answer', () => {
+        open({ actions: farmland() });
+        const memo = new Map();
+        const panel = document.body.firstElementChild;
+        suggestionFor(panel, memo);
+        game.level = 41;
+        suggestionFor(panel, memo);
+        expect(memo.size).toBe(2);
+    });
+
+    test('the line appears when the saved loadouts finish loading', async () => {
+        let ready;
+        const spy = vi.spyOn(store, 'whenReady').mockReturnValue(new Promise((resolve) => (ready = resolve)));
+        store.snapshotsReady = false;
+        const { panel } = await start();
+        expect(line(panel)).toBeNull();
+        store.snapshotsReady = true;
+        ready();
+        await settle();
+        await settle();
+        expect(line(panel)).not.toBeNull();
+        spy.mockRestore();
+    });
+
+    test('a press for a loadout no longer the best sends nothing and redraws', async () => {
+        const { panel } = await start();
+        const button = line(panel).querySelector('button');
+        game.items.push(...own('/items/big_shears'));
+        setLoadouts(
+            ALL_SKILLS(),
+            loadout(9, 'Newer', [piece(TOOL, '/items/big_shears'), piece(BODY, '/items/foragers_top')])
+        );
+        button.click();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(gameObject.current.handleLoadLoadout).not.toHaveBeenCalled();
+        expect(text(panel)).toContain('"Newer"');
+    });
+
+    test("another skill's running action does not bring the pill's piece into this panel", () => {
+        game.data = {
+            ...game.data,
+            actionDetailMap: {
+                ...game.data.actionDetailMap,
+                '/actions/milking/cow': {
+                    hrid: '/actions/milking/cow',
+                    type: '/action_types/milking',
+                    baseTimeCost: 6e9,
+                },
+            },
+        };
+        // The boots rule covers milking and foraging alike
+        game.settings.equipmentMismatchWarning = true;
+        game.items.push(...own('/items/explorers_boots'));
+        open({ actions: [{ actionHrid: '/actions/milking/cow', ordinal: 1 }], picker: pick(0) });
+        expect(suggest()).toMatchObject({ name: 'All Skills' });
+    });
+});
+
+describe('talismans', () => {
+    test('a faster loadout that loses a talisman line is not offered', () => {
+        game.data = {
+            ...GAME_DATA,
+            itemDetailMap: {
+                ...GAME_DATA.itemDetailMap,
+                '/items/talisman_belt': {
+                    equipmentDetail: { noncombatStats: {}, combatStats: { talismanSlots: 3, talismanPower: 0 } },
+                },
+            },
+            talismanModifierDetailMap: {
+                '/talisman_modifiers/rare_find': {
+                    hrid: '/talisman_modifiers/rare_find',
+                    targetHrid: '/talisman_modifier_targets/noncombat_stat',
+                    keys: ['SkillingRareFind'],
+                    gradeValues: [0.2],
+                },
+            },
+        };
+        game.items.push(...own('/items/talisman_belt'));
+        game.talismans = [{ id: 77, modifiers: [{ hrid: '/talisman_modifiers/rare_find', grade: 1 }] }];
+        const belt = piece('/item_locations/belt', '/items/talisman_belt');
+        setLoadouts(
+            loadout(41730, 'All Skills', [piece(TOOL, '/items/azure_shears'), belt], { talismanIdMap: {} }),
+            loadout(5, 'Charmed', [piece(TOOL, '/items/cheese_shears'), belt], { talismanIdMap: { 1: 77 } })
+        );
+        open({ picker: pick(5, [41730, 5]) });
+        expect(suggest()).toBeNull();
+        game.talismans = [];
+        expect(suggest()).toMatchObject({ name: 'All Skills' });
     });
 });

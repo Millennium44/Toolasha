@@ -4835,10 +4835,7 @@ export const settingsGroups = {
                 label: 'Action panel: Warn when a saved loadout is faster than your gear',
                 type: 'checkbox',
                 default: true,
-                help:
-                    'A line in gathering and production panels when a saved loadout does at least 3% more actions per ' +
-                    'hour than the gear you would start with, or wear while the skill runs, giving up no other bonus. ' +
-                    'Use it picks or wears that loadout.',
+                help: 'A line in gathering and production panels when a saved loadout, gear and teas, does at least 3% more actions per hour than you would start with, or do while the skill runs, giving up no other bonus. Use it picks or wears that loadout.',
                 requires: 'loadoutSnapshot',
             },
             talismanWindowValues: {

@@ -6,16 +6,18 @@
  * skill runs, than the gear worn now. One press sets the panel's own picker (before Start, nothing is sent) or wears
  * the loadout through the game's own handler (while running, one press is one game action).
  *
- * Both sides are scored by `calculateActionStats` with the same teas, houses and levels, so only gear and talismans
- * differ. A loadout that is faster but gives up rare find, essence find, gathering, experience, a talisman line or a
- * tea slot is not called better. Alchemy and Enhancing are left out: their speed depends on the item chosen.
+ * Each side is scored by `calculateActionStats` as the game would run it: loading a loadout replaces only the slots it
+ * names (a blank slot keeps the worn piece, measured live), and brings its own teas, or keeps the slotted ones when it
+ * names none. A task badge counts for the side that wears it. A loadout that is faster but gives up rare find, essence
+ * find, gathering, experience, a talisman line, task speed or a tea's effect is not called better, nor is one naming a
+ * piece that is not owned. Alchemy and Enhancing are left out: their speed depends on the item chosen.
  */
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { loadoutStore } from '../skilling-optimizer/skilling-setup.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
-import { resolveActionContext } from '../../utils/action-context.js';
+import { resolveLoadoutContext } from '../../utils/action-context.js';
 import { onDetailPanel, resolveDetailPanel, PANEL_SELECTOR } from '../../utils/action-panel-helper.js';
 import {
     parseEssenceFindBonus,
@@ -26,10 +28,15 @@ import {
 } from '../../utils/equipment-parser.js';
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
 import { getDrinkSlotCount } from '../../utils/tea-optimizer.js';
-import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
+import {
+    attachTalismanBonuses,
+    computeLoadoutTalismanBonuses,
+    talismanBonusesOf,
+} from '../../utils/talisman-bonuses.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
+import { bagPieceNamed, wearsAsGood } from '../../utils/gear-mismatch.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
-import { fiberFor } from '../../utils/react-click.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 
@@ -77,67 +84,143 @@ function warnedAction(actionHrid) {
 }
 
 /**
- * A loadout's gear as it can be worn today: pieces no longer owned are left out, and so is a "use exact level" piece
- * whose level is gone. Talisman bonuses are the loadout's own, from the talismans still owned.
- * @param {Object} store - The loadout store
- * @param {Object} snapshot
- * @returns {Map|null} Null when nothing of it can be worn
+ * A loadout's named pieces at the levels it would wear them.
+ * @returns {Array<Object>|null} Null when it names a piece that is not owned, or at its exact level no longer
  */
-function wearableGear(store, snapshot) {
+function namedPieces(store, snapshot) {
     const rows = (dataManager.getInventory() || []).filter((row) => row?.itemHrid && row.count !== 0);
     const held = new Set(rows.map((row) => row.itemHrid));
     const exact = new Set(rows.map((row) => `${row.itemHrid}|${row.enhancementLevel || 0}`));
-    const equipment = (snapshot.equipment || []).filter((item) =>
+    const all = (snapshot.equipment || []).every((item) =>
         snapshot.useExactEnhancement
             ? exact.has(`${item.itemHrid}|${item.enhancementLevel || 0}`)
             : held.has(item.itemHrid)
     );
-    if (!equipment.length) return null;
-    return store.equipmentMapOf({ ...snapshot, equipment });
+    return all ? store.resolveEquipment(snapshot) : null;
+}
+
+/** The worn gear after a loadout's pieces go on: only the slots it names change */
+function overlay(worn, pieces) {
+    const items = dataManager.getInitClientData()?.itemDetailMap || {};
+    const twoHanded = (item) => items[item?.itemHrid]?.equipmentDetail?.type === '/equipment_types/two_hand';
+    const gear = new Map(worn || []);
+    const named = new Set(pieces.map((piece) => piece.itemLocationHrid));
+    // A two-handed piece takes both hands, and a one-hand or off-hand piece puts a two-handed one away
+    const both = pieces.some(twoHanded);
+    const hand = pieces.some((piece) =>
+        ['/item_locations/main_hand', '/item_locations/off_hand'].includes(piece.itemLocationHrid)
+    );
+    for (const [slot, item] of gear) {
+        if (named.has(slot)) continue;
+        const inHands = /\/(main_hand|off_hand|two_hand)$/.test(slot);
+        if ((both && inHands) || (hand && (slot.endsWith('/two_hand') || twoHanded(item)))) gear.delete(slot);
+    }
+    for (const piece of pieces) gear.set(piece.itemLocationHrid, piece);
+    return gear;
+}
+
+/** The first `slots` teas: what the gear's pouch lets be drunk */
+function drunk(gear, drinks) {
+    return drinks.slice(0, getDrinkSlotCount(gear, dataManager.getInitClientData()?.itemDetailMap || {}));
+}
+
+/** The worn gear and the slotted teas: what runs now, and what "No Loadout" starts in */
+function wornSide(type) {
+    const gear = dataManager.getEquipment();
+    return gear && { gear, drinks: drunk(gear, resolveLoadoutContext(type, 0).drinks) };
+}
+
+/**
+ * The gear, talismans and teas after a loadout is put on over what is worn.
+ *
+ * What the game does with a talisman slot a loadout leaves blank is not measured, so each side is read the way that
+ * says less: a candidate wears only the talismans it names, the loadout picked to start in also keeps those slotted.
+ * A loadout with no talisman map (a server without talismans) keeps them either way.
+ *
+ * @returns {{gear: Map, drinks: Array}|null} Null when it names a piece that is not owned
+ */
+function loadoutSide(type, snapshot, { keepSlotted = false } = {}) {
+    const pieces = namedPieces(loadoutStore(), snapshot);
+    if (!pieces) return null;
+    const gear = overlay(dataManager.getEquipment(), pieces);
+    const data = dataManager.getInitClientData();
+    const slotted = Object.fromEntries(
+        (dataManager.getSlottedTalismans?.() || []).map((row) => [row.slotIndex, row.id])
+    );
+    const named = snapshot.talismanIdMap;
+    let talismanIdMap = named || slotted;
+    if (named && keepSlotted) {
+        talismanIdMap = { ...slotted, ...Object.fromEntries(Object.entries(named).filter(([, id]) => id)) };
+    }
+    attachTalismanBonuses(
+        gear,
+        computeLoadoutTalismanBonuses({
+            talismanIdMap,
+            equipment: [...gear].map(([slot, item]) => ({ ...item, itemLocationHrid: slot })),
+            ownedTalismans: dataManager.getCharacterTalismans?.() || [],
+            itemDetailMap: data?.itemDetailMap,
+            modifierDetailMap: data?.talismanModifierDetailMap,
+            enhancementTable: data?.enhancementLevelTotalBonusMultiplierTable,
+        })
+    );
+    // Its own teas, or the slotted ones when it names none
+    return { gear, drinks: drunk(gear, resolveLoadoutContext(type, Number(snapshot.id)).drinks) };
+}
+
+/** The task speed of the badge a gear set wears, at that badge's level (a fraction) */
+function badgeSpeed(gear) {
+    const badge = gear.get('/item_locations/trinket');
+    const detail = dataManager.getInitClientData()?.itemDetailMap?.[badge?.itemHrid];
+    if (!detail) return 0;
+    const { base, enhancement } = dataManager.getTaskSpeedParts(detail, badge.enhancementLevel || 0);
+    return base ? base + enhancement : 0;
 }
 
 /**
  * Actions finished per hour, efficiency repeats included.
  * @returns {number|null}
  */
-function actionRate(actionHrid, details, equipment, drinks) {
+function actionRate(actionHrid, details, side) {
+    // Without the action's hrid the calculator adds no task speed: it would add the worn badge's to both sides
     const stats = calculateActionStats(details, {
         skills: dataManager.getSkills() || [],
-        equipment,
+        equipment: side.gear,
         itemDetailMap: dataManager.getInitClientData()?.itemDetailMap || {},
-        actionHrid,
         includeCommunityBuff: true,
-        actionContext: { drinks },
+        actionContext: { drinks: side.drinks },
     });
     if (!stats || !(stats.actionTime > 0)) return null;
-    return calculateEfficiencyMultiplier(stats.totalEfficiency || 0) / stats.actionTime;
+    let time = stats.actionTime;
+    if (dataManager.isTaskAction?.(actionHrid)) {
+        time = Math.max(MIN_ACTION_TIME_SECONDS, time / (1 + badgeSpeed(side.gear)));
+    }
+    return calculateEfficiencyMultiplier(stats.totalEfficiency || 0) / time;
 }
 
 /**
- * Everything the gear gives a skill besides speed and efficiency: higher is better for each.
+ * Everything a side gives a skill that must not be lost: higher is better for each.
  * @returns {Object<string, number>}
  */
-function sideStats(actionHrid, skill, type, equipment, drinks) {
+function sideStats(actionHrid, skill, type, { gear, drinks }) {
     const items = dataManager.getInitClientData()?.itemDetailMap || {};
     const stats = {
-        rareFind: parseRareFindBonus(equipment, type, items),
-        essenceFind: parseEssenceFindBonus(equipment, items, type),
-        experience: parseEquipmentSkillingExperience(equipment, items),
-        skillExperience: parseEquipmentSkillExperience(equipment, type, items),
+        rareFind: parseRareFindBonus(gear, type, items),
+        essenceFind: parseEssenceFindBonus(gear, items, type),
+        experience: parseEquipmentSkillingExperience(gear, items),
+        skillExperience: parseEquipmentSkillExperience(gear, type, items),
     };
-    if (GATHERING.has(skill)) stats.gathering = parseGatheringQuantityBonus(equipment, items);
-    if (drinks.length) {
-        stats.drinkConcentration = getDrinkConcentration(equipment, items);
-        stats.drinkSlots = Math.min(getDrinkSlotCount(equipment, items), drinks.length);
-    }
-    if (dataManager.isTaskAction?.(actionHrid)) {
-        let taskSpeed = 0;
-        for (const item of equipment.values()) {
-            taskSpeed += items[item.itemHrid]?.equipmentDetail?.noncombatStats?.taskSpeed || 0;
+    if (GATHERING.has(skill)) stats.gathering = parseGatheringQuantityBonus(gear, items);
+    if (dataManager.isTaskAction?.(actionHrid)) stats.taskSpeed = badgeSpeed(gear);
+    const concentration = getDrinkConcentration(gear, items);
+    for (const drink of drinks) {
+        for (const buff of items[drink.itemHrid]?.consumableDetail?.buffs || []) {
+            // Artisan's Action Level is the price of the tea, not an effect to keep
+            if (buff.typeHrid === '/buff_types/action_level') continue;
+            const value = ((buff.flatBoost || 0) + (buff.ratioBoost || 0)) * (1 + concentration);
+            stats[`tea:${buff.typeHrid}`] = (stats[`tea:${buff.typeHrid}`] || 0) + value;
         }
-        stats.taskSpeed = taskSpeed;
     }
-    const talismans = talismanBonusesOf(equipment);
+    const talismans = talismanBonusesOf(gear);
     for (const [key, value] of Object.entries(talismans.noncombat || {})) {
         const otherSkill = ALL_SKILL_NAMES.some((name) => name !== skill && key.startsWith(name));
         if (!otherSkill && !/(Speed|Efficiency)$/.test(key)) stats[`talisman:${key}`] = value;
@@ -152,34 +235,37 @@ function givesUp(candidate, current) {
 }
 
 /**
- * The saved loadout for an action's skill that does clearly more than a gear set.
+ * The saved loadout for an action's skill that does clearly more than one side.
  *
  * @param {string} actionHrid
- * @param {Map} current - The gear compared against
- * @param {Set<string>|null} [offered] - Only these loadout ids (what a picker can take); null for all
+ * @param {Object} [options]
+ * @param {{gear: Map, drinks: Array}|null} [options.current] - The side compared against; the worn one by default
+ * @param {Set<string>|null} [options.offered] - Only these loadout ids (what a picker can take); null for all
+ * @param {Object|null} [options.bagPiece] - The bag piece the header pill names: a loadout must wear one as good
  * @returns {{id: string, name: string, gain: number}|null} Null when none is clearly better, the store is not loaded,
  *   or the action is not one this warns on
  */
-export function findBetterLoadout(actionHrid, current, offered = null) {
+export function findBetterLoadout(actionHrid, { current, offered = null, bagPiece = null } = {}) {
     const action = warnedAction(actionHrid);
     const store = loadoutStore();
-    if (!action || !current || !config.getSetting('loadoutSnapshot') || !store.snapshotsReady) return null;
+    if (!action || !config.getSetting('loadoutSnapshot') || !store.snapshotsReady) return null;
     const { skill, type, details } = action;
-    const drinks = resolveActionContext(type).drinks;
-    const base = actionRate(actionHrid, details, current, drinks);
+    const against = current || wornSide(type);
+    const base = against && actionRate(actionHrid, details, against);
     if (!base) return null;
-    const baseStats = sideStats(actionHrid, skill, type, current, drinks);
+    const baseStats = sideStats(actionHrid, skill, type, against);
 
     let best = null;
     for (const snapshot of store.getAllSnapshots()) {
         if (snapshot.actionTypeHrid !== type && snapshot.actionTypeHrid !== '') continue;
         if (offered && !offered.has(String(snapshot.id))) continue;
-        const gear = wearableGear(store, snapshot);
-        if (!gear) continue;
-        const rate = actionRate(actionHrid, details, gear, drinks);
+        if (!snapshot.equipment?.length) continue;
+        const side = loadoutSide(type, snapshot);
+        if (!side || (bagPiece && !wearsAsGood(bagPiece, side.gear))) continue;
+        const rate = actionRate(actionHrid, details, side);
         const gain = rate ? rate / base - 1 : 0;
         if (gain < MIN_GAIN - 1e-9 || (best && gain <= best.gain)) continue;
-        if (givesUp(sideStats(actionHrid, skill, type, gear, drinks), baseStats)) continue;
+        if (givesUp(sideStats(actionHrid, skill, type, side), baseStats)) continue;
         best = { id: String(snapshot.id), name: snapshot.name, gain };
     }
     return best;
@@ -193,34 +279,64 @@ function wornSignature() {
         .join();
 }
 
-/**
- * {@link findBetterLoadout}, remembered. The key names everything the answer is read from: the action, which gear is
- * compared, the buff version (worn gear, teas and their stock, talismans, loadouts), the skill level and task status.
- * What none of those move (houses, buffs, owned gear) empties the memo through its events.
- */
-function rememberedBetter(memo, actionHrid, currentKey, current, offered = null) {
-    const skill = `/skills/${warnedAction(actionHrid)?.skill}`;
-    const key = [
-        dataManager.getCurrentCharacterId(),
-        actionHrid,
-        currentKey,
-        offered ? [...offered].join() : '',
-        dataManager.getBuffStateVersion(),
-        dataManager.getSkills()?.find((row) => row.skillHrid === skill)?.level,
-        !!dataManager.isTaskAction?.(actionHrid),
-        !!loadoutStore().snapshotsReady,
-    ].join('|');
-    if (memo.has(key)) return memo.get(key);
-    const better = findBetterLoadout(actionHrid, current, offered);
-    memo.set(key, better);
-    return better;
-}
-
 /** The values of a picker's options, however the game nests them */
 function optionValues(children, out = []) {
     if (Array.isArray(children)) children.forEach((child) => optionValues(child, out));
     else if (children && typeof children === 'object') out.push(children.props?.value);
     return out;
+}
+
+/** The option values of a fiber that is the Loadout picker, else null */
+function pickerValues(fiber, known) {
+    const props = fiber.memoizedProps;
+    if (typeof props?.onChange !== 'function') return null;
+    if (props.value === '' || props.value === null || !Number.isFinite(Number(props.value))) return null;
+    const values = optionValues(props.children).map(String);
+    if (!values.some((value) => known.has(value))) return null;
+    return values.every((value) => value === '0' || known.has(value)) ? values : null;
+}
+
+function rootFiber() {
+    const container = document.getElementById('root')?._reactRootContainer;
+    return container?.current || container?._internalRoot?.current || null;
+}
+
+/** The first DOM element a fiber renders */
+function hostOf(fiber) {
+    let host = fiber;
+    while (host && !(host.stateNode instanceof Element)) host = host.child;
+    return host?.stateNode || null;
+}
+
+/** The fiber a remembered path leads to in the tree on screen now (a kept fiber may be a stale alternate) */
+function follow(path) {
+    let fiber = rootFiber();
+    for (const index of path) {
+        fiber = fiber?.child;
+        for (let i = 0; i < index; i++) fiber = fiber?.sibling;
+    }
+    return fiber || null;
+}
+
+/** Walk the whole tree for the picker under a panel: the fiber, its option values and the path to it */
+function search(panel, known) {
+    const stack = [{ fiber: rootFiber(), trail: null, inside: false }];
+    let guard = 0;
+    while (stack.length && guard++ < 500000) {
+        const { fiber, trail, inside } = stack.pop();
+        if (!fiber) continue;
+        const values = inside ? pickerValues(fiber, known) : null;
+        if (values) {
+            const path = [];
+            for (let step = trail; step; step = step.up) path.unshift(step.index);
+            return { fiber, values, path };
+        }
+        if (fiber.sibling && trail) {
+            stack.push({ fiber: fiber.sibling, trail: { index: trail.index + 1, up: trail.up }, inside });
+        }
+        stack.push({ fiber: fiber.child, trail: { index: 0, up: trail }, inside: inside || fiber.stateNode === panel });
+    }
+    return null;
 }
 
 /**
@@ -229,73 +345,107 @@ function optionValues(children, out = []) {
  * place that knows the picker's shape; null when it cannot be told apart.
  *
  * @param {Element} panel
+ * @param {WeakMap<Element, Object>} [found] - Where earlier searches ended, so a redraw does not walk the whole tree.
+ *   A panel with no picker is remembered too, until its entry is deleted
  * @returns {{id: number, offered: Set<string>, element: Element|null, choose: function(number): void}|null}
  */
-export function readPanelLoadoutChoice(panel) {
+export function readPanelLoadoutChoice(panel, found = new WeakMap()) {
     const known = new Set(
         loadoutStore()
             .getAllSnapshots()
             .map((snapshot) => String(snapshot.id))
     );
     if (!known.size) return null;
-    const stack = [fiberFor(panel)?.child];
-    let guard = 0;
-    while (stack.length && guard++ < 20000) {
-        const fiber = stack.pop();
-        if (!fiber) continue;
-        stack.push(fiber.sibling, fiber.child);
-        const props = fiber.memoizedProps;
-        if (typeof props?.onChange !== 'function') continue;
-        if (props.value === '' || props.value === null || !Number.isFinite(Number(props.value))) continue;
-        const values = optionValues(props.children).map(String);
-        if (!values.some((value) => known.has(value))) continue;
-        if (!values.every((value) => value === '0' || known.has(value))) continue;
-        let host = fiber;
-        while (host && !(host.stateNode instanceof Element)) host = host.child;
-        return {
-            id: Number(props.value),
-            offered: new Set(values),
-            element: host?.stateNode || null,
-            choose: (id) => props.onChange({ target: { value: id } }, null),
-        };
+    const last = found.get(panel);
+    if (last && !last.path) return null;
+
+    let fiber = last ? follow(last.path) : null;
+    let values = fiber ? pickerValues(fiber, known) : null;
+    if (!values || hostOf(fiber) !== last.element || !panel.contains(last.element)) {
+        const hit = search(panel, known);
+        if (!hit) {
+            found.set(panel, {});
+            return null;
+        }
+        ({ fiber, values } = hit);
+        found.set(panel, { path: hit.path, element: hostOf(fiber) });
     }
-    return null;
+    const props = fiber.memoizedProps;
+    return {
+        id: Number(props.value),
+        offered: new Set(values),
+        element: hostOf(fiber),
+        choose: (id) => props.onChange({ target: { value: id } }, null),
+    };
+}
+
+/**
+ * {@link findBetterLoadout}, remembered. The key names what the answer is read from: the action, which side is
+ * compared, the pill's piece, the buff version (worn gear, slotted teas and their stock, talismans, loadouts), the
+ * skill level and task status. What none of those move (house rooms and other buffs, owned gear, settings) empties
+ * the memo through its events.
+ */
+function rememberedBetter(memo, actionHrid, { currentKey, current, offered = null, bagPiece = null }) {
+    const skill = `/skills/${warnedAction(actionHrid)?.skill}`;
+    const key = [
+        dataManager.getCurrentCharacterId(),
+        actionHrid,
+        currentKey,
+        offered ? [...offered].join() : '',
+        bagPiece ? `${bagPiece.better.itemHrid}+${bagPiece.better.enhancementLevel || 0}` : '',
+        dataManager.getBuffStateVersion(),
+        dataManager.getSkills()?.find((row) => row.skillHrid === skill)?.level,
+        !!dataManager.isTaskAction?.(actionHrid),
+        !!loadoutStore().snapshotsReady,
+    ].join('|');
+    if (memo.has(key)) return memo.get(key);
+    const better = findBetterLoadout(actionHrid, { current, offered, bagPiece });
+    memo.set(key, better);
+    return better;
 }
 
 /**
  * What a panel's line should say now.
  * @param {Element} panel
  * @param {Map} [memo] - Answers already worked out
+ * @param {WeakMap} [found] - See {@link readPanelLoadoutChoice}
  * @returns {{mode: 'start'|'running', id: string, name: string, gain: number, picker: Object|null}|null}
  */
-export function suggestionFor(panel, memo = new Map()) {
-    const panelAction = warnedAction(resolveDetailPanel(panel).actionHrid);
+export function suggestionFor(panel, memo = new Map(), found = new WeakMap()) {
+    const { actionHrid } = resolveDetailPanel(panel);
+    const panelAction = warnedAction(actionHrid);
     if (!panelAction) return null;
 
     const running = runningAction(dataManager.getCurrentActions?.() || []);
-    const runningSkill = running ? warnedAction(running.actionHrid) : null;
-    if (runningSkill?.type === panelAction.type) {
-        const better = rememberedBetter(memo, running.actionHrid, 'worn', dataManager.getEquipment());
+    const sameSkill = warnedAction(running?.actionHrid)?.type === panelAction.type;
+    // Never argue with the header pill: while it names a bag piece, a loadout must wear one as good
+    const bagPiece =
+        sameSkill && config.getSetting('equipmentMismatchWarning') ? bagPieceNamed(running.actionHrid) : null;
+
+    // The running line speaks only on the running action's own panel
+    if (running?.actionHrid === actionHrid) {
+        const better = rememberedBetter(memo, actionHrid, { currentKey: 'worn', bagPiece });
         if (better) return { ...better, mode: 'running', picker: null };
     }
 
     // Before Start the pick decides; with the picker unreadable nothing is guessed
-    const picker = readPanelLoadoutChoice(panel);
+    const picker = readPanelLoadoutChoice(panel, found);
     if (!picker) return null;
-    let current = dataManager.getEquipment();
+    let current;
     let currentKey = 'worn';
     if (picker.id > 0) {
         const store = loadoutStore();
         const chosen = store.getAllSnapshots().find((snapshot) => String(snapshot.id) === String(picker.id));
-        if (!chosen) return null;
-        // A loadout with no gear starts in what is worn
-        if (chosen.equipment?.length) {
-            current = wearableGear(store, chosen) || current;
-            currentKey = String(picker.id);
-        }
+        current = chosen && loadoutSide(panelAction.type, chosen, { keepSlotted: true });
+        if (!current) return null;
+        currentKey = String(picker.id);
     }
-    const actionHrid = resolveDetailPanel(panel).actionHrid;
-    const better = rememberedBetter(memo, actionHrid, currentKey, current, picker.offered);
+    const better = rememberedBetter(memo, actionHrid, {
+        currentKey,
+        current,
+        offered: picker.offered,
+        bagPiece,
+    });
     return better && { ...better, mode: 'start', picker };
 }
 
@@ -311,6 +461,7 @@ class LoadoutGearWarning {
         /** @type {Map<Element, MutationObserver>} */
         this.watched = new Map();
         this.memo = new Map();
+        this.pickers = new WeakMap();
     }
 
     initialize() {
@@ -321,6 +472,7 @@ class LoadoutGearWarning {
         const redraw = () => this.scheduleRedraw();
         const changed = () => {
             this.memo.clear();
+            this.pickers = new WeakMap();
             redraw();
         };
         // Items move on every gathered action; only a wearable one can change what a loadout can put on
@@ -355,6 +507,10 @@ class LoadoutGearWarning {
 
         this.cleanups.push(onDetailPanel(({ panel }) => this.render(panel)));
         this.cleanups.push(config.onSettingChange(SETTING, (value) => (value ? redraw() : this.disable())));
+        // Saved loadouts off takes the line away; the pill's switch moves which loadouts may be named
+        for (const key of ['loadoutSnapshot', 'equipmentMismatchWarning']) {
+            this.cleanups.push(config.onSettingChange(key, changed));
+        }
         redraw();
     }
 
@@ -391,7 +547,10 @@ class LoadoutGearWarning {
                 (record) => !ours(record.target) && ![...record.addedNodes, ...record.removedNodes].every(ours)
             );
             // A removed line is detached, so `ours` still knows it
-            if (theirs) this.scheduleRedraw();
+            if (!theirs) return;
+            // A panel found without a picker may have just drawn one
+            if (!this.pickers.get(panel)?.path) this.pickers.delete(panel);
+            this.scheduleRedraw();
         });
         observer.observe(panel, { childList: true, characterData: true, subtree: true });
         this.watched.set(panel, observer);
@@ -406,7 +565,7 @@ class LoadoutGearWarning {
                 return;
             }
             this.watch(panel);
-            const suggestion = config.getSetting(SETTING) ? suggestionFor(panel, this.memo) : null;
+            const suggestion = config.getSetting(SETTING) ? suggestionFor(panel, this.memo, this.pickers) : null;
             if (!suggestion) {
                 line?.remove();
                 return;
@@ -424,7 +583,7 @@ class LoadoutGearWarning {
             if (!line) {
                 line = document.createElement('div');
                 line.className = LINE_CLASS;
-                this.place(panel, line, suggestion.picker || readPanelLoadoutChoice(panel));
+                this.place(panel, line, suggestion.picker || readPanelLoadoutChoice(panel, this.pickers));
             } else if (line.dataset.signature === signature) {
                 return;
             }
@@ -467,7 +626,7 @@ class LoadoutGearWarning {
     /** One player press: everything is read again, and nothing is done when the answer has moved */
     press(panel, loadoutId) {
         if (!this.initialized || this.pending || !panel.isConnected) return;
-        const suggestion = suggestionFor(panel);
+        const suggestion = suggestionFor(panel, new Map(), this.pickers);
         if (suggestion?.id !== loadoutId) {
             this.redraw();
             return;
@@ -524,6 +683,7 @@ class LoadoutGearWarning {
         this.watched.forEach((observer) => observer.disconnect());
         this.watched.clear();
         this.memo.clear();
+        this.pickers = new WeakMap();
         document.querySelectorAll(`.${LINE_CLASS}`).forEach((node) => node.remove());
         removeStyles(STYLE_ID);
     }

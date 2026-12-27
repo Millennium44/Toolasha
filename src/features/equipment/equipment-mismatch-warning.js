@@ -28,8 +28,7 @@ import domObserver from '../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { runningAction } from '../../utils/combat-actions.js';
-import { enhancementBonusAt } from '../../utils/enhancement-multipliers.js';
-import { unmetItemRequirements } from '../../utils/item-requirements.js';
+import { GEAR_RULES, betterInBag, confirmedPieces } from '../../utils/gear-mismatch.js';
 
 const PILL_ID = 'toolasha-equipment-mismatch';
 const STYLE_ID = 'toolasha-equipment-mismatch-style';
@@ -44,45 +43,6 @@ const LABYRINTH_ACTION = /^\/actions\/labyrinth(\/|$)/;
 // several `items_updated` in the same frame; one repaint is enough for all of
 // them.
 const DEBOUNCE_MS = 250;
-
-/**
- * The production pieces worth warning about, and what each one is for.
- *
- * `stats` is the claim being made about the piece — the check below requires the
- * game data to carry at least one of them with a positive value before the rule
- * is allowed to fire. Note that the gloves' enhancing bonus is a *speed* stat,
- * not an efficiency one; the data says so and the table follows the data.
- *
- * `pieces` is one family for one slot: the Explorer pieces (test server,
- * 2026-12-19) replace the older ones. A piece the game data does not
- * have is passed over.
- */
-const GEAR_RULES = [
-    {
-        code: 'production-hat',
-        pieces: ['/items/explorers_hat_refined', '/items/explorers_hat', '/items/red_culinary_hat'],
-        stats: ['cookingEfficiency', 'brewingEfficiency'],
-        actionPrefixes: ['/actions/cooking/', '/actions/brewing/'],
-    },
-    {
-        code: 'production-off-hand',
-        pieces: ['/items/explorers_watch_refined', '/items/explorers_watch', '/items/eye_watch'],
-        stats: ['cheesesmithingEfficiency', 'craftingEfficiency', 'tailoringEfficiency'],
-        actionPrefixes: ['/actions/cheesesmithing/', '/actions/crafting/', '/actions/tailoring/'],
-    },
-    {
-        code: 'production-boots',
-        pieces: ['/items/explorers_boots_refined', '/items/explorers_boots', '/items/collectors_boots'],
-        stats: ['milkingEfficiency', 'foragingEfficiency', 'woodcuttingEfficiency'],
-        actionPrefixes: ['/actions/milking/', '/actions/foraging/', '/actions/woodcutting/'],
-    },
-    {
-        code: 'enhancing-gloves',
-        pieces: ['/items/explorers_gloves_refined', '/items/explorers_gloves', '/items/enchanted_gloves'],
-        stats: ['enhancingSpeed'],
-        actionPrefixes: ['/actions/enhancing'],
-    },
-];
 
 const PILL_STYLES = `
 .${HOST_CLASS} { position: relative !important; }
@@ -126,24 +86,6 @@ const PILL_STYLES = `
 `;
 
 /**
- * The pieces of a rule whose claim the game's own item data backs.
- *
- * Fails closed: an unknown hrid, a piece with no `equipmentDetail`, or one whose
- * non-combat stats carry none of the rule's bonuses is left out rather than
- * warned about when it no longer helps.
- *
- * @param {Object} rule - An entry of GEAR_RULES
- * @returns {string[]} Item hrids; empty when the data confirms none
- */
-export function confirmedPieces(rule) {
-    return rule.pieces.filter((itemHrid) => {
-        const stats = dataManager.getItemDetails(itemHrid)?.equipmentDetail?.noncombatStats;
-        if (!stats || typeof stats !== 'object') return false;
-        return rule.stats.some((stat) => Number(stats[stat]) > 0);
-    });
-}
-
-/**
  * The display name the game gives a piece.
  * @param {string} itemHrid
  * @returns {string}
@@ -168,44 +110,6 @@ function isEquipped(equipment, itemHrid) {
         if (item?.itemHrid === itemHrid) return true;
     }
     return false;
-}
-
-/**
- * What a copy is worth to a rule: its best claimed bonus at its enhancement level.
- * @param {Object} rule - An entry of GEAR_RULES
- * @param {Object} item - `{itemHrid, enhancementLevel}`
- * @returns {number}
- */
-function pieceValue(rule, item) {
-    const stats = dataManager.getItemDetails(item.itemHrid)?.equipmentDetail?.noncombatStats || {};
-    const base = Math.max(...rule.stats.map((stat) => Number(stats[stat]) || 0));
-    const level = Number(item.enhancementLevel) || 0;
-    return base * (1 + (level > 0 ? enhancementBonusAt(level) || 0 : 0));
-}
-
-/**
- * The bag's copy that should be on instead, or null.
- *
- * Nothing of the family worn: the best wearable copy in the bag. One worn: only a better copy of another piece,
- * because wearing Explorer's Hat with an old Red Culinary Hat in the bag is right and the other way around is not.
- * A higher enhancement of the same piece is left to the player, as it always was.
- * @param {Object} rule - An entry of GEAR_RULES, its pieces confirmed
- * @param {Map} equipment - dataManager.getEquipment()
- * @param {Array|null} inventory - dataManager.getInventory()
- * @returns {Object|null} The inventory row
- */
-function betterInBag(rule, equipment, inventory) {
-    if (!Array.isArray(inventory)) return null;
-    const worn = [...equipment.values()].find((item) => rule.pieces.includes(item?.itemHrid));
-    let best = null;
-    for (const item of inventory) {
-        if (!rule.pieces.includes(item?.itemHrid) || item.itemHrid === worn?.itemHrid) continue;
-        if (item.itemLocationHrid !== '/item_locations/inventory' || !((item.count || 0) > 0)) continue;
-        if (unmetItemRequirements(item.itemHrid).length > 0) continue;
-        if (!best || pieceValue(rule, item) > pieceValue(rule, best)) best = item;
-    }
-    if (best && worn && pieceValue(rule, best) <= pieceValue(rule, worn)) return null;
-    return best;
 }
 
 class EquipmentMismatchWarning {
@@ -455,6 +359,8 @@ class EquipmentMismatchWarning {
         }
     }
 }
+
+export { confirmedPieces };
 
 const equipmentMismatchWarning = new EquipmentMismatchWarning();
 
