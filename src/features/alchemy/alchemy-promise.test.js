@@ -274,7 +274,7 @@ const row = (itemHrid, count, enhancementLevel = 0) => ({
  * Play a run the way the server does: attempts in batches, each message holding the new total of every stack it moved.
  * @returns {Promise<{tracker: Object, batch: Function, session: Function}>}
  */
-async function run(kind, input, { level = 0, catalyst = null, seed = 1, owned = {} } = {}) {
+async function run(kind, input, { level = 0, catalyst = null, catalysts = 1e5, seed = 1, owned = {} } = {}) {
     const tracker = TRACKERS[kind];
     const detail = game.data.itemDetailMap[input].alchemyDetail;
     const roll = dice(seed);
@@ -282,7 +282,7 @@ async function run(kind, input, { level = 0, catalyst = null, seed = 1, owned = 
     const put = (hrid, lvl, count) => stacks.set(`${hrid}+${lvl}`, row(hrid, count, lvl));
     put(COIN, 0, 1e9);
     put(input, level, 1e6);
-    if (catalyst) put(catalyst, 0, 1e5);
+    if (catalyst) put(catalyst, 0, catalysts);
     const outputs = [...(detail.decomposeItems || []), ...(detail.transmuteDropTable || [])].map((o) => o.itemHrid);
     for (const hrid of [...outputs, ESSENCE]) {
         if (!stacks.has(`${hrid}+0`)) put(hrid, 0, owned[hrid] || 1);
@@ -321,7 +321,7 @@ async function run(kind, input, { level = 0, catalyst = null, seed = 1, owned = 
             count += 1;
             move(input, level, -detail.bulkMultiplier);
             if (roll() >= chance()) continue;
-            if (slot) move(slot, 0, -1);
+            if (slot && stacks.get(`${slot}+0`).count > 0) move(slot, 0, -1);
             if (kind === 'coinify') {
                 move(COIN, 0, game.data.itemDetailMap[input].sellPrice * detail.bulkMultiplier * 5);
             } else if (kind === 'decompose') {
@@ -335,6 +335,7 @@ async function run(kind, input, { level = 0, catalyst = null, seed = 1, owned = 
             }
         }
         game.inventory = [...stacks.values()];
+        if (game.actions.length > 0) game.actions = [queued()];
         await tracker.recordCompletion({ endCharacterAction: queued(), endCharacterItems: [...moved.values()] });
     };
     return {
@@ -524,6 +525,46 @@ describe('what makes a split impossible is said, never guessed', () => {
         expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
     });
 
+    test('a catalyst that ran out while the slot still names it is not called bad luck', async () => {
+        const played = await run('transmute', GEM, { catalyst: PRIME, catalysts: 20 });
+        await played.batch(10);
+        expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
+        for (let i = 0; i < 4; i++) await played.batch(30);
+        const split = splitOf('transmute', played.session());
+        expect(split.rateMoved).toBe(true);
+        expect(text(split)).toContain('the catalyst running out');
+        expectAddsUp(split);
+    });
+
+    test('an input the history costs by its refinement is Other, with that reason, not Prices', async () => {
+        const REFINED = '/items/cheese_sword_refined';
+        const SHARD = '/items/refinement_shard';
+        game.mode = 'ironcow';
+        settings.values.profitCalc_ironCowValuation = 'vendor';
+        Object.assign(game.data.itemDetailMap, {
+            [SHARD]: { name: 'Shard', sellPrice: 40 },
+            [REFINED]: { ...game.data.itemDetailMap[SWORD], name: 'Refined Sword' },
+        });
+        game.data.itemDetailMap['/items/cheese'].sellPrice = 6;
+        game.data.itemDetailMap[ESSENCE].sellPrice = 3;
+        game.data.actionDetailMap['/actions/refine'] = {
+            type: '/action_types/cheesesmithing',
+            upgradeItemHrid: SWORD,
+            inputItems: [{ itemHrid: SHARD, count: 10 }],
+            outputItems: [{ itemHrid: REFINED, count: 1 }],
+        };
+        const played = await run('decompose', REFINED);
+        await played.batch(60);
+        const split = splitOf('decompose', played.session());
+        expect(split.promise.inputPrice).toBe(50);
+        expect(split.promise.inputBook).toBe(400);
+        expect(split.prices).toBeCloseTo(0, 6);
+        expect(split.reasons).toEqual(['inputRule']);
+        expect(split.other).toBeCloseTo(-60 * 350, 6);
+        expect(text(split)).toContain('costs this input by another rule');
+        expectAddsUp(split);
+    });
+
     test('a pricing mode changed on the sell side only is said on the Prices line', async () => {
         for (const [hrid, price] of Object.entries(book.prices)) book.prices[hrid] = { ask: price, bid: price * 0.8 };
         settings.values.profitCalc_pricingMode = 'conservative';
@@ -593,6 +634,7 @@ describe('the forecast in the first moments of a run', () => {
         book.prices['/items/amber'] = 12_000;
         await played.batch(3);
         expect(played.session().promise.none).toBeUndefined();
+        expect(played.session().promise.held).toMatchObject({ '/items/pearl': 40 });
         const at = played.session().promise.at;
         book.prices['/items/amber'] = 99_000;
         await played.batch(3);
@@ -630,6 +672,66 @@ describe('the forecast in the first moments of a run', () => {
         ];
         const played = await run('transmute', STAR, { owned: { '/items/pearl': 40 } });
         expect(played.session().promise.held['/items/pearl']).toBe(60);
+    });
+});
+
+describe('one run over a reload', () => {
+    const joined = async (between) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const pass = (seconds) => vi.setSystemTime(Date.now() + seconds * 1000);
+        const played = await run('decompose', MILK, { seed: 5 });
+        pass(400);
+        await played.batch(40);
+        await played.tracker.handleReconnect();
+        between?.();
+        pass(5);
+        await played.tracker.handleActionsUpdated();
+        pass(300);
+        await played.batch(30);
+        expect(stored.decomposeSessions).toHaveLength(2);
+        const [row, ...rest] = await played.tracker.loadSessions();
+        expect(rest).toEqual([]);
+        return splitOf('decompose', row);
+    };
+
+    test('two stored parts at one price split as one run, with nothing blamed on the tax', async () => {
+        const split = await joined();
+        expect(split.attempts).toBe(70);
+        expect(split.reasons).toEqual([]);
+        expect(split.prices).toBeCloseTo(0, 6);
+        expect(split.averaged).toBe(false);
+        expectAddsUp(split);
+    });
+
+    test('parts with different start prices still add up, and say the split is about right', async () => {
+        const split = await joined(() => {
+            book.prices['/items/cheese'] = 9;
+            book.prices[MILK] = 55;
+        });
+        expect(split.averaged).toBe(true);
+        expect(split.reasons).not.toContain('tax');
+        expect(describeSplit(split, nameOf).find((line) => line.label === 'Prices').note).toContain('only about right');
+        expectAddsUp(split);
+    });
+
+    test('a resumed session keeps its own forecast, at newer prices, with nothing noted on it', async () => {
+        const played = await run('transmute', GEM, { catalyst: PRIME });
+        await played.batch(12);
+        const { tracker } = played;
+        const before = structuredClone(played.session());
+        tracker.activeSession = null;
+        tracker.itemCounts.reset();
+        tracker.seededHrids = new Set();
+        tracker.lastCurrentCount = null;
+        tracker.trackedActionId = null;
+        book.prices['/items/cheese'] = 77;
+        await tracker.seedFromQueue();
+        expect(tracker.activeSession.id).toBe(before.id);
+        await played.batch(12);
+        expect(tracker.activeSession.totalAttempts).toBe(24);
+        expect(tracker.activeSession.promise).toEqual(before.promise);
+        expect(stored.transmuteSessions).toHaveLength(1);
+        expect(stored.transmuteSessions[0].promise).toEqual(before.promise);
     });
 });
 
@@ -693,6 +795,7 @@ describe('in the history windows', () => {
         // The table's cells do not wrap; the block has to
         expect(block.style.whiteSpace).toBe('normal');
         expect(block.style.width).toContain('100vw');
+        expect(block.style.maxWidth).toBe('600px');
         VIEWERS[kind].renderTable();
         expect(modal.querySelectorAll('.mwi-alchemy-promise')).toHaveLength(1);
         toggle().click();

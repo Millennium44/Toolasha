@@ -124,12 +124,16 @@ export function promiseStamp(
     inputItemHrid,
     { enhancementLevel = 0, catalystHrid = null, now = Date.now(), inventory = null } = {}
 ) {
-    const without = (none, items = []) => ({ at: now, none, items });
+    let held = null;
+    // What was owned is kept even without figures: the first message may still renew them, and cannot read it
+    const without = (none, items = []) => ({ at: now, none, items, ...(held ? { held } : {}) });
     try {
         // The session record holds no level for a transmute and prices its input at +0, so the two would not compare
         if (kind === 'transmute' && enhancementLevel > 0) return without('enhanced');
 
         const itemDetails = dataManager.getItemDetails(inputItemHrid);
+        const expected = outputHrids(kind, itemDetails, inputItemHrid, enhancementLevel);
+        held = inventory ? ownedCounts(expected, inventory) : null;
         const choice = catalystChoice(catalystHrid);
         const result = calculate(kind, inputItemHrid, enhancementLevel, choice);
         if (!result) {
@@ -142,7 +146,6 @@ export function promiseStamp(
 
         const drops = (result.dropRevenues || []).filter((drop) => !isBonusDrop(drop) && !drop.isSelfReturn);
         const priced = new Set(drops.map((drop) => drop.itemHrid));
-        const expected = outputHrids(kind, itemDetails, inputItemHrid, enhancementLevel);
         const unpriced = [...new Set(expected.filter((hrid) => !priced.has(hrid)))];
         if (unpriced.length > 0) return without('unpriced', unpriced);
         // The transmute tracker records no coins, so coins forecast there could only ever read as bad luck
@@ -195,7 +198,6 @@ export function promiseStamp(
         }
         if (result.excludeSellTax) promise.noTax = true;
         if (result.estimatedOutputs?.length || result.assumedCapes?.length) promise.estimated = true;
-        const held = inventory ? ownedCounts(Object.keys(outputs), inventory) : null;
         if (held) promise.held = held;
 
         // The parts must be the calculator's own figure, or they would split a promise nobody made
@@ -251,7 +253,12 @@ export function followPromise(kind, session, catalystHrid, now = Date.now()) {
                 null,
                 catalystChoice(promise.catalystHrid)
             )?.successRate;
-            if (Number.isFinite(rate) && Math.abs(rate - promise.rate) > 1e-6) drift.rate = true;
+            // The slot can go on naming a catalyst there is none left of, and the attempts after that had no bonus
+            const stock = promise.catalystHrid ? dataManager.characterItems : null;
+            const ranOut =
+                Array.isArray(stock) &&
+                !stock.some((row) => row?.itemHrid === promise.catalystHrid && Number(row.count) > 0);
+            if (ranOut || (Number.isFinite(rate) && Math.abs(rate - promise.rate) > 1e-6)) drift.rate = true;
         }
         if (drift.mode || drift.rate) session.promise = { ...promise, drift: { ...promise.drift, ...drift } };
     } catch (error) {

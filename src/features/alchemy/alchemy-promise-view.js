@@ -49,7 +49,8 @@ const MISSING = {
 };
 
 const OTHER = {
-    catalyst: 'the catalyst was changed during the run, so luck and prices cannot be told apart',
+    catalyst:
+        'the catalyst was changed during the run (or its success chance was not kept), so luck and prices cannot be told apart',
     tax: 'market tax: the alchemy panel left it out, the history takes it off',
     inputRule: 'the history costs this input by another rule than the alchemy panel',
     coinFee: 'the coin fee changed',
@@ -87,7 +88,8 @@ export function sessionSplit(session, detail) {
  * @returns {string}
  */
 function luckVerdict(split) {
-    if (split.rateMoved) return 'your success chance changed during the run (tea or level), so this is not all luck';
+    if (split.rateMoved)
+        return 'your success chance changed during the run (tea, level or the catalyst running out), so this is not all luck';
     const { verdict } = compareSuccessRate(split.successes, split.attempts, split.promise.rate);
     if (verdict === 'consistent') return 'within normal luck';
     if (verdict === 'too few attempts') return 'too few attempts to judge';
@@ -157,7 +159,10 @@ export function describeSplit(split, nameOf) {
             value: signed(split.prices) + (about ? TODAYS_PRICE_MARK : ''),
             note:
                 'outputs and inputs valued when they moved, against the start' +
-                (split.modeMoved ? '; the pricing mode was changed during the run, which counts here too' : ''),
+                (split.modeMoved ? '; the pricing mode was changed during the run, which counts here too' : '') +
+                (split.averaged
+                    ? '; this row joins parts of one run with different start prices, so luck and prices are only about right'
+                    : ''),
             tone: split.prices,
         },
     ];
@@ -410,7 +415,12 @@ export function attachPromise(row, options) {
         button.setAttribute('aria-expanded', String(open));
         opened?.remove();
         opened = open ? createPromiseRow(options, split) : null;
-        if (opened) row.after(opened);
+        if (!opened) return;
+        row.after(opened);
+        // The table's own scrolling box is the width that shows. Text size zooms this window and `vw` with it, so
+        // the screen width alone can come out too wide; the box is measured in the same zoomed pixels
+        const visible = row.closest('table')?.parentElement?.clientWidth;
+        if (visible > 0) opened.querySelector('.mwi-alchemy-promise').style.maxWidth = `${Math.min(600, visible)}px`;
     };
     button.addEventListener('click', () => {
         if (!state.open.delete(session.id)) state.open.add(session.id);

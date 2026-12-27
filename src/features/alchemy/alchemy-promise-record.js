@@ -15,10 +15,11 @@
  *     outputs: { [hrid]: { price, net, per, chance } },   // listing price, after tax, items and chance per attempt
  *     attemptsPerHour, panelPerHour, bonusPerHour, teaPerHour,   // the last three only when all of it was priced
  *     noTax, estimated,           // only when true
+ *     averaged,                   // only on a row joined for reading, from parts with different start prices
  *     held: { [hrid]: count },    // outputs already owned at the start; absent when it could not be read
  *     drift: { mode, rate },      // set later, when the pricing mode or the success chance moved during the run
  * }
- * session.promise = { at, none: 'unpriced' | 'enhanced' | 'unavailable', items: [hrid] }   // no figure, and why
+ * session.promise = { at, none: 'unpriced' | 'enhanced' | 'unavailable', items: [hrid], held }   // no figure, and why
  * ```
  *
  * No field at all means the session began on a build that saved none; nothing is ever filled in later from newer
@@ -147,6 +148,14 @@ export function combinePromises(a, b) {
         } else delete combined[field];
     }
     if (second.estimated) combined.estimated = true;
+    const samePrices =
+        ['inputPrice', 'inputBook', 'catalystPrice'].every((field) => first[field] === second[field]) &&
+        Object.entries(outputs).every(
+            ([hrid]) =>
+                (first.outputs[hrid] ?? second.outputs[hrid]).price ===
+                (second.outputs[hrid] ?? first.outputs[hrid]).price
+        );
+    if (second.averaged || !samePrices) combined.averaged = true;
     const drift = { ...first.drift, ...second.drift };
     if (first.mode !== second.mode || first.buyMode !== second.buyMode) drift.mode = true;
     if (Object.keys(drift).length > 0) combined.drift = drift;
@@ -237,7 +246,8 @@ export function splitSession(session, detail, rules) {
         const startGross = hrid === COIN_ITEM_HRID ? start : rules.valueAfterTax(start);
         luck += (count - attempts * forecast.per) * forecast.net;
         prices += gross - count * startGross;
-        others.tax += count * (unit - forecast.net);
+        // Only a forecast made without the tax can differ by it; a joined row's averaged prices differ by rounding
+        others[promise.noTax ? 'tax' : 'rounding'] += count * (unit - forecast.net);
         others.rounding += value - gross - count * (unit - startGross);
     }
     for (const [hrid, forecast] of Object.entries(promise.outputs)) {
@@ -292,6 +302,7 @@ export function splitSession(session, detail, rules) {
         modeMoved,
         atTodaysPrice: Boolean(detail.inputAtTodaysPrice || detail.catalystAtTodaysPrice || shopValued),
         estimated: Boolean(promise.estimated),
+        averaged: Boolean(promise.averaged),
     };
 }
 
