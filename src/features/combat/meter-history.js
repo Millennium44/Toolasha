@@ -620,16 +620,57 @@ async function sweepOrphans(characterId, type, candidates) {
 
 /**
  * Write an index and the cache together.
+ *
+ * Folded into the stored index as it lands ({@link mergeHistoryIndex}): the cache is read once per page, and
+ * a session another tab or a sync pull listed since would otherwise be dropped here, and its body swept with
+ * the orphans. What the write put down, those sessions included, becomes the cache.
  * @param {string} characterId - Whose
  * @param {string} type - Which
  * @param {Array<Object>} index - Summaries
+ * @param {Object} [options]
+ * @param {Array<Object>} [options.deleted] - Summaries the player deleted: never folded back
+ * @param {boolean} [options.trim] - Apply the cap ({@link trimIndex}) to what is written. Judged on the stored
+ *   copies, since a session this page would let go of can have been starred in another tab since
+ * @returns {Promise<{listed: Set<string>, unlisted: Array<string>}|null>} The ids written, and those that this
+ *   page or storage listed before and the write does not: their bodies can go. Null when the write did not land
  */
-async function writeIndex(characterId, type, index) {
+async function writeIndex(characterId, type, index, { deleted: removed = [], trim = false } = {}) {
     const cacheKey = `${characterId}:${type}`;
+    const before = new Set(indexIds([...(indexCache.get(cacheKey) || []), ...index]));
     indexCache.set(cacheKey, index);
     const deleted = freshDeletions(deletionCache.get(cacheKey));
     deletionCache.set(cacheKey, deleted);
-    await storage.set(historyIndexKey(characterId, type), joinIndex(index, deleted), HISTORY_STORE, true);
+    const gone = new Set(removed.map((summary) => summary.id));
+    let folded = null;
+    let stood = [];
+    const wrote = await storage.set(
+        historyIndexKey(characterId, type),
+        joinIndex(index, deleted),
+        HISTORY_STORE,
+        true,
+        {
+            fold: (stored, held) => {
+                folded = null;
+                if (!Array.isArray(stored)) return held;
+                const rest = stored.filter((element) => !gone.has(element?.id));
+                // `forUpload` only ages the markers of both sides, as this write always did with its own
+                const merged = mergeHistoryIndex(rest, held, Date.now(), { forUpload: true });
+                if (trim) {
+                    const parts = splitIndex(merged);
+                    folded = joinIndex(trimIndex(parts.summaries).kept, parts.deleted);
+                } else folded = merged;
+                stood = indexIds(stored);
+                return folded;
+            },
+        }
+    );
+    if (wrote === false) return null;
+    // Nothing was stored to fold into: the index went down as given
+    const landed = splitIndex(folded) || { summaries: index, deleted };
+    indexCache.set(cacheKey, landed.summaries);
+    deletionCache.set(cacheKey, landed.deleted);
+    const listed = new Set(indexIds(landed.summaries));
+    return { listed, unlisted: [...new Set([...before, ...stood])].filter((id) => !listed.has(id)) };
 }
 
 /**
@@ -717,7 +758,8 @@ export async function saveHistoryEntry(entry, characterId) {
             if (deletedAt !== undefined && !((Number(fitted.endedAt) || 0) > deletedAt)) return null;
 
             // One stamp for the summary and the body, so a fold keeps the pair from the same save
-            fitted.savedAt = Date.now();
+            // Past the copy it replaces, whose stamp another device's clock can put ahead of this one
+            fitted.savedAt = Math.max(Date.now(), (Number(existing?.savedAt) || 0) + 1);
             const summary = {
                 ...summaryOf(fitted),
                 favourite: Boolean(existing?.favourite),
@@ -725,20 +767,26 @@ export async function saveHistoryEntry(entry, characterId) {
                 ...(existing?.favouriteAt ? { favouriteAt: existing.favouriteAt } : {}),
                 ...(existing?.nameAt ? { nameAt: existing.nameAt } : {}),
             };
-            const { kept, dropped } = trimIndex([summary, ...index.filter((held) => held.id !== summary.id)]);
+            const { kept } = trimIndex([summary, ...index.filter((held) => held.id !== summary.id)]);
             if (!kept.includes(summary)) return null;
 
-            const wrote = await storage.set(historyEntryKey(owner, type, summary.id), fitted, HISTORY_STORE, true);
+            // By the rule the index write folds with, so the pair stays from one save
+            const wrote = await storage.set(historyEntryKey(owner, type, summary.id), fitted, HISTORY_STORE, true, {
+                fold: mergeHistoryBody,
+            });
             if (wrote === false) return null;
             bodyCache.delete(historyEntryKey(owner, type, summary.id));
-            await writeIndex(owner, type, kept);
+            const landed = await writeIndex(owner, type, kept, { trim: true });
+            // The stored list may still name every session it did, so their bodies stay
+            if (!landed) return summary;
 
-            for (const gone of dropped) {
-                const key = historyEntryKey(owner, type, gone.id);
+            for (const id of landed.unlisted) {
+                const key = historyEntryKey(owner, type, id);
                 bodyCache.delete(key);
                 await storage.delete(key, HISTORY_STORE);
             }
-            return summary;
+            // Deleted in another tab, or older than all the cap keeps there
+            return landed.listed.has(summary.id) ? summary : null;
         });
     } catch (error) {
         console.error('[MeterHistory] Saving a finished session failed:', error);
@@ -813,6 +861,16 @@ async function updateSummary(type, id, characterId, change) {
 }
 
 /**
+ * The stamp of an edit made now. Always past the one it replaces, which another device's clock can put ahead of
+ * this one: the fold in {@link writeIndex} keeps the later stamp, and would drop the edit.
+ * @param {number} [replaced] - The field's present stamp
+ * @returns {number} Epoch ms
+ */
+function laterThan(replaced) {
+    return Math.max(Date.now(), (Number(replaced) || 0) + 1);
+}
+
+/**
  * Star or unstar a saved session.
  *
  * Unstarring does not evict on the spot; the next save trims, so a session
@@ -830,7 +888,7 @@ export async function setFavourite(type, id, on, characterId = currentCharacterI
             return { ok: false, reason: 'full' };
         }
         summary.favourite = Boolean(on);
-        summary.favouriteAt = Date.now();
+        summary.favouriteAt = laterThan(summary.favouriteAt);
         return undefined;
     });
 }
@@ -850,7 +908,7 @@ export async function renameEntry(type, id, name, characterId = currentCharacter
         .slice(0, MAX_NAME_LENGTH);
     return updateSummary(type, id, characterId, (summary) => {
         summary.name = clean || null;
-        summary.nameAt = Date.now();
+        summary.nameAt = laterThan(summary.nameAt);
         return undefined;
     });
 }
@@ -867,14 +925,18 @@ export async function deleteEntry(type, id, characterId = currentCharacterId()) 
     try {
         return await runQueued(historyIndexKey(owner, type), async () => {
             const index = await readIndex(owner, type);
-            if (!index.some((summary) => summary.id === id)) return false;
-            // Marked, so a sync pull of a copy that still lists it does not bring it back
+            const held = index.find((summary) => summary.id === id);
+            if (!held) return false;
+            // Marked, so a sync pull of a copy that still lists it does not bring it back. Never before the session
+            // ended, which another device's clock can put ahead of this one: every fold would read it as fought since
+            const at = Math.max(Date.now(), Number(held.endedAt) || 0);
             const cacheKey = `${owner}:${type}`;
-            deletionCache.set(cacheKey, { ...(deletionCache.get(cacheKey) || {}), [id]: Date.now() });
+            deletionCache.set(cacheKey, { ...(deletionCache.get(cacheKey) || {}), [id]: at });
             await writeIndex(
                 owner,
                 type,
-                index.filter((summary) => summary.id !== id)
+                index.filter((summary) => summary.id !== id),
+                { deleted: [held] }
             );
             const key = historyEntryKey(owner, type, id);
             bodyCache.delete(key);

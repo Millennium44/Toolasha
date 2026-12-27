@@ -1064,7 +1064,10 @@ class GuildXPTracker {
                         `no longer in the guild: ${departed.slice(0, 8).join(', ')}` +
                         `${departed.length > 8 ? `, +${departed.length - 8} more` : ''}`
                 );
-                this._persist(`memberXP_${this.ownGuildID}`, this.memberXPHistory, { overwrite: true });
+                // As-is only after a read that was made: memory kept over a failed one can lack readings storage holds
+                this._persist(`memberXP_${this.ownGuildID}`, this.memberXPHistory, {
+                    overwrite: membersProbe !== null,
+                });
             }
         }
         endLoad();

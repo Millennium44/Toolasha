@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Two tabs or a sync no longer drop each other's records
+
+- Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
+- Saved combat and trial sessions from another tab or a sync stay listed when you save, star, rename or delete one.
+- Deleted sessions and listings no longer come back from a tab that still held them, and a session starred in another tab is kept.
+- Guild member XP history is no longer cut short when a read fails at login after someone has left the guild.
+
+### Switching characters starts features once
+
+- Switching while the page is still loading no longer starts features twice, which could double notifications.
+- On a slow switch, features you turned off no longer start as if your settings were at their defaults.
+
 ### View Action fills the right number of crafts
 
 - Recipes that make several at once, such as crushed gems, no longer fill the number of items as the number of crafts.

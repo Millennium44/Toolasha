@@ -30,7 +30,8 @@ const SCHEMA_DEFAULTS = (() => {
  * How long an emptied settings map may stay empty before config reloads it
  * itself. Comfortably longer than the character-switch chain takes to reach its
  * own `loadSettings()` (a teardown of every feature plus a 50 ms settle), so
- * the watchdog only ever fires for a clear whose reload never came.
+ * the watchdog normally fires only for a clear whose reload never came. A reload
+ * still reading its storage by then (slow storage) is given another round.
  */
 const RELOAD_WATCHDOG_MS = 15000;
 
@@ -179,6 +180,8 @@ class Config {
          * result — see loadSettings().
          */
         this._loadGeneration = 0;
+        /** Generation of the load whose storage reads are still out, or null */
+        this._readingGeneration = null;
 
         /**
          * The device-wide settings as last read, kept while the map cannot answer for them.
@@ -652,9 +655,16 @@ class Config {
         const previousMap = this.settingsMap;
 
         // Load settings from settings-storage (which uses settings-schema as source of truth)
-        const loadedMap = await settingsStorage.loadSettings();
-        // The live-prices setting is device-wide: the device copy, not this character's stored one, decides.
-        const deviceLivePrices = await this._readLivePricesMirror();
+        let loadedMap;
+        let deviceLivePrices;
+        this._readingGeneration = generation;
+        try {
+            loadedMap = await settingsStorage.loadSettings();
+            // The live-prices setting is device-wide: the device copy, not this character's stored one, decides.
+            deviceLivePrices = await this._readLivePricesMirror();
+        } finally {
+            if (this._readingGeneration === generation) this._readingGeneration = null;
+        }
 
         // Captured before the read, checked after it. `settingsOwner` records
         // whose map is in hand but cannot arbitrate two loads in flight at
@@ -936,7 +946,9 @@ class Config {
      *
      * Re-armed rather than cancelled by a load: the check is "is the map still
      * empty when the timer fires", which costs one no-op timer per character
-     * switch and cannot be defeated by a load that starts and then throws.
+     * switch and cannot be defeated by a load that starts and then throws. A
+     * load still reading when it fires gets another round; storage reads are
+     * bounded by their own timeout, so that cannot go on forever.
      * @returns {void}
      * @private
      */
@@ -946,6 +958,12 @@ class Config {
         this._reloadWatchdog = setTimeout(() => {
             this._reloadWatchdog = null;
             if (Object.keys(this.settingsMap).length > 0) return;
+            // A load for this map is still reading. Starting another would discard its result, and a character
+            // switch waiting on it would start the features on an empty map: every setting at its default
+            if (this._readingGeneration === this._loadGeneration) {
+                this._armReloadWatchdog();
+                return;
+            }
             console.warn('[Config] Settings map has stayed empty since it was cleared; reloading it');
             this.loadSettings().catch((error) => {
                 console.error('[Config] Watchdog reload of the settings failed:', error);

@@ -1187,6 +1187,100 @@ describe('the listing log cannot be wiped by a failed read or a stale copy', () 
     });
 });
 
+describe('rows and deletions stored while this tab is part-way through a write', () => {
+    const LISTINGS = 'marketListings';
+    const GRAVES_KEY = 'marketListingGraves_market123';
+    const row = (id, extra = {}) => ({
+        id,
+        timestamp: Date.now(),
+        createdTimestamp: new Date().toISOString(),
+        itemHrid: '/items/cheese',
+        enhancementLevel: 0,
+        price: 100,
+        orderQuantity: 10,
+        filledQuantity: 0,
+        isSell: true,
+        status: 'filled',
+        ...extra,
+    });
+    const storedIds = () =>
+        storageMock
+            .storeFor(LISTINGS)
+            .get(LOG_KEY)
+            .map((l) => l.id);
+    /** Run `act` once, after the read before a write and just before the write of `key` lands */
+    const beforeWriteOf = (key, act) => {
+        const realSet = storageMock.set.getMockImplementation();
+        let done = false;
+        storageMock.set.mockImplementation(async (writeKey, ...rest) => {
+            if (writeKey === key && !done) {
+                done = true;
+                act();
+            }
+            return realSet(writeKey, ...rest);
+        });
+        return () => storageMock.set.mockImplementation(realSet);
+    };
+
+    beforeEach(() => {
+        storageMock.stores.clear();
+        storageMock.storeFor(LISTINGS).set(LOG_KEY, [row(1), row(2), row(3)]);
+        estimatedListingAge.knownListings = [row(1), row(2)];
+        estimatedListingAge.listingGraves = { removed: {}, clearedThrough: 0 };
+    });
+
+    test('a deletion whose re-read fails does not write a partial log over the stored one', async () => {
+        const realTryGet = storageMock.tryGet.getMockImplementation();
+        let failed = false;
+        storageMock.tryGet.mockImplementation(async (key, store) => {
+            if (key === LOG_KEY && !failed) {
+                failed = true;
+                return null;
+            }
+            return realTryGet(key, store);
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        await estimatedListingAge.deleteListing(1);
+        storageMock.tryGet.mockImplementation(realTryGet);
+        warn.mockRestore();
+
+        expect(failed).toBe(true);
+        expect(storedIds()).toEqual([2, 3]);
+    });
+
+    test.each([
+        ['a save', () => estimatedListingAge.saveHistoricalData(), [1, 2, 3, 4]],
+        ['a deletion', () => estimatedListingAge.deleteListing(1), [2, 3, 4]],
+    ])('%s keeps a row stored after its read', async (_name, act, expected) => {
+        const restore = beforeWriteOf(LOG_KEY, () => {
+            const map = storageMock.storeFor(LISTINGS);
+            map.set(LOG_KEY, [...map.get(LOG_KEY), row(4)]);
+        });
+        await act();
+        restore();
+        expect(storedIds()).toEqual(expected);
+    });
+
+    test('a row the save buried is not folded back', async () => {
+        storageMock.storeFor(LISTINGS).set(GRAVES_KEY, { removed: { 3: Date.now() }, clearedThrough: 0 });
+        await estimatedListingAge.saveHistoricalData();
+        expect(storedIds()).toEqual([1, 2]);
+    });
+
+    test.each([
+        ['recording a deletion', () => estimatedListingAge.deleteListing(1), ['1', '2']],
+        ['taking one back for an import', () => estimatedListingAge.importListings([row(9)]), ['2']],
+    ])('%s keeps a deletion stored after its read', async (_name, act, expected) => {
+        const restore = beforeWriteOf(GRAVES_KEY, () =>
+            storageMock.storeFor(LISTINGS).set(GRAVES_KEY, { removed: { 2: Date.now() }, clearedThrough: 0 })
+        );
+        await act();
+        restore();
+        expect(Object.keys(storageMock.storeFor(LISTINGS).get(GRAVES_KEY).removed)).toEqual(expected);
+    });
+});
+
 describe('recordListings — one pass for a batch', () => {
     const listing = (id, extra = {}) => ({
         id,
