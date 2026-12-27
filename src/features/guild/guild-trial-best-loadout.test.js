@@ -10,17 +10,11 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import guildTrialBestLoadout, {
     TRIAL_TIER_SECONDS,
     expectedTrialWork,
-    reachedTier,
     trialLoadoutStats,
-    winnerStretches,
 } from './guild-trial-best-loadout.js';
 import labyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
-import { trialFromHrid } from './guild-trials-math.js';
-import { FOREIGN_CYCLE_REASON } from './guild-trial-history.js';
-import { trialResultsHistory, trialResultsOf } from './guild-trial-results.js';
-import { archiveCycle, emptyRecord, recordServerTiers, tileKey } from './guild-trials-store.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import {
     BUFF_MAPS,
@@ -192,23 +186,6 @@ function open(options) {
 const line = () => document.querySelector('.mwi-trial-best-loadout');
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
-/** The trials record after these cycles, made by the store's own writers; `[trial name, tier, done]` per tile */
-function recordOf(cycles, { guildName = 'Ours' } = {}) {
-    let record = emptyRecord(Date.parse('2026-11-01T00:00:00Z'), { guildName });
-    cycles.forEach((tiles, index) => {
-        const at = Date.parse('2026-11-01T00:00:00Z') + index * 3600_000;
-        for (const [skill, tier, done = true] of tiles) {
-            const { name, kind } = trialFromHrid(`/guild_skilling/${skill.toLowerCase()}`);
-            const create = { name, kind };
-            record = recordServerTiers(record, tileKey(create), { bankedTier: tier, done, at, create });
-        }
-        record = archiveCycle(record, 'an earlier cycle of this week', at, { cycleFrom: at });
-    });
-    return record;
-}
-const historyOf = (record) => trialResultsHistory(trialResultsOf(record));
-const held = (cycles) => () => historyOf(recordOf(cycles));
-
 /** A tool of efficiency against a tool of Challenge Success: the first leads early, the second late */
 function lateWinner() {
     game.clientData.itemDetailMap = {
@@ -356,83 +333,15 @@ describe('the line in the sign-up window', () => {
         expect(line().title).not.toMatch(/Fighter|Cook:/);
     });
 
-    test('success gear can win on the late tiers alone, with a name shown as text', () => {
+    test('every tier counts, so success gear can win on the late ones, with a name shown as text', () => {
         lateWinner();
         loadoutSnapshot.snapshots[102].name = '<b>Lucky</b>';
         const [plain, lucky] = [101, 102].map((id) => trialLoadoutStats(id, 'foraging'));
         expect(memberTierRates(plain)[1]).toBeGreaterThan(memberTierRates(lucky)[1]);
         expect(expectedTrialWork(lucky)).toBeGreaterThan(expectedTrialWork(plain));
-        guildTrialBestLoadout.initialize(held([[['Foraging', 20]]]));
-        game.modal(openWindow({ picked: 101 }).modal);
+        open({ picked: 101 });
         expect(line().textContent).toMatch(/^<b>Lucky<\/b> does \d+% more work than Plain$/);
         expect(line().querySelector('b')).toBeNull();
-    });
-
-    test('names both when the winner depends on how far the guild gets and that is not known', () => {
-        lateWinner();
-        open({ picked: 101 });
-        const upTo = Number(line().textContent.match(/^Plain up to tier (\d+), Lucky beyond$/)[1]);
-        const [plain, lucky] = [101, 102].map((id) => trialLoadoutStats(id, 'foraging'));
-        expect(expectedTrialWork(plain, upTo) * 1.005).toBeGreaterThan(expectedTrialWork(lucky, upTo));
-        expect(expectedTrialWork(lucky, upTo + 1)).toBeGreaterThan(expectedTrialWork(plain, upTo + 1) * 1.005);
-        expect(line().title).toContain('How far your guild gets is not known yet.');
-    });
-
-    /** Rows of plain figures: `[efficiency, success bonus]` each */
-    const figures = (level, ...rows) =>
-        rows.map(([efficiency, successBonus], index) => ({
-            id: String(index),
-            name: 'ABC'[index],
-            stats: {
-                effectiveLevel: level,
-                successBonus,
-                efficiency,
-                workPower: level * (1 + efficiency),
-                actionMs: 10000,
-                actionSeconds: 10,
-                doubleChance: 0,
-            },
-        }));
-
-    test('names a loadout that wins only in the middle tiers', () => {
-        const rows = figures(100, [0.95, 0.2], [0.2, 0.75], [0.7, 0.35]);
-        const stretches = winnerStretches(rows);
-        expect(stretches.map(({ row }) => row.name)).toEqual(['A', 'C', 'B']);
-        expect(stretches.at(-1).upTo).toBe(21);
-        for (const { row, upTo } of stretches) {
-            const top = Math.max(...rows.map((other) => expectedTrialWork(other.stats, upTo)));
-            expect(expectedTrialWork(row.stats, upTo) * 1.005).toBeGreaterThan(top);
-        }
-    });
-
-    test('a loadout that loses the middle and wins again is named twice, not as another one', () => {
-        const stretches = winnerStretches(figures(20, [0.1, 0.35], [0, 0.4]));
-        expect(stretches.map(({ row }) => row.name)).toEqual(['A', 'B', 'A']);
-    });
-
-    test('a trial nobody worked on is not where the guild stopped', () => {
-        expect(reachedTier(held([[['Foraging', 9]], [['Foraging', 0]]])(), '/guild_skilling/foraging')).toEqual({
-            tier: 9,
-            last: true,
-        });
-        expect(reachedTier(held([[['Foraging', 0]]])(), '/guild_skilling/foraging')).toBeNull();
-    });
-
-    test('counts to the tier after the last one this trial finished on', () => {
-        lateWinner();
-        guildTrialBestLoadout.initialize(held([[['Foraging', 1]], [['Cooking', 20]]]));
-        game.modal(openWindow({ picked: 101 }).modal);
-        expect(line().textContent).toBe('Best saved loadout for this trial: Plain (picked)');
-        expect(line().title).toContain('Counted up to tier 2, where your guild stopped last time.');
-        expect(line().title).toContain('\nLucky does the most up to tier 21.');
-    });
-
-    test('says which loadout would do the most were the guild to stop at half that tier', () => {
-        lateWinner();
-        guildTrialBestLoadout.initialize(held([[['Foraging', 2]]]));
-        game.modal(openWindow({ picked: 0 }).modal);
-        expect(line().textContent).toBe('Best saved loadout for this trial: Lucky');
-        expect(line().title).toContain('\nPlain does the most up to tier 1.');
     });
 
     test('a changed sign-up redraws a frame later', async () => {
@@ -448,36 +357,6 @@ describe('the line in the sign-up window', () => {
         game.metaChanged();
         await frame();
         expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
-    });
-
-    test('takes the median of the other skilling trials, and says so', () => {
-        lateWinner();
-        guildTrialBestLoadout.initialize(
-            held([
-                [['Cooking', 4]],
-                [
-                    ['Milking', 8],
-                    ['Brewing', 5],
-                ],
-            ])
-        );
-        game.modal(openWindow().modal);
-        expect(line().title).toContain("Counted up to tier 6, about where your guild's skilling trials stop.");
-    });
-
-    test('takes the newest tier the history table has for this trial', () => {
-        const at = (cycles) => reachedTier(held(cycles)(), '/guild_skilling/foraging');
-        expect(at([[['Foraging', 9]], [['Foraging', 12]]])).toEqual({ tier: 12, last: true });
-        // The table shows a cycle whose card never said it finished, so it counts here too
-        expect(at([[['Foraging', 9]], [['Foraging', 11, false]]])).toEqual({ tier: 11, last: true });
-        expect(at([[['Foraging', 9]], [['Cooking', 3]]])).toEqual({ tier: 9, last: true });
-        expect(at([])).toBeNull();
-        expect(reachedTier(null, '/guild_skilling/foraging')).toBeNull();
-        // A week put away as another guild's
-        const record = recordOf([[['Foraging', 9]]]);
-        record.trialResults = [];
-        record.history[0] = { ...record.history[0], reason: FOREIGN_CYCLE_REASON };
-        expect(reachedTier(historyOf(record), '/guild_skilling/foraging')).toBeNull();
     });
 
     test('ranks a picked loadout of another skill or of combat, so it is not called best over a stronger one', () => {

@@ -3041,27 +3041,6 @@ describe('the panel, end to end', () => {
         expect(guildTrials.initialized).toBe(false);
     });
 
-    test('the sign-up window line is given the trial history the table shows, today included, and only this guild', async () => {
-        const line = (await import('./guild-trial-best-loadout.js')).default;
-        trialsFeature.cleanup();
-        const started = vi.spyOn(line, 'initialize');
-        await trialsFeature.initialize();
-
-        const [history] = started.mock.calls.at(-1);
-        started.mockRestore();
-        guildTrials.record.tiles = {
-            'skilling::foraging': { name: 'Foraging', kind: 'skilling', tier: 13, completed: true, samples: [] },
-            'skilling::cooking': { name: 'Cooking', kind: 'skilling', tier: 3, samples: [] },
-        };
-        const tiers = () => history()?.rows.map((row) => [row.name, row.weeks[0].tier]);
-        expect(tiers()).toEqual([['Foraging', 13]]);
-        expect(history()).toEqual(guildTrials._trialHistory(Date.now(), null, { live: true }));
-
-        guildTrials.record.guildName = 'Another guild';
-        guildTrials.record.guildId = 987654;
-        expect(history()).toBeNull();
-    });
-
     test('switching trial tracking off stops the trial meter, closing the open recording first', async () => {
         const damage = (await import('./guild-trial-damage.js')).default;
         damage.cleanup.mockClear();

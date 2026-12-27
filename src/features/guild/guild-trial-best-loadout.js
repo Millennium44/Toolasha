@@ -15,7 +15,6 @@ import { fiberFor } from '../../utils/react-click.js';
 import { trialSignup } from '../../utils/trial-signup.js';
 import { isTrialMaxxingInstalled } from '../../utils/trialmaxxing-dom.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
-import { trialFromHrid } from './guild-trials-math.js';
 
 const SETTING = 'guildTrialBestLoadout';
 const LINE_CLASS = 'mwi-trial-best-loadout';
@@ -26,7 +25,6 @@ export const TRIAL_TIER_SECONDS = Object.freeze([
     12, 13, 12, 15, 21, 16, 18, 17, 20, 22, 28, 25, 27, 29, 39, 34, 43, 48, 57, 70, 89,
 ]);
 
-const MAX_TIER = TRIAL_TIER_SECONDS.length;
 const PROFIT_SNAPSHOT_SETTING = 'loadoutSnapshot';
 const BASE_ACTION_MS = 10000;
 /** Loadouts within this share of each other do the same work */
@@ -127,93 +125,21 @@ export function trialLoadoutStats(loadoutId, skillId) {
 }
 
 /**
- * @param {Object} stats - From {@link trialLoadoutStats}
- * @param {number} [tiers] - The last tier counted
- * @returns {number} Expected work over the measured tiers up to it
- */
-export function expectedTrialWork(stats, tiers = MAX_TIER) {
-    const rates = memberTierRates(stats);
-    return TRIAL_TIER_SECONDS.slice(0, tiers).reduce((sum, seconds, index) => sum + seconds * rates[index + 1], 0);
-}
-
-/**
- * How far this guild gets in a skilling trial, read off the rows the "Trial history" table shows, so the two agree.
+ * Counted over every tier however far the guild gets: the gear that adds success adds speed or efficiency too, so the
+ * best for the whole trial is almost always the best for its first tiers (within 0.5% in 99% of random gear pairs
+ * stopped at tier 4 to 12, 96% for enhancing; 2026-12-27, talismans not in that count).
  *
- * @param {{rows: Array<Object>}|null|undefined} history - From `trialResultsHistory`, the running cycle's finished
- *   trials included; null for a record of another guild
- * @param {string} trialHrid - The window's trial
- * @returns {{tier: number, last: boolean}|null} The tier this trial ended on last (`last`), else the median of the
- *   guild's skilling trials; null without either
+ * @param {Object} stats - From {@link trialLoadoutStats}
+ * @returns {number} Expected work over the measured tiers
  */
-export function reachedTier(history, trialHrid) {
-    const reached = [];
-    for (const row of history?.rows || []) {
-        if (row.kind !== 'skilling') continue;
-        // Newest first. Tier 0 is a trial nobody worked on, which says nothing about how far the guild gets
-        const tiers = row.weeks.map((week) => week.tier).filter((tier) => tier > 0);
-        if (tiers.length && row.trial === trialFromHrid(trialHrid)?.key) return { tier: tiers[0], last: true };
-        reached.push(...tiers);
-    }
-    if (!reached.length) return null;
-    reached.sort((x, y) => x - y);
-    const middle = (reached.length - 1) / 2;
-    return { tier: Math.floor((reached[Math.floor(middle)] + reached[Math.ceil(middle)]) / 2), last: false };
+export function expectedTrialWork(stats) {
+    const rates = memberTierRates(stats);
+    return TRIAL_TIER_SECONDS.reduce((sum, seconds, index) => sum + seconds * rates[index + 1], 0);
 }
 
 /** Whether two work figures are the same work */
 function sameWork(a, b) {
     return Math.max(a, b) / Math.min(a, b) - 1 < EQUAL_SHARE;
-}
-
-/** The loadouts by expected work up to a tier, most first; equals keep their order */
-function rankTo(rows, tiers) {
-    return rows.map((row) => ({ ...row, work: expectedTrialWork(row.stats, tiers) })).sort((a, b) => b.work - a.work);
-}
-
-/** Whether a loadout is among the best up to a tier */
-function winsAt(rows, id, tiers) {
-    const ranked = rankTo(rows, tiers);
-    return sameWork(ranked.find((row) => row.id === id).work, ranked[0].work);
-}
-
-/**
- * For a guild whose stopping tier is not known: which loadout does the most up to each tier.
- * @param {Array<{id: string, name: string, stats: Object}>} rows - The loadouts
- * @returns {Array<{row: Object, upTo: number}>|null} One entry per run of tiers, in order; null when one loadout
- *   wins wherever the trial stops
- */
-export function winnerStretches(rows) {
-    const stretches = [];
-    const always = new Set(rows.map((row) => row.id));
-    for (let tiers = 1; tiers <= MAX_TIER; tiers++) {
-        for (const id of always) if (!winsAt(rows, id, tiers)) always.delete(id);
-        const current = stretches.at(-1);
-        if (current && winsAt(rows, current.row.id, tiers)) current.upTo = tiers;
-        else stretches.push({ row: rankTo(rows, tiers)[0], upTo: tiers });
-    }
-    return always.size ? null : stretches;
-}
-
-/** "A up to tier 4, B up to tier 10, C beyond"; a different loadout of the same name says so */
-function stretchText(stretches) {
-    return stretches
-        .map(({ row, upTo }, index) => {
-            const twin = stretches.slice(0, index).some((past) => past.row.name === row.name && past.row.id !== row.id);
-            const name = twin ? `another loadout named ${row.name}` : row.name;
-            return index === stretches.length - 1 ? `${name} beyond` : `${name} up to tier ${upTo}`;
-        })
-        .join(', ');
-}
-
-/** What the hover says about how far the count goes */
-function reachText(rows, reach, named) {
-    if (!reach) return 'How far your guild gets is not known yet.';
-    const counted = Math.min(MAX_TIER, reach.tier + 1);
-    const where = reach.last ? 'where your guild stopped last time' : "about where your guild's skilling trials stop";
-    const elsewhere = [MAX_TIER, Math.max(1, Math.floor(reach.tier / 2))]
-        .filter((tiers) => !winsAt(rows, named.id, tiers))
-        .map((tiers) => `\n${rankTo(rows, tiers)[0].name} does the most up to tier ${tiers}.`);
-    return `Counted up to tier ${counted}, ${where}.${elsewhere.join('')}`;
 }
 
 /**
@@ -296,10 +222,9 @@ function signedUpLoadout(trialHrid) {
 /**
  * The line and its hover for the window, or null when there is nothing to say or something is not loaded.
  * @param {Element} modal - The window
- * @param {Function|null} [trialHistory] - Gives the guild's trial history, see {@link reachedTier}
  * @returns {{text: string, title: string, picker: Element|null}|null}
  */
-export function bestLoadoutLine(modal, trialHistory = null) {
+export function bestLoadoutLine(modal) {
     const store = loadoutSnapshot();
     const loadouts = dataManager.characterData?.characterLoadoutMap;
     if (dataManager.isCharacterSwitching || !store?.snapshotsReady || !loadouts) return null;
@@ -323,23 +248,17 @@ export function bestLoadoutLine(modal, trialHistory = null) {
         .sort((a, b) => (store.snapshots[a]?.ordinal || 0) - (store.snapshots[b]?.ordinal || 0))
         .map((id) => {
             const stats = store.snapshots[id] && trialLoadoutStats(id, skillId);
-            return stats ? { id, name: store.snapshots[id].name, stats } : null;
+            return stats ? { id, name: store.snapshots[id].name, work: expectedTrialWork(stats) } : null;
         })
-        .filter((row) => row && expectedTrialWork(row.stats) > 0);
+        .filter((row) => row?.work > 0);
     if (!rows.length) return null;
 
-    const reach = reachedTier(trialHistory?.(), view.trialHrid);
-    const ranked = rankTo(rows, reach ? Math.min(MAX_TIER, reach.tier + 1) : MAX_TIER);
+    const ranked = rows.sort((a, b) => b.work - a.work);
     const best = ranked[0];
     const picked = ranked.find((row) => row.id === pickedId);
-    const stretches = reach ? null : winnerStretches(rows);
 
-    // The one the line calls best: the picked one where it does the same work
-    const named = picked && sameWork(picked.work, best.work) ? picked : best;
     let text = `Best saved loadout for this trial: ${best.name}`;
-    if (stretches) {
-        text = stretchText(stretches);
-    } else if (named === picked) {
+    if (picked && sameWork(picked.work, best.work)) {
         text = `Best saved loadout for this trial: ${picked.name} (picked)`;
     } else if (picked) {
         const more = `${Math.max(1, Math.round((best.work / picked.work - 1) * 100))}% more work than`;
@@ -356,7 +275,7 @@ export function bestLoadoutLine(modal, trialHistory = null) {
     });
     return {
         text,
-        title: `${list.join('\n')}\n\n${reachText(rows, reach, named)}\n${HELP_TEXT}`,
+        title: `${list.join('\n')}\n\n${HELP_TEXT}`,
         picker: view.picker,
     };
 }
@@ -368,7 +287,6 @@ class GuildTrialBestLoadout {
         this.node = null;
         this.observer = null;
         this.watched = null;
-        this.trialHistory = null;
         this.frame = null;
         this.onVisible = null;
         this.redraw = () => this.schedule();
@@ -376,11 +294,9 @@ class GuildTrialBestLoadout {
 
     /**
      * Follow the sign-up window and everything that can change its line
-     * @param {Function|null} [trialHistory] - Gives the guild's trial history, see {@link reachedTier}
      */
-    initialize(trialHistory = null) {
+    initialize() {
         if (this.unregister.length) return;
-        this.trialHistory = trialHistory;
         this.unregister.push(
             domObserver.onClass('GuildTrialBestLoadout', 'GuildPanel_signupModal', (modal) => this._attach(modal))
         );
@@ -490,7 +406,7 @@ class GuildTrialBestLoadout {
     }
 
     _draw() {
-        const line = bestLoadoutLine(this.modal, this.trialHistory);
+        const line = bestLoadoutLine(this.modal);
         if (!line) {
             this._removeNode();
             return;
@@ -543,7 +459,6 @@ class GuildTrialBestLoadout {
         for (const off of this.unregister.splice(0)) off();
         this.remove();
         this.observer = null;
-        this.trialHistory = null;
     }
 }
 
