@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A warning when a saved loadout is faster than your gear
+
+Gathering and production panels say when a loadout saved for the skill does at least 3% more actions per hour than the gear you would start with, or are wearing while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+
 ### Two tabs or a sync no longer drop each other's records
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
@@ -104,9 +108,14 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
-### A warning when a saved loadout is faster than your gear
+### Two switches work without a reload
 
-Gathering and production panels say when a loadout saved for the skill does at least 3% more actions per hour than the gear you would start with, or are wearing while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+- Turning "Show best crafting plan" on or off works right away while the guided walk or merged crafting walk is on.
+- Turning off the finished-listings-only Marketplace badge puts the game's own count back right away.
+
+### Tighter profit ranges for dungeons you always clear
+
+In dungeons your build clears every time, the Upgrade tab's profit ± is several times narrower on longer runs, so fewer real gains read "within noise".
 
 ### Restoring a backup is safer
 

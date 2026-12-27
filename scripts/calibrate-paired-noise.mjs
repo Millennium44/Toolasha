@@ -24,7 +24,8 @@
  * Usage (from the repo root; plain node, no vitest):
  *   node scripts/calibrate-paired-noise.mjs run --scenario zone --k 24 --hours 100 --out <dir>
  *   node scripts/calibrate-paired-noise.mjs summarize <dir>
- * `run` options: --scenario (zone, zone-noboss, zone-null, dungeon, party, identical-zone, identical-party, identical-dungeon;
+ * `run` options: --scenario (zone, zone-noboss, zone-null, dungeon, dungeon-clear, dungeon-crush, dungeon-rare-fail,
+ * dungeon-rare-gain, dungeon-party, dungeon-slight, party, identical-zone, identical-party, identical-dungeon;
  * comma list), --k (pairs, default 10), --hours (default 100), --from (first replicate index, default 0: replicate
  * i runs on seed 1000 + 7919 i, so a second invocation with --from continues the same sequence), --out (directory
  * for the per-replicate rows, default <os tmpdir>/toolasha-calibration). Each replicate is one JSON line in
@@ -351,6 +352,17 @@ function dto({ hrid = 'player1', weaponLevel = 5, houseLevel = 3, plateLevel = 2
     };
 }
 
+/** A build that never wipes in the dungeon */
+const sturdy = (opts) => ({ ...dto(opts), staminaLevel: 190, defenseLevel: 170, intelligenceLevel: 140 });
+
+/** A build that wipes now and then */
+const shaky = (opts) => ({ ...dto(opts), staminaLevel: 132, defenseLevel: 122, intelligenceLevel: 100 });
+
+/** A build the dungeon barely slows */
+const crusher = (opts) => ({ ...sturdy(opts), attackLevel: 250, meleeLevel: 260, staminaLevel: 250 });
+
+const sturdyMates = () => [sturdy({ hrid: 'player2' }), sturdy({ hrid: 'player3', weaponLevel: 8 })];
+
 /** Two teammates beside the analysed player1: one sturdier, one weaker (so monsters' targeting spreads the hits) */
 const teammates = () => [
     dto({ hrid: 'player2', weaponLevel: 8, plateLevel: 6, stamina: 130 }),
@@ -370,6 +382,22 @@ const SCENARIOS = {
     'zone-null': { zone: ZONE, baseline: () => [dto()], candidate: () => [dto()], seedOffset: 1 },
     // (b) a solo dungeon, weapon +1
     dungeon: { zone: DUNGEON, baseline: () => [dto()], candidate: () => [dto({ weaponLevel: 6 })] },
+    // The same dungeon cleared every attempt: income arrives in one lump per completed run (#1629)
+    'dungeon-clear': { zone: DUNGEON, baseline: () => [sturdy()], candidate: () => [sturdy({ weaponLevel: 6 })] },
+    // ...and by a build so far past it that every wave takes nearly the same time
+    'dungeon-crush': { zone: DUNGEON, baseline: () => [crusher()], candidate: () => [crusher({ weaponLevel: 11 })] },
+    // ...and by one that fails a run now and then, so replicates fall on both sides of the no-wipe rule
+    'dungeon-rare-fail': { zone: DUNGEON, baseline: () => [shaky()], candidate: () => [shaky({ weaponLevel: 6 })] },
+    // The same build against an upgrade whose gain is mostly fewer wipes
+    'dungeon-rare-gain': { zone: DUNGEON, baseline: () => [shaky()], candidate: () => [shaky({ plateLevel: 5 })] },
+    // A party of three that clears every attempt
+    'dungeon-party': {
+        zone: DUNGEON,
+        baseline: () => [sturdy(), ...sturdyMates()],
+        candidate: () => [sturdy({ weaponLevel: 6 }), ...sturdyMates()],
+    },
+    // A change far smaller than a level: the two runs stay close to each other
+    'dungeon-slight': { zone: DUNGEON, baseline: () => [crusher()], candidate: () => [crusher({ plateLevel: 3 })] },
     // (c) a party of three in the zone, player1's weapon +1
     party: {
         zone: ZONE,

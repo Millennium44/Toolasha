@@ -35,6 +35,7 @@ import {
 } from './combat-sim-adapter.js';
 import { runSimulation, runLabyrinthSimulation, getMaxWorkers } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
+import { TIME_CHUNKS_PER_RUN } from './engine/time-chunks.js';
 import { buildBuffDrinkPools, estimateFoodSimCount, runFoodOptimization } from './food-optimizer.js';
 import { clearsNoiseAsImprovement, isUnrankedSwap } from './upgrade-fold.js';
 import {
@@ -8459,6 +8460,76 @@ export function chunkProfits(result, metrics, { gameData, playerHrid, hours, pri
     return profits;
 }
 
+/** Fewest dungeon completions in EACH run before profit is measured per completion (see {@link completionProfitSpread}) */
+export const PAIRED_MIN_COMPLETIONS = 5;
+
+/**
+ * Variance of the difference of two runs' completion counts that comes from where the clock stops them, in
+ * completions². Each run is paid for whole completions only, so where it stops adds at most a variance of 1/4 to its
+ * count, and two runs gone out of step add one each.
+ */
+export const COMPLETION_CUT_VARIANCE = 0.5;
+
+/**
+ * The paired spread of the profit difference of two dungeon runs that never wiped (#1629).
+ *
+ * A dungeon pays in one lump per completion, so a time chunk holds a whole reward or none, and two runs a little out
+ * of step put the same reward in different chunks: a spread far wider than the difference's real one. With no wipes
+ * every completion is the same number of waves, so each run's completion income (chests less keys) is shared over
+ * its chunks by the waves fought in them, which leaves its total as it was. What that cannot see is the clock
+ * cutting the last completion, added as {@link COMPLETION_CUT_VARIANCE} completions of the dearer reward (nothing
+ * when both runs fought the same fights, which are cut at the same place).
+ *
+ * It replaces the time-chunk spread even where that one came out narrower: with lumpy rewards a narrow one is luck
+ * of where the chunk edges fell, and it fell under the real spread on short runs.
+ *
+ * Null, leaving the time-chunk spread alone, unless both are dungeons with no failed run and at least
+ * {@link PAIRED_MIN_COMPLETIONS} completions, each from one worker: a run split over workers is cut once per worker,
+ * and has more than {@link TIME_CHUNKS_PER_RUN} chunks.
+ * @param {Array<Object>} results - The two SimResults, baseline first
+ * @param {Array<[Object, Object]>} pairs - From {@link pairedTimeChunks}
+ * @param {Array<Array<number>>} profits - Each run's {@link chunkProfits}
+ * @param {boolean} sameFights - Whether every chunk of both runs fought the same
+ * @param {Object} pricing - As {@link chunkProfits} takes it
+ * @returns {{variance: number, df: number}|null} Variance in gold² of the two whole runs' difference
+ */
+function completionProfitSpread(
+    results,
+    pairs,
+    profits,
+    sameFights,
+    { gameData, playerHrid, priceCache, saleTaxRate }
+) {
+    const counted = (result) =>
+        result.isDungeon === true && result.dungeonsFailed === 0 && result.dungeonsCompleted >= PAIRED_MIN_COMPLETIONS;
+    if (!results.every(counted) || pairs.length > TIME_CHUNKS_PER_RUN) return null;
+
+    const options = { ...(priceCache ? { priceCache } : {}) };
+    if (Number.isFinite(saleTaxRate)) options.saleTaxRate = saleTaxRate;
+    let dearest = 0;
+    const spread = results.map((result, side) => {
+        // The run's completion income alone: no drink or food cost, keys included
+        const whole = { ...result, consumablesUsed: {} };
+        const income = calculateSimRevenue(whole, gameData, playerHrid, 1, options).netPerHour;
+        const waves = pairs.reduce((sum, pair) => sum + (Number(pair[side].encounters) || 0), 0);
+        if (!Number.isFinite(income) || !(waves > 0)) return null;
+        dearest = Math.max(dearest, Math.abs(income / result.dungeonsCompleted));
+        return pairs.map((pair, i) => {
+            const paidIn = (Number(pair[side].dungeons) || 0) / result.dungeonsCompleted;
+            const foughtIn = (Number(pair[side].encounters) || 0) / waves;
+            return profits[side][i] + income * (foughtIn - paidIn);
+        });
+    });
+    if (spread.includes(null)) return null;
+
+    const totalTime = pairs.reduce((sum, [b]) => sum + Number(b.t), 0);
+    const diffs = pairs.map((_, i) => spread[1][i] - spread[0][i]);
+    const whole = diffs.reduce((sum, d) => sum + d, 0);
+    const { variance, df } = pairedSpread(pairs.map(([b], i) => diffs[i] - (Number(b.t) / totalTime) * whole));
+    const cut = sameFights ? 0 : COMPLETION_CUT_VARIANCE * dearest ** 2;
+    return { variance: variance + cut, df };
+}
+
 /** Whether two tallies of numbers hold the same value under every key (a missing key reads 0) */
 function sameTally(a, b) {
     for (const key of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
@@ -8478,7 +8549,8 @@ function sameTally(a, b) {
  * measured as it is. The same holds with the seed off (independent windows, plain batch means).
  *
  * - DPS, EXP and encounters are ratios of the two runs' totals, judged on `c − R·b` per window ({@link ratioNoisePct}).
- * - Profit is a gold difference, sized against `profitScale(baseline)` as `significantDeltas` reads it.
+ * - Profit is a gold difference, sized against `profitScale(baseline)` as `significantDeltas` reads it. For two
+ *   dungeon runs that never wiped, the per-completion spread instead ({@link completionProfitSpread}).
  * - Deaths are measured this way only with at least {@link PAIRED_MIN_DEATHS} in each run. Rarer deaths keep the
  *   count test, and their error becomes the count test's own (√(a+b) deaths, in percent of the baseline's), so the
  *   ± printed beside them is the one the verdict used. Runs whose every window dealt the same damage, met the same
@@ -8554,7 +8626,15 @@ export function pairedDeltaNoise(baselineResult, upgradedResult, playerHrid, pai
         const totalTime = pairs.reduce((sum, [b]) => sum + Number(b.t), 0);
         const diffs = pairs.map((_, i) => profitsB[i] - profitsA[i]);
         const whole = diffs.reduce((sum, d) => sum + d, 0);
-        const { variance, df } = pairedSpread(pairs.map(([b], i) => diffs[i] - (Number(b.t) / totalTime) * whole));
+        const byTime = pairedSpread(pairs.map(([b], i) => diffs[i] - (Number(b.t) / totalTime) * whole));
+        const byCompletion = completionProfitSpread(
+            [baselineResult, upgradedResult],
+            pairs,
+            [profitsA, profitsB],
+            sameFights,
+            pricing
+        );
+        const { variance, df } = byCompletion || byTime;
         const goldPerHour = Math.sqrt(variance) / (totalTime / (3600 * 1e9));
         const scale = profitScale({
             profit: base?.profitPerHour,
