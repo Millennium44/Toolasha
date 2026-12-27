@@ -418,6 +418,8 @@ class LabyrinthRunLedger {
         this.state = { phase: 'unknown', run: null };
         /** What this page knows of the kept record, for the run it follows (see `_followKept`) */
         this.kept = null;
+        /** Endings not known to be in the ring yet, `{ended, takenIn, owned, busy}` (see `_file`) */
+        this.unfiled = new Set();
         this.unregister = null;
         this.recorded = new Set();
         /** Whose endings the record in memory holds; a change means forget them first */
@@ -469,6 +471,7 @@ class LabyrinthRunLedger {
         this.kept = null;
         this.stateOwner = null;
         this.recorded.clear();
+        this.unfiled.clear();
         clearLiveFloor();
         setLedgerRecording(false);
     }
@@ -498,6 +501,7 @@ class LabyrinthRunLedger {
             this.state = { phase: 'unknown', run: null };
             this.kept = null;
             this.recorded.clear();
+            this.unfiled.clear();
             this.stateOwner = owner;
         }
 
@@ -508,11 +512,28 @@ class LabyrinthRunLedger {
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
             const takenIn = this.kept?.ready === true;
-            this._bank(ended, takenIn, this._owned(owner)).catch((error) =>
-                console.error('[LabyrinthRunLedger] Recording a run ending failed:', error)
-            );
+            this.unfiled.add({ ended, takenIn, owned: this._owned(owner), busy: false });
         }
+        for (const entry of this.unfiled) this._file(entry);
         if (owner) this._followKept(before);
+    }
+
+    /**
+     * Try once to get an ending into the ring; one that fails is tried again on the next sighting. Until it is in, the
+     * run that came after is held in memory only (`_writeKept`), since its record would replace what is kept of this
+     * one. Never rejects.
+     * @param {{ended: Object, takenIn: boolean, owned: Object, busy: boolean}} entry - One of `this.unfiled`
+     */
+    async _file(entry) {
+        if (entry.busy) return;
+        entry.busy = true;
+        try {
+            if (await this._bank(entry.ended, entry.takenIn, entry.owned)) this.unfiled.delete(entry);
+        } catch (error) {
+            console.error('[LabyrinthRunLedger] Recording a run ending failed:', error);
+        }
+        entry.busy = false;
+        if (this.kept?.ready) this._keepRun(this.kept);
     }
 
     /**
@@ -581,7 +602,10 @@ class LabyrinthRunLedger {
             ) {
                 const { at, walking: _walking, ...rest } = held;
                 this.recorded.add(held.key);
-                await this._bank({ ...rest, endedAt: at, endedByInference: true }, true, kept.owned);
+                const ended = { ...rest, endedAt: at, endedByInference: true };
+                const entry = { ended, takenIn: true, owned: kept.owned, busy: false };
+                this.unfiled.add(entry);
+                await this._file(entry);
                 if (this.kept !== kept) return;
             }
         }
@@ -607,6 +631,8 @@ class LabyrinthRunLedger {
      * @returns {Promise<boolean>} False when a write was due and failed
      */
     async _writeKept(kept) {
+        // The record may still be the only copy of an earlier run
+        if (this.unfiled.size) return true;
         const { run, grid } = this.state;
         if (!run || !kept.stamp || typeof storage.update !== 'function') return true;
         const { [grid?.floor]: walking = null, ...finished } = run.floors || {};
@@ -635,11 +661,12 @@ class LabyrinthRunLedger {
      * @param {Object} ended - The ending
      * @param {string} key - The storage key of its character's run in progress
      * @param {boolean} takenIn - Whether the run already holds what was kept before this page opened
-     * @returns {Promise<Object>}
+     * @returns {Promise<Object|null>} Null when the record could not be read
      */
     async _withKept(ended, key, takenIn) {
         const read = await storage.tryGet(key, STORE);
-        const held = usableRecord(read?.value);
+        if (!read) return null;
+        const held = usableRecord(read.value);
         if (!held || !sameStamp(held.key, ended.key)) return ended;
         if (!takenIn) return resumeRun(ended, held);
         return { ...ended, floors: mergeFloors(held.floors, ended.floors) };
@@ -676,15 +703,20 @@ class LabyrinthRunLedger {
      * @param {Object} ended - The ending
      * @param {boolean} takenIn - See `_withKept`
      * @param {{owner: string|null, ringKey: string, openKey: string}} owned - From `_owned`
+     * @returns {Promise<boolean>} Whether the ring is known to hold the run. A run already in it counts, so a write
+     *   whose answer was lost is not filed twice
      */
     async _bank(ended, takenIn, { owner, ringKey, openKey }) {
         const run = owner ? await this._withKept(ended, openKey, takenIn) : ended;
+        // Filed without the floors kept for it, the run would lose them when the record is cleared
+        if (!run) return false;
         const switched = (dataManager.getCurrentCharacterId?.() || null) !== owner;
-        if (!(await (switched ? this._appendUnder(ringKey, run) : this._append(run)))) return;
+        if (!(!switched && (await this._append(run))) && !(await this._ensureUnder(ringKey, run))) return false;
         dataManager.emit('labyrinth_run_recorded', { key: ringKey });
         // Only now that the ring has it: until then the record is the copy a reload would file
-        if (!owner || typeof storage.update !== 'function') return;
+        if (!owner || typeof storage.update !== 'function') return true;
         await storage.update(openKey, (held) => (sameStamp(held?.key, run.key) ? null : undefined), STORE);
+        return true;
     }
 
     /**
@@ -730,6 +762,23 @@ class LabyrinthRunLedger {
             STORE
         );
         return Boolean(result?.written);
+    }
+
+    /**
+     * `_appendUnder` told apart from a failure when the stored ring already has the run. `_append` answers false for
+     * both, and after a failed write its memory holds a run the store does not.
+     * @param {string} key - The ring's storage key
+     * @param {Object} ended - The ending
+     * @returns {Promise<boolean>} Whether the stored ring has the run
+     */
+    async _ensureUnder(key, ended) {
+        if (typeof storage.update !== 'function') return false;
+        const result = await storage.update(
+            key,
+            (current) => foldEnding(Array.isArray(current) ? current : [], ended) ?? undefined,
+            STORE
+        );
+        return Boolean(result);
     }
 
     /**

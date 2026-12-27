@@ -5,7 +5,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { buildLabyrinthUpdated } from '../../__fixtures__/wire/labyrinth.js';
 
-const disk = vi.hoisted(() => ({ map: new Map(), failWrites: false, failKey: null, failReads: false, gate: null }));
+const disk = vi.hoisted(() => ({
+    map: new Map(),
+    failWrites: false,
+    failKey: null,
+    loseAnswer: null,
+    failReads: false,
+    gate: null,
+}));
 const game = vi.hoisted(() => ({ characterId: 'char1', seed: null, ws: {}, told: [] }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -20,12 +27,14 @@ vi.mock('../../core/storage.js', () => ({
         set: async (key, value) => {
             if (disk.failWrites || key === disk.failKey) return false;
             disk.map.set(key, structuredClone(value));
+            if (key === disk.loseAnswer) return false;
             return true;
         },
         update: async (key, mutate) => {
-            if (disk.failWrites) return null;
+            if (disk.failWrites || key === disk.failKey) return null;
             const next = mutate(structuredClone(disk.map.get(key)), disk.map.has(key));
             if (next !== undefined) disk.map.set(key, structuredClone(next));
+            if (key === disk.loseAnswer) return null;
             return { written: next !== undefined, value: next };
         },
         delete: async (key) => disk.map.delete(key),
@@ -150,7 +159,7 @@ const FLOOR = {
 
 beforeEach(() => {
     disk.map.clear();
-    Object.assign(disk, { failWrites: false, failKey: null, failReads: false, gate: null });
+    Object.assign(disk, { failWrites: false, failKey: null, loseAnswer: null, failReads: false, gate: null });
     game.characterId = 'char1';
     game.told = [];
 });
@@ -449,10 +458,10 @@ describe('a labyrinth run across a reload', () => {
         disk.failKey = 'labyrinthRunLedger_char1';
         await walk();
         await end();
-        disk.failKey = null;
         world = { startedAt: NEXT_RUN, floor: 1, torch: 85, beacon: 9, tokens: 0, rows: FRESH };
         send();
         await settle();
+        disk.failKey = null;
         await end();
         const run = ring().find((one) => one.key === NEXT_RUN);
         expect(run.floors[1]).toMatchObject({ partial: true, beacons: 0 });
@@ -536,5 +545,103 @@ describe('a labyrinth run across a reload', () => {
         expect(ring('char2')).toEqual([]);
         expect(wholes(ring('char1')[0])).toEqual([1]);
         expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    const RING = 'labyrinthRunLedger_char1';
+    const byKey = (key) => ring().filter((run) => run.key === key);
+    const fresh = (startedAt) => ({ startedAt, floor: 1, torch: 85, beacon: 9, tokens: 0, rows: FRESH });
+
+    test.each(['watched to its end', 'ended with no page open'])(
+        'a run that was %s and cannot be filed is not replaced by the next one, and is filed once it can be',
+        async (how) => {
+            await begin();
+            await walk();
+            disk.failKey = RING;
+            if (how === 'watched to its end') await end();
+            world = fresh(NEXT_RUN);
+            if (how === 'ended with no page open') await load();
+            else send();
+            await settle();
+            await walk();
+            expect(ring()).toEqual([]);
+            expect(disk.map.get(OPEN)).toMatchObject({ key: RUN, floors: { 1: FLOOR } });
+            // One message later, with no floor closing: the old run is in the ledger and the new one is kept
+            disk.failKey = null;
+            send({ torch: world.torch - 1 });
+            await settle();
+            expect(byKey(RUN)).toHaveLength(1);
+            expect(byKey(RUN)[0]).toMatchObject({ spent: { torch: 7 }, floors: { 1: FLOOR } });
+            expect(disk.map.get(OPEN)).toMatchObject({ key: NEXT_RUN, floors: { 1: FLOOR } });
+            await end();
+            expect(ring()).toHaveLength(2);
+        }
+    );
+
+    test('a reload while the old run cannot be filed still has it to file', async () => {
+        await begin();
+        await walk();
+        disk.failKey = RING;
+        await end();
+        world = fresh(NEXT_RUN);
+        send();
+        await walk();
+        disk.failKey = null;
+        await load();
+        expect(byKey(RUN)).toHaveLength(1);
+        expect(wholes(byKey(RUN)[0])).toEqual([1]);
+    });
+
+    test('a ledger write that landed without its answer is not filed twice, and is tried once a message', async () => {
+        await begin();
+        await walk();
+        disk.loseAnswer = RING;
+        await end();
+        expect(ring()).toHaveLength(1);
+        expect(disk.map.get(OPEN)).toMatchObject({ key: RUN });
+        const tries = vi.spyOn(page, '_bank');
+        world = fresh(NEXT_RUN);
+        send();
+        await settle();
+        expect(tries).toHaveBeenCalledTimes(1);
+        disk.loseAnswer = null;
+        send();
+        await settle();
+        send();
+        await settle();
+        expect(tries).toHaveBeenCalledTimes(2);
+        expect(ring()).toHaveLength(1);
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    test('an ending whose kept floors cannot be read waits for them', async () => {
+        await begin();
+        await walk();
+        disk.failReads = true;
+        await load();
+        await end();
+        expect(ring()).toEqual([]);
+        disk.failReads = false;
+        game.ws.labyrinth_updated(over());
+        await settle();
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 7 }, floors: { 1: FLOOR } });
+    });
+
+    test('messages that come while an ending is being filed do not start a second filing', async () => {
+        await begin();
+        await walk();
+        const tries = vi.spyOn(page, '_bank');
+        let open;
+        disk.gate = new Promise((resolve) => (open = resolve));
+        await end();
+        world = fresh(NEXT_RUN);
+        send();
+        send();
+        await settle();
+        expect(tries).toHaveBeenCalledTimes(1);
+        disk.gate = null;
+        open();
+        await settle();
+        expect(ring()).toHaveLength(1);
     });
 });
