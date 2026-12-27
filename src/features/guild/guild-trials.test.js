@@ -94,6 +94,10 @@ vi.mock('../../core/dom-observer.js', () => ({
         },
     },
 }));
+// Prices books through the market, which this suite has no part of; it has its own suite
+vi.mock('./guild-trial-tm-abilities.js', () => ({
+    default: { initialize: () => {}, refresh: () => {}, remove: () => {}, cleanup: () => {} },
+}));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (type, handler) => {

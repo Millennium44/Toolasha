@@ -112,6 +112,7 @@ import {
     gameStatusRow,
     inTrialMaxxingAddition,
     isTrialMaxxingNode,
+    pastCombatAssignment,
     rowUnderTrialMaxxingIntro,
     textOutsideTrialMaxxing,
     trialMaxxingIntro,
@@ -151,6 +152,7 @@ import {
 import guildTrialDamage, { attributionCoverage, encounterOf, encounterOfMonster } from './guild-trial-damage.js';
 import guildTrialSkilling from './guild-trial-skilling.js';
 import guildTrialStatsModal from './guild-trial-stats-modal.js';
+import guildTrialTmAbilities from './guild-trial-tm-abilities.js';
 import guildLoadoutCapture from './guild-loadout-capture.js';
 import guildTrialRecorder, {
     buildTrialExport,
@@ -2808,7 +2810,7 @@ export function placeTrialBlock(root, card, block, name = '') {
         if (name && !block.querySelector('.mwi-trial-block-heading')) {
             block.insertAdjacentHTML('afterbegin', trialBlockHeading(name));
         }
-        anchor.insertAdjacentElement('afterend', block);
+        pastCombatAssignment(anchor).insertAdjacentElement('afterend', block);
         return 'after-container';
     };
 
@@ -2911,11 +2913,14 @@ export function blockNearAnchor(block, anchor, root = null) {
     if (root) {
         const escaped = escapeSquashingRows(root, anchor);
         // Nested in a squashing row: the block belongs after that row, full width
-        if (escaped !== anchor) return escaped.nextElementSibling === block;
+        if (escaped !== anchor) return pastCombatAssignment(escaped).nextElementSibling === block;
     }
+    // Another script's assignment box, and our list under it, may stand between
+    const follows = (el) => Boolean(el) && pastCombatAssignment(el).nextElementSibling === block;
     return (
         anchor.nextElementSibling === block ||
-        anchor.parentElement?.nextElementSibling === block ||
+        follows(anchor) ||
+        follows(anchor.parentElement) ||
         anchor.contains(block)
     );
 }
@@ -3276,6 +3281,7 @@ class GuildTrials {
         guildTrialSkilling.initialize();
         guildTrialStatsModal.initialize();
         guildTrialAlerts.initialize?.();
+        guildTrialTmAbilities.initialize();
         guildTrialRecorder.initialize(this.guildName);
         // Saved trials for the damage board's History — trial-history.js
         trialHistory.start();
@@ -3446,6 +3452,7 @@ class GuildTrials {
         this._rescrubOnGameData();
         const el = findTrialsRoot();
         if (el?.isConnected) this._render(el);
+        guildTrialTmAbilities.refresh();
     }
 
     /**
@@ -3460,6 +3467,7 @@ class GuildTrials {
             this._armSampler();
         }
         this._render(el);
+        guildTrialTmAbilities.refresh();
         // Every tab of the guild panel, not only the trial ones — `el` is null
         // off it, but the panel and its own tab strip are still on screen
         this._ensureScoreboardTabButton();
@@ -3511,6 +3519,7 @@ class GuildTrials {
             document.querySelectorAll(`.${CSS_CLASS}`).forEach((el) => el.remove());
             restoreFightGrids();
             this.blockHtml.clear();
+            guildTrialTmAbilities.remove();
             guildTrialScoreboard.close?.();
             // The departing character's closed board is theirs: the arriving
             // one's is read back with their record, and nothing auto-opens
@@ -7485,6 +7494,7 @@ class GuildTrials {
         // up, so a guild-chat line could still raise a "trial has begun" alert for
         // a feature the player had turned off.
         guildTrialAlerts.cleanup?.();
+        guildTrialTmAbilities.cleanup();
         // Before the capture's own teardown: the skills tracker's `offCaptured`
         // handle is a subscription *to* `guildLoadoutCapture`, so it gives it
         // back while there is still something to give it back to. Nothing else

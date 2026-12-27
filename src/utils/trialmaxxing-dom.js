@@ -20,6 +20,11 @@
  * - its own list of who has not signed up (`.tm-trial-check-list[data-list="signup"]`), for which its styles
  *   hide ours and, folded, the row holding ours. It can read "everyone is signed up" with no roster to go on.
  *
+ * - its box of this character's combat assignment on the Trials tab (`#tm-combat-assignment-panel`), with one
+ *   sprite icon per assigned ability. In its list form it keeps the box directly after the tile grid, in its
+ *   compact form directly after the grid's last tile, and moves it back when anything is between. So whatever is
+ *   ours goes after the box, never before it.
+ *
  * Without TrialMaxxing none of these exist and nothing here does anything.
  */
 
@@ -59,6 +64,9 @@ const STYLE_ID = 'mwi-beside-trialmaxxing';
 /** Sort value hidden at the start of a cell, or the mark in a header */
 const HIDDEN_ATTR = 'data-mwi-sort-value';
 const SORT_ICON = '.mwi-col-sort-icon';
+const ASSIGNMENT_ID = 'tm-combat-assignment-panel';
+/** Our list of unlearned abilities, which stands directly after its assignment box */
+export const TM_ABILITIES_CLASS = 'mwi-tm-abilities';
 
 /**
  * Whether TrialMaxxing runs on this page. It adds its style and a page object as it starts, on every page and
@@ -280,4 +288,40 @@ export function syncTrialMaxxingTable(el, cssPrefix) {
             setHidden(cell, theirs ? `${value};` : null);
         }
     });
+}
+
+/** @returns {HTMLElement|null} Its combat assignment box, while it is on the page */
+export function combatAssignmentPanel() {
+    return document.getElementById(ASSIGNMENT_ID);
+}
+
+/**
+ * The sprite fragments of the ability icons in its assignment box, in order. Read off the icons and never the
+ * text, so any language works. Other sheets (gear, talismans) are not abilities and are left out.
+ * @param {Element} panel - The box
+ * @returns {string[]} e.g. `['fireball', 'heal']`, unchecked against the game's abilities
+ */
+export function assignedAbilityFragments(panel) {
+    const fragments = [];
+    for (const use of panel.querySelectorAll('svg[role="img"] > use')) {
+        const href = use.getAttribute('href') || use.getAttribute('xlink:href') || '';
+        const [sheet, fragment] = href.split('#');
+        if (sheet.includes('abilities_sprite') && fragment) fragments.push(fragment);
+    }
+    return fragments;
+}
+
+/**
+ * @param {Element} el - An element of the game's
+ * @returns {Element} The last of its assignment box and our list following `el`, or `el` without them. A block of
+ *   ours goes after this: between `el` and the box it would be pushed out again, every time.
+ */
+export function pastCombatAssignment(el) {
+    let last = el;
+    let next = last.nextElementSibling;
+    while (next && (next.id === ASSIGNMENT_ID || next.classList.contains(TM_ABILITIES_CLASS))) {
+        last = next;
+        next = last.nextElementSibling;
+    }
+    return last;
 }

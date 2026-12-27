@@ -142,6 +142,8 @@ export const IRON_COW_SETTINGS = new Set([
     'market_consumableBuyOpenRecommended',
     'chestKeyMarketButton',
     'guildCreditExchangeAdvisor',
+    // Books an Iron Cow character cannot buy
+    'guildTrialTmAbilities',
     // Color settings for market-only UI elements
     'color_invBadge_ask',
     'color_invBadge_bid',

@@ -468,6 +468,7 @@ export const LEFT_OUT = {
     talismanWindowValues: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanRerollAdvisor: 'needs talismans the player may not have; a preset leaves it as it is',
     loadoutTalismanCheck: 'needs talismans the player may not have; a preset leaves it as it is',
+    guildTrialTmAbilities: 'needs TrialMaxxing, which the player may not have; a preset leaves it as it is',
     loadoutGearWarning: 'needs saved loadout snapshots, which Essentials does not turn on; a preset leaves it',
 };
 

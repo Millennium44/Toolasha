@@ -5,6 +5,7 @@
 
 import { loadoutSnapshot } from '../utils/bundle-bridge.js';
 import { isTestServer } from '../utils/game-server.js';
+import { isTrialMaxxingInstalled } from '../utils/trialmaxxing-dom.js';
 
 /**
  * `needsPrices: true` on a setting means the feature shows market prices or is not worth having without a price
@@ -5369,6 +5370,19 @@ export const settingsGroups = {
                     'shows a live reading, so the whole hour is captured without having to press anything. ' +
                     'The Record button on the trials block starts and stops one by hand either way.',
                 requires: 'guildTrialsInfo',
+            },
+            guildTrialTmAbilities: {
+                id: 'guildTrialTmAbilities',
+                label: 'Guild Trials: Unlearned TrialMaxxing abilities',
+                type: 'checkbox',
+                default: true,
+                needsPrices: true,
+                requires: 'guildTrialsInfo',
+                // Nothing to show without the other script, which may start after us, so ask each time
+                get hidden() {
+                    return !isTrialMaxxingInstalled();
+                },
+                help: 'Under the TrialMaxxing combat assignment, lists assigned abilities you have not learned, with each book’s cost and the total. Click one to open its book on the market.',
             },
             guildTrialAutoOpenScoreboard: {
                 id: 'guildTrialAutoOpenScoreboard',
