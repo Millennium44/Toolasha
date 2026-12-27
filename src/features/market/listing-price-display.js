@@ -652,7 +652,8 @@ class ListingPriceDisplay {
         if (this.activeSortDirection === null) {
             this.activeSortColumn = null;
             for (const row of this.originalRowOrder) {
-                tbody.appendChild(row);
+                // A listing gone since the sort began took its row with it: putting that row back would show it again
+                if (row.parentElement === tbody) tbody.appendChild(row);
             }
         } else {
             this._sortTable(tableNode, colKey, this.activeSortDirection);
