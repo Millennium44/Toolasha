@@ -476,6 +476,97 @@ describe('beside its features', () => {
         });
     });
 
+    describe('its own list of who has not signed up', () => {
+        afterEach(() => window.happyDOM.setViewport({ width: 1024 }));
+
+        // happy-dom matches `:has(a b)` without looking at `b`, so the tab's `:has` is asked with a query of its
+        // own, and the cascade between these `!important` display rules is decided here by their weight
+        function matches(el, selector) {
+            const [, list] = selector.match(/trialsTab"\]:has\((.+?)\) /);
+            const tab = el.closest(TAB);
+            return Boolean(tab.querySelector(list)) && el.matches(selector.replace(`:has(${list})`, ''));
+        }
+
+        /** Classes and attributes, which is all these selectors are weighed by */
+        const weight = (selector) => selector.match(/\.[\w-]+|\[[^\]]*\]/g).length;
+
+        const TAB = '[class*="GuildPanel_trialsTab"]';
+        const THEIRS = `${TAB}:has(.tm-trial-check-list[data-list="signup"])`;
+        /** What its styles hide while the list exists, at the weight of its rules (6, for both) */
+        const theirRules = [
+            { selector: `${THEIRS} .mwi-trial-signups[class][class]`, display: 'none' },
+            {
+                selector: `${THEIRS} [data-tm-intro="closed"] > [class*="SkillActionGrid"]:has(.mwi-trial-signups)`,
+                display: 'none',
+            },
+        ];
+
+        /** The rules of our style that apply at this width */
+        function ourRules(width) {
+            const css = document.getElementById('mwi-beside-trialmaxxing').textContent;
+            const media = width > 600 ? '(min-width: 601px)' : '(max-width: 600px)';
+            const block = css.split('@media ').find((part) => part.startsWith(media) && part.includes('trialsTab'));
+            return Array.from(block.matchAll(/\n\s*(\[class[^{\n]+?)\s*\{ display: (\w+) !important; \}/g), (m) => ({
+                selector: m[1],
+                display: m[2],
+            }));
+        }
+
+        function shown(el, rules) {
+            const winner = rules
+                .filter((rule) => matches(el, rule.selector))
+                .sort((a, b) => weight(b.selector) - weight(a.selector))[0];
+            return winner?.display !== 'none';
+        }
+
+        /**
+         * The Trials tab with our sign-up list drawn, then its roster list.
+         * @returns {boolean[]} Whether our list, and the game's row holding it, are shown
+         */
+        function draw({ names = false, collapsed = false, open = false }, intro, width = 1024) {
+            guildPanel(gameTab);
+            const tab = document.querySelector(TAB);
+            const content = tab.firstElementChild;
+            const row = content.firstElementChild;
+            content.dataset.tmIntro = intro;
+            content
+                .querySelector('.GuildPanel_tileSummary__e')
+                .after(Object.assign(document.createElement('div'), { textContent: '12 pts' }));
+            guildXPDisplay.initialize();
+            game.observers['GuildPanel_trialsTab']();
+
+            // The other list of the pair is empty throughout, and must not count
+            const body = names ? '<div class="tm-check-row">Ada</div>' : '<div class="tm-check-empty">All good</div>';
+            tab.insertAdjacentHTML(
+                'beforeend',
+                '<div id="tm-trial-check"><section class="tm-trial-check-list" data-list="fix" data-collapsed="false" ' +
+                    'data-tm-open="true"><div class="tm-check-empty">None</div></section>' +
+                    '<section class="tm-trial-check-list" data-list="signup" ' +
+                    `data-collapsed="${collapsed}" data-tm-open="${open}">${collapsed ? '' : body}</section></div>`
+            );
+            const rules = [...theirRules, ...ourRules(width)];
+            expect(ourRules(width)).toHaveLength(2);
+            return [shown(document.querySelector('.mwi-trial-signups'), rules), shown(row, rules)];
+        }
+
+        test.each(['open', 'closed'])('empty, ours shows again with the intro %s', (intro) => {
+            expect(draw({}, intro)).toEqual([true, true]);
+        });
+
+        test.each([
+            ['has names', { names: true }],
+            ['is collapsed', { collapsed: true }],
+        ])('when it %s its choice stands', (_name, list) => {
+            expect(draw(list, 'open')[0]).toBe(false);
+            expect(draw(list, 'closed')).toEqual([false, false]);
+        });
+
+        test('on a phone it counts only while its list is opened', () => {
+            expect(draw({ open: false }, 'closed', 390)).toEqual([false, false]);
+            expect(draw({ open: true }, 'closed', 390)).toEqual([true, true]);
+        });
+    });
+
     test.each([
         ['folded', 'closed'],
         ['open', 'open'],

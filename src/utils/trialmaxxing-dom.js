@@ -17,6 +17,9 @@
  *   points, route and status marks, its roster lists and upload pills. None of it is the game's, and none
  *   of it may be read, or saved, as a card's name, level, tier, points, reading or clock.
  *
+ * - its own list of who has not signed up (`.tm-trial-check-list[data-list="signup"]`), for which its styles
+ *   hide ours and, folded, the row holding ours. It can read "everyone is signed up" with no roster to go on.
+ *
  * Without TrialMaxxing none of these exist and nothing here does anything.
  */
 
@@ -147,14 +150,40 @@ export function trialMaxxingIntroBox(intro) {
     return { width, marginLeft: left, maxWidth: `calc(100% - ${left})` };
 }
 
-/** Keep our columns out of its phone layout, and our hidden Activity column out of its grid's track count */
-function ensureStyle(cssPrefix) {
+/**
+ * Show our sign-up list again, and the folded row holding it, while its own list is on screen saying nobody
+ * is missing. A list with names, or closed so that it says nothing, keeps its choice. The repeated class is
+ * there to outweigh its rules, which are `!important` too. Its styles still keep the rest of a folded row
+ * out of sight.
+ * @returns {string} CSS
+ */
+function signupListStyle() {
+    const tab = '[class*="GuildPanel_trialsTab"]';
+    const list = '.tm-trial-check-list[data-list="signup"]';
+    const rules = (state) => {
+        const empty = `${tab}:has(${list}${state} .tm-check-empty)`;
+        return `
+        ${empty} .mwi-trial-signups.mwi-trial-signups.mwi-trial-signups { display: block !important; }
+        ${empty} [data-tm-intro="closed"] > [class*="SkillActionGrid"]:has(.mwi-trial-signups) { display: grid !important; }`;
+    };
+    // On a phone its lists open and close on their own mark, whatever the desktop one says
+    return `
+        @media (min-width: 601px) {${rules('[data-collapsed="false"]')} }
+        @media (max-width: 600px) {${rules('[data-tm-open="true"]')} }`;
+}
+
+/**
+ * Add the style that lets our parts live beside its own. Inert without it.
+ * @param {string} cssPrefix - Class of the columns we add to the members table
+ */
+export function ensureTrialMaxxingStyle(cssPrefix) {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
         table.${TABLE_CLASS} > * > tr > [class*="GuildPanel_activity"] { display: flex !important; }
-        @media (max-width: 600px) { table.${TABLE_CLASS} .${cssPrefix} { display: none !important; } }`;
+        @media (max-width: 600px) { table.${TABLE_CLASS} .${cssPrefix} { display: none !important; } }
+        ${signupListStyle()}`;
     document.head.appendChild(style);
 }
 
@@ -197,7 +226,7 @@ export function syncTrialMaxxingTable(el, cssPrefix) {
     const tableEl = el.closest('table') || el.querySelector('table');
     if (!tableEl) return;
     const theirs = tableEl.classList.contains(TABLE_CLASS);
-    if (theirs) ensureStyle(cssPrefix);
+    if (theirs) ensureTrialMaxxingStyle(cssPrefix);
 
     for (const icon of tableEl.querySelectorAll(`thead ${SORT_ICON}`)) {
         if (theirs && icon.firstChild) {

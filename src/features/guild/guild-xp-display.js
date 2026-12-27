@@ -12,7 +12,12 @@ import { markAsProfileLink } from '../chat/chat-profile-link.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { idleWeekEnabled, nowMs, onIdleWeekWritten, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
 import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
-import { gameStatusRow, removeTrialMaxxingStyle, syncTrialMaxxingTable } from '../../utils/trialmaxxing-dom.js';
+import {
+    ensureTrialMaxxingStyle,
+    gameStatusRow,
+    removeTrialMaxxingStyle,
+    syncTrialMaxxingTable,
+} from '../../utils/trialmaxxing-dom.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { openPlayerProfile } from '../../utils/profile-command.js';
@@ -1296,6 +1301,7 @@ class GuildXPDisplay {
         });
 
         wrapper.append(header, body);
+        ensureTrialMaxxingStyle(CSS_PREFIX);
 
         // The status row is a place to put this, not a condition for having it.
         // Requiring it meant an unverified class name could withhold the whole
