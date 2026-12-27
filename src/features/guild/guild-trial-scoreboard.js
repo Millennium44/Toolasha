@@ -7,24 +7,20 @@
  * a tier fails, which wants ranks, shares, bars, and the healing beside the
  * damage. So the same numbers get a panel.
  *
- * ## Two tabs, three sources, and every figure says which one it is
+ * ## Two tabs, and every figure says which one it is
  *
  * A trial fight is real and server-run, and opening the In Progress **fight
  * view** streams it here as `guild_battle_updated` — so these tabs can be
- * measured after all, for the stretch somebody was watching. Three things can
- * therefore be on screen, and they are never mixed:
+ * measured after all, for the stretch somebody was watching. Two things can
+ * therefore be on screen:
  *
  * 1. **Measured** — folded from spectated ticks. Preferred whenever it exists.
- * 2. **Estimated** — each member's captured build worth per second, shared out.
- *    The fallback when nothing has been watched, labelled at the top rather than
- *    footnoted. Members with no captured build are named, not dropped.
- * 3. **Nothing** — with a reason that says what to do about it, which is now
+ * 2. **Nothing** — with a reason that says what to do about it, which is now
  *    "open the fight view" rather than an apology.
  *
- * **Healing** has no estimate to fall back on: a build says nothing about how
- * much healing a fight will call for. Watched, it fills from the same ticks the
- * damage does — health rising, attributed to a lone healer on the tick and kept
- * unattributed otherwise (`guild-trial-support.js`).
+ * **Healing**, watched, fills from the same ticks the damage does — health
+ * rising, attributed to a lone healer on the tick and kept unattributed
+ * otherwise (`guild-trial-support.js`).
  *
  * The party-wide rate on the trial card stays where it is and stays measured;
  * this panel never competes with it.
@@ -48,7 +44,6 @@ import { makeDraggable, makeResizable } from '../../utils/floating-panel.js';
 import guildTrialDamage, {
     attributionCoverage,
     encounterOf,
-    estimateDamageSplit,
     REFLECT_ROW_PREFIX,
     SPECTATED_TRIAL_NOTE,
 } from './guild-trial-damage.js';
@@ -539,7 +534,7 @@ export function modalStatsForBreakdown(breakdown, modal = guildTrialStatsModal) 
  * @param {'damage'|'healing'} tab - Which figures
  * @returns {string} One line per player
  */
-export function scoreboardText(breakdown, tab = 'damage', estimate = null, modalStats = null) {
+export function scoreboardText(breakdown, tab = 'damage', modalStats = null) {
     const { rows, total, perSecond, source, span } = scoreboardRows(breakdown, tab, modalStats);
     const label = { healing: 'healing', casters: 'healing by caster', taken: 'damage taken' }[tab] || 'damage';
     const kills = tab === 'damage' ? killsByName(breakdown) : new Map();
@@ -562,21 +557,6 @@ export function scoreboardText(breakdown, tab = 'damage', estimate = null, modal
                       ')') +
                 killsSuffix(kills.get(row.name) || 0)
         );
-        return [head, ...lines].join('\n');
-    }
-
-    if (!rows.length && tab === 'damage' && estimate?.players?.length) {
-        const head =
-            `Trial damage, ESTIMATED FROM BUILDS — the game does not expose real per-player trial figures. ` +
-            `${estimate.covered} of ${estimate.of} builds captured.`;
-        const lines = estimate.players.map(
-            (row, position) =>
-                `${position + 1}. ${row.name} — ~${formatWithSeparator(Math.round(row.dps))}/s` +
-                (row.share === null ? '' : ` (${row.share.toFixed(1)}%)`)
-        );
-        if (estimate.unestimated.length) {
-            lines.push(`Unestimated (no build captured): ${estimate.unestimated.join(', ')}`);
-        }
         return [head, ...lines].join('\n');
     }
 
@@ -668,7 +648,7 @@ export function savedTrialText(entry, summary = null) {
     const modalStats = modalStatsForBreakdown(breakdown, {});
     return [
         entryHeading(entry, summary),
-        ...['damage', 'healing', 'taken'].map((tab) => scoreboardText(breakdown, tab, null, modalStats)),
+        ...['damage', 'healing', 'taken'].map((tab) => scoreboardText(breakdown, tab, modalStats)),
     ].join('\n\n');
 }
 
@@ -967,8 +947,8 @@ class GuildTrialScoreboard {
         body.querySelector('[data-action="copy"]')?.addEventListener('click', () => {
             this._copy(
                 viewing
-                    ? scoreboardText(breakdown, this.tab, null, modalStatsForBreakdown(breakdown, {}))
-                    : scoreboardText(breakdown, this.tab, this._estimate(), modalStatsForBreakdown(breakdown))
+                    ? scoreboardText(breakdown, this.tab, modalStatsForBreakdown(breakdown, {}))
+                    : scoreboardText(breakdown, this.tab, modalStatsForBreakdown(breakdown))
             );
         });
         body.querySelector('[data-action="report"]')?.addEventListener('click', () => {
@@ -1065,7 +1045,6 @@ class GuildTrialScoreboard {
         return buildGuildReport({
             ...(this.context || {}),
             breakdown,
-            estimate: this._estimate(),
             // The same authoritative totals the table beside the button shows
             gameStats: modalStatsForBreakdown(breakdown),
         });
@@ -1214,21 +1193,6 @@ class GuildTrialScoreboard {
     }
 
     /**
-     * The per-player split as the builds predict it.
-     *
-     * Rebuilt on every draw rather than cached: a build captured mid-trial has to
-     * appear without the panel being closed and reopened.
-     *
-     * @returns {Object} From `estimateDamageSplit`
-     */
-    _estimate() {
-        return estimateDamageSplit({
-            loadouts: guildLoadoutCapture.seen?.() || [],
-            members: this.context?.members || [],
-        });
-    }
-
-    /**
      * Take the trial's own context from the trials feature.
      * @param {Object} context - `{trialName, tier, tiersCleared, shortfall, pastWeeks}`
      */
@@ -1240,7 +1204,7 @@ class GuildTrialScoreboard {
      * The body's markup.
      *
      * A saved trial draws through the same path with the live-only parts left
-     * out: no estimate, no forecast, no trace note, no mana-right-now markers,
+     * out: no forecast, no trace note, no mana-right-now markers,
      * no report or restart — and no scraped stats modal, which may by now hold
      * a later trial of the same name.
      *
@@ -1259,37 +1223,22 @@ class GuildTrialScoreboard {
         const taken = this.tab === 'taken';
         const unit = healing ? 'hps' : 'dps';
 
-        // Measurement is impossible for a trial (see the module note), so the
-        // damage tab falls through to the estimate rather than to an apology —
-        // but never over the game's own stats or the damage-taken tab.
-        const estimate = !saved && !rows.length && !healing && !taken && !fromGame ? this._estimate() : null;
-        const estimated = Boolean(estimate?.players?.length);
-
-        const head = estimated
+        const head = fromGame
             ? boardHeadHTML({
-                  value: estimate.total,
-                  prefix: '~',
-                  label: 'est. party dps',
-                  color: WARN,
-                  right: `${estimate.covered}/${estimate.of} builds`,
-                  rightColor: DIM,
+                  value: total,
+                  label:
+                      `trial ${taken ? 'damage taken' : healing ? 'healing' : 'damage'} · game stats` +
+                      `${byCaster ? ' vs by caster' : ''}` +
+                      (span ? ` · per second over the ${fightSpanLabel(span)} fight` : ''),
+                  color: GOOD,
+                  right: perSecond === null ? null : `${formatKMB(Math.round(perSecond))}/s`,
               })
-            : fromGame
-              ? boardHeadHTML({
-                    value: total,
-                    label:
-                        `trial ${taken ? 'damage taken' : healing ? 'healing' : 'damage'} · game stats` +
-                        `${byCaster ? ' vs by caster' : ''}` +
-                        (span ? ` · per second over the ${fightSpanLabel(span)} fight` : ''),
-                    color: GOOD,
-                    right: perSecond === null ? null : `${formatKMB(Math.round(perSecond))}/s`,
-                })
-              : boardHeadHTML({
-                    value: perSecond,
-                    label: `party ${unit}${byCaster ? ' · by caster' : ''}`,
-                    color: ACCENT,
-                    right: total,
-                });
+            : boardHeadHTML({
+                  value: perSecond,
+                  label: `party ${unit}${byCaster ? ' · by caster' : ''}`,
+                  color: ACCENT,
+                  right: total,
+              });
 
         const tabs = boardTabsHTML(
             [
@@ -1301,9 +1250,8 @@ class GuildTrialScoreboard {
             this.tab
         );
 
-        // The headline of the section, not a caveat under it: a reader who takes
-        // an estimate for the game's own figures has been misled by the panel,
-        // and one who takes a measurement for a guess distrusts a real number
+        // The headline of the section, not a caveat under it: a reader who takes a
+        // measurement for a guess distrusts a real number
         const spectated = breakdown?.source === 'spectated';
         const disclaimer = fromGame
             ? `<div style="color:${GOOD}; font-size:11px; font-weight:600; line-height:1.5;">` +
@@ -1313,28 +1261,22 @@ class GuildTrialScoreboard {
               'fight view happened to be open for. Damage taken and healing are only reliable here — the live ' +
               'stream reads them from health falling and rising per tick and captures a fraction of the real ' +
               'totals.</div>'
-            : estimated
-              ? `<div style="color:${WARN}; font-size:11px; font-weight:600; line-height:1.5;">` +
-                'Estimated from builds — nothing has been watched yet.</div>' +
+            : spectated
+              ? `<div style="color:${GOOD}; font-size:11px; font-weight:600; line-height:1.5;">` +
+                `Measured from the trial fight — ${Math.round(breakdown?.seconds || 0)}s watched.</div>` +
                 `<div style="color:${DIM}; font-size:10px; line-height:1.5; margin-bottom:6px;">` +
-                'A trial fight runs on the game’s own server and streams here only while the In Progress ' +
-                'fight view is open — open it and these become measured. Until then this is each captured ' +
-                'sheet’s auto-attack worth per second, shared out: abilities are not modelled, and a build is ' +
-                'only as current as the last time it was seen.</div>'
-              : spectated
-                ? `<div style="color:${GOOD}; font-size:11px; font-weight:600; line-height:1.5;">` +
-                  `Measured from the trial fight — ${Math.round(breakdown?.seconds || 0)}s watched.</div>` +
-                  `<div style="color:${DIM}; font-size:10px; line-height:1.5; margin-bottom:6px;">` +
-                  'Folded from the stream the In Progress fight view subscribes to. Once started, the stream ' +
-                  'often keeps flowing while other tabs are open — every tick received is counted, and a gap ' +
-                  'in the stream pauses these rather than ending them.' +
-                  this._ownRowNote(breakdown) +
-                  this._namingNote(breakdown) +
-                  this._coverageNote(breakdown) +
-                  this._dotNote(breakdown) +
-                  '</div>'
-                : `<div style="color:${DIM}; font-size:10px; line-height:1.5; margin-bottom:6px;">` +
-                  'Attributed off this client’s own battle feed.</div>';
+                'Folded from the stream the In Progress fight view subscribes to. Once started, the stream ' +
+                'often keeps flowing while other tabs are open — every tick received is counted, and a gap ' +
+                'in the stream pauses these rather than ending them.' +
+                this._ownRowNote(breakdown) +
+                this._namingNote(breakdown) +
+                this._coverageNote(breakdown) +
+                this._dotNote(breakdown) +
+                '</div>'
+              : rows.length
+                ? `<div style="color:${DIM}; font-size:10px; line-height:1.5; margin-bottom:6px;">` +
+                  'Attributed off this client’s own battle feed.</div>'
+                : '';
 
         // Says nothing while nothing happened — the ordinary case — and one
         // line when the live tally kept counting through a refresh, a
@@ -1363,7 +1305,7 @@ class GuildTrialScoreboard {
         // A measured split that exceeds every boss's health bar is over-attributing
         // — the guardrail is one-sided and only fires on the live damage tab, where
         // the number is ours to trust or not (the game modal is authoritative).
-        const over = !fromGame && !healing && !taken && !estimated ? damageOverCeiling(breakdown, total) : null;
+        const over = !fromGame && !healing && !taken ? damageOverCeiling(breakdown, total) : null;
         const ceilingNote = over
             ? `<div style="color:${WARN}; font-size:10px; line-height:1.5; margin:-2px 0 6px;">` +
               `Measured damage runs ${Math.round(over.overBy * 100)}% over the bosses’ combined health, so the ` +
@@ -1383,17 +1325,10 @@ class GuildTrialScoreboard {
               `${escapeText(traceGap)}</div>`
             : '';
 
-        const unestimated =
-            estimated && estimate.unestimated.length
-                ? `<div style="color:${DIM}; font-size:10px; margin-top:4px;">No build captured, so not ` +
-                  `estimated: ${estimate.unestimated.slice(0, 8).map(escapeText).join(', ')}` +
-                  `${estimate.unestimated.length > 8 ? `, +${estimate.unestimated.length - 8} more` : ''}.</div>`
-                : '';
-
         // A watched fight with nothing attributed yet: between fights, or a
         // view opened moments ago — the next boss hit fills the table in
         const unsplit =
-            !rows.length && !estimated && spectated
+            !rows.length && spectated
                 ? `<div style="color:${DIM}; padding:6px 0; line-height:1.5;">` +
                   'Watched, but no damage has been attributed yet — the split fills in as hits land on the ' +
                   'boss. The tank-and-healer figures on the Healing tab come from the same ticks.</div>'
@@ -1408,10 +1343,8 @@ class GuildTrialScoreboard {
                       'are then that cast’s effect. Regeneration is set aside by its shape, and anything else is ' +
                       'kept as unattributed rather than assigned to whoever looked likely.'
                     : `No healing has been watched — ${SPECTATED_TRIAL_NOTE}. ` +
-                      'Open it during a trial and this fills from the same ticks the damage does; a build ' +
-                      'cannot be used to guess healing, so there is no estimate to show meanwhile.'
-                : `Nothing to show yet — ${breakdown?.reason || SPECTATED_TRIAL_NOTE}. ` +
-                  'No member builds have been captured either, so there is nothing to estimate from.') +
+                      'Open it during a trial and this fills from the same ticks the damage does.'
+                : `Nothing to show yet — ${breakdown?.reason || SPECTATED_TRIAL_NOTE}.`) +
             '</div>';
 
         // Read once for the whole table rather than per row: the map is built
@@ -1449,26 +1382,11 @@ class GuildTrialScoreboard {
                 : null;
 
         // Player colors — utils/player-colors.js
-        resolveRosterColors([...rows, ...(estimate?.players || [])].map((row) => row.name));
+        resolveRosterColors(rows.map((row) => row.name));
 
         const list = rows.length
             ? rows.map((row) => this._rowHTML(row, classes, manaByName, abilitySplit, breakdown?.seconds || 0)).join('')
-            : estimated
-              ? estimate.players
-                    .map((row, position) =>
-                        this._rowHTML(
-                            {
-                                name: row.name,
-                                rank: position + 1,
-                                value: null,
-                                perSecond: row.dps,
-                                share: row.share,
-                            },
-                            classes
-                        )
-                    )
-                    .join('') + unestimated
-              : unsplit || nothing;
+            : unsplit || nothing;
 
         // Regeneration and unattributed are different claims and get different
         // lines: "the game healed everyone" is not a failure to attribute, and
@@ -1507,7 +1425,7 @@ class GuildTrialScoreboard {
 
         // The team's own figure beside the rows: every point of health the
         // monsters lost, which the rows only sum to when nothing went uncredited
-        const team = this.tab === 'damage' && spectated && !estimated ? teamFigures(breakdown) : null;
+        const team = this.tab === 'damage' && spectated ? teamFigures(breakdown) : null;
         const teamLine = team
             ? `<div style="color:${DIM}; font-size:10px; margin-top:4px;">` +
               `Team total ${formatKMB(Math.round(team.damage))} — all health the monsters lost while watched` +

@@ -157,28 +157,6 @@ export function trialWave(name, clientData) {
 }
 
 /**
- * One member's auto-attack damage per second, from their captured sheet.
- *
- * Exported so the per-player estimate and the party estimate are the same
- * arithmetic rather than two that can drift apart. The sheet's auto-attack
- * figure is a multiplier on the weapon's own damage, which is not on it, so this
- * is a shape rather than a number — every caller must say so.
- *
- * @param {Object} stats - A loadout's `stats`
- * @returns {number|null} Damage a second, or null when the sheet cannot say
- */
-export function autoAttackDps(stats) {
-    if (!stats) return null;
-
-    // `attackInterval` is nanoseconds on the wire, as the recorded sheets show
-    const intervalMs = Number(stats.attackInterval) / 1e6;
-    const damage = Number(stats.autoAttackDamage);
-    if (!Number.isFinite(intervalMs) || intervalMs <= 0 || !Number.isFinite(damage) || damage <= 0) return null;
-
-    return (damage * 1000) / intervalMs;
-}
-
-/**
  * How far up the ladder a combat trial gets before the hour runs out.
  *
  * Walks tier by tier, spending the current tier's *remaining* health first and

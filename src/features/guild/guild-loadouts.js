@@ -268,8 +268,7 @@ export function extractLoadout(payload, { at = Date.now(), source = 'battle_unit
  * `battle_unit_fetched` exactly as clicking a party member does, and the sheet
  * that came back was filed under the roster — "Seen loadouts (4): Trial
  * Chameleon Lv.110, seen Just now". A boss in the loadout store is not merely
- * untidy: it becomes a row in the estimated damage split, where a 618,000-health
- * monster's auto-attack is shared out as if it were a guild member's.
+ * untidy: it is listed, and named, as if it were a guild member.
  *
  * The `isPlayer` guard above did not catch it, so the unit is judged on what it
  * is called and what it is keyed by, both of which say monster outright:

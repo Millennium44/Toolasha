@@ -20,8 +20,7 @@ const game = vi.hoisted(() => ({
     stored: new Map(),
 }));
 
-// The pure parts of the damage module are the real ones — `estimateDamageSplit`
-// is what the Damage tab now draws, and a stub of it would be testing the stub
+// The pure parts of the damage module are the real ones: a stub of what the tabs draw would be testing the stub
 vi.mock('./guild-trial-damage.js', async (importOriginal) => ({
     ...(await importOriginal()),
     default: { breakdown: () => game.breakdown },
@@ -199,7 +198,7 @@ describe('scoreboardRows', () => {
         expect(rows.map((row) => row.name)).toEqual(['Unnamed — before names were known (2 players)', 'Tib']);
         expect(total).toBe(1200);
         // What is copied is what is on screen, so the two never give different totals
-        const copied = scoreboardText(report, 'damage', null, modalStatsForBreakdown(report));
+        const copied = scoreboardText(report, 'damage', modalStatsForBreakdown(report));
         expect(copied).toContain('1,200 total');
         expect(copied).toContain('Unnamed — before names were known (2 players) — 700');
     });
@@ -320,7 +319,7 @@ describe('scoreboardRows', () => {
         expect(dmg.rows[0].rateNote).toContain('~58m fight');
         expect(scoreboardRows(ended, 'healing', modal).rows[0].perSecond).toBeCloseTo(100, 6);
         expect(scoreboardRows(ended, 'taken', modal).rows[0].perSecond).toBeCloseTo(50, 6);
-        expect(scoreboardText(ended, 'damage', null, modal)).toContain('1,500/s over the ~58m fight');
+        expect(scoreboardText(ended, 'damage', modal)).toContain('1,500/s over the ~58m fight');
 
         // The board: every row a rate, and the header saying over what
         game.breakdown = { ...ended, encounter: 'badger', reported: { Tib: { damage: 3_480_000 } } };
@@ -476,7 +475,6 @@ describe('scoreboardText', () => {
         const text = scoreboardText(
             breakdown({ players: [{ index: '0', name: 'Tib', damage: 600_000, kills: 2 }] }),
             'damage',
-            null,
             [{ name: 'Tib', damage: 700_000, healing: 0, damageTaken: 0 }]
         );
         expect(text).toContain('1. Tib — 700,000 (100.0%) · 2 kills');
@@ -608,7 +606,7 @@ describe('the panel', () => {
 
     test('a player name reaches the mana line as text, not as markup', () => {
         // Every name this panel interpolates goes through `escapeText` — except
-        // the mana line and the unestimated list, which built their strings by
+        // the mana line, which built its string by
         // hand and dropped a wire-supplied name straight into `innerHTML`.
         game.breakdown = breakdown({
             support: {
@@ -620,17 +618,6 @@ describe('the panel', () => {
         const panel = document.querySelector(`.${PANEL_CLASS}`);
         expect(panel.querySelector('img')).toBeNull();
         expect(text()).toContain('<img src=x onerror=alert(1)> 2×');
-    });
-
-    test('an unestimated member reaches the no-build line as text too', () => {
-        game.breakdown = { measured: false, reason: 'nothing watched', players: [], seconds: 0 };
-        game.seen = [{ name: 'Tib', at: 1, stats: { autoAttackDamage: 300, attackInterval: 3e9 } }];
-        guildTrialScoreboard.noteContext({ members: ['Tib', '<img src=x onerror=alert(1)>'] });
-        guildTrialScoreboard.open();
-
-        const panel = document.querySelector(`.${PANEL_CLASS}`);
-        expect(panel.querySelector('img')).toBeNull();
-        expect(text()).toContain('<img src=x onerror=alert(1)>');
     });
 
     test('it says why it is empty rather than drawing zeroes', () => {
@@ -646,27 +633,36 @@ describe('the panel', () => {
         expect(text()).toContain('not this week');
     });
 
-    test('with no measurement but captured builds, the Damage tab estimates the split', () => {
-        // Nothing has been watched, so no measurement has arrived. The tab
-        // says what to do about that and shows the estimate meanwhile
-        game.breakdown = { measured: false, reason: 'simulated', players: [], seconds: 0 };
+    test('with no measurement but captured builds, nothing ranks the members by their sheets', () => {
+        // A sheet's autoAttackDamage is a bonus: 0.6912 is +69%, and a mage's -0.5 read as "no build captured"
+        game.breakdown = { measured: false, reason: 'nobody opened the fight view', players: [], seconds: 0 };
         game.seen = [
-            { name: 'Tib', at: 1, stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.6 } },
-            { name: 'Moo', at: 2, stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.3 } },
+            { name: 'Tib', at: 1, stats: { attackInterval: 2_966_101_694, autoAttackDamage: 0.6912 } },
+            { name: 'Moo', at: 2, stats: { attackInterval: 2_966_101_694, autoAttackDamage: -0.5 } },
         ];
-        guildTrialScoreboard.noteContext({ trialName: 'Trial Chameleon', members: ['Tib', 'Moo', 'Ada'] });
+        guildTrialScoreboard.noteContext({ trialName: 'Trial Chameleon', members: ['Tib', 'Moo'] });
         guildTrialScoreboard.open();
 
-        expect(text()).toContain('Estimated from builds');
-        expect(text()).toContain('only while the In Progress');
-        expect(text()).toContain('est. party dps');
-        expect(text()).toContain('2/3 builds');
-        // Nobody is dropped for having no sheet — they are named
-        expect(text()).toContain('Ada');
-        expect(text()).toContain('No build captured');
-        // And it never reads as a measurement
-        expect(text()).toContain('estimated');
-        expect(text()).not.toContain('Nothing to show yet');
+        expect(text()).toContain('Nothing to show yet — nobody opened the fight view');
+        for (const claim of ['Tib', 'Moo', 'est. party dps', 'build', 'own battle feed']) {
+            expect(text()).not.toContain(claim);
+        }
+        const report = guildTrialScoreboard.reportText();
+        expect(report).toContain('Nothing was measured here — nobody opened the fight view');
+        expect(report).not.toMatch(/Tib|Moo|ESTIMATED/);
+    });
+
+    test('copying the figures of an unwatched trial says nothing was measured', async () => {
+        const written = [];
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: async (value) => written.push(value) },
+            configurable: true,
+        });
+        game.breakdown = { measured: false, reason: 'nobody opened the fight view', players: [], seconds: 0 };
+        game.seen = [{ name: 'Tib', at: 1, stats: { attackInterval: 2_966_101_694, autoAttackDamage: 0.6912 } }];
+        guildTrialScoreboard.open();
+        document.querySelector('[data-action="copy"]').click();
+        expect(written).toEqual(['Trial damage: nothing measured — nobody opened the fight view']);
     });
 
     test('the Healing tab explains the mechanic instead of promising a measurement', () => {
@@ -677,8 +673,6 @@ describe('the panel', () => {
 
         expect(text()).toContain('No healing has been watched');
         expect(text()).toContain('fight view has been opened');
-        // A build cannot predict healing, so there is no estimate to offer here
-        expect(text()).not.toContain('Estimated from builds');
     });
 
     test('a measured panel says where its figures came from', () => {
@@ -686,7 +680,7 @@ describe('the panel', () => {
         expect(text()).toContain('Attributed off this client’s own battle feed');
     });
 
-    test('a watched trial is measured, and the panel prefers it over the estimate', () => {
+    test('a watched trial is measured, and says so', () => {
         game.breakdown = breakdown({ source: 'spectated', seconds: 45 });
         game.seen = [{ name: 'Tib', at: 1, stats: { attackInterval: 3_000_000_000, autoAttackDamage: 0.6 } }];
         guildTrialScoreboard.noteContext({ trialName: 'Trial Chameleon', members: ['Tib', 'Moo'] });
@@ -696,7 +690,6 @@ describe('the panel', () => {
         // Observed live: the stream keeps flowing while other tabs are browsed,
         // so the caption claims the gap rule rather than an open-view rule
         expect(text()).toContain('a gap in the stream pauses these');
-        expect(text()).not.toContain('Estimated from builds');
     });
 
     test('every row is measured, and the counter-confirmed one is named', () => {
@@ -1014,10 +1007,6 @@ describe('the panel', () => {
 
         // Simulates the arriving guild's own trial, with no context pushed yet
         expect(guildTrialScoreboard.reportText()).not.toContain('Trial Chameleon');
-        // With no loadouts seen and no roster, the estimate has nobody left to
-        // report as unestimated — if the old roster survived, 'Tib' and 'Moo'
-        // would still show up here with no build behind them
-        expect(guildTrialScoreboard._estimate().unestimated).not.toContain('Tib');
     });
 
     test('toggling twice leaves nothing behind', () => {

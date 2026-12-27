@@ -84,9 +84,8 @@
  *
  * ### What is shown when nothing has been watched
  *
- * {@link estimateDamageSplit} — a per-player split derived from the members'
- * captured builds, labelled as an estimate. Measured beats estimated whenever
- * measured exists, and the panels name the source either way.
+ * Why, and what to open. Not a split off the members' captured builds: a sheet carries a bonus on the auto-attack, not
+ * the damage of one, so shares of it rank nobody (see `guild-trial-forecast.js`).
  *
  * ## Where the lifecycle rules came from
  *
@@ -115,7 +114,6 @@ import guildTrialAbilities from './guild-trial-abilities.js';
 import { activeBossDebuffs, newBossDebuffState, noteBossDebuffTick } from './guild-trial-boss-debuffs.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { isMonsterUnit } from './guild-loadouts.js';
-import { autoAttackDps } from './guild-trial-forecast.js';
 import {
     foldSupportRow,
     foldSupportTick,
@@ -531,73 +529,6 @@ export function isTrialBattle({ monsterNames = [], trialNames = [] } = {}) {
         reason:
             `this client's own battle${listed} is not this week’s trial encounter ` +
             `(${[...wanted].join(', ')}) — ${SPECTATED_TRIAL_NOTE}`,
-    };
-}
-
-/**
- * An estimated per-player split, from the builds that have been captured.
- *
- * The honest replacement for a measurement that cannot exist. Each member's own
- * sheet says what their auto-attack is worth a second; summing those and taking
- * shares is the same arithmetic the forecast's estimated party rate already
- * uses, so the two agree by construction. It is a *shape* — the sheet's
- * auto-attack figure is a multiplier on a weapon whose own damage is not on it,
- * abilities are not modelled, and a build seen a week ago is not what that
- * member is wearing now. Everything that draws this must lead with that.
- *
- * Members whose sheet has never been captured are returned by name rather than
- * dropped: a leaderboard that silently omits three people reads as three people
- * who did nothing.
- *
- * @param {Object} input - Inputs
- * @param {Array<Object>} [input.loadouts] - Snapshots from `guild-loadout-capture.js`
- * @param {string[]} [input.members] - Everyone the split should cover, e.g. the signed-up roster
- * @returns {{players: Array<Object>, unestimated: string[], total: number, covered: number, of: number,
- *   oldestAt: number|null}} The split, biggest first
- */
-export function estimateDamageSplit({ loadouts = [], members = [] } = {}) {
-    const byName = new Map();
-    for (const loadout of loadouts || []) {
-        const name = String(loadout?.name || '').trim();
-        if (!name) continue;
-        const key = name.toLowerCase();
-        // `seen()` is most-recent-first, so the first spelling of a name wins
-        if (!byName.has(key)) byName.set(key, loadout);
-    }
-
-    const wanted = (members || []).map((name) => String(name || '').trim()).filter(Boolean);
-    const roster = wanted.length ? wanted : [...byName.values()].map((loadout) => loadout.name);
-
-    const rows = [];
-    const unestimated = [];
-    const counted = new Set();
-
-    for (const name of roster) {
-        const key = name.toLowerCase();
-        if (counted.has(key)) continue;
-        counted.add(key);
-
-        const loadout = byName.get(key);
-        const dps = autoAttackDps(loadout?.stats);
-        if (dps === null) {
-            unestimated.push(name);
-            continue;
-        }
-        rows.push({ name: loadout.name || name, dps, at: Number.isFinite(loadout.at) ? loadout.at : null });
-    }
-
-    const total = rows.reduce((sum, row) => sum + row.dps, 0);
-    const stamps = rows.map((row) => row.at).filter((at) => Number.isFinite(at));
-
-    return {
-        players: rows
-            .map((row) => ({ ...row, share: total > 0 ? (row.dps / total) * 100 : null }))
-            .sort((a, b) => b.dps - a.dps),
-        unestimated,
-        total,
-        covered: rows.length,
-        of: rows.length + unestimated.length,
-        oldestAt: stamps.length ? Math.min(...stamps) : null,
     };
 }
 

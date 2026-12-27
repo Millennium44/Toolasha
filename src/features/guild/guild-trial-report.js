@@ -229,7 +229,6 @@ export function casterReportLines(breakdown) {
  * @param {number|null} [input.tier] - The tier in progress when it ended
  * @param {Object} input.breakdown - From `guildTrialDamage.breakdown()`
  * @param {Object} [input.shortfall] - `{remaining, total, unit}` for the tier in progress
- * @param {Object} [input.estimate] - From `estimateDamageSplit`, used when nothing was measured
  * @param {Array<Object>} [input.pastWeeks] - Archived-cycle summaries from
  *   `summariseArchivedCycle`, newest first; appended as a short tail when present
  * @param {Array<string>} [input.trialHistory] - One line per trial, its tier each finished
@@ -244,7 +243,6 @@ export function buildGuildReport({
     tier = null,
     breakdown,
     shortfall,
-    estimate = null,
     pastWeeks = [],
     trialHistory = [],
     gameStats = null,
@@ -299,36 +297,6 @@ export function buildGuildReport({
 
     if (!players.length) {
         const close = describeShortfall({ tier, ...(shortfall || {}) });
-        // Nothing was watched, so there is no measurement to paste — but there is
-        // an estimate, and a guild arguing about who to sign up wants it.
-        // Labelled at the top, where somebody skimming a chat message reads it
-        if (estimate?.players?.length) {
-            const lines = [
-                headline,
-                'Per-player figures below are ESTIMATED FROM BUILDS — nobody had the In Progress fight view ' +
-                    'open, which is what streams the real ones.',
-                `Est. party · ~${whole(estimate.total)}/s from ${estimate.covered} of ${estimate.of} builds`,
-            ];
-
-            estimate.players
-                .slice(0, MAX_REPORT_PLAYERS)
-                .forEach((player, index) =>
-                    lines.push(
-                        `${index + 1}. ${player.name} · ~${whole(player.dps)}/s` +
-                            (Number.isFinite(player.share) ? ` · ${player.share.toFixed(0)}%` : '')
-                    )
-                );
-            if (estimate.players.length > MAX_REPORT_PLAYERS) {
-                lines.push(`…and ${estimate.players.length - MAX_REPORT_PLAYERS} more`);
-            }
-            if (estimate.unestimated.length) {
-                lines.push(`No build captured, so not estimated · ${estimate.unestimated.join(', ')}`);
-            }
-            if (close) lines.push(close);
-            lines.push(...history);
-            return lines.join('\n');
-        }
-
         // Not "no trial fight seen", which reads as a fight that was missed: the
         // fight is real and streams to whoever has the fight view open
         const why =

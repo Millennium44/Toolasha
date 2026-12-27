@@ -266,7 +266,7 @@ class GuildLoadoutCapture {
         // fetched its sheet exactly as clicking a member does, and it was filed
         // under the roster — so "Trial Chameleon Lv.110" is already on disk for
         // anybody who opened one before this shipped, and would otherwise be
-        // exported and shared out in the estimated damage split forever
+        // exported and listed among the members forever
         const cleaned = purgeMonsterLoadouts(this.record);
         if (cleaned.purged.length) {
             console.warn('[GuildLoadoutCapture] Dropping stored monster sheets:', cleaned.purged.join(', '));

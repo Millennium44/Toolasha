@@ -136,7 +136,6 @@ const {
     encounterOf,
     encounterOfMonster,
     encounterComponentMap,
-    estimateDamageSplit,
     GUILD_BATTLE_MESSAGE,
     guildTrialDamage,
     isTrialBattle,
@@ -726,84 +725,6 @@ describe('the live tracker', () => {
         const moo = guildTrialDamage.breakdown().support.players.find((entry) => entry.name === 'Moo');
         expect(moo.revives).toBe(0);
         expect(moo.healingReceived).toBe(0);
-    });
-});
-
-/**
- * The split nobody can measure.
- *
- * The fallback when nobody has watched the fight. The gate above never arms —
- * a trial is not on this client's own battle feed — and until somebody opens the
- * In Progress fight view there is nothing streamed either, so this is what the
- * panels draw. Everything here is about it being *labelled* an estimate and
- * about nobody being quietly dropped from it.
- */
-describe('estimateDamageSplit', () => {
-    /**
-     * A captured sheet.
-     * @param {string} name - Whose
-     * @param {number} damage - `autoAttackDamage`
-     * @param {number} at - When it was captured
-     * @returns {Object} A loadout snapshot
-     */
-    const sheet = (name, damage, at = 1) => ({
-        name,
-        at,
-        // Nanoseconds on the wire, as the recorded sheets show: 3s a swing
-        stats: { attackInterval: 3_000_000_000, autoAttackDamage: damage },
-    });
-
-    test('shares the members’ own sheets out, biggest first', () => {
-        const split = estimateDamageSplit({
-            loadouts: [sheet('Moo', 0.3), sheet('Tib', 0.9)],
-            members: ['Tib', 'Moo'],
-        });
-
-        expect(split.players.map((row) => row.name)).toEqual(['Tib', 'Moo']);
-        expect(split.players[0].dps).toBeCloseTo(0.3, 9); // 0.9 over 3s
-        expect(split.players[0].share).toBeCloseTo(75, 6);
-        expect(split.total).toBeCloseTo(0.4, 9);
-    });
-
-    test('a member with no captured build is named, not dropped', () => {
-        // A leaderboard that silently omits three people reads as three people
-        // who did nothing
-        const split = estimateDamageSplit({
-            loadouts: [sheet('Tib', 0.9)],
-            members: ['Tib', 'Ada', 'Moo'],
-        });
-
-        expect(split.players.map((row) => row.name)).toEqual(['Tib']);
-        expect(split.unestimated).toEqual(['Ada', 'Moo']);
-        expect(split.covered).toBe(1);
-        expect(split.of).toBe(3);
-    });
-
-    test('with no roster it covers whoever has been seen', () => {
-        const split = estimateDamageSplit({ loadouts: [sheet('Tib', 0.9), sheet('Moo', 0.3)] });
-        expect(split.of).toBe(2);
-        expect(split.unestimated).toEqual([]);
-    });
-
-    test('a sheet that cannot say is unestimated rather than zero', () => {
-        const split = estimateDamageSplit({
-            loadouts: [{ name: 'Tib', stats: { attackInterval: 0, autoAttackDamage: 0.9 } }],
-            members: ['Tib'],
-        });
-
-        expect(split.players).toEqual([]);
-        expect(split.unestimated).toEqual(['Tib']);
-        expect(split.total).toBe(0);
-    });
-
-    test('the oldest sheet is reported, because a build is a photograph', () => {
-        const split = estimateDamageSplit({ loadouts: [sheet('Tib', 0.9, 500), sheet('Moo', 0.3, 200)] });
-        expect(split.oldestAt).toBe(200);
-    });
-
-    test('nothing at all is an empty split rather than a throw', () => {
-        expect(estimateDamageSplit().players).toEqual([]);
-        expect(estimateDamageSplit({}).of).toBe(0);
     });
 });
 

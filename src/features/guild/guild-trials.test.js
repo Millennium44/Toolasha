@@ -322,7 +322,6 @@ const {
     restoreFightGrids,
     renderTrialBlock,
     renderTrialPlayers,
-    signedUpMembers,
     skillingRowNarrow,
     tokenPayoutLine,
     withScrollKept,
@@ -1010,33 +1009,6 @@ describe('participantCounts', () => {
 
     test('no tracker at all is no counts', () => {
         expect(participantCounts({})).toEqual({});
-    });
-
-    test('the same walk keeps the names, for the estimated split to cover', () => {
-        const roster = tracker([
-            {
-                characterID: '1',
-                name: 'Tib',
-                signupWeekStartAt: '2026-07-31T00:00:00Z',
-                signedUpCombatTrialHrid: '/guild_trials/chameleon',
-            },
-            {
-                characterID: '2',
-                name: 'Moo',
-                signupWeekStartAt: '2026-07-31T00:00:00Z',
-                signedUpSkillingTrialHrid: '/guild_trials/milking',
-            },
-            {
-                characterID: '3',
-                name: 'Stale',
-                signupWeekStartAt: '2026-07-24T00:00:00Z',
-                signedUpCombatTrialHrid: '/guild_trials/chameleon',
-            },
-        ]);
-
-        expect(signedUpMembers('Trial Chameleon', roster)).toEqual(['Tib']);
-        expect(signedUpMembers('Milking', roster)).toEqual(['Moo']);
-        expect(signedUpMembers('Trial Chameleon', {})).toEqual([]);
     });
 });
 

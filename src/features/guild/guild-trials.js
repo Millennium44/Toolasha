@@ -1151,37 +1151,6 @@ export function ownParticipation(
 }
 
 /**
- * Who signed up for a trial, by name.
- *
- * The estimated per-player split needs a roster to cover, and a member with no
- * captured build must be *named* as unestimated rather than dropped — a
- * leaderboard that silently omits three people reads as three people who did
- * nothing. The count of these is what `participantCounts` already returns; this
- * is the same walk keeping the names.
- *
- * @param {string} trialName - The card's trial name
- * @param {Object} [tracker] - The XP tracker, injectable for tests
- * @returns {string[]} Member names, in roster order
- */
-export function signedUpMembers(trialName, tracker = guildXPTracker) {
-    const currentWeek = tracker?.getCurrentWeekStartAt?.() || null;
-    const names = [];
-
-    for (const member of tracker?.getMemberList?.() || []) {
-        const meta = tracker?.getMemberMeta?.(member.characterID) || member;
-        if (currentWeek && meta?.signupWeekStartAt !== currentWeek) continue;
-
-        const hrids = [meta?.signedUpSkillingTrialHrid, meta?.signedUpCombatTrialHrid].filter(Boolean);
-        if (!hrids.length || !matchTrialHrid(trialName, hrids)) continue;
-
-        const name = meta?.name || member?.name || null;
-        if (name && !names.includes(name)) names.push(name);
-    }
-
-    return names;
-}
-
-/**
  * A number, or a dash.
  * @param {number|null} value - The number
  * @returns {string} Formatted
@@ -2023,8 +1992,7 @@ export function renderTrialPlayers(breakdown) {
 
         let why =
             `${breakdown.reason}.\nOpen the In Progress fight view and this fills from the trial's own ` +
-            'battle ticks. Until then the scoreboard estimates the split from the members\u2019 captured ' +
-            'builds, and says so.';
+            'battle ticks.';
         if (unidentified) {
             why =
                 'A trial fight is being watched, but nothing has said which trial it is — the fight ' +
@@ -5294,9 +5262,6 @@ class GuildTrials {
                     trialName: tile.name,
                     tier: analysis.tier,
                     tiersCleared: analysis.tiersClearedSoFar,
-                    // Who the estimated split has to account for. Nobody is
-                    // dropped for having no captured build; they are listed
-                    members: signedUpMembers(tile.name),
                     shortfall: {
                         remaining: analysis.remaining,
                         total: analysis.total,
