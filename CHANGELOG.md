@@ -23,6 +23,8 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - A custom inventory tab can have a Read books button that reads its ability books, two presses per book.
 - Equipment Watch's Auto route also weighs crafting from an enhanced base and enhancing a lower copy, at the upgrade tables' prices.
+- Its ladder counts making the fresh +0 when that is cheaper than buying it, and works for craftable pieces nobody sells.
+- The Houses panel's upgrade cost says how many materials it leaves out for want of a price.
 - The reroll walk skips a card it cannot press and lists it at the end, instead of stopping.
 
 ### Alchemy profit counts what you can actually buy
