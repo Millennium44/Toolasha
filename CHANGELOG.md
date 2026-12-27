@@ -104,6 +104,12 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
+### Alchemy history: promised vs. got
+
+- Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
+- It also shows how much of what you made has sold, at what price, and what the rest is worth now.
+- A line under the totals sums the sessions in view. Older sessions have no forecast and are counted as left out.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
