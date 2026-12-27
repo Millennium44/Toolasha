@@ -14,6 +14,7 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
+import { gameOrderRows, isRowPinned } from '../../utils/listing-pin-mark.js';
 import { isRowCollectable } from './collectable-listings-sort.js';
 import listingPriceDisplay from './listing-price-display.js';
 
@@ -560,7 +561,13 @@ class ListingDragOrder {
         const onTop = this._collectableRows(rows);
         const desired = rows
             .map((row, index) => ({ row, index, rank: rank.get(String(row.dataset.listingId)) ?? Infinity }))
-            .sort((a, b) => onTop.has(b.row) - onTop.has(a.row) || a.rank - b.rank || a.index - b.index)
+            .sort(
+                (a, b) =>
+                    isRowPinned(b.row) - isRowPinned(a.row) ||
+                    onTop.has(b.row) - onTop.has(a.row) ||
+                    a.rank - b.rank ||
+                    a.index - b.index
+            )
             .map(({ row }) => row);
         if (!desired.every((row, index) => row === rows[index])) {
             for (const row of desired) tbody.appendChild(row);
@@ -579,13 +586,50 @@ class ListingDragOrder {
     }
 
     /**
+     * The order to remember, keeping pins out of it: a pinned row stands on top only while pinned, so it keeps
+     * its own place in the saved order. Dragging one pinned row past another still swaps their places.
+     * @param {Array<HTMLElement>} rows
+     * @param {HTMLElement|null} moved - The row the player just placed
+     * @returns {Array<string>}
+     */
+    _orderToSave(rows, moved) {
+        const pinned = rows.filter(isRowPinned);
+        if (!pinned.length) return this._orderShown(rows, moved);
+
+        const visible = rows.map((row) => row.dataset.listingId);
+        const tbody = rows[0].parentElement;
+        const asGameDraws = (tbody && gameOrderRows(tbody)) || rows;
+        const saved = new Set(this.savedOrder);
+        const unsaved = asGameDraws.map((row) => row.dataset.listingId).filter((id) => id && !saved.has(id));
+        const base = [...this.savedOrder, ...unsaved];
+        const pinnedIds = pinned.map((row) => row.dataset.listingId);
+        const isPinnedId = new Set(pinnedIds);
+
+        if (moved && isRowPinned(moved)) {
+            let next = 0;
+            return base.map((id) => (isPinnedId.has(id) ? pinnedIds[next++] : id)).filter((id) => visible.includes(id));
+        }
+
+        const ids = this._orderShown(
+            rows.filter((row) => !isRowPinned(row)),
+            moved
+        );
+        base.forEach((id, index) => {
+            if (!isPinnedId.has(id)) return;
+            const before = base.slice(0, index).findLast((other) => ids.includes(other));
+            ids.splice(before === undefined ? 0 : ids.indexOf(before) + 1, 0, id);
+        });
+        return ids;
+    }
+
+    /**
      * The order to remember for the rows as shown. A row on top only because it can be collected goes back
      * beside its old neighbor, or one drag of another row would leave it on top for good.
      * @param {Array<HTMLElement>} rows
      * @param {HTMLElement|null} moved - The row the player just placed
      * @returns {Array<string>}
      */
-    _orderToSave(rows, moved) {
+    _orderShown(rows, moved) {
         const known = new Set(this.savedOrder);
         const lifted = new Set(
             [...this._collectableRows(rows)]

@@ -24,7 +24,13 @@ export function listingIdsByRow(tbody) {
         const tbodyFiber = fiberFor(tbody);
         if (!tbodyFiber) return ids;
         const stack = [];
-        for (let child = tbodyFiber.child; child; child = child.sibling) stack.push(child);
+        // Pushed last-first, so the map lists the rows in the order the game draws them
+        const pushChildren = (parent) => {
+            const children = [];
+            for (let child = parent.child; child; child = child.sibling) children.push(child);
+            for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+        };
+        pushChildren(tbodyFiber);
         let guard = 0;
         while (stack.length && guard++ < MAX_ROW_FIBERS) {
             const fiber = stack.pop();
@@ -36,7 +42,7 @@ export function listingIdsByRow(tbody) {
                 continue;
             }
             // A fragment or wrapper between the tbody and its rows
-            for (let child = fiber.child; child; child = child.sibling) stack.push(child);
+            pushChildren(fiber);
         }
     } catch (error) {
         console.error('[ListingRowIds] React key lookup failed:', error);

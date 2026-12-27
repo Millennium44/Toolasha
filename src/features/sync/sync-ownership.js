@@ -277,6 +277,7 @@ export const OWNED_KEY_PREFIXES = [
     'tradeLedger',
     'marketListingTimestamps',
     'marketListingDragOrder_',
+    'marketListingPins_',
     'inventoryReservationLedger',
     'inventorySort',
     'equipmentSavings',

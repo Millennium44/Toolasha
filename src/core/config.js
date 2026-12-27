@@ -277,6 +277,13 @@ class Config {
                 description: 'Adds drag handles for arranging My Listings per character',
                 settingKey: 'market_listingDragOrder',
             },
+            market_listingPins: {
+                enabled: true,
+                name: 'Listing Pins',
+                category: 'Market',
+                description: 'Adds a pin button that keeps chosen listings at the top of My Listings',
+                settingKey: 'market_listingPins',
+            },
             market_listingAge: {
                 enabled: true,
                 name: 'Estimated Listing Age',

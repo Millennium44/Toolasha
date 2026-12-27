@@ -16,6 +16,7 @@ import autoClickMax from '../features/market/auto-click-max.js';
 import itemCountDisplay from '../features/market/item-count-display.js';
 import listingPriceDisplay from '../features/market/listing-price-display.js';
 import listingDragOrder from '../features/market/listing-drag-order.js';
+import listingPins from '../features/market/listing-pins.js';
 import collectableListingsSort from '../features/market/collectable-listings-sort.js';
 import estimatedListingAge from '../features/market/estimated-listing-age.js';
 import queueLengthEstimator from '../features/market/queue-length-estimator.js';
@@ -145,6 +146,7 @@ toolashaRoot.Market = {
     itemCountDisplay,
     listingPriceDisplay,
     listingDragOrder,
+    listingPins,
     collectableListingsSort,
     estimatedListingAge,
     queueLengthEstimator,

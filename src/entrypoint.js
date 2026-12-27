@@ -971,6 +971,15 @@ function registerFeatures() {
             async: true,
         },
         {
+            key: 'market_listingPins',
+            name: 'Listing Pins',
+            category: 'Market',
+            module: Market.listingPins,
+            async: true,
+            setting: 'market_listingPins',
+            liveStop: true,
+        },
+        {
             key: 'collectableListingsSort',
             name: 'Collectable Listings Sort',
             category: 'Market',

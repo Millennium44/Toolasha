@@ -1,0 +1,36 @@
+/**
+ * The mark listing-pins.js puts on a pinned My Listings row, and the one ordering rule every row sorter
+ * shares: pinned rows stand above the rest. With the feature off no row carries the mark.
+ *
+ * No module state lives here, so it is safe to load into more than one production bundle.
+ */
+
+import { listingIdsByRow } from './listing-row-ids.js';
+
+export const PIN_MARK = 'mwiListingPinned';
+
+/**
+ * @param {Element} row - A My Listings row
+ * @returns {boolean}
+ */
+export function isRowPinned(row) {
+    return row?.dataset?.[PIN_MARK] === 'true';
+}
+
+/**
+ * @param {Element[]} rows - Rows in the order in force
+ * @returns {Element[]} Pinned rows first, each group keeping its order
+ */
+export function pinnedFirst(rows) {
+    return [...rows.filter(isRowPinned), ...rows.filter((row) => !isRowPinned(row))];
+}
+
+/**
+ * The rows in the order the game draws them, whatever has moved them in the page since.
+ * @param {Element} tbody - The My Listings table body
+ * @returns {Element[]|null} Null when the game's row keys cannot name every row
+ */
+export function gameOrderRows(tbody) {
+    const keyed = [...listingIdsByRow(tbody).keys()].filter((row) => row.parentElement === tbody);
+    return keyed.length && keyed.length === tbody.querySelectorAll('tr').length ? keyed : null;
+}

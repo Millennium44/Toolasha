@@ -2279,6 +2279,16 @@ export const settingsGroups = {
                     'Adds a drag handle beside each My Listings status and remembers your visual order per ' +
                     'character. Clear any active column sort before dragging. This does not change server order.',
             },
+            market_listingPins: {
+                id: 'market_listingPins',
+                label: 'Market: Pin buttons on My Listings',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'Adds a pin to each My Listings row. Pinned rows stay above everything else. A pin covers the item, ' +
+                    'its enhancement level and buy or sell, so it survives relisting. It is dropped after 7 days with ' +
+                    'no such listing.',
+            },
             market_bulkSellAssistant: {
                 id: 'market_bulkSellAssistant',
                 needsPrices: true,

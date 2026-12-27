@@ -14,6 +14,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
+import { pinnedFirst } from '../../utils/listing-pin-mark.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
 const SORT_INDICATOR_PATTERN = /[▲▼#]/;
@@ -134,7 +135,8 @@ class CollectableListingsSort {
             return;
         }
 
-        const desired = [...collectable, ...rest];
+        // Pinned rows (listing-pins.js) stay above collectable ones, or the two would move each other forever
+        const desired = pinnedFirst([...collectable, ...rest]);
         const alreadySorted = desired.every((row, i) => row === rows[i]);
         if (alreadySorted) {
             return;

@@ -25,6 +25,7 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { clampToBand } from '../../utils/market-values.js';
 import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
+import { gameOrderRows, isRowPinned, pinnedFirst } from '../../utils/listing-pin-mark.js';
 import { buyRefund } from '../../utils/trade-ledger.js';
 import { serverNow } from '../../core/server-clock.js';
 
@@ -634,7 +635,8 @@ class ListingPriceDisplay {
         // Re-capture when the saved order belongs to a stale tbody (React re-created the table);
         // appending those detached rows would duplicate the table with dead React handlers
         if (this.originalRowOrder.length === 0 || this.originalRowOrder[0].parentElement !== tbody) {
-            this.originalRowOrder = rows.slice();
+            // Rows already lifted by a pin would be remembered up there, and stay after being unpinned
+            this.originalRowOrder = (rows.some(isRowPinned) && gameOrderRows(tbody)) || rows.slice();
         }
 
         if (this.activeSortColumn === colKey) {
@@ -655,9 +657,21 @@ class ListingPriceDisplay {
                 // A listing gone since the sort began took its row with it: putting that row back would show it again
                 if (row.parentElement === tbody) tbody.appendChild(row);
             }
+            for (const row of pinnedFirst(Array.from(tbody.querySelectorAll('tr')))) tbody.appendChild(row);
         } else {
             this._sortTable(tableNode, colKey, this.activeSortDirection);
         }
+    }
+
+    /**
+     * Sort again by the column in force, for a row that has just been unpinned
+     * @param {HTMLElement} tableNode - The listings table
+     * @returns {boolean} False when no column sort is active
+     */
+    reapplySort(tableNode) {
+        if (!this.activeSortColumn) return false;
+        this._sortTable(tableNode, this.activeSortColumn, this.activeSortDirection);
+        return true;
     }
 
     /** @returns {string|null} */
@@ -722,7 +736,7 @@ class ListingPriceDisplay {
             return direction === 'desc' ? -cmp : cmp;
         });
 
-        for (const row of sorted) {
+        for (const row of pinnedFirst(sorted)) {
             tbody.appendChild(row);
         }
     }

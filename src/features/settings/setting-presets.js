@@ -116,6 +116,7 @@ const ESSENTIALS = [
     'actionPanel_enhanceMatLimitProtections',
     'market_refinedVersionToggle',
     'market_navShortLabels',
+    'market_listingPins',
     'enhanceSim_expectedActionsButton',
     'actionQueue',
     'actionQueue_compactRows',
