@@ -329,6 +329,27 @@ describe('profit per hour and market volume', () => {
     });
 });
 
+describe('the bought item and market volume', () => {
+    test('a +from item taken at the ask holds the hour to how many of them trade', async () => {
+        book[`${ITEM}::7`] = { ask: 1000, bid: 900 };
+        book[`${ITEM}::10`] = { ask: 50_000_000, bid: 40_000_000 };
+        const data = calculateFromLevel(ITEM, 7, 10, enhancementParamsFor());
+        expect(data.profitPerHour).toBeGreaterThan(0);
+        route(7, 10);
+        await vi.waitFor(() => expect(volume.calls.length).toBe(1));
+        expect(volume.calls[0].rate.buys).toEqual([
+            { itemHrid: ITEM, enhancementLevel: 7, unitsPerHour: 3600 / data.time },
+        ]);
+    });
+
+    test('a typed price is not held to what trades', async () => {
+        book[`${ITEM}::10`] = { ask: 50_000_000, bid: 40_000_000 };
+        route(7, 10, '1000');
+        await vi.waitFor(() => expect(volume.calls.length).toBe(1));
+        expect(volume.calls[0].rate.buys).toEqual([]);
+    });
+});
+
 describe('a result and its inputs', () => {
     test.each([
         ['0', 'mwi-xph-item', 'test'],

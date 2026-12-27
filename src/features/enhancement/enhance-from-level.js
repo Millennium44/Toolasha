@@ -180,8 +180,9 @@ const SALE_SOURCES = {
 };
 
 /**
- * Bound the profit per hour by how fast the target level sells, as the ranking table does. The profit per item
- * and the chances are left alone.
+ * Bound the profit per hour by how fast the target level sells, as the ranking table does, and, when the +from
+ * item is bought at the ask, by how many of those trade: each run needs one. The profit per item and the chances
+ * are left alone.
  * @param {Object} data - From {@link calculateFromLevel}
  * @returns {Promise<Object>} A copy carrying `hourly`: `{profitPerHour, limit, volumeUnknown}`
  */
@@ -192,6 +193,11 @@ export async function capFromLevelRate(data) {
             const capped = await capProfitRate({
                 goldPerHour: data.profitPerHour,
                 sells: [{ itemHrid: data.itemHrid, enhancementLevel: data.to, unitsPerHour: 3600 / data.time }],
+                // A typed price is one the player already paid or names, so the market's supply says nothing of it
+                buys:
+                    data.startSource === 'ask'
+                        ? [{ itemHrid: data.itemHrid, enhancementLevel: data.from, unitsPerHour: 3600 / data.time }]
+                        : [],
             });
             if (capped.capped) Object.assign(hourly, { profitPerHour: capped.goldPerHour, limit: capped.limit });
             hourly.volumeUnknown = Boolean(capped.unmeasured?.length);
