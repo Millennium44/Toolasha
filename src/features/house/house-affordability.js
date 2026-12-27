@@ -818,7 +818,7 @@ class HousesPanel {
         const unpricedNote = (count) => (count ? ` (+${count} unpriced)` : '');
 
         const cost = document.createElement('div');
-        cost.textContent = `Upgrade cost ${room.vendorPriced.length ? '≥ ' : ''}${formatLargeNumber(Math.round(room.cost))}`;
+        cost.textContent = `Upgrade cost ${room.vendorPriced.length ? '≥ ' : ''}${formatLargeNumber(Math.round(room.cost))}${unpricedNote(room.unpriced)}`;
         if (room.vendorPriced.length) cost.title = vendorPriceNote(room.vendorPriced);
         cost.style.color = room.affordable ? COLORS.accent : '#f87171';
         cost.style.marginBottom = '2px';

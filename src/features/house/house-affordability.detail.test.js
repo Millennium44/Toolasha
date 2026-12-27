@@ -125,6 +125,17 @@ describe('the Houses panel says what is still missing', () => {
         expect(text).toContain('1 missing material has no price');
     });
 
+    test('the upgrade cost says when it leaves out a material with no price', () => {
+        const items = [{ itemHrid: '/items/coin', count: 9000 }];
+        // The build cost is stubbed at 1000; the goo has no price anywhere
+        expect(detailText(items)).toContain('Upgrade cost 1000 (+1 unpriced)');
+
+        game.prices['/items/mystery_goo'] = 10;
+        const priced = detailText(items);
+        expect(priced).toContain('Upgrade cost 1000');
+        expect(priced).not.toContain('Upgrade cost 1000 (+');
+    });
+
     test('a priced shortfall is still totalled, with the unpriced one flagged beside it', () => {
         const text = detailText([
             { itemHrid: '/items/coin', count: 9000 },
