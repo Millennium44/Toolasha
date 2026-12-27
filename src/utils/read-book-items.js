@@ -7,7 +7,7 @@
  */
 
 import dataManager from '../core/data-manager.js';
-import { runningCombatAction } from './combat-actions.js';
+import { runningAction, runningCombatAction } from './combat-actions.js';
 import { heldLoot, lootName } from './open-loot-items.js';
 
 export const BOOK_CATEGORY = '/item_categories/ability_book';
@@ -16,6 +16,16 @@ const LINEBREAK_HRID = '__linebreak__';
 /** @returns {boolean} Whether the character is fighting: the game does not let a book be read then */
 export function isFighting() {
     return Boolean(runningCombatAction(dataManager.getCurrentActions?.()));
+}
+
+/**
+ * Whether a labyrinth run is going on. Its rooms are fights too, but its one action is not a combat action and does
+ * not say whether a room is being fought right now: only the game's own button does.
+ * @returns {boolean}
+ */
+export function isInLabyrinth() {
+    const hrid = runningAction(dataManager.getCurrentActions?.() || [])?.actionHrid;
+    return String(hrid || '').startsWith('/actions/labyrinth');
 }
 
 /**
