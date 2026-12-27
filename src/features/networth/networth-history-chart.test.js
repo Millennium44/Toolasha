@@ -880,3 +880,15 @@ describe('where the point tooltip sits', () => {
         expect(line.closest('[style*="white-space: normal"], [style*="white-space:normal"]')).not.toBeNull();
     });
 });
+
+describe('the panel on a phone', () => {
+    test('the figures wrap, and the chart keeps its height while the panel scrolls', async () => {
+        await networthHistoryChart.openModal();
+        const stats = document.getElementById('mwi-nw-chart-stats');
+        expect(stats.style.flexWrap).toBe('wrap');
+        // Squeezed to nothing by an opened Forecast, the drawn chart hung out of its box and over the section below
+        const box = document.getElementById('mwi-nw-chart-canvas').parentElement;
+        expect(parseInt(box.style.minHeight, 10)).toBeGreaterThanOrEqual(200);
+        expect(stats.parentElement.style.overflowY).toBe('auto');
+    });
+});
