@@ -196,6 +196,7 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 
 - With 15 or more options, ones clearly outside the top 5 stop early and are marked, and options that only change EXP need no simulation. Your build and every contender still run the full hours.
 - Close calls now add new random hours instead of repeating the first run. Rows still too close to call are marked "close".
+- A stopped or reloaded search picks up each option where it left off.
 
 ### Combat Sim runs faster
 
