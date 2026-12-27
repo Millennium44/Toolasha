@@ -142,6 +142,7 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.
 - Results show how much of a fight each player spends under 50% and 25% health, and how long they were dead.
 - Dungeons draw the lower monster table one wave in eight, matching recorded runs; clear times move by under 1%.
+- Party DPS is compared with the baseline only when both runs had the same players, and a player missing from the baseline no longer shows all their XP as a gain.
 
 ### Combat Sim runs faster
 
