@@ -274,3 +274,44 @@ export function createWorkEstimator({ now = () => Date.now(), lanes = 1, priorWe
         rateMs,
     };
 }
+
+/**
+ * Time left on several long runs made one after another (each player, each zone), of which only the one going
+ * reports its own estimate.
+ *
+ * The runs to come are each taken to last what the ones before them did, the running one counted at its time so
+ * far plus its own estimate. A run answered from a saved result is never begun and has no part in this: counting
+ * it as a share of the work done made what was left look several times shorter.
+ *
+ * @param {number} count - Runs that will really be made
+ * @param {Object} [options]
+ * @param {Function} [options.now] - Clock, for tests
+ * @returns {{begin: Function, remainingMs: Function}}
+ */
+export function createRunSeriesEstimator(count, { now = () => Date.now() } = {}) {
+    const finished = [];
+    let startedAt = null;
+
+    return {
+        /** The next run starts; the one before it, if any, has ended */
+        begin() {
+            const at = now();
+            if (startedAt !== null) finished.push(at - startedAt);
+            startedAt = at;
+        },
+        /**
+         * @param {number|null} [ownMs] - The running run's own estimate, null while it has none
+         * @returns {number|null} Milliseconds left over every run, null with nothing to go on
+         */
+        remainingMs(ownMs) {
+            if (startedAt === null) return null;
+            const elapsed = now() - startedAt;
+            const spent = finished.reduce((sum, ms) => sum + ms, 0);
+            const known = ownMs != null && Number.isFinite(Number(ownMs));
+            if (!known && finished.length === 0) return null;
+            const own = known ? Math.max(0, Number(ownMs)) : Math.max(0, spent / finished.length - elapsed);
+            const perRun = (spent + elapsed + own) / (finished.length + 1);
+            return own + Math.max(0, count - finished.length - 1) * perRun;
+        },
+    };
+}

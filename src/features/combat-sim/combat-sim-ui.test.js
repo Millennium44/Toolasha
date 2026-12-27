@@ -23398,6 +23398,25 @@ describe('the Upgrade tab: All players', () => {
         vi.restoreAllMocks();
     });
 
+    test('the time left counts the players still to come at what a whole run takes', async () => {
+        chooseAll();
+        let ahead = 0;
+        const real = Date.now;
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+        const shown = [];
+        mocks.onRun = (_params, progress) => {
+            ahead += 10 * 60_000;
+            progress({ current: 19, total: 20, description: 'x', remainingMs: 20 * 60_000, round: null });
+            shown.push(ui.panel.querySelector('#mwi-csim-upgrade-progress-text').textContent);
+            ahead += 20 * 60_000;
+        };
+        ui.panel.querySelector('#mwi-csim-upgrade-run').click();
+        await settle();
+        expect(shown).toHaveLength(3);
+        // 20 of the first 30 minutes, then two more players at 30
+        expect(shown[0]).toContain('~1h 20m left');
+    });
+
     describe('the Player box', () => {
         test('offers All players last when there are two or more players, and not when you are alone', () => {
             expect([...select().options].map((o) => o.textContent)).toEqual(['Ann', 'Bob', 'Cy', 'All players']);
