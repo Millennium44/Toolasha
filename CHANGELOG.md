@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pin orders in My Listings
+
+Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after 7 days without such an order.
+
 ### Talisman upgrades in the Lab Simulator
 
 - Tick Talismans in the Upgrade tab to test your spare talismans, the best next rerolls, and a belt for a loadout without one, ranked by attempts saved and included in the Budget plan.
