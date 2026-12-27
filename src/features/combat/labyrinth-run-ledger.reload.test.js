@@ -3,6 +3,7 @@
  * fresh copy of every module per page (only the stored records outlive one).
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { buildLabyrinthUpdated } from '../../__fixtures__/wire/labyrinth.js';
 
 const disk = vi.hoisted(() => ({ map: new Map(), failWrites: false, failKey: null, failReads: false, gate: null }));
 const game = vi.hoisted(() => ({ characterId: 'char1', seed: null, ws: {}, told: [] }));
@@ -67,9 +68,10 @@ const gridOf = (rows) =>
                 ? null
                 : ch === 'x'
                   ? { roomType: '', isCleared: true }
-                  : { roomType: COMBAT, recommendedLevel: 30 }
+                  : { roomType: COMBAT, recommendedLevel: 30, ...(ch === 'e' ? { entryCount: 1 } : {}) }
         )
     );
+const LOST = ['xe..', 'c...', '....', '....'];
 const FRESH = ['xc..', 'c...', '....', '....'];
 const LIT = ['xccc', 'cccc', 'cccc', 'ccc.'];
 const NEAR = ['xxxx', 'cccx', 'cccx', 'ccc.'];
@@ -96,9 +98,10 @@ const send = (over = {}) => {
     Object.assign(world, over);
     game.ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: lab() });
 };
+/** The captured ending: every count at 0, no grid, and still the run's own start stamp */
+const over = () => buildLabyrinthUpdated('exit', { startedAt: world.startedAt, currentFloor: world.floor });
 const end = async () => {
-    // Finished, died and escaped all arrive as the same message
-    game.ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: { isActive: false, roomData: [] } });
+    game.ws.labyrinth_updated(over());
     await settle();
 };
 /** A new page: no module state, the login data as the game sends it */
@@ -114,8 +117,8 @@ const begin = async (startedAt = RUN) => {
     world = { startedAt, floor: 1, torch: 85, beacon: 9, tokens: 0, rows: FRESH };
     await load();
 };
-/** One beacon, seven torches and three tokens, then the way down */
-const walk = async () => {
+/** One beacon, seven torches and three tokens, then the way down; the exit pays `reward` more tokens */
+const walk = async (reward = 0) => {
     send({ beacon: world.beacon - 1, rows: LIT });
     let rows = [...LIT];
     for (const [x, y] of [
@@ -130,7 +133,7 @@ const walk = async () => {
     }
     expect(rows).toEqual(NEAR);
     send({ torch: world.torch - 1, tokens: world.tokens + 3 });
-    send({ torch: world.torch - 1, rows: DONE });
+    send({ torch: world.torch - 1, rows: DONE, tokens: world.tokens + reward });
     send({ floor: world.floor + 1, rows: FRESH });
     await settle();
 };
@@ -248,13 +251,13 @@ describe('a labyrinth run across a reload', () => {
         await begin();
         await walk();
         const kept = structuredClone(disk.map.get(OPEN));
-        await load({ isActive: false, roomData: [] });
+        await load(over().labyrinth);
         expect(ring()).toHaveLength(1);
         expect(ring()[0]).toMatchObject({ endedByInference: true, floors: { 1: FLOOR } });
         // The record is still there (the clearing write failed): the ring's copy stands
         disk.map.set('labyrinthRunLedger_char1', [{ ...ring()[0], endedByInference: false, left: { torch: 3 } }]);
         disk.map.set(OPEN, kept);
-        await load({ isActive: false, roomData: [] });
+        await load(over().labyrinth);
         expect(ring()).toHaveLength(1);
         expect(ring()[0]).toMatchObject({ endedByInference: false, left: { torch: 3 } });
     });
@@ -314,7 +317,7 @@ describe('a labyrinth run across a reload', () => {
         let open;
         disk.gate = new Promise((resolve) => (open = resolve));
         await load();
-        game.ws.labyrinth_updated({ labyrinth: { isActive: false, roomData: [] } });
+        game.ws.labyrinth_updated(over());
         disk.gate = null;
         open();
         await settle();
@@ -351,7 +354,7 @@ describe('a labyrinth run across a reload', () => {
         await end();
         expect(ring()).toEqual([]);
         disk.failKey = null;
-        await load({ isActive: false, roomData: [] });
+        await load(over().labyrinth);
         expect(wholes(ring()[0])).toEqual([1, 2]);
         expect(disk.map.get(OPEN)).toBeNull();
     });
@@ -380,5 +383,158 @@ describe('a labyrinth run across a reload', () => {
         expect(run.floors[2].partial).toBe(true);
         expect(wholes(run)).toEqual([1, 4]);
         expect(run.spent.torch).toBe(28);
+    });
+
+    test('the exit reward stays out of the floors on both sides of a reload', async () => {
+        await begin();
+        await walk(5);
+        await load();
+        await walk(10);
+        await end();
+        expect(ring()[0].floors[1]).toMatchObject(FLOOR);
+        expect(ring()[0].floors[2]).toMatchObject(FLOOR);
+    });
+
+    test('floors played with no page watching leave the spend untrusted, and lend nothing to the one joined', async () => {
+        await begin();
+        await walk();
+        // A beacon placed, then a purchase: the record now holds both for floor 2
+        send({ beacon: world.beacon - 1, rows: LIT });
+        send({ torch: world.torch + 20 });
+        await settle();
+        // Elsewhere: forty torches used and twenty bought, on the way to floor 6
+        Object.assign(world, { floor: 6, torch: world.torch - 20, rows: FRESH });
+        await load();
+        await end();
+        const [run] = ring();
+        expect(run.startTrusted).toBe(false);
+        expect(run.floors[6].beacons).toBe(0);
+        expect(wholes(run)).toEqual([1]);
+    });
+
+    test('a run first joined part-way is no more trusted after a reload', async () => {
+        await begin();
+        Object.assign(world, { floor: 3, rows: LIT });
+        await load();
+        send({ rows: DONE });
+        send({ floor: 4, rows: FRESH });
+        await settle();
+        await load();
+        await end();
+        expect(ring()[0]).toMatchObject({ startTrusted: false });
+    });
+
+    test('a room lost before the reload leaves the floor partial, on floor 1 and after a purchase', async () => {
+        await begin();
+        send({ torch: world.torch - 1, rows: LOST });
+        await load();
+        await walk();
+        await end();
+        expect(ring()[0].floors[1]).toMatchObject({ partial: true });
+        expect(ring()[0].floors[1].gain).toBeUndefined();
+        // The record written at the purchase knows of the torch even when the counts no longer show it
+        await begin(NEXT_RUN);
+        await walk();
+        send({ torch: world.torch - 1 });
+        send({ torch: world.torch + 5 });
+        await settle();
+        await load();
+        await walk();
+        await end();
+        expect(wholes(ring()[0])).toEqual([1]);
+    });
+
+    test('a run never takes the floors of the one before it, still kept because it could not be filed', async () => {
+        await begin();
+        disk.failKey = 'labyrinthRunLedger_char1';
+        await walk();
+        await end();
+        disk.failKey = null;
+        world = { startedAt: NEXT_RUN, floor: 1, torch: 85, beacon: 9, tokens: 0, rows: FRESH };
+        send();
+        await settle();
+        await end();
+        const run = ring().find((one) => one.key === NEXT_RUN);
+        expect(run.floors[1]).toMatchObject({ partial: true, beacons: 0 });
+    });
+
+    test('a tab left on an older run neither overwrites, clears nor files a later one', async () => {
+        await begin();
+        const later = {
+            key: NEXT_RUN,
+            startTrusted: true,
+            floor: 2,
+            left: {},
+            start: {},
+            spent: {},
+            floors: { 1: FLOOR },
+            at: 5,
+        };
+        disk.map.set(OPEN, structuredClone(later));
+        await walk();
+        expect(disk.map.get(OPEN)).toEqual(later);
+        await end();
+        expect(disk.map.get(OPEN)).toEqual(later);
+        expect(ring().map((run) => run.key)).toEqual([RUN]);
+        // Nor does a page whose login data still names the older run
+        disk.map.delete('labyrinthRunLedger_char1');
+        await load();
+        expect(ring()).toEqual([]);
+        expect(disk.map.get(OPEN)).toEqual(later);
+    });
+
+    test('a record with damaged floors gives the good ones back and is still filed', async () => {
+        await begin();
+        await walk();
+        const kept = structuredClone(disk.map.get(OPEN));
+        const damaged = { ...kept, floors: { ...kept.floors, 2: null, 3: 'x', 4: [] }, walking: 7 };
+        disk.map.set(OPEN, structuredClone(damaged));
+        await load();
+        await walk();
+        expect(Object.keys(disk.map.get(OPEN).floors)).toEqual(['1', '2']);
+        await end();
+        expect(wholes(ring()[0])).toEqual([1, 2]);
+        disk.map.clear();
+        disk.map.set(OPEN, structuredClone(damaged));
+        await load(over().labyrinth);
+        expect(Object.keys(ring()[0].floors)).toEqual(['1']);
+        for (const junk of [7, [], { key: RUN, floors: null }, { floors: { 1: FLOOR } }]) {
+            disk.map.clear();
+            disk.map.set(OPEN, junk);
+            await load(over().labyrinth);
+            expect(ring()).toEqual([]);
+        }
+    });
+
+    test('a write that throws is reported, not left unhandled, and tried again', async () => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { default: storage } = await import('../../core/storage.js');
+        await begin();
+        const { default: live } = await import('../../core/storage.js');
+        for (const store of new Set([storage, live])) {
+            vi.spyOn(store, 'update').mockRejectedValue(new Error('closed'));
+        }
+        await walk();
+        expect(spy).toHaveBeenCalledWith(expect.stringContaining('Keeping the run in progress'), expect.any(Error));
+        vi.restoreAllMocks();
+        send();
+        await settle();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1]);
+    });
+
+    test('a kept run filed as the character changes goes to the character that walked it', async () => {
+        await begin();
+        await walk();
+        let open;
+        disk.gate = new Promise((resolve) => (open = resolve));
+        await load(over().labyrinth);
+        // The id has moved on; the features have not been torn down yet
+        game.characterId = 'char2';
+        disk.gate = null;
+        open();
+        await settle();
+        expect(ring('char2')).toEqual([]);
+        expect(wholes(ring('char1')[0])).toEqual([1]);
+        expect(disk.map.get(OPEN)).toBeNull();
     });
 });

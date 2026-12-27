@@ -19,7 +19,7 @@
  *   given up. The skip rule counts such a floor as needing at least N+1 shrouds.
  * - `partial`: the floor was not watched from its first sighting to the descent, so its figures are floors, not
  *   measurements, and no average may read them. Set when the first sighting of the floor already had cleared rooms
- *   (joined mid-floor, a reload), when one update cleared a room (not the exit) never seen revealed or cleared two rooms
+ *   or a room already entered (joined mid-floor, a reload), when one update cleared a room (not the exit) never seen revealed or cleared two rooms
  *   at once (a gap in the messages, a floor skip), when a shroud and a torch moved together, when the grid changed
  *   size, when the exit was not seen cleared before the descent, and always for the floor a run ended on.
  * - `gain` (optional, only on a whole floor): `{ loot: { [itemHrid]: count }, torch, chests, planned }`, what the beacon
@@ -218,9 +218,11 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             if (floorNow !== grid.floor + 1 || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
             next[grid.floor] = closed;
         }
-        // Fresh only when nothing but the entrance is cleared and no more than its two neighbours are revealed:
-        // anything more (cleared rooms, beacons already placed) was done before this sighting
-        const opened = emptyEntry(clearedCount(codes) > 1 || revealedCount(codes) > FRESH_REVEALED);
+        // Fresh only when nothing but the entrance is cleared, no more than its two neighbours are revealed and no room
+        // was entered (a lost room clears nothing, but its torch is gone): anything more was done before this sighting
+        const opened = emptyEntry(
+            clearedCount(codes) > 1 || revealedCount(codes) > FRESH_REVEALED || codes.some((row) => row.includes('e'))
+        );
         if (!opened.partial && loot) {
             const total = labyrinth?.totalTreasureRooms;
             const chests = Number.isInteger(total) && total >= 0 ? total : null;
@@ -325,7 +327,7 @@ export function closeFloors(floors, grid) {
     if (!floors || typeof floors !== 'object') return undefined;
     const out = { ...floors };
     if (grid && out[grid.floor]) out[grid.floor] = { ...out[grid.floor], partial: true };
-    for (const [floor, entry] of Object.entries(out)) if (entry.partial) out[floor] = withoutGain(entry);
+    for (const [floor, entry] of Object.entries(out)) if (entry?.partial) out[floor] = withoutGain(entry);
     return Object.keys(out).length ? out : undefined;
 }
 
