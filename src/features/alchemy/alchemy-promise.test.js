@@ -16,6 +16,7 @@ const game = vi.hoisted(() => ({
     mode: 'standard',
     level: 120,
     charId: 'char-1',
+    equipment: new Map(),
 }));
 const book = vi.hoisted(() => ({ prices: {} }));
 const settings = vi.hoisted(() => ({ values: {} }));
@@ -32,7 +33,7 @@ vi.mock('../../core/data-manager.js', () => {
         getItemDetails: (hrid) => game.data.itemDetailMap[hrid] || null,
         getActionDetails: (hrid) => game.data.actionDetailMap[hrid] || null,
         getSkills: () => [{ skillHrid: '/skills/alchemy', level: game.level, experience: 0 }],
-        getEquipment: () => new Map(),
+        getEquipment: () => game.equipment,
         getActionDrinkSlots: () => game.drinks,
         getInventory: () => [...game.inventory, ...game.drinks.map((drink) => ({ ...drink, count: 99 }))],
         getMarketListings: () => game.listings,
@@ -117,7 +118,8 @@ const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js')
 const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
 const { alchemyHistoryViewer } = await import('./alchemy-history-viewer.js');
-const { sessionSplit, describeSplit, describePace, describeTotals } = await import('./alchemy-promise-view.js');
+const { sessionSplit, describeSplit, describePace, describeSales, describeTotals } =
+    await import('./alchemy-promise-view.js');
 const { promisedPerAttempt } = await import('./alchemy-promise-record.js');
 
 const TRACKERS = {
@@ -223,6 +225,7 @@ beforeEach(() => {
         levelExperienceTable: {},
     };
     Object.assign(game, { inventory: [], actions: [], drinks: [], listings: [], mode: 'standard', level: 120 });
+    Object.assign(game, { equipment: new Map(), charId: 'char-1' });
     book.prices = {
         [STAR]: 5000,
         [MIRROR]: 9_000_000,
@@ -291,6 +294,9 @@ async function run(kind, input, { level = 0, catalyst = null, catalysts = 1e5, s
 
     let count = 0;
     let slot = catalyst;
+    // Every item a message moved, at the price of that moment: what the parts are checked against
+    const log = [];
+    const priceOf = (hrid) => (hrid === COIN ? 1 : book.prices[hrid === input && level ? `${hrid}+${level}` : hrid]);
     const queued = () => ({
         id: 7,
         actionHrid: `/actions/alchemy/${kind}`,
@@ -314,6 +320,7 @@ async function run(kind, input, { level = 0, catalyst = null, catalysts = 1e5, s
             const key = `${hrid}+${lvl}`;
             const stack = { ...(stacks.get(key) || row(hrid, 0, lvl)) };
             stack.count += by;
+            if (hrid !== COIN || by > 0) log.push({ hrid, by, price: priceOf(hrid) });
             stacks.set(key, stack);
             moved.set(key, stack);
         };
@@ -340,8 +347,15 @@ async function run(kind, input, { level = 0, catalyst = null, catalysts = 1e5, s
     };
     return {
         tracker,
+        log,
         batch,
         session: () => tracker.activeSession,
+        quoted: () => {
+            const choice = !catalyst ? 'none' : catalyst === PRIME ? 'prime' : 'typeSpecific';
+            if (kind === 'transmute') return calculator.calculateTransmuteProfit(input, false, null, choice);
+            const method = kind === 'coinify' ? 'calculateCoinifyProfit' : 'calculateDecomposeProfit';
+            return calculator[method](input, level, false, null, null, choice);
+        },
         setCatalyst: (hrid) => {
             slot = hrid;
         },
@@ -358,13 +372,30 @@ function expectAddsUp(split) {
     expect(Math.abs(split.unmatched) / scale).toBeLessThan(1e-9);
 }
 
+/**
+ * Luck and Prices worked out from what was moved and the order book alone, with none of the code under test.
+ * @returns {{luck: number, prices: number}}
+ */
+function independentParts(log, input, start, promised, coinFee) {
+    let atStart = -coinFee;
+    let prices = 0;
+    for (const { hrid, by, price } of log) {
+        const first = hrid === COIN ? 1 : start(hrid);
+        // Input and catalyst are bought, tax free; a coin is a coin; everything else is sold, taxed per item
+        const bought = hrid === input || hrid === PRIME || hrid.startsWith('/items/catalyst_');
+        const net = bought || hrid === COIN ? first : Math.floor(first * 0.96);
+        atStart += by * net;
+        prices += by * (price - first) * (bought || hrid === COIN ? 1 : 0.96);
+    }
+    return { luck: atStart - promised, prices };
+}
+
 const SETUPS = [
     ['a fragment that can hand itself back', 'transmute', STAR, {}],
     ['a drop of many items', 'transmute', MIRROR, {}],
     ['ten at a time, handing ten back, with a prime catalyst', 'transmute', GEM, { catalyst: PRIME }],
     ['an enhanced item with essence twice over', 'decompose', SWORD, { level: 3 }],
     ['ten at a time into one output', 'decompose', MILK, { catalyst: '/items/catalyst_of_decomposition' }],
-    ['a pouch of coins', 'decompose', POUCH, {}],
     ['a coinify with a prime catalyst', 'coinify', MILK, { catalyst: PRIME }],
     ['an enhanced coinify', 'coinify', SWORD, { level: 3 }],
 ];
@@ -376,13 +407,7 @@ describe.each(SETUPS)('%s', (_name, kind, input, options) => {
 
     test('the forecast is the calculator’s own profit per attempt for the running catalyst', async () => {
         const played = await run(kind, input, options);
-        const choice = !options.catalyst ? 'none' : options.catalyst === PRIME ? 'prime' : 'typeSpecific';
-        const quoted =
-            kind === 'transmute'
-                ? calculator.calculateTransmuteProfit(input, false, null, choice)
-                : kind === 'coinify'
-                  ? calculator.calculateCoinifyProfit(input, options.level || 0, false, null, null, choice)
-                  : calculator.calculateDecomposeProfit(input, options.level || 0, false, null, null, choice);
+        const quoted = played.quoted();
         const { promise } = played.session();
         expect(promise.none).toBeUndefined();
         expect(promisedPerAttempt(promise)).toBeCloseTo(quoted.netProfitPerAttempt, 6);
@@ -409,30 +434,85 @@ describe.each(SETUPS)('%s', (_name, kind, input, options) => {
             TRACKERS[kind].activeSession = null;
             const before = { ...book.prices };
             const played = await run(kind, input, { ...options, seed: seed * 7919 });
+            let start;
+            let netProfitPerAttempt;
             const batches = 1 + Math.floor(drift() * 8);
             for (let i = 0; i < batches; i++) {
                 for (const hrid of Object.keys(book.prices)) {
                     book.prices[hrid] = Math.max(1, Math.round(before[hrid] * (0.6 + drift() * 0.8)));
+                }
+                // The first message renews the forecast, so the run starts at the prices it finds
+                if (i === 0) {
+                    start = { ...book.prices };
+                    ({ netProfitPerAttempt } = played.quoted());
                 }
                 await played.batch(1 + Math.floor(drift() * 20));
             }
             const split = splitOf(kind, played.session());
             expect(split.state).toBe('split');
             expectAddsUp(split);
+            const session = played.session();
+            const parts = independentParts(
+                played.log,
+                input,
+                (hrid) => start[hrid === input && options.level ? `${hrid}+${options.level}` : hrid],
+                session.totalAttempts * netProfitPerAttempt,
+                session.totalAttempts * session.promise.coinFee
+            );
+            const scale = Math.max(1, Math.abs(split.promised), Math.abs(split.got));
+            expect(split.promised).toBeCloseTo(session.totalAttempts * netProfitPerAttempt, 2);
+            expect(Math.abs(split.luck - parts.luck) / scale).toBeLessThan(1e-9);
+            expect(Math.abs(split.prices - parts.prices) / scale).toBeLessThan(1e-9);
+            // What is left is the tax rounding: at most one coin an item
+            const sold = Object.values(session.results || {}).reduce((sum, result) => sum + result.count, 0);
+            expect(Math.abs(split.other)).toBeLessThanOrEqual(sold + 1);
             book.prices = before;
         }
     });
 });
 
-test('a price that moved is Prices, not luck, on both sides', async () => {
-    const played = await run('decompose', POUCH);
+test('an input price that moved is Prices, not luck', async () => {
+    const played = await run('decompose', MILK);
     await played.batch(1);
-    book.prices[POUCH] = 3000;
+    book.prices[MILK] = 50;
     await played.batch(40);
     const split = splitOf('decompose', played.session());
-    // 100 coins more for each of the 40 pouches
+    // 10 coins more for each of the 400 bottles
     expect(split.prices).toBeCloseTo(-4000, 6);
     expectAddsUp(split);
+});
+
+test('an input that decomposes into coins has no forecast: the tracker records none, so all of it would be bad luck', async () => {
+    const played = await run('decompose', POUCH);
+    await played.batch(40);
+    expect(played.session().results).toEqual({});
+    expect(splitOf('decompose', played.session())).toMatchObject({ state: 'none', reason: 'coins' });
+});
+
+test('a catalyst that got dearer is Prices, not luck', async () => {
+    const played = await run('transmute', GEM, { catalyst: PRIME });
+    await played.batch(20);
+    const before = splitOf('transmute', played.session());
+    book.prices[PRIME] = 12_000;
+    const spent = played.session().catalystsUsed[PRIME];
+    await played.batch(40);
+    const session = played.session();
+    const split = splitOf('transmute', session);
+    expect(before.prices).toBeCloseTo(0, 6);
+    expect(session.catalystsUsed[PRIME]).toBeGreaterThan(spent);
+    expect(split.prices).toBeCloseTo(-3000 * (session.catalystsUsed[PRIME] - spent), 6);
+    expectAddsUp(split);
+});
+
+test('Conservation from a worn talisman is in the forecast, so its saving is not luck', async () => {
+    const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
+    game.equipment = attachTalismanBonuses(new Map(), { noncombat: { conservation: 0.25 }, buffs: {}, combat: {} });
+    const played = await run('transmute', GEM, { catalyst: PRIME });
+    const { promise } = played.session();
+    expect(played.quoted().conservation).toBe(0.25);
+    expect(promise.none).toBeUndefined();
+    expect(promise.catalystUnits).toBeCloseTo(promise.rate * 0.75, 12);
+    expect(promisedPerAttempt(promise)).toBeCloseTo(played.quoted().netProfitPerAttempt, 6);
 });
 
 test('a cheap output’s tax rounding is not called a price move', async () => {
@@ -523,6 +603,15 @@ describe('what makes a split impossible is said, never guessed', () => {
         game.drinks = [{ itemHrid: TEA }];
         await played.batch(30);
         expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
+    });
+
+    test('the last catalyst going on the last attempt is not a changed chance', async () => {
+        const played = await run('transmute', GEM, { catalyst: PRIME, catalysts: 3 });
+        while (played.session().totalSuccesses < 3) await played.batch(1);
+        expect(game.inventory.find((r) => r.itemHrid === PRIME).count).toBe(0);
+        expect(splitOf('transmute', played.session()).rateMoved).toBe(false);
+        await played.batch(1);
+        expect(splitOf('transmute', played.session()).rateMoved).toBe(true);
     });
 
     test('a catalyst that ran out while the slot still names it is not called bad luck', async () => {
@@ -657,6 +746,14 @@ describe('the forecast in the first moments of a run', () => {
         expect(played.session().promise).toBeUndefined();
     });
 
+    test('a run opened from a message does not know what was owned, and saves that as unknown', async () => {
+        const played = await run('transmute', STAR, { owned: { '/items/pearl': 40 } });
+        transmuteHistoryTracker.activeSession = null;
+        await played.batch(3);
+        expect(played.session().promise.none).toBeUndefined();
+        expect('held' in played.session().promise).toBe(false);
+    });
+
     test('counts what is owned in the inventory and in open sell listings', async () => {
         game.listings = [
             {
@@ -669,9 +766,19 @@ describe('the forecast in the first moments of a run', () => {
                 filledQuantity: 10,
                 unclaimedItemCount: 0,
             },
+            {
+                id: 6,
+                isSell: false,
+                status: '/market_listing_status/filled',
+                itemHrid: '/items/pearl',
+                enhancementLevel: 0,
+                orderQuantity: 7,
+                filledQuantity: 7,
+                unclaimedItemCount: 7,
+            },
         ];
         const played = await run('transmute', STAR, { owned: { '/items/pearl': 40 } });
-        expect(played.session().promise.held['/items/pearl']).toBe(60);
+        expect(played.session().promise.held['/items/pearl']).toBe(67);
     });
 });
 
@@ -822,6 +929,51 @@ describe('in the history windows', () => {
         close('transmute');
     });
 
+    test('the totals line carries the rows’ own warnings, with how many', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(80);
+        const base = structuredClone(played.session());
+        const flagged = (id, over) => ({ ...base, id, promise: { ...base.promise, ...over } });
+        const text = (sessions) => describeTotals(sessions, (session) => detailOf('transmute', session));
+        expect(text([base])).not.toMatch(/not all luck|pricing mode|about right/);
+        const line = text([
+            base,
+            flagged('b', { drift: { rate: true } }),
+            flagged('c', { drift: { rate: true, mode: true } }),
+            flagged('d', { averaged: true }),
+        ]);
+        expect(line).toContain('not all luck: success chance changed in 2');
+        expect(line).toContain('pricing mode changed in 1');
+        expect(line).toContain('only about right in 1');
+    });
+
+    test('the button is a finger’s height on touch', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(5);
+        const height = () => {
+            const button = draw('transmute', [structuredClone(played.session())]).querySelector(
+                '.mwi-alchemy-promise-toggle'
+            );
+            const { minHeight } = button.style;
+            close('transmute');
+            return minHeight;
+        };
+        expect(height()).toBe('28px');
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('coarse'), addEventListener: () => {} }));
+        expect(height()).toBe('36px');
+        vi.unstubAllGlobals();
+    });
+
+    test('deleting a session drops the matched sales', async () => {
+        const played = await run('transmute', STAR);
+        await played.batch(5);
+        draw('transmute', [structuredClone(played.session())]);
+        transmuteHistoryViewer.promiseView.sales = Promise.resolve(null);
+        await transmuteHistoryViewer.deleteSession(played.session().id);
+        expect(transmuteHistoryViewer.promiseView.sales).toBeNull();
+        close('transmute');
+    });
+
     test('with no forecast in view there is no totals line', async () => {
         const played = await run('transmute', STAR);
         await played.batch(5);
@@ -857,6 +1009,11 @@ describe('in the history windows', () => {
         expect(block).toContain('at the booked price');
         expect(block).toContain('you already owned');
         close('decompose');
+
+        const unread = { matches: null, reason: 'sessions', unread: false, paused: false };
+        expect(describeSales(session, unread, () => 1)).toBe(
+            'cannot be told: part of the alchemy history could not be read.'
+        );
 
         ledger.ready = false;
         const again = draw('decompose', [session]);

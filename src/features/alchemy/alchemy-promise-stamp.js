@@ -148,8 +148,8 @@ export function promiseStamp(
         const priced = new Set(drops.map((drop) => drop.itemHrid));
         const unpriced = [...new Set(expected.filter((hrid) => !priced.has(hrid)))];
         if (unpriced.length > 0) return without('unpriced', unpriced);
-        // The transmute tracker records no coins, so coins forecast there could only ever read as bad luck
-        if (kind === 'transmute' && priced.has(COIN_ITEM_HRID)) return without('unavailable');
+        // Only the coinify tracker records coins: forecast for another kind, they could only ever read as bad luck
+        if (kind !== 'coinify' && priced.has(COIN_ITEM_HRID)) return without('coins');
 
         const { successRate } = result;
         const outputs = {};
@@ -212,6 +212,22 @@ export function promiseStamp(
 }
 
 /**
+ * Whether the attempts of the message being read ran with the catalyst already used up: the slot can go on naming
+ * one there is none left of. None now is not enough, since the last one may have gone on the last of them; there has
+ * to have been none after the message before, too, which the session's resume point still holds.
+ * @param {Object} session
+ * @param {string|null} catalystHrid
+ * @returns {boolean}
+ */
+function ranWithoutCatalyst(session, catalystHrid) {
+    const point = session.resumePoint;
+    const stock = dataManager.characterItems;
+    if (!catalystHrid || !point?.hrids?.includes(catalystHrid) || !Array.isArray(stock)) return false;
+    const has = (row) => row?.itemHrid === catalystHrid && Number(row.count) > 0;
+    return !(point.stacks || []).some(has) && !stock.some(has);
+}
+
+/**
  * Before a message's attempts are counted: renew a forecast nothing has been played under yet, and note what has
  * moved under one that has.
  *
@@ -253,11 +269,7 @@ export function followPromise(kind, session, catalystHrid, now = Date.now()) {
                 null,
                 catalystChoice(promise.catalystHrid)
             )?.successRate;
-            // The slot can go on naming a catalyst there is none left of, and the attempts after that had no bonus
-            const stock = promise.catalystHrid ? dataManager.characterItems : null;
-            const ranOut =
-                Array.isArray(stock) &&
-                !stock.some((row) => row?.itemHrid === promise.catalystHrid && Number(row.count) > 0);
+            const ranOut = ranWithoutCatalyst(session, promise.catalystHrid);
             if (ranOut || (Number.isFinite(rate) && Math.abs(rate - promise.rate) > 1e-6)) drift.rate = true;
         }
         if (drift.mode || drift.rate) session.promise = { ...promise, drift: { ...promise.drift, ...drift } };

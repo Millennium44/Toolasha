@@ -2,13 +2,60 @@
  * Own recorded sales, matched to the sessions that made the goods: oldest first, each sale once.
  */
 
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('../../core/storage.js', () => ({
     default: { get: async (_k, _s, fallback) => fallback, set: async () => true },
 }));
 
-const { matchSales } = await import('./alchemy-session-sales.js');
+const ledger = vi.hoisted(() => ({ records: [] }));
+const page = vi.hoisted(() => ({ charId: 'char-1', listings: [], items: [] }));
+const store = vi.hoisted(() => ({ sessions: {}, unreadable: null, fails: null, open: 0, onLoad: null }));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => page.charId,
+        getMarketListings: () => page.listings,
+        get characterItems() {
+            return page.items;
+        },
+        on: () => {},
+        off: () => {},
+    },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    tradeLedgerStore: () => ({ isInitialized: true, isReady: () => true, getRecords: () => ledger.records }),
+}));
+vi.mock('./alchemy-promise-stamp.js', async () => {
+    const { default: dataManager } = await import('../../core/data-manager.js');
+    return {
+        ownedCounts: (hrids) => {
+            const owned = {};
+            for (const row of dataManager.characterItems) if (hrids.has(row.itemHrid)) owned[row.itemHrid] = row.count;
+            return owned;
+        },
+    };
+});
+vi.mock('./alchemy-session-store.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    createAlchemySessionStore: (key) => {
+        store.open += 1;
+        return {
+            load: async () => {
+                store.onLoad?.();
+                if (store.fails === key) throw new Error('no');
+                return store.unreadable === key ? [] : structuredClone(store.sessions[key] || []);
+            },
+            wasUnreadable: () => store.unreadable === key,
+            dispose: () => {
+                store.open -= 1;
+            },
+        };
+    },
+}));
+
+const { matchSales, loadSessionSales } = await import('./alchemy-session-sales.js');
 
 const PEARL = '/items/pearl';
 const COIN = '/items/coin';
@@ -121,5 +168,120 @@ describe('matching sales to sessions', () => {
                 expect(r.coins).toBeCloseTo(r.sold * 96, 6);
             }
         }
+    });
+});
+
+const HOUR = 3_600_000;
+/** A run that takes time, as real ones do */
+const ran = (id, start, hours, count, held) => ({
+    ...made(id, start, count, held),
+    lastActivityTime: start + hours * HOUR,
+});
+
+describe('a run cannot have sold what it had not made yet', () => {
+    test('stock bought and sold on during a long run is not credited to it', () => {
+        const records = [trade(HOUR, 'buy', 500, 50_000), trade(2 * HOUR, 'sell', 500)];
+        const a = of(match([ran('a', 0, 10, 100, 0)], records), 'a');
+        // 20 can have been made by then; the first 10 of them are older than the bought stock
+        expect(a.sold).toBe(10);
+        expect(a.coins).toBeCloseTo(960, 6);
+    });
+
+    test('a sale larger than the run can cover leaves the rest unclaimed', () => {
+        expect(of(match([ran('a', 0, 10, 100, 0)], [trade(5 * HOUR, 'sell', 80)]), 'a')).toMatchObject({
+            sold: 50,
+            left: 50,
+        });
+    });
+
+    test('after the run all of it can have been sold', () => {
+        expect(of(match([ran('a', 0, 10, 100, 0)], [trade(11 * HOUR, 'sell', 100)]), 'a').sold).toBe(100);
+    });
+});
+
+describe('sales the login found, stamped as it was read', () => {
+    const login = 20 * HOUR;
+    // Run A made 50; 30 sold overnight, so 20 were left when run B opened at the login
+    const runs = (held) => [ran('a', 0, 2, 50, 0), ran('b', login, 3, 5000, held)];
+
+    test.each([
+        ['before the new run was opened', login - 900],
+        ['the moment it was opened', login],
+        ['after it was opened', login + 4000],
+    ])('go to the older run when read %s', (_name, t) => {
+        const matches = match(runs(20), [trade(t, 'sell', 30)]);
+        expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
+        expect(of(matches, 'b')).toMatchObject({ sold: 0, heldBefore: 0 });
+    });
+
+    test('several fills of one login all do', () => {
+        const matches = match(runs(20), [trade(login + 4000, 'sell', 10), trade(login + 4001, 'sell', 20)]);
+        expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
+    });
+
+    test('a sale really made just after the start is still the older run’s, with nothing invented', () => {
+        const matches = match(runs(50), [trade(login + 9000, 'sell', 30)]);
+        expect(of(matches, 'a')).toMatchObject({ sold: 30, gone: 0, left: 20 });
+        expect(of(matches, 'b')).toMatchObject({ sold: 0, heldBefore: 0 });
+    });
+
+    test('with no older goods it stays unclaimed', () => {
+        const matches = match([ran('b', login, 3, 5000, 0)], [trade(login + 4000, 'sell', 30)]);
+        expect(of(matches, 'b').sold).toBe(0);
+    });
+});
+
+describe('reading the sessions', () => {
+    beforeEach(() => {
+        Object.assign(page, { charId: 'char-1', listings: [], items: [{ itemHrid: PEARL, count: 0 }] });
+        Object.assign(store, { sessions: {}, unreadable: null, fails: null, open: 0, onLoad: null });
+        ledger.records = [trade(3 * HOUR, 'sell', 10)];
+        store.sessions = {
+            transmuteSessions: [ran('t', 0, 1, 10, 0)],
+            decomposeSessions: [ran('d', 1.5 * HOUR, 1, 10, 10)],
+        };
+    });
+
+    test('lets go of every store it opened, also when one fails', async () => {
+        await loadSessionSales();
+        expect(store.open).toBe(0);
+        store.fails = 'decomposeSessions';
+        await expect(loadSessionSales()).rejects.toThrow('no');
+        await vi.waitFor(() => expect(store.open).toBe(0));
+    });
+
+    test('a kind that cannot be read is not a kind with no sessions', async () => {
+        expect((await loadSessionSales()).matches.get('t')[PEARL].sold).toBe(10);
+        store.unreadable = 'transmuteSessions';
+        // Else the decompose run would be given the transmute run's sale
+        expect(await loadSessionSales()).toMatchObject({ matches: null, reason: 'sessions' });
+    });
+
+    test('nothing comes back for a character that was switched away from meanwhile', async () => {
+        store.onLoad = () => {
+            page.charId = 'char-2';
+        };
+        expect(await loadSessionSales()).toBeNull();
+    });
+
+    test('parts of one run are matched on their own and shown as one row', async () => {
+        const part = (over) => ({
+            ...ran('p1', 0, 1, 10, 3),
+            inputItemHrid: '/items/star_fragment',
+            bulkMultiplier: 1,
+            totalAttempts: 20,
+            totalSuccesses: 10,
+            catalystsUsed: {},
+            ...over,
+        });
+        const start = HOUR + 5000;
+        store.sessions = {
+            transmuteSessions: [part(), part({ ...ran('p2', start, 1, 10, 13), totalAttempts: 20 })],
+        };
+        ledger.records = [trade(5 * HOUR, 'sell', 15)];
+        page.items = [{ itemHrid: PEARL, count: 8 }];
+        const { matches } = await loadSessionSales();
+        // 3 owned before go first, then all of the first part and 2 of the second
+        expect(matches.get('p1')[PEARL]).toMatchObject({ made: 20, sold: 12, left: 8, gone: 0, heldBefore: 3 });
     });
 });

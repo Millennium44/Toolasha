@@ -106,6 +106,15 @@ describe('two parts of one run, joined for reading', () => {
         expect(readPromise(row)).toBeNull();
     });
 
+    test('stock counted at a start stays when the figures do not', () => {
+        const part = (over) => mergeReloadSplitSessions([session(over?.a), nextPart(over?.b)])[0].promise;
+        expect(part({ b: { promise: undefined } })).toMatchObject({ none: 'part', held: { [PEARL]: 4 } });
+        const bare = promise();
+        delete bare.held;
+        expect(part({ a: { promise: bare } })).toMatchObject({ rate: 0.5, held: { [PEARL]: 4 } });
+        expect(part({ a: { predictedRate: null } })).toMatchObject({ none: 'mixed', held: { [PEARL]: 4 } });
+    });
+
     test('two old parts stay without the field', () => {
         const [row] = mergeReloadSplitSessions([session({ promise: undefined }), nextPart({ promise: undefined })]);
         expect(row.mergedFrom).toHaveLength(2);

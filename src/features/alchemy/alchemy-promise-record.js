@@ -19,7 +19,7 @@
  *     held: { [hrid]: count },    // outputs already owned at the start; absent when it could not be read
  *     drift: { mode, rate },      // set later, when the pricing mode or the success chance moved during the run
  * }
- * session.promise = { at, none: 'unpriced' | 'enhanced' | 'unavailable', items: [hrid], held }   // no figure, and why
+ * session.promise = { at, none: 'unpriced' | 'enhanced' | 'coins' | 'unavailable', items: [hrid], held }   // no figure, and why
  * ```
  *
  * No field at all means the session began on a build that saved none; nothing is ever filled in later from newer
@@ -99,14 +99,17 @@ export function combinePromises(a, b) {
     const at = a.promise?.at ?? b.promise?.at;
     const first = readPromise(a);
     const second = readPromise(b);
-    if (!first || !second) return { at, none: 'part', items: [] };
+    // Stock counted at a start is a fact of its own, and stays when the figures do not
+    const held = a.promise?.held ?? b.promise?.held;
+    const without = (none) => ({ at, none, items: [], ...(held ? { held } : {}) });
+    if (!first || !second) return without('part');
     if (
         catalystChanged(a) ||
         catalystChanged(b) ||
         (first.catalystHrid ?? null) !== (second.catalystHrid ?? null) ||
         Boolean(first.noTax) !== Boolean(second.noTax)
     ) {
-        return { at, none: 'mixed', items: [] };
+        return without('mixed');
     }
 
     const attemptsA = num(a.totalAttempts);
@@ -147,6 +150,7 @@ export function combinePromises(a, b) {
             combined[field] = mean(first[field], second[field]);
         } else delete combined[field];
     }
+    if (held) combined.held = held;
     if (second.estimated) combined.estimated = true;
     const samePrices =
         ['inputPrice', 'inputBook', 'catalystPrice'].every((field) => first[field] === second[field]) &&
@@ -311,7 +315,7 @@ export function splitSession(session, detail, rules) {
  * @param {Array<Object>} sessions
  * @param {(session: Object) => Object|null} splitOf - {@link splitSession} for one session
  * @returns {{sessions: number, promised: number, got: number, luck: number, prices: number, other: number,
- *   unsplit: number, about: number, before: number, withheld: number}} `before`: no promise was saved with them;
+ *   unsplit: number, about: number, rateMoved: number, modeMoved: number, averaged: number, before: number, withheld: number}} `before`: no promise was saved with them;
  *   `withheld`: one was, but it or what they got has a missing price
  */
 export function sumSplits(sessions, splitOf) {
@@ -324,6 +328,9 @@ export function sumSplits(sessions, splitOf) {
         other: 0,
         unsplit: 0,
         about: 0,
+        rateMoved: 0,
+        modeMoved: 0,
+        averaged: 0,
         before: 0,
         withheld: 0,
     };
@@ -342,6 +349,9 @@ export function sumSplits(sessions, splitOf) {
             total.prices += split.prices ?? 0;
             total.other += split.other;
             if (split.state === 'unsplit') total.unsplit += 1;
+            if (split.rateMoved) total.rateMoved += 1;
+            if (split.modeMoved) total.modeMoved += 1;
+            if (split.averaged) total.averaged += 1;
             if (split.atTodaysPrice) total.about += 1;
         }
     }

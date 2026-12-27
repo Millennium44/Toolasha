@@ -12,6 +12,7 @@ import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { getItemPrice } from '../../utils/market-data.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { compareSuccessRate } from '../insights/alchemy-calibration.js';
 import { TODAYS_PRICE_MARK } from './alchemy-cost-record.js';
 import { getAlchemyOutputShopValue } from './alchemy-shop-value.js';
@@ -36,6 +37,7 @@ const RULES = {
 
 const NO_FORECAST = {
     enhanced: 'the history does not keep the level of an enhanced item, so a forecast could not be compared',
+    coins: 'this item turns into coins, which the history does not record',
     unavailable: 'the profit calculator had no figure for this item when the run started',
     part: 'this row joins parts of one run, and not all of them have a forecast',
     mixed: 'this row joins parts of one run that were set up differently',
@@ -70,6 +72,15 @@ const percent = (part) => `${Math.round(part * 100)}%`;
  */
 export function createPromiseViewState() {
     return { open: new Set(), sales: null, salesAt: 0 };
+}
+
+/**
+ * Forget the matched sales, after the sessions they were matched to were deleted, cleared or imported.
+ * @param {Object} state - From {@link createPromiseViewState}
+ * @returns {void}
+ */
+export function dropMatchedSales(state) {
+    state.sales = null;
 }
 
 /**
@@ -210,6 +221,7 @@ export function describePace(session, detail, split, timing) {
 export function describeSales(session, sales, worthNow) {
     const goods = goodsOf(session).filter(([hrid]) => dataManager.getItemDetails(hrid)?.isTradable !== false);
     if (goods.length === 0) return null;
+    if (sales.reason === 'sessions') return 'cannot be told: part of the alchemy history could not be read.';
     if (!sales.matches) return 'cannot be told: the trade ledger is off or not loaded yet.';
     const rows = sales.matches.get(session.id);
     if (!rows) return 'cannot be told: this session changed since its sales were read.';
@@ -267,7 +279,7 @@ export function describeSales(session, sales, worthNow) {
         const worth = pricedNow ? `, worth ${money(leftNow)} now` : ', some of it with no price now';
         parts.push(`${share(left) ?? `about ${count(leftUnits)} items`} still owned${worth}`);
     }
-    if (gone > 0 && share(gone)) parts.push(`${share(gone)} used, or gone without a recorded sale`);
+    if (gone > 0 && share(gone)) parts.push(`${share(gone)} used, or gone without a sale that could be matched`);
 
     const notes = ['Matched oldest goods first, after tax'];
     if (heldBefore > 0) notes.push(`you already owned ${count(heldBefore)} of these before the run`);
@@ -405,7 +417,7 @@ export function attachPromise(row, options) {
     button.type = 'button';
     button.className = 'mwi-alchemy-promise-toggle';
     button.style.cssText = `
-        display: block; margin-top: 2px; padding: 4px 0; min-height: 28px; background: none; border: none;
+        display: block; margin-top: 2px; padding: 4px 0; min-height: ${hasCoarsePointer() ? 36 : 28}px; background: none; border: none;
         color: #4a90e2; cursor: pointer; font-size: ${HISTORY_TYPE_SCALE.note}; text-align: left;
     `;
     let opened = null;
@@ -441,7 +453,14 @@ export function describeTotals(sessions, getDetail) {
         session.promise ? sessionSplit(session, getDetail(session)) : null
     );
     if (total.sessions === 0) return null;
-    const parts = [`luck ${signed(total.luck)}`, `prices ${signed(total.prices)}`];
+    const luckNote = total.rateMoved > 0 ? ` (not all luck: success chance changed in ${total.rateMoved})` : '';
+    const priceNotes = [];
+    if (total.modeMoved > 0) priceNotes.push(`pricing mode changed in ${total.modeMoved}`);
+    if (total.averaged > 0) priceNotes.push(`luck and prices only about right in ${total.averaged} joined from parts`);
+    const parts = [
+        `luck ${signed(total.luck)}${luckNote}`,
+        `prices ${signed(total.prices)}${priceNotes.length > 0 ? ` (${priceNotes.join('; ')})` : ''}`,
+    ];
     if (Math.abs(total.other) >= Math.max(1, Math.abs(total.promised) * 1e-4)) {
         parts.push(
             `other ${signed(total.other)}` +

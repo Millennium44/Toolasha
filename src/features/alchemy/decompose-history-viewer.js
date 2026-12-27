@@ -56,7 +56,12 @@ import {
     saveIncludePreFix,
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
-import { attachPromise, createPromiseViewState, renderPromiseTotals } from './alchemy-promise-view.js';
+import {
+    attachPromise,
+    createPromiseViewState,
+    dropMatchedSales,
+    renderPromiseTotals,
+} from './alchemy-promise-view.js';
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
@@ -2150,6 +2155,7 @@ class DecomposeHistoryViewer {
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await decomposeHistoryTracker.deleteSessions(ids);
+            dropMatchedSales(this.promiseView);
             this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
             this.profitCache.clear();
         } catch (error) {
@@ -2447,6 +2453,7 @@ class DecomposeHistoryViewer {
             plan.merged,
             envelope.sessions.map((session) => session.id)
         );
+        dropMatchedSales(this.promiseView);
         if (!written) {
             alert('Import failed: the sessions could not be written to storage. Nothing changed.');
             return;
@@ -2486,6 +2493,7 @@ class DecomposeHistoryViewer {
                 alert('Decompose history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];
             alert('Decompose history cleared.');

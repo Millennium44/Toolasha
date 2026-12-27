@@ -52,7 +52,12 @@ import {
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { attachPromise, createPromiseViewState, renderPromiseTotals } from './alchemy-promise-view.js';
+import {
+    attachPromise,
+    createPromiseViewState,
+    dropMatchedSales,
+    renderPromiseTotals,
+} from './alchemy-promise-view.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
@@ -1698,6 +1703,7 @@ class CoinifyHistoryViewer {
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await coinifyHistoryTracker.deleteSessions(ids);
+            dropMatchedSales(this.promiseView);
             this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
             this.profitCache.clear();
         } catch (error) {
@@ -1972,6 +1978,7 @@ class CoinifyHistoryViewer {
             plan.merged,
             envelope.sessions.map((session) => session.id)
         );
+        dropMatchedSales(this.promiseView);
         if (!written) {
             alert('Import failed: the sessions could not be written to storage. Nothing changed.');
             return;
@@ -2011,6 +2018,7 @@ class CoinifyHistoryViewer {
                 alert('Coinify history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];
             alert('Coinify history cleared.');
