@@ -842,7 +842,10 @@ class EstimatedListingAge {
             }
             if (!this._ownsMemory(owner)) return false;
             this.listingGraves = mergeListingGraves(probe.found ? probe.value : null, fresh, now);
-            return await storage.set(key, this.listingGraves, LISTINGS_STORE, true);
+            // Folded again as it lands: a deletion a pull or another tab stored since the read above is kept
+            return await storage.set(key, this.listingGraves, LISTINGS_STORE, true, {
+                fold: (stored, held) => mergeListingGraves(stored, held, now),
+            });
         } catch (error) {
             console.error('[EstimatedListingAge] Failed to record listing deletions:', error);
             return false;
@@ -873,7 +876,11 @@ class EstimatedListingAge {
             const current = mergeListingGraves(probe.found ? probe.value : null, this.listingGraves, now);
             const stamp = { removed: {}, restored: [{ at: now, ids }], clearedThrough: 0 };
             const next = mergeListingGraves(current, stamp, now);
-            if (!(await storage.set(key, next, LISTINGS_STORE, true))) return null;
+            // Folded again as it lands, like {@link _recordGraves}
+            const written = await storage.set(key, next, LISTINGS_STORE, true, {
+                fold: (stored, held) => mergeListingGraves(stored, held, now),
+            });
+            if (!written) return null;
             if (!this._ownsMemory(owner)) return null;
             this.listingGraves = next;
             return { at: now, prev: current };
@@ -920,7 +927,10 @@ class EstimatedListingAge {
                 return false;
             }
             const stored = this._withoutRestoreStamp(probe.found ? probe.value : null, taken.at, taken.prev);
-            return await storage.set(key, stored, LISTINGS_STORE, true);
+            // The stamp is taken off what is stored as the write lands, not off the copy read above
+            return await storage.set(key, stored, LISTINGS_STORE, true, {
+                fold: (now) => this._withoutRestoreStamp(now, taken.at, taken.prev),
+            });
         } catch (error) {
             console.error('[EstimatedListingAge] Failed to withdraw the import stamp:', error);
             return false;
@@ -1446,8 +1456,10 @@ class EstimatedListingAge {
      *
      * @param {Object} [options]
      * @param {boolean} [options.overwrite=false] - Write the in-memory log as-is.
-     *   For deletions and clears, whose whole point is that the stored copy
-     *   loses entries; callers re-sync from storage immediately before.
+     *   For a clear, whose whole point is that the stored copy loses entries.
+     * @param {number|null} [options.remove=null] - Write the in-memory log over the stored one less this
+     *   listing. Rows only storage holds stay: the re-sync before a deletion can fail, and another tab or a
+     *   pull can store rows after it.
      * @param {{generation: number, charId: string}} [options.owner] - From
      *   {@link _owner}, taken when the operation this save belongs to began.
      *   The key is built from it, so the write is always correctly filed; and
@@ -1458,7 +1470,7 @@ class EstimatedListingAge {
      *   write does not land, so it finishes before any save queued behind this one starts
      * @returns {Promise<boolean>} Whether a write landed
      */
-    async saveHistoricalData({ overwrite = false, owner = this._owner(), onFail = null } = {}) {
+    async saveHistoricalData({ overwrite = false, remove = null, owner = this._owner(), onFail = null } = {}) {
         const attempt = async () => {
             // The log in memory is no longer the one this save was about: a
             // switch has landed and `disable()` has emptied it. Writing it now
@@ -1466,8 +1478,10 @@ class EstimatedListingAge {
             // and for an `overwrite` save that is a full replacement.
             if (!this._ownsMemory(owner)) return false;
             const writeKey = this._listingsKey(owner);
+            // Ids this save takes out of the stored log on purpose, which the fold below must not put back
+            const gone = new Set(remove === null ? [] : [remove]);
             try {
-                if (!overwrite) {
+                if (!overwrite && remove === null) {
                     const probe = await storage.tryGet(writeKey, LISTINGS_STORE);
                     if (probe === null) {
                         console.warn('[EstimatedListingAge] Listing log not saved: storage could not be read first');
@@ -1513,8 +1527,25 @@ class EstimatedListingAge {
                         this.knownListings = merged;
                         this.rebuildEstimationPoints();
                     }
+                    const kept = new Set(merged.map((listing) => listing.id));
+                    for (const entry of stored) if (entry && !kept.has(entry.id)) gone.add(entry.id);
                 }
-                return await storage.set(writeKey, this.knownListings, LISTINGS_STORE, true);
+                if (overwrite) return await storage.set(writeKey, this.knownListings, LISTINGS_STORE, true);
+                // Folded as it lands, inside the write's own transaction: the read above is several storage
+                // hops old by now, and a row another tab or a pull stored since is on disk and nowhere else here
+                const graves = this.listingGraves;
+                return await storage.set(writeKey, this.knownListings, LISTINGS_STORE, true, {
+                    fold: (now, held) =>
+                        Array.isArray(now)
+                            ? this._mergeListings(
+                                  applyListingGraves(
+                                      now.filter((entry) => entry && entry.itemHrid && !gone.has(entry.id)),
+                                      graves
+                                  ),
+                                  held
+                              )
+                            : held,
+                });
             } catch (error) {
                 console.error('[EstimatedListingAge] Failed to save historical data:', error);
                 return false;
@@ -1546,8 +1577,8 @@ class EstimatedListingAge {
      *   deleted then); true otherwise, including when a character switch made this a no-op
      */
     async deleteListing(listingId) {
-        // The re-sync is several storage hops, and the write that follows is a
-        // full overwrite: a switch landing in between left the delete holding
+        // The re-sync is several storage hops, and the write that follows is of
+        // the whole log: a switch landing in between left the delete holding
         // the arriving character's log (or the empty one `disable()` leaves) and
         // writing it under their key, wiping their whole listing history
         const owner = this._owner();
@@ -1568,7 +1599,7 @@ class EstimatedListingAge {
         // tombstone rather than only the shortened log
         await this._recordGraves([listingId], owner);
         if (!this._ownsMemory(owner)) return true;
-        await this.saveHistoricalData({ overwrite: true, owner });
+        await this.saveHistoricalData({ remove: listingId, owner });
         return true;
     }
 
@@ -3053,8 +3084,8 @@ registerSyncMerge({
     // the registry's third argument can never reach the clock
     pull: (local, incoming) => mergeListingGravesForPull(local, incoming),
     label: 'Market listing deletions',
-    // Not liveSafe: `_recordGraves` probes then writes in two steps, so a pull landing between them, or
-    // its own putAll landing after, could drop a tombstone and let a stale peer bring the listing back
+    // Not liveSafe: this tab's writes fold into what is stored, but a pull's own putAll landing after one could
+    // still drop a tombstone, and memory only takes a pulled one in at its next save or load
 });
 
 export default estimatedListingAge;
