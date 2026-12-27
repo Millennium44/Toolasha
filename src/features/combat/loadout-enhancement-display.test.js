@@ -198,6 +198,9 @@ describe('loadout enhancement display — the tile is rewritten to another item'
     test('the badge follows the icon', async () => {
         expect(badge()).toBe('+3');
         rewrite('bow');
+        // The sword's level is gone before the refresh draws the bow's
+        await wait(20);
+        expect(badge()).toBeNull();
         await wait(300);
         expect(badge()).toBe('+9');
         rewrite('cheese');
