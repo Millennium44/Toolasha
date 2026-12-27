@@ -295,7 +295,7 @@ describe('the fight on screen', () => {
         // A second id change nothing announced is a battle this map knows
         // nothing about, and last battle's bars must not be worn by it
         tick({ battleId: 8 });
-        expect(battleBreakdown().enemies['0'].hp).toBeNull();
+        expect(battleBreakdown().enemies['0']).toBeUndefined();
     });
 
     test('a battleId change clears "this fight" too, not just its counters', () => {

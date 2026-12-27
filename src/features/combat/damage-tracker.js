@@ -1168,8 +1168,12 @@ export default {
                     // wiping that seed would blank every bar until its monster
                     // was next mentioned. Only a battle nothing announced — a
                     // reload mid-run — starts from nothing.
-                    if (!battleSeeded) battleHP = {};
-                    battleSeeded = false;
+                    // Its names go with them: recovery only fills an unnamed slot, so a kept
+                    // name would file the new monsters' damage under the last fight's.
+                    if (!battleSeeded) {
+                        battleHP = {};
+                        monsters = {};
+                    }
 
                     // `announced` says whether *this* battle got a `new_battle`,
                     // not whether the session ever saw one. Left true across a
@@ -1184,6 +1188,9 @@ export default {
                     // guard has nothing left to fill.
                     announced = false;
                 }
+                // The seed is for the first tick after it, whether or not the id moved (every labyrinth room
+                // is battle 1); left standing it would spare the next unannounced battle the clearing
+                battleSeeded = false;
 
                 // A reload mid-fight never saw this battle's `new_battle`, so
                 // nothing here knows what it is fighting — and an unnamed enemy
