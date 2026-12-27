@@ -57,6 +57,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with the Scroll badges setting.
 
+### View Action fills the right number of crafts
+
+- Recipes that make several at once, such as crushed gems, no longer fill the number of items as the number of crafts.
+- It counts the same missing amount as Missing Mats, including the extra charm that goes in the upgrade slot.
+- Plan on a scroll chip opens the Scroll Planner with no quantities left over from an earlier plan.
+- The budget calculator's per action cost shows ≥ when it leaves out an input that can't be bought.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
