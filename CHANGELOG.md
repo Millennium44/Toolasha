@@ -104,9 +104,9 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
-### See whether extra labyrinth beacons pay
+### See how extra labyrinth beacons did
 
-The Consumables panel's Labyrinth block compares your runs by beacons used on the same floors and says whether the extra ones earned back their cost. Loot per floor is recorded from this version on, so it needs five runs with each of two beacon counts first.
+The Consumables panel's Labyrinth block compares the same floors by how many beacons you started them with, and says when the extra ones were worth their cost or came out behind. Loot per floor is recorded from this version on, so it needs eight runs with each of two beacon counts first.
 
 ### Restoring a backup is safer
 
