@@ -83,7 +83,7 @@ Toollennium keeps a copy of each character's settings for every day you play. Pr
 
 ### Open loot button on custom inventory tabs
 
-Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
+Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches, the stack worth most first. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
 
 ### Skilling Optimizer starts from your loadout and plans alchemy for profit
 
