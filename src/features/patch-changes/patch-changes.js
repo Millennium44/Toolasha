@@ -354,7 +354,7 @@ export class PatchChanges {
         }
         if (report.state === 'recut') {
             return say(
-                `Toolasha now keeps other numbers than before, so what the last update changed is unknown. ${NEXT}`
+                `Toollennium now keeps other numbers than before, so what the last update changed is unknown. ${NEXT}`
             );
         }
         if (report.state === 'uncompared') {

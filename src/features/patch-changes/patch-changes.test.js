@@ -529,7 +529,7 @@ describe('alchemy', () => {
         const text = await open();
         expect(text).toContain('Milk (held)item level: 1 -> 2items per action: 2 -> 4');
         // 5 times the vendor price for each of the items an action takes
-        expect(text).toMatch(/coinify, coins made: \d+ -> 600/);
+        expect(text).toMatch(/coinify, coins made on success: \d+ -> 600/);
         await login(build(29, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));
         expect(await open()).toContain('can be coinified: yes -> no');
         await login(build(30, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));

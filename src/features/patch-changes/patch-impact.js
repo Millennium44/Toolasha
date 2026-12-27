@@ -20,7 +20,7 @@ const MINOR = new Set(['sellPrice', 'alchemyDetail']);
 const ALCHEMY = new Set(['alchemyDetail', 'itemLevel']);
 /** The coins of an alchemy action, by the part of the item that says it can be done */
 const ALCHEMY_COINS = [
-    ['isCoinifiable', 'coinify, coins made', (item) => coinifyCoins(item)],
+    ['isCoinifiable', 'coinify, coins made on success', (item) => coinifyCoins(item)],
     ['decomposeItems', 'decompose, coins paid', (item) => getAlchemyCoinCost(item, 'decompose')],
     ['transmuteDropTable', 'transmute, coins paid', (item) => getAlchemyCoinCost(item, 'transmute')],
     ['unrefineDetail', 'unrefine, coins paid', (item) => getAlchemyCoinCost(item, 'unrefine')],
