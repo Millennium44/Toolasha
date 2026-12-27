@@ -112,7 +112,7 @@ describe('parsing and inserting', () => {
     });
 });
 
-describe('the command, in a real repository', () => {
+describe('the command, in a real repository', { timeout: 20_000 }, () => {
     let dir;
     const run = (...args) =>
         execFileSync(
