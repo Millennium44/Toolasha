@@ -276,6 +276,7 @@ const flush = async () => {
 const chipText = () => document.querySelector('.mwi-task-reroll-walk-advance')?.textContent || '';
 /** The chip's hover title, which carries a finished walk's summary */
 const chipTitle = () => document.querySelector('.mwi-task-reroll-walk-advance')?.title || '';
+const skipLine = () => document.getElementById('mwi-task-reroll-walk-skips');
 /** A walk that changed the board ends on one more press: the walk's own sort, then Done */
 function pressClosingSort() {
     expect(chipText().startsWith('▶ Sort the board to finish')).toBe(true);
@@ -4312,7 +4313,9 @@ describe('a card that cannot be pressed', () => {
         taskRerollProtection.protection.protectedHrids = new Set([STEW]);
         walk._replan();
         expect(walk.state).toBe('done');
+        // The floating panel has the room for the reason, and no line of its own
         expect(chipText()).toBe('↻ Walk again (1 skipped: reroll button is greyed out)');
+        expect(skipLine()).toBeNull();
         expect(chipTitle()).toContain('skipped #1 Milking - Cow (reroll button is greyed out)');
         expect(clicks).toEqual([]);
     });
@@ -4340,8 +4343,6 @@ describe('a card that cannot be pressed', () => {
         expect(walk.message).toContain('No card on the board could be pressed');
         expect(walk.message).toContain('#1 Milking - Cow (no reroll button), #2 Milking - Cow (no reroll button)');
         expect(walk.tally.skipped).toHaveLength(3);
-        // The docked chip is the short label: it says it too
-        expect(walk._shortLabel()).toBe('⚠ Walk stopped (3 skipped: no reroll button)');
         expect(clicks).toEqual([]);
         expect(vi.getTimerCount()).toBe(0);
     });
@@ -4454,5 +4455,59 @@ describe('a card that cannot be pressed', () => {
         button.disabled = false;
         await walk.start();
         expect(chipText()).toContain('Reroll #1');
+    });
+
+    // The docked button is 170 px with its label centred, so a reason in it is cut at both ends
+    describe('docked in the toolbar', () => {
+        const skipAll = async (count) => {
+            settings.values.tasks_rerollWalkBarPosition = 'toolbar';
+            const specs = Array.from({ length: count }, () => ({
+                name: 'Milking - Cow',
+                buttons: AT_REST,
+                quest: quest(MILKING),
+            }));
+            const list = board(specs);
+            for (let i = 1; i <= count; i++) buttonOf(list, i, 'Reroll').disabled = true;
+            await walk.start();
+            vi.advanceTimersByTime(5000);
+            expect(walk.state).toBe('stopped');
+            return list;
+        };
+
+        test('the button holds a count and a line under the toolbar says why, until pressed away', async () => {
+            await skipAll(3);
+            expect(chipText()).toBe('⚠ Stopped · 3 skipped');
+            expect(skipLine().textContent).toBe('Skipped 3 cards: reroll button is greyed out');
+            expect(skipLine().previousElementSibling.className).toContain('TasksPanel_taskSlotCount');
+            skipLine().click();
+            walk._render();
+            expect(skipLine()).toBeNull();
+        });
+
+        test('the finished label counts, and several reasons are each counted on the line', async () => {
+            await skipAll(1);
+            walk.state = 'done';
+            walk.message = '';
+            walk.tally.skipped.push({ slot: 2, name: 'Cooking - Stew', reason: 'its menu did not open' });
+            walk._render();
+            expect(walk.chipLabel()).toBe('↻ Again · 2 skipped');
+            expect(skipLine().textContent).toBe(
+                'Skipped 2 cards: reroll button is greyed out (1), its menu did not open (1)'
+            );
+        });
+
+        test('the next walk, and turning the walk off, take the line away', async () => {
+            const list = await skipAll(1);
+            expect(skipLine()).not.toBeNull();
+            buttonOf(list, 1, 'Reroll').disabled = false;
+            await walk.start();
+            expect(skipLine()).toBeNull();
+
+            buttonOf(list, 1, 'Reroll').disabled = true;
+            walk._replan();
+            vi.advanceTimersByTime(5000);
+            walk.disable();
+            expect(skipLine()).toBeNull();
+        });
     });
 });
