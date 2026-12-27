@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 
 /**
- * The guild pages with another userscript on them (see `utils/trialmaxxing.js`): its own guild tab built from
+ * The guild pages with another userscript on them (see `utils/trialmaxxing-dom.js`): its own guild tab built from
  * the game's class names, a fold button on the Trials tab holding a copy of the game's status row, and a
  * class that hands it the members table. The fixtures are its structure, written from what it draws.
  */

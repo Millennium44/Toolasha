@@ -213,7 +213,8 @@ function setHidden(el, value) {
         span.setAttribute(HIDDEN_ATTR, '');
         span.setAttribute('aria-hidden', 'true');
         span.style.cssText =
-            'position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;';
+            'position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); ' +
+            'white-space:nowrap; user-select:none;';
         el.insertAdjacentElement('afterbegin', span);
     }
     if (span.textContent !== value) span.textContent = value;
