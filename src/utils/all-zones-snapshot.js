@@ -14,6 +14,8 @@ import storage from '../core/storage.js';
 import { characterKey, readScoped } from './character-key.js';
 import { currentBuildEntries, fromCurrentBuild, simBuild } from './script-version.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
+import { overlayLoadoutOnWorn } from './loadout-equipment.js';
+import { resolveLoadoutTalismans, talismanIdsAfterLoadout } from './talisman-bonuses.js';
 
 /** Where a finished all-zones run is kept, for anything that ranks zones later */
 export const ALL_ZONES_SNAPSHOT_KEY = 'allZonesSnapshot';
@@ -352,6 +354,29 @@ export const ZONE_SIM_RATES_LIMIT = 100;
  */
 export function zoneSimRateKey(zoneHrid, difficultyTier = 0, loadoutId = 0) {
     return `${zoneHrid}|${Number(difficultyTier) || 0}|${String(loadoutId || 0)}`;
+}
+
+/**
+ * The gear and talismans a queued fight's loadout is fought in, for {@link loadoutSignature}: the loadout's pieces
+ * and talismans over what is worn and slotted now, without worn tools it does not name (they do nothing in a fight).
+ * Both the simulation and the queue row that checks it must read it this way.
+ *
+ * @param {Object} snapshot - A loadout of the current character
+ * @param {Array<Object>} pieces - Its resolved equipment
+ * @param {Object} state
+ * @param {Map|null|undefined} state.worn - `dataManager.getEquipment()`
+ * @param {Array<Object>|undefined} state.slotted - `dataManager.getSlottedTalismans()`
+ * @param {Array<Object>|undefined} state.owned - `dataManager.getCharacterTalismans()`
+ * @param {Object} [state.itemDetailMap]
+ * @returns {{equipment: Array<Object>, talismans: Array<Object>}}
+ */
+export function fightKitOf(snapshot, pieces, { worn, slotted, owned, itemDetailMap }) {
+    const named = new Set((pieces || []).map((piece) => piece.itemLocationHrid));
+    const equipment = [...overlayLoadoutOnWorn(worn, pieces || [], itemDetailMap)]
+        .filter(([slot]) => named.has(slot) || !String(slot).endsWith('_tool'))
+        .map(([, item]) => item);
+    const talismans = resolveLoadoutTalismans(talismanIdsAfterLoadout(snapshot?.talismanIdMap, slotted), owned);
+    return { equipment, talismans };
 }
 
 /**

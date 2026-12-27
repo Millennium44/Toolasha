@@ -6038,7 +6038,9 @@ export class SimEditor {
         if (!gameData) return false;
         const dto = this._editedDTOs?.[this._activeEditPlayer];
         if (!dto) return false;
-        const applied = applyLoadoutSnapshotToDTO(dto, loadoutName, gameData) !== false;
+        // The loadouts and the worn gear are this character's: only their own tab keeps worn pieces in blank slots
+        const options = { keepWorn: Boolean(this._selfHrid) && this._activeEditPlayer === this._selfHrid };
+        const applied = applyLoadoutSnapshotToDTO(dto, loadoutName, gameData, options) !== false;
         if (applied) {
             // The baseline is the loadout applied to current gear, not a copy of
             // the edited DTO: a loadout replaces only gear, abilities and
@@ -6048,7 +6050,8 @@ export class SimEditor {
             let baseline = structuredClone(dto);
             if (original) {
                 const fromOriginal = structuredClone(original);
-                if (applyLoadoutSnapshotToDTO(fromOriginal, loadoutName, gameData) !== false) baseline = fromOriginal;
+                const applies = applyLoadoutSnapshotToDTO(fromOriginal, loadoutName, gameData, options) !== false;
+                if (applies) baseline = fromOriginal;
             }
             if (!this._loadoutBaselineDTOs) this._loadoutBaselineDTOs = {};
             this._loadoutBaselineDTOs[this._activeEditPlayer] = baseline;

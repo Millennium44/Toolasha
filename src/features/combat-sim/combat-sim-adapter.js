@@ -30,8 +30,10 @@ import {
     resolveLoadoutTalismans,
     sharedSlottedTalismans,
     slottedCombatTalismansForSim,
+    talismanIdsAfterLoadout,
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
+import { overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { hasPatchGameData } from '../../utils/patch-gate.js';
 import { hasTalismanData } from '../../utils/patch-markers.js';
@@ -1886,9 +1888,13 @@ export function getCommunityBuffs() {
  * @param {Object} dto - Player DTO to mutate
  * @param {string|Object} snapshotName - Loadout snapshot name, or the snapshot itself
  * @param {Object} gameData - Game data payload from buildGameDataPayload()
+ * @param {Object} [options]
+ * @param {boolean} [options.keepWorn] - The DTO is the local character's own: a gear slot (and talisman slot) the
+ *   loadout leaves blank keeps what is worn now, as the game does. Never for another player's DTO, whose worn gear
+ *   is not this character's. Blank food and drink slots are cleared either way
  * @returns {boolean} True if snapshot was found and applied, false otherwise
  */
-export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData) {
+export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData, { keepWorn = false } = {}) {
     // Multi-bundle build: the sim bundle loads before combat, and the loadout
     // store is a stateful singleton fed by the websocket in the combat bundle.
     // Reach that shared copy through the bridge at call time; the bundled import
@@ -1914,7 +1920,11 @@ export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData) {
     // loadout in "highest owned" mode wears whatever the best copy is now, and
     // the stored level is only a reading from when it was last saved.
     const newEquipment = {};
-    for (const equip of store.resolveEquipment(snapshot)) {
+    const pieces = store.resolveEquipment(snapshot);
+    const kit = keepWorn
+        ? [...overlayLoadoutOnWorn(dataManager.getEquipment?.(), pieces, itemDetailMap).values()]
+        : pieces;
+    for (const equip of kit) {
         // A loadout saved before the belt rename names its belt by the old hrid: it resolves to the one listed now
         const hrid = resolveBeltHrid(equip.itemHrid, itemDetailMap);
         const equipType = itemDetailMap[hrid]?.equipmentDetail?.type;
@@ -1927,8 +1937,13 @@ export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData) {
     }
     dto.equipment = newEquipment;
 
-    // The loadout's own talismans, not the character's current ones
-    const loadoutTalismans = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
+    // The loadout's talismans, over the slotted ones for the local character's own DTO
+    const loadoutTalismans = resolveLoadoutTalismans(
+        keepWorn
+            ? talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.())
+            : snapshot.talismanIdMap,
+        dataManager.getCharacterTalismans?.()
+    );
     if (loadoutTalismans.length > 0) dto.talismans = toSimTalismans(loadoutTalismans);
     else delete dto.talismans;
 
