@@ -183,6 +183,23 @@ describe('combat boss eta', () => {
         expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
     });
 
+    test('the time left runs down during a battle, and goes once the boss has outrun its average', () => {
+        inBossZone();
+        play(8, 19, bossTakes(30_000));
+        vi.advanceTimersByTime(5_000);
+        // 5 of the current 10 s battle, then the 30 s boss
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~35s left');
+        vi.advanceTimersByTime(10_000);
+        // Slower than usual: nothing of it is counted, the boss still is
+        expect(etaText()).toBe('· 1 to boss · ~30s left');
+
+        game.wsHandlers.new_battle({ battleId: 20 });
+        vi.advanceTimersByTime(20_000);
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~10s left');
+        vi.advanceTimersByTime(12_000);
+        expect(etaText()).toBe('· boss now');
+    });
+
     test('two boss fights are averaged', () => {
         inBossZone();
         play(9, 30, (b) => (b === 10 ? 20_000 : b === 20 ? 60_000 : 10_000));
