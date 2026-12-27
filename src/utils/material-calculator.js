@@ -7,7 +7,7 @@ import dataManager from '../core/data-manager.js';
 import { parseArtisanBonus, getDrinkConcentration } from './tea-parser.js';
 import { getEnhancingParams } from './enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from './enhancement-calculator.js';
-import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
+import { resolveActionContext, resolveLoadoutContext, loadoutDrinks } from './action-context.js';
 import { runningAction } from './combat-actions.js';
 import { parseItemHash } from './item-hash.js';
 import { mirrorRunSteps } from './mirror-route.js';
@@ -417,7 +417,7 @@ export function calculateMaterialRequirements(
     actionHrid,
     numActions,
     accountForQueue = false,
-    { ownerId = null, upgradeItemLevel = 0, upgradeBaseAcquisition = null } = {}
+    { ownerId = null, upgradeItemLevel = 0, upgradeBaseAcquisition = null, loadoutId = null } = {}
 ) {
     const actionDetails = dataManager.getActionDetails(actionHrid);
     const inventory = dataManager.getInventory() || [];
@@ -437,6 +437,8 @@ export function calculateMaterialRequirements(
     // Calculate artisan bonus (material reduction from Artisan Tea)
     const artisanBonus = calculateArtisanBonus(actionDetails, {
         worstCase: usesWorstCaseRounding(artisanMode, numActions),
+        // The loadout picked in the action panel; without one, the skill's default
+        context: loadoutId === null ? null : resolveLoadoutContext(actionDetails.type, loadoutId),
     });
 
     // Get queued materials if accounting for queue
@@ -624,9 +626,10 @@ export function calculateArtisanBonus(actionDetails, { worstCase = false, contex
  * Returns true if artisan tea is selected in a drink slot but has 0 quantity in inventory.
  * Used to warn the user that material counts reflect no artisan reduction.
  * @param {string} actionHrid
+ * @param {number|null} [loadoutId] - The panel's Loadout pick; without one, the skill's slots
  * @returns {boolean}
  */
-export function isArtisanTeaOutOfStock(actionHrid) {
+export function isArtisanTeaOutOfStock(actionHrid, loadoutId = null) {
     try {
         const actionDetails = dataManager.getActionDetails(actionHrid);
         if (!actionDetails) return false;
@@ -637,11 +640,17 @@ export function isArtisanTeaOutOfStock(actionHrid) {
         const itemDetailMap = gameData.itemDetailMap || {};
 
         // Raw slotted drinks (ignoring stock)
-        const rawDrinks = dataManager.getActionDrinkSlots(actionDetails.type);
+        const rawDrinks =
+            loadoutId === null
+                ? dataManager.getActionDrinkSlots(actionDetails.type)
+                : loadoutDrinks(actionDetails.type, loadoutId);
         if (!rawDrinks?.length) return false;
 
         // In-stock drinks come from resolveActionContext (already filtered)
-        const { equipment, drinks: inStockDrinks } = resolveActionContext(actionDetails.type);
+        const { equipment, drinks: inStockDrinks } =
+            loadoutId === null
+                ? resolveActionContext(actionDetails.type)
+                : resolveLoadoutContext(actionDetails.type, loadoutId);
         const drinkConcentration = getDrinkConcentration(equipment, itemDetailMap);
 
         return (

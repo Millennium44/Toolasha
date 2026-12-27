@@ -5,7 +5,8 @@
  * outcome (XP, time, profit, materials). When the loadoutSnapshot feature is
  * enabled and a saved loadout matches the action type, that snapshot is used
  * — so predictions reflect the gear the user would auto-equip rather than
- * whatever happens to be on their character right now.
+ * whatever happens to be on their character right now. A slot the loadout leaves
+ * blank keeps the worn piece, as the game does.
  *
  * Resolution priority (handled inside loadoutSnapshot._findSnapshot):
  *   1. Skill-specific default loadout
@@ -26,7 +27,7 @@
 import dataManager from '../core/data-manager.js';
 import bundledLoadoutSnapshot from '../features/combat/loadout-snapshot.js';
 import { loadoutSnapshot } from './bundle-bridge.js';
-import { resolveLoadoutTalismans } from './talisman-bonuses.js';
+import { resolveLoadoutTalismans, talismanIdsAfterLoadout } from './talisman-bonuses.js';
 import { runningAction } from './combat-actions.js';
 
 /**
@@ -83,6 +84,28 @@ function runningPick(actionTypeHrid) {
     return { kind: 'worn', id, startedWith: snapshot };
 }
 
+/** The setup an action panel is being drawn for, see {@link withActionContext} */
+let panelOverride = null;
+
+/**
+ * Run `fn` with `context` as what {@link resolveActionContext} answers for one action type. For a panel's
+ * figures, so every calculator under them reads the loadout picked there. `fn` must be synchronous.
+ *
+ * @param {string} actionTypeHrid
+ * @param {{equipment: Map, drinks: Array}} context
+ * @param {Function} fn
+ * @returns {*} What `fn` returns
+ */
+export function withActionContext(actionTypeHrid, context, fn) {
+    const previous = panelOverride;
+    panelOverride = { actionTypeHrid, context };
+    try {
+        return fn();
+    } finally {
+        panelOverride = previous;
+    }
+}
+
 /**
  * The equipment and drinks to predict an action of this type with: the running action's own loadout while one of
  * this type runs (see the file header), else the per-skill pick.
@@ -90,6 +113,7 @@ function runningPick(actionTypeHrid) {
  * @returns {{equipment: Map, drinks: Array}}
  */
 export function resolveActionContext(actionTypeHrid) {
+    if (panelOverride?.actionTypeHrid === actionTypeHrid) return panelOverride.context;
     const pick = runningPick(actionTypeHrid);
     if (pick) return resolveLoadoutContext(actionTypeHrid, 0);
     return skillDefaultContext(actionTypeHrid);
@@ -112,8 +136,8 @@ function skillDefaultContext(actionTypeHrid) {
 }
 
 /**
- * The talisman records the gear {@link resolveActionContext} puts on carries: the loadout the skill equips names its
- * own (resolved against what the character owns, slot as the loadout puts it), else those slotted now. The context's
+ * The talisman records the gear {@link resolveActionContext} puts on carries: the slotted ones with the skill's
+ * loadout put over them (`talismanIdsAfterLoadout`), else those slotted now. The context's
  * equipment Map holds their summed bonuses only; a reader that needs the lines themselves takes them here, in the
  * same tick as the context.
  *
@@ -123,8 +147,12 @@ function skillDefaultContext(actionTypeHrid) {
 export function resolveActionTalismans(actionTypeHrid) {
     if (runningPick(actionTypeHrid)) return dataManager.getSlottedTalismans?.() || [];
     const snapshot = loadouts().findSnapshotForSkill?.(actionTypeHrid) ?? null;
-    if (snapshot) return resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.() || []);
-    return dataManager.getSlottedTalismans?.() || [];
+    const slotted = dataManager.getSlottedTalismans?.() || [];
+    if (!snapshot) return slotted;
+    return resolveLoadoutTalismans(
+        talismanIdsAfterLoadout(snapshot.talismanIdMap, slotted),
+        dataManager.getCharacterTalismans?.() || []
+    );
 }
 
 /**
@@ -250,6 +278,19 @@ export function resolveLoadoutContext(actionTypeHrid, characterLoadoutID, { runn
         equipment: worn ?? dataManager.getEquipment(),
         drinks: activeDrinksOf(filled.length > 0 ? filled : dataManager.getActionDrinkSlots(actionTypeHrid)),
     };
+}
+
+/**
+ * The drinks a panel's Loadout pick runs with, in stock or not: the saved loadout's, else the skill's slots.
+ *
+ * @param {string} actionTypeHrid
+ * @param {number} characterLoadoutID - 0 for "No Loadout"
+ * @returns {Array<Object>}
+ */
+export function loadoutDrinks(actionTypeHrid, characterLoadoutID) {
+    const snapshot = characterLoadoutID > 0 ? loadouts().getSnapshotById?.(characterLoadoutID) : null;
+    const filled = (snapshot?.drinks || []).filter((d) => d.itemHrid);
+    return filled.length > 0 ? filled : dataManager.getActionDrinkSlots(actionTypeHrid);
 }
 
 /**

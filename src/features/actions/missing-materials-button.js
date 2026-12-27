@@ -22,6 +22,7 @@ import {
     calculateQueuedMaterialsForAction,
     unclaimedBoughtCount,
 } from '../../utils/material-calculator.js';
+import { pickedLoadoutId, watchPanelLoadout } from './panel-loadout-context.js';
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
@@ -144,6 +145,8 @@ const NO_CREDIT = Object.freeze({ openFilled: 0, addBack: 0 });
 /** The level the open bill's upgrade item is wanted at, kept so live updates do not lose it */
 let storedUpgradeBaseAcquisition = null;
 let storedUpgradeItemLevel = 0; // null: the panel's upgrade slot was empty
+let storedLoadoutId = null; // the panel's Loadout pick the open craft bill was counted with
+const panelPickWatches = new Map(); // panel -> stops watching its Loadout pick
 /**
  * The Alchemy panel's bill, kept for live updates and the Return tab:
  * `{itemHrid, actionType, numActions}`.
@@ -401,6 +404,9 @@ export function cleanup() {
     enhancingPanelWatchers.forEach((unwatch) => unwatch());
     enhancingPanelWatchers = [];
 
+    for (const release of panelPickWatches.values()) release();
+    panelPickWatches.clear();
+
     // Clear processed panels
     processedPanels = new WeakSet();
     processedEnhancingPanels = new WeakSet();
@@ -465,6 +471,18 @@ function processActionPanel(panel) {
     attachInputListeners(panel, inputField, (value) => {
         updateButtonForPanel(panel, value);
     });
+    for (const [known, release] of panelPickWatches) {
+        if (known.isConnected) continue;
+        release();
+        panelPickWatches.delete(known);
+    }
+    panelPickWatches.set(
+        panel,
+        watchPanelLoadout(panel, () => {
+            const input = findActionInput(panel);
+            if (input) updateButtonForPanel(panel, input.value);
+        })
+    );
 
     // Initial update if there's already a value
     performInitialUpdate(inputField, (value) => {
@@ -550,6 +568,7 @@ function updateButtonForPanel(panel, value) {
     // The stack the panel's upgrade slot shows (null: empty slot), so the bill and the opened
     // marketplace bill count the piece the craft would really spend
     const slotLevel = upgradeLevelForPanel(panel, actionDetail.upgradeItemHrid);
+    const loadoutId = pickedLoadoutId(panel);
 
     if (numActions <= 0) {
         disabled = true;
@@ -561,6 +580,7 @@ function updateButtonForPanel(panel, value) {
         missingMaterials = calculateMaterialRequirements(actionHrid, numActions, accountForQueue, {
             ownerId: RESERVATION_OWNER,
             upgradeItemLevel: slotLevel,
+            loadoutId,
         });
         if (missingMaterials.length === 0) {
             disabled = true;
@@ -569,7 +589,7 @@ function updateButtonForPanel(panel, value) {
 
     // Create and insert button with actionHrid and numActions for live updates
     const button = createMissingMaterialsButton(missingMaterials, actionHrid, numActions, disabled, () =>
-        handleMissingMaterialsClick(actionHrid, numActions, slotLevel)
+        handleMissingMaterialsClick(actionHrid, numActions, slotLevel, null, loadoutId)
     );
 
     // Find insertion point (beneath item requirements field)
@@ -587,7 +607,7 @@ function updateButtonForPanel(panel, value) {
     // now — that case gets no discount at all, and required-materials.js already
     // says so.
     if (numActions > 0) {
-        const shortfalls = artisanTeaShortfall(actionHrid, numActions);
+        const shortfalls = artisanTeaShortfall(actionHrid, numActions, loadoutId);
         if (shortfalls.length > 0) {
             const warning = document.createElement('div');
             warning.className = 'mwi-artisan-shortfall-warning';
@@ -1500,7 +1520,8 @@ async function handleMissingMaterialsClick(
     actionHrid,
     numActions,
     upgradeItemLevel = 0,
-    upgradeBaseAcquisition = null
+    upgradeBaseAcquisition = null,
+    loadoutId = null
 ) {
     // Validate before changing the open bill. A rejected stale Watch route must
     // leave any existing shopping context and reservation untouched.
@@ -1513,6 +1534,7 @@ async function handleMissingMaterialsClick(
         ownerId: RESERVATION_OWNER,
         upgradeItemLevel: level,
         upgradeBaseAcquisition: acquisition,
+        loadoutId,
     });
     if (freshMaterials.some((line) => line.acquisitionUnavailable)) {
         const error = new Error('The owned base is no longer available. Refresh the Equipment Watch route.');
@@ -1522,6 +1544,7 @@ async function handleMissingMaterialsClick(
     billGeneration++;
     storedActionHrid = actionHrid;
     storedNumActions = numActions;
+    storedLoadoutId = loadoutId;
     storedUpgradeBaseAcquisition = acquisition;
     storedEnhancementContext = null;
     storedMaterialList = null;
@@ -1538,6 +1561,7 @@ async function handleMissingMaterialsClick(
             ownerId: RESERVATION_OWNER,
             upgradeItemLevel: level,
             upgradeBaseAcquisition: acquisition,
+            loadoutId,
         });
         if (current.some((line) => line.acquisitionUnavailable)) {
             handleMarketplaceCleanup();
@@ -2432,6 +2456,7 @@ function setupInventoryListener() {
                     ownerId: RESERVATION_OWNER,
                     upgradeItemLevel: storedUpgradeItemLevel,
                     upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
+                    loadoutId: storedLoadoutId,
                 }
             );
             if (lines.some((line) => line.acquisitionUnavailable)) handleMarketplaceCleanup();
@@ -2480,6 +2505,7 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
             ownerId: RESERVATION_OWNER,
             upgradeItemLevel: storedUpgradeItemLevel,
             upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
+            loadoutId: storedLoadoutId,
         });
     } else if (storedAlchemyContext) {
         updatedMaterials = alchemyMaterials(storedAlchemyContext);

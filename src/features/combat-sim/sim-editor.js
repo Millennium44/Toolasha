@@ -6041,9 +6041,11 @@ export class SimEditor {
         if (!gameData) return false;
         const dto = this._editedDTOs?.[this._activeEditPlayer];
         if (!dto) return false;
+        // The loadouts and the worn gear are this character's: only their own tab keeps worn pieces in blank slots
+        const options = { keepWorn: Boolean(this._selfHrid) && this._activeEditPlayer === this._selfHrid };
         const putOn = (build) => {
-            if (applyLoadoutSnapshotToDTO(build, loadoutName, gameData) === false) return false;
-            if (this._activeEditPlayer === this._selfHrid) this._afterLoadout?.(build, loadoutName);
+            if (applyLoadoutSnapshotToDTO(build, loadoutName, gameData, options) === false) return false;
+            if (options.keepWorn) this._afterLoadout?.(build, loadoutName);
             return true;
         };
         const applied = putOn(dto);

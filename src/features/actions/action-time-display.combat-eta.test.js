@@ -311,7 +311,7 @@ describe('estimateCombatQueueRow with a single-zone rate', () => {
         });
         expect(result.flags).toEqual(['gear changed']);
         expect(result.text).toBe('[~2h 00m 00s · sim, gear changed]');
-        expect(result.title).toContain('edited since');
+        expect(result.title).toContain('changed since');
     });
 
     test('reordering the saved ability rotation marks its earlier simulated rate as changed', () => {
@@ -325,7 +325,7 @@ describe('estimateCombatQueueRow with a single-zone rate', () => {
             snapshot: null,
         });
         expect(result.flags).toContain('gear changed');
-        expect(result.title).toContain('edited since');
+        expect(result.title).toContain('changed since');
         expect(result.title).not.toContain('the loadout this action uses');
     });
 
@@ -344,7 +344,7 @@ describe('estimateCombatQueueRow with a single-zone rate', () => {
             snapshot: null,
         });
         expect(result.flags).toContain('gear changed');
-        expect(result.title).toContain('edited since');
+        expect(result.title).toContain('changed since');
     });
 
     test('a stale single-zone rate is flagged like any other', () => {

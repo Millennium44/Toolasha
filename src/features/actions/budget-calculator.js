@@ -8,6 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
+import { underPanelPick } from './panel-loadout-context.js';
 import { formatKMB, formatWithSeparator, parseKMB } from '../../utils/formatters.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { setReactInputValue } from '../../utils/react-input.js';
@@ -585,10 +586,9 @@ class BudgetCalculator {
             const actionHrid = getActionHridFromPanel(panel);
             if (!actionHrid) return;
 
-            const result = findMaxActions(
-                actionHrid,
-                budget,
-                upgradeLevelForPanel(panel, resolveDetailPanel(panel).actionDetails?.upgradeItemHrid)
+            const { actionDetails } = resolveDetailPanel(panel);
+            const result = underPanelPick(panel, actionDetails?.type, () =>
+                findMaxActions(actionHrid, budget, upgradeLevelForPanel(panel, actionDetails?.upgradeItemHrid))
             );
             if (!result) {
                 calcBtn.textContent = 'No data';

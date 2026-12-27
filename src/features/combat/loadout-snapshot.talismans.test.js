@@ -1,6 +1,6 @@
 /**
- * A loadout's equipment Map carries the loadout's OWN talismans: its belt, and the talismans its
- * talismanIdMap names, resolved against what the character owns. Not the ones slotted right now.
+ * A loadout's equipment Map carries the talismans slotted once it is loaded: the ones its talismanIdMap names,
+ * resolved against what the character owns, and the slotted ones in the slots it leaves blank.
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
@@ -30,6 +30,7 @@ vi.mock('../../core/data-manager.js', () => ({
             enhancementLevelTotalBonusMultiplierTable: TALISMAN_ENHANCEMENT_TABLE,
         }),
         getCharacterTalismans: () => game.owned,
+        getSlottedTalismans: () => game.owned.filter((t) => t.slotIndex >= 1),
     },
 }));
 
@@ -52,8 +53,9 @@ describe('equipmentMapOf', () => {
         expect(talismanBonusesOf(map).noncombat.skillingSpeed).toBeUndefined();
     });
 
-    test('a loadout with no talismanIdMap, or no belt, counts none even though the character has some slotted', () => {
-        expect(talismanBonusesOf(loadoutSnapshot.equipmentMapOf({ equipment: [belt] })).noncombat).toEqual({});
+    test('a loadout with no talismanIdMap keeps the slotted ones; with no belt worn or named none count', () => {
+        const kept = talismanBonusesOf(loadoutSnapshot.equipmentMapOf({ equipment: [belt] })).noncombat;
+        expect(kept.milkingSpeed).toBeCloseTo(0.05661, 10);
         const noBelt = {
             equipment: [{ ...belt, itemLocationHrid: '/item_locations/ring' }],
             talismanIdMap: { 1: 2624 },

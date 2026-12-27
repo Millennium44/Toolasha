@@ -33,6 +33,7 @@ import {
     formatUnlimitedProfitText,
     formatRunningActionProfitText,
 } from './unlimited-action-estimate.js';
+import { pickedPanelContext, watchPanelLoadout } from './panel-loadout-context.js';
 
 /**
  * The market tax rate to show and apply in these panels: zero for an Iron Cow character,
@@ -126,8 +127,8 @@ const FORAGING_ACTION_TYPE = '/action_types/foraging';
  * @param {(count: number) => {totalProfit: number}} totalsForCount - Panel's own totals helper
  * @returns {string} Formatted profit text, or '∞'
  */
-export function buildUnlimitedProfitText(actionHrid, totalsForCount) {
-    return formatUnlimitedProfitText(estimateUnlimitedAction({ actionHrid }), totalsForCount);
+export function buildUnlimitedProfitText(actionHrid, totalsForCount, actionContext = null) {
+    return formatUnlimitedProfitText(estimateUnlimitedAction({ actionHrid, actionContext }), totalsForCount);
 }
 
 const getMissingPriceIndicator = (isMissing) => (isMissing ? ' ⚠' : '');
@@ -263,8 +264,11 @@ function showsAnotherAction(panel, actionHrid) {
 }
 
 async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gatheringActionType) {
+    // The loadout picked in the panel; with none to read, the calculator takes the skill's own default
+    const picked = pickedPanelContext(panel, gatheringActionType);
+    const actionContext = picked?.context ?? null;
     // Calculate profit
-    const profitData = await calculateGatheringProfit(actionHrid);
+    const profitData = await calculateGatheringProfit(actionHrid, { actionContext });
     if (showsAnotherAction(panel, actionHrid)) return;
     if (!profitData) {
         console.error('❌ Gathering profit calculation failed for:', actionHrid);
@@ -701,12 +705,13 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
         color: #888;
         font-size: 0.85em;
     `;
-    const gatheringSnapshotInfo = gatheringActionType
-        ? (loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotInfoForSkill(gatheringActionType)
-        : null;
+    const gatheringSnapshotInfo =
+        gatheringActionType && !picked
+            ? (loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotInfoForSkill(gatheringActionType)
+            : null;
     const gatheringLoadoutLabel = gatheringSnapshotInfo
         ? `${gatheringSnapshotInfo.name}${gatheringSnapshotInfo.isDefault ? ' (Default)' : ''}`
-        : 'Equipped';
+        : picked?.loadoutName || 'Equipped';
     const priceAge = getPriceAgeString();
     modeDiv.textContent = `Pricing Mode: ${modeLabel}  •  Loadout: ${gatheringLoadoutLabel}${priceAge ? `  •  ${priceAge}` : ''}`;
     topLevelContent.appendChild(modeDiv);
@@ -733,6 +738,16 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
     trackPanelInputListener(
         panel,
         watchForScrollChanges(topLevelContent, () => displayGatheringProfit(panel, actionHrid, dropTableSelector))
+    );
+    trackPanelInputListener(
+        panel,
+        watchPanelLoadout(
+            panel,
+            () => {
+                if (topLevelContent.isConnected) displayGatheringProfit(panel, actionHrid, dropTableSelector);
+            },
+            picked?.loadoutId ?? null
+        )
     );
     const inputField = findActionInput(panel);
     if (inputField) {
@@ -808,7 +823,7 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
                 if (inputValue.trim() === '') {
                     profitSummaryDiv.textContent = baseSummary;
                 } else if (inputValue === '∞') {
-                    const text = buildUnlimitedProfitText(actionHrid, gatheringTotalsForCount);
+                    const text = buildUnlimitedProfitText(actionHrid, gatheringTotalsForCount, actionContext);
                     profitSummaryDiv.textContent = `${baseSummary} | Total profit: ${text}`;
                 } else if (newValue > 0) {
                     const totals = gatheringTotalsForCount(newValue);
@@ -902,8 +917,12 @@ export async function displayProductionProfit(panel, actionHrid, dropTableSelect
 
 async function renderProductionProfit(panel, actionHrid, dropTableSelector, productionActionType) {
     // Calculate profit
+    // The loadout picked in the panel; with none to read, the calculator takes the skill's own default
+    const picked = pickedPanelContext(panel, productionActionType);
+    const actionContext = picked?.context ?? null;
     const profitData = await calculateProductionProfit(actionHrid, {
         upgradeItemLevel: queuedUpgradeLevel(actionHrid),
+        actionContext,
     });
     if (showsAnotherAction(panel, actionHrid)) return;
     if (!profitData) {
@@ -1389,12 +1408,13 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
         color: #888;
         font-size: 0.85em;
     `;
-    const productionSnapshotInfo = productionActionType
-        ? (loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotInfoForSkill(productionActionType)
-        : null;
+    const productionSnapshotInfo =
+        productionActionType && !picked
+            ? (loadoutSnapshot() || bundledLoadoutSnapshot).getSnapshotInfoForSkill(productionActionType)
+            : null;
     const productionLoadoutLabel = productionSnapshotInfo
         ? `${productionSnapshotInfo.name}${productionSnapshotInfo.isDefault ? ' (Default)' : ''}`
-        : 'Equipped';
+        : picked?.loadoutName || 'Equipped';
     const priceAge = getPriceAgeString();
     modeDiv.textContent = `Pricing Mode: ${modeLabel}  •  Loadout: ${productionLoadoutLabel}${priceAge ? `  •  ${priceAge}` : ''}`;
     topLevelContent.appendChild(modeDiv);
@@ -1421,6 +1441,16 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
     trackPanelInputListener(
         panel,
         watchForScrollChanges(topLevelContent, () => displayProductionProfit(panel, actionHrid, dropTableSelector))
+    );
+    trackPanelInputListener(
+        panel,
+        watchPanelLoadout(
+            panel,
+            () => {
+                if (topLevelContent.isConnected) displayProductionProfit(panel, actionHrid, dropTableSelector);
+            },
+            picked?.loadoutId ?? null
+        )
     );
     const inputField = findActionInput(panel);
     if (inputField) {
@@ -1496,7 +1526,7 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
                 if (inputValue.trim() === '') {
                     profitSummaryDiv.textContent = baseSummary;
                 } else if (inputValue === '∞') {
-                    const text = buildUnlimitedProfitText(actionHrid, productionTotalsForCount);
+                    const text = buildUnlimitedProfitText(actionHrid, productionTotalsForCount, actionContext);
                     profitSummaryDiv.textContent = `${baseSummary} | Total profit: ${text}`;
                 } else if (newValue > 0) {
                     const totals = productionTotalsForCount(newValue);

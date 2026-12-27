@@ -18,6 +18,7 @@
 import dataManager from '../../core/data-manager.js';
 import { timeReadable, formatLargeNumber } from '../../utils/formatters.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 import actionTimeDisplay from './action-time-display.js';
 import { runningAction } from '../../utils/combat-actions.js';
 
@@ -149,10 +150,13 @@ export function estimateUnlimitedAction(spec) {
         // agree and a changed loadout, scroll buff or tea is a different cache entry.
         const actionDetails = dataManager.getActionDetails(spec.actionHrid);
         if (!actionDetails) return null;
-        const actionContext = resolveActionContext(actionDetails.type);
+        // A panel passes the gear of its picked loadout
+        const actionContext = spec.actionContext ?? resolveActionContext(actionDetails.type);
 
         const key = [
             contextSignature(actionContext),
+            spec.loadoutId ?? '',
+            JSON.stringify(talismanBonusesOf(actionContext?.equipment)),
             // Talismans ride on the equipment Map, not its entries; the buff state version moves with them, and with
             // the running action's loadout id (No Loadout over the same items is other talismans)
             dataManager.getBuffStateVersion?.() ?? '',

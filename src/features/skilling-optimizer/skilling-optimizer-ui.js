@@ -40,6 +40,7 @@ import {
     attachTalismanBonuses,
     resolveLoadoutTalismans,
     talismanBonusesOf,
+    talismanIdsAfterLoadout,
 } from '../../utils/talisman-bonuses.js';
 import { liquidityMarkerHtml, prefetchLiquidity, sellsFromProfitData } from '../../utils/liquidity-cap.js';
 import { ALCHEMY_PICKS, buysFromProfitData } from '../../utils/alchemy-buys.js';
@@ -1307,9 +1308,9 @@ class SkillingSimulatorUI {
 
     /**
      * The gear the Simulator shows, for the Talismans section: the picked loadout's belt and talismans (with its other
-     * slots), the Equipment rows as they stand now over it, and the teas as shown. Null with no loadout picked, outside
-     * the Simulator, or when the loadout is gone: the section then ranks on the skill's own loadout. Never mixes in
-     * live slots. A fresh Map each call.
+     * slots, a blank one filled with the worn piece), the Equipment rows as they stand now over it, and the teas as
+     * shown. Null with no loadout picked, outside the Simulator, or when the loadout is gone: the section then ranks
+     * on the skill's own loadout. A fresh Map each call.
      * @returns {{key: string, label: string, detail: string, note: string, equipment: Map, drinks: Array}|null}
      */
     _talismanGearContext() {
@@ -1331,18 +1332,21 @@ class SkillingSimulatorUI {
         }
         const belt = equipment.get(BELT_LOCATION);
         const drinks = this.teas.filter(Boolean).map((itemHrid) => ({ itemHrid }));
+        const owned = sharedDataManager()?.getCharacterTalismans?.() || [];
         const named = Object.values(snap.talismanIdMap || {}).filter((id) => id).length;
-        const keptTalismans = resolveLoadoutTalismans(
-            snap.talismanIdMap,
-            sharedDataManager()?.getCharacterTalismans?.() || []
+        const kept = resolveLoadoutTalismans(snap.talismanIdMap, owned).length;
+        // What is slotted once the loadout is on: blank slots keep what is there now
+        const after = resolveLoadoutTalismans(
+            talismanIdsAfterLoadout(snap.talismanIdMap, sharedDataManager()?.getSlottedTalismans?.()),
+            owned
         );
-        const kept = keptTalismans.length;
         return {
             key: JSON.stringify([
                 'loadout',
                 loadoutKey(snap),
                 belt ? [belt.itemHrid, belt.enhancementLevel || 0] : null,
                 snap.talismanIdMap || null,
+                after.map((t) => [t.slotIndex, t.id]),
                 rows.sort(),
                 drinks.map((d) => d.itemHrid),
             ]),
@@ -1354,8 +1358,8 @@ class SkillingSimulatorUI {
                     : '',
             equipment,
             drinks,
-            // The loadout's own talisman records (the Map carries their summed bonuses only)
-            talismans: keptTalismans,
+            // The talisman records themselves (the Map carries their summed bonuses only)
+            talismans: after,
         };
     }
 

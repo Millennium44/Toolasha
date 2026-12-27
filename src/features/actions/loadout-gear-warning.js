@@ -16,6 +16,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { loadoutStore } from '../skilling-optimizer/skilling-setup.js';
+import { readPanelLoadoutChoice } from './panel-loadout-picker.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { resolveLoadoutContext } from '../../utils/action-context.js';
 import { onDetailPanel, resolveDetailPanel, PANEL_SELECTOR } from '../../utils/action-panel-helper.js';
@@ -32,7 +33,9 @@ import {
     attachTalismanBonuses,
     computeLoadoutTalismanBonuses,
     talismanBonusesOf,
+    talismanIdsAfterLoadout,
 } from '../../utils/talisman-bonuses.js';
+import { overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { bagPieceNamed, wearsAsGood } from '../../utils/gear-mismatch.js';
 import { runningAction } from '../../utils/combat-actions.js';
@@ -101,26 +104,6 @@ function namedPieces(store, snapshot) {
     return all ? store.resolveEquipment(snapshot) : null;
 }
 
-/** The worn gear after a loadout's pieces go on: only the slots it names change */
-function overlay(worn, pieces) {
-    const items = dataManager.getInitClientData()?.itemDetailMap || {};
-    const twoHanded = (item) => items[item?.itemHrid]?.equipmentDetail?.type === '/equipment_types/two_hand';
-    const gear = new Map(worn || []);
-    const named = new Set(pieces.map((piece) => piece.itemLocationHrid));
-    // A two-handed piece takes both hands, and a one-hand or off-hand piece puts a two-handed one away
-    const both = pieces.some(twoHanded);
-    const hand = pieces.some((piece) =>
-        ['/item_locations/main_hand', '/item_locations/off_hand'].includes(piece.itemLocationHrid)
-    );
-    for (const [slot, item] of gear) {
-        if (named.has(slot)) continue;
-        const inHands = /\/(main_hand|off_hand|two_hand)$/.test(slot);
-        if ((both && inHands) || (hand && (slot.endsWith('/two_hand') || twoHanded(item)))) gear.delete(slot);
-    }
-    for (const piece of pieces) gear.set(piece.itemLocationHrid, piece);
-    return gear;
-}
-
 /** The first `slots` teas: what the gear's pouch lets be drunk */
 function drunk(gear, drinks) {
     return drinks.slice(0, getDrinkSlotCount(gear, dataManager.getInitClientData()?.itemDetailMap || {}));
@@ -133,36 +116,18 @@ function wornSide(type) {
 }
 
 /**
- * The talismans slotted after a loadout is put on (measured live): a map with every slot blank unslots them all, a map
- * naming some slots keeps what is in the others, and a loadout with no map (saved before talismans, or a server without
- * them) says nothing, so the slotted ones stay. A talisman the map puts in one slot leaves the slot it was in.
- *
- * @param {Object<string, number>|undefined} named - The loadout's `talismanIdMap`; 0 is a blank slot
- * @returns {Object<string, number>} Slot to talisman id
- */
-function talismansAfter(named) {
-    const slotted = (dataManager.getSlottedTalismans?.() || []).map((row) => [String(row.slotIndex), row.id]);
-    const slots = Object.entries(named || {});
-    if (!slots.length) return Object.fromEntries(slotted);
-    const chosen = slots.filter(([, id]) => id);
-    if (!chosen.length) return {};
-    const moved = new Set(chosen.map(([, id]) => String(id)));
-    return Object.fromEntries([...slotted.filter(([, id]) => !moved.has(String(id))), ...chosen]);
-}
-
-/**
  * The gear, talismans and teas after a loadout is put on over what is worn.
  * @returns {{gear: Map, drinks: Array}|null} Null when it names a piece that is not owned
  */
 function loadoutSide(type, snapshot) {
     const pieces = namedPieces(loadoutStore(), snapshot);
     if (!pieces) return null;
-    const gear = overlay(dataManager.getEquipment(), pieces);
     const data = dataManager.getInitClientData();
+    const gear = overlayLoadoutOnWorn(dataManager.getEquipment(), pieces, data?.itemDetailMap);
     attachTalismanBonuses(
         gear,
         computeLoadoutTalismanBonuses({
-            talismanIdMap: talismansAfter(snapshot.talismanIdMap),
+            talismanIdMap: talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.()),
             equipment: [...gear].map(([slot, item]) => ({ ...item, itemLocationHrid: slot })),
             ownedTalismans: dataManager.getCharacterTalismans?.() || [],
             itemDetailMap: data?.itemDetailMap,
@@ -284,106 +249,6 @@ function wornSignature() {
         .map(([slot, item]) => `${slot}=${item.itemHrid}+${item.enhancementLevel || 0}`)
         .sort()
         .join();
-}
-
-/** The values of a picker's options, however the game nests them */
-function optionValues(children, out = []) {
-    if (Array.isArray(children)) children.forEach((child) => optionValues(child, out));
-    else if (children && typeof children === 'object') out.push(children.props?.value);
-    return out;
-}
-
-/** The option values of a fiber that is the Loadout picker, else null */
-function pickerValues(fiber, known) {
-    const props = fiber.memoizedProps;
-    if (typeof props?.onChange !== 'function') return null;
-    if (props.value === '' || props.value === null || !Number.isFinite(Number(props.value))) return null;
-    const values = optionValues(props.children).map(String);
-    if (!values.some((value) => known.has(value))) return null;
-    return values.every((value) => value === '0' || known.has(value)) ? values : null;
-}
-
-function rootFiber() {
-    const container = document.getElementById('root')?._reactRootContainer;
-    return container?.current || container?._internalRoot?.current || null;
-}
-
-/** The first DOM element a fiber renders */
-function hostOf(fiber) {
-    let host = fiber;
-    while (host && !(host.stateNode instanceof Element)) host = host.child;
-    return host?.stateNode || null;
-}
-
-/** The fiber a remembered path leads to in the tree on screen now (a kept fiber may be a stale alternate) */
-function follow(path) {
-    let fiber = rootFiber();
-    for (const index of path) {
-        fiber = fiber?.child;
-        for (let i = 0; i < index; i++) fiber = fiber?.sibling;
-    }
-    return fiber || null;
-}
-
-/** Walk the whole tree for the picker under a panel: the fiber, its option values and the path to it */
-function search(panel, known) {
-    const stack = [{ fiber: rootFiber(), trail: null, inside: false }];
-    let guard = 0;
-    while (stack.length && guard++ < 500000) {
-        const { fiber, trail, inside } = stack.pop();
-        if (!fiber) continue;
-        const values = inside ? pickerValues(fiber, known) : null;
-        if (values) {
-            const path = [];
-            for (let step = trail; step; step = step.up) path.unshift(step.index);
-            return { fiber, values, path };
-        }
-        if (fiber.sibling && trail) {
-            stack.push({ fiber: fiber.sibling, trail: { index: trail.index + 1, up: trail.up }, inside });
-        }
-        stack.push({ fiber: fiber.child, trail: { index: 0, up: trail }, inside: inside || fiber.stateNode === panel });
-    }
-    return null;
-}
-
-/**
- * The action panel's own Loadout picker: the one controlled component under the panel whose options are saved
- * loadout ids (and 0, "No Loadout"). Found by those values, so the game's language does not matter. This is the only
- * place that knows the picker's shape; null when it cannot be told apart.
- *
- * @param {Element} panel
- * @param {WeakMap<Element, Object>} [found] - Where earlier searches ended, so a redraw does not walk the whole tree.
- *   A panel with no picker is remembered too, until its entry is deleted
- * @returns {{id: number, offered: Set<string>, element: Element|null, choose: function(number): void}|null}
- */
-export function readPanelLoadoutChoice(panel, found = new WeakMap()) {
-    const known = new Set(
-        loadoutStore()
-            .getAllSnapshots()
-            .map((snapshot) => String(snapshot.id))
-    );
-    if (!known.size) return null;
-    const last = found.get(panel);
-    if (last && !last.path) return null;
-
-    let fiber = last ? follow(last.path) : null;
-    let values = fiber ? pickerValues(fiber, known) : null;
-    if (!values || hostOf(fiber) !== last.element || !panel.contains(last.element)) {
-        const hit = search(panel, known);
-        if (!hit) {
-            found.set(panel, {});
-            return null;
-        }
-        ({ fiber, values } = hit);
-        found.set(panel, { path: hit.path, element: hostOf(fiber) });
-    }
-    const props = fiber.memoizedProps;
-    return {
-        id: Number(props.value),
-        offered: new Set(values),
-        element: hostOf(fiber),
-        choose: (id) => props.onChange({ target: { value: id } }, null),
-    };
 }
 
 /**
@@ -703,6 +568,8 @@ class LoadoutGearWarning {
         this.disable();
     }
 }
+
+export { readPanelLoadoutChoice };
 
 const loadoutGearWarning = new LoadoutGearWarning();
 

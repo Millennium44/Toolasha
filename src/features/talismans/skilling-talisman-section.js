@@ -156,7 +156,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
 
     /**
      * The gear a run would rank on right now, and the words for it: the host's shown gear, else the loadout the game
-     * equips for the skill. Never a mix: a picked loadout's belt is never read from live slots.
+     * equips for the skill. A loadout's blank slots are read as the worn gear, which the game leaves on.
      * @param {string} type - The action's type hrid
      * @returns {{own: Object|null, key: string, label: string}}
      */

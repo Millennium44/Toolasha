@@ -125,8 +125,9 @@ vi.mock('./combat-sim-adapter.js', () => ({
     buildShykaiExportPlayer: (dto, name) => (game.buildExport ? game.buildExport(dto, name) : { name, dto }),
     // The real one returns false for a name no snapshot answers to, which is
     // what the remembered-selection restore leans on
-    applyLoadoutSnapshotToDTO: (dto, name) => {
+    applyLoadoutSnapshotToDTO: (dto, name, _gameData, options) => {
         bridge.applied.push(name);
+        (bridge.options ??= []).push(options);
         // The real one takes a snapshot object as given, without a name lookup
         const found = name && typeof name === 'object' ? true : bridge.snapshots.some((snap) => snap.name === name);
         // The real function mutates the DTO to match the snapshot; a test that
@@ -1247,6 +1248,23 @@ describe('the loadout selection is remembered', () => {
         const shown = el.querySelectorAll('#mwi-csim-loadout-select option[selected]');
         expect(shown).toHaveLength(1);
         expect(shown[0].dataset.snapshotId).toBe('11');
+    });
+
+    test("only the player's own tab keeps worn gear in a loadout's blank slots", async () => {
+        const tank = { id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        bridge.snapshots = [tank];
+        const { editor } = await openEditor();
+        bridge.options = [];
+        editor.applyLoadoutByName(tank);
+        expect(bridge.options.map((o) => o?.keepWorn)).toContain(true);
+        expect(bridge.options.every((o) => o?.keepWorn)).toBe(true);
+
+        editor._editedDTOs.player2 = structuredClone(editor._editedDTOs.player1);
+        editor._activeEditPlayer = 'player2';
+        bridge.options = [];
+        editor.applyLoadoutByName(tank);
+        expect(bridge.options.length).toBeGreaterThan(0);
+        expect(bridge.options.some((o) => o?.keepWorn)).toBe(false);
     });
 
     test('a loadout renamed since it was applied shows under its new name, once', async () => {

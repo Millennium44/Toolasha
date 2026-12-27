@@ -108,11 +108,12 @@ function hasBuffType(itemDetails, buffTypeHrid) {
  *
  * @param {string} actionHrid - Action HRID
  * @param {number} numActions - Crafts about to be entered/queued
+ * @param {number|null} [loadoutId] - The panel's Loadout pick: its gear, and only the slotted teas it also drinks
  * @returns {Array<{itemHrid: string, name: string, craftsSustained: number, shortfall: number}>}
  *   One entry per artisan tea that will not last the run; empty when every slotted
  *   artisan tea lasts it, none is slotted, or the action's stats cannot be read
  */
-export function artisanTeaShortfall(actionHrid, numActions) {
+export function artisanTeaShortfall(actionHrid, numActions, loadoutId = null) {
     if (!(numActions > 0)) return [];
     const gameData = dataManager.getInitClientData();
     const actionDetails = dataManager.getActionDetails(actionHrid);
@@ -122,14 +123,19 @@ export function artisanTeaShortfall(actionHrid, numActions) {
     const drinks = calculateDrinkRemainingSeconds(actionDetails.type);
     if (!drinks.length) return [];
 
+    const picked = loadoutId === null ? null : resolveLoadoutContext(actionDetails.type, loadoutId);
+
     // Only a drink still actively discounting materials right now — a fully spent,
     // no-longer-buffed slot is the out-of-stock warning's job, not this one's.
     const artisanDrinks = drinks.filter(
-        (drink) => drink.totalSeconds > 0 && hasBuffType(itemDetailMap[drink.itemHrid], '/buff_types/artisan')
+        (drink) =>
+            drink.totalSeconds > 0 &&
+            hasBuffType(itemDetailMap[drink.itemHrid], '/buff_types/artisan') &&
+            (!picked || picked.drinks.some((d) => d?.itemHrid === drink.itemHrid))
     );
     if (!artisanDrinks.length) return [];
 
-    const { equipment } = resolveActionContext(actionDetails.type);
+    const { equipment } = picked ?? resolveActionContext(actionDetails.type);
     const skills = dataManager.getSkills();
     if (!skills || !equipment) return [];
 

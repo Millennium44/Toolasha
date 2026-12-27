@@ -71,6 +71,7 @@ import {
     ZONE_SIM_RATES_KEY,
     loadAllZonesSnapshot,
     loadZoneSimRates,
+    fightKitOf,
     loadoutSignature,
     gapMark,
     gapSentence,
@@ -81,12 +82,7 @@ import {
 import { characterKey } from '../../utils/character-key.js';
 import { netInputPerAttempt } from '../../utils/transmute-self-return.js';
 import { mirrorRunSteps } from '../../utils/mirror-route.js';
-import {
-    drinkEffectConcentration,
-    resolveLoadoutTalismans,
-    SKILLING_SPECIAL_STATS,
-    talismanStat,
-} from '../../utils/talisman-bonuses.js';
+import { drinkEffectConcentration, SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { loadoutSnapshot, combatSimUI } from '../../utils/bundle-bridge.js';
 
@@ -914,7 +910,8 @@ export function describeZoneSimRate(zoneRate, rowLoadout, where, now = Date.now(
             zoneRate.signature !== rowLoadout.signature;
         if (changed) {
             flags.push('gear changed');
-            gearSentence = `Simulated in ${label}, which has been edited since — run it again before trusting it.`;
+            // Edited, or the gear kept in its blank slots differs
+            gearSentence = `Simulated in ${label}, which has changed since — run it again before trusting it.`;
         } else {
             gearSentence = `Simulated in ${label}, the loadout this action uses (matched by loadout id).`;
         }
@@ -1251,19 +1248,18 @@ class ActionTimeDisplay {
             const store = loadoutSnapshot() || bundledLoadoutSnapshot;
             const stored = store?.snapshots?.[String(id)] || null;
             const name = stored?.name || dataManager.characterData?.characterLoadoutMap?.[String(id)]?.name || null;
-            return name
-                ? {
-                      known: true,
-                      name,
-                      signature: loadoutSignature(
-                          stored,
-                          typeof store?.resolveEquipment === 'function'
-                              ? store.resolveEquipment(stored)
-                              : stored?.equipment,
-                          resolveLoadoutTalismans(stored?.talismanIdMap, dataManager.getCharacterTalismans?.())
-                      ),
-                  }
-                : { known: false, name: null, signature: null };
+            if (!name) return { known: false, name: null, signature: null };
+            const fight = fightKitOf(
+                stored,
+                typeof store?.resolveEquipment === 'function' ? store.resolveEquipment(stored) : stored?.equipment,
+                {
+                    worn: dataManager.getEquipment?.(),
+                    slotted: dataManager.getSlottedTalismans?.(),
+                    owned: dataManager.getCharacterTalismans?.(),
+                    itemDetailMap: dataManager.getInitClientData?.()?.itemDetailMap,
+                }
+            );
+            return { known: true, name, signature: loadoutSignature(stored, fight.equipment, fight.talismans) };
         } catch (error) {
             console.error('[ActionTimeDisplay] Resolving a queued action loadout failed:', error);
             return { known: false, name: null, signature: null };
