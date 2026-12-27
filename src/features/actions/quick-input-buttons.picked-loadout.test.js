@@ -59,7 +59,7 @@ vi.mock('../skilling-optimizer/skilling-setup.js', async (importOriginal) => ({
     ...(await importOriginal()),
     loadoutStore: () => ({ getAllSnapshots: () => [{ id: 7 }], getSnapshotById: () => ({ name: 'Smith' }) }),
 }));
-vi.mock('./loadout-gear-warning.js', () => ({ readPanelLoadoutChoice: () => ({ id: game.pick }) }));
+vi.mock('./panel-loadout-picker.js', () => ({ readPanelLoadoutChoice: () => ({ id: game.pick }) }));
 
 const quickInputButtons = (await import('./quick-input-buttons.js')).default;
 

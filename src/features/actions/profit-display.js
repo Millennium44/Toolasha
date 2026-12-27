@@ -741,9 +741,13 @@ async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gathe
     );
     trackPanelInputListener(
         panel,
-        watchPanelLoadout(panel, () => {
-            if (topLevelContent.isConnected) displayGatheringProfit(panel, actionHrid, dropTableSelector);
-        })
+        watchPanelLoadout(
+            panel,
+            () => {
+                if (topLevelContent.isConnected) displayGatheringProfit(panel, actionHrid, dropTableSelector);
+            },
+            picked?.loadoutId ?? null
+        )
     );
     const inputField = findActionInput(panel);
     if (inputField) {
@@ -1440,9 +1444,13 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
     );
     trackPanelInputListener(
         panel,
-        watchPanelLoadout(panel, () => {
-            if (topLevelContent.isConnected) displayProductionProfit(panel, actionHrid, dropTableSelector);
-        })
+        watchPanelLoadout(
+            panel,
+            () => {
+                if (topLevelContent.isConnected) displayProductionProfit(panel, actionHrid, dropTableSelector);
+            },
+            picked?.loadoutId ?? null
+        )
     );
     const inputField = findActionInput(panel);
     if (inputField) {

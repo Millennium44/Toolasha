@@ -91,6 +91,12 @@ describe('equipmentMapOf fills blank slots with the worn gear', () => {
         expect(hridsOf(map)).toEqual({ two_hand: '/items/bow+0' });
     });
 
+    test('a two-hander filed under the main hand slot still takes both hands', () => {
+        game.worn = wear(item('off_hand', '/items/shield', 3), item('ring', '/items/ring'));
+        const map = loadoutSnapshot.equipmentMapOf({ equipment: [item('main_hand', '/items/bow')] });
+        expect(hridsOf(map)).toEqual({ main_hand: '/items/bow+0', ring: '/items/ring+0' });
+    });
+
     test('a blank off hand keeps the worn shield under a new main hand', () => {
         game.worn = wear(item('main_hand', '/items/sword', 1), item('off_hand', '/items/shield', 3));
         const map = loadoutSnapshot.equipmentMapOf({

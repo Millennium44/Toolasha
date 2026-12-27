@@ -910,7 +910,8 @@ export function describeZoneSimRate(zoneRate, rowLoadout, where, now = Date.now(
             zoneRate.signature !== rowLoadout.signature;
         if (changed) {
             flags.push('gear changed');
-            gearSentence = `Simulated in ${label}, which has been edited since — run it again before trusting it.`;
+            // Edited, or the gear kept in its blank slots differs
+            gearSentence = `Simulated in ${label}, which has changed since — run it again before trusting it.`;
         } else {
             gearSentence = `Simulated in ${label}, the loadout this action uses (matched by loadout id).`;
         }

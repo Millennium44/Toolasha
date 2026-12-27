@@ -7,7 +7,7 @@
 import config from '../../core/config.js';
 import { resolveActionContext, resolveLoadoutContext } from '../../utils/action-context.js';
 import { loadoutStore } from '../skilling-optimizer/skilling-setup.js';
-import { readPanelLoadoutChoice } from './loadout-gear-warning.js';
+import { readPanelLoadoutChoice } from './panel-loadout-picker.js';
 
 /** Where each panel's picker was found, so a press does not walk the whole tree again */
 const pickers = new WeakMap();
@@ -16,8 +16,8 @@ const pickers = new WeakMap();
  * @param {Element|null} panel
  * @returns {number|null} The picked loadout id (0 for "No Loadout"), or null when there is no pick to follow
  */
-function pickedLoadoutId(panel) {
-    if (!panel || !config.getSetting('loadoutSnapshot')) return null;
+export function pickedLoadoutId(panel) {
+    if (!panel || !config.getSetting?.('loadoutSnapshot')) return null;
     if (typeof loadoutStore()?.getAllSnapshots !== 'function') return null;
     const id = readPanelLoadoutChoice(panel, pickers)?.id;
     return Number.isFinite(id) ? id : null;
@@ -27,16 +27,15 @@ function pickedLoadoutId(panel) {
  * What the panel's pick puts on, or nothing to override.
  * @param {Element|null} panel - The action panel
  * @param {string} actionTypeHrid - e.g. "/action_types/cooking"
- * @returns {{context: {equipment: Map, drinks: Array}|null, loadoutName: string|null}|null} Null when there is no
+ * @returns {{loadoutId: number, context: {equipment: Map, drinks: Array}|null, loadoutName: string|null}|null} Null when there is no
  *   pick to follow; `loadoutName` is set for a saved loadout only
  */
 export function pickedPanelContext(panel, actionTypeHrid) {
-    // A search that found no picker is remembered, but the panel may have drawn one since
-    if (panel && !pickers.get(panel)?.path) pickers.delete(panel);
     const loadoutId = pickedLoadoutId(panel);
     if (loadoutId === null) return null;
     const snapshot = loadoutId > 0 ? loadoutStore().getSnapshotById?.(loadoutId) : null;
     return {
+        loadoutId,
         context: resolveLoadoutContext(actionTypeHrid, loadoutId),
         loadoutName: snapshot?.name ?? null,
     };
@@ -56,15 +55,22 @@ export function panelActionContext(panel, actionTypeHrid) {
  * Call `onChange` when the panel's Loadout pick changes.
  * @param {Element} panel
  * @param {Function} onChange
+ * @param {number|null} [drawnId] - The pick the figures on screen were drawn with, when an await lay between
  * @returns {Function} Stop watching
  */
-export function watchPanelLoadout(panel, onChange) {
+export function watchPanelLoadout(panel, onChange, drawnId) {
     if (typeof MutationObserver === 'undefined') return () => {};
-    let drawn = pickedLoadoutId(panel);
+    // A search that found no picker is remembered until the game changes the panel
+    const forgetMiss = () => {
+        if (!pickers.get(panel)?.path) pickers.delete(panel);
+    };
+    forgetMiss();
+    let drawn = drawnId === undefined ? pickedLoadoutId(panel) : drawnId;
     let queued = false;
     const check = () => {
         queued = false;
         if (!panel.isConnected) return;
+        forgetMiss();
         const now = pickedLoadoutId(panel);
         if (now === drawn) return;
         drawn = now;
@@ -83,6 +89,7 @@ export function watchPanelLoadout(panel, onChange) {
     const observer = new MutationObserver(schedule);
     observer.observe(panel, { childList: true, characterData: true, subtree: true });
     panel.addEventListener('change', schedule);
+    if (drawnId !== undefined) schedule();
     return () => {
         observer.disconnect();
         panel.removeEventListener('change', schedule);
