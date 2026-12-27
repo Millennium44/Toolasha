@@ -175,6 +175,22 @@ describe('sessions deleted in one tab while the other holds them', () => {
         expectWhole();
     });
 
+    test('one that ended ahead of this clock stays deleted when the other tab writes or it is read again', async () => {
+        const ahead = Date.now() + 60_000;
+        const seed = await openTab();
+        await seed.saveHistoryEntry(entry('one', 1000), 'A');
+        await seed.saveHistoryEntry(entry('ahead', ahead), 'A');
+        const [a, b] = [await openTab(), await openTab()];
+        await b.loadHistoryIndex('combat', 'A');
+        await a.deleteEntry('combat', 'ahead', 'A');
+
+        await b.setFavourite('combat', 'one', true, 'A');
+        expect(listed()).toEqual(['one']);
+        expect(await a.saveHistoryEntry(entry('ahead', ahead), 'A')).toBe(null);
+        expect(listed()).toEqual(['one']);
+        expectWhole();
+    });
+
     test('one the other tab reads again is not filed, and leaves no body behind', async () => {
         const seed = await openTab();
         await seed.saveHistoryEntry(entry('one', 1000), 'A');

@@ -916,14 +916,15 @@ export async function deleteEntry(type, id, characterId = currentCharacterId()) 
             const index = await readIndex(owner, type);
             const held = index.find((summary) => summary.id === id);
             if (!held) return false;
-            // Marked, so a sync pull of a copy that still lists it does not bring it back
+            // Marked, so a sync pull of a copy that still lists it does not bring it back. Never before the session
+            // ended, which another device's clock can put ahead of this one: every fold would read it as fought since
+            const at = Math.max(Date.now(), Number(held.endedAt) || 0);
             const cacheKey = `${owner}:${type}`;
-            deletionCache.set(cacheKey, { ...(deletionCache.get(cacheKey) || {}), [id]: Date.now() });
+            deletionCache.set(cacheKey, { ...(deletionCache.get(cacheKey) || {}), [id]: at });
             await writeIndex(
                 owner,
                 type,
                 index.filter((summary) => summary.id !== id),
-                // Its marker alone would let back a session that ended ahead of this device's clock
                 { deleted: [held] }
             );
             const key = historyEntryKey(owner, type, id);
