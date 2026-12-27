@@ -91,7 +91,6 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Saved combat and trial sessions from another tab or a sync stay listed when you save, star, rename or delete one.
 - Deleted sessions and listings no longer come back from a tab that still held them, and a session starred in another tab is kept.
 - Guild member XP history is no longer cut short when a read fails at login after someone has left the guild.
-- Switching characters while the page loads no longer starts features twice, and a slow switch no longer starts ones you turned off.
 
 ### Enhancing counts your talismans without auto-detect
 
@@ -99,6 +98,11 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - A Necklace of Wisdom counts there too, and the Neck picker offers it.
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
+
+### Switching characters starts features once
+
+- Switching while the page is still loading no longer starts features twice, which could double notifications.
+- On a slow switch, features you turned off no longer start as if your settings were at their defaults.
 
 ### Restoring a backup is safer
 
