@@ -3458,7 +3458,7 @@ export function costFigureTitle(target) {
         );
     }
 
-    const sells = Boolean(target.worn) && !target.noSell && !target.wornConsumed;
+    const sells = target.worn?.bid > 0 && !target.noSell && !target.wornConsumed;
     const wornNames = target.worn?.offHandName
         ? `${target.worn.name} and ${target.worn.offHandName}`
         : target.worn?.name;
@@ -3569,6 +3569,11 @@ function targetCard(target) {
     card.appendChild(heading);
     const requirement = itemRequirementHtml(target.itemHrid);
     if (requirement) card.insertAdjacentHTML('beforeend', requirement);
+    // A piece already held has nothing left to buy: no switches, routes, materials or buy buttons
+    if (target.done) {
+        appendProgress(card, target);
+        return card;
+    }
 
     // Per-target switches, because both genuinely differ per piece: the sword
     // being replaced gets sold and the second ring replaces nothing, and one
@@ -3686,7 +3691,7 @@ function targetCard(target) {
         );
     }
 
-    if (target.cost !== null && !target.done && countsAverage(target)) {
+    if (target.cost !== null && countsAverage(target)) {
         const note = document.createElement('div');
         note.textContent = AVERAGE_NOTE;
         note.dataset.averageNote = 'true';
@@ -3694,7 +3699,7 @@ function targetCard(target) {
         card.appendChild(note);
     }
 
-    if (target.passedOver && !target.done) {
+    if (target.passedOver) {
         const { route, owned, level, real, reason } = target.passedOver;
         const what = route === 'craft' ? 'craft from' : owned ? 'enhance' : 'buy';
         const note = document.createElement('div');
@@ -3744,6 +3749,16 @@ function targetCard(target) {
         );
     }
 
+    appendProgress(card, target);
+    return card;
+}
+
+/**
+ * The bar, status, percentage and countdown under a target card.
+ * @param {HTMLElement} card - The card being built
+ * @param {Object} target - A costed target
+ */
+function appendProgress(card, target) {
     const bar = document.createElement('div');
     Object.assign(bar.style, { display: 'flex', alignItems: 'center', gap: '7px' });
     bar.appendChild(progressBar(target.fraction));
@@ -3768,7 +3783,6 @@ function targetCard(target) {
         Object.assign(eta.style, { color: ROW_COLORS.accent, fontSize: '10px', textAlign: 'right' });
         card.appendChild(eta);
     }
-    return card;
 }
 
 /**
@@ -4001,7 +4015,7 @@ function routeTable(target) {
 function mirrorBuildSummary(build) {
     const parts = build.inputs.map((input) =>
         input.owned
-            ? `your ${mirrorInputName(input)} (gives up ${formatKMB(input.price)} sale)`
+            ? `your ${mirrorInputName(input)} (${input.price > 0 ? `gives up ${formatKMB(input.price)} sale` : 'no sale price'})`
             : `a ${mirrorInputName(input)} (${formatKMB(input.price)})`
     );
     return `Mirror build: ${parts.join(' + ')} + a Philosopher's Mirror (${build.estimated ? '~' : ''}${formatKMB(build.mirrorPrice)}).`;
@@ -4052,7 +4066,7 @@ function mirrorLines(target) {
         )
     );
 
-    if (!target.noSell && target.worn && !build.wornConsumed) {
+    if (!target.noSell && target.worn?.bid > 0 && !build.wornConsumed) {
         wrap.appendChild(
             priceLine(
                 `Sells your worn ${target.worn.name} +${target.worn.enhancementLevel || 0}`,
@@ -4072,17 +4086,21 @@ function mirrorLines(target) {
                 `Uses your worn ${mirrorInputName(input)} — not sold; no cash sale credit`,
                 '',
                 ROW_COLORS.accent,
-                `The real-cost comparison subtracts the same ${formatKMB(input.price)} baseline sale from every route. ` +
-                    'This build consumes the worn copy, so its cash total never includes that sale.'
+                (input.price > 0
+                    ? `The real-cost comparison subtracts the same ${formatKMB(input.price)} baseline sale from every route. `
+                    : '') + 'This build consumes the worn copy, so its cash total never includes that sale.'
             )
         );
     }
     // Any other owned copy that goes into the build is not free: it is a sale not made
     if (forgone.length) {
-        const sale = forgone.reduce((sum, input) => sum + input.price, 0);
+        // An unquoted copy makes the sum unknown, not smaller
+        const sale = forgone.every((input) => input.price > 0)
+            ? `${formatKMB(forgone.reduce((sum, input) => sum + input.price, 0))} sale`
+            : 'a sale with no price';
         wrap.appendChild(
             priceLine(
-                `Uses your ${forgone.map(mirrorInputName).join(' and ')} — gives up ${formatKMB(sale)} sale`,
+                `Uses your ${forgone.map(mirrorInputName).join(' and ')} — gives up ${sale}`,
                 target.realCost === null || target.realCost === undefined
                     ? 'real cost: no price'
                     : `real cost ${formatKMB(Math.max(0, target.realCost))}`,

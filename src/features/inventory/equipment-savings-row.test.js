@@ -497,6 +497,22 @@ describe('costing a target', () => {
         expect(everything().cost).toBe(0);
     });
 
+    test('the card for a piece already held offers no routes or anything to buy', () => {
+        game.inventory.push({
+            itemHrid: '/items/holy_sword',
+            enhancementLevel: 0,
+            count: 1,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        watchTarget('/items/holy_sword');
+        equipmentSavingsPanel.show();
+
+        const panel = equipmentSavingsPanel.panel;
+        expect(text()).toContain('Reached');
+        expect(panel.querySelector('[data-target-route], [data-route-table], [data-target-sell]')).toBeNull();
+        expect(text()).not.toMatch(/Ask Price:|Difference:|Missing Mats/);
+    });
+
     test('a copy below the level wanted, or one listed on the market, is not reached', () => {
         game.inventory.push(
             {
@@ -3844,6 +3860,11 @@ describe("the Philosopher's Mirror build as a route", () => {
         equipmentSavingsPanel.show();
         expect(text()).toContain('no price');
         expect(text()).not.toContain(FAILED);
+        // The unknown sale is said as unknown, never as a sale of 0
+        const titles = [...equipmentSavingsPanel.panel.querySelectorAll('[title]')].map((el) => el.title).join('\n');
+        expect(`${text()}\n${titles}`).toContain('gives up a sale with no price');
+        expect(titles).toContain('(no sale price)');
+        expect(`${text()}\n${titles}`).not.toMatch(/gives up (0|null) sale/);
     });
 
     test('not applicable: no mirror price, or a level the mirror cannot make', () => {
