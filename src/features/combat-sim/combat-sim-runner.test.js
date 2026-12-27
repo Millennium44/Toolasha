@@ -282,6 +282,14 @@ describe('the player respawn a run asks for', () => {
     });
 });
 
+test('every chunk of a run is told alike whether to credit damage to teammates, and by default not to', async () => {
+    const messages = captureWorkerMessages();
+    const params = { zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 100 };
+    await runSimulation({ ...params, creditDamage: true });
+    await runSimulation(params);
+    expect(messages.map((message) => message.creditDamage)).toEqual([...Array(4).fill(true), ...Array(4).fill(false)]);
+});
+
 describe('how the run models task damage', () => {
     // taskDamage is a conditional stat — it pays only while the monster is your
     // combat task — so the engine needs telling, and the only way it can be told
@@ -583,6 +591,40 @@ describe('merging the time chunks of a split run', () => {
 
         expect(merged.timeChunks.map((c) => c.encounters)).toEqual([1, 2, 11, 12, 21, 22]);
         expect(firsts[0].map((c) => c.encounters)).toEqual([1, 2]);
+    });
+
+    test('time hurt and dead is summed over the workers, and dropped when one has none', async () => {
+        const times = (n) => ({ player1: { fight: 10 * n, under50: 4 * n, under25: n, dead: 2 * n } });
+        const merge = (resultOf) => {
+            workersAnswering(resultOf);
+            return runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 3 }, null, {
+                workers: 3,
+            });
+        };
+
+        const merged = await merge((index) => ({ lowHealthTime: times(index + 1) }));
+        expect(merged.lowHealthTime).toEqual(times(6));
+        const partial = await merge((index) => (index === 1 ? {} : { lowHealthTime: times(1) }));
+        expect(partial.lowHealthTime).toBeNull();
+    });
+
+    test('damage credited to teammates is summed over the workers, and dropped when one has none', async () => {
+        const helped = [
+            { player1: { player2: 10.5 } },
+            { player1: { player2: 1, player3: 2 }, player2: { player1: 4 } },
+            {},
+        ];
+        const merge = (resultOf) => {
+            workersAnswering(resultOf);
+            return runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 3 }, null, {
+                workers: 3,
+            });
+        };
+
+        const merged = await merge((index) => ({ damageHelped: structuredClone(helped[index]) }));
+        expect(merged.damageHelped).toEqual({ player1: { player2: 11.5, player3: 2 }, player2: { player1: 4 } });
+        const partial = await merge((index) => (index === 1 ? {} : { damageHelped: structuredClone(helped[index]) }));
+        expect(partial.damageHelped).toBeNull();
     });
 
     test('a worker without chunks (a result from before them) leaves the merged run without any', async () => {

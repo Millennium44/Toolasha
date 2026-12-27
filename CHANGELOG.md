@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Effective DPS and time at low health in the Combat Sim
+
+- Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.
+- Results show how much of a fight each player spends under 50% and 25% health, and how long they were dead.
+- Dungeons draw the lower monster table one wave in eight, matching recorded runs; clear times move by under 1%.
+- Party DPS is compared with the baseline only when both runs had the same players, and a player missing from the baseline no longer shows all their XP as a gain.
+
 ### Net worth ignores impossible readings
 
 - A reading over 100 times too high from a price fault no longer sets the All-Time High or flattens the chart. It stays in your saved history, and the chart says how many it left out.

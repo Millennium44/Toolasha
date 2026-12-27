@@ -36,8 +36,8 @@
  *
  * ONE table. A dungeon wave does not come from one: `combat-sim/engine/zone.js`
  * draws each eligible table below the highest the wave has reached with
- * probability 1/7 and the highest with the remainder, so in a three-table
- * dungeon's top band 2/7 of waves come from a lower table. Passing a single
+ * probability 1/8 and the highest with the remainder, so in a three-table
+ * dungeon's top band 2/8 of waves come from a lower table. Passing a single
  * `randomSpawnInfoMap` entry here therefore answers "given the wave came from
  * this table", not "given the wave is at this depth" — a caller that wants the
  * latter has to mix the map's entries at those weights itself, which
@@ -125,7 +125,7 @@ export function expectedSpawnsOverWaves(randomSpawnInfo, waveCount) {
  * reach into a feature bundle. `zone.test.js` runs the real `Zone` against this
  * mixture, so the two cannot drift apart unnoticed.
  */
-const LOWER_TABLE_RATE = 1 / 7;
+const LOWER_TABLE_RATE = 1 / 8;
 
 /**
  * How many of each monster one whole clear of a dungeon spawns, which on a clear

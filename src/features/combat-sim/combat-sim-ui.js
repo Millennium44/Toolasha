@@ -285,6 +285,14 @@ import { abilityCastsHtml, abilityCastRows } from './ability-casts-view.js';
 import { buildConditionEditorChanges } from './lab-condition-search.js';
 import { playerColumnLabels } from './all-players-view.js';
 import {
+    DEAD_TIME_HOVER,
+    EFFECTIVE_DPS_HOVER,
+    LOW_HEALTH_HOVER,
+    effectiveDps,
+    lowHealthShares,
+    sharePercent,
+} from './party-figures.js';
+import {
     buildEditorChanges,
     collectTunables,
     formatChangesText,
@@ -9581,6 +9589,8 @@ class CombatSimUI {
                     hours,
                     communityBuffs,
                     taskDamageMode: this._taskDamageMode(),
+                    // This result is shown, and kept for the comparison views
+                    creditDamage: true,
                 },
                 (percent) => {
                     if (!this._isCurrentRun(ownerId, startToken)) return;
@@ -10733,6 +10743,11 @@ class CombatSimUI {
         html += `<span style="${valueStyle}">${this._formatDeathsPerHour(deathsPerHr)}${this._formatDelta(deathsPerHr, prevDeathsPerHr, false, false, DEATHS_DECIMALS)}</span>`;
         html += '</div>';
 
+        for (const row of this._lowHealthRows(simResult, [activeTab], baselineHasActive ? compResult : null)) {
+            html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
+            html += `<span style="${labelStyle}">${row.label}</span>${row.cells[0]}</div>`;
+        }
+
         // Mana Run Out
         const ranOutOfMana = simResult.playerRanOutOfMana?.[activeTab] ?? false;
         const oomColor = ranOutOfMana ? '#ff6b6b' : '#4ade80';
@@ -10797,23 +10812,19 @@ class CombatSimUI {
             summaryDps = partyDps;
 
             let prevPartyDps = null;
-            // Every current player has to have actually fought in the
-            // comparison run — otherwise a party that grew between the two
-            // runs would count the new member's damage as 0 rather than
-            // leaving the whole party figure as "no data", quietly deflating
-            // the previous total and inflating the delta.
+            // The whole party against the whole party, and only the same one: with a member more, fewer or
+            // replaced, the difference is the roster's and says nothing about a build
             if (
                 hasPrev &&
                 compResult.totalDamageDealt &&
                 compResult.simulatedTime > 0 &&
-                playerInfo.every(({ hrid }) => compResult.totalDamageDealt[hrid] !== undefined)
+                this._baselineHasSameParty(compEntry, playerInfo)
             ) {
-                const compSimSeconds = compResult.simulatedTime / 1e9;
                 let prevDamage = 0;
-                for (const { hrid } of playerInfo) {
-                    prevDamage += compResult.totalDamageDealt[hrid] || 0;
+                for (const [hrid, damage] of Object.entries(compResult.totalDamageDealt)) {
+                    if (hrid.startsWith('player')) prevDamage += damage;
                 }
-                prevPartyDps = prevDamage / compSimSeconds;
+                prevPartyDps = prevDamage / (compResult.simulatedTime / 1e9);
             }
             summaryPrevDps = prevPartyDps;
 
@@ -10839,6 +10850,12 @@ class CombatSimUI {
                     html += `<span style="color:#888; padding-left:12px;">${name}</span>`;
                     html += `<span style="${valueStyle}"${exactTitleAttr(playerDps)}>${shortCount(playerDps)}${this._formatDelta(playerDps, prevPlayerDps)}</span>`;
                     html += '</div>';
+                    if (hrid !== activeTab) continue;
+                    const comparable = baselineHasActive ? compResult : null;
+                    for (const row of this._effectiveDpsRows(simResult, [hrid], comparable)) {
+                        html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
+                        html += `<span style="color:#888; padding-left:12px;">${name} (effective)</span>${row.cells[0]}</div>`;
+                    }
                 }
             }
         }
@@ -10854,6 +10871,8 @@ class CombatSimUI {
         const drawRunCharts = () =>
             renderRunCharts(simResult.hpMpSeries, runChartNamer, {
                 overlay: this._runChartOverlay,
+                // The rows above say it for the whole run, dead time apart; the chart's own line is one worker's
+                lowHpLine: !simResult.lowHealthTime,
                 hidden: this._runChartHidden,
             });
         html += runChartsSection(drawRunCharts());
@@ -10868,7 +10887,8 @@ class CombatSimUI {
 
         // Build previous XP map for delta comparison
         const prevXpPerHr = {};
-        if (baselineHasActive && compResult.experienceGained?.[activeTab]) {
+        const baselineHasXp = baselineHasActive && compResult.experienceGained?.[activeTab] !== undefined;
+        if (baselineHasXp) {
             for (const [skill, amount] of Object.entries(compResult.experienceGained[activeTab])) {
                 prevXpPerHr[skill] = Math.round(amount / compHours);
             }
@@ -10879,7 +10899,8 @@ class CombatSimUI {
         // row of the XP section are the same number rather than two roundings
         const xpPerHrBySkill = xpEntries.map(([skill, total]) => [skill, Math.round(total / hours)]);
         const summaryXpPerHr = xpPerHrBySkill.reduce((sum, [, perHr]) => sum + perHr, 0);
-        const summaryPrevXpPerHr = hasPrev ? Object.values(prevXpPerHr).reduce((sum, v) => sum + v, 0) : null;
+        // Nothing, not 0, for a player the baseline run did not have: against 0 all their XP reads as a gain
+        const summaryPrevXpPerHr = baselineHasXp ? Object.values(prevXpPerHr).reduce((sum, v) => sum + v, 0) : null;
         if (xpEntries.length > 0) {
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-xp', title: 'XP/hr', style: headingStyle });
@@ -11489,14 +11510,21 @@ class CombatSimUI {
                 { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
                 { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
                 { key: 'unpricedCosts', label: 'Unpriced running costs (counted as free)' },
-                { key: 'player', label: 'Profit and XP are for' },
+                { key: 'effectiveDps', label: 'Effective DPS' },
+                { key: 'under50', label: 'Fight time under 50% HP (%)' },
+                { key: 'under25', label: 'Fight time under 25% HP (%)' },
+                { key: 'dead', label: 'Run time dead (%)' },
+                { key: 'player', label: 'Player figures are for' },
                 { key: 'successRate', label: 'Dungeon success rate' },
                 { key: 'ranAt', label: 'Run at' },
             ],
             rows: this._simHistory.map((entry, idx) => {
                 const m = entry.metrics || {};
                 // The per-player figures of a run that did not have the player they were read for are left blank
-                const own = this._playerMetricsOf(entry) || {};
+                const had = this._playerMetricsOf(entry);
+                const own = had || {};
+                const hurt = had && lowHealthShares(entry.simResult, entry.metricsTab);
+                const percent = (share) => (share === undefined ? null : Math.round(share * 1e4) / 100);
                 const isBase = idx === (this._comparisonBaseline ?? 0);
                 const baseEntry = this._simHistory[this._comparisonBaseline ?? 0];
                 const compared = this._comparisonSlots.includes(idx)
@@ -11521,6 +11549,10 @@ class CombatSimUI {
                     unpricedDrops: (own.unpricedDrops || []).join('; '),
                     costEstimated: (own.estimatedConsumables || []).join('; '),
                     unpricedCosts: (own.unpricedCosts || []).join('; '),
+                    effectiveDps: (had && effectiveDps(entry.simResult, entry.metricsTab)?.effective) ?? null,
+                    under50: percent(hurt?.under50),
+                    under25: percent(hurt?.under25),
+                    dead: percent(hurt?.dead),
                     player: this._metricsOwnerLabel(entry),
                     successRate: m.successRate ?? null,
                     ranAt: entry.timestamp ? new Date(entry.timestamp).toISOString() : '',
@@ -11880,6 +11912,8 @@ class CombatSimUI {
                 }),
             });
         }
+        overview.push(...this._effectiveDpsRows(simResult, hrids, compResult, inBaseline));
+        overview.push(...this._lowHealthRows(simResult, hrids, compResult, inBaseline));
         const ranOut = (hrid) => simResult.playerRanOutOfMana?.[hrid] ?? false;
         overview.push({
             label: 'Mana Run Out',
@@ -12020,10 +12054,8 @@ class CombatSimUI {
                         (sum, amount) => sum + Math.round(amount / hours),
                         0
                     );
-                    // As the single view's Total: any baseline gives a previous figure (0 for a player who was
-                    // not in it)
-                    const prev = hasPrev
-                        ? Object.values(inBaseline(hrid) ? xpOf(compResult, hrid) : {}).reduce(
+                    const prev = inXpBaseline(hrid)
+                        ? Object.values(xpOf(compResult, hrid)).reduce(
                               (sum, amount) => sum + Math.round(amount / compHours),
                               0
                           )
@@ -12140,10 +12172,68 @@ class CombatSimUI {
         html += runChartsSection(
             renderRunCharts(simResult.hpMpSeries, createWipeNamer({ playerInfo, gameData }).player, {
                 overlay: this._runChartOverlay,
+                // The rows above say it for the whole run, dead time apart; the chart's own line is one worker's
+                lowHpLine: !simResult.lowHealthTime,
                 hidden: this._runChartHidden,
             })
         );
         return html;
+    }
+
+    /**
+     * The Overview row for damage by who caused it (see engine/damage-credit.js); none for one player alone or a run
+     * from before it was recorded.
+     * @param {Object} simResult - The run shown
+     * @param {Array<string>} hrids - The players to make cells for
+     * @param {Object|null} compResult - The baseline run
+     * @param {Function} [inBaseline] - Whether the baseline has a player
+     * @returns {Array<{label: string, title: string, cells: Array<string>}>}
+     * @private
+     */
+    _effectiveDpsRows(simResult, hrids, compResult, inBaseline = () => true) {
+        const now = hrids.map((hrid) => effectiveDps(simResult, hrid));
+        if (!now.some(Boolean)) return [];
+        const exact = (value) => formatWithSeparator(Math.round(value));
+        const cells = now.map((dps, i) => {
+            if (!dps) return '<span style="color:#555;">—</span>';
+            const prev = compResult && inBaseline(hrids[i]) ? effectiveDps(compResult, hrids[i]) : null;
+            const title = `${exact(dps.effective)}: dealt ${exact(dps.own)}, minus ${exact(dps.given)} credited to teammates, plus ${exact(dps.received)} of theirs`;
+            return `<span style="color:#e0e0e0; font-weight:600;" title="${title}">${shortCount(dps.effective)}${this._formatDelta(dps.effective, prev?.effective ?? null)}</span>`;
+        });
+        return [{ label: 'Effective DPS', title: EFFECTIVE_DPS_HOVER, cells }];
+    }
+
+    /**
+     * The low-health and dead-time rows, one cell per player: time under 50% and 25% HP, and time dead when any of
+     * them died. No rows on a result recorded before the engine counted it.
+     * @param {Object} simResult - The run shown
+     * @param {string[]} hrids - The players, in column order
+     * @param {Object|null} compResult - The baseline run
+     * @param {function(string): boolean} [inBaseline] - Whether a player was in it
+     * @returns {Array<{label: string, title: string, cells: string[]}>}
+     * @private
+     */
+    _lowHealthRows(simResult, hrids, compResult, inBaseline = () => true) {
+        const now = hrids.map((hrid) => lowHealthShares(simResult, hrid));
+        if (!now.some(Boolean)) return [];
+        const before = hrids.map((hrid) => (compResult && inBaseline(hrid) ? lowHealthShares(compResult, hrid) : null));
+        const row = (label, key, title) => ({
+            label,
+            title,
+            cells: now.map((shares, i) => {
+                if (!shares) return '<span style="color:#555;">—</span>';
+                const prev = before[i] ? before[i][key] * 100 : null;
+                const color = shares[key] > 0 ? '#e8c66c' : '#4ade80';
+                return `<span style="color:${color}; font-weight:600;">${sharePercent(shares[key]).replace('<', '&lt;')}${this._formatDelta(shares[key] * 100, prev, false, false, 1)}</span>`;
+            }),
+        });
+        const rows = [
+            row('Under 50% HP', 'under50', LOW_HEALTH_HOVER),
+            row('Under 25% HP', 'under25', LOW_HEALTH_HOVER),
+        ];
+        if ([...now, ...before].some((shares) => shares?.dead > 0))
+            rows.push(row('Time dead', 'dead', DEAD_TIME_HOVER));
+        return rows;
     }
 
     /**
@@ -12191,6 +12281,40 @@ class CombatSimUI {
             return !(now?.name && then.name && now.name !== then.name);
         }
         return entry?.simResult?.experienceGained?.[hrid] !== undefined;
+    }
+
+    /**
+     * Whether a history entry's run had exactly the players now on screen, whatever slots they sat in.
+     * @param {Object} entry - A sim history entry
+     * @param {Array<{hrid: string, name: string}>} roster - The roster now on screen
+     * @returns {boolean}
+     * @private
+     */
+    _baselineHasSameParty(entry, roster) {
+        const then = entry?.playerInfo;
+        if (!Array.isArray(then) || then.length === 0) {
+            const count = Object.keys(entry?.simResult?.experienceGained || {}).length;
+            return count === roster.length && roster.every(({ hrid }) => this._baselineHasPlayer(entry, hrid));
+        }
+        if (then.length !== roster.length) return false;
+        if ([...then, ...roster].every(({ name }) => name)) {
+            const names = (players) => JSON.stringify(players.map(({ name }) => name).sort());
+            return names(then) === names(roster);
+        }
+        return roster.every(({ hrid }) => this._baselineHasPlayer(entry, hrid, roster));
+    }
+
+    /**
+     * Whether two history entries' per-player figures (Profit, XP) are the same player's.
+     * @param {Object} base - The baseline entry, after `_ensureHistoryMetrics`
+     * @param {Object} entry - The entry compared with it
+     * @returns {boolean}
+     * @private
+     */
+    _sameMetricsPlayer(base, entry) {
+        return (
+            base?.metricsTab === entry.metricsTab && this._baselineHasPlayer(base, entry.metricsTab, entry.playerInfo)
+        );
     }
 
     /**
@@ -12843,7 +12967,7 @@ class CombatSimUI {
             // its deltas would mix two games
             const otherRules = isTestRulesData(entry.gameData) !== isTestRulesData(history[baseIdx]?.gameData);
             const rowBaseM = otherRules ? null : baseM;
-            const rowBaseOwn = otherRules ? null : baseOwn;
+            const rowBaseOwn = otherRules || !this._sameMetricsPlayer(baseEntry, entry) ? null : baseOwn;
 
             const ephDelta = rowBaseM && m ? this._formatDelta(m.encountersPerHr, rowBaseM.encountersPerHr, true) : '';
             const dpsDelta = rowBaseM && m ? this._formatDelta(m.dps, rowBaseM.dps, true) : '';

@@ -29,6 +29,8 @@ import EnrageTickEvent from './events/enrage-tick-event.js';
 import SimResult from './sim-result.js';
 import HpMpRecorder from './hpmp-recorder.js';
 import { getSimWarnings, recordUnknown, resetSimWarnings } from './sim-warnings.js';
+import { DamageCredit } from './damage-credit.js';
+import { LowHealthClock } from './low-health-clock.js';
 import { recorderFor } from './time-chunks.js';
 import AbilityCastEndEvent from './events/ability-cast-end-event.js';
 import AwaitCooldownEvent from './events/await-cooldown-event.js';
@@ -328,6 +330,12 @@ class CombatSimulator {
          * @type {Object<string, {onTask: number, offTask: number}>}
          */
         this.taskDamageKills = {};
+        /** Whether the run records low-health time and effective damage: nobody reads a labyrinth room's */
+        this.keepsPartyFigures = !this.labyrinth;
+        /** Whether to work out who caused each hit's damage too. It costs a few percent, so only a run that shows it asks */
+        this.creditsDamage = false;
+        /** Shares each hit between its dealer and the teammates who helped it; null when nobody asks */
+        this.damageCredit = null;
         this.allPlayersDead = false;
         this.encounterIndex = 0;
         this.stopRule = null;
@@ -672,12 +680,20 @@ class CombatSimulator {
         // labyrinth run stops on precision rather than time, so its chunks would not line up with another run's
         const chunks = this.labyrinth ? null : recorderFor(this, simulationTimeLimit);
         let chunkAt = chunks ? chunks.nextBoundary() : Infinity;
+        const lowHealth = this.keepsPartyFigures ? new LowHealthClock(this.players) : null;
+        // One player alone has nobody to share with
+        const credits = this.creditsDamage && this.keepsPartyFigures && this.players.length > 1;
+        this.damageCredit = credits ? new DamageCredit() : null;
 
         while (this.simulationTime < simulationTimeLimit && !this.converged) {
             const nextEvent = this.eventQueue.getNextEvent();
             // The cap bounds simulated time, not just the start of an event.
             // Count the quiet interval, but never award a hit/kill beyond it.
             // Events exactly on the boundary retain their existing behavior.
+            const eventAt = Math.min(nextEvent.time, simulationTimeLimit);
+            if (lowHealth !== null && eventAt > this.simulationTime) {
+                lowHealth.add(eventAt - this.simulationTime, this.enemies !== null);
+            }
             if (nextEvent.time > simulationTimeLimit) {
                 this.simulationTime = simulationTimeLimit;
                 break;
@@ -705,6 +721,8 @@ class CombatSimulator {
         }
 
         if (chunks) this.simResult.timeChunks = chunks.finish(this.simulationTime);
+        if (lowHealth !== null) this.simResult.lowHealthTime = lowHealth.toResult();
+        if (this.damageCredit) this.simResult.damageHelped = this.damageCredit.moved;
 
         this.simResult.isDungeon = this.zone.isDungeon;
         if (this.simResult.isDungeon) {
@@ -1289,7 +1307,13 @@ class CombatSimulator {
             // Nobody left for a chain to carry on to: the only enemy alive, or the last one in line
             const lastEnemy =
                 !parryTarget && !aliveTargets.some((unit) => isAlive(unit) && !attackedTargets.includes(unit));
-            const attackResult = this._processAttack(source, target, null, lastEnemy ? { lastEnemy } : null);
+            const attackResult = this._processAttack(
+                source,
+                target,
+                null,
+                lastEnemy ? { lastEnemy } : null,
+                parryTarget ? null : 'auto'
+            );
             if (this.zone.isDungeon && target.isPlayer && attackResult.didHit && attackResult.damageDone > 0) {
                 const log = this.generateCombatLog(source, 'autoAttack', target, attackResult);
                 this.addToWipeLogs(log);
@@ -1842,6 +1866,7 @@ class CombatSimulator {
 
         event.target.combatDetails.currentHitpoints -= damage;
         this.simResult.addAttack(event.sourceRef, event.target, 'damageOverTime', damage);
+        if (event.helpers) this.damageCredit.tick(event.sourceRef, event.helpers, damage);
 
         // Wipe logs explain a player wipe; gate on a dungeon as the seven other
         // addToWipeLogs sites do, so DoT ticks cannot evict the killing blow.
@@ -1858,7 +1883,8 @@ class CombatSimulator {
                 event.damage,
                 event.totalTicks,
                 event.currentTick + 1,
-                event.combatStyleHrid
+                event.combatStyleHrid,
+                event.helpers
             );
             this.eventQueue.addEvent(damageOverTimeTickEvent);
         }
@@ -2521,6 +2547,9 @@ class CombatSimulator {
         const hitTargets = [];
         let wasParried = false;
 
+        // An ability with no cooldown is cast as often as cast speed allows; a Blaze comes with some other cast
+        const pace = ability.cooldownDuration === 0 && !abilityEffect.isBlaze ? 'cast' : null;
+
         // Blaze cannot be parried (2026-12-06 dev rule)
         let isSkipParry = Boolean(abilityEffect.isBlaze);
 
@@ -2597,7 +2626,10 @@ class CombatSimulator {
                     break;
                 }
 
-                const attackResult = this._processAttack(source, target, abilityEffect);
+                const attackResult = this._processAttack(source, target, abilityEffect, null, pace);
+                // Read before the next hit shares itself out
+                const helpers =
+                    this.damageCredit && abilityEffect.damageOverTimeRatio > 0 ? this.damageCredit.lastShares() : null;
                 hitTargets.push(target);
                 if (attackResult.didHit) dealt += attackResult.damageDone;
 
@@ -2630,7 +2662,8 @@ class CombatSimulator {
                         attackResult.damageDone * abilityEffect.damageOverTimeRatio,
                         abilityEffect.damageOverTimeDuration / DOT_TICK_INTERVAL,
                         1,
-                        abilityEffect.combatStyleHrid
+                        abilityEffect.combatStyleHrid,
+                        helpers
                     );
                     this.eventQueue.addEvent(damageOverTimeEvent);
                 }
@@ -2803,7 +2836,7 @@ class CombatSimulator {
             }
         }
 
-        if (!wasParried) this._processEcho(source, ability.hrid, abilityEffect, hitTargets);
+        if (!wasParried) this._processEcho(source, ability.hrid, abilityEffect, hitTargets, pace);
         this._closeOverkillPool(source, overkillPool);
         return dealt;
     }
@@ -2851,14 +2884,18 @@ class CombatSimulator {
      * @param {Object} target - Defending unit
      * @param {Object|null} abilityEffect - Ability effect, or null for an auto attack
      * @param {Object|null} [options] - Passed to `CombatUtilities.processAttack`
+     * @param {'auto'|'cast'|null} [pace] - What decides how often this attack happens (see DamageCredit)
      * @returns {Object} The attack result
      */
-    _processAttack(source, target, abilityEffect, options = null) {
+    _processAttack(source, target, abilityEffect, options = null, pace = null) {
         // A window that has run out is gone before this hit is mitigated, whether or not its expiry event has fired
         if (target.fortifyStacks > 0 && target.fortifyExpireTime <= this.simulationTime) {
             target.removeExpiredBuffs(this.simulationTime);
         }
         const attackResult = CombatUtilities.processAttack(source, target, abilityEffect, this.taskDamageMode, options);
+        if (this.damageCredit) {
+            this.damageCredit.attack(source, target, abilityEffect, attackResult, pace);
+        }
         const newRules = dragonPlanetRules();
         // 2026-12-06 test patch: "gains a stack every time an enemy attacks you, instead of when taking damage"
         const fortifies = newRules ? !source.isPlayer : attackResult.didHit;
@@ -2941,8 +2978,9 @@ class CombatSimulator {
      * @param {string} label - The ability hrid the echo is credited to
      * @param {Object|null} abilityEffect - The damage effect
      * @param {Array<Object>} hitTargets - The units the attack struck
+     * @param {'cast'|null} [pace] - As the cast's own (see DamageCredit)
      */
-    _processEcho(source, label, abilityEffect, hitTargets) {
+    _processEcho(source, label, abilityEffect, hitTargets, pace = null) {
         const echo = source.talismanMechanics?.echo;
         if (!(echo > 0) || hitTargets.length === 0) return;
         // Thorns or retaliation may have just put the caster down; a dead caster does not echo
@@ -2954,6 +2992,7 @@ class CombatSimulator {
                 damageScale: ECHO_DAMAGE_SCALE,
                 isEcho: true,
             });
+            this.damageCredit?.attack(source, target, abilityEffect, attackResult, pace);
             this.simResult.addAttack(
                 source,
                 target,

@@ -737,6 +737,27 @@ function mergeSimResults(results) {
             }
         }
 
+        // Damage credited to the teammates who raised it: raw sums, dropped like the times below when a chunk has none
+        if (merged.damageHelped && r.damageHelped) {
+            for (const [dealer, helpers] of Object.entries(r.damageHelped)) {
+                const into = (merged.damageHelped[dealer] ??= {});
+                for (const [helper, damage] of Object.entries(helpers)) into[helper] = (into[helper] || 0) + damage;
+            }
+        } else {
+            merged.damageHelped = null;
+        }
+
+        // Time hurt and dead per player: raw sim-ns, so the shares read off them are of the whole run. A chunk
+        // without them would leave a sum short of the run it is divided by, so the merge then carries none
+        if (merged.lowHealthTime && r.lowHealthTime) {
+            for (const [playerHrid, times] of Object.entries(r.lowHealthTime)) {
+                const into = (merged.lowHealthTime[playerHrid] ??= {});
+                for (const [key, ns] of Object.entries(times)) into[key] = (into[key] || 0) + ns;
+            }
+        } else {
+            merged.lowHealthTime = null;
+        }
+
         // Time spent alive
         if (r.timeSpentAlive) {
             if (!merged.timeSpentAlive) merged.timeSpentAlive = [];
@@ -840,6 +861,8 @@ export function splitTaskRemaining(playerDTOs, taskDamageMode, chunks, index) {
  * @param {number} [params.playerRespawnSeconds] - How long a dead player waits to
  *   respawn in an open zone. Omit for the engine's own (the live server's 150 s). When given, the respawn
  *   also keeps the player's buffs (the test server's rule).
+ * @param {boolean} [params.creditDamage] - Also record who caused each hit's damage (`damageHelped`, the Effective DPS
+ *   row). Off by default, for its few percent of run time: pass true for a result a player is shown in full.
  * @param {Function} [onProgress] - Called with (percent: 0-100)
  * @param {Object} [options]
  * @param {AbortSignal} [options.signal] - Stops this run's chunks. A run with a signal belongs to its owner: another
@@ -928,6 +951,7 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
             extraBuffs,
             taskDamageMode,
             playerRespawnSeconds: params.playerRespawnSeconds,
+            creditDamage: params.creditDamage === true,
             // Each chunk needs its own stream or all four would replay the same
             // fights, but chunk N must match across compared runs — so the
             // per-chunk seed is derived from (seed, index), not randomized.

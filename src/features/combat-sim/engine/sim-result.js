@@ -180,6 +180,13 @@ class SimResult {
         // engine/time-chunks.js): what an upgrade row's paired error bar is measured from. Null on a labyrinth run
         // and on results recorded before this existed
         this.timeChunks = null;
+        // playerHrid → sim-ns alive in a fight, of those under 50% and under 25% HP, and spent dead (see
+        // engine/low-health-clock.js). Null on a labyrinth run; absent on results recorded before this existed
+        this.lowHealthTime = null;
+        // dealer hrid → teammate hrid → how much of the dealer's damage that teammate's buffs and debuffs are credited
+        // with (see engine/damage-credit.js). Null for one player, in a labyrinth and on
+        // a run that did not ask for it (`creditDamage`); absent on older results
+        this.damageHelped = null;
         // Mechanics the engine met and skipped, filled in by CombatSimulator at
         // the end of the run. Non-empty means the numbers below understate.
         this.warnings = [];
