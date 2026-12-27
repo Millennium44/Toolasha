@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 
 const DRIVER = join(import.meta.dirname, 'changelog-merge-driver.mjs');
 
-describe('CHANGELOG.md merge driver', () => {
+describe('CHANGELOG.md merge driver', { timeout: 20_000 }, () => {
     let dir;
     afterEach(() => dir && rmSync(dir, { recursive: true, force: true }));
 

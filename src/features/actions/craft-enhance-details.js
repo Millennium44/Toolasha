@@ -1,0 +1,228 @@
+/**
+ * What a Craft & Enhance row says when it is opened: every figure of +0 and of each ticked level, and in words
+ * everything a player has to know about them (which route won, what is estimated or counted at 0, what is missing,
+ * what the market volume holds back).
+ */
+
+import { formatKMB } from '../../utils/formatters.js';
+import { liquidityShare } from '../planner/market-liquidity.js';
+import { capBestVariant } from './craft-enhance-rank.js';
+import { goldText } from './craft-enhance-ui.js';
+
+const REASON_LABELS = {
+    input: 'input unpriced',
+    'dungeon-input': 'drop unpriced',
+    tea: 'drink unpriced',
+    enhance: 'enhance unpriced',
+    sale: 'no sale quote',
+    rate: 'no output rate',
+};
+
+/** The share of an item's traded volume the hourly figures assume you sell, in words */
+export const shareText = () => `${Math.round(liquidityShare() * 10000) / 100}%`;
+
+/**
+ * @param {string|null|undefined} hrid - An item hrid
+ * @returns {string} Its last part as words
+ */
+const plainName = (hrid) => (hrid || '').split('/').pop().replace(/_/g, ' ');
+
+/**
+ * @param {Object|null|undefined} level - A level's figures
+ * @returns {string} The reasons it has no profit, in words
+ */
+export function reasonText(level) {
+    return (level?.reasons ?? []).map((reason) => REASON_LABELS[reason] || reason).join(', ');
+}
+
+/**
+ * A figure held to the market's volume, in words.
+ * @param {Object} level - The level's figures
+ * @param {{unitsPerDay: number}} volume - The measured volume
+ * @param {Object} cap - From capProfitByVolume
+ * @param {number} atLevel - The level the volume is for
+ * @param {number} bestUncapped - The level's uncapped figure, when another variant is shown
+ * @returns {string}
+ */
+export function cappedNote(level, volume, cap, atLevel, bestUncapped) {
+    const head = cap.capped
+        ? `Capped by the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel}, and your ` +
+          `${shareText()} share is ${Math.round(cap.unitsPerHourCap * 100) / 100} an hour, fewer than the ` +
+          `${Math.round(level.unitsPerHour * 100) / 100} an hour you could make.`
+        : `Held to your ${shareText()} share of about ${Math.round(volume.unitsPerDay)} traded a day at ` +
+          `+${atLevel}; another route earns more an hour once the volume is counted.`;
+    return `${head} Uncapped: ${formatKMB(Math.round(bestUncapped))} an hour.`;
+}
+
+/**
+ * The route that won and the one that lost, so a figure from the base route is not an unexplained one.
+ * @param {Object|null|undefined} route - A level's `routeInfo`
+ * @param {number} target - The level
+ * @returns {string} Empty when there is no base route to compare
+ */
+export function routeNote(route, target) {
+    if (!route?.offered) return '';
+    const money = (value) =>
+        value === null || value === undefined ? 'could not be priced' : formatKMB(Math.round(value));
+    const lines = [
+        `Enhance the star item itself to +${target}: ${money(route.directCost)}`,
+        `Enhance ${plainName(route.baseHrid)} to +${target}, then refine it (refining keeps the level): ${money(route.baseCost)}`,
+    ];
+    if (route.route === 'held-base' && route.heldBase) {
+        const held = route.heldBase;
+        const value =
+            held.via === null
+                ? 'counted at 0 (sunk)'
+                : held.via === 'token'
+                  ? `counted at ${money(held.unitValue)} (its value through the tokens it costs)`
+                  : `counted at ${money(held.unitValue)} (what it would sell for)`;
+        const coverage = held.coverage ?? 1;
+        lines.push(
+            `Starts from your held +${held.level} ${plainName(route.baseHrid)} (you hold ${Math.floor(held.count)}), ${value}, ` +
+                `enhanced to +${target}, then refined. ` +
+                (coverage >= 1
+                    ? "It covers a full hour's crafts."
+                    : `It serves ${Math.round(coverage * 100)}% of an hour's crafts; the rest start from a bought base ` +
+                      'and the figures are blended.')
+        );
+        lines.push(
+            held.saved === null
+                ? 'The routes from a bought base could not be priced, so nothing was compared.'
+                : `Craft plus enhancement is ${money(held.saved)} cheaper per item than the best route from a bought base.`
+        );
+        return lines.join('\n');
+    }
+    // A saving is claimed only when both routes were priced: with one side unpriced nothing was compared
+    const compared = Number.isFinite(route.directCost) && Number.isFinite(route.baseCost);
+    const forTheHour =
+        'It costs more to enhance, but the whole hour (crafts, enhancing and any crafted protection copies) earns more.';
+    if (route.route === 'refine-base')
+        lines.push(
+            compared
+                ? route.saved > 0
+                    ? `Cheaper by enhancing the base first: saves ${money(route.saved)}`
+                    : forTheHour
+                : 'Only the base route could be priced.'
+        );
+    else if (route.route === 'craft' && compared)
+        lines.push(route.saved > 0 ? 'Enhancing the star item itself is cheaper.' : route.saved < 0 ? forTheHour : '');
+    return lines.filter(Boolean).join('\n');
+}
+
+/**
+ * Protection copies crafted at craft price: they are extra crafts, so their time and XP are in the hourly figures.
+ * @param {Object|null|undefined} route - A level's `routeInfo`
+ * @param {string} itemName - The item, whose own copies protect it on the direct route
+ * @returns {string} Empty when the run spends none
+ */
+export function selfCopyNote(route, itemName) {
+    const run = route?.enhance;
+    const crafts = Number(run?.selfCopyCrafts) || 0;
+    if (!(crafts > 0)) return '';
+    const base = route.route === 'craft' ? itemName : plainName(route.baseHrid);
+    return (
+        `Protects with about ${Math.round(crafts * 100) / 100} copies of ${base} crafted at craft cost (cheaper ` +
+        `than buying one): that many extra crafts per item, ${Math.round(Number(run.extraCraftSeconds) || 0)} s more ` +
+        'per item in the hourly figures.'
+    );
+}
+
+/**
+ * How the run protects: the player has to set it, so it is said, and when it is not the cheapest way, why it is used.
+ * @param {Object|null|undefined} run - An enhancement run
+ * @returns {string}
+ */
+export function planNote(run) {
+    if (!run) return '';
+    const plan =
+        run.protectFrom > 0
+            ? `Protects from +${run.protectFrom} with ${plainName(run.protectionItemHrid)}`
+            : 'Uses no protection';
+    return run.forTheHour
+        ? `${plan}: not the cheapest way to enhance, but quicker, and the whole hour earns more.`
+        : `${plan}.`;
+}
+
+/**
+ * Whether a figure of the shown run rests on something that is not a live price: an estimate, or a unit at 0.
+ * @param {Object} row - A ranking row
+ * @param {Object} entry - The level's shown run
+ * @returns {{cost: boolean, profit: boolean}}
+ */
+export function figureMarks(row, entry) {
+    const enhance = entry?.level > 0 ? (entry.routeInfo?.enhance ?? null) : null;
+    const cost = Boolean(
+        row.caveats?.cost ||
+        row.estimatedInputs?.length ||
+        row.sunkInputs?.length ||
+        enhance?.estimatedMaterials?.length
+    );
+    return { cost, profit: cost || Boolean(row.caveats?.profit) };
+}
+
+/**
+ * One level of an opened row.
+ * @param {Object} row - A ranking row
+ * @param {Object} entry - Its sweep entry
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The measured volume at that level
+ * @returns {{level: number, pairs: Array<[string, string]>, notes: string[]}}
+ */
+export function levelDetails(row, entry, volume) {
+    const { entry: shown, cap } = capBestVariant(entry, volume);
+    const route = entry.level > 0 ? (shown.routeInfo ?? entry.routeInfo) : null;
+    const enhanced = entry.level > 0;
+    const via =
+        route?.route === 'held-base'
+            ? ` via held +${route.heldBase?.level} base`
+            : route?.route === 'refine-base'
+              ? ' via base'
+              : '';
+    const known = (value) => (Number.isFinite(value) ? goldText(value) : 'not known');
+    const pairs = [
+        ['Craft', goldText(shown.craftCostPerUnit)],
+        ...(enhanced
+            ? [['Enhancing', `${goldText(shown.enhanceCost)}${Number.isFinite(shown.enhanceCost) ? via : ''}`]]
+            : []),
+        ['Sells for (after tax)', goldText(shown.saleAfterTax)],
+        ['Profit per item', goldText(shown.profitPerUnit)],
+        ['Profit an hour', goldText(cap.profitPerHour)],
+        ['Crafting XP an hour', known(shown.craftXpPerHour)],
+        ...(enhanced ? [['Enhancing XP an hour', known(shown.enhanceXpPerHour)]] : []),
+        ['Traded a day', volume?.known ? formatKMB(Math.round(volume.unitsPerDay)) : volume ? 'not known' : '…'],
+    ];
+    const notes = [];
+    const reasons = reasonText(entry);
+    if (reasons) notes.push(`No full figure: ${reasons}.`);
+    if (entry.reasons?.includes('sale')) notes.push(`No real sell quote at +${entry.level}.`);
+    if (entry.reasons?.includes('enhance')) {
+        notes.push('The enhancement run could not be priced (a material or protection has no price).');
+    }
+    const unpriced = (shown.unpricedInputs ?? []).map((input) => plainName(input.itemHrid));
+    if (unpriced.length > 0) notes.push(`No price for: ${unpriced.join(', ')}.`);
+    if (cap.capped || (Number.isFinite(cap.profitPerHour) && cap.profitPerHour !== entry.profitPerHour)) {
+        notes.push(cappedNote(shown, volume, cap, entry.level, entry.profitPerHour));
+    } else if (volume && !volume.known && entry.status === 'ok') {
+        notes.push('Traded volume could not be measured (not a measured 0), so the hourly figure is not held to it.');
+    }
+    if (shown.winner === false) notes.push('Shown for the route that earns most once the market volume is counted.');
+    if (enhanced)
+        notes.push(routeNote(route, entry.level), planNote(route?.enhance), selfCopyNote(route, row.itemName));
+    return { level: entry.level, pairs, notes };
+}
+
+/**
+ * What an opened row says about the item as a whole.
+ * @param {Object} row - A ranking row
+ * @returns {string[]}
+ */
+export function rowNotes(row) {
+    const sunk = row.sunkInputs?.length
+        ? `Sunk: the units you hold are counted at 0, as Owned drops says: ${row.sunkInputs.map(plainName).join(', ')}.`
+        : '';
+    return [
+        `${row.actionName} (${row.skillLabel}): requires ${row.requiredLevel}, you are ${row.level}` +
+            (row.levelMet ? '.' : ', so it cannot be crafted yet.'),
+        sunk,
+        ...(row.notes ?? []),
+    ];
+}

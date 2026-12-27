@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Craft & Enhance window tidied up
+
+Tick several enhancement levels at once, any from +1 to +20: each item is one row at its best ticked level, or +0 when that earns more, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.
+
+### Enhance & decompose table
+
+A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose, cheapest XP first: gold lost per XP, cost, net and XP per hour over both skills, how many you can buy a day, and the chance an item loses money. When every way loses, it shows the cheapest XP, or a faster way within about 5%.
+
+### Popups scroll with their button
+
+The Scrolls menu, tea results, history filters, player menu and other small popups now move with the button that opened them instead of staying behind when you scroll.
+
 ### A warning when a saved loadout is faster than your gear
 
 Gathering and production panels now say when a loadout saved for the skill, gear and teas, does at least 3% more actions per hour than what you would start with, or have on while it runs. "Use it" picks that loadout, or puts it on if the skill is running.

@@ -425,6 +425,12 @@ const FIXTURES = {
         a: { coinify: ['/items/holy_sword'], __events: { coinify: { '/items/holy_sword': { t: EARLIER, h: 1 } } } },
         b: { coinify: ['/items/cheese'], decompose: ['/items/milk'] },
     },
+    'Craft & Enhance hidden items': {
+        store: 'settings',
+        key: `craftEnhance_hidden_${CHAR}`,
+        a: { craft: ['/items/holy_sword'], __events: { craft: { '/items/holy_sword': { t: EARLIER, h: 1 } } } },
+        b: { craft: ['/items/cheese_sword'], decompose: ['/items/cheese_boots'] },
+    },
     // Each side wins a different part by its `at` stamp: A renamed basket B later, B re-pinned basket B later
     'Combat Sim budget baskets': {
         store: 'settings',

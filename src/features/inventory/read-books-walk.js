@@ -12,7 +12,13 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { TabWalk } from './tab-walk.js';
 import { findItemMenu, findLearnButton, setAmount } from './open-loot-game.js';
-import { abilityLevel, classifyBookEntries, isFighting, readableNow } from '../../utils/read-book-items.js';
+import {
+    abilityLevel,
+    classifyBookEntries,
+    isFighting,
+    isInLabyrinth,
+    readableNow,
+} from '../../utils/read-book-items.js';
 import { heldLoot } from '../../utils/open-loot-items.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 
@@ -68,8 +74,9 @@ export const booksKind = {
     beforePresent() {},
     started() {},
 
-    /** Learn disabled outside a fight: the book is left out, in the game's own words */
+    /** Learn disabled outside a fight: the book is left out, in the game's own words. In a labyrinth it is the fight */
     disabled(walk, step, button) {
+        if (isInLabyrinth()) return walk._say(COMBAT);
         walk._drop(step, `the game's button says "${button.textContent.trim()}"`);
         return false;
     },

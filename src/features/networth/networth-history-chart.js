@@ -15,6 +15,7 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { openMoversPanel } from './networth-movers-panel.js';
 import { stepsAfter, growthNote, describeChanges, countedShares, floorsOnTotal } from './networth-markers.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 const RANGE_MS = {
     '24h': 24 * 60 * 60 * 1000,
@@ -1217,7 +1218,7 @@ class NetworthHistoryChart {
         // Close if already open
         const existing = document.getElementById('mwi-nw-24h-breakdown');
         if (existing) {
-            existing.remove();
+            this._close24hBreakdown();
             return;
         }
 
@@ -1228,7 +1229,7 @@ class NetworthHistoryChart {
         const container = document.createElement('div');
         container.id = 'mwi-nw-24h-breakdown';
         container.style.cssText = `
-            position: absolute;
+            position: fixed;
             background: ${GAME_FRAME.background};
             border: ${GAME_FRAME.border};
             border-radius: ${GAME_FRAME.borderRadius};
@@ -1252,20 +1253,33 @@ class NetworthHistoryChart {
         this.render24hBreakdown(container);
         markToolashaSurface(container, 'popover');
         document.body.appendChild(container);
+        // The summary redraws its toggle, so it is found again by id
+        this._stopBreakdownFollow = followAnchorOnScroll(container, () => document.getElementById('mwi-nw-24h-toggle'));
 
         // Close popout when clicking outside
         const closeHandler = (e) => {
             if (!container.contains(e.target) && e.target !== toggle && !toggle.contains(e.target)) {
-                container.remove();
-                document.removeEventListener('mousedown', closeHandler);
+                this._close24hBreakdown();
             }
         };
+        this._breakdownCloseHandler = closeHandler;
         // Delay so the current click doesn't immediately close it.
         // Guard against race: if the popout is removed before the timer fires, skip attaching.
         setTimeout(() => {
             if (!document.body.contains(container)) return;
             document.addEventListener('mousedown', closeHandler);
         }, 0);
+    }
+
+    /** Remove the 24h breakdown popout and everything listening for it. */
+    _close24hBreakdown() {
+        this._stopBreakdownFollow?.();
+        this._stopBreakdownFollow = null;
+        if (this._breakdownCloseHandler) {
+            document.removeEventListener('mousedown', this._breakdownCloseHandler);
+            this._breakdownCloseHandler = null;
+        }
+        document.getElementById('mwi-nw-24h-breakdown')?.remove();
     }
 
     /**
@@ -1935,10 +1949,7 @@ class NetworthHistoryChart {
         }
 
         // Remove 24h breakdown popout if open
-        const breakdown = document.getElementById('mwi-nw-24h-breakdown');
-        if (breakdown) {
-            breakdown.remove();
-        }
+        this._close24hBreakdown();
 
         const modal = document.getElementById(MODAL_ID);
         if (modal) {

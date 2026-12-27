@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/follow-anchor.js',
+        // Moves a popup with its button; each caller holds its own stop function
+        'stateless: every call keeps its own state in a closure, no module state',
+    ],
+    [
         'src/utils/upgrade-slot.js',
         // The action panels (actions) and View Action (ui) read the stack an upgrade slot shows
         'stateless: DOM reads and a dataManager lookup, no module state',

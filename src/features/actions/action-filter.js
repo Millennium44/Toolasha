@@ -28,6 +28,7 @@ import { canOpenInOptimizer, openInOptimizer, onOpenerChange } from '../../utils
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 import actionPanelSort from './action-panel-sort.js';
 import { displayGatheringProfit, displayProductionProfit } from './profit-display.js';
 
@@ -832,12 +833,15 @@ class ActionFilter {
             label.appendChild(span);
             return { label, span };
         };
+        let stopFollow = null;
         const place = () => {
+            stopFollow?.();
             const rect = anchor.getBoundingClientRect();
             const width = menu.offsetWidth;
             const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
             menu.style.left = `${left}px`;
             menu.style.top = `${rect.bottom + 4}px`;
+            stopFollow = followAnchorOnScroll(menu, anchor);
         };
         const paint = () => {
             const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.key : null;
@@ -894,6 +898,7 @@ class ActionFilter {
             document.removeEventListener('pointerdown', onPointerDown, true);
             document.removeEventListener('keydown', onKeyDown, true);
             window.removeEventListener('resize', place);
+            stopFollow?.();
             menu.remove();
             anchor.setAttribute('aria-expanded', 'false');
             this._closeScrollsMenu = null;

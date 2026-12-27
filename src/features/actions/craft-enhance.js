@@ -72,6 +72,9 @@ export const TARGET_LEVEL_SETTING = 'actions_craftEnhance_targetLevel';
 /** Whether the dungeon drops held count at their sale value or at 0 (or, in buy mode, are not counted at all) */
 export const OWNED_MODE_SETTING = 'actions_craftEnhance_ownedDrops';
 
+/** The game's highest enhancement level */
+const MAX_ENHANCEMENT_LEVEL = 20;
+
 /** Recipes costed before the main thread is handed back */
 const BATCH_SIZE = 8;
 
@@ -255,7 +258,16 @@ export function enhancingDrinkCost(params) {
 export function enhanceWithDrinks(quote, drinks) {
     if (!quote || quote.xpKnown === false) return null;
     if (drinks.unpriced.length > 0 && quote.seconds > 0) return null;
-    return { ...quote, cost: quote.cost + (drinks.costPerHour * quote.seconds) / 3600 };
+    const cost = quote.cost + (drinks.costPerHour * quote.seconds) / 3600;
+    // The drinks are spent per attempt like the materials, so the spread of the cost grows with it
+    const scale = quote.cost > 0 ? cost / quote.cost : 1;
+    return {
+        ...quote,
+        cost,
+        ...(Number.isFinite(quote.costStdDev)
+            ? { costStdDev: quote.costStdDev * scale, costMinimum: quote.costMinimum * scale }
+            : {}),
+    };
 }
 
 /**
@@ -286,15 +298,20 @@ export function withSelfCopyCrafts(quote, selfCopy) {
  *
  * @param {Array<Object|null>} runs - The runs already offered (the cheapest plans)
  * @param {Array<Object|null>} plans - The other plans, in the same shape
+ * @param {{xpCounts?: boolean}} [options] - `xpCounts` keeps a plan that is dearer and slower but teaches more, for a
+ *   caller that weighs gold against XP
  * @returns {Array<Object>} The plans worth rating
  */
-export function plansWorthRating(runs, plans) {
+export function plansWorthRating(runs, plans, { xpCounts = false } = {}) {
     const gold = (run) => run.cost - (Number(run.extraCraftNet) || 0);
     const time = (run) => run.seconds + (Number(run.extraCraftSeconds) || 0);
     const kept = runs.filter(Boolean);
     const extra = [];
     for (const plan of plans.filter(Boolean).sort((a, b) => gold(a) - gold(b) || time(a) - time(b))) {
-        if (kept.some((run) => gold(run) <= gold(plan) && time(run) <= time(plan))) continue;
+        const beaten = kept.some(
+            (run) => gold(run) <= gold(plan) && time(run) <= time(plan) && (!xpCounts || run.xp >= plan.xp)
+        );
+        if (beaten) continue;
         kept.push(plan);
         extra.push(plan);
     }
@@ -345,13 +362,23 @@ function benchDigest(params) {
  * @param {Object} args - The run's inputs
  * @returns {string}
  */
-export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceStamp, priceVersion, heldDigest = '' }) {
+export function craftEnhanceFingerprint({
+    targetLevel,
+    levels = null,
+    ownedMode,
+    params,
+    priceStamp,
+    priceVersion,
+    heldDigest = '',
+}) {
     return [
         // Artisan rounding moves every craft cost, so a change of the setting is a different ranking
         getArtisanMaterialMode(),
         stateFingerprint(priceStamp, priceVersion),
         dataManager.getCurrentCharacterId?.() ?? '',
         targetLevel,
+        // The other levels rated, when the caller named them
+        levels ? levels.join('+') : '',
         ownedMode,
         // Held stacks of the inputs and bases: a change of what is held reprices the split
         heldDigest,
@@ -372,18 +399,22 @@ export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceS
  * fingerprint of the run it would start now (market data age, character, skill levels, gear, every drink slot,
  * pricing mode, target, owned mode, enhancing bench).
  *
+ * @param {Object} [options] - Options
+ * @param {number[]|null} [options.levels] - The levels the run rates besides the target, as {@link rankCraftEnhance} takes them
  * @returns {string} Empty when it cannot be worked out (no skills loaded yet), which never matches a real key
  */
-export function craftEnhanceStateKey() {
+export function craftEnhanceStateKey({ levels = null } = {}) {
     try {
         const targetLevel = normalizeTargetLevel(config.getSettingValue(TARGET_LEVEL_SETTING, 5));
         const ownedMode = normalizeOwnedMode(config.getSettingValue(OWNED_MODE_SETTING, 'market'));
+        const rated = levelsToRate(targetLevel, levels);
         return craftEnhanceFingerprint({
             targetLevel,
+            levels: levels ? rated : null,
             ownedMode,
             params: getAutoDetectedParams(),
             priceStamp: craftEnhancePriceStamp(),
-            heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), targetLevel),
+            heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), rated.at(-1)),
         });
     } catch (error) {
         console.error('[CraftEnhance] Reading the state key failed:', error);
@@ -392,10 +423,223 @@ export function craftEnhanceStateKey() {
 }
 
 /**
+ * The enhanced levels a run rates: the target with the levels asked for, or every level up to the target when none are.
+ * @param {number} targetLevel - The target
+ * @param {number[]|null} [levels] - Levels asked for; anything that is not a whole level from 1 to 20 is dropped
+ * @returns {number[]} Ascending, no duplicates, never empty
+ */
+export function levelsToRate(targetLevel, levels = null) {
+    const asked = levels ?? Array.from({ length: targetLevel }, (_, index) => index + 1);
+    const valid = asked.filter((level) => Number.isInteger(level) && level >= 1 && level <= MAX_ENHANCEMENT_LEVEL);
+    return [...new Set([targetLevel, ...valid])].sort((a, b) => a - b);
+}
+
+/**
+ * Quotes enhancement runs for one ranking, each once: the cheapest plan with its drinks, the market-only one beside it
+ * and the dearer but quicker protect-from plans, since which is the best hour depends on what the piece is for.
+ *
+ * @param {Object} args - What every run of the ranking shares
+ * @param {Object} args.gameData - The game's `initClientData`
+ * @param {Object} args.params - The detected bench
+ * @param {{costPerHour: number, unpriced: string[]}} args.drinkCost - From {@link enhancingDrinkCost}
+ * @param {boolean} [args.xpCounts=false] - See {@link plansWorthRating}
+ * @returns {(itemHrid: string, startLevel: number, selfCopy: {cost: number, seconds: number, xp: number|null,
+ *   otherNet?: number}|null, level: number) => Object|null} `selfCopy` is what one more copy of the item costs to craft
+ *   (a complete figure), how long that takes and what it teaches; null prices a protection copy at market only
+ */
+export function createEnhanceQuoter({ gameData, params, drinkCost, xpCounts = false }) {
+    // Enhancement runs by item, starting level, END level and what a crafted protection copy costs (price, seconds,
+    // XP): a run from +3 is not a run from +0, a run to +3 is not a run to +5, and the same item can be crafted by
+    // two recipes at two prices
+    const enhanceByItem = new Map();
+    return (itemHrid, startLevel, selfCopy, level) => {
+        const key = `${itemHrid}:${startLevel}:${level}:${selfCopy ? `${selfCopy.cost}|${selfCopy.seconds}|${selfCopy.xp}|${selfCopy.otherNet ?? 0}` : ''}`;
+        if (!enhanceByItem.has(key)) {
+            const quoteWith = (copy) => {
+                const quote = quoteDirectEnhancement(itemHrid, startLevel, level, gameData, {
+                    params,
+                    selfCopyCraftCost: copy?.cost ?? null,
+                    everyPlan: true,
+                });
+                if (!quote) return { run: null, others: [] };
+                const { otherPlans = [], ...cheapest } = quote;
+                const finish = (plan) => {
+                    const run = enhanceWithDrinks(plan, drinkCost);
+                    return run && copy ? withSelfCopyCrafts(run, copy) : run;
+                };
+                return { run: finish(cheapest), others: otherPlans.map(finish) };
+            };
+            const crafted = selfCopy ? quoteWith(selfCopy) : { run: null, others: [] };
+            const market = quoteWith(null);
+            // The crafted-copy quote carries the market-only one beside it, and both the dearer but quicker
+            // protect-from plans: which is the best hour depends on the sale and the craft, so the level's rating
+            // (rateLevel) keeps whichever earns more an hour
+            const run = crafted.run ? { ...crafted.run, marketOnly: market.run } : market.run;
+            const otherPlans = run
+                ? plansWorthRating([market.run, crafted.run], [...market.others, ...crafted.others], { xpCounts })
+                : [];
+            enhanceByItem.set(key, otherPlans.length > 0 ? { ...run, otherPlans } : run);
+        }
+        return enhanceByItem.get(key);
+    };
+}
+
+/**
+ * Costs crafts for one ranking through the profit calculator, with the materials priced by the ranking's own rules.
+ * @param {Object} args - What every craft of the ranking shares
+ * @param {Object} args.gameData - The game's `initClientData`
+ * @param {boolean} args.worstCase - Bill each craft's Artisan requirement rounded up
+ * @returns {{materialsPricing: Function, craftXpPerUnitOf: Function, costCopy: Function}}
+ */
+export function createCraftCoster({ gameData, worstCase }) {
+    const index = dungeonIndexFor(gameData);
+    const taxRate = outputTaxRate();
+
+    /**
+     * The pricing arguments for one recipe's inputs. The upgrade item is not reduced by Artisan; a regular input
+     * is, and rounds up per craft under the worst-case mode.
+     * @param {Object} answer - The calculator's answer for the recipe
+     * @param {Array<Object>} materials - Its `materialCosts`
+     * @param {Map<string, number>|null} pool - What is held
+     * @param {number|null} hourCrafts - Crafts in an hour
+     * @param {string} mode - The owned-drops mode
+     * @returns {Object}
+     */
+    function materialsPricing(answer, materials, pool, hourCrafts, mode) {
+        return {
+            materials,
+            index,
+            ownedMode: mode,
+            heldPool: pool,
+            craftsPerHour: hourCrafts,
+            valueDrop: (hrid) => saleAfterTaxAt(hrid, 0),
+            valueToken: (hrid) => tokenRouteDetail(index, hrid)?.value ?? null,
+            tokenEstimated: (hrid) => Boolean(tokenRouteDetail(index, hrid)?.estimated),
+            amountOf: (material) =>
+                worstCase && !material.isUpgradeItem && Number(material.baseAmount) > 0
+                    ? artisanInputTotal(
+                          material.baseAmount,
+                          Number(answer.artisanBonus) || 0,
+                          1,
+                          ARTISAN_MATERIAL_MODE.WORST_CASE
+                      )
+                    : material.amount,
+        };
+    }
+
+    /**
+     * The crafting XP of one finished item. When the calculator charged the upgrade item's production chain time,
+     * the chain's actions are inside the same hour, so what they teach is counted too. One chain action whose XP
+     * cannot be read leaves the whole figure unknown, never a partial one.
+     * @param {Object} action - The recipe's action
+     * @param {string} actionHrid - Its hrid
+     * @param {Object} answer - The calculator's answer for it
+     * @returns {number|null}
+     */
+    function craftXpPerUnitOf(action, actionHrid, answer) {
+        // The upgrade chain's crafts, as many as the calculator counted for one craft of the item
+        const xpPerAction = [{ actionHrid, crafts: 1 }, ...(answer.upgradeChainActions || [])].map(
+            ({ actionHrid: hrid, crafts }) => calculateExpPerHour(hrid)?.modifiedXP * crafts
+        );
+        if (!xpPerAction.every((value) => Number.isFinite(value))) return null;
+        const perUnit = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
+        return xpPerAction.reduce((sum, value) => sum + value, 0) / perUnit;
+    }
+
+    /**
+     * What one copy of an item costs to craft with every input bought, how long it takes and what it teaches. Null
+     * when it cannot be crafted, or its bill has a price missing: a partial figure is not a price.
+     * @param {string} itemHrid - The item
+     * @returns {Promise<{cost: number, seconds: number, otherNet: number, xp: number|null, action: Object,
+     *   actionHrid: string, answer: Object, estimated: boolean, buys: Array<{itemHrid: string, count: number}>}|null>}
+     *   `buys` is what one copy takes off the market
+     */
+    async function costCopy(itemHrid) {
+        const found = findProducingAction(itemHrid, {
+            primaryOnly: true,
+            actionDetailMap: gameData.actionDetailMap,
+        });
+        if (!found?.action) return null;
+        let answer = null;
+        try {
+            answer = await profitCalculator.calculateProfit(itemHrid, {
+                actionHrid: found.actionHrid,
+                keepSellTax: true,
+                upgradeCraftArtisanMode: worstCase ? ARTISAN_MATERIAL_MODE.WORST_CASE : null,
+            });
+        } catch (error) {
+            console.error(`[CraftEnhance] Costing a copy of ${itemHrid} failed:`, error);
+        }
+        if (!answer || (answer.actionHrid && answer.actionHrid !== found.actionHrid)) return null;
+        if (answer.hasMissingPrices || (answer.teaCosts || []).some((tea) => tea.missingPrice)) return null;
+        const itemsPerHour = Number(answer.totalItemsPerHour) || 0;
+        if (!(itemsPerHour > 0)) return null;
+        // Priced the way the main recipe is: every input bought, each craft's requirement rounded up under the
+        // worst-case Artisan mode (the calculator's hourly figure is the averaged consumption)
+        const perCraft = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
+        const pricing = materialsPricing(answer, answer.materialCosts, null, itemsPerHour / perCraft, OWNED_MODES.BUY);
+        const bought = priceCraftMaterials(pricing);
+        if (bought.unpriced.length > 0) return null;
+        const figures = craftUnitFigures({ materialCostPerAction: bought.costPerAction, profit: answer, taxRate });
+        if (!(figures?.craftCostPerUnit > 0)) return null;
+        return {
+            cost: figures.craftCostPerUnit,
+            seconds: 3600 / itemsPerHour,
+            // The bonus drops (essence, rare finds) a craft also yields, net of tax
+            otherNet: figures.otherNetPerUnit,
+            xp: craftXpPerUnitOf(found.action, found.actionHrid, answer),
+            action: found.action,
+            actionHrid: found.actionHrid,
+            answer,
+            /** An input is priced from an estimate, not an order */
+            estimated: bought.estimated.length > 0,
+            buys: marketBuys(answer, bought, pricing.amountOf, perCraft),
+        };
+    }
+
+    /**
+     * What one crafted item takes off the market: the inputs of its recipe, and of the crafts its upgrade item is made
+     * with when the calculator priced it that way. An input that costs tokens or coins is not bought there.
+     * @param {Object} answer - The calculator's answer for the recipe
+     * @param {Object} bought - From priceCraftMaterials
+     * @param {(material: Object) => number} amountOf - Units one craft consumes of a line
+     * @param {number} perCraft - Items one craft makes
+     * @returns {Array<{itemHrid: string, count: number}>} Units for each item crafted
+     */
+    function marketBuys(answer, bought, amountOf, perCraft) {
+        const units = new Map();
+        const add = (itemHrid, count) => {
+            if (itemHrid !== '/items/coin' && count > 0)
+                units.set(itemHrid, (units.get(itemHrid) || 0) + count / perCraft);
+        };
+        const tokens = new Set(bought.dungeonInputs.filter((input) => input.via === 'token').map((i) => i.itemHrid));
+        for (const material of answer.materialCosts) {
+            if (!material.isCrafted && !tokens.has(material.itemHrid)) add(material.itemHrid, amountOf(material));
+        }
+        const chain = (answer.upgradeChainActions || []).map(({ actionHrid, crafts }) => ({
+            action: gameData.actionDetailMap[actionHrid],
+            crafts,
+        }));
+        const made = new Set(chain.flatMap(({ action }) => (action?.outputItems || []).map((item) => item.itemHrid)));
+        for (const { action, crafts } of chain) {
+            for (const input of action?.inputItems || []) {
+                add(input.itemHrid, input.count * (1 - (Number(answer.artisanBonus) || 0)) * crafts);
+            }
+            if (action?.upgradeItemHrid && !made.has(action.upgradeItemHrid)) add(action.upgradeItemHrid, crafts);
+        }
+        return [...units].map(([itemHrid, count]) => ({ itemHrid, count }));
+    }
+
+    return { materialsPricing, craftXpPerUnitOf, costCopy };
+}
+
+/**
  * Every qualifying recipe, rated at +0 and at the target level.
  *
  * @param {Object} [options] - Options
  * @param {number} [options.targetLevel] - Overrides the stored target
+ * @param {number[]|null} [options.levels] - Rate these levels beside the target, above it too, instead of every level
+ *   below it. The target's own figures do not depend on which other levels are rated.
  * @param {string} [options.ownedMode] - Overrides the stored owned-drops mode
  * @param {number} [options.priceStamp] - When the market data behind the prices was fetched
  * @param {Function} [options.onProgress] - `(done, total, rows)` after each slice
@@ -404,6 +648,7 @@ export function craftEnhanceStateKey() {
  */
 export function rankCraftEnhance({
     targetLevel: requestedLevel,
+    levels: requestedLevels = null,
     ownedMode: requestedMode,
     priceStamp = craftEnhancePriceStamp(),
     onProgress,
@@ -411,16 +656,19 @@ export function rankCraftEnhance({
 } = {}) {
     const targetLevel = normalizeTargetLevel(requestedLevel ?? config.getSettingValue(TARGET_LEVEL_SETTING, 5));
     const ownedMode = normalizeOwnedMode(requestedMode ?? config.getSettingValue(OWNED_MODE_SETTING, 'market'));
+    const rated = levelsToRate(targetLevel, requestedLevels);
+    const topLevel = rated.at(-1);
     const params = getAutoDetectedParams();
     // Read once: the key and the pricing see the same inventory, and a stack changing mid-run cannot split a row
     const inventory = dataManager.getInventory?.() ?? null;
     const heldPool = buildHeldPool(inventory);
     const fingerprint = craftEnhanceFingerprint({
         targetLevel,
+        levels: requestedLevels ? rated : null,
         ownedMode,
         params,
         priceStamp,
-        heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), targetLevel, heldPool),
+        heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), topLevel, heldPool),
     });
 
     if (cache.fingerprint === fingerprint) {
@@ -444,55 +692,16 @@ export function rankCraftEnhance({
         const recipes = qualifyingRecipes(gameData, index);
 
         const drinkCost = enhancingDrinkCost(params);
-        // Enhancement runs by item, starting level, END level and what a crafted protection copy costs (price, seconds,
-        // XP): a run from +3 is not a run from +0, a run to +3 is not a run to +5, and the same item can be crafted by
-        // two recipes at two prices
-        const enhanceByItem = new Map();
-        /**
-         * @param {string} itemHrid - The item to enhance
-         * @param {number} startLevel - Level it starts at
-         * @param {{cost: number, seconds: number, xp: number|null}|null} [selfCopy] - What one more copy
-         *   of the item costs to craft (a complete figure), the seconds that craft takes and the crafting XP it
-         *   gives; null prices a protection copy at market only
-         * @param {number} [level] - The level the run ends at; the target by default
-         * @returns {Object|null}
-         */
-        const enhanceFrom = (itemHrid, startLevel, selfCopy = null, level = targetLevel) => {
-            const key = `${itemHrid}:${startLevel}:${level}:${selfCopy ? `${selfCopy.cost}|${selfCopy.seconds}|${selfCopy.xp}|${selfCopy.otherNet ?? 0}` : ''}`;
-            if (!enhanceByItem.has(key)) {
-                const quoteWith = (copy) => {
-                    const quote = quoteDirectEnhancement(itemHrid, startLevel, level, gameData, {
-                        params,
-                        selfCopyCraftCost: copy?.cost ?? null,
-                        everyPlan: true,
-                    });
-                    if (!quote) return { run: null, others: [] };
-                    const { otherPlans = [], ...cheapest } = quote;
-                    const finish = (plan) => {
-                        const run = enhanceWithDrinks(plan, drinkCost);
-                        return run && copy ? withSelfCopyCrafts(run, copy) : run;
-                    };
-                    return { run: finish(cheapest), others: otherPlans.map(finish) };
-                };
-                const crafted = selfCopy ? quoteWith(selfCopy) : { run: null, others: [] };
-                const market = quoteWith(null);
-                // The crafted-copy quote carries the market-only one beside it, and both the dearer but quicker
-                // protect-from plans: which is the best hour depends on the sale and the craft, so the level's rating
-                // (rateLevel) keeps whichever earns more an hour
-                const run = crafted.run ? { ...crafted.run, marketOnly: market.run } : market.run;
-                const otherPlans = run
-                    ? plansWorthRating([market.run, crafted.run], [...market.others, ...crafted.others])
-                    : [];
-                enhanceByItem.set(key, otherPlans.length > 0 ? { ...run, otherPlans } : run);
-            }
-            return enhanceByItem.get(key);
-        };
+        const quoteRun = createEnhanceQuoter({ gameData, params, drinkCost });
+        const enhanceFrom = (itemHrid, startLevel, selfCopy = null, level = targetLevel) =>
+            quoteRun(itemHrid, startLevel, selfCopy, level);
         const itemName = (hrid) => gameData.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
         const round2 = (value) => Math.round(value * 100) / 100;
         // Artisan rounds per craft. The average is the calculator's own; the worst case bills each craft's
         // requirement rounded up. Hybrid has no run length here (the rate is per hour), so it reads as expected.
         const artisanMode = getArtisanMaterialMode();
         const worstCase = usesWorstCaseRounding(artisanMode, Infinity);
+        const { materialsPricing, craftXpPerUnitOf, costCopy } = createCraftCoster({ gameData, worstCase });
         const rows = [];
         const baseCopies = new Map();
 
@@ -531,57 +740,6 @@ export function rankCraftEnhance({
         return rows;
 
         /**
-         * The pricing arguments for one recipe's inputs. The upgrade item is not reduced by Artisan; a regular input
-         * is, and rounds up per craft under the worst-case mode.
-         * @param {Object} answer - The calculator's answer for the recipe
-         * @param {Array<Object>} materials - Its `materialCosts`
-         * @param {Map<string, number>|null} pool - What is held
-         * @param {number|null} hourCrafts - Crafts in an hour
-         * @param {string} mode - The owned-drops mode
-         * @returns {Object}
-         */
-        function materialsPricing(answer, materials, pool, hourCrafts, mode) {
-            return {
-                materials,
-                index,
-                ownedMode: mode,
-                heldPool: pool,
-                craftsPerHour: hourCrafts,
-                valueDrop: (hrid) => saleAfterTaxAt(hrid, 0),
-                valueToken: (hrid) => tokenRouteDetail(index, hrid)?.value ?? null,
-                tokenEstimated: (hrid) => Boolean(tokenRouteDetail(index, hrid)?.estimated),
-                amountOf: (material) =>
-                    worstCase && !material.isUpgradeItem && Number(material.baseAmount) > 0
-                        ? artisanInputTotal(
-                              material.baseAmount,
-                              Number(answer.artisanBonus) || 0,
-                              1,
-                              ARTISAN_MATERIAL_MODE.WORST_CASE
-                          )
-                        : material.amount,
-            };
-        }
-
-        /**
-         * The crafting XP of one finished item. When the calculator charged the upgrade item's production chain time,
-         * the chain's actions are inside the same hour, so what they teach is counted too. One chain action whose XP
-         * cannot be read leaves the whole figure unknown, never a partial one.
-         * @param {Object} action - The recipe's action
-         * @param {string} actionHrid - Its hrid
-         * @param {Object} answer - The calculator's answer for it
-         * @returns {number|null}
-         */
-        function craftXpPerUnitOf(action, actionHrid, answer) {
-            // The upgrade chain's crafts, as many as the calculator counted for one craft of the item
-            const xpPerAction = [{ actionHrid, crafts: 1 }, ...(answer.upgradeChainActions || [])].map(
-                ({ actionHrid: hrid, crafts }) => calculateExpPerHour(hrid)?.modifiedXP * crafts
-            );
-            if (!xpPerAction.every((value) => Number.isFinite(value))) return null;
-            const perUnit = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
-            return xpPerAction.reduce((sum, value) => sum + value, 0) / perUnit;
-        }
-
-        /**
          * What one copy of a refinement's base costs to craft, how long it takes and what it teaches, from the
          * calculator's own answer for the base's recipe. Null when the base cannot be crafted, or its bill has a
          * price missing: a partial figure is not a price, so the copy stays at market.
@@ -599,44 +757,11 @@ export function rankCraftEnhance({
         }
 
         async function costBaseCopy(baseHrid, recipe) {
-            const found = findProducingAction(baseHrid, {
-                primaryOnly: true,
-                actionDetailMap: gameData.actionDetailMap,
-            });
-            if (!found?.action) return null;
-            let answer = null;
-            try {
-                answer = await profitCalculator.calculateProfit(baseHrid, {
-                    actionHrid: found.actionHrid,
-                    keepSellTax: true,
-                    upgradeCraftArtisanMode: worstCase ? ARTISAN_MATERIAL_MODE.WORST_CASE : null,
-                });
-            } catch (error) {
-                console.error(`[CraftEnhance] Costing a copy of ${baseHrid} failed:`, error);
-            }
-            if (!answer || (answer.actionHrid && answer.actionHrid !== found.actionHrid)) return null;
-            if (answer.hasMissingPrices || (answer.teaCosts || []).some((tea) => tea.missingPrice)) return null;
-            const itemsPerHour = Number(answer.totalItemsPerHour) || 0;
-            if (!(itemsPerHour > 0)) return null;
-            // Priced the way the main recipe is: every input bought, each craft's requirement rounded up under the
-            // worst-case Artisan mode (the calculator's hourly figure is the averaged consumption)
-            const perCraft = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
-            const bought = priceCraftMaterials(
-                materialsPricing(answer, answer.materialCosts, null, itemsPerHour / perCraft, OWNED_MODES.BUY)
-            );
-            if (bought.unpriced.length > 0) return null;
-            const figures = craftUnitFigures({ materialCostPerAction: bought.costPerAction, profit: answer, taxRate });
-            if (!(figures?.craftCostPerUnit > 0)) return null;
-            const cost = figures.craftCostPerUnit;
-            const xp = craftXpPerUnitOf(found.action, found.actionHrid, answer);
-            return {
-                cost,
-                seconds: 3600 / itemsPerHour,
-                // The bonus drops (essence, rare finds) a craft of the base also yields, net of tax
-                otherNet: figures.otherNetPerUnit,
-                // The row's XP column is the recipe's skill: a base crafted in another skill teaches that one
-                xp: found.action.type === recipe.action.type ? xp : 0,
-            };
+            const copy = await costCopy(baseHrid);
+            if (!copy) return null;
+            const { cost, seconds, otherNet, xp } = copy;
+            // The row's XP column is the recipe's skill: a base crafted in another skill teaches that one
+            return { cost, seconds, otherNet, xp: copy.action.type === recipe.action.type ? xp : 0 };
         }
 
         /**
@@ -700,11 +825,11 @@ export function rankCraftEnhance({
             const requiredLevel = recipe.action.levelRequirement?.level || 1;
 
             // Starting the base-first route from a base the character already holds, one candidate per held level
-            // at or below the target. Buy mode ignores what is held, and nothing is held when no inventory is loaded.
+            // at or below the highest level rated. Buy mode ignores what is held, and nothing is held when no inventory is loaded.
             const heldCandidates = [];
             const heldBaseLevels =
                 baseHrid && heldPool && ownedMode !== OWNED_MODES.BUY
-                    ? Array.from({ length: targetLevel + 1 }, (_, held) => held).filter(
+                    ? Array.from({ length: topLevel + 1 }, (_, held) => held).filter(
                           (held) => (heldPool.get(`${baseHrid}:${held}`) || 0) >= 1
                       )
                     : [];
@@ -829,9 +954,10 @@ export function rankCraftEnhance({
                         ...candidate,
                         enhance: enhanceFrom(baseHrid, candidate.level, baseCopy, toLevel),
                     }));
-            // Every level below the target, rated by the same rules as the target itself (the sweep for "Best +L")
+            // Every other level asked for, rated by the same rules as the target itself
             const levels = [];
-            for (let sweepLevel = 1; sweepLevel < targetLevel; sweepLevel++) {
+            for (const sweepLevel of rated) {
+                if (sweepLevel === targetLevel) continue;
                 levels.push({
                     level: sweepLevel,
                     enhance: enhanceFrom(recipe.itemHrid, 0, selfCopy, sweepLevel),
@@ -842,10 +968,13 @@ export function rankCraftEnhance({
             }
 
             const notes = [];
+            // Which closed-row figure a caveat below is about: the window marks that figure, not only the opened row
+            const caveats = { cost: false, profit: false };
             if (ownedMode !== OWNED_MODES.BUY && !heldPool) {
                 notes.push(
                     'The inventory is not loaded, so nothing is counted as held and dungeon inputs are priced as bought.'
                 );
+                caveats.cost = true;
             }
             // The stock is spread over one hour of crafts; what the hour needs beyond it is bought
             for (const input of priced.heldInputs || []) {
@@ -859,11 +988,13 @@ export function rankCraftEnhance({
             }
             if (priced.perCraftFallback && ownedMode !== OWNED_MODES.BUY && heldPool) {
                 notes.push('Crafts per hour are not known, so what you hold is priced against a single craft.');
+                caveats.cost = true;
             }
             if (!xpKnown)
                 notes.push('The crafting XP of the recipe or its upgrade chain is not known, so it is left out.');
             if (priced.estimated.length > 0) {
                 notes.push('An input is priced from the game value estimate, not a live order.');
+                caveats.cost = true;
             }
             if (directRun === null && !baseRun) {
                 notes.push(
@@ -881,8 +1012,10 @@ export function rankCraftEnhance({
             if (baseHrid && baseRun && !directRun) {
                 notes.push('Enhancing the star item itself could not be priced; the base route is used.');
             }
-            if (profit.bonusRevenue?.hasMissingPrices)
+            if (profit.bonusRevenue?.hasMissingPrices) {
                 notes.push('A bonus drop has no price and is left out of the profit.');
+                caveats.profit = true;
+            }
 
             return buildCraftEnhanceRow({
                 recipe: {
@@ -918,6 +1051,7 @@ export function rankCraftEnhance({
                 saleBase: saleAfterTaxAt(recipe.itemHrid, 0),
                 saleTarget: saleAfterTaxAt(recipe.itemHrid, targetLevel),
                 notes,
+                caveats,
             });
         }
     })();

@@ -68,6 +68,7 @@ import {
 import alchemyBestItems, { unknownVolumeItems } from '../alchemy/alchemy-best-items.js';
 import { SkillingTalismanSection, skillingTalismansAvailable } from '../talismans/skilling-talisman-section.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 // Shown next to a Gold/hr figure that counts an action whose score leans on an item with no
 // price data — mirrors actionHasUnpricedMaterials in tea-optimizer.js. The tea-recommendation
@@ -1666,6 +1667,7 @@ class SkillingSimulatorUI {
         this._picker = popup;
 
         this._armOutsideClose(popup, anchorEl);
+        this._stopPickerFollow = followAnchorOnScroll(popup, anchorEl);
 
         search.focus();
     }
@@ -1732,6 +1734,8 @@ class SkillingSimulatorUI {
     }
 
     _closePicker() {
+        this._stopPickerFollow?.();
+        this._stopPickerFollow = null;
         if (this._pickerCleanup) {
             this._pickerCleanup();
             this._pickerCleanup = null;

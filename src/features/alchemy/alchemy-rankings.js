@@ -151,14 +151,19 @@ export function getAlchemyBaseXP(actionType, itemLevel) {
  * @param {string} actionType - 'coinify', 'decompose', 'transmute', or 'unrefine'
  * @param {number} itemLevel - Item level from itemDetailMap
  * @param {number} successRate - Success rate as a decimal in [0, 1] (always 1 for unrefine)
+ * @param {number} [multiplier] - The experience multiplier, when the caller has it (or rates another setup)
  * @returns {number} Expected XP per action, blending the full and failed-action awards
  */
-export function calcXpPerAction(actionType, itemLevel, successRate) {
+export function calcXpPerAction(
+    actionType,
+    itemLevel,
+    successRate,
+    multiplier = calculateExperienceMultiplier(ALCHEMY_SKILL, '/action_types/alchemy').totalMultiplier
+) {
     const baseXP = getAlchemyBaseXP(actionType, itemLevel);
     if (baseXP === 0) return 0;
 
-    const xpData = calculateExperienceMultiplier(ALCHEMY_SKILL, '/action_types/alchemy');
-    const fullXP = baseXP * xpData.totalMultiplier;
+    const fullXP = baseXP * multiplier;
 
     // Expected value: success gives full XP, failure gives 10%
     return successRate * fullXP + (1 - successRate) * fullXP * 0.1;

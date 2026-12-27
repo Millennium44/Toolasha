@@ -141,6 +141,19 @@ describe('quoteDirectEnhancement with every plan', () => {
         expect(new Set([cheapest, ...otherPlans].map((plan) => plan.protectFrom)).size).toBe(8);
     });
 
+    test('every plan carries the spread of its cost and the protections it spends', () => {
+        const { otherPlans, ...cheapest } = quoteDirectEnhancement(SWORD, 0, 8, gameData, { everyPlan: true });
+        for (const plan of [cheapest, ...otherPlans]) {
+            expect(plan.costStdDev).toBeGreaterThan(0);
+            expect(plan.costMinimum).toBeGreaterThan(0);
+            expect(plan.costMinimum).toBeLessThan(plan.cost);
+            // Protecting from the target's own level never comes into play, so it spends none
+            expect(plan.protections > 0).toBe(plan.protectFrom > 0 && plan.protectFrom < 8);
+            expect(plan.spreadApprox).toBe(plan.protections > 0);
+            expect(plan.protectionPrice).toBe(plan.protectFrom > 0 ? 2000 : null);
+        }
+    });
+
     test('plans that spend a partly priced protection are left out', () => {
         state.protection = { price: 5_000_000, itemHrid: MIRROR, partial: true };
         const quote = quoteDirectEnhancement(SWORD, 0, 8, gameData, { everyPlan: true });

@@ -19,6 +19,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 // Shown next to a gold recommendation that counts an action whose score leans on an item with
 // no price data (see actionHasUnpricedMaterials in tea-optimizer.js) — the number is real but
@@ -432,7 +433,7 @@ class TeaRecommendation {
         const popup = document.createElement('div');
         popup.className = 'mwi-tea-recommendation-popup';
         popup.style.cssText = `
-            position: absolute;
+            position: fixed;
             z-index: ${PANEL_Z_CAP};
             background: #1a1a1a;
             border: 1px solid ${config.COLOR_BORDER};
@@ -466,6 +467,7 @@ class TeaRecommendation {
         popup.style.left = `${left}px`;
 
         this.currentPopup = popup;
+        this._follow(popup, anchorButton);
 
         this._armOutsideClose(popup, anchorButton);
     }
@@ -1128,7 +1130,7 @@ class TeaRecommendation {
         const popup = document.createElement('div');
         popup.className = 'mwi-tea-recommendation-popup';
         popup.style.cssText = `
-            position: absolute;
+            position: fixed;
             z-index: ${PANEL_Z_CAP};
             background: #1a1a1a;
             border: 1px solid ${config.COLOR_BORDER};
@@ -1273,6 +1275,7 @@ class TeaRecommendation {
         popup.style.left = `${left}px`;
 
         this.currentPopup = popup;
+        this._follow(popup, anchorButton);
 
         this._armOutsideClose(popup, anchorButton);
     }
@@ -1288,7 +1291,7 @@ class TeaRecommendation {
         const popup = document.createElement('div');
         popup.className = 'mwi-tea-recommendation-popup';
         popup.style.cssText = `
-            position: absolute;
+            position: fixed;
             z-index: ${PANEL_Z_CAP};
             background: #1a1a1a;
             border: 1px solid ${config.COLOR_WARNING};
@@ -1311,6 +1314,7 @@ class TeaRecommendation {
         popup.style.left = `${buttonRect.left}px`;
 
         this.currentPopup = popup;
+        this._follow(popup, anchorButton);
 
         // Auto-close after 3 seconds
         this.timerRegistry.scheduleTimeout(() => {
@@ -1395,12 +1399,32 @@ class TeaRecommendation {
         if (this.dragCleanup) {
             this.dragCleanup();
         }
+        this._stopFollowing();
         if (this.currentPopup) {
             this.currentPopup.remove();
             this.currentPopup = null;
         }
         this.pinnedTeas.clear();
         this.bannedTeas.clear();
+    }
+
+    /**
+     * Keep the popup beside its button, or beside the one a redrawn skill panel put in its place.
+     * @param {HTMLElement} popup
+     * @param {HTMLElement} anchorButton
+     */
+    _follow(popup, anchorButton) {
+        this.stopPopupFollow = followAnchorOnScroll(popup, () =>
+            anchorButton.isConnected || !anchorButton.className
+                ? anchorButton
+                : document.querySelector(`.${anchorButton.className}`)
+        );
+    }
+
+    /** Leave the popup where it is from now on. */
+    _stopFollowing() {
+        this.stopPopupFollow?.();
+        this.stopPopupFollow = null;
     }
 
     /**
@@ -1437,6 +1461,8 @@ class TeaRecommendation {
         const onPointerMove = (e) => {
             if (!isDragging) return;
 
+            // A dragged popup stays where the player puts it
+            this._stopFollowing();
             hasDragged = true;
             const dx = e.clientX - startX;
             const dy = e.clientY - startY;

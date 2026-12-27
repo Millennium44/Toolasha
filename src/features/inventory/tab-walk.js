@@ -10,6 +10,9 @@
  * header widens the button to the controls' width, which moves the tab name clear. A rule rather than inline styles,
  * since the header is redrawn whenever the inventory changes.
  *
+ * While a dialog of the game's ("Opened Loot") lies where the controls are, they stand just below it, or above it when
+ * there is no room, and go back to the header once it is closed.
+ *
  * What the walk has to say, the closing summary included, is a line of the header itself, which every redraw puts
  * back (`headerLine`). It takes its room, empty or not, from the press that starts the walk: words that come and go
  * never move the tiles, or the header under the controls.
@@ -35,6 +38,7 @@ import { isDisabledButton } from '../alchemy/transmute-queue-game.js';
 import {
     amountInput,
     clickInventoryTile,
+    dialogRects,
     dismissItemMenus,
     findItemMenu,
     itemMenus,
@@ -70,6 +74,8 @@ export const SUMMARY_MS = 15000;
 const MAIN_WIDTH = 150;
 /** The controls' width, where the page cannot be measured */
 const CONTROLS_WIDTH = 220;
+/** Between a game dialog and the controls beside it */
+const DIALOG_GAP = 6;
 const ROOM_STYLE_ID = 'mwi-tab-walk-room';
 /** The game flags a message sent within 100 ms of an untrusted click: keep the walk's own well clear of a press */
 const SYNTHETIC_GAP_MS = 150;
@@ -138,6 +144,10 @@ export class TabWalk {
         this.message = null;
         /** The header button's rectangle at the press that started the walk */
         this.spot = null;
+        /** Where the controls go on the header, and their size there, whether or not a dialog moves them */
+        this.home = null;
+        /** Whether the header is in view of the list around it */
+        this.headerSeen = true;
         /** The controls' full width, kept free in the header */
         this.roomWidth = 0;
         /** The window's width when the controls were put on the header */
@@ -203,6 +213,7 @@ export class TabWalk {
         let missingSince = null;
         const look = () => {
             if (!this.active) return;
+            this._avoidDialogs();
             const drawn = [...document.querySelectorAll(`.${this.kind.buttonClass}`)].some(
                 (button) => button.dataset.tabId === this.tabId
             );
@@ -233,6 +244,33 @@ export class TabWalk {
         const onResize = () => this._render();
         window.addEventListener('resize', onResize);
         this.unsubscribers.push(() => window.removeEventListener('resize', onResize));
+        // Scroll does not bubble: the list's own scroll is only heard on the way down
+        const onScroll = (event) => this._follow(event.target);
+        document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+        this.unsubscribers.push(() => document.removeEventListener('scroll', onScroll, { capture: true }));
+    }
+
+    /**
+     * Keep the controls on their tab's header when the list around it scrolls, and out of sight while the header is
+     * scrolled out of the list. Only a scroll or a dialog of the game's moves them: anything else keeps the button
+     * under the finger.
+     * @param {EventTarget} scroller - What scrolled
+     * @private
+     */
+    _follow(scroller) {
+        const box = document.getElementById(PANEL_ID);
+        const header = this._header();
+        if (!this.active || !box || !header || !scroller?.contains?.(header)) return;
+        const at = header.querySelector(`.${this.kind.buttonClass}`)?.getBoundingClientRect();
+        if (!at?.width) return;
+        const height = this.spot?.height || at.height;
+        this.spot = { left: at.left, top: at.top, width: this.spot?.width || at.width, height };
+        const view =
+            scroller === document
+                ? { top: 0, bottom: window.innerHeight || 0 }
+                : /** @type {Element} */ (scroller).getBoundingClientRect();
+        this.headerSeen = at.top >= view.top - 1 && at.top + height <= view.bottom + 1;
+        this._place(box);
     }
 
     /** Whether the walk's character is still the one playing; ends the walk when not. @private */
@@ -513,10 +551,12 @@ export class TabWalk {
         const width = Math.max(MAIN_WIDTH, Math.ceil(spot?.width || 0));
         const left = Math.max(4, Math.min(spot?.left ?? 8, windowWidth - width - 4));
         const top = Math.max(4, Math.min(spot?.top ?? 80, (window.innerHeight || 0) - height - 4));
+        const maxWidth = Math.max(width, windowWidth - Math.round(left) - 4);
+        this.home = { left, top, maxWidth, line: height, height };
         Object.assign(box.style, {
             left: `${Math.round(left)}px`,
             top: `${Math.round(top)}px`,
-            maxWidth: `${Math.max(width, windowWidth - Math.round(left) - 4)}px`,
+            maxWidth: `${maxWidth}px`,
         });
         // The text size setting zooms a surface's children: undo it for the sizes, so the button covers the spot
         const zoom = parseFloat(getComputedStyle(box.firstElementChild).zoom) || 1;
@@ -538,8 +578,46 @@ export class TabWalk {
             if (moved?.width && spot && (moved.left !== spot.left || moved.top !== spot.top)) {
                 this.spot = { left: moved.left, top: moved.top, width: spot.width, height: spot.height };
                 this._place(box);
+                return;
             }
         }
+        // Under each other when there is no room beside: as high as they are drawn
+        this.home.height = box.getBoundingClientRect().height || height;
+        this._avoidDialogs(box);
+    }
+
+    /**
+     * Put the controls on the header, or beside a game dialog that lies there: they stand above the game's windows, so
+     * they would cover what it says. With the header out of view they come beside an open dialog too, since the
+     * walk goes on from there.
+     * @param {HTMLElement|null} [box] - The controls
+     * @private
+     */
+    _avoidDialogs(box = document.getElementById(PANEL_ID)) {
+        if (!box || !this.home) return;
+        const { left, top, maxWidth, line, height } = this.home;
+        const windowWidth = window.innerWidth || 0;
+        const wide = Math.min(this.roomWidth || CONTROLS_WIDTH, windowWidth - 8);
+        const dialogs = dialogRects();
+        const covers = (x, y, width, tall) =>
+            dialogs.some((rect) => x < rect.right && x + width > rect.left && y < rect.bottom && y + tall > rect.top);
+        let place = { left, top, maxWidth, seen: this.headerSeen };
+        if (dialogs.length && (!this.headerSeen || covers(left, top, Math.min(wide, maxWidth), height))) {
+            // All on one line there, further left when the header button was at the edge
+            const x = Math.max(4, Math.min(left, windowWidth - wide - 4));
+            const y = [
+                ...dialogs.map((rect) => rect.bottom + DIALOG_GAP),
+                ...dialogs.map((rect) => rect.top - DIALOG_GAP - line),
+            ].find((at) => at >= 4 && at + line <= (window.innerHeight || 0) - 4 && !covers(x, at, wide, line));
+            // A dialog as high as the screen leaves no such spot: they stay on it, where they can be pressed
+            if (y !== undefined) place = { left: x, top: y, maxWidth: windowWidth - Math.round(x) - 4, seen: true };
+        }
+        Object.assign(box.style, {
+            left: `${Math.round(place.left)}px`,
+            top: `${Math.round(place.top)}px`,
+            maxWidth: `${place.maxWidth}px`,
+            visibility: place.seen ? '' : 'hidden',
+        });
     }
 
     /** The header of the walk's tab, as it is drawn now. @private */

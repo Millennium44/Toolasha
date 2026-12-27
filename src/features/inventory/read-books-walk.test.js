@@ -426,6 +426,23 @@ describe('two presses per book', () => {
         expect(label()).toBe('Next · 2/2');
     });
 
+    test('Learn disabled in a labyrinth is the fight there: the book stays, and reads once it is over', async () => {
+        state.actions = [{ actionHrid: '/actions/labyrinth/explore', ordinal: 0, isDone: false }];
+        const usual = learnLabel;
+        learnLabel = () => 'Learn (Cannot During Combat)';
+        await start([FIREBALL, HEAL]);
+        await press();
+        expect(sent).toEqual([]);
+        expect(note()).toBe("can't read in combat");
+        expect(label()).toContain('1/2');
+        learnLabel = usual;
+        menus().forEach((menu) => menu.remove());
+        await press();
+        await tick(2000);
+        await press();
+        expect(sent).toHaveLength(1);
+    });
+
     test('books left out at the start are counted with their reasons', async () => {
         state.locked.add(HEAL);
         await start([FIREBALL, LOCKED, HEAL]);

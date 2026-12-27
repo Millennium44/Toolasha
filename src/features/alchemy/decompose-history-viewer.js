@@ -77,6 +77,7 @@ import {
     sumHours,
     totalsProfitPerHour,
 } from './alchemy-session-hours.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 const DECOMPOSE_ACTION_HRID = '/actions/alchemy/decompose';
 
@@ -696,6 +697,7 @@ class DecomposeHistoryViewer {
                     cursor: pointer; font-size: ${HISTORY_TYPE_SCALE.glyph};
                     padding: 2px 4px; font-weight: bold;
                 `;
+                filterBtn.dataset.filterColumn = col.key;
                 filterBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     this.showFilterPopup(col.key, filterBtn);
@@ -1752,6 +1754,10 @@ class DecomposeHistoryViewer {
         document.body.appendChild(popup);
         this.activeFilterPopup = popup;
         this.activeFilterButton = buttonElement;
+        // The table redraws its header buttons, so the button is found again by its column
+        this.stopPopupFollow = followAnchorOnScroll(popup, () =>
+            buttonElement.isConnected ? buttonElement : this.modal?.querySelector(`[data-filter-column="${columnKey}"]`)
+        );
 
         this.popupCloseHandler = (e) => {
             if (e.target.type === 'date' || e.target.closest?.('input[type="date"]')) return;
@@ -1766,6 +1772,8 @@ class DecomposeHistoryViewer {
      * Close and clean up the active filter popup
      */
     closeActiveFilterPopup() {
+        this.stopPopupFollow?.();
+        this.stopPopupFollow = null;
         if (this.activeFilterPopup) {
             this.activeFilterPopup.remove();
             this.activeFilterPopup = null;

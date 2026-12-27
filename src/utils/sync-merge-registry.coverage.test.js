@@ -83,6 +83,7 @@ await import('../features/alchemy/transmute-history-tracker.js');
 await import('../features/alchemy/decompose-history-tracker.js');
 await import('../features/alchemy/coinify-history-tracker.js');
 await import('../features/alchemy/alchemy-best-items-hidden.js');
+await import('../features/actions/craft-enhance-prefs.js');
 await import('../features/queue-monitor/queue-snapshot.js');
 await import('../features/account/account-modes.js');
 await import('../features/account/account-data.js');
@@ -242,6 +243,10 @@ const corpus = [
     // alchemy/alchemy-best-items-hidden.js — a raw prefix, per character
     { store: 'settings', key: `alchemyBestItems_hidden_${CHAR}`, label: 'Alchemy Best Items hidden items' },
     { store: 'settings', key: `alchemyBestItems_lastType_${CHAR}`, label: null },
+
+    // actions/craft-enhance-prefs.js — a raw prefix, per character; the ticked levels are one choice, not a list to fold
+    { store: 'settings', key: `craftEnhance_hidden_${CHAR}`, label: 'Craft & Enhance hidden items' },
+    { store: 'settings', key: `craftEnhance_levels_${CHAR}`, label: null },
 
     // inventory/custom-tabs/custom-tabs-data.js — a bespoke `match`, not `base`
     { store: 'settings', key: 'inventoryTabs_config', label: 'Custom inventory tabs' },

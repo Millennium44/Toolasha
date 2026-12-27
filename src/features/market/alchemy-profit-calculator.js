@@ -1605,7 +1605,9 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
-     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
+     * @param {{honorExcludeSellTax?: boolean, inputCost?: number}} [options] - As for {@link calculateCoinifyProfit};
+     *   `inputCost` is what the caller says one unit put in costs, instead of any market price (a piece it enhanced
+     *   itself has none it would pay)
      * @returns {Object|null} Profit data or null if not decomposable
      */
     calculateDecomposeProfit(
@@ -1687,7 +1689,9 @@ class AlchemyProfitCalculator {
             // Some items (e.g. Holy Milk) consume multiple copies per action — bulkMultiplier
             // scales both the input consumed and the base decompose outputs received.
             const bulkMultiplier = itemDetails.alchemyDetail?.bulkMultiplier || 1;
-            const inputQuote = this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
+            const inputQuote = Number.isFinite(options?.inputCost)
+                ? { price: options.inputCost, assumedCape: null }
+                : this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
             const pricePerItem = inputQuote.price;
             if (pricePerItem === null) {
                 return null; // No market data
@@ -2817,14 +2821,26 @@ class AlchemyProfitCalculator {
      * drinks, less any it leaves out (an unpriced catalyst, unpriced drinks). The default
      * search and every other caller are untouched.
      * @param {'decompose'|'transmute'|'coinify'} actionType
-     * @param {string} itemHrid - A base item (enhancement level 0)
+     * @param {string} itemHrid - The item; a base one (level 0) unless `decompose` says otherwise
      * @param {Function|null} [inputBuyOverride] - Priced as for the single-action calculators, for this call only
+     * @param {{enhancementLevel?: number, inputCost?: number, actionContext?: Object|null}} [decompose] - Decompose
+     *   only: the level put in, what one costs the caller, and the setup when it is already resolved
      * @returns {Array<Object>} One result per available candidate; empty when the action does not apply
      */
-    calculateCandidateResults(actionType, itemHrid, inputBuyOverride = null) {
+    calculateCandidateResults(actionType, itemHrid, inputBuyOverride = null, decompose = {}) {
         let run = null;
         if (actionType === 'decompose')
-            run = () => this.calculateDecomposeProfit(itemHrid, 0, false, null, null, null, inputBuyOverride);
+            run = () =>
+                this.calculateDecomposeProfit(
+                    itemHrid,
+                    decompose.enhancementLevel ?? 0,
+                    false,
+                    null,
+                    decompose.actionContext ?? null,
+                    null,
+                    inputBuyOverride,
+                    { inputCost: decompose.inputCost }
+                );
         else if (actionType === 'transmute')
             run = () => this.calculateTransmuteProfit(itemHrid, false, null, null, null, 0, inputBuyOverride);
         else if (actionType === 'coinify')

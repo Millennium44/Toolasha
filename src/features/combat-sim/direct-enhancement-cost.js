@@ -67,7 +67,9 @@ export function enhancementSweepParams(itemHrid) {
  * @param {boolean} [options.everyPlan=false] - Add `otherPlans`: the same run on every other protect-from plan that
  *   is fully priced, each in this shape. The cheapest is not always the best hour
  * @returns {{cost: number, seconds: number, xp: number, xpKnown: boolean, attempts: number, protectFrom: number,
- *   protectionItemHrid: string|null, selfCopyCrafts: number}|null} `selfCopyCrafts` is the expected number of copies
+ *   protectionItemHrid: string|null, selfCopyCrafts: number, protections?: number,
+ *   protectionPrice?: number|null, costStdDev?: number, costMinimum?: number, spreadApprox?: boolean}|null} The last
+ *   five (protections spent and the price of one, the spread of the cost and whether it is approximate) only for a run that rolls the dice; `selfCopyCrafts` is the expected number of copies
  *   the plan spends that were priced at craft cost (0 when none); null when it cannot be quoted (no recipe, a material with no price,
  *   or nothing about the run priceable): unknown, never free
  */
@@ -221,6 +223,13 @@ export function quoteDirectEnhancement(
             attempts: entry.attempts,
             protectFrom: entry.protectFrom,
             protectionItemHrid: entry.protectionItemHrid,
+            protections: entry.protections,
+            /** What each protection was priced at */
+            protectionPrice:
+                protectionOptions.find((option) => option.itemHrid === entry.protectionItemHrid)?.price ?? null,
+            costStdDev: entry.costStdDev,
+            costMinimum: entry.costMinimum,
+            spreadApprox: entry.spreadApprox,
             // Copies of the item itself bought at craft cost are crafts the player also makes
             selfCopyCrafts:
                 spendsSelf(entry) &&

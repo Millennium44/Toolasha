@@ -25,6 +25,7 @@ import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from './game-look.js';
 import { registerEscapeClose } from './panel-escape.js';
 import { PLAYER_PALETTE, pickedColor, playerColor, previewPlayerColor, setPlayerColor } from './player-colors.js';
 import { markToolashaSurface } from './surface-marker.js';
+import { followAnchorOnScroll } from './follow-anchor.js';
 
 /** Carried by every marker; its value is the player's name */
 export const PLAYER_ATTR = 'data-toolasha-player';
@@ -137,13 +138,37 @@ let current = null;
 /** Close the menu, if one is open */
 export function closePlayerMenu() {
     if (!current) return;
-    const { element, escape, outside, commit } = current;
+    const { element, escape, outside, commit, stopFollow } = current;
     current = null;
     // A picker dragged but not finished ends here: keep what is on screen
     commit();
     escape?.release();
     document.removeEventListener('mousedown', outside, true);
+    stopFollow();
     element.remove();
+}
+
+/**
+ * Finds the marker the menu was opened from, or the one a redraw of its board put in its place.
+ * @param {HTMLElement} marker - The marker clicked
+ * @param {string} name - Player name
+ * @returns {() => HTMLElement|null} Finder
+ */
+function markerFinder(marker, name) {
+    const boards = [];
+    for (let el = marker?.parentElement; el && el !== document.body; el = el.parentElement) boards.push(el);
+    // The dot and the class chip carry the same name; the child tells them apart
+    const children = marker?.childElementCount;
+    let found = marker;
+    return () => {
+        if (found?.isConnected) return found;
+        const board = boards.find((el) => el.isConnected);
+        const same = [...(board?.querySelectorAll(`[${PLAYER_ATTR}]`) || [])].filter(
+            (el) => el.getAttribute(PLAYER_ATTR) === name
+        );
+        found = same.find((el) => el.childElementCount === children) || same[0] || found;
+        return found;
+    };
 }
 
 /**
@@ -302,6 +327,7 @@ export function openPlayerMenu(anchor, name, onChange = () => {}) {
         if (!menu.contains(event.target)) closePlayerMenu();
     };
     document.addEventListener('mousedown', outside, true);
-    current = { element: menu, escape: registerEscapeClose(closePlayerMenu), outside, commit };
+    const stopFollow = followAnchorOnScroll(menu, markerFinder(anchor, name));
+    current = { element: menu, escape: registerEscapeClose(closePlayerMenu), outside, commit, stopFollow };
     return menu;
 }

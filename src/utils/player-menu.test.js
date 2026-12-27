@@ -222,3 +222,29 @@ describe('the custom color picker', () => {
         expect(pickedColor('Abe')).toBe(PLAYER_PALETTE[1]);
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the menu follows its marker', () => {
+    test('moves with a scroll, also after the board redrew the marker', () => {
+        const board = document.createElement('div');
+        document.body.appendChild(board);
+        const draw = () => (board.innerHTML = playerMarkersHTML('Abe', inferred, renderTag));
+        draw();
+        const marker = () => board.querySelector(`[${PLAYER_ATTR}]`);
+        openPlayerMenu(placeFollowAnchor(marker()), 'Abe');
+        const top = parseFloat(menu().style.top);
+        draw();
+        scrollFollowPage(marker());
+        expect(parseFloat(menu().style.top)).toBe(top - 40);
+        expect(menu().style.visibility).toBe('');
+    });
+});
