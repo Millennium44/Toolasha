@@ -19,6 +19,8 @@ const game = vi.hoisted(() => ({
     priceListeners: new Set(),
     characterData: null,
     switching: false,
+    xpTable: true,
+    marketRefuses: null,
     inventory: [],
     mode: 'ask',
     prices: {},
@@ -64,7 +66,8 @@ vi.mock('../../core/data-manager.js', () => {
             getInitClientData: () => ({
                 abilityDetailMap: details,
                 itemDetailMap: {},
-                levelExperienceTable: [0, 0, 33, 76],
+                // Indexed by level, level 1 at 0 XP: learning an ability is its one book
+                levelExperienceTable: game.xpTable ? [0, 0, 33, 76] : undefined,
             }),
             getInventory: () => game.inventory,
             getItemDetails: () => null,
@@ -89,7 +92,7 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/marketplace-tabs.js', async (importOriginal) => {
     const open = (hrid, level) => game.opened.push([hrid, level]);
-    open.canOpen = () => true;
+    open.canOpen = (hrid) => hrid !== game.marketRefuses;
     return { ...(await importOriginal()), navigateToMarketplace: open };
 });
 
@@ -149,6 +152,8 @@ beforeEach(() => {
         settings: {},
         characterData: { characterAbilities: [{ abilityHrid: '/abilities/heal', level: 4 }] },
         switching: false,
+        xpTable: true,
+        marketRefuses: null,
         inventory: [],
         mode: 'ask',
         prices: { '/items/fireball': { ask: 1200, bid: 1000 }, '/items/sweep': { ask: 5000, bid: 4000 } },
@@ -200,6 +205,30 @@ describe('what it lists', () => {
             ])
         ).toBe('Total so far: no price');
         expect(totalText([{ held: true, cost: 0 }])).toBe('');
+    });
+
+    test('a starter ability is one book to learn, however many are held', () => {
+        game.inventory = [{ itemHrid: '/items/fireball', itemLocationHrid: '/item_locations/market', count: 2 }];
+        drawBox('list', ['fireball']);
+        guildTrialTmAbilities.initialize();
+        expect(lines()).toEqual(['Fireballnot learned1.2K', 'Total: 1.2K']);
+    });
+
+    test('a book the market refuses is no button and opens nothing', () => {
+        game.marketRefuses = '/items/sweep';
+        drawBox('list', ['sweep']);
+        guildTrialTmAbilities.initialize();
+        const row = list().querySelector('[data-ability="/abilities/sweep"]');
+        expect(row.tagName).toBe('DIV');
+        row.click();
+        expect(game.opened).toEqual([]);
+    });
+
+    test('game data without the XP table draws nothing rather than a cost of 0', () => {
+        game.xpTable = false;
+        drawBox('list', ['fireball']);
+        guildTrialTmAbilities.initialize();
+        expect(list()).toBeNull();
     });
 
     test('nothing missing draws nothing', () => {

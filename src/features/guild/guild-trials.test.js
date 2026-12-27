@@ -95,9 +95,8 @@ vi.mock('../../core/dom-observer.js', () => ({
     },
 }));
 // Prices books through the market, which this suite has no part of; it has its own suite
-vi.mock('./guild-trial-tm-abilities.js', () => ({
-    default: { initialize: () => {}, refresh: () => {}, remove: () => {}, cleanup: () => {} },
-}));
+const tmAbilities = vi.hoisted(() => ({ initialize: vi.fn(), refresh: vi.fn(), remove: vi.fn(), cleanup: vi.fn() }));
+vi.mock('./guild-trial-tm-abilities.js', () => ({ default: tmAbilities }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (type, handler) => {
@@ -11190,5 +11189,41 @@ describe('a clear of the stored trial records', () => {
         guildTrials._adoptStored(tiled({}));
         expect(Object.keys(guildTrials.record.tiles)).toEqual(['skilling::milking']);
         expect(guildTrials.record).not.toHaveProperty('clearedAt');
+    });
+});
+
+describe('the list of unlearned TrialMaxxing abilities follows the feature', () => {
+    beforeEach(async () => {
+        await trialsFeature.cleanup();
+        resetTrialsSingleton();
+        game.settings = { guildTrialsInfo: true };
+        for (const call of Object.values(tmAbilities)) call.mockClear();
+    });
+
+    afterEach(async () => {
+        await trialsFeature.cleanup();
+    });
+
+    test('it starts with the feature and stops with it', async () => {
+        await trialsFeature.initialize();
+        expect(tmAbilities.initialize).toHaveBeenCalledTimes(1);
+        await trialsFeature.cleanup();
+        expect(tmAbilities.cleanup).toHaveBeenCalled();
+    });
+
+    test('a sampler tick and a tab change each bring it up to date', async () => {
+        await trialsFeature.initialize();
+        tmAbilities.refresh.mockClear();
+        guildTrials._tick();
+        expect(tmAbilities.refresh).toHaveBeenCalledTimes(1);
+        guildTrials._onTab(null);
+        expect(tmAbilities.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    test('a character switch takes it down', async () => {
+        await trialsFeature.initialize();
+        tmAbilities.remove.mockClear();
+        for (const handler of game.dmHandlers.character_switching || []) handler({ newId: 2 });
+        expect(tmAbilities.remove).toHaveBeenCalled();
     });
 });

@@ -32,8 +32,12 @@ const DIM = '#9aa0c8';
  */
 export function unlearnedAssignedAbilities(panel) {
     const learned = dataManager.characterData?.characterAbilities;
-    const details = dataManager.getInitClientData()?.abilityDetailMap;
-    if (dataManager.isCharacterSwitching || !Array.isArray(learned) || !details) return [];
+    const data = dataManager.getInitClientData();
+    const details = data?.abilityDetailMap;
+    // Without the XP table a book count reads 0, which would draw as a cost of nothing
+    if (dataManager.isCharacterSwitching || !Array.isArray(learned) || !details || !data.levelExperienceTable) {
+        return [];
+    }
 
     const known = new Set(learned.map((ability) => ability?.abilityHrid));
     const rows = [];
