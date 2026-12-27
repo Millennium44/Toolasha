@@ -7,6 +7,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { numberFormatter } from '../../utils/formatters.js';
 import { calculateMaterialRequirements, isArtisanTeaOutOfStock } from '../../utils/material-calculator.js';
+import { pickedLoadoutId, watchPanelLoadout } from './panel-loadout-context.js';
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import {
     findActionInput,
@@ -90,12 +91,17 @@ class RequiredMaterials {
         }
 
         // Attach input listeners using utility
-        this.inputCleanups.set(
-            panel,
-            attachInputListeners(panel, inputField, (value) => {
-                if (this.initialized) this.updateRequiredMaterials(panel, value);
-            })
-        );
+        const releaseInput = attachInputListeners(panel, inputField, (value) => {
+            if (this.initialized) this.updateRequiredMaterials(panel, value);
+        });
+        const releasePick = watchPanelLoadout(panel, () => {
+            const input = findActionInput(panel);
+            if (input) this.updateRequiredMaterials(panel, input.value);
+        });
+        this.inputCleanups.set(panel, () => {
+            releaseInput?.();
+            releasePick();
+        });
 
         // Initial update if there's already a value
         performInitialUpdate(inputField, (value) => {
@@ -125,6 +131,7 @@ class RequiredMaterials {
         // When indeterminate, pass 1 just to get the item list for rendering placeholders
         const materials = calculateMaterialRequirements(actionHrid, isIndeterminate ? 1 : numActions, true, {
             upgradeItemLevel: upgradeLevelForPanel(panel, resolveDetailPanel(panel).actionDetails?.upgradeItemHrid),
+            loadoutId: pickedLoadoutId(panel),
         });
         if (!materials || materials.length === 0) {
             return;

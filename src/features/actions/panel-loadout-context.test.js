@@ -14,7 +14,7 @@ vi.mock('../skilling-optimizer/skilling-setup.js', () => ({
         getSnapshotById: (id) => (id === 7 ? { id: 7, name: 'Cooking' } : null),
     }),
 }));
-vi.mock('./loadout-gear-warning.js', () => ({
+vi.mock('./panel-loadout-picker.js', () => ({
     readPanelLoadoutChoice: () => (game.pick === null ? null : { id: game.pick }),
 }));
 

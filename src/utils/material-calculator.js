@@ -417,7 +417,7 @@ export function calculateMaterialRequirements(
     actionHrid,
     numActions,
     accountForQueue = false,
-    { ownerId = null, upgradeItemLevel = 0, upgradeBaseAcquisition = null } = {}
+    { ownerId = null, upgradeItemLevel = 0, upgradeBaseAcquisition = null, loadoutId = null } = {}
 ) {
     const actionDetails = dataManager.getActionDetails(actionHrid);
     const inventory = dataManager.getInventory() || [];
@@ -437,6 +437,8 @@ export function calculateMaterialRequirements(
     // Calculate artisan bonus (material reduction from Artisan Tea)
     const artisanBonus = calculateArtisanBonus(actionDetails, {
         worstCase: usesWorstCaseRounding(artisanMode, numActions),
+        // The loadout picked in the action panel; without one, the skill's default
+        context: loadoutId === null ? null : resolveLoadoutContext(actionDetails.type, loadoutId),
     });
 
     // Get queued materials if accounting for queue
