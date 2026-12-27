@@ -76,6 +76,7 @@ beforeEach(() => {
     config._pendingWrites = [];
     config._pendingValues = Object.create(null);
     config._loadGeneration = 0;
+    config._readingGeneration = null;
     config._heldSharedSettings = null;
     config._sharedSettingsKnown = false;
     config.settingsMap = {};
@@ -1237,6 +1238,45 @@ describe('Config — two settings loads in flight across a character switch', ()
             warn.mockRestore();
             vi.useRealTimers();
         }
+    });
+});
+
+describe('the refill watchdog and a slow load', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test('a switch load still reading when the watchdog fires keeps its result', async () => {
+        dataManagerMock.characterId = 'char-B';
+        config.clearSettingsCache();
+        let release;
+        settingsStorageMock.loadSettings.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+        // The second read is out as well when the switch's own one lands
+        settingsStorageMock.loadSettings.mockReturnValue(new Promise(() => {}));
+
+        const load = config.loadSettings();
+        await vi.advanceTimersByTimeAsync(16000);
+        release({ checkbox: { id: 'checkbox', isTrue: false } });
+        await load;
+
+        // What the switch's re-init starts its features on
+        expect(config.settingsMap.checkbox?.isTrue).toBe(false);
+        expect(config.settingsOwner).toBe('char-B');
+    });
+
+    test('a load that fails after the watchdog stood aside is still made up for', async () => {
+        dataManagerMock.characterId = 'char-B';
+        config.clearSettingsCache();
+        let fail;
+        settingsStorageMock.loadSettings.mockReturnValueOnce(new Promise((resolve, reject) => (fail = reject)));
+
+        const load = config.loadSettings();
+        await vi.advanceTimersByTimeAsync(16000);
+        fail(new Error('read failed'));
+        await expect(load).rejects.toThrow('read failed');
+
+        settingsStorageMock.loadSettings.mockResolvedValue({ checkbox: { id: 'checkbox', isTrue: false } });
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(config.settingsMap.checkbox?.isTrue).toBe(false);
     });
 });
 
