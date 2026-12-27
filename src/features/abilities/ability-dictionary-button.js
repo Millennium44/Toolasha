@@ -57,9 +57,10 @@ class AbilityDictionaryButton {
     /**
      * The ability an element draws, from its sprite, or null.
      * @param {Element|null} target - Where the click landed
+     * @param {{x: number, y: number}} point - The click's place in the window
      * @returns {string|null} Ability hrid
      */
-    static abilityAt(target) {
+    static abilityAt(target, point) {
         // The click rarely lands on the <svg> itself: the game lays the level
         // label ("Lv.100") and the slot's own overlay over the icon. Walk up a
         // few ancestors and take the one ability sprite beneath — and stop at
@@ -74,6 +75,7 @@ class AbilityDictionaryButton {
             if (node.tagName === 'use' && isAbilityUse(node)) uses.unshift(node);
             if (uses.length > 1) return null;
             if (uses.length === 1) {
+                if (!AbilityDictionaryButton.isOnIcon(target, uses[0], point)) return null;
                 const tail = isAbilityUse(uses[0]).split('#')[1];
                 return tail ? `/abilities/${tail}` : null;
             }
@@ -83,12 +85,36 @@ class AbilityDictionaryButton {
     }
 
     /**
+     * Whether a click landed on an ability's icon, rather than beside the only one around: with one linked
+     * ability in the chat, that was "the one icon" for a click on any other line of it.
+     * @param {Element} target - Where the click landed
+     * @param {Element} use - The sprite reference of the icon found nearby
+     * @param {{x: number, y: number}} point - The click's place in the window
+     * @returns {boolean} True on the icon or its slot
+     */
+    static isOnIcon(target, use, point) {
+        const svg = use.closest('svg') || use;
+        const slot = use.closest('[class*="Ability_ability__"], [class*="Ability_iconContainer"]') || svg;
+        if (slot.contains(target)) return true;
+        const box = svg.getBoundingClientRect();
+        if (!(box.width > 0 && box.height > 0)) return false;
+        // The slot reaches past the icon by about a fifth of it on each side (45 px around 32, 60 around 42)
+        const reach = box.width * 0.25;
+        return (
+            point.x >= box.left - reach &&
+            point.x <= box.right + reach &&
+            point.y >= box.top - reach &&
+            point.y <= box.bottom + reach
+        );
+    }
+
+    /**
      * Open the book of the ability under a right-click.
      * @param {MouseEvent} event
      * @private
      */
     _rightClick(event) {
-        const abilityHrid = AbilityDictionaryButton.abilityAt(event.target);
+        const abilityHrid = AbilityDictionaryButton.abilityAt(event.target, { x: event.clientX, y: event.clientY });
         if (!abilityHrid) return;
         const bookHrid = abilityHrid.replace('/abilities/', '/items/');
         if (!dataManager.getItemDetails(bookHrid)?.abilityBookDetail) return;

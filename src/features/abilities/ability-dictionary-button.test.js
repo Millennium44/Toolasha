@@ -76,6 +76,53 @@ describe('right-click on an ability icon', () => {
         expect(state.opened).toEqual(['/items/insanity']);
     });
 
+    describe('the only ability icon around', () => {
+        /** A chat pane with one linked ability in it, the icon at 100,100 to 132,132 */
+        function chatWithOneAbility() {
+            const history = document.createElement('div');
+            history.className = 'ChatHistory_chatHistory__x';
+            const linked = document.createElement('div');
+            const svg = icon('insanity');
+            svg.getBoundingClientRect = () => ({ left: 100, right: 132, top: 100, bottom: 132, width: 32, height: 32 });
+            linked.appendChild(svg);
+            const line = document.createElement('div');
+            line.textContent = 'some other message';
+            history.append(linked, line);
+            document.body.appendChild(history);
+            return { history, linked, line, svg };
+        }
+        function rightClick(el, clientX, clientY) {
+            const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY });
+            el.dispatchEvent(event);
+            return event;
+        }
+
+        test('is not opened by a right-click elsewhere in the chat', () => {
+            const { history, linked, line } = chatWithOneAbility();
+            for (const [el, x, y] of [
+                [line, 110, 300],
+                [history, 400, 110],
+                [linked, 180, 116],
+            ]) {
+                expect(rightClick(el, x, y).defaultPrevented).toBe(false);
+            }
+            expect(state.opened).toEqual([]);
+        });
+
+        test('is not opened while it is hidden', () => {
+            const { line, svg } = chatWithOneAbility();
+            svg.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+            rightClick(line, 0, 0);
+            expect(state.opened).toEqual([]);
+        });
+
+        test('is opened by a right-click on an overlay lying on the icon', () => {
+            const { linked } = chatWithOneAbility();
+            expect(rightClick(linked, 136, 116).defaultPrevented).toBe(true);
+            expect(state.opened).toEqual(['/items/insanity']);
+        });
+    });
+
     test('a row holding several abilities is not guessed at', () => {
         const row = document.createElement('div');
         row.appendChild(icon('insanity'));
