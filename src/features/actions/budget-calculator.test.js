@@ -241,6 +241,33 @@ describe('budget calculator unpriced materials', () => {
         expect(footer.textContent).toContain('≥ 10');
     });
 
+    test.each([
+        ['no action', 0, '0 actions'],
+        ['some actions out of held stock', 3, '3 actions'],
+    ])('per action cost is a minimum when an input cannot be bought: %s', (_name, held, actions) => {
+        stageRecipe();
+        world.gameData.itemDetailMap['/items/truffle'].isTradable = false;
+        world.materials[1].isTradeable = false;
+        world.materials[1].have = held;
+        const modal = calculate(1000);
+        expect(modal.textContent).toContain(actions);
+        const footer = [...modal.querySelectorAll('tfoot tr')].find((tr) => tr.textContent.includes('Per action'));
+        expect(footer.textContent).toContain('≥ 10');
+    });
+
+    test.each([
+        ['no action', 5, '0 actions'],
+        ['some actions', 1000, '66 actions'],
+    ])('a coin fee has its price, so it leaves the per action cost exact: %s', (_name, budget, actions) => {
+        stageRecipe();
+        world.materials[1] = { itemHrid: '/items/coin', itemName: 'Coin', perUnit: 5, have: 0, isTradeable: false };
+        const modal = calculate(budget);
+        expect(modal.textContent).toContain(actions);
+        const footer = [...modal.querySelectorAll('tfoot tr')].find((tr) => tr.textContent.includes('Per action'));
+        expect(footer.textContent).toContain('15');
+        expect(footer.textContent).not.toContain('≥');
+    });
+
     test('stays quiet when every material a shortfall covers is priced', () => {
         stageRecipe();
         world.prices['/items/truffle'] = { ask: 40 };

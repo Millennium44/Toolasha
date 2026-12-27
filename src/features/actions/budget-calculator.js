@@ -243,7 +243,8 @@ function showBreakdownModal(budget, result) {
 
     let totalSpend = 0;
     let perActionCost = 0;
-    // A tradeable input nobody is selling leaves the per action figure a minimum, and it is marked as one
+    // An input with no price (nobody is selling it, or it cannot be bought at all) leaves the per action figure a
+    // minimum, and it is marked as one: the rule Cost Summary marks its total by
     let perActionPartial = false;
     // A quote can disappear after the search and before this modal renders.
     // Keep a defensive warning for that narrow race; unresolved requirements
@@ -259,7 +260,7 @@ function showBreakdownModal(budget, result) {
             }
             const price = mat.isTradeable ? marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0) : null;
             if (price?.ask > 0) perActionCost += price.ask * mat.required;
-            else if (mat.isTradeable && mat.required > 0) perActionPartial = true;
+            else if (mat.required > 0) perActionPartial = true;
         }
     }
 
@@ -274,7 +275,7 @@ function showBreakdownModal(budget, result) {
             if (!isCoin && mat.isTradeable && mat.missing > 0 && !ask) hasUnpricedShortfall = true;
             totalSpend += lineCost;
             if (ask && result.n > 0) perActionCost += ask * (mat.required / result.n);
-            else if (!ask && mat.isTradeable && mat.required > 0) perActionPartial = true;
+            else if (!ask && mat.required > 0) perActionPartial = true;
 
             // Zero actions can round a quantity to -0, which would print its sign: hence the `|| 0` below
             const toBuyCell = mat.isTradeable
