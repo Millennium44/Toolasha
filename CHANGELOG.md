@@ -104,6 +104,10 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
+### A warning when a saved loadout is faster than your gear
+
+Gathering and production panels say when a loadout saved for the skill does at least 3% more actions per hour than the gear you would start with, or are wearing while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
