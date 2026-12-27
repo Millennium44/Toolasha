@@ -4830,6 +4830,14 @@ export const settingsGroups = {
                     'combat, or a cooking, gathering, crafting or enhancing action running while the piece that would ' +
                     'speed it up sits unequipped in your bag. Quiet inside a labyrinth run.',
             },
+            loadoutGearWarning: {
+                id: 'loadoutGearWarning',
+                label: 'Action panel: Warn when a saved loadout is faster than your gear',
+                type: 'checkbox',
+                default: true,
+                help: 'A line in gathering and production panels when a saved loadout, gear and teas, does at least 3% more actions per hour than you would start with, or do while the skill runs, giving up no other bonus. Use it picks or wears that loadout.',
+                requires: 'loadoutSnapshot',
+            },
             talismanWindowValues: {
                 id: 'talismanWindowValues',
                 label: 'Talisman window: Show values scaled by your belt',

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A warning when a saved loadout is faster than your gear
+
+Gathering and production panels now say when a loadout saved for the skill, gear and teas, does at least 3% more actions per hour than what you would start with, or have on while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+
 ### Alchemy history: promised vs. got
 
 - Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
