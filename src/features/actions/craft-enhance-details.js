@@ -51,7 +51,7 @@ export function cappedNote(level, volume, cap, atLevel, bestUncapped) {
           `${Math.round(level.unitsPerHour * 100) / 100} an hour you could make.`
         : `Held to your ${shareText()} share of about ${Math.round(volume.unitsPerDay)} traded a day at ` +
           `+${atLevel}; another route earns more an hour once the volume is counted.`;
-    return `${head} Uncapped: ${formatKMB(Math.round(bestUncapped))} an hour.${atLevel > 0 ? ' Sorting uses the uncapped figure.' : ''}`;
+    return `${head} Uncapped: ${formatKMB(Math.round(bestUncapped))} an hour.`;
 }
 
 /**

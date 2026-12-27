@@ -138,7 +138,7 @@ const flush = async () => {
  * @param {number} worth - What a success gives; the piece costs 1000 and the run 500
  * @param {Object} [over] - Changes to what is rated, or to the entry
  */
-const entry = (level, worth, { piece = {}, run = {}, unpricedOutputs = [], ...flags } = {}) => ({
+const entry = (level, worth, { piece = {}, run = {}, unpricedOutputs = [], craftBuys = [], ...flags } = {}) => ({
     ...rateDecomposeLevel({
         itemHrid: '/items/x',
         level,
@@ -158,6 +158,7 @@ const entry = (level, worth, { piece = {}, run = {}, unpricedOutputs = [], ...fl
             },
         ],
         unpricedOutputs,
+        craftBuys,
     }),
     estimatedOutputs: [],
     unpricedBonus: [],
@@ -165,6 +166,10 @@ const entry = (level, worth, { piece = {}, run = {}, unpricedOutputs = [], ...fl
     drinksLeftOut: false,
     ...flags,
 });
+const ofItem = (itemHrid, entries) => {
+    for (const { variants } of entries) for (const variant of variants) variant.itemHrid = itemHrid;
+    return entries;
+};
 const row = (name, entries, over = {}) => ({
     itemHrid: `/items/${name}`,
     itemName: name,
@@ -173,7 +178,7 @@ const row = (name, entries, over = {}) => ({
     requiredLevel: 1,
     actionHrid: null,
     notMade: null,
-    entries: [entry(0, 900), ...entries],
+    entries: ofItem(`/items/${name}`, [entry(0, 900), ...entries]),
     ...over,
 });
 
@@ -399,8 +404,71 @@ describe('what the market sells', () => {
         openRow('boots');
         expect(details('boots')).toContain('Capped by the market: about 96 trade a day at +0');
         expect(details('boots')).toContain('Uncapped: 67.5K an hour');
-        // Rows do not change places as volumes arrive
-        expect(names()).toEqual(['boots', 'hat']);
+        // Placed by what is shown: the hat is not held to anything
+        expect(names()).toEqual(['hat', 'boots']);
+    });
+
+    const settled = async () => {
+        await opened();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await flush();
+    };
+    const craftBuys = [{ itemHrid: '/items/base', count: 1 }];
+    const madeRow = (name) =>
+        row(name, [entry(5, 9000, { piece: { via: 'make', seconds: 10 }, craftBuys })], { craftBuys });
+
+    test('a made row is held to what it is made of, by the rule a bought one is held to the item by', async () => {
+        state.rows = [madeRow('star'), row('hat', [entry(5, 2000)])];
+        state.volume = {
+            '/items/star': { known: true, unitsPerDay: 0 },
+            '/items/base': { known: true, unitsPerDay: 0 },
+            '/items/hat': { known: true, unitsPerDay: 96 },
+        };
+        await settled();
+        expect(state.volumeCalls.sort()).toEqual(['/items/base:0', '/items/hat:0', '/items/star:0']);
+        for (const key of ['net', 'enhanceXp', 'alchemyXp']) expect(figure('star', key).textContent).toBe('0*');
+        expect(figure('star', 'volume').textContent).toBe('0');
+        openRow('star');
+        expect(details('star')).toContain('about 0 of the base it is made of trade a day at +0');
+        // The item itself sells none a day, which is nothing to one who makes it
+        state.volume['/items/base'] = { known: true, unitsPerDay: 1e6 };
+        board.recompute();
+        await settled();
+        expect(figure('star', 'net').hasAttribute('data-ce-marked')).toBe(false);
+        expect(figure('star', 'volume').textContent).toBe('250.0K');
+        expect(names()).toEqual(['star', 'hat']);
+    });
+
+    test('rows it supplies less than one a day of come last, under a line that says why', async () => {
+        state.rows = [row('boots', [entry(5, 9000)]), row('loss', [entry(5, 100)]), row('hat', [entry(5, 2000)])];
+        state.volume = {
+            '/items/boots': { known: true, unitsPerDay: 2 },
+            '/items/loss': { known: true, unitsPerDay: 96 },
+            '/items/hat': { known: true, unitsPerDay: 96 },
+        };
+        await settled();
+        expect(names()).toEqual(['hat', 'loss', 'boots']);
+        // Half a one a day is not "1", and not a measured 0 either
+        expect(figure('boots', 'volume').textContent).toBe('<1');
+        const line = $('[data-ce-scarce]');
+        expect(line.textContent).toContain('less than one a day');
+        expect(line.nextElementSibling).toBe(rowOf('boots'));
+        openRow('boots');
+        expect(details('boots')).toContain('so it comes last');
+        // Another order goes by its own figure, with no such line
+        press('[data-ce-sort="cost"]');
+        expect($('[data-ce-scarce]')).toBeNull();
+        expect(state.volumeCalls).toHaveLength(3);
+    });
+
+    test('what it is made of and could not be measured is named, and holds nothing', async () => {
+        state.rows = [madeRow('star')];
+        state.volume = { '/items/star': { known: true, unitsPerDay: 0 } };
+        await settled();
+        expect(figure('star', 'volume').textContent).toBe('?');
+        expect(figure('star', 'net').textContent).not.toContain('*');
+        openRow('star');
+        expect(details('star')).toContain('nothing is held to it: base.');
     });
 });
 

@@ -7,7 +7,7 @@
  *
  * A piece can be come by in several ways, enhanced on several protection plans and decomposed with several
  * catalyst and drink choices. Which one is best depends on the other two, so every combination is rated and the ones
- * another beats on gold, time, XP and copies bought are dropped. What is left are the level's `variants`.
+ * another beats on gold, time, XP and what is taken off the market are dropped. What is left are the level's `variants`.
  */
 
 import { absorbablePerHour } from '../planner/market-liquidity.js';
@@ -131,10 +131,19 @@ function copiesBought(piece, run, itemHrid) {
  * @param {Array<Object>} args.runs - Enhancement runs to the level; empty when none can be priced (ignored at 0)
  * @param {Decompose[]} args.decomposes - Catalyst and drink choices; empty when it cannot be rated
  * @param {string[]} [args.unpricedOutputs] - Outputs a success always gives that have no price
+ * @param {Array<{itemHrid: string, count: number}>} [args.craftBuys] - What making one copy takes off the market
  * @returns {{level: number, status: 'ok'|'unpriced', reasons: string[], unpricedOutputs: string[],
  *   variants: Array<Object>, best: Object|null}} `best` is the best before the market volume is counted
  */
-export function rateDecomposeLevel({ itemHrid, level, pieces, runs, decomposes, unpricedOutputs = [] }) {
+export function rateDecomposeLevel({
+    itemHrid,
+    level,
+    pieces,
+    runs,
+    decomposes,
+    unpricedOutputs = [],
+    craftBuys = [],
+}) {
     const usable = level > 0 ? runs : [NO_RUN];
     const reasons = [];
     if (!pieces.length) reasons.push('piece');
@@ -174,7 +183,11 @@ export function rateDecomposeLevel({ itemHrid, level, pieces, runs, decomposes, 
                     netPerHour: netPerUnit * unitsPerHour,
                     enhanceXpPerHour: run.xp * unitsPerHour,
                     alchemyXpPerHour: decompose.xp * unitsPerHour,
+                    itemHrid,
                     copies: copiesBought(piece, run, itemHrid),
+                    // Its own when made, and the copies made to protect it
+                    crafted: craftBuys.length ? (piece.via === 'make' ? 1 : 0) + (Number(run.selfCopyCrafts) || 0) : 0,
+                    craftBuys,
                 });
             }
         }
@@ -183,33 +196,55 @@ export function rateDecomposeLevel({ itemHrid, level, pieces, runs, decomposes, 
 
     const variants = [];
     for (const variant of all.sort(byGold)) {
-        // Sorted by gold: one already kept that is no slower, teaches no less and buys no more copies is better in every way
+        // Sorted by gold: one already kept that is no slower, teaches no less and takes no more off the market is better in every way
         const beaten = variants.some(
             (kept) =>
                 kept.secondsPerUnit <= variant.secondsPerUnit &&
                 kept.copies <= variant.copies &&
+                kept.crafted <= variant.crafted &&
                 kept.xpPerUnit >= variant.xpPerUnit
         );
         if (!beaten) variants.push(variant);
     }
-    const best = pickBest(variants.map((variant) => paceVariant(variant, undefined))).variant;
+    const best = pickBest(variants.map((variant) => paceVariant(variant))).variant;
     return { ...result, status: 'ok', reasons: [], variants, best };
 }
 
 /**
- * A variant's hourly figures at the pace the market lets it run: no more copies than the player's share of what trades.
+ * What one piece done this way takes off the market: itself and its protection copies when bought, and what the copies
+ * that are made are made of. The one rule for a piece bought and a piece made: whatever has to be bought holds it back.
+ * @param {Object} variant - From {@link rateDecomposeLevel}
+ * @returns {Array<{itemHrid: string, count: number}>} Units for each piece
+ */
+export function marketNeeds({ itemHrid, copies, crafted, craftBuys }) {
+    return [
+        { itemHrid, count: copies },
+        ...craftBuys.map((buy) => ({ itemHrid: buy.itemHrid, count: buy.count * crafted })),
+    ].filter(({ count }) => count > 0);
+}
+
+/**
+ * A variant's hourly figures at the pace the market lets it run: no more of anything it takes than the player's share
+ * of what trades.
  *
- * All four move together, a loss included, because they describe the same hour. A variant that buys no copy, and a
- * volume that is not known, are not held back; a measured 0 holds it at 0.
+ * All four move together, a loss included, because they describe the same hour. A volume that is not known holds
+ * nothing back; a measured 0 holds it at 0.
  *
  * @param {Object} variant - From {@link rateDecomposeLevel}
- * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - What trades of the item at +0
+ * @param {(itemHrid: string) => {known?: boolean, unitsPerDay?: number}|undefined} [volumeOf] - What trades at +0
  * @returns {{variant: Object, capped: boolean, unitsPerHour: number, netPerHour: number, enhanceXpPerHour: number,
- *   alchemyXpPerHour: number}}
+ *   alchemyXpPerHour: number, scarcest: {itemHrid: string, count: number, volume: Object, perHour: number}|null}}
+ *   `scarcest` is what the market has least of for it, with the pieces an hour that allows; null when none is measured
  */
-export function paceVariant(variant, volume) {
-    const limit = variant.copies > 0 && volume?.known ? absorbablePerHour(volume) / variant.copies : Infinity;
-    const unitsPerHour = Math.min(variant.unitsPerHour, limit);
+export function paceVariant(variant, volumeOf = () => undefined) {
+    let scarcest = null;
+    for (const need of marketNeeds(variant)) {
+        const volume = volumeOf(need.itemHrid);
+        if (!volume?.known) continue;
+        const perHour = absorbablePerHour(volume) / need.count;
+        if (!scarcest || perHour < scarcest.perHour) scarcest = { ...need, volume, perHour };
+    }
+    const unitsPerHour = Math.min(variant.unitsPerHour, scarcest?.perHour ?? Infinity);
     const pace = unitsPerHour / variant.unitsPerHour;
     return {
         variant,
@@ -219,31 +254,42 @@ export function paceVariant(variant, volume) {
         netPerHour: variant.netPerHour * pace || 0,
         enhanceXpPerHour: variant.enhanceXpPerHour * pace,
         alchemyXpPerHour: variant.alchemyXpPerHour * pace,
+        scarcest,
     };
 }
 
 /**
+ * @param {Object} paced - From {@link paceVariant}
+ * @returns {boolean} Whether the market is measured to supply less than one piece a day
+ */
+export const isScarce = ({ scarcest }) => scarcest !== null && scarcest.perHour * 24 < 1;
+
+/**
  * The best way to do one level once each is held to the market.
  * @param {Object} entry - From {@link rateDecomposeLevel}
- * @param {Object|undefined} volume - What trades of the item at +0
+ * @param {Function} [volumeOf] - See {@link paceVariant}
  * @returns {Object|null} From {@link paceVariant}; null when the level has no figure
  */
-export function bestPaced(entry, volume) {
+export function bestPaced(entry, volumeOf) {
+    if (!entry?.best) return null;
     // Already picked when it was rated; the order of the table asks this of every row on every redraw
-    if (!volume && entry?.best) return paceVariant(entry.best, volume);
-    return pickBest((entry?.variants ?? []).map((variant) => paceVariant(variant, volume)));
+    const measured = [entry.best.itemHrid, ...entry.best.craftBuys.map((buy) => buy.itemHrid)].some(
+        (itemHrid) => volumeOf?.(itemHrid)?.known
+    );
+    if (!measured) return paceVariant(entry.best);
+    return pickBest(entry.variants.map((variant) => paceVariant(variant, volumeOf)));
 }
 
 /**
  * The best ticked level once each is held to the market.
  * @param {Object} row - A ranking row
  * @param {number[]} levels - The ticked levels
- * @param {Object|undefined} volume - What trades of the item at +0
+ * @param {Function} [volumeOf] - See {@link paceVariant}
  * @returns {{level: number, paced: Object}|null}
  */
-export function bestTickedLevel(row, levels, volume) {
+export function bestTickedLevel(row, levels, volumeOf) {
     const byLevel = levels
-        .map((level) => ({ level, paced: bestPaced(entryAt(row, level), volume) }))
+        .map((level) => ({ level, paced: bestPaced(entryAt(row, level), volumeOf) }))
         .filter(({ paced }) => paced);
     const paced = pickBest(byLevel.map((choice) => choice.paced));
     return byLevel.find((choice) => choice.paced === paced) ?? null;
@@ -281,20 +327,21 @@ export function lossChance({ piece, run, decompose }) {
     };
 }
 
-/** What the table can be sorted by, read off a row's best ticked level before the market volume is counted */
+/** What the table can be sorted by: the figure a row shows, so held to the market once that is measured */
 export const DECOMPOSE_SORTS = Object.freeze({
     // Gains are free XP: ahead of every loss, the best hour first
-    xpCost: (best) => (best.netPerUnit >= 0 ? -best.netPerHour : costPerXp(best)),
-    net: (best) => best.netPerHour,
-    unit: (best) => best.netPerUnit,
-    cost: (best) => best.cost,
-    enhanceXp: (best) => best.enhanceXpPerHour,
-    alchemyXp: (best) => best.alchemyXpPerHour,
+    xpCost: ({ variant, netPerHour }) => (variant.netPerUnit >= 0 ? -netPerHour : costPerXp(variant)),
+    net: ({ netPerHour }) => netPerHour,
+    unit: ({ variant }) => variant.netPerUnit,
+    cost: ({ variant }) => variant.cost,
+    enhanceXp: ({ enhanceXpPerHour }) => enhanceXpPerHour,
+    alchemyXp: ({ alchemyXpPerHour }) => alchemyXpPerHour,
 });
 
 /**
- * Filter and order the rows. The order uses the figures before the market volume, so rows stay put as volumes arrive;
- * a row with no full figure at any ticked level is last whichever way it is sorted.
+ * Filter and order the rows, by the figures they show. A row with no full figure at any ticked level is last whichever
+ * way it is sorted. By the price of XP, one the market supplies less than one of a day comes after every other: its
+ * price does not change with the pace, so nothing else would say it cannot be done.
  * @param {Array<Object>} rows - Ranking rows
  * @param {Object} options - What the window shows
  * @param {number[]} options.levels - The ticked levels
@@ -303,23 +350,26 @@ export const DECOMPOSE_SORTS = Object.freeze({
  * @param {boolean} [options.profitableOnly] - Only rows that gain
  * @param {string|null} [options.skillHrid] - Only items made in this skill
  * @param {string} [options.query] - Only names with this in them
+ * @param {Function} [options.volumeOf] - See {@link paceVariant}
  * @returns {Array<Object>}
  */
 export function arrangeDecomposeRows(
     rows,
-    { levels, sort, descending, profitableOnly = false, skillHrid = null, query = '' }
+    { levels, sort, descending, profitableOnly = false, skillHrid = null, query = '', volumeOf }
 ) {
     const wanted = query.trim().toLowerCase();
     const read = DECOMPOSE_SORTS[sort] ?? DECOMPOSE_SORTS.net;
+    const group = (best) => (!best ? 2 : sort === 'xpCost' && isScarce(best) ? 1 : 0);
     return rows
         .filter(
             (row) =>
                 (!skillHrid || row.skillHrid === skillHrid) && (!wanted || row.itemName.toLowerCase().includes(wanted))
         )
-        .map((row) => ({ row, best: bestTickedLevel(row, levels, undefined)?.paced.variant ?? null }))
-        .filter(({ best }) => !profitableOnly || best?.netPerUnit > 0)
+        .map((row) => ({ row, best: bestTickedLevel(row, levels, volumeOf)?.paced ?? null }))
+        .filter(({ best }) => !profitableOnly || best?.netPerHour > 0)
         .sort((a, b) => {
-            if (!a.best || !b.best) return (a.best ? 0 : 1) - (b.best ? 0 : 1) || compareNames(a.row, b.row);
+            if (group(a.best) !== group(b.best)) return group(a.best) - group(b.best);
+            if (!a.best) return compareNames(a.row, b.row);
             const [left, right] = [read(a.best), read(b.best)];
             if (left === right) return compareNames(a.row, b.row);
             return left < right === descending ? 1 : -1;

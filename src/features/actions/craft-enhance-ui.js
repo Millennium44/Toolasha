@@ -2,8 +2,9 @@
  * The pieces the Craft & Enhance window's tables are drawn with: controls, a header, a row and an opened row.
  *
  * Laid out by the width of the window, not of the screen, so a narrow window on a desktop reads like a phone. A row
- * is one line when there is room and two when there is not (item, level and hide above, the figures below, each with
- * its own label), so nothing scrolls sideways. Everything pressed is at least 36 px high.
+ * is one line when there is room and two when there is not (item, level and hide above, the figures below, under the
+ * header's labels), so nothing scrolls sideways. The header stays in view, since it is what names the figures and what
+ * sorts them. Everything pressed is at least 36 px high.
  *
  * A figure on a closed row never hides that something is wrong with it: a missing one reads "—", and one that is
  * estimated, counted at 0, partial or held to the market volume carries "*". Why is written out in the opened row.
@@ -27,7 +28,7 @@ const CSS = `
   grid-template-columns: minmax(130px, 2.2fr) 58px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
 .mwi-ce-figures { display: contents; }
 .mwi-ce-figure { text-align: right; white-space: nowrap; }
-.mwi-ce-label { display: none; }
+.mwi-ce-head { position: sticky; top: -8px; z-index: 1; background: ${GAME_COLORS.background}; }
 .mwi-ce-row { border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
 .mwi-ce-row > .mwi-ce-line { cursor: pointer; }
 .mwi-ce-row > .mwi-ce-line:hover { background: rgba(255, 255, 255, 0.05); }
@@ -45,8 +46,8 @@ const CSS = `
     grid-template-columns: repeat(var(--ce-narrow-cols), minmax(0, 1fr)); }
   .mwi-ce-figure.mwi-ce-wide { display: none; }
   .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-hide { display: none; }
-  .mwi-ce-head > .mwi-ce-figures { grid-area: 1 / 1 / auto / -1; }
-  .mwi-ce-label { display: block; color: ${MUTED}; font-size: 10px; }
+  .mwi-ce-head > .mwi-ce-figures { grid-area: 1 / 1 / auto / -1; align-items: center; padding-bottom: 0; }
+  .mwi-ce-head .mwi-ce-figure { white-space: normal; min-width: 0; line-height: 1.15; font-size: 11px; }
 }
 `;
 
@@ -174,7 +175,8 @@ export function goldFigure(key, value, { signed = false, marked = false, muted =
 }
 
 /**
- * The traded-volume figure: "…" while it is looked up, "?" when it is not known, a measured 0 as 0.
+ * The traded-volume figure: "…" while it is looked up, "?" when it is not known, a measured 0 as 0, and what is not
+ * quite one a day as "<1".
  * @param {string} key - Column key
  * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The measured volume
  * @param {boolean} asked - Whether it is, or will be, looked up
@@ -182,7 +184,10 @@ export function goldFigure(key, value, { signed = false, marked = false, muted =
  * @returns {Figure}
  */
 export function volumeFigure(key, volume, asked, shown = (units) => units) {
-    if (volume?.known) return { key, text: formatKMB(Math.round(shown(volume.unitsPerDay))), state: 'known' };
+    if (volume?.known) {
+        const units = shown(volume.unitsPerDay);
+        return { key, text: units > 0 && units < 1 ? '<1' : formatKMB(Math.round(units)), state: 'known' };
+    }
     const state = volume ? 'unknown' : asked ? 'pending' : 'not-asked';
     return { key, text: state === 'pending' ? '…' : '?', color: MUTED, state };
 }
@@ -213,7 +218,9 @@ export function headerLine(columns, { sort, descending, onSort }) {
     const figures = element('span', 'mwi-ce-figures');
     for (const column of columns) {
         if (column.sort === false) {
-            figures.appendChild(element('span', figureClass(column), column.label));
+            const label = element('span', figureClass(column), column.label);
+            if (column.title) label.title = column.title;
+            figures.appendChild(label);
             continue;
         }
         const on = sort === column.key;
@@ -291,7 +298,6 @@ export function itemRow({
         const figure = figures[index];
         const cell = element('span', figureClass(column));
         cell.setAttribute('data-ce-figure', column.key);
-        cell.appendChild(element('span', 'mwi-ce-label', column.label));
         const value = element('span', 'mwi-ce-value', `${figure.text}${figure.marked ? '*' : ''}`);
         value.style.color = figure.color ?? INK;
         if (figure.missing) value.setAttribute('data-ce-missing', 'true');

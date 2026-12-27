@@ -551,7 +551,8 @@ export function createCraftCoster({ gameData, worstCase }) {
      * when it cannot be crafted, or its bill has a price missing: a partial figure is not a price.
      * @param {string} itemHrid - The item
      * @returns {Promise<{cost: number, seconds: number, otherNet: number, xp: number|null, action: Object,
-     *   actionHrid: string, answer: Object, estimated: boolean}|null>}
+     *   actionHrid: string, answer: Object, estimated: boolean, buys: Array<{itemHrid: string, count: number}>}|null>}
+     *   `buys` is what one copy takes off the market
      */
     async function costCopy(itemHrid) {
         const found = findProducingAction(itemHrid, {
@@ -576,9 +577,8 @@ export function createCraftCoster({ gameData, worstCase }) {
         // Priced the way the main recipe is: every input bought, each craft's requirement rounded up under the
         // worst-case Artisan mode (the calculator's hourly figure is the averaged consumption)
         const perCraft = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
-        const bought = priceCraftMaterials(
-            materialsPricing(answer, answer.materialCosts, null, itemsPerHour / perCraft, OWNED_MODES.BUY)
-        );
+        const pricing = materialsPricing(answer, answer.materialCosts, null, itemsPerHour / perCraft, OWNED_MODES.BUY);
+        const bought = priceCraftMaterials(pricing);
         if (bought.unpriced.length > 0) return null;
         const figures = craftUnitFigures({ materialCostPerAction: bought.costPerAction, profit: answer, taxRate });
         if (!(figures?.craftCostPerUnit > 0)) return null;
@@ -593,7 +593,41 @@ export function createCraftCoster({ gameData, worstCase }) {
             answer,
             /** An input is priced from an estimate, not an order */
             estimated: bought.estimated.length > 0,
+            buys: marketBuys(answer, bought, pricing.amountOf, perCraft),
         };
+    }
+
+    /**
+     * What one crafted item takes off the market: the inputs of its recipe, and of the crafts its upgrade item is made
+     * with when the calculator priced it that way. An input that costs tokens or coins is not bought there.
+     * @param {Object} answer - The calculator's answer for the recipe
+     * @param {Object} bought - From priceCraftMaterials
+     * @param {(material: Object) => number} amountOf - Units one craft consumes of a line
+     * @param {number} perCraft - Items one craft makes
+     * @returns {Array<{itemHrid: string, count: number}>} Units for each item crafted
+     */
+    function marketBuys(answer, bought, amountOf, perCraft) {
+        const units = new Map();
+        const add = (itemHrid, count) => {
+            if (itemHrid !== '/items/coin' && count > 0)
+                units.set(itemHrid, (units.get(itemHrid) || 0) + count / perCraft);
+        };
+        const tokens = new Set(bought.dungeonInputs.filter((input) => input.via === 'token').map((i) => i.itemHrid));
+        for (const material of answer.materialCosts) {
+            if (!material.isCrafted && !tokens.has(material.itemHrid)) add(material.itemHrid, amountOf(material));
+        }
+        const chain = (answer.upgradeChainActions || []).map(({ actionHrid, crafts }) => ({
+            action: gameData.actionDetailMap[actionHrid],
+            crafts,
+        }));
+        const made = new Set(chain.flatMap(({ action }) => (action?.outputItems || []).map((item) => item.itemHrid)));
+        for (const { action, crafts } of chain) {
+            for (const input of action?.inputItems || []) {
+                add(input.itemHrid, input.count * (1 - (Number(answer.artisanBonus) || 0)) * crafts);
+            }
+            if (action?.upgradeItemHrid && !made.has(action.upgradeItemHrid)) add(action.upgradeItemHrid, crafts);
+        }
+        return [...units].map(([itemHrid, count]) => ({ itemHrid, count }));
     }
 
     return { materialsPricing, craftXpPerUnitOf, costCopy };

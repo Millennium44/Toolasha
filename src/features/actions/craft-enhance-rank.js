@@ -1024,8 +1024,8 @@ export function buildCraftEnhanceRow({
  *
  * Only a measured volume caps (`known`): an unknown one is not 0, and 0 is only ever a measured 0. Only a positive
  * profit per unit is capped: with a loss on every unit, making fewer of them is not a better hour to show, so a
- * losing level keeps its uncapped figure. A level without a full figure has nothing to cap. The row is not changed;
- * the ranking and the sort keep the uncapped figure, so rows do not reorder as volumes arrive.
+ * losing level keeps its uncapped figure. A level without a full figure has nothing to cap. The row is not changed:
+ * the window ranks by the capped figure it shows, and the token tooltip by its own per-item one.
  *
  * @param {Object} level - A row's `base` or `target`
  * @param {{known?: boolean, unitsPerDay?: number}|null|undefined} volume - From the liquidity module, when asked
@@ -1074,8 +1074,7 @@ export function capBestVariant(entry, volume) {
  *
  * Every candidate is rated by {@link capProfitByVolume} on its own volume: a volume not looked up yet is `pending`
  * and an unmeasurable one `unknown` (both leave the figure uncapped), a measured 0 caps to 0, a loss is not capped.
- * A level with no full figure has none and is never chosen. A tie goes to the lower level. Row order does not use
- * this: the ranking keeps the uncapped +N figure.
+ * A level with no full figure has none and is never chosen. A tie goes to the lower level.
  *
  * @param {Array<Object>} sweep - A row's `sweep`
  * @param {number[]|null|undefined} candidateLevels - From {@link candidateLevelsFor}; every swept level when absent

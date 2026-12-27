@@ -11,6 +11,7 @@ const game = vi.hoisted(() => ({
     levels: {},
     stock: true,
     buffs: {},
+    settings: {},
     prices: {},
     priceVersion: 0,
     character: 'c1',
@@ -70,7 +71,7 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => undefined,
+        getSetting: (key) => game.settings[key],
         getSettingValue: (_key, fallback) => fallback,
         isFeatureEnabled: () => true,
         onSettingChange: () => () => {},
@@ -161,6 +162,7 @@ beforeEach(() => {
         enhancementLevelTotalBonusMultiplierTable: [0],
         levelExperienceTable: { 100: 0, 101: 100 },
     };
+    game.settings = {};
     game.drinks = {};
     game.levels = {
         '/skills/alchemy': 100,
@@ -305,6 +307,50 @@ describe('where the piece comes from', () => {
         game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'].levelRequirement.level = 50;
         expect(await vias()).toEqual(new Set(['buy']));
         expect((await rank())[0].notMade).toBe('level');
+    });
+
+    test('what making it takes off the market is its inputs, but not what the shop sells', async () => {
+        const STAR = '/items/cheese_star';
+        game.data.itemDetailMap[STAR] = { hrid: STAR, name: 'Cheese Star', isTradable: true };
+        game.prices[STAR] = 50;
+        const { inputItems } = game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'];
+        inputItems.push({ itemHrid: STAR, count: 3 }, { itemHrid: '/items/coin', count: 100 });
+        const [row] = await rank();
+        expect(row.craftBuys).toEqual([
+            { itemHrid: '/items/cheese', count: 8 },
+            { itemHrid: STAR, count: 3 },
+        ]);
+        // Not enhanced, so nothing protects it
+        const made = at(row, 0).variants.find((variant) => variant.piece.via === 'make');
+        expect(made).toMatchObject({ copies: 0, crafted: 1, craftBuys: row.craftBuys });
+        game.data.shopItemDetailMap = {
+            '/shop_items/cheese_star': { itemHrid: STAR, costs: [{ itemHrid: '/items/coin', count: 60 }] },
+        };
+        expect((await rank())[0].craftBuys).toEqual([{ itemHrid: '/items/cheese', count: 8 }]);
+    });
+
+    test('an upgrade item priced by making it is not bought: what it is made of is', async () => {
+        const BASE = '/items/cheese_base';
+        game.data.itemDetailMap[BASE] = { hrid: BASE, name: 'Cheese Base', itemLevel: 1, isTradable: true };
+        const smith = '/actions/cheesesmithing/cheese_boots';
+        game.data.actionDetailMap[smith].upgradeItemHrid = BASE;
+        game.data.actionDetailMap['/actions/cheesesmithing/cheese_base'] = {
+            ...game.data.actionDetailMap[smith],
+            hrid: '/actions/cheesesmithing/cheese_base',
+            upgradeItemHrid: '',
+            inputItems: [{ itemHrid: '/items/cheese', count: 5 }],
+            outputItems: [{ itemHrid: BASE, count: 1 }],
+        };
+        _resetProductionIndex();
+        // Dear to buy, so the calculator makes it
+        game.settings.profitCalc_craftUpgradeItems = true;
+        game.prices[BASE] = 9_000_000;
+        expect((await rank())[0].craftBuys).toEqual([{ itemHrid: '/items/cheese', count: 13 }]);
+        game.prices[BASE] = 10;
+        expect((await rank())[0].craftBuys).toEqual([
+            { itemHrid: BASE, count: 1 },
+            { itemHrid: '/items/cheese', count: 8 },
+        ]);
     });
 
     test('with no price and no way to make it there is a reason, not a 0', async () => {

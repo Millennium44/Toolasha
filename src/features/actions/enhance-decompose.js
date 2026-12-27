@@ -228,6 +228,13 @@ export async function rankEnhanceDecompose({ levels, onProgress, isCurrent = () 
             });
         }
 
+        const craftBuys = canMake
+            ? copy.buys.filter(
+                  ({ itemHrid }) =>
+                      gameData.itemDetailMap[itemHrid]?.isTradable !== false && shopUnitPrice(itemHrid) === null
+              )
+            : [];
+
         const entries = [0, ...levels].map((level) => {
             const { decomposes, unpricedOutputs, flags } = decomposeChoices(item, level, setup);
             const run = level > 0 ? quoteRun(item.hrid, 0, canMake ? copy : null, level) : null;
@@ -238,7 +245,15 @@ export async function rankEnhanceDecompose({ levels, onProgress, isCurrent = () 
                       .flatMap((plan) => withShopCopies(plan, item.hrid, shop))
                 : [];
             return {
-                ...rateDecomposeLevel({ itemHrid: item.hrid, level, pieces, runs, decomposes, unpricedOutputs }),
+                ...rateDecomposeLevel({
+                    itemHrid: item.hrid,
+                    level,
+                    pieces,
+                    runs,
+                    decomposes,
+                    unpricedOutputs,
+                    craftBuys,
+                }),
                 ...flags,
             };
         });
@@ -252,6 +267,8 @@ export async function rankEnhanceDecompose({ levels, onProgress, isCurrent = () 
             actionHrid: recipe?.actionHrid ?? null,
             /** Why making it was not weighed against buying it, when a recipe exists */
             notMade: !recipe || canMake ? null : copy ? 'level' : 'unpriced',
+            /** What making one takes off the market */
+            craftBuys,
             entries,
         };
     }

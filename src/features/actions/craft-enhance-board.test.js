@@ -525,10 +525,10 @@ describe('ticked levels', () => {
         await flush();
         expect(shownLevel('sword')).toBe('+5');
         expect(figure('sword', 'hour').textContent).toBe('193.9K');
-        // Placed by +7 before the cap, so a figure no column shows says whose it is
+        // A figure no column shows is that level's too
         board.sort = 'unit';
         state.panel.render();
-        expect(rowOf('sword').querySelector('[data-ce-item-note]').textContent).toContain('Profit per item at +7');
+        expect(rowOf('sword').querySelector('[data-ce-item-note]').textContent).toBe(' Profit per item 5.2K');
     });
 
     test('an unpriced ticked level is never chosen, and marks the level that was', async () => {
@@ -778,6 +778,25 @@ describe('a failed ranking', () => {
         expect(state.rankCalls).toHaveLength(3);
         expect(text()).not.toContain('could not be computed');
         errorLog.mockRestore();
+    });
+});
+
+describe('the header', () => {
+    test('is the only place the columns are named, on a line of its own that stays in view and sorts', async () => {
+        await opened();
+        const head = $('.mwi-ce-head');
+        const labels = [...head.querySelectorAll('.mwi-ce-figure')].map((label) => label.textContent);
+        expect(labels).toEqual(['Cost', 'Sells for', 'Profit/h ▼', 'Sells/day']);
+        const cells = [...rowOf('sword').querySelectorAll('.mwi-ce-figure')];
+        expect(cells).toHaveLength(labels.length);
+        for (const cell of cells) expect(cell.textContent).toBe(cell.querySelector('.mwi-ce-value').textContent);
+        const css = $('style').textContent;
+        expect(css).toMatch(/\.mwi-ce-head \{ position: sticky/);
+        // The plain label is no higher than the buttons beside it
+        expect(css).toMatch(/\.mwi-ce-head > \.mwi-ce-figures \{[^}]*align-items: center/);
+        // From where it is, a press turns the order round
+        press('[data-ce-sort="hour"]');
+        expect($('[data-ce-sort="hour"]').textContent).toBe('Profit/h ▲');
     });
 });
 
@@ -1181,7 +1200,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(details('loss')).toContain('An hourly loss is not held to it');
     });
 
-    test('rows keep their uncapped order when volumes arrive', async () => {
+    test('rows are placed by the figure they show once volumes arrive, so the arrow points at a sorted column', async () => {
         state.rows = [row('sword'), row('axe', { target: level({ profitPerUnit: 100, profitPerHour: 3750 }) })];
         // Capped, the sword would earn far less than the axe
         state.volume = {
@@ -1189,8 +1208,43 @@ describe('profit per hour held to what the market trades', () => {
             '/items/axe': { unitsPerDay: 1e9, known: true },
         };
         await opened();
-        expect(names()).toEqual(['sword', 'axe']);
+        expect($('[data-ce-sort="hour"]').textContent).toBe('Profit/h ▼');
+        expect(names()).toEqual(['axe', 'sword']);
         expect(figure('sword', 'hour').textContent).toBe('0*');
+        // Not said to be sorted by another figure any more
+        openRow('sword');
+        expect(details('sword')).not.toContain('Sorting uses');
+        press('[data-ce-filters-toggle]');
+        press('[data-ce-profitable]');
+        expect(names()).toEqual(['axe']);
+        press('[data-ce-sort="hour"]');
+        press('[data-ce-profitable]');
+        expect(names()).toEqual(['sword', 'axe']);
+    });
+
+    test('sorted by profit at +0, that is held to its volume too, and says when it is not known', async () => {
+        const base = (profitPerUnit) => level({ level: 0, profitPerUnit, profitPerHour: profitPerUnit * 1000 });
+        state.rows = [row('sword', { base: base(9000) }), row('axe', { base: base(50) })];
+        state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
+        board.sort = 'base';
+        await opened();
+        const note = (name) => rowOf(name).querySelector('[data-ce-item-note]').textContent;
+        expect(names()).toEqual(['axe', 'sword']);
+        expect(note('sword')).toBe(' Profit/h at +0 9.0K');
+        expect(note('axe')).toBe(' Profit/h at +0 50.0K (sales a day not known)');
+    });
+
+    test('rows that sink bring others into the first ones, each looked up once', async () => {
+        state.rows = Array.from({ length: 60 }, (_, i) =>
+            row(`gear_${i}`, { target: level({ profitPerHour: 1e6 - i }) })
+        );
+        // None of the first 40 sells
+        for (let i = 0; i < 40; i++) state.volume[`/items/gear_${i}`] = { unitsPerDay: 0, known: true };
+        await opened();
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        expect(names()[0]).toBe('gear_40');
+        expect(new Set(state.volumeCalls).size).toBe(state.volumeCalls.length);
+        expect(state.volumeCalls).toContain('/items/gear_59:5');
     });
 
     test('+0 takes the row when its own capped figure earns more, and never before its volume is known', async () => {
@@ -1241,16 +1295,23 @@ describe('profit per hour held to what the market trades', () => {
         expect(names()).toEqual(['gains']);
     });
 
-    test('+0 stands in for ticked levels with no figure, which the level is marked for; the row stays last', async () => {
-        const base = level({ level: 0, profitPerHour: 9e9 });
+    test('+0 stands in for ticked levels with no figure only at a measured volume, placed and filtered by it', async () => {
+        const base = level({ level: 0, profitPerUnit: 9e6, profitPerHour: 9e9 });
         state.rows = [row('sword', { base, target: unpricedLevel(['sale']) }), row('axe')];
         await opened();
+        // Looked up and not measurable: no billions an hour
+        expect(shownLevel('sword')).toBe('+5');
+        expect(figure('sword', 'hour').textContent).toBe('—');
+        expect(figure('sword', 'hour').title).toContain('open the row');
         expect(names()).toEqual(['axe', 'sword']);
-        expect(shownLevel('sword')).toBe('+0*');
-        expect(figure('sword', 'hour').title).toContain('The row is placed last');
+        press('[data-ce-filters-toggle]');
+        press('[data-ce-profitable]');
+        expect(names()).toEqual(['axe']);
         board.volumes.set('/items/sword:0', { unitsPerDay: 24, known: true });
         state.panel.render();
-        expect(names()).toEqual(['axe', 'sword']);
+        expect(shownLevel('sword')).toBe('+0*');
+        expect(figure('sword', 'hour').textContent).toBe('9.0M*');
+        expect(names()).toEqual(['sword', 'axe']);
         openRow('sword');
         expect(details('sword')).toContain('No ticked level has a full figure');
     });

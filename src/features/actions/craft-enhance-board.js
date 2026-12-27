@@ -28,7 +28,7 @@
  * ## Volume is asked for visible rows only
  *
  * Daily volume reads the pooled market history that is already set up, one lookup per row and ticked level, and one
- * for +0 where that can be sold, so it is requested for the rows currently on screen and cached per item and level. A volume that
+ * for +0 where that can be sold, so it is requested for the first rows in the order and cached per item and level. A volume that
  * could not be measured is "?", apart from a measured 0. A closed row past the first {@link VOLUME_ROWS} is never
  * asked for: it reads "?" too rather than "…" for a lookup that is not coming.
  */
@@ -64,6 +64,7 @@ import {
     DECOMPOSE_HIDDEN_VIEW,
     DECOMPOSE_ORDERS,
     EnhanceDecomposeView,
+    SCARCE_NOTE,
     startsDescending,
 } from './enhance-decompose-view.js';
 import {
@@ -109,11 +110,6 @@ const VOLUME_ROWS = 40;
 const NOT_LOOKED_UP_NOTE =
     `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
     'held to what the market trades.';
-
-/** Why a row showing +0 is placed and filtered as one with no figure */
-const STANDS_IN_NOTE =
-    'No ticked level has a figure, so +0 is shown instead. The row is placed last and left out of Profitable only, as ' +
-    'one with no price.';
 
 /** The table's figure columns; the volume is not a sort key */
 const COLUMNS = [
@@ -655,9 +651,8 @@ class CraftEnhanceBoard {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
                 'Each row is its best ticked level, or +0 when that earns more; tap it for the rest. Sorted by ' +
-                `${label}${this.sort === 'base' ? '' : ' at the best ticked level'}, before the market volume is counted` +
-                `${this.sort === 'base' ? '' : ' (a +0 row by the figure it shows)'}. ` +
-                ' "—": a price is missing. "*": see why in the row.';
+                `${label} as shown; rows can move while the traded volumes are looked up. ` +
+                '"—": a price is missing. "*": see why in the row.';
         }
         return status;
     }
@@ -966,28 +961,33 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * The row as the window ranks it: `target` is its best ticked level before the market volume is counted, so rows
-     * do not change places as volumes arrive. With no ticked level priced it is the lowest one, which says why, and the row
-     * goes last. A row that shows +0 because it earns more is ranked by that figure as shown, held to its volume;
-     * +0 is never ranked by an uncapped one, which would outrank everything.
+     * The row as the window ranks and filters it: `target` is the level it shows with the figures it shows, held to the
+     * market once that is measured, so the order and Profitable only never disagree with the screen. With nothing to show
+     * it is the lowest ticked level, which says why, and the row goes last. `base` is held to its volume the same way.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @returns {Object}
      */
     rankedRow(row, ticked) {
-        const { best } = bestLevelByVolume(row.sweep || [], ticked, () => undefined);
-        if (best) {
-            const shown = this.shownLevel(row, ticked, (level) => this.volumes.get(`${row.itemHrid}:${level}`)).best;
-            if (shown.level === 0) return { ...row, target: { ...shown.entry, profitPerHour: shown.profitPerHour } };
-        }
-        const entry = sweepEntry(row, best?.level ?? ticked.find((level) => sweepEntry(row, level)));
-        return { ...row, target: entry ?? row.target };
+        const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
+        const { best } = this.shownLevel(row, ticked, volumeOf);
+        const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
+        return {
+            ...row,
+            target: best
+                ? { ...best.entry, level: best.level, profitPerHour: best.profitPerHour }
+                : (sweepEntry(
+                      row,
+                      ticked.find((level) => sweepEntry(row, level))
+                  ) ?? row.target),
+            base: plain ? { ...row.base, profitPerHour: plain.profitPerHour } : row.base,
+        };
     }
 
     /**
      * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
-     * unenhanced earns more. +0 is far quicker to make, so without a measured volume to hold it to it only stands in
-     * for ticked levels that have no figure.
+     * unenhanced earns more. +0 is far quicker to make, so its hour is never shown without a measured volume to hold it
+     * to: it would read billions, and outrank everything.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
@@ -995,7 +995,7 @@ class CraftEnhanceBoard {
      */
     shownLevel(row, ticked, volumeOf) {
         const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
-        if (best && volumeOf(0)?.known !== true) return { best, entries };
+        if (volumeOf(0)?.known !== true) return { best, entries };
         const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
         return { best: plain && !(best?.profitPerHour >= plain.profitPerHour) ? plain : best, entries };
     }
@@ -1070,7 +1070,8 @@ class CraftEnhanceBoard {
     drawDecomposeTable(wrap) {
         const view = this.decompose;
         const hidden = new Set(this.prefs.hiddenItems(DECOMPOSE_HIDDEN_VIEW));
-        const arranged = view.arranged({ skillHrid: this.skillHrid, query: this.query, hidden });
+        const volumeOf = (itemHrid) => this.volumes.get(`${itemHrid}:0`);
+        const arranged = view.arranged({ skillHrid: this.skillHrid, query: this.query, hidden, volumeOf });
         if (!arranged.length) {
             const empty = element(
                 'div',
@@ -1091,15 +1092,27 @@ class CraftEnhanceBoard {
                     },
                 })
             );
+            let below = false;
             arranged.slice(0, MAX_ROWS).forEach((row, index) => {
                 const { itemHrid } = row;
                 const open = this.opened.has(itemHrid);
                 const asked = open || index < VOLUME_ROWS;
-                // Only the +0 piece is bought, whatever level it goes to
-                if (asked) this.requestVolume(itemHrid, 0);
+                // The +0 piece, whatever level it goes to, and what it is made of when it can be made
+                if (asked) {
+                    for (const hrid of [itemHrid, ...(row.craftBuys ?? []).map((buy) => buy.itemHrid)]) {
+                        this.requestVolume(hrid, 0);
+                    }
+                }
+                if (!below && view.placedLast(row, volumeOf)) {
+                    below = true;
+                    const line = element('div', 'mwi-ce-note', SCARCE_NOTE);
+                    line.setAttribute('data-ce-scarce', 'true');
+                    line.style.padding = '10px 0 4px';
+                    wrap.appendChild(line);
+                }
                 wrap.appendChild(
                     view.drawRow(row, {
-                        volume: this.volumes.get(`${itemHrid}:0`),
+                        volumeOf,
                         asked,
                         open,
                         onToggle: () => {
@@ -1168,18 +1181,22 @@ class CraftEnhanceBoard {
         const volume = volumeOf(level);
         const asked = open || index < VOLUME_ROWS;
 
-        // Shown for want of a ticked figure: not what the row is placed by
-        const standsIn = best?.level === 0 && ranked.level !== 0;
         const marks = figureMarks(row, shown);
         const cost =
             Number.isFinite(shown.craftCostPerUnit) && Number.isFinite(shown.enhanceCost)
                 ? shown.craftCostPerUnit + shown.enhanceCost
                 : null;
-        const missing = reasonText(shown);
+        const missing = [
+            reasonText(shown),
+            !best && sweepEntry(row, 0)?.status === 'ok'
+                ? 'It can be sold at +0, but not at a rate that is known: open the row.'
+                : '',
+        ]
+            .filter(Boolean)
+            .join('\n');
         const why = [
             held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
-            standsIn ? STANDS_IN_NOTE : '',
             best && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
@@ -1199,8 +1216,7 @@ class CraftEnhanceBoard {
         // A ticked level nobody can price could be the better one: the level says that it was not compared
         const unrated = entries.filter((item) => item.entry.status !== 'ok').map((item) => `+${item.level}`);
         const sorted = SORTS.find(([key]) => key === this.sort);
-        const extra =
-            COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted, level);
+        const extra = COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted);
         return itemRow({
             id: row.actionHrid,
             itemHrid: row.itemHrid,
@@ -1208,12 +1224,7 @@ class CraftEnhanceBoard {
             note: [row.levelMet ? '' : `✗ needs ${row.requiredLevel}`, extra].filter(Boolean).join(' · '),
             noteBad: !row.levelMet,
             levelText: `+${level}${best && unrated.length ? '*' : ''}`,
-            levelWhy: [
-                best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
-                standsIn ? STANDS_IN_NOTE : '',
-            ]
-                .filter(Boolean)
-                .join('\n'),
+            levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
             columns: COLUMNS,
             figures,
             open,
@@ -1236,10 +1247,9 @@ class CraftEnhanceBoard {
      * The figure the table is sorted by, when no column shows it.
      * @param {Object} row - A row from {@link rankedRow}
      * @param {[string, string]} sorted - The sort's key and label
-     * @param {number} shownLevel - The level the row's figures are for
      * @returns {string}
      */
-    sortNote(row, [key, label], shownLevel) {
+    sortNote(row, [key, label]) {
         const value = {
             unit: row.target.profitPerUnit,
             craft: row.target.craftCostPerUnit,
@@ -1247,8 +1257,9 @@ class CraftEnhanceBoard {
             enhanceXp: row.target.enhanceXpPerHour,
             base: row.base?.profitPerHour,
         }[key];
-        const elsewhere = key !== 'base' && row.target.level !== shownLevel ? ` at +${row.target.level}` : '';
-        return `${label}${elsewhere} ${goldText(value)}`;
+        // Not held to the market: said here, since this sort is the one place such a figure is on a closed row
+        const free = key === 'base' && value > 0 && !this.volumes.get(`${row.itemHrid}:0`)?.known;
+        return `${label} ${goldText(value)}${free ? ' (sales a day not known)' : ''}`;
     }
 
     /**

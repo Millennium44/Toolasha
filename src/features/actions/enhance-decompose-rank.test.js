@@ -14,6 +14,7 @@ const {
     bestPaced,
     bestTickedLevel,
     costPerXp,
+    isScarce,
     lossChance,
     paceVariant,
     rateDecomposeLevel,
@@ -165,7 +166,7 @@ describe('when every choice loses', () => {
             decomposes: [decompose({ onSuccess: 0, xp: 36 })],
         });
         expect(entry.best.run.selfCopyCrafts).toBeUndefined();
-        const paced = bestPaced(entry, { known: true, unitsPerDay: 20 });
+        const paced = bestPaced(entry, () => ({ known: true, unitsPerDay: 20 }));
         expect(paced.variant.run.selfCopyCrafts).toBe(1.26);
         expect(paced.capped).toBe(false);
         expect(costPerXp(paced.variant)).toBeCloseTo(100.1, 1);
@@ -174,7 +175,7 @@ describe('when every choice loses', () => {
     test('a way that is at a standstill is not cheap XP', () => {
         const entry = rate({ pieces: [buy(4000), make(9000, 60)] });
         expect(entry.best.piece.via).toBe('buy');
-        expect(bestPaced(entry, { known: true, unitsPerDay: 0 }).variant.piece.via).toBe('make');
+        expect(bestPaced(entry, () => ({ known: true, unitsPerDay: 0 })).variant.piece.via).toBe('make');
     });
 
     test('XP that is not lost on costs nothing, and a loss that teaches nothing has no price', () => {
@@ -193,7 +194,7 @@ describe('copies the coin shop sells', () => {
         costStdDev: 50,
         costMinimum: 100,
     });
-    const slow = { known: true, unitsPerDay: 96 };
+    const slow = () => ({ known: true, unitsPerDay: 96 });
 
     test('are not held to the market, at the shop’s price', () => {
         // The market’s 100 is dearer: only the shop is left
@@ -224,7 +225,7 @@ describe('copies the coin shop sells', () => {
 
 describe('the pace the market allows', () => {
     // A quarter of 96 a day is 1 an hour
-    const thin = { known: true, unitsPerDay: 96 };
+    const thin = () => ({ known: true, unitsPerDay: 96 });
 
     test('holds every hourly figure to the copies that can be bought', () => {
         const { best } = rate();
@@ -245,13 +246,53 @@ describe('the pace the market allows', () => {
     });
 
     test('a measured 0 stops it, a loss included; an unknown or missing volume does not', () => {
-        const none = { known: true, unitsPerDay: 0 };
+        const none = () => ({ known: true, unitsPerDay: 0 });
         expect(paceVariant(rate().best, none)).toMatchObject({ capped: true, netPerHour: 0 });
         const loss = paceVariant(rate({ pieces: [buy(9000)] }).best, none);
         expect(Object.is(loss.netPerHour, 0)).toBe(true);
         for (const volume of [undefined, { known: false, unitsPerDay: 0 }]) {
-            expect(paceVariant(rate().best, volume).capped).toBe(false);
+            expect(paceVariant(rate().best, () => volume).capped).toBe(false);
         }
+    });
+
+    describe('what a made piece is made of', () => {
+        const BASE = '/items/base';
+        const HIDE = '/items/hide';
+        const craftBuys = [
+            { itemHrid: BASE, count: 1 },
+            { itemHrid: HIDE, count: 10 },
+        ];
+        const made = (over = {}) => rate({ pieces: [make(1000, 40)], craftBuys, ...over });
+        const trades = (perDay) => (hrid) =>
+            hrid in perDay ? { known: true, unitsPerDay: perDay[hrid] } : { known: false, unitsPerDay: 0 };
+
+        test('holds it back as the item itself does a bought one', () => {
+            // None of the base trades, so none can be made, however many of the item itself do
+            const paced = paceVariant(made().best, trades({ [BOOTS]: 1e6, [BASE]: 0, [HIDE]: 1e6 }));
+            expect(paced).toMatchObject({ capped: true, netPerHour: 0, scarcest: { itemHrid: BASE } });
+            expect(isScarce(paced)).toBe(true);
+        });
+
+        test('goes by the scarcest of it, for as many as each takes', () => {
+            // A quarter of 240 hides a day is 60: 6 a day, 0.25 an hour. The base would allow 24
+            const paced = paceVariant(made().best, trades({ [BOOTS]: 0, [BASE]: 96, [HIDE]: 240 }));
+            expect(paced.unitsPerHour).toBeCloseTo(0.25);
+            expect(paced.scarcest).toMatchObject({ itemHrid: HIDE, count: 10 });
+            expect(isScarce(paced)).toBe(false);
+        });
+
+        test('counts the copies made to protect it too, and one not measured holds nothing', () => {
+            const protecting = run({ protectFrom: 2, protectionItemHrid: BOOTS, protections: 3, selfCopyCrafts: 3 });
+            const entry = made({ runs: [protecting] });
+            expect(paceVariant(entry.best, trades({ [BASE]: 96 })).unitsPerHour).toBeCloseTo(0.25);
+            expect(paceVariant(entry.best, trades({}))).toMatchObject({ capped: false, scarcest: null });
+        });
+
+        test('a dearer way that takes less of the market is kept, and wins once its rival cannot be done', () => {
+            const entry = rate({ pieces: [make(1000, 1), buy(1100)], craftBuys });
+            expect(entry.best.piece.via).toBe('make');
+            expect(bestPaced(entry, trades({ [BOOTS]: 1e6, [BASE]: 0 })).variant.piece.via).toBe('buy');
+        });
     });
 
     test('making it wins once too few can be bought', () => {
@@ -333,6 +374,40 @@ describe('the rows', () => {
             'none',
         ]);
         expect(arrange(rows, { ...by, descending: true })).toEqual(['dear', 'cheap', 'small gain', 'big gain', 'none']);
+    });
+
+    describe('once the market is measured', () => {
+        const rows = [
+            row('big', { 5: 9000 }),
+            row('small', { 5: 1600 }),
+            row('dear', { 5: 0 }),
+            row('none', { 5: null }),
+        ];
+        for (const { entries, itemHrid } of rows) {
+            for (const entry of entries) for (const variant of entry.variants) variant.itemHrid = itemHrid;
+        }
+        const perDay = { '/items/big': 3, '/items/small': 96, '/items/dear': 96 };
+        const volumeOf = (hrid) => (hrid in perDay ? { known: true, unitsPerDay: perDay[hrid] } : undefined);
+
+        test('one it supplies less than one a day of comes after every other by the price of XP, either way', () => {
+            // A quarter of 3 a day is less than one, though it still nets most of an hour's worth
+            const by = { sort: 'xpCost', levels: [5], volumeOf };
+            expect(arrange(rows, { ...by, descending: false })).toEqual(['small', 'dear', 'big', 'none']);
+            expect(arrange(rows, { ...by, descending: true })).toEqual(['dear', 'small', 'big', 'none']);
+        });
+
+        test('the other orders and Profitable only go by the figure shown', () => {
+            expect(arrange(rows, { levels: [5], volumeOf: undefined })).toEqual(['big', 'small', 'dear', 'none']);
+            perDay['/items/big'] = 0;
+            expect(arrange(rows, { levels: [5], volumeOf })).toEqual(['small', 'big', 'dear', 'none']);
+            expect(arrange(rows, { levels: [5], volumeOf, profitableOnly: true })).toEqual(['small']);
+            expect(arrange(rows, { levels: [5], volumeOf, sort: 'enhanceXp' })).toEqual([
+                'dear',
+                'small',
+                'big',
+                'none',
+            ]);
+        });
     });
 
     test('are filtered by skill and by name', () => {

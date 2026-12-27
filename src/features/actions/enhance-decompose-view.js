@@ -17,8 +17,9 @@ import {
     bestTickedLevel,
     costPerXp,
     entryAt,
+    isScarce,
     lossChance,
-    paceVariant,
+    marketNeeds,
 } from './enhance-decompose-rank.js';
 import { planNote, shareText } from './craft-enhance-details.js';
 import {
@@ -46,7 +47,12 @@ export const DECOMPOSE_COLUMNS = [
     { key: 'enhanceXp', label: 'Enh. XP/h' },
     // The smaller of the two XPs, so the one a phone leaves to the opened row
     { key: 'alchemyXp', label: 'Alch. XP/h', wide: true },
-    { key: 'volume', label: 'Buy/day', sort: false },
+    {
+        key: 'volume',
+        label: 'Buy/day',
+        sort: false,
+        title: 'How many a day your share of the market covers: the item when it is bought, what it is made of when made.',
+    },
 ];
 
 /** Every order this table offers */
@@ -87,6 +93,11 @@ function xpCostText(variant) {
 
 const plainName = (hrid) => (hrid || '').split('/').pop().replace(/_/g, ' ');
 const percent = (fraction) => `${Math.round(fraction * 1000) / 10}%`;
+/** @returns {string} What it takes that has no measured volume; empty when all of it has */
+const unmeasuredNote = (hrids) =>
+    hrids.length
+        ? `Traded volume could not be measured (not a measured 0), so nothing is held to it: ${hrids.map(plainName).join(', ')}.`
+        : '';
 const whyMissing = (entry) => entry.reasons.map((reason) => REASONS[reason]).join('; ');
 
 /**
@@ -101,6 +112,37 @@ function marksOf(entry, { piece, run }) {
         cost,
         net: cost || Boolean(piece.partial || entry.estimatedOutputs.length || entry.unpricedBonus.length),
     };
+}
+
+/** What the line above the rows the market cannot supply says */
+export const SCARCE_NOTE =
+    'Below: the market sells you less than one a day of the item, or of what it is made of, so these come last ' +
+    'whatever their cost.';
+
+/**
+ * How many a day the player's share of the market covers, the way the row shows.
+ * @param {Object} row - A ranking row
+ * @param {Object|null} paced - From paceVariant; null when no ticked level has a figure
+ * @param {Function} volumeOf - What trades at +0
+ * @param {boolean} asked - Whether it is looked up
+ * @returns {{figure: Object, unmeasured: string[]}} `unmeasured` is what it takes that could not be measured
+ */
+function supplyFigure(row, paced, volumeOf, asked) {
+    if (!paced) {
+        const figure = volumeFigure('volume', volumeOf(row.itemHrid), asked, (units) => units * liquidityShare());
+        return { figure, unmeasured: [] };
+    }
+    const needs = marketNeeds(paced.variant);
+    if (!needs.length) return { figure: { key: 'volume', text: '∞', state: 'known' }, unmeasured: [] };
+    const missing = needs.filter(({ itemHrid }) => !volumeOf(itemHrid)?.known).map(({ itemHrid }) => itemHrid);
+    const landed = missing.filter((itemHrid) => volumeOf(itemHrid));
+    const { scarcest } = paced;
+    if (!scarcest) {
+        const all = landed.length === missing.length;
+        return { figure: volumeFigure('volume', all ? { known: false } : undefined, asked), unmeasured: landed };
+    }
+    const figure = volumeFigure('volume', { known: true, unitsPerDay: scarcest.perHour * 24 }, asked);
+    return { figure: { ...figure, marked: landed.length > 0 }, unmeasured: landed };
 }
 
 export class EnhanceDecomposeView {
@@ -191,16 +233,16 @@ export class EnhanceDecomposeView {
         return (
             'Buy or make it, enhance it, decompose it: both skills’ time is in every hour. Each row is its best ' +
             'ticked level (when all lose, the cheapest XP; within 5%, the faster one); tap it for the rest. ' +
-            `Sorted by ${label}, before the market volume is counted. ` +
+            `Sorted by ${label} as shown; rows can move while the traded volumes are looked up. ` +
             '"—": a price is missing. "*": see why in the row.'
         );
     }
 
     /**
-     * @param {{skillHrid: string|null, query: string, hidden: Set<string>}} filters - The window's
+     * @param {{skillHrid: string|null, query: string, hidden: Set<string>, volumeOf: Function}} filters - The window's
      * @returns {Array<Object>} The rows to draw, in order
      */
-    arranged({ skillHrid, query, hidden }) {
+    arranged({ skillHrid, query, hidden, volumeOf }) {
         return arrangeDecomposeRows(
             (this.rows || []).filter((row) => !hidden.has(row.itemHrid)),
             {
@@ -210,35 +252,49 @@ export class EnhanceDecomposeView {
                 profitableOnly: this.profitableOnly,
                 skillHrid,
                 query,
+                volumeOf,
             }
         );
     }
 
     /**
      * @param {Object} row - A ranking row
+     * @param {Function} volumeOf - What trades at +0
+     * @returns {boolean} Whether it is placed after the others for want of supply
+     */
+    placedLast(row, volumeOf) {
+        const paced = this.sort === 'xpCost' ? bestTickedLevel(row, this.host.ticked(), volumeOf)?.paced : null;
+        return Boolean(paced && isScarce(paced));
+    }
+
+    /**
+     * @param {Object} row - A ranking row
      * @param {Object} state - What the window knows about it
-     * @param {Object|undefined} state.volume - What trades of it at +0
+     * @param {Function} state.volumeOf - What trades of an item at +0
      * @param {boolean} state.asked - Whether that is looked up
      * @param {boolean} state.open - Whether the row is opened
      * @param {Function} state.onToggle - Open or close it
      * @param {Function|null} state.onHide - Hide it
      * @returns {HTMLElement}
      */
-    drawRow(row, { volume, asked, open, onToggle, onHide }) {
+    drawRow(row, { volumeOf, asked, open, onToggle, onHide }) {
         const ticked = this.host.ticked();
-        const best = bestTickedLevel(row, ticked, volume);
+        const best = bestTickedLevel(row, ticked, volumeOf);
         const level = best?.level ?? ticked[0];
         const entry = entryAt(row, level);
         const variant = best?.paced.variant ?? null;
         const marks = variant ? marksOf(entry, variant) : {};
         const capped = Boolean(best?.paced.capped);
+        const { figure: supply, unmeasured } = supplyFigure(row, best?.paced ?? null, volumeOf, asked);
+        const notMeasured = unmeasuredNote(unmeasured);
         const why = !best
             ? entry
                 ? `No figure: ${whyMissing(entry)}.`
                 : ''
             : [
-                  capped ? this.cappedNote(best.paced, volume) : '',
-                  !volume && !asked && variant.copies > 0
+                  capped ? this.cappedNote(best.paced, row.itemHrid) : '',
+                  notMeasured,
+                  supply.state === 'not-asked'
                       ? 'Traded volume is looked up for the first rows and for opened ones, so this is not held to it.'
                       : '',
                   marks.net ? 'Rests on an estimated or partial figure: open the row.' : '',
@@ -270,26 +326,28 @@ export class EnhanceDecomposeView {
                 hourly('net', best?.paced.netPerHour, true),
                 hourly('enhanceXp', best?.paced.enhanceXpPerHour, false),
                 hourly('alchemyXp', best?.paced.alchemyXpPerHour, false),
-                volumeFigure('volume', volume, asked, (units) => units * liquidityShare()),
+                { ...supply, why: notMeasured },
             ],
             open,
             onToggle,
             onHide,
-            details: () => this.drawDetails(row, ticked, best?.level ?? null, volume),
+            details: () => this.drawDetails(row, ticked, best?.level ?? null, volumeOf),
         });
     }
 
     /**
      * @param {Object} paced - From paceVariant, held back by the market
-     * @param {Object} volume - What trades at +0
+     * @param {string} itemHrid - The row's item
      * @returns {string}
      */
-    cappedNote({ variant, unitsPerHour }, volume) {
+    cappedNote({ variant, unitsPerHour, scarcest }, itemHrid) {
         const round = (value) => Math.round(value * 100) / 100;
+        const { count, volume } = scarcest;
+        const what = scarcest.itemHrid === itemHrid ? '' : ` of the ${plainName(scarcest.itemHrid)} it is made of`;
         return (
-            `Capped by the market: about ${round(volume.unitsPerDay)} trade a day at +0, and your ${shareText()} share ` +
-            `makes ${round(unitsPerHour)} an hour, fewer than the ${round(variant.unitsPerHour)} you could do ` +
-            `(${round(variant.copies)} bought for each). Uncapped: ${goldText(variant.netPerHour)} an hour.`
+            `Capped by the market: about ${round(volume.unitsPerDay)}${what} trade a day at +0, and your ${shareText()} ` +
+            `share makes ${round(unitsPerHour)} an hour, fewer than the ${round(variant.unitsPerHour)} you could do ` +
+            `(${round(count)} bought for each). Uncapped: ${goldText(variant.netPerHour)} an hour.`
         );
     }
 
@@ -297,10 +355,11 @@ export class EnhanceDecomposeView {
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {number|null} bestLevel - The level the closed row shows
-     * @param {Object|undefined} volume - What trades of it at +0
+     * @param {Function} volumeOf - What trades of an item at +0
      * @returns {HTMLElement}
      */
-    drawDetails(row, ticked, bestLevel, volume) {
+    drawDetails(row, ticked, bestLevel, volumeOf) {
+        const volume = volumeOf(row.itemHrid);
         const box = element('div');
         box.style.cssText = 'display: flex; flex-direction: column; gap: 6px; padding: 4px 0 10px;';
         const cards = element('div', 'mwi-ce-cards');
@@ -308,7 +367,7 @@ export class EnhanceDecomposeView {
             const entry = entryAt(row, level);
             if (!entry) continue;
             const title = `+${level}${level === bestLevel ? ' · best ticked' : level === 0 ? ' · not enhanced' : ''}`;
-            cards.appendChild(levelCard({ title, level, ...this.levelDetails(entry, volume) }));
+            cards.appendChild(levelCard({ title, level, ...this.levelDetails(entry, volumeOf, row.itemHrid) }));
         }
         const go = controlButton('Open the item', () => navigateToItem(row.itemHrid));
         go.setAttribute('data-ce-open-item', row.itemHrid);
@@ -316,7 +375,7 @@ export class EnhanceDecomposeView {
         const share = volume?.known
             ? `About ${formatKMB(Math.round(volume.unitsPerDay))} trade a day at +0; ${shareText()} of that is yours to buy.`
             : volume
-              ? 'Traded volume could not be measured (not a measured 0), so nothing is held to it.'
+              ? unmeasuredNote([row.itemHrid])
               : '';
         box.append(
             cards,
@@ -326,7 +385,11 @@ export class EnhanceDecomposeView {
                     unpriced: 'Making it could not be priced, so it was not compared.',
                 }[row.notMade] ?? '',
                 share,
-                'What you hold is not counted, and only the volume of the item itself holds a figure back.',
+                this.placedLast(row, volumeOf)
+                    ? 'The market sells you less than one a day of it, or of what it is made of, so it comes last.'
+                    : '',
+                'What you hold is not counted. The volume of the item holds a figure back, and that of what it is made of ' +
+                    'when it is made; what enhancing uses does not.',
                 bestLevel === null ? 'No ticked level has a full figure.' : '',
             ]),
             go
@@ -336,11 +399,12 @@ export class EnhanceDecomposeView {
 
     /**
      * @param {Object} entry - A level of a ranking row
-     * @param {Object|undefined} volume - What trades of the item at +0
+     * @param {Function} volumeOf - What trades of an item at +0
+     * @param {string} itemHrid - The row's item
      * @returns {{pairs: Array<[string, string]>, notes: string[]}}
      */
-    levelDetails(entry, volume) {
-        const paced = bestPaced(entry, volume);
+    levelDetails(entry, volumeOf, itemHrid) {
+        const paced = bestPaced(entry, volumeOf);
         if (!paced) {
             const names = entry.unpricedOutputs.map(plainName).join(', ');
             return {
@@ -352,7 +416,7 @@ export class EnhanceDecomposeView {
         const { piece, run, decompose } = variant;
         const enhanced = entry.level > 0;
         const loss = lossChance(variant);
-        const uncapped = paceVariant(entry.best, undefined);
+        const unmeasured = marketNeeds(variant).map((need) => need.itemHrid);
         const pairs = [
             [VIA[piece.via], goldText(piece.cost)],
             ...(enhanced ? [['Enhancing, with its drinks', goldText(run.cost)]] : []),
@@ -371,8 +435,9 @@ export class EnhanceDecomposeView {
         ];
         const copies = Number(run.selfCopyCrafts) || 0;
         const notes = [
-            paced.capped ? this.cappedNote(paced, volume) : '',
-            variant !== uncapped.variant ? 'Shown the way that is best once the market volume is counted.' : '',
+            paced.capped ? this.cappedNote(paced, itemHrid) : '',
+            unmeasuredNote(unmeasured.filter((hrid) => volumeOf(hrid)?.known === false)),
+            variant !== entry.best ? 'Shown the way that is best once the market volume is counted.' : '',
             enhanced ? planNote({ ...run, forTheHour: false }) : '',
             copies > 0 ? `About ${Math.round(copies * 100) / 100} copies of it are made to protect it.` : '',
             `Decomposes ${percent(decompose.successRate)} of the time with ` +
