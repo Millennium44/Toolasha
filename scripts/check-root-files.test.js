@@ -45,7 +45,7 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-describe('root-file pre-commit check', { timeout: 20_000 }, () => {
+describe('root-file pre-commit check', { timeout: 60_000 }, () => {
     test('allows an empty index', () => {
         expect(check().status).toBe(0);
     });

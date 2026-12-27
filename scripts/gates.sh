@@ -98,6 +98,8 @@ step 'Tests'
 # ending its output with an isolate hint: a failed run showed nothing to act on.
 # The filter's exit status is ignored and Vitest's own is kept, so a failure still stops the gates.
 tests_log=$(mktemp)
+# scripts/share-machine.mjs: other test runs on this machine make way for this one
+export TOOLLENNIUM_GATES=1
 # Nothing printed for GATES_SILENCE_LIMIT minutes (default 10): the run is killed and the gate fails, freeing the lock.
 export GATES_SILENCE_SECONDS=$((${GATES_SILENCE_LIMIT:-10} * 60))
 set +e
@@ -112,17 +114,14 @@ if gates_crashed "$tests_status" "$tests_log"; then
     tests_status=$?
 fi
 # A test that only timed out under load passes on its own (2026-11-18, the talisman reroll solver at 5 s cost a whole
-# gates rerun). When every failure is a timeout, run just those files once more; any other failure stands.
-if [ "$tests_status" -ne 0 ]; then
-    failed=$(grep -oE '^ *Tests +[0-9]+ failed' "$tests_log" | grep -oE '[0-9]+' | head -1)
-    timeouts=$(grep -c 'Error: Test timed out in' "$tests_log" || true)
-    if [ -n "$failed" ] && [ "$failed" -gt 0 ] && [ "$timeouts" -eq "$failed" ]; then
-        timed_out_files=$(grep -E '^ *FAIL ' "$tests_log" | sed -E 's/^ *FAIL +(\|[^|]*\| +)?([^ >]+).*/\2/' | sort -u)
-        echo "Only timeouts failed ($failed); running those files once more: $timed_out_files"
-        # shellcheck disable=SC2086
-        gates_run_watched "$tests_log" "$VITEST" run $timed_out_files
-        tests_status=$?
-    fi
+# gates rerun). When every failure is a timeout, a test's or a hook's, run just those files once more; any other
+# failure stands.
+if [ "$tests_status" -ne 0 ] && gates_only_timeouts "$tests_log"; then
+    timed_out_files=$(grep -E '^ *FAIL ' "$tests_log" | sed -E 's/^ *FAIL +(\|[^|]*\| +)?([^ >]+).*/\2/' | sort -u)
+    echo "Only timeouts failed; running those files once more: $timed_out_files"
+    # shellcheck disable=SC2086
+    gates_run_watched "$tests_log" "$VITEST" run $timed_out_files
+    tests_status=$?
 fi
 set -e
 grep -E '^ *(FAIL|×) |^ *(Test Files|Tests) ' "$tests_log" || true

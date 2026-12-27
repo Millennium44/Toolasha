@@ -13,6 +13,19 @@ gates_crashed() {
     grep -qE 'Native stack trace|FATAL ERROR|Worker exited unexpectedly|Fatal error in|Check failed|#FailureMessage Object' "$log"
 }
 
+# gates_only_timeouts <log-file>
+# True when a finished run failed on time limits alone, a test's or a hook's (beforeAll and the like). Vitest prints
+# one or more FAIL lines, then the error they share: every such error must be a timeout, and nothing may have been
+# thrown outside a test.
+gates_only_timeouts() {
+    ! grep -qE 'Unhandled (Errors?|Rejection)|Uncaught Exception' "$1" || return 1
+    awk '
+        /^ *FAIL / { waiting = 1; next }
+        waiting && NF { seen = 1; waiting = 0; if ($0 !~ /Error: (Test|Hook) timed out in/) other = 1 }
+        END { exit !(seen && !other && !waiting) }
+    ' "$1"
+}
+
 # gates_write_stamp
 # Records that the gates passed on this checkout's HEAD: a file named after the sha in the git common dir's
 # gates-passed/ (shared by every worktree), so guard-bash can refuse a PR or a push to main on a head that never

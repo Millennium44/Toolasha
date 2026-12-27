@@ -8,6 +8,9 @@ const LIB = resolve(import.meta.dirname, 'gates-lib.sh').replace(/\\/g, '/');
 
 const sh = (script, cwd) => spawnSync('bash', ['-c', script], { encoding: 'utf8', cwd });
 
+// Each step waits for the one before it to be seen, never a fixed second: a loaded machine takes longer
+const UNTIL_OK = 'until_ok() { for _ in $(seq 1 400); do eval "$1" && return 0; sleep 0.1; done; return 1; };';
+
 /** Exit status of `gates_crashed <status> <log>` for a log with this text. */
 function crashed(status, text) {
     const dir = mkdtempSync(join(tmpdir(), 'gates-lib-'));
@@ -30,7 +33,7 @@ const NATIVE_CRASH = [
     ' 1: node::Abort',
 ].join('\n');
 
-describe('gates_crashed', { timeout: 20_000 }, () => {
+describe('gates_crashed', { timeout: 60_000 }, () => {
     it('retries a V8 native crash that printed no summary (exit 3)', () => {
         expect(crashed(3, NATIVE_CRASH)).toBe(true);
     });
@@ -53,7 +56,46 @@ describe('gates_crashed', { timeout: 20_000 }, () => {
     });
 });
 
-describe('gates_write_stamp', { timeout: 20_000 }, () => {
+/** Whether `gates_only_timeouts <log>` holds for a log with this text. */
+function onlyTimeouts(text) {
+    const dir = mkdtempSync(join(tmpdir(), 'gates-lib-'));
+    try {
+        const log = join(dir, 'log.txt').replace(/\\/g, '/');
+        writeFileSync(log, text);
+        return sh(`. "${LIB}"; gates_only_timeouts "${log}"`).status === 0;
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+describe('gates_only_timeouts', { timeout: 60_000 }, () => {
+    const TEST =
+        ' FAIL  |threads| src/a.test.js > a > b\nTestTimeoutError: Test timed out in 30000ms.\nIf this is a long';
+    const HOOK = ' FAIL  |threads| scripts/b.test.js > b\nHookTimeoutError: Hook timed out in 30000ms.\n';
+    const WRONG = ' FAIL  |forks| src/c.test.js > c\nAssertionError: expected 1 to be 2\n';
+
+    it('holds for tests and hooks out of time, also when several tests share one error', () => {
+        expect(onlyTimeouts(`${TEST}\n\n${HOOK}`)).toBe(true);
+        expect(
+            onlyTimeouts(` FAIL  src/a.test.js > one\n FAIL  src/a.test.js > two\nError: Hook timed out in 10000ms.\n`)
+        ).toBe(true);
+    });
+
+    it('does not hold when anything else failed too, or nothing was reported', () => {
+        expect(onlyTimeouts(`${TEST}\n\n${WRONG}`)).toBe(false);
+        expect(onlyTimeouts(`${WRONG}\n\n${HOOK}`)).toBe(false);
+        expect(onlyTimeouts(`${TEST}\n\nUnhandled Errors\nTypeError: x is not a function\n`)).toBe(false);
+        expect(onlyTimeouts('')).toBe(false);
+    });
+
+    it('does not hold for a wrong value that quotes a timeout', () => {
+        expect(
+            onlyTimeouts(" FAIL  src/a.test.js > a\nAssertionError: expected 'Test timed out in 5000ms' to be ''\n")
+        ).toBe(false);
+    });
+});
+
+describe('gates_write_stamp', { timeout: 60_000 }, () => {
     function repo() {
         const dir = mkdtempSync(join(tmpdir(), 'gates-stamp-')).replace(/\\/g, '/');
         const run = (cmd) => sh(cmd, dir);
@@ -90,7 +132,7 @@ describe('gates_write_stamp', { timeout: 20_000 }, () => {
     });
 });
 
-describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
+describe('integ_lock_acquire / integ_lock_release', { timeout: 60_000 }, () => {
     function repo() {
         const dir = mkdtempSync(join(tmpdir(), 'integ-lock-')).replace(/\\/g, '/');
         sh('git init -q', dir);
@@ -116,9 +158,11 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
         const { dir, lock, run } = repo();
         try {
             const r = run(
-                '( integ_lock_acquire "land-stack 12 13" 0 && sleep 10 ) & sleep 4; ' +
+                `${UNTIL_OK} D="$(git rev-parse --git-dir)"; ` +
+                    `( integ_lock_acquire "land-stack 12 13" 0 && until_ok 'test -e "$D/done"' ) & ` +
+                    `until_ok 'test -s "$D/integ-lock/holder"'; ` +
                     'INTEG_LOCK_POLL=1 integ_lock_acquire other 1; echo "rc=$?"; integ_lock_release; ls "$INTEG_LOCK_DIR"; ' +
-                    'ls "$(dirname "$INTEG_LOCK_DIR")/integ-queue"; wait'
+                    'ls "$(dirname "$INTEG_LOCK_DIR")/integ-queue"; touch "$D/done"; wait'
             );
             expect(r.stdout).toContain('rc=1');
             expect(r.stderr).toContain('land-stack 12 13');
@@ -128,14 +172,17 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
-    }, 20_000);
+    });
 
     it('waits for a holder that finishes, then takes the lock', () => {
         const { dir, run } = repo();
         try {
             const r = run(
-                '( integ_lock_acquire first 0 && sleep 2; integ_lock_release ) & sleep 1; ' +
-                    'INTEG_LOCK_POLL=1 integ_lock_acquire second 30; echo "rc=$?"; cat "$INTEG_LOCK_DIR/holder"; wait'
+                `${UNTIL_OK} D="$(git rev-parse --git-dir)"; ` +
+                    `( integ_lock_acquire first 0 && until_ok 'grep -q waiting "$D/waits.txt" 2>/dev/null'; ` +
+                    `integ_lock_release ) & until_ok 'test -s "$D/integ-lock/holder"'; ` +
+                    'INTEG_LOCK_POLL=1 integ_lock_acquire second 2>"$D/waits.txt"; echo "rc=$?"; ' +
+                    'cat "$INTEG_LOCK_DIR/holder"; wait; cat "$D/waits.txt" >&2'
             );
             expect(r.stdout).toContain('rc=0');
             expect(r.stdout).toMatch(/ second$/m);
@@ -143,7 +190,7 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
-    }, 20_000);
+    });
 
     it('takes over a lock whose process is gone, or that is over 4 hours old', () => {
         const { dir, lock, run } = repo();
@@ -163,7 +210,7 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
-    }, 20_000);
+    });
 
     it('serves waiters first come, first served, and drops a ticket whose process is gone', () => {
         const { dir, run } = repo();
@@ -171,10 +218,9 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
             sh('mkdir -p .git/integ-queue && echo ghost > .git/integ-queue/0000000000000000001-999999', dir);
             const log = '"$(git rev-parse --git-dir)/order.txt"';
             const err = '"$(git rev-parse --git-dir)/waits.txt"';
-            // Each step waits for the one before it to be seen, never a fixed second: a loaded machine takes longer
             const r = run(
                 'export INTEG_LOCK_POLL=1; Q="$(git rev-parse --git-dir)/integ-queue"; ' +
-                    'until_ok() { for _ in $(seq 1 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }; ' +
+                    `${UNTIL_OK} ` +
                     `( integ_lock_acquire holder 2>>${err} && echo holder >> ${log} && ` +
                     `until_ok 'grep -q "place 2 in line" ${err}'; integ_lock_release ) & ` +
                     `until_ok 'grep -q holder ${log} 2>/dev/null'; ` +
@@ -188,7 +234,7 @@ describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
-    }, 30_000);
+    });
 });
 
 /** Runs a shell body with the lib sourced in a scratch dir, `$DIR` standing for it. */
@@ -201,7 +247,7 @@ function inScratch(body, env = '') {
     }
 }
 
-describe('gates_run_watched', { timeout: 20_000 }, () => {
+describe('gates_run_watched', { timeout: 60_000 }, () => {
     const FAST = 'export GATES_SILENCE_SECONDS=2 GATES_WATCH_POLL=1;';
 
     it('kills a command that prints nothing, says so, and returns 124', () => {
@@ -213,7 +259,7 @@ describe('gates_run_watched', { timeout: 20_000 }, () => {
         expect(r.stdout).toContain('status=124');
         expect(r.stdout).toContain('vitest silent for 2 s, killed');
         expect(r.stdout).toContain('gone');
-    }, 30_000);
+    });
 
     it('kills grandchildren too, not only direct children', () => {
         const r = inScratch(
@@ -224,7 +270,7 @@ describe('gates_run_watched', { timeout: 20_000 }, () => {
         );
         expect(r.stdout).toContain('status=124');
         expect(r.stdout).toContain('gc-gone');
-    }, 30_000);
+    });
 
     it('keeps a command alive while it keeps printing, and returns its own status', () => {
         const r = inScratch(
@@ -234,7 +280,7 @@ describe('gates_run_watched', { timeout: 20_000 }, () => {
         );
         expect(r.stdout).toContain('status=7');
         expect(r.stdout).not.toContain('killed');
-    }, 30_000);
+    });
 
     it('a killed run is not retried as a crash, but a crash without a summary still is', () => {
         const r = inScratch(
@@ -246,7 +292,7 @@ describe('gates_run_watched', { timeout: 20_000 }, () => {
     });
 });
 
-describe('integ_pr_claimed', { timeout: 20_000 }, () => {
+describe('integ_pr_claimed', { timeout: 60_000 }, () => {
     /** A scratch repo with a live background process standing in for another land-stack run. */
     function claimed(setup, pr) {
         const dir = mkdtempSync(join(tmpdir(), 'integ-claim-')).replace(/\\/g, '/');

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import forksFiles from './vitest.forks-files.js';
 import { happyDomBundle } from './scripts/happy-dom-bundle.mjs';
 import './scripts/yield-to-game.mjs';
+import { takeWorkerShare } from './scripts/share-machine.mjs';
 
 // The production build injects the fork changelog and overview as virtual
 // modules (see changelogPlugin/overviewPlugin in rollup.config.js). Tests have
@@ -43,8 +44,11 @@ export default defineConfig({
         exclude: EXCLUDE,
         // Half the cores, not all of them: the suite is often run while the
         // game (and sometimes several concurrent agent suites) share the same
-        // machine, and a full-width worker pool starves the foreground tab.
-        maxWorkers: '50%',
+        // machine, and a full-width worker pool starves the foreground tab. Less than half beside other runs.
+        maxWorkers: takeWorkerShare(),
+        // A loaded machine can hold a passing test up for longer than Vitest's 5 s (10 s for a hook)
+        testTimeout: 30_000,
+        hookTimeout: 30_000,
         // Worker threads, not child processes: starting a process per test file is what the suite
         // spent its time on under Windows. Measured 2026-11-06 on 16 cores at 8 workers: forks 5m36s,
         // threads 2m12s (three full runs, all passing). More fork workers barely helped (16: 5m19s).

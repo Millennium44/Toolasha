@@ -394,6 +394,10 @@ hook refuses `gh pr create` and a `git push` to main from the main session unles
 maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
 line is retried once by the script; a run that printed a summary keeps its result.
 
+**Test runs share the machine**: `scripts/share-machine.mjs` gives each Vitest run fewer workers while others are going
+(the full gates keep half the cores, a run beside them takes two), and the time limit is 30 seconds a test. A test
+that still times out is retried by the gates once; never raise a limit to hide one that is slow alone.
+
 While `gates.sh` runs it holds a lock in the checkout's git dir (`.git/gates-running`); Claude's
 `guard-bash` hook refuses `git switch`/`checkout` there until it finishes, since a switch mid-run gates and
 builds a mix of two branches.
