@@ -387,6 +387,21 @@ describe('the seal scroll step the 3.92.0 widening left unmarked', () => {
         expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
     });
 
+    test('a stored state that never reads does not hold back a jump the maps show', async () => {
+        seed(theJump());
+        const real = storageMock.tryGet.getMockImplementation();
+        storageMock.tryGet.mockImplementation(async (key, name) =>
+            key === `networthMarkerState_${CID}` ? null : real(key, name)
+        );
+        try {
+            await load();
+        } finally {
+            storageMock.tryGet.mockImplementation(real);
+        }
+        expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+        expect(repairDone()).toBe(true);
+    });
+
     test('a map that is gone for good does not hold back a jump the others show', async () => {
         seed(theJump());
         storageMock.store.delete(`networthMovers_${CID}_${T_BEFORE}`);

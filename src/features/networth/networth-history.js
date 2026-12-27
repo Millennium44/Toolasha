@@ -552,8 +552,8 @@ class NetworthHistory {
             Promise.resolve(storage.set(doneKey, { seals: true, at: Date.now() }, STORE_NAME)).catch(() => {});
         try {
             if (!networthMovers.ready || networthMovers.characterId !== characterId) return;
-            // An unread history is empty here, and an unread state tells nothing: neither is an answer, so not done
-            if (seriesStore.wasUnreadable(characterId) || this._markerStateUnread) return;
+            // An unread history is empty here, which is not an answer, so not done
+            if (seriesStore.wasUnreadable(characterId)) return;
             const done = await storage.get(doneKey, STORE_NAME, null);
             if (stale() || done?.seals === true) return;
             const keys = networthMovers.index.map((entry) => `${MOVERS_PREFIX}_${characterId}_${entry.t}`);

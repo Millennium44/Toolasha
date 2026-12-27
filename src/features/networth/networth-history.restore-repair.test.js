@@ -114,6 +114,17 @@ test('the seal scroll step the backup brings back is taken out of growth again, 
     expect((await start())[1].marker).toEqual(history[1].marker);
 });
 
+test('on the device it was made on, which has repaired that reading since: still there, marked once', async () => {
+    rows().delete(DONE);
+    for (const [key, value] of Object.entries(backup().stores[STORE])) rows().set(key, value);
+    const repaired = await start();
+    expect(repaired[1].marker).toMatchObject({ step: SEALS });
+    expect((await importEverything(backup(), { markUnfinished: true })).complete).toBe(true);
+    const history = await start();
+    expect(history.map((p) => p.t)).toEqual([T_PREV, T_CUR]);
+    expect(history[1].marker).toEqual(repaired[1].marker);
+});
+
 test('a backup that carries the record keeps it, and a sync pull leaves this device its own', async () => {
     await importEverything(backup({ [DONE]: { seals: true, at: 5 } }), { markUnfinished: true });
     expect(rows().get(DONE)).toEqual({ seals: true, at: 5 });
