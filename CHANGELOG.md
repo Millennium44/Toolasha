@@ -30,7 +30,7 @@ A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enh
 
 ### Ask again before an alchemy action that loses coins
 
-A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+The first press of Start or Queue on an alchemy action that loses 10K coins an hour or more now says how much it loses and does nothing. A second press goes ahead, so decomposing something you meant to transmute no longer slips through. On by default; turn it off in Settings.
 
 ### Alchemy profit counts what you can actually buy
 
