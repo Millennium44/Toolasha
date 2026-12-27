@@ -57,6 +57,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with the Scroll badges setting.
 
+### Unknown prices and finished goals read plainly
+
+- The crafting plan says which material has no price instead of showing an infinite craft cost.
+- A piece you already own reads Reached in Equipment Watch, with nothing left to buy listed, and a copy nobody bids for is no longer shown as a sale of 0.
+- The reroll walk's button says how many cards it skipped, and why when it fits.
+- The alchemy profit line no longer stays behind after you take the item out of the slot.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
