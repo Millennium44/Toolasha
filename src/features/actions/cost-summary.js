@@ -19,6 +19,7 @@ import {
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
+import { underPanelPick, watchPanelLoadout } from './panel-loadout-context.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { getItemPrice, getItemPriceInfo, formatPrice } from '../../utils/market-data.js';
 import { computeBestCraftingPlan } from '../../features/crafting-plan/crafting-plan-calculator.js';
@@ -37,6 +38,7 @@ const PRODUCTION_TYPES = [
 
 let domObserverUnregister = null;
 let processedPanels = new WeakSet();
+const pickWatches = new Map(); // panel -> stops watching its Loadout pick
 let unsubscribeRefresh = null;
 let unsubscribeSetup = null;
 
@@ -93,6 +95,8 @@ export function cleanup() {
         unsubscribeSetup();
         unsubscribeSetup = null;
     }
+    for (const release of pickWatches.values()) release();
+    pickWatches.clear();
     document.querySelectorAll(`#${UI_ID}`).forEach((el) => el.remove());
     processedPanels = new WeakSet();
 }
@@ -112,6 +116,18 @@ function processActionPanel(panel) {
     if (!inputField) return;
     processedPanels.add(panel);
     attachInputListeners(panel, inputField, (value) => updatePanel(panel, value));
+    for (const [known, release] of pickWatches) {
+        if (known.isConnected) continue;
+        release();
+        pickWatches.delete(known);
+    }
+    pickWatches.set(
+        panel,
+        watchPanelLoadout(panel, () => {
+            const input = findActionInput(panel);
+            if (input) updatePanel(panel, input.value);
+        })
+    );
     performInitialUpdate(inputField, (value) => updatePanel(panel, value));
 }
 
@@ -134,13 +150,15 @@ function updatePanel(panel, value) {
     const outputHrid = output?.itemHrid || null;
     const outputCount = (output?.count || 1) * numActions;
 
-    const block = buildBlock(
-        actionHrid,
-        numActions,
-        outputHrid,
-        outputCount,
-        upgradeLevelForPanel(panel, actionDetail.upgradeItemHrid),
-        Boolean(actionDetail.retainAllEnhancement)
+    const block = underPanelPick(panel, actionDetail.type, () =>
+        buildBlock(
+            actionHrid,
+            numActions,
+            outputHrid,
+            outputCount,
+            upgradeLevelForPanel(panel, actionDetail.upgradeItemHrid),
+            Boolean(actionDetail.retainAllEnhancement)
+        )
     );
     insertBlock(panel, block);
 }

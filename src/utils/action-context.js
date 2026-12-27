@@ -84,6 +84,28 @@ function runningPick(actionTypeHrid) {
     return { kind: 'worn', id, startedWith: snapshot };
 }
 
+/** The setup an action panel is being drawn for, see {@link withActionContext} */
+let panelOverride = null;
+
+/**
+ * Run `fn` with `context` as what {@link resolveActionContext} answers for one action type. For a panel's
+ * figures, so every calculator under them reads the loadout picked there. `fn` must be synchronous.
+ *
+ * @param {string} actionTypeHrid
+ * @param {{equipment: Map, drinks: Array}} context
+ * @param {Function} fn
+ * @returns {*} What `fn` returns
+ */
+export function withActionContext(actionTypeHrid, context, fn) {
+    const previous = panelOverride;
+    panelOverride = { actionTypeHrid, context };
+    try {
+        return fn();
+    } finally {
+        panelOverride = previous;
+    }
+}
+
 /**
  * The equipment and drinks to predict an action of this type with: the running action's own loadout while one of
  * this type runs (see the file header), else the per-skill pick.
@@ -91,6 +113,7 @@ function runningPick(actionTypeHrid) {
  * @returns {{equipment: Map, drinks: Array}}
  */
 export function resolveActionContext(actionTypeHrid) {
+    if (panelOverride?.actionTypeHrid === actionTypeHrid) return panelOverride.context;
     const pick = runningPick(actionTypeHrid);
     if (pick) return resolveLoadoutContext(actionTypeHrid, 0);
     return skillDefaultContext(actionTypeHrid);

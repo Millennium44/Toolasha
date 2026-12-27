@@ -21,12 +21,23 @@ import {
     PANEL_SELECTOR,
 } from '../../utils/action-panel-helper.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
+import { pickedPanelContext, watchPanelLoadout } from './panel-loadout-context.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 
 /** Data whose change moves the totals with the input left alone (gear, teas, house and buffs) */
 const DATA_EVENTS = ['items_updated', 'consumables_updated', 'buffs_updated'];
 const DATA_DEBOUNCE_MS = 300;
+const FOLLOWS_PICK = [
+    'milking',
+    'foraging',
+    'woodcutting',
+    'cheesesmithing',
+    'crafting',
+    'tailoring',
+    'cooking',
+    'brewing',
+].map((skill) => `/action_types/${skill}`);
 
 /** @returns {string} A total to one decimal, as outputs, essences and XP read */
 const formatTotal = (value) => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -141,8 +152,13 @@ class OutputTotals {
             this.updateOutputTotals(detailPanel, inputBox);
         });
 
+        const releasePick = watchPanelLoadout(detailPanel, () => this.redrawInPlace(detailPanel, inputBox));
+
         // Store cleanup function
-        this.observedInputs.set(inputBox, cleanup);
+        this.observedInputs.set(inputBox, () => {
+            cleanup?.();
+            releasePick();
+        });
 
         // Initial update if there's already a value
         performInitialUpdate(inputBox, () => {
@@ -455,7 +471,11 @@ class OutputTotals {
         } else {
             // Calculate experience multiplier (Wisdom + Charm Experience)
             const skillHrid = actionDetails.experienceGain.skillHrid;
-            const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type);
+            // The panel's picked loadout; alchemy and enhancing panels keep the skill default, as their own figures do
+            const picked = FOLLOWS_PICK.includes(actionDetails.type)
+                ? pickedPanelContext(detailPanel, actionDetails.type)
+                : null;
+            const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type, picked?.context ?? null);
 
             const baseXP = actionDetails.experienceGain.value;
             const modifiedXP = baseXP * xpData.totalMultiplier;

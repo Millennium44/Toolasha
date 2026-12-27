@@ -906,6 +906,7 @@ class QuickInputButtons {
                               estimateUnlimitedAction({
                                   actionHrid: actionDetails.hrid,
                                   actionContext: panelActionContext(panel, actionDetails.type),
+                                  loadoutId: pickedPanelContext(panel, actionDetails.type)?.loadoutId,
                               })
                           )
                         : null;

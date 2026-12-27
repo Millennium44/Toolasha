@@ -356,9 +356,18 @@ export function zoneSimRateKey(zoneHrid, difficultyTier = 0, loadoutId = 0) {
     return `${zoneHrid}|${Number(difficultyTier) || 0}|${String(loadoutId || 0)}`;
 }
 
+/** Whether a worn piece has any combat figure; an item the data does not describe is assumed to */
+function canAffectAFight(item, itemDetailMap) {
+    const detail = itemDetailMap?.[item?.itemHrid]?.equipmentDetail;
+    if (!detail) return true;
+    const has = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
+    return [detail.combatStats, detail.combatEnhancementBonuses].some((stats) => Object.values(stats || {}).some(has));
+}
+
 /**
  * The gear and talismans a queued fight's loadout is fought in, for {@link loadoutSignature}: the loadout's pieces
- * and talismans over what is worn and slotted now, without worn tools it does not name (they do nothing in a fight).
+ * and talismans over what is worn and slotted now, without the worn pieces it does not name that do nothing in a
+ * fight (tools, skilling-only gear).
  * Both the simulation and the queue row that checks it must read it this way.
  *
  * @param {Object} snapshot - A loadout of the current character
@@ -373,7 +382,10 @@ export function zoneSimRateKey(zoneHrid, difficultyTier = 0, loadoutId = 0) {
 export function fightKitOf(snapshot, pieces, { worn, slotted, owned, itemDetailMap }) {
     const named = new Set((pieces || []).map((piece) => piece.itemLocationHrid));
     const equipment = [...overlayLoadoutOnWorn(worn, pieces || [], itemDetailMap)]
-        .filter(([slot]) => named.has(slot) || !String(slot).endsWith('_tool'))
+        .filter(
+            ([slot, item]) =>
+                named.has(slot) || (!String(slot).endsWith('_tool') && canAffectAFight(item, itemDetailMap))
+        )
         .map(([, item]) => item);
     const talismans = resolveLoadoutTalismans(talismanIdsAfterLoadout(snapshot?.talismanIdMap, slotted), owned);
     return { equipment, talismans };

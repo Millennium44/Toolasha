@@ -28,6 +28,7 @@ import {
 } from '../../utils/action-panel-helper.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { underPanelPick, watchPanelLoadout } from '../actions/panel-loadout-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
@@ -606,6 +607,13 @@ function buildSavingsSection(savings, quantity, timeCostEnabled, craftSeconds) {
  * @returns {HTMLElement|null}
  */
 export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = null) {
+    // Steps of the panel's own skill are planned and timed with the loadout picked there; other skills keep their
+    // default, as their own panels have their own picker
+    const actionType = dataManager.getInitClientData()?.actionDetailMap?.[actionHrid]?.type;
+    return underPanelPick(panel, actionType, () => drawPlanUI(actionHrid, onToggle, defaultOpen, panel));
+}
+
+function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     const characterId = dataManager.getCurrentCharacterId?.();
     const session = planSession;
     const isCurrentPlan = () =>
@@ -1492,9 +1500,11 @@ class CraftingPlanDisplay {
                 }, COUNT_REBUILD_DEBOUNCE_MS);
             };
             const removeListeners = attachInputListeners(panel, inputField, debouncedRebuild);
+            const releasePick = watchPanelLoadout(panel, rebuild);
             const cleanupInputListener = () => {
                 if (debounceTimer) clearTimeout(debounceTimer);
                 removeListeners();
+                releasePick();
                 this.activeInputCleanups.delete(cleanupInputListener);
             };
             this.inputListenerCleanups.set(panel, cleanupInputListener);
