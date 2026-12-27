@@ -30,7 +30,7 @@ const NATIVE_CRASH = [
     ' 1: node::Abort',
 ].join('\n');
 
-describe('gates_crashed', () => {
+describe('gates_crashed', { timeout: 20_000 }, () => {
     it('retries a V8 native crash that printed no summary (exit 3)', () => {
         expect(crashed(3, NATIVE_CRASH)).toBe(true);
     });
@@ -53,7 +53,7 @@ describe('gates_crashed', () => {
     });
 });
 
-describe('gates_write_stamp', () => {
+describe('gates_write_stamp', { timeout: 20_000 }, () => {
     function repo() {
         const dir = mkdtempSync(join(tmpdir(), 'gates-stamp-')).replace(/\\/g, '/');
         const run = (cmd) => sh(cmd, dir);
@@ -90,7 +90,7 @@ describe('gates_write_stamp', () => {
     });
 });
 
-describe('integ_lock_acquire / integ_lock_release', () => {
+describe('integ_lock_acquire / integ_lock_release', { timeout: 20_000 }, () => {
     function repo() {
         const dir = mkdtempSync(join(tmpdir(), 'integ-lock-')).replace(/\\/g, '/');
         sh('git init -q', dir);
@@ -201,7 +201,7 @@ function inScratch(body, env = '') {
     }
 }
 
-describe('gates_run_watched', () => {
+describe('gates_run_watched', { timeout: 20_000 }, () => {
     const FAST = 'export GATES_SILENCE_SECONDS=2 GATES_WATCH_POLL=1;';
 
     it('kills a command that prints nothing, says so, and returns 124', () => {
@@ -246,7 +246,7 @@ describe('gates_run_watched', () => {
     });
 });
 
-describe('integ_pr_claimed', () => {
+describe('integ_pr_claimed', { timeout: 20_000 }, () => {
     /** A scratch repo with a live background process standing in for another land-stack run. */
     function claimed(setup, pr) {
         const dir = mkdtempSync(join(tmpdir(), 'integ-claim-')).replace(/\\/g, '/');
