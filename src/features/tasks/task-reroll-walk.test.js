@@ -4340,6 +4340,8 @@ describe('a card that cannot be pressed', () => {
         expect(walk.message).toContain('No card on the board could be pressed');
         expect(walk.message).toContain('#1 Milking - Cow (no reroll button), #2 Milking - Cow (no reroll button)');
         expect(walk.tally.skipped).toHaveLength(3);
+        // The docked chip is the short label: it says it too
+        expect(walk._shortLabel()).toBe('⚠ Walk stopped (3 skipped: no reroll button)');
         expect(clicks).toEqual([]);
         expect(vi.getTimerCount()).toBe(0);
     });

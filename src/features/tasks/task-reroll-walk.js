@@ -2798,7 +2798,8 @@ class TaskRerollWalk {
             return `${this.step.manual ? '👉' : '▶'} ${action}`;
         }
         if (this.state === 'waiting') return '⏳ Walking…';
-        if (this.state === 'stopped') return '⚠ Walk stopped';
+        // Every card passed over ends as a stop, so the chip says how many and why here too
+        if (this.state === 'stopped') return `⚠ Walk stopped${this._skippedNote()}`;
         if (this.state === 'idle') return '▶ Reroll walk';
         return this._doneLabel();
     }
@@ -2837,11 +2838,16 @@ class TaskRerollWalk {
      * @private
      */
     _doneLabel() {
+        return `↻ Walk again${this._skippedNote()}`;
+    }
+
+    /** @returns {string} ` (2 skipped: why)` for the chip, or nothing when no card was passed over @private */
+    _skippedNote() {
         const skipped = this.tally.skipped || [];
-        if (!skipped.length) return '↻ Walk again';
+        if (!skipped.length) return '';
         const reasons = [...new Set(skipped.map((card) => card.reason))].join(', ');
         const why = reasons.length <= DONE_REASONS_MAX_LENGTH ? `: ${reasons}` : '';
-        return `↻ Walk again (${skipped.length} skipped${why})`;
+        return ` (${skipped.length} skipped${why})`;
     }
 
     /**
