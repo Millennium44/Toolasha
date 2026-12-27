@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Pin orders in My Listings
 
-Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after 7 days without such an order. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.
+Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after a week without such an order, counted while you play. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.
 
 ### Talisman upgrades in the Lab Simulator
 
