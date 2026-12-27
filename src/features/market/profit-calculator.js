@@ -153,6 +153,9 @@ class ProfitCalculator {
      * @param {boolean} [options.upgradeItemOwned=false] - The upgrade item is one the caller already holds, so it is
      *   not crafted: no crafting chain time is added to the action, and none of what that crafting yields. The
      *   material lines are unchanged: the caller that sets this prices the upgrade item itself.
+     * @param {Object|null} [options.recipe=null] - An action detail to cost in place of the game's own, for a recipe as
+     *   it was before a game update. Only this action is replaced: prices, gear, drinks and every other recipe
+     *   (the craft cost of its inputs included) stay today's
      * @returns {Promise<Object|null>} Profit data or null if not craftable
      */
     async calculateProfit(itemHrid, options = {}) {
@@ -160,8 +163,8 @@ class ProfitCalculator {
         // efficiency and the profit multiplies efficiency by Gourmet, so each outcome is worked out whole and the
         // results are weighted, rather than the drinks being averaged first.
         if (!options.actionContext?.drinkOutcome) {
-            const action = this.findProductionAction(itemHrid, { actionHrid: options.actionHrid });
-            const type = action && dataManager.getActionDetails(action.actionHrid)?.type;
+            const action = this.findProductionAction(itemHrid, options);
+            const type = action && (options.recipe ?? dataManager.getActionDetails(action.actionHrid))?.type;
             if (INVIGORATION_ACTION_TYPES.includes(type)) {
                 const resolved = options.actionContext ?? resolveActionContext(type);
                 const outcomes = drinkOutcomes(resolved.equipment, type);
@@ -269,6 +272,7 @@ class ProfitCalculator {
             actionContext = null,
             upgradeCraftArtisanMode = null,
             upgradeItemOwned = false,
+            recipe = null,
         } = {}
     ) {
         // Get item details
@@ -278,7 +282,7 @@ class ProfitCalculator {
         }
 
         // Find the action that produces this item
-        const action = this.findProductionAction(itemHrid, { actionHrid });
+        const action = this.findProductionAction(itemHrid, { actionHrid, recipe });
         if (!action) {
             return null; // Not a craftable item
         }
@@ -289,7 +293,7 @@ class ProfitCalculator {
             return null;
         }
 
-        const actionDetails = dataManager.getActionDetails(action.actionHrid);
+        const actionDetails = recipe ?? dataManager.getActionDetails(action.actionHrid);
         if (!actionDetails) {
             return null;
         }
@@ -841,9 +845,15 @@ class ProfitCalculator {
      * @param {string} itemHrid - Item HRID
      * @param {Object} [options] - Options
      * @param {string} [options.actionHrid] - The recipe the calculation is about
+     * @param {Object|null} [options.recipe=null] - The action detail itself, when it is not the game's current one
      * @returns {Object|null} Action output data, plus `candidateActionHrids`, or null
      */
-    findProductionAction(itemHrid, { actionHrid: wantedActionHrid } = {}) {
+    findProductionAction(itemHrid, { actionHrid: wantedActionHrid, recipe = null } = {}) {
+        if (recipe) {
+            const output = recipe.outputItems?.find((row) => row.itemHrid === itemHrid);
+            return output ? { actionHrid: recipe.hrid, ...output, candidateActionHrids: [recipe.hrid] } : null;
+        }
+
         // Every action that produces this item, in map order, from the shared
         // reverse index (rebuilt only when the action map itself is replaced)
         const candidates = findProducingActions(itemHrid, { actionDetailMap: this.getActionDetailMap() });

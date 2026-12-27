@@ -1038,6 +1038,43 @@ describe('calculateProfit — itemPrice reconciliation', () => {
         mocks.resolvedPrices['/items/cheese'] = 100;
     }
 
+    describe('a recipe handed in, for one as it was before a game update', () => {
+        const ACTION = '/actions/cheesesmithing/cheese';
+        const old = (more) => ({ hrid: ACTION, ...mocks.initData.actionDetailMap[ACTION], ...more });
+
+        test('its inputs, output count and upgrade item are costed, at the same prices', async () => {
+            simpleRecipe();
+            mocks.itemDetails['/items/rune'] = { name: 'Rune' };
+            mocks.resolvedPrices['/items/rune'] = 7;
+            const now = await profitCalculator.calculateProfit('/items/cheese', { actionHrid: ACTION });
+            const recipe = old({
+                inputItems: [{ itemHrid: '/items/milk', count: 3 }],
+                outputItems: [{ itemHrid: '/items/cheese', count: 2 }],
+                upgradeItemHrid: '/items/rune',
+            });
+            const was = await profitCalculator.calculateProfit('/items/cheese', { actionHrid: ACTION, recipe });
+
+            expect([now.totalMaterialCost, was.totalMaterialCost]).toEqual([10, 37]);
+            expect(was.totalItemsPerHour).toBe(now.totalItemsPerHour * 2);
+            expect(was.itemPrice.ask ?? was.itemPrice).toEqual(now.itemPrice.ask ?? now.itemPrice);
+        });
+
+        test('without it nothing changes, and the game data is not touched', async () => {
+            simpleRecipe();
+            const before = structuredClone(mocks.initData);
+            const now = await profitCalculator.calculateProfit('/items/cheese', { actionHrid: ACTION });
+            const same = await profitCalculator.calculateProfit('/items/cheese', { actionHrid: ACTION, recipe: old() });
+            expect(same.profitPerHour).toBe(now.profitPerHour);
+            expect(mocks.initData).toEqual(before);
+        });
+
+        test('one that did not make the item is no recipe for it', async () => {
+            simpleRecipe();
+            const recipe = old({ outputItems: [{ itemHrid: '/items/milk', count: 1 }] });
+            expect(await profitCalculator.calculateProfit('/items/cheese', { actionHrid: ACTION, recipe })).toBeNull();
+        });
+    });
+
     describe('the personal-use sell-tax exclusion', () => {
         test('off (the default): tax is deducted and the result is not flagged', async () => {
             simpleRecipe();
