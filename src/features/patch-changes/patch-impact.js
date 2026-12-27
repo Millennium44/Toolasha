@@ -304,3 +304,23 @@ export async function recipeFlips(net, { clientData, fields, skills, types, prof
     out.flipped.sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before));
     return out;
 }
+
+/**
+ * The lines of plans to recheck. Loadouts with the same reason share one: a tool is in most of a player's loadouts,
+ * and a line for each buried the rest.
+ * @param {Array<{what: string, why: string}>} recheck
+ * @returns {string[]}
+ */
+export function recheckLines(recheck) {
+    const KIND = 'Loadout: ';
+    const sharing = new Map();
+    for (const { what, why } of recheck) {
+        if (what.startsWith(KIND)) sharing.set(why, [...(sharing.get(why) || []), what.slice(KIND.length)]);
+    }
+    const lines = recheck.map(({ what, why }) => {
+        const names = what.startsWith(KIND) ? sharing.get(why) : [];
+        if (names.length < 2) return `${what}: ${why}`;
+        return `${names.length} loadouts: ${why} (${names.join(', ')})`;
+    });
+    return [...new Set(lines)];
+}

@@ -23,7 +23,7 @@ import { ROW_COLORS } from '../../utils/overlay-format.js';
 import { PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { createPanel, panelCard, panelNote } from '../../utils/simple-panel.js';
 import { showToast } from '../../utils/toast.js';
-import { recipeFlips, touching } from './patch-impact.js';
+import { recheckLines, recipeFlips, touching } from './patch-impact.js';
 import { collectMine } from './patch-mine.js';
 import { advance, compareStamp, isUpToDate, mark, openRecord, timeOf, viewOf } from './patch-record.js';
 import { cutTables, joinPatches, keptFields, netChanges } from './patch-tables.js';
@@ -427,7 +427,7 @@ export class PatchChanges {
         listCard('Alchemy of items you hold, pinned or queued', alchemy, MAX_ALCHEMY_ROWS);
         if (recheck.length) {
             const card = panelCard(body, 'Recheck');
-            for (const { what, why } of recheck) card.appendChild(text(`${what}: ${why}`));
+            for (const line of recheckLines(recheck)) card.appendChild(text(line));
         }
         const added = [];
         if (fresh.items) added.push(plural(fresh.items, 'new item'));

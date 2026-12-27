@@ -409,6 +409,24 @@ describe('what is the character’s', () => {
         expect(text).toContain("Loadout: Milk: Alchemist's Top changed");
     });
 
+    test('loadouts to recheck for the same reason share a line, others keep their own', async () => {
+        const set = (name, ...items) => loadout(name, Object.fromEntries(items));
+        const plate = ['body', ['anchorbound_plate_body', 0]];
+        const top = ['body', ['alchemists_top', 0]];
+        state.characters[1] = {
+            characterData: {
+                characterLoadoutMap: { 1: set('Tank', plate), 2: set('Milk', top), 3: set('Boss', plate) },
+            },
+        };
+        await login(BEFORE_PATCH);
+        await login(AFTER_PATCH);
+        expect(toastText()).toContain('3 plans or loadouts to recheck');
+        const text = await open();
+        expect(text).toContain('2 loadouts: Anchorbound Plate Body changed (Tank, Boss)');
+        expect(text.match(/Anchorbound Plate Body changed/g)).toHaveLength(1);
+        expect(text).toContain("Loadout: Milk: Alchemist's Top changed");
+    });
+
     test('a talisman line at the grade it has', async () => {
         const talismans = [{ modifiers: [{ hrid: '/talisman_modifiers/magic_damage', grade: 3 }] }];
         state.characters[1] = { talismans };
