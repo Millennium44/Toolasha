@@ -6,10 +6,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### See how extra labyrinth beacons did
-
-The Consumables panel's Labyrinth block compares the same floors by how many beacons you started them with, and says when the extra ones were worth their cost or came out behind. Loot per floor is recorded from this version on, so it needs eight runs with each of two beacon counts first.
-
 ### Craft & Enhance window tidied up
 
 Tick several enhancement levels at once, any from +1 to +20: each item is one row at its best ticked level, or +0 when that earns more, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.
@@ -18,19 +14,94 @@ Tick several enhancement levels at once, any from +1 to +20: each item is one ro
 
 A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose, cheapest XP first: gold lost per XP, cost, net and XP per hour over both skills, how many you can buy a day, and the chance an item loses money. When every way loses, it shows the cheapest XP, or a faster way within about 5%.
 
-### Popups scroll with their button
+### Skilling Optimizer starts from your loadout and plans alchemy for profit
 
-The Scrolls menu, tea results, history filters, player menu and other small popups now move with the button that opened them instead of staying behind when you scroll.
-
-### A warning when a saved loadout is faster than your gear
-
-Gathering and production panels now say when a loadout saved for the skill, gear and teas, does at least 3% more actions per hour than what you would start with, or have on while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+- It fills in the skill's default loadout, or your worn gear, in both modes.
+- Alchemy uses the item you pick, the one running or the best item now, with five suggestions to press, and says why when it has no gold figure.
+- Alchemy gear can be ranked by profit or XP.
+- Each upgrade's gain is measured inside your whole setup, and Optimize is much faster.
+- Gold figures here and in the tea popup are for your best ticked action, so better gear no longer ranks below worse.
 
 ### Alchemy history: promised vs. got
 
 - Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
 - It also shows how much of what you made has sold, at what price, and what the rest is worth now.
 - A line under the totals sums the sessions in view. Older sessions have no forecast and are counted as left out.
+
+### Ask again before an alchemy action that loses coins
+
+A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+
+### Alchemy profit counts what you can actually buy
+
+- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full, and what the market lacks is bought from the shop when it sells it.
+- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
+- The Skilling Optimizer picks teas with these limits applied.
+
+### Enhance any item from any level, with profit and odds
+
+- "Enhance any item" has a "from +" box: buy a +7, enhance it to +10, and see the cost, time, profit after tax, your chance of ending in profit and your chance of no failures. Type what you paid, or leave it on the lowest ask.
+- The "XPH Calc" button is now "Enhance Calc", and its panel is the "Enhancing Calculator". Typing "xph" in Ctrl+K still finds it.
+- "Enhance any item" folds to one line and stays that way.
+
+### Open loot button on custom inventory tabs
+
+Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches, the stack worth most first. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
+
+### Read a tab's ability books, and more routes in Equipment Watch
+
+- A custom inventory tab can have a Read books button that reads its ability books, two presses per book.
+- Equipment Watch's Auto route also weighs crafting from an enhanced base and enhancing a lower copy, at the upgrade tables' prices.
+- The reroll walk skips a card it cannot press and lists it at the end, instead of stopping.
+
+### See how extra labyrinth beacons did
+
+The Consumables panel's Labyrinth block compares the same floors by how many beacons you started them with, and says when the extra ones were worth their cost or came out behind. Loot per floor is recorded from this version on, so it needs eight runs with each of two beacon counts first.
+
+### Labyrinth beacons start at your usual count
+
+- The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
+- Autofill on the skip-level Edit button works in the Chinese client.
+
+### Upgrade costs consider enhanced bases and lower levels
+
+With "Price upgrades by your preferred route" on, upgrade analysis also prices crafting an item from an enhanced copy of its base, and buying a lower level (or using one you hold) and enhancing the rest. The enhancement cost view says when crafting from an enhanced base is cheaper than enhancing from +0.
+
+### A warning when a saved loadout is faster than your gear
+
+Gathering and production panels now say when a loadout saved for the skill, gear and teas, does at least 3% more actions per hour than what you would start with, or have on while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+
+### Upgrade analysis can suggest a talisman belt
+
+With no belt on, ticking Talismans in the Combat Sim's Upgrade tab now adds two rows for a belt with new talismans: average rolls, and the best set to aim for. Each shows its cost, payback and gain. The talisman lines ranking they need runs by itself first.
+
+### Combat Sim runs faster
+
+Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
+
+### Simulators show a truer time left
+
+The time left on Lab Simulator and Combat Simulator runs no longer reads about half of what it really is when several simulations run at once.
+
+### Go back to yesterday's settings
+
+Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
+
+### Reply to the last person who whispered you
+
+A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
+
+### Popups scroll with their button
+
+The Scrolls menu, tea results, history filters, player menu and other small popups now move with the button that opened them instead of staying behind when you scroll.
+
+### Restoring a backup is safer
+
+- A large backup restored on a slow device is no longer overwritten by older data.
+- Nor is one that was cut short, by another tab that had lost its storage connection.
+- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
+- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+- Restoring an older backup no longer brings back the November seal scroll jump as net worth growth.
 
 ### Two tabs or a sync no longer drop each other's records
 
@@ -71,23 +142,6 @@ Gathering and production panels now say when a loadout saved for the skill, gear
 - A reading over 100 times too high from a price fault no longer sets the All-Time High or flattens the chart. It stays in your saved history, and the chart says how many it left out.
 - No reading is saved before the game has sent its price ranges, which is how one could come out that high.
 - On a phone, the chart's figures wrap instead of running off screen, and opening the Forecast no longer draws over the chart.
-
-### Read a tab's ability books, and more routes in Equipment Watch
-
-- A custom inventory tab can have a Read books button that reads its ability books, two presses per book.
-- Equipment Watch's Auto route also weighs crafting from an enhanced base and enhancing a lower copy, at the upgrade tables' prices.
-- The reroll walk skips a card it cannot press and lists it at the end, instead of stopping.
-
-### Alchemy profit counts what you can actually buy
-
-- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full, and what the market lacks is bought from the shop when it sells it.
-- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
-- The Skilling Optimizer picks teas with these limits applied.
-
-### Labyrinth beacons start at your usual count
-
-- The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
-- Autofill on the skip-level Edit button works in the Chinese client.
 
 ### Rare drop totals, enhanced-only alchemy protection and a movable stats window
 
@@ -143,42 +197,6 @@ In dungeons your build clears every time, the Upgrade tab's profit ± is several
 
 A line at the bottom of the Toollennium settings opens the game's gift window with Millennium44 filled in. You press Next yourself.
 
-### Simulators show a truer time left
-
-The time left on Lab Simulator and Combat Simulator runs no longer reads about half of what it really is when several simulations run at once.
-
-### Restoring a backup is safer
-
-- A large backup restored on a slow device is no longer overwritten by older data.
-- Nor is one that was cut short, by another tab that had lost its storage connection.
-- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
-- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
-- Restoring an older backup no longer brings back the November seal scroll jump as net worth growth.
-
-### Go back to yesterday's settings
-
-Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
-
-### Open loot button on custom inventory tabs
-
-Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches, the stack worth most first. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
-
-### Skilling Optimizer starts from your loadout and plans alchemy for profit
-
-- It fills in the skill's default loadout, or your worn gear, in both modes.
-- Alchemy uses the item you pick, the one running or the best item now, with five suggestions to press, and says why when it has no gold figure.
-- Alchemy gear can be ranked by profit or XP.
-- Each upgrade's gain is measured inside your whole setup, and Optimize is much faster.
-- Gold figures here and in the tea popup are for your best ticked action, so better gear no longer ranks below worse.
-
-### Upgrade costs consider enhanced bases and lower levels
-
-With "Price upgrades by your preferred route" on, upgrade analysis also prices crafting an item from an enhanced copy of its base, and buying a lower level (or using one you hold) and enhancing the rest. The enhancement cost view says when crafting from an enhanced base is cheaper than enhancing from +0.
-
-### Reply to the last person who whispered you
-
-A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
-
 ### Damage taken is filed under the right attack after a parry
 
 - Sim Accuracy and the lab stat check no longer put a hit under another attack or monster once you have parried.
@@ -189,18 +207,6 @@ A new setting, off by default, fills an empty chat box with "/w Name " for the l
 
 - A dungeon chest now plays at its true average payout. Rare drops came up too often or too rarely, which skewed the ruin chance and the suggested share.
 - Enhancing now includes the cost of the teas your success rate assumes, and says so when a tea has no price.
-
-### Smaller fixes to tasks, price targets and exports
-
-- A task claimed or rerolled just before switching characters is no longer counted for the character you switched to.
-- Typing a price target on a watchlist chip is no longer interrupted by a price update.
-- The shrine upgrade cost by bid uses the items that are cheapest to bid for.
-- The Alchemy panel's Missing Mats button updates when another plan reserves or releases materials.
-- Exporting another player to Milkonomy leaves out gear with no skilling stats, matching your own export.
-
-### Ask again before an alchemy action that loses coins
-
-A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
 
 ### Merged enhancing sessions keep every attempt across devices
 
@@ -223,10 +229,6 @@ It now holds back the same 3M gold as "Bells you can buy now", so a run no longe
 
 A new setting, "Profit/hr: share of an item's daily volume you can sell (%)", covers every volume-capped profit/hr and the Goal Planner. It starts at 25%, what they already used. Craft & Enhance now uses it too instead of the full day's volume, so its hourly profit drops on slow sellers.
 
-### Upgrade analysis can suggest a talisman belt
-
-With no belt on, ticking Talismans in the Combat Sim's Upgrade tab now adds two rows for a belt with new talismans: average rolls, and the best set to aim for. Each shows its cost, payback and gain. The talisman lines ranking they need runs by itself first.
-
 ### A second upgrade basket appears only when you ask for it
 
 An empty Basket B no longer shows up by itself. Press "+ Compare a second basket" to open one, and × to remove it. A Basket B with items in it stays.
@@ -237,12 +239,6 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - A sync no longer undoes a restore, and a refused restore no longer leaves sync stuck on "already running".
 - Saves made during a restore are kept, in order.
 - A listing deleted before an incomplete backup was made stays deleted when that backup is restored.
-
-### Enhance any item from any level, with profit and odds
-
-- "Enhance any item" has a "from +" box: buy a +7, enhance it to +10, and see the cost, time, profit after tax, your chance of ending in profit and your chance of no failures. Type what you paid, or leave it on the lowest ask.
-- The "XPH Calc" button is now "Enhance Calc", and its panel is the "Enhancing Calculator". Typing "xph" in Ctrl+K still finds it.
-- "Enhance any item" folds to one line and stays that way.
 
 ### Trial records and cleared notices sync properly
 
@@ -269,10 +265,6 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - Resume keeps the finished rows after a stop or a reload, and puts back the zone and tier.
 - Deaths and profit are compared with the right starting figures.
 
-### Combat Sim runs faster
-
-Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
-
 ### Labyrinth supplies count the tier you picked
 
 - Between runs, the Path planner and restock list count only the torch, shroud and beacon picked for your next run, up to what an entry carries. They say so when none is picked.
@@ -292,15 +284,6 @@ Simulations take less time with the same results, most of all for parties, dunge
 - The market volume table no longer subtracts hours that had no volume reading.
 - Iron Bell's Max counts the decompose row behind queued foraging, and its tooltips allow for the fruit and essence you hold.
 - Gold Sources counts every entry key a dungeon clear takes.
-
-### Smaller fixes to lists, clicks and marks
-
-- Shift+right-click queues the item you clicked, not the one you last hovered.
-- The Item Finder and Seek list only the difficulty tiers where an item can drop.
-- The guild credit table marks a price nobody is bidding with ~ and no longer calls it the best bid.
-- The Build Score tile shows ≥ as soon as an unpriced piece is worn.
-- Alchemy sort choices made in two tabs no longer undo each other.
-- A sync pull says how many older records it deleted and which ones it held back.
 
 ### Guided walks and goals keep their materials reserved
 
@@ -379,29 +362,6 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show �
 - Listings imported soon after a deletion are no longer lost later.
 - Restoring a backup saved without a damaged record no longer brings back market listings you had deleted.
 - An old game tab no longer erases newer party and whisper history.
-
-### Smaller saved data fixes
-
-- An enhancing session no longer continues into a run with a different protection level after a reload.
-- Settings restored from an older backup get the upgrades they still need.
-- An unanswered popup at startup no longer holds up the health checks.
-
-### Smaller fixes to crafting, volume and Iron Bell figures
-
-- The achievement finisher counts all five Expert charms a Master charm needs.
-- Volume stats no longer split bought and sold using prices from before a gap, or an empty side of the book.
-- Craft & Enhance says when a row's traded volume was not looked up, and dungeon token tooltips when a craft suggestion's price is estimated.
-- Calibration's median outcome no longer leans low on short enhancing runs.
-- The Iron Bell helper no longer queues foraging the essence you hold already covers.
-
-### Smaller fixes on screen
-
-- The net worth chart hover box wraps long lines and stays inside the chart.
-- Combat Sim equipment names are no longer cut to a few letters on a phone.
-- The dungeon tracker's wave average and time left are right after a missed wave.
-- Opening another channel's mentions clears the first channel's badge.
-- Dragging a player color saves once, when you finish.
-- The game's Refresh button is hidden during a listing walk in any language.
 
 ### Profits no longer lean on guessed or missing prices
 
@@ -489,13 +449,6 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 - Turning the Task sorter off removes its dungeon filter bar.
 - Hovering the action bar no longer shows the last skilling action's figures once you are idle or in combat.
 
-### Smaller fixes and less work
-
-- Chat commands find items typed with a curly apostrophe or an extra space.
-- A saved build that names a removed item, ability or room says which one.
-- Searching for cheaper food no longer cancels Lab sims running at the same time.
-- Drop luck takes half the time and far less memory, and the page does less work on an unsorted bag and on order book updates.
-
 ### Inventory and net worth agree on what things are worth
 
 - Inventory badges value a side with no order the way net worth does, and mark it when incomplete.
@@ -571,15 +524,6 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 - A torch-limited labyrinth path no longer drops a chest reached through the room you are running, and floors with many treasure rooms take half the time to work out.
 - Torch averages leave out a run joined after a lost fight, and skilling upgrades sorted by tries lead with the one that opens a room.
 
-### Smaller fixes to buttons, names and chat
-
-- The Missing Mats button follows its setting at once.
-- The command palette ignores the Enter that confirms Chinese or Japanese text, and keeps your place while layouts load.
-- `/item constructor` no longer fails, nor does a loadout, layout or tab with that name.
-- A skilling loadout named like a combat one keeps its Scroll Simulation button.
-- The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
-- Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
-
 ### Gold Sources match net worth when chests are opened and items upgraded
 
 - An opened chest is taken off at the same value net worth holds it at, partly priced ones included, and the row shows ~ when that was a minimum.
@@ -592,6 +536,62 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 - An enhancing run that ended while disconnected is closed at its last attempt, and a level change made while the tracker was off is counted once.
 - Two quick logins no longer lose the first one's offline income.
 - A market fill another tab recorded is not added again, with its tax, when a tab logs back in.
+
+### Smaller fixes to tasks, price targets and exports
+
+- A task claimed or rerolled just before switching characters is no longer counted for the character you switched to.
+- Typing a price target on a watchlist chip is no longer interrupted by a price update.
+- The shrine upgrade cost by bid uses the items that are cheapest to bid for.
+- The Alchemy panel's Missing Mats button updates when another plan reserves or releases materials.
+- Exporting another player to Milkonomy leaves out gear with no skilling stats, matching your own export.
+
+### Smaller fixes to lists, clicks and marks
+
+- Shift+right-click queues the item you clicked, not the one you last hovered.
+- The Item Finder and Seek list only the difficulty tiers where an item can drop.
+- The guild credit table marks a price nobody is bidding with ~ and no longer calls it the best bid.
+- The Build Score tile shows ≥ as soon as an unpriced piece is worn.
+- Alchemy sort choices made in two tabs no longer undo each other.
+- A sync pull says how many older records it deleted and which ones it held back.
+
+### Smaller saved data fixes
+
+- An enhancing session no longer continues into a run with a different protection level after a reload.
+- Settings restored from an older backup get the upgrades they still need.
+- An unanswered popup at startup no longer holds up the health checks.
+
+### Smaller fixes to crafting, volume and Iron Bell figures
+
+- The achievement finisher counts all five Expert charms a Master charm needs.
+- Volume stats no longer split bought and sold using prices from before a gap, or an empty side of the book.
+- Craft & Enhance says when a row's traded volume was not looked up, and dungeon token tooltips when a craft suggestion's price is estimated.
+- Calibration's median outcome no longer leans low on short enhancing runs.
+- The Iron Bell helper no longer queues foraging the essence you hold already covers.
+
+### Smaller fixes on screen
+
+- The net worth chart hover box wraps long lines and stays inside the chart.
+- Combat Sim equipment names are no longer cut to a few letters on a phone.
+- The dungeon tracker's wave average and time left are right after a missed wave.
+- Opening another channel's mentions clears the first channel's badge.
+- Dragging a player color saves once, when you finish.
+- The game's Refresh button is hidden during a listing walk in any language.
+
+### Smaller fixes and less work
+
+- Chat commands find items typed with a curly apostrophe or an extra space.
+- A saved build that names a removed item, ability or room says which one.
+- Searching for cheaper food no longer cancels Lab sims running at the same time.
+- Drop luck takes half the time and far less memory, and the page does less work on an unsorted bag and on order book updates.
+
+### Smaller fixes to buttons, names and chat
+
+- The Missing Mats button follows its setting at once.
+- The command palette ignores the Enter that confirms Chinese or Japanese text, and keeps your place while layouts load.
+- `/item constructor` no longer fails, nor does a loadout, layout or tab with that name.
+- A skilling loadout named like a combat one keeps its Scroll Simulation button.
+- The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
+- Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
 
 <!-- shipped in 3.105.0 -->
 
