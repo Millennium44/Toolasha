@@ -472,8 +472,12 @@ class LoadoutGearWarning {
         const redraw = () => this.scheduleRedraw();
         const changed = () => {
             this.memo.clear();
-            this.pickers = new WeakMap();
             redraw();
+        };
+        // Saved loadouts moved: a panel remembered as having no picker may have one now
+        const loadoutsChanged = () => {
+            this.pickers = new WeakMap();
+            changed();
         };
         // Items move on every gathered action; only a wearable one can change what a loadout can put on
         const onItems = (data) => {
@@ -501,9 +505,9 @@ class LoadoutGearWarning {
         this.cleanups.push(() => dataManager.off('character_switching', onSwitch));
 
         const store = loadoutStore();
-        store.onUpdate?.(changed);
-        this.cleanups.push(() => store.offUpdate?.(changed));
-        this.awaitStore(store, changed);
+        store.onUpdate?.(loadoutsChanged);
+        this.cleanups.push(() => store.offUpdate?.(loadoutsChanged));
+        this.awaitStore(store, loadoutsChanged);
 
         this.cleanups.push(onDetailPanel(({ panel }) => this.render(panel)));
         this.cleanups.push(config.onSettingChange(SETTING, (value) => (value ? redraw() : this.disable())));
@@ -589,7 +593,7 @@ class LoadoutGearWarning {
             }
             line.dataset.signature = signature;
             const percent = Math.round(suggestion.gain * 100);
-            const than = suggestion.mode === 'running' ? 'what you are wearing' : 'what this would start in';
+            const than = suggestion.mode === 'running' ? 'what you have on' : 'what this would start in';
             const text = document.createElement('span');
             text.textContent = silent
                 ? `The game did not answer. Load "${suggestion.name}" from your Loadouts.`

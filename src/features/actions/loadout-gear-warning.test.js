@@ -250,9 +250,7 @@ describe('while the action runs', () => {
     test('names the All Skills loadout and the percent from the worn gear', async () => {
         const { panel } = await start();
         // (1.10 / 6) * 1.30 against (1 / 6) * 1.15
-        expect(text(panel)).toBe(
-            '⚠ Your "All Skills" loadout does 24% more actions per hour than what you are wearing'
-        );
+        expect(text(panel)).toBe('⚠ Your "All Skills" loadout does 24% more actions per hour than what you have on');
     });
 
     test('one press sends one load through the game, after the click, and waits', async () => {
@@ -434,7 +432,8 @@ describe('which loadouts count', () => {
     test('a loadout naming a piece not owned is not offered, however much the rest would gain', () => {
         // The shears alone would gain 13%
         game.items = own('/items/cheese_shears', '/items/azure_shears');
-        expect(better()).toBeNull();
+        open({ actions: farmland() });
+        expect(suggest()).toBeNull();
     });
 
     test('an exact-level piece whose level is gone does not count', () => {
@@ -757,7 +756,10 @@ describe('redrawing', () => {
                 return null;
             },
         };
-        fiber.child.sibling.sibling = bystander;
+        // First under the root, so a walk from the top cannot miss it
+        setRoot(bystander, fiber);
+        expect(readPanelLoadoutChoice(panel, found)).not.toBeNull();
+        walked = 0;
         expect(readPanelLoadoutChoice(panel, found).id).toBe(0);
         expect(walked).toBe(0);
     });
