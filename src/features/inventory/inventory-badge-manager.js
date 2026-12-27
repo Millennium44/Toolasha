@@ -57,6 +57,12 @@ const RENDER_TIME_BUDGET_MS = 8;
 const PRICED_TILE_REUSE_MS = 30_000;
 
 /**
+ * Wait after the game draws item tiles before pricing them. Longer than CALCULATION_COOLDOWN, so the
+ * pricing pass is never skipped for one that ran just before the tiles appeared.
+ */
+const NEW_TILES_DELAY_MS = 300;
+
+/**
  * A promise together with the functions that settle it — for handing a pending result to a
  * caller from code that cannot itself `await` the work that will eventually produce it. Used by
  * `renderAllBadges()` to share one outcome across every caller that coalesces into the same
@@ -109,7 +115,7 @@ class InventoryBadgeManager {
         this.providers = new Map(); // name -> { renderFn, priority }
         this.currentInventoryElem = null;
         this.unregisterHandlers = [];
-        this.repricedListeners = new Set(); // Run after a forced reprice has rendered
+        this.repricedListeners = new Set(); // Run after a forced reprice, or newly drawn tiles, have rendered
         this.isInitialized = false;
         this.processedItems = new WeakSet(); // Track processed item containers
         this.isCalculating = false; // Guard flag to prevent recursive calls
@@ -173,6 +179,38 @@ class InventoryBadgeManager {
             this.currentInventoryElem = elem;
         });
         this.unregisterHandlers.push(unregister);
+
+        // Tiles the game draws inside an inventory that stays mounted: a category unfolded, the filter box
+        // cleared. Nothing else announces them, and they stayed unpriced, unbadged and out of the sort until
+        // the inventory next changed. Skipped when another pass has priced them by the time this runs.
+        let newTilesTimer = null;
+        const renderNewTiles = async () => {
+            // A pass under way is usually pricing them: look again once it is over
+            if (this.isRendering) {
+                newTilesTimer = setTimeout(renderNewTiles, NEW_TILES_DELAY_MS);
+                return;
+            }
+            newTilesTimer = null;
+            const unpriced = '[class*="Item_itemContainer"]:not([data-ask-value])';
+            if (this.providers.size === 0 || !this.currentInventoryElem?.querySelector(unpriced)) return;
+            try {
+                await this.renderAllBadges();
+            } catch (error) {
+                console.error('[InventoryBadgeManager] Render of newly drawn tiles failed:', error);
+                return;
+            }
+            this._notifyRepriced();
+        };
+        this.unregisterHandlers.push(
+            domObserver.onClass('InventoryBadgeManagerTiles', 'Item_itemContainer', (tile) => {
+                if (newTilesTimer !== null || !this.currentInventoryElem?.contains(tile)) return;
+                newTilesTimer = setTimeout(renderNewTiles, NEW_TILES_DELAY_MS);
+            })
+        );
+        this.unregisterHandlers.push(() => {
+            clearTimeout(newTilesTimer);
+            newTilesTimer = null;
+        });
 
         // Watch for MuiTooltip-popperInteractive closing (item click popup) and re-render badges.
         // When an inventory item is clicked, the game shows an interactive popper.
@@ -260,13 +298,7 @@ class InventoryBadgeManager {
                 return;
             }
             // Tiles now carry the new values; anything ordered or totalled by them redoes its pass
-            for (const listener of [...this.repricedListeners]) {
-                try {
-                    listener();
-                } catch (error) {
-                    console.error('[InventoryBadgeManager] Repriced listener failed:', error);
-                }
-            }
+            this._notifyRepriced();
         };
         this.unregisterHandlers.push(
             config.onSettingChange('networth_valueSource', () => reprice('value source change'))
@@ -303,7 +335,22 @@ class InventoryBadgeManager {
     }
 
     /**
-     * Run a callback after a forced reprice (value source change, game value refresh) has rendered.
+     * Run the callbacks registered through {@link onRepriced}.
+     * @private
+     */
+    _notifyRepriced() {
+        for (const listener of [...this.repricedListeners]) {
+            try {
+                listener();
+            } catch (error) {
+                console.error('[InventoryBadgeManager] Repriced listener failed:', error);
+            }
+        }
+    }
+
+    /**
+     * Run a callback after a forced reprice (value source change, game value refresh), or the pricing of
+     * tiles the game drew in an open inventory, has rendered.
      * @param {Function} listener
      * @returns {Function} Unsubscribe
      */
