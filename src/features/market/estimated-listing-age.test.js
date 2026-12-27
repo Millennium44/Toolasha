@@ -1812,6 +1812,59 @@ describe('matchesBeyondTopRow — disambiguating a your-listing row past the top
     });
 });
 
+describe('your own order past the top 20 with a size the game cuts', () => {
+    test('a row reading 138K takes the age of your order for 138,967, not of one for 1,389', () => {
+        const mine = (id, remaining, extra = {}) => ({
+            id,
+            timestamp: Date.now() - id * 60_000,
+            itemHrid: '/items/egg',
+            enhancementLevel: 0,
+            price: 90,
+            orderQuantity: remaining + 7,
+            filledQuantity: 7,
+            isSell: true,
+            status: 'active',
+            ...extra,
+        });
+        knownAs([mine(1, 1389), mine(2, 138_967), mine(3, 139_000), mine(4, 138_000, { isSell: false })]);
+        estimatedListingAge.orderBooksCache['/items/egg'] = {
+            lastUpdated: Date.now(),
+            data: { orderBooks: [{ asks: [{ listingId: 900, price: 80, quantity: 5 }], bids: [] }] },
+        };
+        const prior = dataManagerMock.getMarketListings;
+        dataManagerMock.getMarketListings = () => estimatedListingAge.knownListings;
+        document.body.innerHTML = `
+            <div class="MarketplacePanel_currentItem__a"><svg><use href="sprite.svg#egg"></use></svg></div>
+            <div class="MarketplacePanel_orderBooksContainer__a">
+                <div class="MarketplacePanel_orderBookTableContainer__a"><table>
+                    <thead><tr><th>Quantity</th></tr></thead>
+                    <tbody>
+                        <tr><td>5</td><td><span class="Item_price">80</span></td></tr>
+                        <tr><td>...</td></tr>
+                        <tr><td>138K</td><td><span class="Item_price">90</span></td><td>Cancel</td></tr>
+                        <tr><td>1,389</td><td><span class="Item_price">90</span></td><td>Cancel</td></tr>
+                    </tbody>
+                </table></div>
+            </div>`;
+        const use = document.querySelector('use');
+        Object.defineProperty(use, 'href', { value: { baseVal: 'sprite.svg#egg' } });
+
+        try {
+            estimatedListingAge.addAgeColumn(document.querySelector('table'));
+            const cells = [...document.querySelectorAll('.mwi-estimated-age-cell')].map((cell) => cell.textContent);
+            const age = (id) =>
+                estimatedListingAge.formatTimestamp(
+                    estimatedListingAge.knownListings.find((listing) => listing.id === id).timestamp
+                );
+            expect(age(1)).not.toBe(age(2));
+            expect(cells.slice(2)).toEqual([age(2), age(1)]);
+        } finally {
+            dataManagerMock.getMarketListings = prior;
+            document.body.innerHTML = '';
+        }
+    });
+});
+
 describe('getCurrentItemHrid — TERTIARY fallback via a Cancel row', () => {
     /**
      * Order-book DOM shape the TERTIARY branch reads: a container holding a

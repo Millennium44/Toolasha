@@ -527,7 +527,9 @@ function matchesExpiredRow(listing, candidate) {
  * @param {string} candidate.itemHrid
  * @param {number} candidate.enhancementLevel
  * @param {number} candidate.price
- * @param {number} candidate.quantity - Remaining (unfilled) quantity
+ * @param {number} candidate.quantity - Remaining (unfilled) quantity, as the row shows it
+ * @param {number} [candidate.quantitySuffixMultiplier] - The abbreviation it was read with: the game cuts sizes
+ *   from 100,000 up ("138K" for 138,967)
  * @param {boolean} candidate.isSell
  * @returns {boolean}
  */
@@ -536,7 +538,11 @@ function matchesBeyondTopRow(listing, candidate) {
         listing.itemHrid === candidate.itemHrid &&
         (listing.enhancementLevel || 0) === (candidate.enhancementLevel || 0) &&
         Math.abs(listing.price - candidate.price) < 0.01 &&
-        listing.orderQuantity - listing.filledQuantity === candidate.quantity &&
+        quantityShownAs(
+            listing.orderQuantity - listing.filledQuantity,
+            candidate.quantity,
+            candidate.quantitySuffixMultiplier
+        ) &&
         listing.isSell === candidate.isSell
     );
 }
@@ -2588,6 +2594,7 @@ class EstimatedListingAge {
                             enhancementLevel,
                             price,
                             quantity,
+                            quantitySuffixMultiplier: this.quantitySuffixMultiplier(quantityText),
                             isSell: isSellTable,
                         });
                     });
@@ -2671,7 +2678,11 @@ class EstimatedListingAge {
                     // first, and only use it when they all agree on the item.
                     const matches = this.knownListings.filter((listing) => {
                         const priceMatch = Math.abs(listing.price - price) < 0.01;
-                        const qtyMatch = listing.orderQuantity - listing.filledQuantity === quantity;
+                        const qtyMatch = quantityShownAs(
+                            listing.orderQuantity - listing.filledQuantity,
+                            quantity,
+                            this.quantitySuffixMultiplier(quantityText)
+                        );
                         return priceMatch && qtyMatch;
                     });
 
@@ -2707,19 +2718,24 @@ class EstimatedListingAge {
     }
 
     /**
+     * The abbreviation a quantity is shown with.
+     * @param {string} text - Quantity text
+     * @returns {number} 1000 for "138K", 1000000 for "10M", 1 for a full figure
+     */
+    quantitySuffixMultiplier(text) {
+        const upper = text.toUpperCase();
+        if (upper.includes('K')) return 1000;
+        return upper.includes('M') ? 1000000 : 1;
+    }
+
+    /**
      * Parse quantity from text (handles K/M suffixes)
      * @param {string} text - Quantity text
      * @returns {number} Quantity value
      */
     parseQuantity(text) {
-        let multiplier = 1;
-        if (text.toUpperCase().includes('K')) {
-            multiplier = 1000;
-            text = text.replace(/K/gi, '');
-        } else if (text.toUpperCase().includes('M')) {
-            multiplier = 1000000;
-            text = text.replace(/M/gi, '');
-        }
+        const multiplier = this.quantitySuffixMultiplier(text);
+        if (multiplier > 1) text = text.replace(multiplier === 1000 ? /K/gi : /M/gi, '');
         // Grouped and decimal-pointed by the game's current locale. The
         // hardcoded `[^0-9.]` this replaces kept every period and dropped
         // every comma unconditionally — right for en-US, but in a
