@@ -366,6 +366,15 @@ async function waitForInFlightStarts() {
  */
 let layerTornDown = false;
 
+/**
+ * Whether a character switch has begun this session. From then on only a switch's
+ * re-init brings the feature layer up: the page's own startup reads settings for a
+ * while before it asks for its batch, and a switch in that time brings up the same
+ * features for the arriving character, on top of which that batch would start each
+ * of them a second time.
+ */
+let switchBegun = false;
+
 /** A live-start pass is queued and has not begun. Coalesces bursts of changes. */
 let liveStartQueued = false;
 
@@ -468,8 +477,18 @@ function whenStartupComplete() {
  * @returns {Promise<Array<{key: string, name: string, reason: string}>>} Failures, in registry order
  */
 async function initializeFeatures() {
+    return runInitializationBatch(() => switchBegun);
+}
+
+/**
+ * Run one batch with the startup gate held.
+ * @param {() => boolean} [superseded] - Asked before anything starts; true leaves it all to the switch's re-init
+ * @returns {Promise<Array<{key: string, name: string, reason: string}>>} Failures, in registry order
+ */
+async function runInitializationBatch(superseded = () => false) {
     batchesInFlight += 1;
     try {
+        if (superseded()) return [];
         return await runFeatureInitialization();
     } finally {
         batchesInFlight -= 1;
@@ -480,7 +499,7 @@ async function initializeFeatures() {
 }
 
 /**
- * The body of `initializeFeatures`, separated only so the gate above can be
+ * The body of an initialization batch, separated only so the gate above can be
  * released in a `finally` without indenting the whole routine.
  *
  * @returns {Promise<Array<{key: string, name: string, reason: string}>>} Failures, in registry order
@@ -844,9 +863,11 @@ function setupCharacterSwitchHandler(onInitFailures, onBeforeSettingsLoad) {
     // handler can ever fire), so the first switch of the session does a real
     // teardown.
     layerTornDown = false;
+    switchBegun = false;
 
     // Cleanup phase
     dataManager.on('character_switching', () => {
+        switchBegun = true;
         // Clear the config cache synchronously, before the chain awaits anything,
         // so nothing reads the previous character's settings in the gap.
         if (config && typeof config.clearSettingsCache === 'function') {
@@ -933,7 +954,7 @@ function setupCharacterSwitchHandler(onInitFailures, onBeforeSettingsLoad) {
             await new Promise((resolve) => setTimeout(resolve, 50));
             if (isStale()) return;
 
-            const initFailures = await initializeFeatures();
+            const initFailures = await runInitializationBatch();
             // The layer is up again for the character that is current now, so
             // the next switch owes a real teardown.
             layerTornDown = false;

@@ -1092,6 +1092,36 @@ describe('a setting switched on mid-session', () => {
             }
         });
 
+        test.each([
+            ['while the switch settles', 10],
+            ['once the switch has finished', 100],
+        ])('a startup batch asked for %s leaves the features to its re-init', async (_when, askedAt) => {
+            vi.useFakeTimers();
+            try {
+                // Startup reads A's settings before it asks for its batch; the player moves on to B meanwhile
+                const fresh = await freshRegistry();
+                state.currentCharacterId = 'A';
+                state.enabledFeatures = new Set(['panel']);
+                const initialize = vi.fn();
+                fresh.replaceFeatures([{ key: 'panel', name: 'Panel', initialize, disable: vi.fn() }]);
+                fresh.setupCharacterSwitchHandler();
+
+                state.isCharacterSwitching = true;
+                await state.handlers.character_switching();
+                state.isCharacterSwitching = false;
+                state.currentCharacterId = 'B';
+                state.handlers.character_switched({ newId: 'B' });
+                await vi.advanceTimersByTimeAsync(askedAt);
+                expect(await fresh.initializeFeatures()).toEqual([]);
+                await vi.advanceTimersByTimeAsync(100);
+
+                expect(initialize).toHaveBeenCalledTimes(1);
+                expect(fresh.isStartupComplete()).toBe(true);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         test('the teardown waits for the start, so it takes down what the start built', async () => {
             const fresh = await freshRegistry();
             state.currentCharacterId = 'A';
