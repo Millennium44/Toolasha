@@ -1188,7 +1188,8 @@ describe('items_updated redraw', () => {
     });
 
     afterEach(() => {
-        clearTimeout(display.equipmentChangeTimeout);
+        clearTimeout(display.redrawTimeout);
+        display.redrawTimeout = null;
         display.isActive = false;
         display.isInitialized = false;
         vi.useRealTimers();
@@ -1200,6 +1201,17 @@ describe('items_updated redraw', () => {
         vi.advanceTimersByTime(500);
         expect(check).not.toHaveBeenCalled();
         expect(display.lastFingerprint).toBe('kept');
+    });
+
+    test('a finished action’s items and consumables updates rebuild the line once, within half a second', () => {
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        game.itemsHandler(equipping);
+        display.consumablesChangeHandler();
+        game.itemsHandler(equipping);
+        vi.advanceTimersByTime(300);
+        expect(check).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(500);
+        expect(check).toHaveBeenCalledTimes(1);
     });
 
     test('an equipment move still redraws', () => {
