@@ -121,6 +121,10 @@ Tick several enhancement levels at once, any from +1 to +20: each item is one ro
 
 A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose, cheapest XP first: gold lost per XP, cost, net and XP per hour over both skills, how many you can buy a day, and the chance an item loses money. When every way loses, it shows the cheapest XP, or a faster way within about 5%.
 
+### Popups scroll with their button
+
+The Scrolls menu, tea results, history filters, player menu and other small popups now move with the button that opened them instead of staying behind when you scroll.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
