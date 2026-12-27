@@ -3325,14 +3325,15 @@ function headline(target) {
     cost.style.color = target.done ? ROW_COLORS.good : target.cost === null ? ROW_COLORS.bad : ROW_COLORS.neutral;
     // Which run the headline is quoting, because the two figures differ by a
     // lot and a number with no path attached is the wrong one half the time
-    cost.title =
-        target.mode === 'ladder'
-            ? `Along the ladder, from your +${target.ladder?.fromLevel ?? 0} copy.`
-            : target.start
-              ? costFigureTitle(target)
-              : target.enhancing
-                ? `The direct run, from your +${target.fromLevel} copy.`
-                : '';
+    cost.title = target.done
+        ? costFigureTitle(target)
+        : target.mode === 'ladder'
+          ? `Along the ladder, from your +${target.ladder?.fromLevel ?? 0} copy.`
+          : target.start
+            ? costFigureTitle(target)
+            : target.enhancing
+              ? `The direct run, from your +${target.fromLevel} copy.`
+              : '';
 
     const eta = document.createElement('span');
     eta.textContent = target.done
@@ -3448,6 +3449,8 @@ function progressBar(fraction) {
  * @returns {string}
  */
 export function costFigureTitle(target) {
+    // A held piece is not being bought, whatever the route would have been
+    if (target.done) return 'You have this, so there is nothing left to buy.';
     if (target.cost === null) {
         return 'Nobody is selling this, so what it would cost is unknown rather than nothing.';
     }
@@ -3544,8 +3547,8 @@ function targetCard(target) {
     linkToMarketplace(name, target.itemHrid, openTargetListing(target));
 
     const cost = document.createElement('span');
-    cost.textContent = target.cost === null ? 'no price' : formatKMB(target.cost);
-    cost.style.color = target.cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
+    cost.textContent = target.done ? 'Reached' : target.cost === null ? 'no price' : formatKMB(target.cost);
+    cost.style.color = target.done ? ROW_COLORS.good : target.cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
     cost.title = costFigureTitle(target);
 
     const remove = document.createElement('button');

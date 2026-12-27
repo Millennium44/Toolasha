@@ -511,6 +511,27 @@ describe('costing a target', () => {
         expect(text()).toContain('Reached');
         expect(panel.querySelector('[data-target-route], [data-route-table], [data-target-sell]')).toBeNull();
         expect(text()).not.toMatch(/Ask Price:|Difference:|Missing Mats/);
+        const titles = [...panel.querySelectorAll('[title]')].map((el) => el.title).join('\n');
+        expect(titles).toContain('there is nothing left to buy');
+        expect(titles).not.toMatch(/\d[KMB]? to (buy|enhance|craft)|Mirror build/);
+    });
+
+    // A level nobody sells takes the enhancing route, which has titles of its own
+    test('a held enhanced piece reads as reached, with no run or price left in its hover', () => {
+        game.inventory.push({
+            itemHrid: '/items/holy_sword',
+            enhancementLevel: 15,
+            count: 1,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        watchTarget('/items/holy_sword', 15);
+        equipmentSavingsPanel.show();
+
+        const [target] = watchedTargets();
+        expect(target.done).toBe(true);
+        expect(costFigureTitle(target)).toBe('You have this, so there is nothing left to buy.');
+        expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]')).toBeNull();
+        expect(text()).not.toMatch(/Difference:|Enhancement Cost/);
     });
 
     test('a copy below the level wanted, or one listed on the market, is not reached', () => {
