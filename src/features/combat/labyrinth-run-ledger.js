@@ -49,6 +49,9 @@
  * A page that joins a run takes them back only when the game's `startedAt` names the same run (`labyrinthRunStamp`);
  * with no stamp nothing is kept or taken back. The floor walked at the reload is not in the record and stays partial.
  *
+ * An ending goes to that record first, into its `pending` list (newest first, beside the run in progress), and leaves
+ * it once the ring has the run: endings the ring refuses outlive the page and the run that comes after them.
+ *
  * ## The grid arithmetic
  *
  * From the game's own guide: floor 1 is a 4×4 grid, each floor one wider, to
@@ -76,7 +79,7 @@ const STORAGE_KEY = 'labyrinthRunLedger';
 /** The run being walked, one record per character; stays on the device (sync-ownership.js) */
 const OPEN_RUN_KEY = 'labyrinthRunInProgress';
 const STORE = 'labyrinth';
-/** Endings kept; older ones fall off the back */
+/** Endings kept, and pending ones too: the ring would cut the oldest of a longer list anyway */
 const MAX_RUNS = 30;
 
 /** Newest ending first, the order the ring is kept in */
@@ -336,13 +339,48 @@ function sameStamp(a, b) {
     return !!stamp && stamp === labyrinthRunStamp(b);
 }
 
+const isMap = (thing) => !!thing && typeof thing === 'object' && !Array.isArray(thing);
+
+/**
+ * The stored record taken apart. One with no `pending` is the run in progress alone.
+ * @param {*} value - What the store holds
+ * @returns {{open: Object|null, held: Object|null, pending: Array<Object>}} The run in progress as stored and as it
+ *   can be used (`usableRecord`), and the endings still to be filed, newest first
+ */
+function splitRecord(value) {
+    if (!isMap(value)) return { open: null, held: null, pending: [] };
+    const { pending, ...rest } = value;
+    return {
+        open: Object.keys(rest).length ? rest : null,
+        held: usableRecord(rest),
+        pending: (Array.isArray(pending) ? pending : []).filter((run) => isMap(run) && !!labyrinthRunStamp(run.key)),
+    };
+}
+
+/** The record to store for `splitRecord`'s parts; null when there is nothing to keep */
+function joinRecord(open, pending) {
+    return pending.length ? { ...open, pending } : open;
+}
+
+/**
+ * An ending with what the kept record has of the same run: another tab may have watched floors this one did not.
+ * @param {Object} ended - The ending
+ * @param {Object|null} held - The run in the record; one of another run adds nothing
+ * @param {boolean} takenIn - Whether the ending already holds what was kept before this page opened
+ * @returns {Object}
+ */
+function withHeld(ended, held, takenIn) {
+    if (!held || !sameStamp(held.key, ended.key)) return ended;
+    if (!takenIn) return resumeRun(ended, held);
+    return { ...ended, floors: mergeFloors(held.floors, ended.floors) };
+}
+
 /**
  * The kept record as it can be used: null unless it names a run, and without any floor that is not one.
  * @param {*} value - What the store holds
  * @returns {Object|null}
  */
 function usableRecord(value) {
-    const isMap = (thing) => !!thing && typeof thing === 'object' && !Array.isArray(thing);
     if (!isMap(value) || !isMap(value.floors) || !labyrinthRunStamp(value.key)) return null;
     const floors = Object.fromEntries(
         Object.entries(value.floors).filter(([floor, entry]) => Number(floor) >= 1 && isMap(entry))
@@ -418,7 +456,7 @@ class LabyrinthRunLedger {
         this.state = { phase: 'unknown', run: null };
         /** What this page knows of the kept record, for the run it follows (see `_followKept`) */
         this.kept = null;
-        /** Endings not known to be in the ring yet, oldest first, `{ended, takenIn, owned, busy}` (see `_file`) */
+        /** Endings not known to be in the ring yet, oldest first (see `_queue`) */
         this.unfiled = new Set();
         /** Stamps of runs filed while the kept record could not be read: it may still hold floors of theirs */
         this.unfolded = new Set();
@@ -516,10 +554,58 @@ class LabyrinthRunLedger {
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
             const takenIn = this.kept?.ready === true;
-            this.unfiled.add({ ended, takenIn, owned: this._owned(owner), busy: false });
+            this._queue({ ended, takenIn, owned: this._owned(owner) });
         }
         this._fileOldest();
         if (owner) this._followKept(before);
+    }
+
+    /**
+     * Add an ending to those to be filed, in the order the runs were started.
+     * @param {{ended: Object, takenIn: boolean, owned: Object, fromRecord?: boolean, stored?: boolean}} entry -
+     *   `fromRecord` when it was made from the kept record, which then has nothing to add; `stored` once it is in the
+     *   record's pending list
+     */
+    _queue(entry) {
+        const at = ({ ended }) => Number(labyrinthRunStamp(ended.key));
+        this.unfiled = new Set([...this.unfiled, { ...entry, busy: false }].sort((a, b) => at(a) - at(b)));
+    }
+
+    /**
+     * Put the endings that wait into the record's pending list, in one transaction that also takes the run in progress
+     * out when it is one of them. One that fails is tried again on the next sighting. Never rejects.
+     */
+    async _stash() {
+        const due = [...this.unfiled].filter((entry) => !entry.stored && entry.owned.owner);
+        if (!due.length || typeof storage.update !== 'function') return;
+        let runs = [];
+        let cut = [];
+        const add = (stored) => {
+            const { open, held, pending } = splitRecord(stored);
+            let list = pending;
+            for (const { ended, takenIn } of due) list = foldEnding(list, withHeld(ended, held, takenIn)) ?? list;
+            const find = (key) => list.find((run) => sameStamp(run.key, key));
+            runs = due.map(({ ended, takenIn }) => find(ended.key) ?? withHeld(ended, held, takenIn));
+            cut = [...pending, ...runs].filter((run) => !find(run.key));
+            const over = held && due.some(({ ended }) => sameStamp(ended.key, held.key));
+            return joinRecord(over ? null : open, list);
+        };
+        const { openKey } = due[0].owned;
+        try {
+            const done =
+                (await storage.update(openKey, add, STORE)) || (await this._replaceDamaged(openKey, add(null)));
+            if (!done) return;
+        } catch (error) {
+            console.error('[LabyrinthRunLedger] Keeping a run ending failed:', error);
+            return;
+        }
+        due.forEach((entry, i) => Object.assign(entry, { ended: runs[i], stored: true }));
+        if (cut.length) {
+            console.warn(
+                `[LabyrinthRunLedger] More than ${MAX_RUNS} finished runs wait for the ledger; the oldest are no longer kept across a reload:`,
+                cut.map((run) => run.key)
+            );
+        }
     }
 
     /**
@@ -527,7 +613,11 @@ class LabyrinthRunLedger {
      */
     async _fileOldest() {
         const [entry] = this.unfiled;
-        if (!entry || entry.busy) return;
+        if (!entry) return;
+        if ([...this.unfiled].some(({ busy }) => busy)) {
+            await this._stash();
+            return;
+        }
         await this._file(entry);
         if (!this.unfiled.has(entry)) await this._fileOldest();
     }
@@ -543,22 +633,25 @@ class LabyrinthRunLedger {
         this.recorded.add(held.key);
         this.unfolded.delete(labyrinthRunStamp(held.key));
         const ended = { ...rest, endedAt: at, endedByInference: true };
-        this.unfiled.add({ ended, takenIn: true, fromRecord: true, owned, busy: false });
+        this._queue({ ended, takenIn: true, fromRecord: true, owned });
         await this._fileOldest();
     }
 
     /**
-     * Try once to get an ending into the ring; one that fails is tried again on the next sighting. Until it is in, the
-     * run that came after is held in memory only (`_writeKept`), since its record would replace what is kept of this
-     * one. Never rejects.
-     * @param {{ended: Object, takenIn: boolean, owned: Object, busy: boolean, fromRecord?: boolean}} entry - One of
-     *   `this.unfiled`; `fromRecord` when it was made from the kept record, which then has nothing to add
+     * Try once to get an ending into the ring; one that fails is tried again on the next sighting. Until it is there or
+     * in the pending list, the run that came after is held in memory only (`_writeKept`), since its record would
+     * replace what is kept of this one. Never rejects.
+     * @param {Object} entry - One of `this.unfiled`
      */
     async _file(entry) {
         if (entry.busy) return;
         entry.busy = true;
         try {
-            if (await this._bank(entry.ended, entry.takenIn, entry.owned, entry.fromRecord)) this.unfiled.delete(entry);
+            await this._stash();
+            const { ended, takenIn, owned, fromRecord, stored } = entry;
+            const filed = await this._bank(ended, takenIn, owned, fromRecord || stored);
+            // Stored by a later message meanwhile, maybe with floors this try did not have: filed once more, as stored
+            if (filed && (stored || !entry.stored)) this.unfiled.delete(entry);
         } catch (error) {
             console.error('[LabyrinthRunLedger] Recording a run ending failed:', error);
         }
@@ -617,8 +710,21 @@ class LabyrinthRunLedger {
     async _readKept(key) {
         const read = await storage.tryGet(key, STORE);
         if (read) return read;
-        const emptied = await storage.putIfDamaged?.(key, STORE, null);
-        return emptied?.written ? { value: null } : null;
+        return (await this._replaceDamaged(key, null)) ? { value: null } : null;
+    }
+
+    /**
+     * Write over a kept record that is damaged on disk: nothing in it can be saved. The endings it held that this page
+     * still has go back to being stored.
+     * @param {string} key - Its storage key
+     * @param {Object|null} value - What to store
+     * @returns {Promise<boolean>} False when the record was not damaged, or not written
+     */
+    async _replaceDamaged(key, value) {
+        const outcome = await storage.putIfDamaged?.(key, STORE, value);
+        if (!outcome?.written) return false;
+        for (const entry of this.unfiled) if (entry.owned.openKey === key) entry.stored = false;
+        return true;
     }
 
     /**
@@ -632,7 +738,12 @@ class LabyrinthRunLedger {
         kept.reading = false;
         if (!read) return;
         kept.ready = true;
-        const held = usableRecord(read.value);
+        const { held, pending } = splitRecord(read.value);
+        for (const ended of pending) {
+            if ([...this.unfiled].some((entry) => sameStamp(entry.ended.key, ended.key))) continue;
+            this.recorded.add(ended.key);
+            this._queue({ ended, takenIn: true, stored: true, owned: kept.owned });
+        }
         const { phase, run } = this.state;
         if (held) {
             if (run && sameStamp(run.key, held.key)) {
@@ -647,6 +758,10 @@ class LabyrinthRunLedger {
                 await this._fileHeld(held, kept.owned);
                 if (this.kept !== kept) return;
             }
+        }
+        if (pending.length) {
+            await this._fileOldest();
+            if (this.kept !== kept) return;
         }
         this._keepRun(kept);
     }
@@ -671,7 +786,7 @@ class LabyrinthRunLedger {
      */
     async _writeKept(kept) {
         // The record may still be the only copy of an earlier run
-        if (this.unfiled.size) return true;
+        if ([...this.unfiled].some((entry) => !entry.stored)) return true;
         const { run, grid } = this.state;
         if (!run || !kept.stamp || typeof storage.update !== 'function') return true;
         const { [grid?.floor]: walking = null, ...finished } = run.floors || {};
@@ -685,7 +800,7 @@ class LabyrinthRunLedger {
         const result = await storage.update(
             kept.owned.openKey,
             (stored) => {
-                const held = usableRecord(stored);
+                const { held, pending } = splitRecord(stored);
                 const stamp = labyrinthRunStamp(held?.key);
                 if (stamp !== kept.stamp && this.unfolded.has(stamp)) {
                     owed = held;
@@ -693,7 +808,8 @@ class LabyrinthRunLedger {
                 }
                 // Another tab is already on a later run
                 if (Number(stamp) > Number(kept.stamp)) return undefined;
-                return stamp === kept.stamp ? { ...record, floors: mergeFloors(held.floors, floors) } : record;
+                const merged = stamp === kept.stamp ? mergeFloors(held.floors, floors) : floors;
+                return joinRecord({ ...record, floors: merged }, pending);
             },
             STORE
         );
@@ -703,24 +819,21 @@ class LabyrinthRunLedger {
             await this._fileHeld(owed, kept.owned);
             return true;
         }
-        // Damaged since it was read: nothing in it can be saved
-        return Boolean(result) || Boolean((await storage.putIfDamaged?.(kept.owned.openKey, STORE, record))?.written);
+        // Damaged since it was read
+        return Boolean(result) || this._replaceDamaged(kept.owned.openKey, record);
     }
 
     /**
-     * The ending with the floors kept for its run: another tab may have watched floors this one did not.
+     * `withHeld` for an ending that could not be put in the record.
      * @param {Object} ended - The ending
      * @param {string} key - The storage key of its character's run in progress
-     * @param {boolean} takenIn - Whether the run already holds what was kept before this page opened
+     * @param {boolean} takenIn - See `withHeld`
      * @returns {Promise<Object|null>} Null when the record could not be read
      */
     async _withKept(ended, key, takenIn) {
         const read = await this._readKept(key);
         if (!read) return null;
-        const held = usableRecord(read.value);
-        if (!held || !sameStamp(held.key, ended.key)) return ended;
-        if (!takenIn) return resumeRun(ended, held);
-        return { ...ended, floors: mergeFloors(held.floors, ended.floors) };
+        return withHeld(ended, splitRecord(read.value).held, takenIn);
     }
 
     /**
@@ -752,9 +865,9 @@ class LabyrinthRunLedger {
     /**
      * Append one ending and, once it is in storage, say so: a panel left open read the ring before this run ended.
      * @param {Object} ended - The ending
-     * @param {boolean} takenIn - See `_withKept`
+     * @param {boolean} takenIn - See `withHeld`
      * @param {{owner: string|null, ringKey: string, openKey: string}} owned - From `_owned`
-     * @param {boolean} [fromRecord] - Whether the ending was made from the kept record, so there is nothing to read
+     * @param {boolean} [fromRecord] - Whether the ending has all the kept record had of it, so there is nothing to read
      * @returns {Promise<boolean>} Whether the ring is known to hold the run. A run already in it counts, so a write
      *   whose answer was lost is not filed twice
      */
@@ -773,7 +886,18 @@ class LabyrinthRunLedger {
         }
         // Only now that the ring has it: until then the record is the copy a reload would file
         if (!owner || typeof storage.update !== 'function') return true;
-        await storage.update(openKey, (held) => (sameStamp(held?.key, run.key) ? null : undefined), STORE);
+        await storage.update(
+            openKey,
+            (stored) => {
+                const { open, pending } = splitRecord(stored);
+                const over = sameStamp(open?.key, run.key);
+                // A copy another tab has since added a floor to stays, to be filed by the next page
+                const left = pending.filter((one) => !sameStamp(one.key, run.key) || foldEnding([run], one));
+                if (!over && left.length === pending.length) return undefined;
+                return joinRecord(over ? null : open, left);
+            },
+            STORE
+        );
         return true;
     }
 

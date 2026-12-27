@@ -33,6 +33,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         update: async (key, mutate) => {
             if (disk.failWrites || key === disk.failKey || key === disk.damaged) return null;
+            if (disk.failReads && key.startsWith('labyrinthRunInProgress')) return null;
             const next = mutate(structuredClone(disk.map.get(key)), disk.map.has(key));
             if (next !== undefined) disk.map.set(key, structuredClone(next));
             if (key === disk.loseAnswer) return null;
@@ -578,7 +579,11 @@ describe('a labyrinth run across a reload', () => {
             await settle();
             await walk();
             expect(ring()).toEqual([]);
-            expect(disk.map.get(OPEN)).toMatchObject({ key: RUN, floors: { 1: FLOOR } });
+            expect(disk.map.get(OPEN)).toMatchObject({
+                key: NEXT_RUN,
+                floors: { 1: FLOOR },
+                pending: [{ key: RUN, floors: { 1: FLOOR } }],
+            });
             // One message later, with no floor closing: the old run is in the ledger and the new one is kept
             disk.failKey = null;
             send({ torch: world.torch - 1 });
@@ -611,7 +616,7 @@ describe('a labyrinth run across a reload', () => {
         disk.loseAnswer = RING;
         await end();
         expect(ring()).toHaveLength(1);
-        expect(disk.map.get(OPEN)).toMatchObject({ key: RUN });
+        expect(disk.map.get(OPEN)).toMatchObject({ pending: [{ key: RUN }] });
         const tries = vi.spyOn(page, '_bank');
         world = fresh(NEXT_RUN);
         send();
@@ -702,7 +707,10 @@ describe('a labyrinth run across a reload', () => {
         expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 7 }, floors: { 1: FLOOR } });
     });
 
-    test('a record unread only at the ending is folded in before the next run replaces it', async () => {
+    test.each([
+        ['the ending', 1],
+        ['the ending and the next message', 2],
+    ])('a record unread at %s is folded in before the next run replaces it', async (_when, times) => {
         await begin();
         await walk();
         // What another tab added; this one never saw floor 7
@@ -716,6 +724,9 @@ describe('a labyrinth run across a reload', () => {
             return null;
         });
         reads.mockImplementation(first);
+        const { default: live } = await import('../../core/storage.js');
+        const updates = vi.spyOn(live, 'update');
+        for (let i = 0; i < times; i++) updates.mockImplementationOnce(async () => null);
         await end();
         world = fresh(NEXT_RUN);
         // The new run reads the record while the old one is still being filed, and passes it over
@@ -730,6 +741,173 @@ describe('a labyrinth run across a reload', () => {
         expect(wholes(byKey(RUN)[0])).toEqual([1, 7]);
         expect(disk.map.get(OPEN)).toMatchObject({ key: NEXT_RUN });
         expect(Object.keys(disk.map.get(OPEN).floors)).toEqual(['1']);
+    });
+
+    const THIRD_RUN = '2026-12-27T09:00:00.000Z';
+    /** A whole run from the door: the message that starts it, one floor, and its end unless it is left going */
+    const play = async (startedAt, { ends = true } = {}) => {
+        world = fresh(startedAt);
+        send();
+        await settle();
+        await walk();
+        if (ends) await end();
+    };
+    const keys = () => ring().map((run) => run.key);
+    const pending = () => (disk.map.get(OPEN)?.pending || []).map((run) => run.key);
+
+    test.each(['a reload', 'a character switch and back'])(
+        'two runs that end while the ledger cannot be written are both filed after %s',
+        async (how) => {
+            await begin();
+            await walk();
+            disk.failKey = RING;
+            await end();
+            // Moved, not copied: nothing is left to be taken for a run in progress
+            expect(Object.keys(disk.map.get(OPEN))).toEqual(['pending']);
+            await play(NEXT_RUN);
+            expect(ring()).toEqual([]);
+            const before = page;
+            if (how !== 'a reload') {
+                game.characterId = 'char2';
+                page.disable();
+                game.seed = { isActive: false };
+                page.initialize();
+                await settle();
+                disk.failKey = null;
+                game.ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: { isActive: false } });
+                await settle();
+                expect(ring('char2')).toEqual([]);
+                game.characterId = 'char1';
+                page.disable();
+                game.seed = over().labyrinth;
+                page.initialize();
+                await settle();
+                expect(page).toBe(before);
+            } else {
+                await load(over().labyrinth);
+                expect(ring()).toEqual([]);
+                disk.failKey = null;
+                game.ws.labyrinth_updated(over());
+                await settle();
+            }
+            expect(keys()).toEqual([NEXT_RUN, RUN]);
+            expect(ring().map(wholes)).toEqual([[1], [1]]);
+            expect(ring().every((run) => run.startTrusted && !run.endedByInference)).toBe(true);
+            expect(disk.map.get(OPEN)).toBeNull();
+            await load(over().labyrinth);
+            expect(keys()).toEqual([NEXT_RUN, RUN]);
+        }
+    );
+
+    test('a third run is kept beside two that wait, and all three are filed once', async () => {
+        await begin();
+        await walk();
+        disk.failKey = RING;
+        await end();
+        await play(NEXT_RUN);
+        await play(THIRD_RUN, { ends: false });
+        expect(disk.map.get(OPEN)).toMatchObject({ key: THIRD_RUN, floors: { 1: FLOOR } });
+        expect(pending()).toEqual([NEXT_RUN, RUN]);
+        await load();
+        await walk();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1, 2]);
+        disk.failKey = null;
+        send();
+        await settle();
+        expect(keys()).toEqual([NEXT_RUN, RUN]);
+        expect(disk.map.get(OPEN)).toMatchObject({ key: THIRD_RUN });
+        expect(disk.map.get(OPEN).pending).toBeUndefined();
+        await end();
+        expect(keys()).toEqual([THIRD_RUN, NEXT_RUN, RUN]);
+        const last = ring()[0];
+        expect(last).toMatchObject({ startTrusted: true, spent: { torch: 14 } });
+        expect(last.pending).toBeUndefined();
+        expect(wholes(last)).toEqual([1, 2]);
+    });
+
+    test('ledger writes that land without their answer file two waiting runs once each', async () => {
+        await begin();
+        await walk();
+        disk.loseAnswer = RING;
+        await end();
+        await play(NEXT_RUN);
+        await load(over().labyrinth);
+        disk.loseAnswer = null;
+        await load(over().labyrinth);
+        expect(keys().sort()).toEqual([RUN, NEXT_RUN]);
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    test('runs that wait are stored again when the record holding them is damaged', async () => {
+        await begin();
+        await walk();
+        disk.failKey = RING;
+        await end();
+        disk.damaged = OPEN;
+        await play(NEXT_RUN);
+        expect(disk.damaged).toBeNull();
+        expect(pending()).toEqual([NEXT_RUN, RUN]);
+        disk.failKey = null;
+        await load(over().labyrinth);
+        expect(keys()).toEqual([NEXT_RUN, RUN]);
+        // Damaged as a run ends that cannot be filed either
+        disk.failKey = RING;
+        await play(THIRD_RUN, { ends: false });
+        disk.damaged = OPEN;
+        await end();
+        disk.failKey = null;
+        await load(over().labyrinth);
+        expect(keys()).toEqual([THIRD_RUN, NEXT_RUN, RUN]);
+    });
+
+    test('two tabs with a run waiting each lose neither', async () => {
+        await begin();
+        await walk();
+        disk.failKey = RING;
+        const first = { page, ws: game.ws };
+        const older = { ...world };
+        world = fresh(NEXT_RUN);
+        // Opened on the later run while the first tab has not heard that its own is over
+        await load();
+        await walk();
+        await end();
+        world = older;
+        first.ws.labyrinth_updated(over());
+        await settle();
+        first.page.cleanup();
+        expect(pending().sort()).toEqual([RUN, NEXT_RUN]);
+        disk.failKey = null;
+        await load(over().labyrinth);
+        expect(keys().sort()).toEqual([RUN, NEXT_RUN]);
+        expect(ring().map(wholes)).toEqual([[1], [1]]);
+    });
+
+    test('past the bound the oldest leaves the record, is named in the log and is still filed by this page', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const said = () => warn.mock.calls.filter(([text]) => /finished runs wait/.test(text));
+        await begin();
+        await walk();
+        const waiting = Array.from({ length: 30 }, (_, i) => ({
+            key: new Date(Date.UTC(2026, 10, 30 - i)).toISOString(),
+            startTrusted: true,
+            endedAt: 30 - i,
+        }));
+        disk.map.set(OPEN, { ...disk.map.get(OPEN), pending: waiting });
+        disk.failKey = RING;
+        await load();
+        expect(said()).toEqual([]);
+        await end();
+        expect(pending()).toEqual([RUN, ...waiting.slice(0, 29).map((run) => run.key)]);
+        expect(said().map(([, cut]) => cut)).toEqual([[waiting[29].key]]);
+        const tries = vi.spyOn(page, '_bank');
+        disk.failKey = null;
+        game.ws.labyrinth_updated(over());
+        for (let i = 0; i < 40; i++) await settle();
+        expect(tries.mock.calls[0][0].key).toBe(waiting[29].key);
+        expect(tries).toHaveBeenCalledTimes(31);
+        expect(ring()).toHaveLength(30);
+        expect(disk.map.get(OPEN)).toBeNull();
+        warn.mockRestore();
     });
 
     test('with several runs waiting only the oldest is tried, and all are filed once it succeeds', async () => {
