@@ -119,6 +119,11 @@ const ALLOWLIST = new Map([
         'stateless: every call keeps its own state in a closure, no module state',
     ],
     [
+        'src/utils/trialmaxxing-dom.js',
+        // The guild pages (guild) and the token shop shortcut (ui) look for another script's elements
+        'stateless: names and DOM reads, no module state',
+    ],
+    [
         'src/utils/upgrade-slot.js',
         // The action panels (actions) and View Action (ui) read the stack an upgrade slot shows
         'stateless: DOM reads and a dataManager lookup, no module state',

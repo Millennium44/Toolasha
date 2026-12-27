@@ -2561,6 +2561,89 @@ describe('the panel, end to end', () => {
         expect(text()).toContain('Guild Points banked');
     });
 
+    describe('beside another script’s fold button on the Trials tab', () => {
+        // Its button stands before the game's first row and holds a copy of the status row (folded). Folded,
+        // that row is hidden by its styles, and it moves the button back when anything comes between the two
+        let content;
+        let firstRow;
+
+        const payout = () => document.querySelector('[data-mwi-block="payout"]');
+
+        function realTab() {
+            content = buildTab([{ name: 'Trial Chameleon', level: 140, bar: '618,000 / 618,000' }]);
+            const grid = () => {
+                const row = document.createElement('div');
+                row.className = 'SkillActionGrid_skillActionGrid__s';
+                return row;
+            };
+            const tiles = grid();
+            tiles.appendChild(content.querySelector('[class*="GuildPanel_tile__"]'));
+            firstRow = grid();
+            firstRow.appendChild(content.querySelector('[class*="GuildPanel_eventStatusRow"]'));
+            content.append(firstRow, tiles);
+        }
+
+        function addIntro(state) {
+            const intro = document.createElement('button');
+            intro.id = 'tm-trials-intro';
+            if (state === 'closed') intro.appendChild(firstRow.firstElementChild.cloneNode(true));
+            content.dataset.tmIntro = state;
+            firstRow.before(intro);
+            return intro;
+        }
+
+        test.each(['closed', 'open'])('with the intro %s the payout follows the game’s first row', (state) => {
+            realTab();
+            const intro = addIntro(state);
+            fire();
+
+            expect(intro.contains(payout())).toBe(false);
+            expect(intro.nextElementSibling).toBe(firstRow);
+            expect(payout().parentElement).toBe(content);
+            expect(firstRow.nextElementSibling).toBe(payout());
+
+            const moved = vi.spyOn(firstRow, 'insertAdjacentElement');
+            vi.setSystemTime(now + 5000);
+            fire();
+            expect(moved).not.toHaveBeenCalled();
+        });
+
+        test('its projection is not saved as the card’s tier or points', () => {
+            realTab();
+            fire();
+            const saved = () => {
+                const { tier, pointsByTier, level } = guildTrials.record.tiles['combat::trial chameleon'];
+                return { tier, level, pointsByTier: { ...pointsByTier } };
+            };
+            const before = saved();
+
+            content
+                .querySelector('[class*="GuildPanel_tileSummary"]')
+                .insertAdjacentHTML(
+                    'afterend',
+                    '<div class="tm-proj"><div>Projected T21</div><div>L300 9,999 pts</div></div>'
+                );
+            vi.setSystemTime(now + 5000);
+            fire();
+
+            expect(saved()).toEqual(before);
+        });
+
+        test('without it the payout stays inside the first row, and it moves when the button comes and goes', () => {
+            realTab();
+            fire();
+            expect(payout().parentElement).toBe(firstRow);
+
+            const intro = addIntro('closed');
+            fire();
+            expect(firstRow.nextElementSibling).toBe(payout());
+
+            intro.remove();
+            fire();
+            expect(payout().parentElement).toBe(firstRow);
+        });
+    });
+
     test('the payout block sits above the cards when there is no status row to hang it on', () => {
         const root = buildTab([{ name: 'Trial Chameleon', level: 140, bar: '618,000 / 618,000' }]);
         root.querySelector('[class*="GuildPanel_eventStatusRow"]').remove();
@@ -3990,6 +4073,13 @@ describe('the panel, end to end', () => {
             fire(root);
             const placed = document.querySelector('[data-mwi-block="trial-history"]');
             expect(placed.compareDocumentPosition(gameContent) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+
+            // Another script keeps its roster list last in the tab; the history stays where it is above it
+            const theirs = document.createElement('div');
+            theirs.className = 'tm-trial-check-wrap';
+            placed.insertAdjacentElement('afterend', theirs);
+            fire(root);
+            expect(placed.nextElementSibling).toBe(theirs);
         });
 
         /** A summary row of the Trial history table, by its label */

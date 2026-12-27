@@ -12,6 +12,7 @@ import { markAsProfileLink } from '../chat/chat-profile-link.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { idleWeekEnabled, nowMs, onIdleWeekWritten, readIdleWeek, summarizeWeek } from './guild-idle-week.js';
 import { findTrialsRoot, isTrialsSetupTab } from './guild-trials-scrape.js';
+import { gameStatusRow, removeTrialMaxxingStyle, syncTrialMaxxingTable } from '../../utils/trialmaxxing-dom.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { openPlayerProfile } from '../../utils/profile-command.js';
@@ -813,6 +814,17 @@ class GuildXPDisplay {
     // ─── Members tab ─────────────────────────────────────────────────────────
 
     _renderMembers(tableEl) {
+        // Another script can take the table over, and let go of it, at any time after we drew
+        if (!tableEl._mwiBesideObserver) {
+            const beside = new MutationObserver(() => syncTrialMaxxingTable(tableEl, CSS_PREFIX));
+            beside.observe(tableEl, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+            tableEl._mwiBesideObserver = beside;
+            this.unregisterObservers.push(() => {
+                beside.disconnect();
+                delete tableEl._mwiBesideObserver;
+            });
+        }
+
         // Skip if already injected
         if (tableEl.querySelector(`.${CSS_PREFIX}`)) return;
 
@@ -848,6 +860,7 @@ class GuildXPDisplay {
 
         this._injectMembersColumns(tableEl);
         this._highlightMembersRows(tableEl);
+        syncTrialMaxxingTable(tableEl, CSS_PREFIX);
     }
 
     _injectMembersColumns(tableEl) {
@@ -1086,11 +1099,10 @@ class GuildXPDisplay {
         // Activity column
         const activityHeader = Array.from(theadTr.children).find((el) => el.textContent.trim() === 'Activity');
         if (activityHeader && !activityHeader.querySelector('.mwi-col-sort-icon')) {
-            const activityColIndex = Array.from(theadTr.children).indexOf(activityHeader);
             makeColumnSortable(activityHeader, {
                 sortId: 'activity',
                 valueGetter: (trEl) => {
-                    const cell = trEl.children[activityColIndex];
+                    const cell = trEl.children[Array.from(theadTr.children).indexOf(activityHeader)];
                     if (!cell) return Infinity;
                     const text = cell.textContent?.trim() || '';
                     // Parse "Xd ago" format
@@ -1111,10 +1123,10 @@ class GuildXPDisplay {
         // Status column
         const statusHeader = Array.from(theadTr.children).find((el) => el.textContent.trim() === 'Status');
         if (statusHeader && !statusHeader.querySelector('.mwi-col-sort-icon')) {
-            const statusColIndex = Array.from(theadTr.children).indexOf(statusHeader);
             makeColumnSortable(statusHeader, {
                 sortId: 'status',
                 valueGetter: (trEl) => {
+                    const statusColIndex = Array.from(theadTr.children).indexOf(statusHeader);
                     const text = trEl.children[statusColIndex]?.textContent?.trim() || '';
                     return text === 'Online' ? 0 : 1;
                 },
@@ -1277,7 +1289,7 @@ class GuildXPDisplay {
         // block — the list of who has not signed up does not depend on the game
         // drawing a status line above it, and the tab's first card is a
         // perfectly good anchor when there is none.
-        const statusRow = trialsContentEl.querySelector('[class*="GuildPanel_eventStatusRow"]');
+        const statusRow = gameStatusRow(trialsContentEl);
         const firstCard = trialsContentEl.querySelector('[class*="GuildPanel_tileSummary"]');
         const anchor = firstCard?.closest('[class*="GuildPanel_tile"]:not([class*="GuildPanel_tileSummary"])');
         if (statusRow) statusRow.insertAdjacentElement('afterend', wrapper);
@@ -1456,6 +1468,7 @@ class GuildXPDisplay {
         document.querySelectorAll(`.${CSS_PREFIX}`).forEach((el) => el.remove());
         document.querySelectorAll(`.${CSS_PREFIX}__tooltip`).forEach((el) => el.remove());
         document.getElementById('mwi-guild-activity-hide')?.remove();
+        removeTrialMaxxingStyle();
 
         this.initialized = false;
     }

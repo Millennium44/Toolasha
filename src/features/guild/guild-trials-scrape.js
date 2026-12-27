@@ -90,6 +90,13 @@ import {
     TRIAL_TIER_RE,
     TRIAL_CLOCK_LABEL_RE,
 } from '../../utils/game-text.js';
+import {
+    inTrialMaxxingAddition,
+    inTrialMaxxingTab,
+    isTrialMaxxingNode,
+    isTrialMaxxingTab,
+    textOutsideTrialMaxxing,
+} from '../../utils/trialmaxxing-dom.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 
 /**
@@ -533,11 +540,20 @@ export function findTrialsRoot(scope = typeof document === 'undefined' ? null : 
 
     // Every name below holds `GuildPanel`, so with no such element none of them can match. The
     // sampler asks every five seconds with the guild page closed, and this answers it in one scan
-    const panel = scope.querySelector('[class*="GuildPanel"]');
+    let panel = scope.querySelector('[class*="GuildPanel"]');
     if (!panel) return null;
+    // Another script's guild tab carries the game's class names too, and is never the game's
+    if (inTrialMaxxingTab(panel)) {
+        panel = Array.from(scope.querySelectorAll('[class*="GuildPanel"]')).find((el) => !inTrialMaxxingTab(el));
+        if (!panel) return null;
+    }
 
     for (const className of TRIALS_ROOT_CLASSES) {
-        const named = scope.querySelector(`[class*="${className}"]`);
+        let named = scope.querySelector(`[class*="${className}"]`);
+        if (inTrialMaxxingTab(named)) {
+            const all = scope.querySelectorAll(`[class*="${className}"]`);
+            named = Array.from(all).find((el) => !inTrialMaxxingTab(el));
+        }
         if (named) return named;
     }
 
@@ -545,8 +561,9 @@ export function findTrialsRoot(scope = typeof document === 'undefined' ? null : 
     // right thing to read: whether *some* reading is on the panel does not
     // depend on which element holds it, and the cards themselves are read line
     // by line further down
-    const hasSummary = Boolean(panel.querySelector('[class*="GuildPanel_tileSummary"]'));
-    const hasReading = compiledPattern(`${gameDigitsSource()}\\s*\\/\\s*\\d`).test(panel.textContent || '');
+    const summaries = panel.querySelectorAll('[class*="GuildPanel_tileSummary"]');
+    const hasSummary = Array.from(summaries).some((el) => !inTrialMaxxingTab(el));
+    const hasReading = compiledPattern(`${gameDigitsSource()}\\s*\\/\\s*\\d`).test(textOutsideTrialMaxxing(panel));
     return hasSummary || hasReading ? panel : null;
 }
 
@@ -613,7 +630,10 @@ export function onTrialTab(root) {
     const panel = root?.closest?.('[class*="GuildPanel"]') || root;
     if (!panel || typeof panel.querySelectorAll !== 'function') return true;
 
-    const tabs = [...panel.querySelectorAll('[class*="TabsComponent_tab"], [role="tab"]')];
+    // Another script's appended tab is not one of the game's, whatever its label says
+    const tabs = [...panel.querySelectorAll('[class*="TabsComponent_tab"], [role="tab"]')].filter(
+        (tab) => !isTrialMaxxingTab(tab) && !inTrialMaxxingTab(tab)
+    );
     if (!tabs.length) return true;
 
     const selected = tabs.filter(
@@ -625,7 +645,7 @@ export function onTrialTab(root) {
     // not a reason to withhold anything
     if (!selected.length) return true;
 
-    return selected.some((tab) => /trial|progress/i.test(tab.textContent || ''));
+    return selected.some((tab) => /trial|progress/i.test(textOutsideTrialMaxxing(tab)));
 }
 
 /**
@@ -943,6 +963,7 @@ export function readTrialTiles(root) {
         // And never a floating dialog. The boss's stat popup is headed with a
         // trial name over a level, which is exactly what a card is anchored by.
         if (inFloatingDialog(el)) return false;
+        if (inTrialMaxxingAddition(el)) return false;
         return true;
     });
 
@@ -1050,7 +1071,7 @@ export function textLines(tile) {
             if (child.nodeType === 3) {
                 const text = (child.textContent || '').trim();
                 if (text) lines.push(text);
-            } else if (child.nodeType === 1 && !ours(child)) {
+            } else if (child.nodeType === 1 && !ours(child) && !isTrialMaxxingNode(child)) {
                 walk(child);
             }
         }

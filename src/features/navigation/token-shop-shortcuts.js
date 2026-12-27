@@ -8,6 +8,7 @@ import domObserver from '../../core/dom-observer.js';
 import { getItemHridFromIconHref, getItemHridFromName, getIconHref } from '../../utils/game-lookups.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { isTrialMaxxingTab } from '../../utils/trialmaxxing-dom.js';
 
 const BUTTON_CLASS = 'mwi-token-shop-button';
 const TAB_POLL_MS = 50;
@@ -154,7 +155,8 @@ class TokenShopShortcuts {
             attempts++;
             // The page's own bar is the first tab list in the container; a selected tab may hold more
             const bar = document.querySelector(`[class*="${destination.tabContainerClass}"] [role="tablist"]`);
-            const tabs = [...(bar?.querySelectorAll('button[role="tab"]') ?? [])];
+            // Counted from the end, so a tab another script appends is left out
+            const tabs = [...(bar?.querySelectorAll('button[role="tab"]') ?? [])].filter((t) => !isTrialMaxxingTab(t));
             const tab = tabs.length >= (destination.minTabs ?? 0) ? tabs.at(destination.tabIndex) : undefined;
             if (tab) {
                 clearInterval(interval);

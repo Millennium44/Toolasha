@@ -108,6 +108,13 @@ import storage from '../../core/storage.js';
 import webSocketHook from '../../core/websocket.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { isTestServer } from '../../utils/game-server.js';
+import {
+    gameStatusRow,
+    inTrialMaxxingAddition,
+    isTrialMaxxingNode,
+    rowUnderTrialMaxxingIntro,
+    textOutsideTrialMaxxing,
+} from '../../utils/trialmaxxing-dom.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { approxEta, formatEta } from '../../utils/progress-eta.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -5207,7 +5214,7 @@ class GuildTrials {
             const summary =
                 element.querySelector('[class*="GuildPanel_tileSummary"]') ||
                 [...(element.querySelectorAll('*') || [])].find(
-                    (node) => holdsLevel(node) && ![...node.children].some(holdsLevel)
+                    (node) => holdsLevel(node) && ![...node.children].some(holdsLevel) && !inTrialMaxxingAddition(node)
                 );
             if (!summary) return;
             renderTierBadge(summary, { bankedTiers: analysis?.tiersClearedSoFar ?? null });
@@ -5720,8 +5727,8 @@ class GuildTrials {
      * @returns {number|null} Milliseconds, or null when the tab shows no clock
      */
     _timeLeftMs(root) {
-        const statusRow = root.querySelector('[class*="GuildPanel_eventStatusRow"]');
-        const statusText = statusRow?.textContent || '';
+        const statusRow = gameStatusRow(root);
+        const statusText = statusRow ? textOutsideTrialMaxxing(statusRow) : '';
         // The same refusals the clock finder applies, because the status row
         // earns none of them for free: the Trials tab's header is "Skilling
         // Trial - In Progress Thu 09:00 AM", and 09:00 parses as a nine-minute
@@ -6020,7 +6027,9 @@ class GuildTrials {
             // boss card remounting after it can never leave the payout
             // stranded mid-list
             anchored: (block) => {
-                const statusRow = root.querySelector('[class*="GuildPanel_eventStatusRow"]');
+                const introRow = rowUnderTrialMaxxingIntro(root);
+                if (introRow) return introRow.nextElementSibling === block;
+                const statusRow = gameStatusRow(root);
                 if (statusRow) return statusRow.nextElementSibling === block;
                 if (firstTile?.isConnected) {
                     // A combat fight's card lives inside the boss unit grid; a
@@ -6054,16 +6063,21 @@ class GuildTrials {
                 'display:flex; flex-wrap:wrap; align-items:center; column-gap:18px; row-gap:2px;' +
                 (collapsed ? 'margin:2px 0; padding:2px 10px;' : 'margin:8px 0 4px; padding:5px 12px;') +
                 'background:rgba(0,0,0,0.25);' +
-                'border-radius:6px; font-size:12px; line-height:1.5;',
+                'border-radius:6px; font-size:12px; line-height:1.5;' +
+                // Beside the game's rows rather than inside one, the block has to take the whole width itself
+                (rowUnderTrialMaxxingIntro(root) ? 'grid-column:1 / -1; width:100%;' : ''),
             place: (block) => {
                 // Under the game's own status row when there is one. Otherwise
                 // above the first card — but escaping any non-wrapping row it sits
                 // in first, so the block takes its own full-width line above the
                 // roster instead of squeezing in beside the card (the skilling
                 // panel nests the card two rows deep).
-                const statusRow = root.querySelector('[class*="GuildPanel_eventStatusRow"]');
+                const introRow = rowUnderTrialMaxxingIntro(root);
+                const statusRow = gameStatusRow(root);
                 const monstersArea = firstTile?.closest?.('[class*="BattlePanel_monstersArea"]');
-                if (statusRow) {
+                if (introRow) {
+                    introRow.insertAdjacentElement('afterend', block);
+                } else if (statusRow) {
                     statusRow.insertAdjacentElement('afterend', block);
                 } else if (monstersArea?.parentElement && root.contains(monstersArea)) {
                     // Above the whole battle row — the row holding the roster
@@ -6465,7 +6479,8 @@ class GuildTrials {
             // means it is out of place, and it is moved back to the end
             anchored: (block) => {
                 for (let next = block.nextElementSibling; next; next = next.nextElementSibling) {
-                    if (!next.classList?.contains(CSS_CLASS)) return false;
+                    // Another script keeps its own list last on this tab; moving past it would start a tug-of-war
+                    if (!next.classList?.contains(CSS_CLASS) && !isTrialMaxxingNode(next)) return false;
                 }
                 return true;
             },

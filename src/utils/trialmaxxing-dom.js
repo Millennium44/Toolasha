@@ -1,0 +1,198 @@
+/**
+ * What this script has to know about TrialMaxxing, another userscript that works on the guild pages.
+ *
+ * It draws into the game's own elements and reuses the game's class names, so "the first element with
+ * class X" is not always the game's. Everything about it that is relied on is named here:
+ *
+ * - its own guild tab (`tm-guild-tab`) and that tab's panel (`tm-guild-tab-panel`), which reuses the
+ *   game's trials classes;
+ * - its fold button on the Trials tab (`tm-trials-intro`), placed before the game's first row and holding
+ *   a copy of the game's status row. Folded, its styles hide that first row, and it moves its button back
+ *   whenever anything comes between the button and the row;
+ * - the class it puts on the members table (`tm-gm`): the rows become a grid with one track per header, it
+ *   takes over every header click, sorts by the first number in a cell's text and places the cells by
+ *   position on phones.
+ *
+ * - what it adds inside the trial tiles, the info row and the trials tab: projected tiers, levels and
+ *   points, route and status marks, its roster lists and upload pills. None of it is the game's, and none
+ *   of it may be read, or saved, as a card's name, level, tier, points, reading or clock.
+ *
+ * Without TrialMaxxing none of these exist and nothing here does anything.
+ */
+
+const TAB_ID = 'tm-guild-tab';
+const TAB_PANEL_ID = 'tm-guild-tab-panel';
+const INTRO_ID = 'tm-trials-intro';
+const TABLE_CLASS = 'tm-gm';
+
+/**
+ * Every element it adds that can sit where the game's trial text is read. Not every `tm-` class: it also
+ * puts classes of its own on the game's elements (a tile gets `tm-trial-guidance-host`).
+ */
+export const TRIALMAXXING_ADDED = [
+    `#${TAB_ID}`,
+    `#${TAB_PANEL_ID}`,
+    `#${INTRO_ID}`,
+    '#tm-trials-indicator',
+    '#tm-setup-gate',
+    '.tm-proj',
+    '.tm-proj-total',
+    '.tm-trial-route-overlay',
+    '.tm-trial-status-badge',
+    '.tm-trial-note',
+    '.tm-trial-complete-frame',
+    '.tm-combat-assignment-panel',
+    '.tm-combat-assignment-hover',
+    '.tm-skilling-assignment-hover',
+    '.tm-trial-check-wrap',
+    '.tm-trial-check-list',
+    '.tm-ub-wrap',
+    '.tm-ub-mpill',
+    '.tm-ub-floating',
+].join(', ');
+
+const STYLE_ID = 'mwi-beside-trialmaxxing';
+/** Sort value hidden at the start of a cell, or the mark in a header */
+const HIDDEN_ATTR = 'data-mwi-sort-value';
+const SORT_ICON = '.mwi-col-sort-icon';
+
+/**
+ * @param {Node|null|undefined} node - Any node
+ * @returns {boolean} True for the root of something TrialMaxxing added
+ */
+export function isTrialMaxxingNode(node) {
+    return Boolean(node?.matches?.(TRIALMAXXING_ADDED));
+}
+
+/**
+ * @param {Element|null|undefined} el - Any element
+ * @returns {boolean} True for, or inside, something TrialMaxxing added
+ */
+export function inTrialMaxxingAddition(el) {
+    return Boolean(el?.closest?.(TRIALMAXXING_ADDED));
+}
+
+/**
+ * @param {Element|null|undefined} el - Any element
+ * @returns {boolean} True inside TrialMaxxing's own guild tab panel
+ */
+export function inTrialMaxxingTab(el) {
+    return Boolean(el?.closest?.(`#${TAB_PANEL_ID}`));
+}
+
+/**
+ * @param {Element} el - A button of the guild panel's tab strip
+ * @returns {boolean} True for the tab TrialMaxxing appends
+ */
+export function isTrialMaxxingTab(el) {
+    return el?.id === TAB_ID;
+}
+
+/**
+ * @param {Element} el - An element of the game's
+ * @returns {string} Its `textContent` without anything TrialMaxxing added inside it
+ */
+export function textOutsideTrialMaxxing(el) {
+    if (!el.querySelector?.(TRIALMAXXING_ADDED)) return el.textContent || '';
+    const copy = el.cloneNode(true);
+    for (const added of copy.querySelectorAll(TRIALMAXXING_ADDED)) added.remove();
+    return copy.textContent || '';
+}
+
+/**
+ * The game's own trial status row, not the copy inside the fold button.
+ * @param {Element} root - The trials root
+ * @returns {Element|null} The row
+ */
+export function gameStatusRow(root) {
+    const rows = root.querySelectorAll('[class*="GuildPanel_eventStatusRow"]');
+    return Array.from(rows).find((row) => !row.closest(`#${INTRO_ID}`)) || null;
+}
+
+/**
+ * The game's first row of the Trials tab while the fold button stands before it: what has to stay on
+ * screen under a folded intro goes directly after this row, never inside it or before it.
+ * @param {Element} root - The trials root
+ * @returns {Element|null} The row, or null without the button
+ */
+export function rowUnderTrialMaxxingIntro(root) {
+    const content = root.querySelector(`#${INTRO_ID}`)?.parentElement;
+    if (!content) return null;
+    return Array.from(content.children).find((el) => String(el.className).includes('SkillActionGrid')) || null;
+}
+
+/** Keep our columns out of its phone layout, and our hidden Activity column out of its grid's track count */
+function ensureStyle(cssPrefix) {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+        table.${TABLE_CLASS} > * > tr > [class*="GuildPanel_activity"] { display: flex !important; }
+        @media (max-width: 600px) { table.${TABLE_CLASS} .${cssPrefix} { display: none !important; } }`;
+    document.head.appendChild(style);
+}
+
+/** Remove the style added beside TrialMaxxing */
+export function removeTrialMaxxingStyle() {
+    document.getElementById(STYLE_ID)?.remove();
+}
+
+/** Put a hidden value at the start of an element, change it, or (null) take it out */
+function setHidden(el, value) {
+    let span = el.querySelector(`:scope > [${HIDDEN_ATTR}]`);
+    if (value === null) {
+        span?.remove();
+        return;
+    }
+    if (!span) {
+        span = document.createElement('span');
+        span.setAttribute(HIDDEN_ATTR, '');
+        span.setAttribute('aria-hidden', 'true');
+        span.style.cssText =
+            'position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;';
+        el.insertAdjacentElement('afterbegin', span);
+    }
+    if (span.textContent !== value) span.textContent = value;
+}
+
+/**
+ * Bring the members table in line with whether TrialMaxxing has it. Safe to call on every mutation: it
+ * writes only what differs, so it does not feed the observers (its or ours) that watch the table.
+ *
+ * With the class on: our sort arrows, which no click reaches, are emptied (their glyphs would otherwise
+ * also show in its sort menu), and each of our cells starts with its sort value for it to read. With the
+ * class gone, both are undone.
+ *
+ * @param {Element} tableEl - The members table
+ * @param {string} cssPrefix - Class of the columns we added
+ */
+export function syncTrialMaxxingTable(tableEl, cssPrefix) {
+    const theirs = tableEl.classList.contains(TABLE_CLASS);
+    if (theirs) ensureStyle(cssPrefix);
+
+    for (const icon of tableEl.querySelectorAll(`thead ${SORT_ICON}`)) {
+        if (theirs && icon.firstChild) {
+            icon._mwiArrows = icon.innerHTML;
+            icon.innerHTML = '';
+            icon.style.display = 'none';
+        } else if (!theirs && !icon.firstChild && icon._mwiArrows) {
+            icon.innerHTML = icon._mwiArrows;
+            icon.style.display = 'inline-flex';
+        }
+    }
+
+    const headers = Array.from(tableEl.querySelector('thead tr')?.children || []);
+    const rows = Array.from(tableEl.querySelector('tbody')?.children || []);
+    headers.forEach((th, index) => {
+        if (!th.classList.contains(cssPrefix)) return;
+        // It sorts a column named "activity" by the icon alone; the invisible mark makes ours another name
+        if (th.dataset.name === 'Activity') setHidden(th, theirs ? '\u200b' : null);
+        for (const row of rows) {
+            const cell = row.children[index];
+            if (!cell?.classList.contains(cssPrefix) || typeof cell._sortValue !== 'number') continue;
+            const value = Number.isFinite(cell._sortValue) ? cell._sortValue : -1;
+            // The semicolon keeps a following "M..." from being read as a millions suffix
+            setHidden(cell, theirs ? `${value};` : null);
+        }
+    });
+}

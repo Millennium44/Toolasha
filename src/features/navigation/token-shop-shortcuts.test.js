@@ -167,6 +167,20 @@ describe('pressing the button', () => {
         expect(clicks.map((c) => c.mock.calls.length)).toEqual(tabs.map((_, i) => (i === count - 2 ? 1 : 0)));
     });
 
+    test('a tab another script appends to the guild bar does not shift the Shop', () => {
+        const tabs = buildTabs('GuildPanel_tabsComponentContainer__z', 6);
+        const theirs = document.createElement('button');
+        theirs.id = 'tm-guild-tab';
+        theirs.setAttribute('role', 'tab');
+        tabs[0].parentElement.appendChild(theirs);
+        const shop = vi.spyOn(tabs[4], 'click');
+        const menu = buildMenu('guild_token');
+        observer(menu);
+        menu.querySelector('.mwi-token-shop-button').click();
+        vi.advanceTimersByTime(100);
+        expect(shop).toHaveBeenCalledTimes(1);
+    });
+
     test('an already-selected tab is not clicked again', () => {
         const tabs = buildTabs('ShopPanel_tabsComponentContainer__z', 4, 1);
         const click = vi.spyOn(tabs[1], 'click');
