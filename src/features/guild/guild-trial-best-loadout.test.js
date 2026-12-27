@@ -409,6 +409,9 @@ describe('the line in the sign-up window', () => {
 
     test('a pick in a controlled select redraws a frame later, though no attribute changes', async () => {
         const { picker } = open({ picked: 101 });
+        // Let the redraw the first drawing asked for pass, or it would pick the new value up
+        await frame();
+        await frame();
         game.fiber.memoizedProps.value = 102;
         picker.dispatchEvent(new Event('change', { bubbles: true }));
         await frame();
