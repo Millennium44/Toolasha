@@ -42,6 +42,13 @@
  * inferred close is kept as a record but excluded from every average, on the
  * same grounds as a run joined mid-way.
  *
+ * ## A reload in the middle of a run
+ *
+ * The ring only gets a run when it ends, so the run being walked is kept in a record of its own, one per character and
+ * never synced (`labyrinthRunInProgress`): its finished floors, start counts and spend, written as each floor closes.
+ * A page that joins a run takes them back only when the game's `startedAt` names the same run (`labyrinthRunStamp`);
+ * with no stamp nothing is kept or taken back. The floor walked at the reload is not in the record and stays partial.
+ *
  * ## The grid arithmetic
  *
  * From the game's own guide: floor 1 is a 4×4 grid, each floor one wider, to
@@ -66,6 +73,8 @@ import { foldFloors, closeFloors, mergeFloors, gridCodes } from './labyrinth-run
 import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
 
 const STORAGE_KEY = 'labyrinthRunLedger';
+/** The run being walked, one record per character; stays on the device (sync-ownership.js) */
+const OPEN_RUN_KEY = 'labyrinthRunInProgress';
 const STORE = 'labyrinth';
 /** Endings kept; older ones fall off the back */
 const MAX_RUNS = 30;
@@ -319,9 +328,80 @@ function foldEnding(runs, ended) {
     return runs.map((run) => (run === held ? { ...run, floors } : run));
 }
 
+const SUPPLIES = ['torch', 'shroud', 'beacon'];
+
+/** Whether two `startedAt` spellings name one run; a missing stamp names none */
+function sameStamp(a, b) {
+    const stamp = labyrinthRunStamp(a);
+    return !!stamp && stamp === labyrinthRunStamp(b);
+}
+
+/**
+ * The floor walked at the reload: what this page counted on it plus what was spent on it before.
+ * @param {Object} entry - The floor as this page has it
+ * @param {Object} walking - The same floor when the record was last written
+ * @param {Object} fell - How far each count fell between that write and this page
+ * @returns {Object}
+ */
+function rejoinFloor(entry, walking, fell) {
+    const both = (field) => (Number(walking[field]) || 0) + (Number(entry[field]) || 0);
+    const spent = (kind) => (walking.spent?.[kind] || 0) + fell[kind] + (entry.spent?.[kind] || 0);
+    return {
+        ...entry,
+        shrouds: both('shrouds'),
+        beacons: both('beacons') + fell.beacon,
+        spent: { shroud: spent('shroud'), beacon: spent('beacon') },
+        ...(walking.gaveUp || entry.gaveUp ? { gaveUp: true } : {}),
+        partial: true,
+    };
+}
+
+/**
+ * A run joined part-way with what was kept of it before the page closed, pure. The caller has checked they are the
+ * same run. What fell between the last write and the first sighting here was spent on the floor walked meanwhile.
+ * @param {Object} run - The run as this page has seen it; its `start` is the first counts seen here
+ * @param {Object} kept - The record of the run in progress
+ * @returns {Object}
+ */
+function resumeRun(run, kept) {
+    const start = {};
+    const spent = {};
+    const fell = {};
+    let measured = kept.startTrusted === true;
+    for (const kind of SUPPLIES) {
+        const by = (kept.left?.[kind] ?? NaN) - (run.start?.[kind] ?? NaN);
+        // Unknown counts, or more than there was: bought unseen, so the spend is a lower bound
+        if (!(by >= 0)) measured = false;
+        fell[kind] = Math.max(0, by || 0);
+        start[kind] = kept.start?.[kind] ?? run.start?.[kind] ?? null;
+        spent[kind] = (kept.spent?.[kind] || 0) + fell[kind] + (run.spent?.[kind] || 0);
+    }
+    const floors = { ...run.floors };
+    const joined = Math.min(...Object.keys(floors).map(Number));
+    if (floors[joined]) {
+        // A room entered and lost before the reload clears nothing, so the floor can still look untouched
+        const was = joined === kept.floor ? kept.walking : null;
+        const untouched = !was || (!was.partial && !was.beacons && !was.shrouds && was.gain?.torch === 0);
+        if (was && !(untouched && SUPPLIES.every((kind) => !fell[kind]))) {
+            floors[joined] = rejoinFloor(floors[joined], was, fell);
+        } else if (SUPPLIES.some((kind) => fell[kind])) floors[joined] = { ...floors[joined], partial: true };
+    }
+    return {
+        ...run,
+        key: kept.key,
+        startTrusted: measured,
+        floor: Math.max(Number(kept.floor) || 0, run.floor),
+        start,
+        spent,
+        floors: mergeFloors(kept.floors, floors),
+    };
+}
+
 class LabyrinthRunLedger {
     constructor() {
         this.state = { phase: 'unknown', run: null };
+        /** What this page knows of the kept record, for the run it follows (see `_followKept`) */
+        this.kept = null;
         this.unregister = null;
         this.recorded = new Set();
         /** Whose endings the record in memory holds; a change means forget them first */
@@ -370,6 +450,7 @@ class LabyrinthRunLedger {
         this.unregister?.();
         this.unregister = null;
         this.state = { phase: 'unknown', run: null };
+        this.kept = null;
         this.stateOwner = null;
         this.recorded.clear();
         clearLiveFloor();
@@ -399,19 +480,129 @@ class LabyrinthRunLedger {
         const owner = dataManager.getCurrentCharacterId?.() || null;
         if (owner !== this.stateOwner) {
             this.state = { phase: 'unknown', run: null };
+            this.kept = null;
             this.recorded.clear();
             this.stateOwner = owner;
         }
 
+        const before = this.state.run;
         const { state, ended } = foldSighting(this.state, labyrinth, Date.now());
         this.state = state;
         this._publishLiveFloor(owner);
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
-            this._bank(ended).catch((error) =>
+            const takenIn = this.kept?.ready === true;
+            this._bank(ended, takenIn).catch((error) =>
                 console.error('[LabyrinthRunLedger] Recording a run ending failed:', error)
             );
         }
+        if (owner) this._followKept(before);
+    }
+
+    /**
+     * Keep the record of the run in progress in step: read it once per run followed (and once for a page that opens
+     * with no run going), then write it as floors close.
+     * @param {Object|null} before - The run before this sighting
+     */
+    _followKept(before) {
+        const { phase, run } = this.state;
+        if (phase === 'unknown') return;
+        const stamp = labyrinthRunStamp(run?.key);
+        if (!this.kept || (run && this.kept.stamp !== stamp)) {
+            this.kept = {
+                stamp,
+                key: characterKey(OPEN_RUN_KEY),
+                ready: false,
+                reading: false,
+                wrote: '',
+                rose: false,
+            };
+        }
+        const kept = this.kept;
+        // Bought supplies hide what is spent after them, so the counts kept must include every purchase
+        if (run && before?.key === run.key && SUPPLIES.some((kind) => run.left[kind] > before.left[kind]))
+            kept.rose = true;
+        if (kept.ready) this._keepRun(kept);
+        else if (!kept.reading) {
+            kept.reading = true;
+            this._takeKept(kept).catch((error) =>
+                console.error('[LabyrinthRunLedger] Reading the run in progress failed:', error)
+            );
+        }
+    }
+
+    /**
+     * Read the kept record: the run being walked takes its floors back, and one that ended with no page open is filed.
+     * An unreadable store is asked again on the next sighting; nothing is written over it meanwhile.
+     * @param {Object} kept - `this.kept` when asked; another one by the time the read lands means it is not wanted
+     */
+    async _takeKept(kept) {
+        const read = await storage.tryGet(kept.key, STORE);
+        if (this.kept !== kept) return;
+        kept.reading = false;
+        if (!read) return;
+        kept.ready = true;
+        const held = read.found ? read.value : null;
+        const { phase, run } = this.state;
+        if (held?.floors && labyrinthRunStamp(held.key)) {
+            if (run && sameStamp(run.key, held.key)) {
+                this.state = { ...this.state, run: resumeRun(run, held) };
+                this._publishLiveFloor(this.stateOwner);
+            } else if (
+                // Over for certain: the game says no run is going, or names a later one
+                (phase === 'ended' || Number(kept.stamp) > Number(labyrinthRunStamp(held.key))) &&
+                ![...this.recorded].some((key) => sameStamp(key, held.key))
+            ) {
+                const { at, walking: _walking, ...rest } = held;
+                this.recorded.add(held.key);
+                await this._bank({ ...rest, endedAt: at, endedByInference: true }, true);
+                if (this.kept !== kept) return;
+            }
+        }
+        this._keepRun(kept);
+    }
+
+    /**
+     * Write the run in progress when a floor has closed, or supplies were bought, since the last write. A write that
+     * fails is asked for again on the next sighting.
+     * @param {Object} kept - `this.kept`
+     */
+    async _keepRun(kept) {
+        const { run, grid } = this.state;
+        if (!run || !kept.stamp || typeof storage.update !== 'function') return;
+        const { [grid?.floor]: walking = null, ...finished } = run.floors || {};
+        const floors = closeFloors(finished, null);
+        const closed = Object.keys(finished).join();
+        if (!floors || (closed === kept.wrote && !kept.rose)) return;
+        kept.wrote = closed;
+        kept.rose = false;
+        const record = { ...run, floors, walking, at: Date.now() };
+        const result = await storage.update(
+            kept.key,
+            (held) => {
+                const stamp = labyrinthRunStamp(held?.key);
+                // Another tab is already on a later run
+                if (Number(stamp) > Number(kept.stamp)) return undefined;
+                return stamp === kept.stamp ? { ...record, floors: mergeFloors(held.floors, floors) } : record;
+            },
+            STORE
+        );
+        if (!result) kept.wrote = '';
+    }
+
+    /**
+     * The ending with the floors kept for its run: another tab may have watched floors this one did not.
+     * @param {Object} ended - The ending
+     * @param {string} key - The storage key of its character's run in progress
+     * @param {boolean} takenIn - Whether the run already holds what was kept before this page opened
+     * @returns {Promise<Object>}
+     */
+    async _withKept(ended, key, takenIn) {
+        const read = await storage.tryGet(key, STORE);
+        const held = read?.found ? read.value : null;
+        if (!held?.floors || !sameStamp(held.key, ended.key)) return ended;
+        if (!takenIn) return resumeRun(ended, held);
+        return { ...ended, floors: mergeFloors(held.floors, ended.floors) };
     }
 
     /**
@@ -443,11 +634,20 @@ class LabyrinthRunLedger {
     /**
      * Append one ending and, once it is in storage, say so: a panel left open read the ring before this run ended.
      * @param {Object} ended - The ending
+     * @param {boolean} takenIn - See `_withKept`
      */
-    async _bank(ended) {
+    async _bank(ended, takenIn) {
         // Resolved now, while the character whose run ended is still the current one
         const key = characterKey(STORAGE_KEY);
-        if (await this._append(ended)) dataManager.emit('labyrinth_run_recorded', { key });
+        const openKey = characterKey(OPEN_RUN_KEY);
+        const owner = dataManager.getCurrentCharacterId?.() || null;
+        const run = owner ? await this._withKept(ended, openKey, takenIn) : ended;
+        const switched = (dataManager.getCurrentCharacterId?.() || null) !== owner;
+        if (!(await (switched ? this._appendUnder(key, run) : this._append(run)))) return;
+        dataManager.emit('labyrinth_run_recorded', { key });
+        // Only now that the ring has it: until then the record is the copy a reload would file
+        if (!owner || typeof storage.update !== 'function') return;
+        await storage.update(openKey, (held) => (sameStamp(held?.key, run.key) ? null : undefined), STORE);
     }
 
     /**

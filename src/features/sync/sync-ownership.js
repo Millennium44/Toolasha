@@ -99,6 +99,8 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  *   fighting (`features/combat-stats/combat-stats-data-collector.js`).
  * - `combatStats` `consumableTracker`, `partyConsumableTrackers`, `partyConsumableSnapshots`: this device's
  *   running consumption window and the party counters behind it; only the device that watched them can read them.
+ * - `labyrinth` `labyrinthRunInProgress`: the finished floors of the run being walked, until it ends and goes into
+ *   the synced run ledger (`features/combat/labyrinth-run-ledger.js`).
  * - `marketListings` `mooketDepth`: the order-book levels this device last saw per item, beside the
  *   synced `mooketPrices` rather than inside it (`features/market/mooket/market-price-store.js`).
  * - `networthHistory` `networthMovers`: the per-item value maps behind the
@@ -113,6 +115,10 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  * build that still carries them cannot plant one. Backups are unaffected.
  */
 export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
+    // `labyrinthRunInProgress_<id>`: the finished floors of the labyrinth run being walked
+    // (features/combat/labyrinth-run-ledger.js), so a reload keeps them. A run is walked on one device at a time, and
+    // its floors reach the synced ledger when it ends.
+    labyrinth: ['labyrinthRunInProgress'],
     // `consumableTracker_<id>`, `partyConsumableTrackers_<id>`, `partyConsumableSnapshots_<id>`: the running window
     // of what this device has watched a character consume (combat-stats-data-collector.js), rewritten on every
     // fight tick. It is one device's measurement of one stretch of play; another device's copy is a different

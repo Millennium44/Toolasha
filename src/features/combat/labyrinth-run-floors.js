@@ -213,8 +213,9 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             const rise = lootRise(grid.loot, loot);
             const missed = !rise || (grid.exitPaid && Object.keys(rise).length > 0);
             let closed = withGain(withSpent(next[grid.floor], spend), missed ? null : {}, torch);
-            // A descent without the exit seen cleared is a skip or a gap: the floor was not watched through
-            if (floorNow < grid.floor || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
+            // A descent without the exit seen cleared is a skip or a gap: the floor was not watched through. Nor was it
+            // when a whole floor went by unseen (played in another tab), whose supplies all fall in this message
+            if (floorNow !== grid.floor + 1 || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
             next[grid.floor] = closed;
         }
         // Fresh only when nothing but the entrance is cleared and no more than its two neighbours are revealed:

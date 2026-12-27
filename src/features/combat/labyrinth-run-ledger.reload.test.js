@@ -1,0 +1,384 @@
+/**
+ * A labyrinth run across a page reload: what the ledger keeps of it, driven through the real message handler with a
+ * fresh copy of every module per page (only the stored records outlive one).
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const disk = vi.hoisted(() => ({ map: new Map(), failWrites: false, failKey: null, failReads: false, gate: null }));
+const game = vi.hoisted(() => ({ characterId: 'char1', seed: null, ws: {}, told: [] }));
+
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, _store, fallback = null) => structuredClone(disk.map.get(key)) ?? fallback,
+        tryGet: async (key) => {
+            if (disk.gate) await disk.gate;
+            if (disk.failReads) return null;
+            const value = structuredClone(disk.map.get(key));
+            return { found: value != null, value: value ?? null };
+        },
+        set: async (key, value) => {
+            if (disk.failWrites || key === disk.failKey) return false;
+            disk.map.set(key, structuredClone(value));
+            return true;
+        },
+        update: async (key, mutate) => {
+            if (disk.failWrites) return null;
+            const next = mutate(structuredClone(disk.map.get(key)), disk.map.has(key));
+            if (next !== undefined) disk.map.set(key, structuredClone(next));
+            return { written: next !== undefined, value: next };
+        },
+        delete: async (key) => disk.map.delete(key),
+        getAllKeys: async () => [...disk.map.keys()],
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => game.characterId,
+        getCurrentCharacterGameMode: () => 'standard',
+        isFromActiveSocket: () => true,
+        emit: (...told) => game.told.push(told),
+        get characterData() {
+            return game.seed ? { labyrinth: game.seed } : null;
+        },
+    },
+}));
+vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: (type, handler) => {
+            game.ws[type] = handler;
+        },
+        off: () => {},
+    },
+}));
+vi.mock('../../utils/adoption-consent.js', () => ({
+    getAdoptionTargetId: async () => 'char1',
+    requestAdoptionConsent: () => Promise.resolve(null),
+}));
+
+const RUN = '2026-12-27T00:00:00.123Z';
+const NEXT_RUN = '2026-12-27T05:00:00.000Z';
+const OPEN = 'labyrinthRunInProgress_char1';
+const COMBAT = '/labyrinth_room_types/combat';
+const gridOf = (rows) =>
+    rows.map((row) =>
+        [...row].map((ch) =>
+            ch === '.'
+                ? null
+                : ch === 'x'
+                  ? { roomType: '', isCleared: true }
+                  : { roomType: COMBAT, recommendedLevel: 30 }
+        )
+    );
+const FRESH = ['xc..', 'c...', '....', '....'];
+const LIT = ['xccc', 'cccc', 'cccc', 'ccc.'];
+const NEAR = ['xxxx', 'cccx', 'cccx', 'ccc.'];
+const DONE = ['xxxx', 'cccx', 'cccx', 'cccx'];
+
+/** What the game would report now; a page only ever sees it through messages */
+let world;
+let page;
+const settle = async () => {
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+};
+const lab = () => ({
+    isActive: true,
+    startedAt: world.startedAt,
+    currentFloor: world.floor,
+    torchCount: world.torch,
+    shroudCount: 6,
+    beaconCount: world.beacon,
+    roomData: gridOf(world.rows),
+    lootedItemsData: JSON.stringify({ '/items/labyrinth_token': world.tokens }),
+    totalTreasureRooms: 2,
+});
+const send = (over = {}) => {
+    Object.assign(world, over);
+    game.ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: lab() });
+};
+const end = async () => {
+    // Finished, died and escaped all arrive as the same message
+    game.ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: { isActive: false, roomData: [] } });
+    await settle();
+};
+/** A new page: no module state, the login data as the game sends it */
+const load = async (seed = lab()) => {
+    vi.resetModules();
+    game.ws = {};
+    game.seed = seed;
+    page = (await import('./labyrinth-run-ledger.js')).default;
+    page.initialize();
+    await settle();
+};
+const begin = async (startedAt = RUN) => {
+    world = { startedAt, floor: 1, torch: 85, beacon: 9, tokens: 0, rows: FRESH };
+    await load();
+};
+/** One beacon, seven torches and three tokens, then the way down */
+const walk = async () => {
+    send({ beacon: world.beacon - 1, rows: LIT });
+    let rows = [...LIT];
+    for (const [x, y] of [
+        [1, 0],
+        [2, 0],
+        [3, 0],
+        [3, 1],
+        [3, 2],
+    ]) {
+        rows = rows.map((row, i) => (i === y ? `${row.slice(0, x)}x${row.slice(x + 1)}` : row));
+        send({ torch: world.torch - 1, rows });
+    }
+    expect(rows).toEqual(NEAR);
+    send({ torch: world.torch - 1, tokens: world.tokens + 3 });
+    send({ torch: world.torch - 1, rows: DONE });
+    send({ floor: world.floor + 1, rows: FRESH });
+    await settle();
+};
+const ring = (id = 'char1') => disk.map.get(`labyrinthRunLedger_${id}`) || [];
+const wholes = (run) =>
+    Object.entries(run.floors)
+        .filter(([, entry]) => !entry.partial)
+        .map(([floor]) => Number(floor));
+const FLOOR = {
+    beacons: 1,
+    partial: false,
+    gain: { loot: { '/items/labyrinth_token': 3 }, torch: 7, chests: 2, planned: 1 },
+};
+
+beforeEach(() => {
+    disk.map.clear();
+    Object.assign(disk, { failWrites: false, failKey: null, failReads: false, gate: null });
+    game.characterId = 'char1';
+    game.told = [];
+});
+afterEach(() => page?.cleanup());
+
+describe('a labyrinth run across a reload', () => {
+    test('the finished floors, the start and the spend come back; the floor being walked stays partial', async () => {
+        await begin();
+        await walk();
+        await walk();
+        send({ beacon: 6, rows: LIT });
+        send({ torch: world.torch - 1, rows: ['xxcc', ...LIT.slice(1)] });
+        await load();
+        send({ torch: world.torch - 1, rows: ['xxxc', ...LIT.slice(1)] });
+        await end();
+        const [run] = ring();
+        expect(ring()).toHaveLength(1);
+        expect(run.floors[1]).toMatchObject(FLOOR);
+        expect(run.floors[2]).toMatchObject(FLOOR);
+        // The beacon placed before the reload is still counted on it
+        expect(run.floors[3]).toMatchObject({ partial: true, beacons: 1, spent: { beacon: 1 } });
+        expect(run.floors[3].gain).toBeUndefined();
+        expect(run).toMatchObject({
+            startTrusted: true,
+            start: { torch: 85, beacon: 9 },
+            spent: { torch: 16, beacon: 3 },
+        });
+        expect(run.left.torch).toBe(85 - 16);
+        expect(run.walking).toBeUndefined();
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    test('two reloads, on one floor and floors apart, count nothing twice', async () => {
+        await begin();
+        await walk();
+        send({ torch: world.torch - 1, beacon: 7, rows: LIT });
+        await load();
+        await load();
+        send({ torch: world.torch - 1, rows: DONE });
+        send({ floor: 3, rows: FRESH });
+        await settle();
+        await walk();
+        await load();
+        await end();
+        const [run] = ring();
+        expect(wholes(run)).toEqual([1, 3]);
+        expect(run.spent).toEqual({ torch: 7 + 2 + 7, shroud: 0, beacon: 3 });
+        expect(run.start.torch).toBe(85);
+        expect(run.left.torch).toBe(85 - 16);
+    });
+
+    test('a reload at the door of a floor leaves that floor whole, one after a lost room does not', async () => {
+        await begin();
+        await walk();
+        await load();
+        await walk();
+        send({ torch: world.torch - 1 });
+        await load();
+        await walk();
+        await end();
+        expect(wholes(ring()[0])).toEqual([1, 2]);
+        expect(ring()[0].floors[3].partial).toBe(true);
+    });
+
+    test('supplies bought after the last floor closed do not hide what was spent', async () => {
+        await begin();
+        await walk();
+        send({ torch: world.torch + 20 });
+        send({ torch: world.torch - 5 });
+        await settle();
+        await load();
+        await end();
+        expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 12 } });
+        // Bought with no page watching: the spend is only a lower bound, and is not trusted
+        await begin(NEXT_RUN);
+        await walk();
+        world.torch += 20;
+        await load();
+        await end();
+        expect(ring()[0]).toMatchObject({ startTrusted: false, spent: { torch: 7 } });
+    });
+
+    test('another run takes nothing from the kept one, which is filed as it was last seen', async () => {
+        await begin();
+        await walk();
+        world = { startedAt: NEXT_RUN, floor: 2, torch: 60, beacon: 5, tokens: 1, rows: LIT };
+        await load();
+        await end();
+        const [later, earlier] = [...ring()].sort((a, b) => b.key.localeCompare(a.key));
+        expect(ring()).toHaveLength(2);
+        expect(Object.keys(later.floors)).toEqual(['2']);
+        expect(earlier).toMatchObject({ key: RUN, endedByInference: true, floors: { 1: FLOOR } });
+        expect(earlier.at).toBeUndefined();
+        expect(earlier.endedAt).toBeGreaterThan(0);
+    });
+
+    test('a run that ended with no page open is filed once, and not again when it was already recorded', async () => {
+        await begin();
+        await walk();
+        const kept = structuredClone(disk.map.get(OPEN));
+        await load({ isActive: false, roomData: [] });
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({ endedByInference: true, floors: { 1: FLOOR } });
+        // The record is still there (the clearing write failed): the ring's copy stands
+        disk.map.set('labyrinthRunLedger_char1', [{ ...ring()[0], endedByInference: false, left: { torch: 3 } }]);
+        disk.map.set(OPEN, kept);
+        await load({ isActive: false, roomData: [] });
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({ endedByInference: false, left: { torch: 3 } });
+    });
+
+    test('a run with no stamp takes nothing back and writes nothing', async () => {
+        await begin();
+        await walk();
+        const kept = structuredClone(disk.map.get(OPEN));
+        world.startedAt = undefined;
+        await load();
+        expect(page.state.run).toBeNull();
+        send({ torch: world.torch - 1 });
+        await settle();
+        expect(disk.map.get(OPEN)).toEqual(kept);
+        expect(ring()).toEqual([]);
+    });
+
+    test('the server spelling the start at another precision is the same run', async () => {
+        await begin('2026-12-27T00:00:00.122854633Z');
+        await walk();
+        world.startedAt = RUN;
+        await load();
+        await end();
+        expect(ring()).toHaveLength(1);
+        expect(wholes(ring()[0])).toEqual([1]);
+    });
+
+    test('each character keeps its own run through a switch, a read still out included', async () => {
+        await begin();
+        await walk();
+        let open;
+        disk.gate = new Promise((resolve) => (open = resolve));
+        await load();
+        // Same start stamp on the other character: only the owner tells them apart
+        game.characterId = 'char2';
+        page.disable();
+        game.seed = { ...lab(), currentFloor: 4 };
+        page.initialize();
+        disk.gate = null;
+        open();
+        await settle();
+        expect(Object.keys(page.state.run.floors)).toEqual(['4']);
+        await end();
+        expect(Object.keys(ring('char2')[0].floors)).toEqual(['4']);
+        game.characterId = 'char1';
+        page.disable();
+        game.seed = lab();
+        page.initialize();
+        await settle();
+        await end();
+        expect(wholes(ring('char1')[0])).toEqual([1]);
+    });
+
+    test('a run that ends before the kept record was read still gets it', async () => {
+        await begin();
+        await walk();
+        let open;
+        disk.gate = new Promise((resolve) => (open = resolve));
+        await load();
+        game.ws.labyrinth_updated({ labyrinth: { isActive: false, roomData: [] } });
+        disk.gate = null;
+        open();
+        await settle();
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({
+            startTrusted: true,
+            start: { torch: 85 },
+            spent: { torch: 7 },
+            floors: { 1: FLOOR },
+        });
+    });
+
+    test('a failed write is tried again, and an unreadable record is never written over', async () => {
+        await begin();
+        disk.failWrites = true;
+        await walk();
+        expect(disk.map.has(OPEN)).toBe(false);
+        disk.failWrites = false;
+        send();
+        await settle();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1]);
+        disk.failReads = true;
+        await load();
+        await walk();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1]);
+        disk.failReads = false;
+        send();
+        await settle();
+        send();
+        await settle();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1, 2]);
+        // A ring that could not be written keeps the record for the next page to file
+        disk.failKey = 'labyrinthRunLedger_char1';
+        await end();
+        expect(ring()).toEqual([]);
+        disk.failKey = null;
+        await load({ isActive: false, roomData: [] });
+        expect(wholes(ring()[0])).toEqual([1, 2]);
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    test('a tab that slept through a floor played in another neither spoils nor repeats it', async () => {
+        await begin();
+        await walk();
+        const first = { page, ws: game.ws };
+        send({ beacon: 7, rows: LIT });
+        send({ torch: world.torch - 7, rows: DONE });
+        await settle();
+        // The second tab opens on floor 3, after a finish of floor 2 nobody saved, and walks floor 4 whole
+        Object.assign(world, { floor: 3, rows: FRESH });
+        await load();
+        await walk();
+        await walk();
+        page.cleanup();
+        ({ page } = first);
+        game.ws = first.ws;
+        send();
+        await settle();
+        await end();
+        const [run] = ring();
+        expect(ring()).toHaveLength(1);
+        expect(run.floors[4]).toMatchObject(FLOOR);
+        expect(run.floors[2].partial).toBe(true);
+        expect(wholes(run)).toEqual([1, 4]);
+        expect(run.spent.torch).toBe(28);
+    });
+});
