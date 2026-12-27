@@ -196,6 +196,14 @@ describe('saved history with the other chat tab', () => {
         gameList().append(line('second'));
         await flush();
         expect(recorded(GUILD).join()).toContain('second');
+
+        // Removed again: the same list, still the Guild tab's
+        $('.tm-gn-tab').remove();
+        $('.tm-gn-panel').remove();
+        gameList().append(line('third'));
+        await flush();
+        expect(chatTabKey(gameList())).toBe(GUILD);
+        expect(recorded(GUILD).join()).toContain('third');
     });
 
     test('open: nothing is keyed or recorded, and its list gets no buffer', async () => {
@@ -289,14 +297,6 @@ describe('saved history with the other chat tab', () => {
         gameList().append(line('after'));
         await flush();
         expect(load).toHaveBeenCalled();
-    });
-
-    test('their tab removed again leaves the keys as they were', () => {
-        mountGame();
-        mountOther();
-        $('.tm-gn-tab').remove();
-        $('.tm-gn-panel').remove();
-        expect(chatTabKey(gameList())).toBe(GUILD);
     });
 });
 

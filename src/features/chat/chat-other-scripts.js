@@ -44,7 +44,8 @@ export function gameTabButtons(strip) {
  * @returns {boolean}
  */
 export function isOtherTabOpen() {
-    return Boolean(document.querySelector(`.${OTHER_TAB_CLASS}[aria-selected="true"]`));
+    // Asked per line of a backlog: a class collection, not a selector walk of the whole page
+    return document.getElementsByClassName(OTHER_TAB_CLASS)[0]?.getAttribute('aria-selected') === 'true';
 }
 
 /**
