@@ -10087,6 +10087,9 @@ describe('the All pill: every player side by side', () => {
             .map((d) => d.children[0].textContent);
         expect(labels[labels.indexOf('Kasvitatti (effective)') - 1]).toBe('Kasvitatti');
         expect(labels).not.toContain('Effective DPS');
+        // A support who dealt nothing keeps the row: it is the one figure that shows what they did
+        const support = { ...fight, totalDamageDealt: { player1: dps(500), player2: dps(400) } };
+        expect(singleValue(show(support, { all: false, tab: 'player3' }), 'Ana (effective)')).toBe('120');
 
         // One player alone, or a run from before it was recorded, has no row and is no baseline
         const old = partyFight({ simulatedTime: run });
