@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Times and rates match what really happens
+
+- XP per hour and time to level leave out time spent idle or on another skill, and no longer read high in a skill's first minutes: they show a dash until there is enough to measure.
+- The time left until the boss is defeated runs down during a fight.
+- Comparing zones, All players, food optimizing and the talisman ranking show the time all the remaining simulations will take.
+- The Goal Planner and Item Finder show the age of the prices they really used.
+- Dungeon runs timed from party chat are no longer an hour out on the night the clocks go back.
+
 <!-- shipped in 3.106.0 -->
 
 ### Craft & Enhance window tidied up
