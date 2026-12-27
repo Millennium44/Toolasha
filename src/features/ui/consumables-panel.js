@@ -77,6 +77,7 @@ import {
 } from '../../utils/market-modal.js';
 import connectionState from '../../core/connection-state.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import {
     forecast,
     forecastAll,
@@ -3077,6 +3078,7 @@ class ConsumablesPanel {
                     this._buyWidgetPosition = position;
                 },
             });
+            blockHeldKey(widget.main);
             widget.main.addEventListener('click', () => this._onBuyWidgetClick());
             widget.close.title = 'Stop here — the rest of the shortfall stays on the panel.';
             widget.close.addEventListener('click', () => {
@@ -3237,6 +3239,7 @@ class ConsumablesPanel {
             }
             nextButton.title = primary.title;
             nextButton.disabled = !primary.enabled;
+            blockHeldKey(nextButton);
             nextButton.addEventListener('click', () => this._onBuyWidgetClick());
             cancel.title = 'Stop the walk; the remaining shortfall stays on the panel.';
             cancel.addEventListener('click', () => {
@@ -3270,6 +3273,7 @@ class ConsumablesPanel {
         status.textContent = `${sources.length} shortfall${sources.length === 1 ? '' : 's'} ready`;
         nextButton.textContent = '▶ Walk buys';
         nextButton.title = 'Open each recommended buy form in turn, one item per click.';
+        blockHeldKey(nextButton);
         nextButton.addEventListener('click', () => this._onBuyWidgetClick());
         cancel.hidden = true;
         row.append(status, picker, nextButton);

@@ -1756,3 +1756,19 @@ describe('the order of the walk', () => {
         expect(orderRow().style.display).toBe('none');
     });
 });
+
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('one press, one game action', () => {
+    test('a held Enter queues nothing more, and Skip still repeats', async () => {
+        await startWalk();
+        const queue = walkPanel().querySelector('[data-role="queue"]');
+        expect(heldEnterStopped(queue)).toBe(true);
+        expect(heldEnterStopped(walkPanel().querySelector('[data-role="skip"]'))).toBe(false);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+});

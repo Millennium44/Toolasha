@@ -4536,3 +4536,16 @@ describe('the docked info panel follows its button', () => {
         expect(panel.style.top).toBe('84px');
     });
 });
+
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('the walk button takes one press per press', () => {
+    test('a held Enter does not press it again', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        walk._render();
+        const main = document.querySelector('.mwi-task-reroll-walk-advance');
+        expect(heldEnterStopped(main)).toBe(true);
+    });
+});

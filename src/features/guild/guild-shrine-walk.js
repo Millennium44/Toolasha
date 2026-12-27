@@ -24,6 +24,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { clickThroughReact, fiberFor } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
 import {
@@ -917,6 +918,7 @@ export class ShrineWalker {
               ? 'One press, one step: the marked step below. Buys open the marketplace; exchanges press the ' +
                 "game's Exchange button once."
               : 'Nothing can be pressed right now; the status line says why.';
+        blockHeldKey(button);
         button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();

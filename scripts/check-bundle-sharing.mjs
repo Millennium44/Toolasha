@@ -110,6 +110,10 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/action-press.js',
+        'Stateless: one function that adds a listener to the button handed to it. A copy per bundle is harmless.',
+    ],
+    [
         'src/utils/follow-anchor.js',
         // Moves a popup with its button; each caller holds its own stop function
         'stateless: every call keeps its own state in a closure, no module state',

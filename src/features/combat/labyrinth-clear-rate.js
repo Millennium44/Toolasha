@@ -6,6 +6,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { clockOffsetMs, localTimeOf } from '../../core/server-clock.js';
 import {
     createPathStepper,
@@ -5321,6 +5322,7 @@ class LabyrinthClearRate {
                 'line-height:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; ' +
                 'cursor:pointer;';
             // The stepper presses the game on its own next task, after this handler has returned
+            blockHeldKey(btn);
             btn.addEventListener('click', () => {
                 if (this.stepButtonOutOfDate(kind, btn)) return;
                 if (kind === 'beacon') {

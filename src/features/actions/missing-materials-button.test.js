@@ -189,6 +189,10 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 const missingMaterials = await import('./missing-materials-button.js');
 const { materialsFromList, openBillOwner, openMaterialsList, openMissingMaterials } = missingMaterials;
 
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
 describe('a bill of materials against the inventory', () => {
     test('each line is what is needed less the unenhanced copies held', () => {
         state.items = {
@@ -1459,6 +1463,16 @@ describe('Buy next in the Tester shop', () => {
         await openMissingMaterials('/actions/crafting/plank', 5);
         container.querySelector('[data-mwi-buy-next]').click();
         await vi.waitFor(() => expect(buy).toHaveBeenCalledTimes(1), { timeout: 4000 });
+        missingMaterials.cleanup();
+    });
+
+    test('a held Enter starts no purchase', async () => {
+        const { container, card } = buildShopWithCard();
+        const buy = openDialogOnClick(card);
+        await openMissingMaterials('/actions/crafting/plank', 5);
+        const control = container.querySelector('[data-mwi-buy-next]');
+        expect(heldEnterStopped(control)).toBe(true);
+        expect(buy).not.toHaveBeenCalled();
         missingMaterials.cleanup();
     });
 

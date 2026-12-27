@@ -53,6 +53,7 @@ import { selectAlchemyTab } from '../../utils/alchemy-navigation.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { readQueueSlots } from '../../utils/queue-slots.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
@@ -1503,6 +1504,8 @@ class TransmuteQueueWalk {
             button.dataset.variant = variant;
             styleGameButton(button, variant, true);
             fingerSize(button);
+            // Queue it sends a game action: a held Enter must not queue the next step
+            if (role === 'queue') blockHeldKey(button);
             button.addEventListener('click', onClick);
             buttons.appendChild(button);
         };

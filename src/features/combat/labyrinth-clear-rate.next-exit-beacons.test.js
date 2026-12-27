@@ -198,6 +198,16 @@ const { resetPanelCache } = await import('./labyrinth-path-stepper.js');
 const SIDE = 4; // floor 1 is a 4 x 4 grid
 const shown = (over = {}) => ({ roomType: '/labyrinth_room_types/combat', ...over });
 
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+const fiveQuickClicks = (el) => {
+    for (let detail = 1; detail <= 5; detail++) {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+    }
+};
+
 describe('Next places the exit beacons before it queues rooms', () => {
     let lab;
     let gamePanel;
@@ -1214,6 +1224,20 @@ describe('Next offers the descent once the exit is cleared', () => {
             document.querySelector('.mwi-labyrinth-step-beacon')?.remove();
             labyrinthClearRate.disposeStepper();
             labyrinthClearRate._shroudStepPlan = null;
+        });
+
+        test('a held Enter on the real Next button does nothing more', async () => {
+            mount({ cleared: [0], remaining: 3 });
+            labyrinthClearRate.refreshStepButtons();
+            expect(heldEnterStopped(nextBtn)).toBe(true);
+        });
+
+        test('five quick clicks on the real Next button are five presses', () => {
+            mount({ cleared: [0], remaining: 3 });
+            labyrinthClearRate.refreshStepButtons();
+            const pressed = vi.spyOn(labyrinthClearRate, 'pressNextStep').mockResolvedValue(undefined);
+            fiveQuickClicks(nextBtn);
+            expect(pressed).toHaveBeenCalledTimes(5);
         });
 
         test('no plan: pressing the real Next button runs Path once, sends nothing to the game, then shows a step', async () => {

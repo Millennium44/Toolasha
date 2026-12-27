@@ -111,6 +111,10 @@ function plan(overrides = {}) {
     };
 }
 
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
 describe('buildWalkSteps', () => {
     test('buys come first, then exchanges, and a stack shared by two exchanges is not counted twice', () => {
         // 250 Cheese held (+0), plus a +3 stack that must not count
@@ -479,6 +483,16 @@ describe('ShrineWalker', () => {
         expect([...el.querySelectorAll('.mwi-shrine-walk-done')].map((r) => r.textContent)).toEqual([
             '✓ Bought 150 Cheese',
         ]);
+    });
+
+    test('a held Enter on Next step exchanges nothing', async () => {
+        const win = openWindow(BLUE, itemMap([['h-cheese-0', { itemHrid: CHEESE, count: 300, enhancementLevel: 0 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(heldEnterStopped(nextButton(el))).toBe(true);
+        nextButton(el).click();
+        await vi.waitFor(() => expect(win.confirms.length).toBe(1));
     });
 
     test('an exchange: selects the +0 stack, fills the count and presses Exchange once', async () => {

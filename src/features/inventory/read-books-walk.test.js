@@ -316,6 +316,27 @@ describe('two presses per book', () => {
         expect(menus()[0].querySelector('input').value).toBe('9');
     });
 
+    test('a held Enter on Next does not go on to read the next book', async () => {
+        await start([FIREBALL, HEAL]);
+        await press();
+        answer();
+        expect(label()).toBe('Next · 2/2');
+        // What a browser does with a held Enter: a keydown per repeat, each clicking unless it is prevented
+        for (let i = 0; i < 40; i++) {
+            const key = new KeyboardEvent('keydown', {
+                key: 'Enter',
+                repeat: i > 0,
+                bubbles: true,
+                cancelable: true,
+            });
+            if (role('open').dispatchEvent(key)) tap(role('open'), 0);
+            await tick(50);
+        }
+        await tick(2000);
+        expect(label()).toBe('Read 1 · 2/2');
+        expect(sent).toHaveLength(1);
+    });
+
     test('a learned ability: Read presses Learn once, then Next brings up the next book, then Done', async () => {
         await start([FIREBALL, HEAL]);
         await press();

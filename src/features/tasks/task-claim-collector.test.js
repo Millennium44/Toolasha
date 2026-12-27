@@ -38,6 +38,12 @@ function board(labels) {
     return buttons;
 }
 
+const fiveQuickClicks = (el) => {
+    for (let detail = 1; detail <= 5; detail++) {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+    }
+};
+
 describe('the Claim Reward proxy', () => {
     beforeEach(() => {
         reactClick.clickThroughReact.mockClear();
@@ -227,5 +233,32 @@ describe('the Claim Reward proxy', () => {
 
         collector.disable();
         expect(document.getElementById('mwi-claim-proxy-btn')).toBeNull();
+    });
+});
+
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('one press, one claim', () => {
+    test('a held Enter claims nothing more', () => {
+        reactClick.clickThroughReact.mockClear();
+        board(['Claim Reward', 'Claim Reward']);
+        const header = document.body.appendChild(document.createElement('div'));
+        collector.proxyButton?.remove();
+        collector._ensureProxyButton(header);
+        const proxy = header.querySelector('button');
+        expect(heldEnterStopped(proxy)).toBe(true);
+        proxy.click();
+        expect(reactClick.clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+    test('five quick clicks are five claims', () => {
+        reactClick.clickThroughReact.mockClear();
+        board(['Claim Reward', 'Claim Reward']);
+        const header = document.body.appendChild(document.createElement('div'));
+        collector.proxyButton?.remove();
+        collector._ensureProxyButton(header);
+        fiveQuickClicks(header.querySelector('button'));
+        expect(reactClick.clickThroughReact).toHaveBeenCalledTimes(5);
     });
 });

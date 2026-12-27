@@ -221,6 +221,10 @@ beforeEach(() => {
 
 const queued = () => bulkSell.queue.map((entry) => entry.itemHrid);
 
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
 describe('selling what the watchlist is tracking', () => {
     test('only the tracked items are queued', async () => {
         bulkSell.selectedTabId = 'watchlist';
@@ -3793,6 +3797,17 @@ describe('the status bar and its Retry button', () => {
         document.body.textContent = '';
         window.innerWidth = 1024;
         delete window.matchMedia;
+    });
+
+    test('a held Enter on the main button confirms no sale', async () => {
+        await reachConfirm();
+        openModal();
+        vi.advanceTimersByTime(200);
+        const main = bulkSell.chip.querySelector(`.${CHIP}-main`);
+        expect(heldEnterStopped(main)).toBe(true);
+        main.click();
+        vi.advanceTimersByTime(0);
+        expect(gameClicks).toBe(1);
     });
 
     describe('every status says its headline once, and the detail only what the headline lacks', () => {

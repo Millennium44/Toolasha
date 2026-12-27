@@ -10,6 +10,7 @@ import { GAME } from '../../utils/selectors.js';
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { claimButtonsIn } from './task-claim-buttons.js';
 
 const PROXY_BTN_ID = 'mwi-claim-proxy-btn';
@@ -73,6 +74,7 @@ class TaskClaimCollector {
         this.proxyButton.id = PROXY_BTN_ID;
         this.proxyButton.className = 'Button_button__1Fe9z Button_small__3fqC7';
         this.proxyButton.style.cssText = 'margin-left: 8px; min-width: 130px;';
+        blockHeldKey(this.proxyButton);
         this.proxyButton.addEventListener('click', () => this._claimNext());
 
         const highlightBtn = headerElement.querySelector('[data-mwi-task-highlight]');

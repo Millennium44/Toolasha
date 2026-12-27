@@ -45,6 +45,7 @@ import {
     setAmount,
 } from './open-loot-game.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
@@ -737,6 +738,8 @@ export class TabWalk {
                     if (button.dataset.opens) event.stopPropagation();
                 });
             }
+            // A held Enter repeats its click, and Next would go on to act on the next stack: one hold is one press
+            blockHeldKey(button);
             button.addEventListener('click', (event) => {
                 // Read before the press: Next turns into "Open N" inside this very click
                 if (button.dataset.opens) event.stopPropagation();

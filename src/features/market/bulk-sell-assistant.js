@@ -74,6 +74,7 @@ import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import connectionState from '../../core/connection-state.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
@@ -1113,6 +1114,7 @@ class BulkSellAssistant {
         // other in the same place — a run is this one button clicked
         // repeatedly. What each click does depends on the state, decided in
         // `_onMainClick`.
+        blockHeldKey(widget.main);
         widget.main.addEventListener('click', () => this._onMainClick());
 
         // Skip has its own slot beside the primary one, offered only while an

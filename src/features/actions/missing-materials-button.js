@@ -63,6 +63,7 @@ import { openAlchemyOnItem, selectAlchemyTab as selectAlchemyTabAt } from '../..
 import { getCatalystWhatIfResult, onCatalystWhatIfChange } from '../alchemy/alchemy-catalyst-whatif.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import { findEnhancingInput } from '../../utils/enhancing-inputs.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 // The walk to the Tester tab is shared with the Item Dictionary's ability-book
@@ -1839,6 +1840,7 @@ function createBuyNextControl() {
     // The badges move as purchases land; the note follows them
     button.addEventListener('mwi-tabs-updated', refreshNote);
 
+    blockHeldKey(button);
     button.addEventListener('click', async (event) => {
         event.preventDefault();
         event.stopPropagation();

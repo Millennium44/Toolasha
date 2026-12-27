@@ -486,3 +486,15 @@ describe('live retest fixes (32030, talisman 3080)', () => {
         expect(statusText()).toBe(REFUSED);
     });
 });
+
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('Do next step takes one press per press', () => {
+    test('a held Enter rerolls nothing', () => {
+        openWindow(start());
+        pick(0, M('ability_damage'), 3);
+        expect(heldEnterStopped(doButton())).toBe(true);
+    });
+});

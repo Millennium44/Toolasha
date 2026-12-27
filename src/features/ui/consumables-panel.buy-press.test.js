@@ -1076,3 +1076,26 @@ describe('nothing counts as bought until the game shows it', () => {
         expect(gameClicks).toBe(1);
     });
 });
+
+/** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
+const heldEnterStopped = (el) =>
+    !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('the walk button takes one press per press', () => {
+    test('a held Enter buys nothing', async () => {
+        consumablesPanel.show();
+        await tick();
+        consumablesPanel._registerBuyQueue('Combat', shortfall);
+        consumablesPanel.bodyEl.appendChild(consumablesPanel._renderInlineBuyWalk());
+        expect(heldEnterStopped(inlineBtn())).toBe(true);
+        inlineBtn().click();
+        await tick(400);
+        openModal();
+        await tick(800);
+        expect(mainEl().disabled).toBe(false);
+        expect(heldEnterStopped(mainEl())).toBe(true);
+        mainEl().click();
+        await tick();
+        expect(gameClicks).toBe(1);
+    });
+});

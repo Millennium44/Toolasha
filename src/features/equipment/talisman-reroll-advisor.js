@@ -23,6 +23,7 @@ import dataManager from '../../core/data-manager.js';
 import { isRemovedTalismanLine, talismanLineName } from '../../utils/talisman-bonuses.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import {
     advisedElements,
     clearMarks,
@@ -894,6 +895,7 @@ class TalismanRerollAdvisor {
         doButton.className = `${PANEL_CLASS}-do`;
         doButton.textContent = 'Do next step';
         doButton.style.display = 'none';
+        blockHeldKey(doButton);
         doButton.addEventListener('click', () => this.doNextStep());
         const status = document.createElement('span');
         status.className = `${PANEL_CLASS}-status`;

@@ -85,6 +85,7 @@ import webSocketHook from '../../core/websocket.js';
 import { GAME } from '../../utils/selectors.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { blockHeldKey } from '../../utils/action-press.js';
 import taskSorter from './task-sorter.js';
 import { hasCoarsePointer, lacksHover } from '../../utils/mobile.js';
 import { dockWhenNarrow } from '../../utils/responsive-dock.js';
@@ -3028,6 +3029,7 @@ class TaskRerollWalk {
             mainClass: 'mwi-task-reroll-walk-advance',
             closeClass: 'mwi-task-reroll-walk-stop',
         });
+        blockHeldKey(widget.main);
         widget.main.addEventListener('click', () => this._onMainClick());
         // Docked, the board's own Sort Tasks button is beside it and does the same forced sort; the
         // walk's copy is for the floating panel, which has no such button.
