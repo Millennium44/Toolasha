@@ -40,7 +40,7 @@ import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { taskShopTokenPrice, TASK_CRYSTAL_HRID } from '../../utils/task-shop-value.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
-import { readValuationSignature } from './networth-markers.js';
+import { readValuationSignature, PRICE_SOURCE } from './networth-markers.js';
 import { officialValueOverride } from '../../utils/official-value-override.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { validateNetworthCache } from './networth-cache-validation.js';
@@ -1292,6 +1292,9 @@ export async function calculateNetworth() {
             return createEmptyNetworthData();
         }
     }
+
+    // Read once the market is loaded, since the first load is what settles it
+    valuation[PRICE_SOURCE] = marketAPI.liveSourced === true;
 
     // Invalidate cache if market data changed (wrap for cache compatibility)
     // The enhancement costs it holds are priced from the net-worth mode, the custom prices and the

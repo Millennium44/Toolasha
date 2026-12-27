@@ -11,6 +11,9 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildPlacedListing, buildFilledBuyUncollected, buildCollectedBuy } from '../../__fixtures__/wire/market.js';
 
 const mocks = vi.hoisted(() => ({
+    marketLoaded: true,
+    liveSourced: false,
+    liveAfterLoad: false,
     settings: {},
     /** What the expected value calculator stand-in answers: `initialized`, and a figure per container hrid */
     ev: { initialized: false, values: {} },
@@ -62,8 +65,16 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({
     default: {
         getPrice: (hrid) => mocks.itemPrices[hrid] ?? null,
-        isLoaded: () => true,
-        fetch: async () => ({}),
+        // The first load settles which server's prices are used, as the real one does
+        isLoaded: () => mocks.marketLoaded,
+        fetch: async () => {
+            mocks.marketLoaded = true;
+            mocks.liveSourced = mocks.liveAfterLoad;
+            return {};
+        },
+        get liveSourced() {
+            return mocks.liveSourced;
+        },
         marketData: {},
         getPricesBatch: (items) => {
             const cache = new Map();
@@ -3196,5 +3207,18 @@ describe('a run made before the game value map arrived says so', () => {
 
     test('a game that offers no map is not waited for', async () => {
         expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+});
+
+describe('the price source a run used is part of what it was valued under', () => {
+    afterEach(() => {
+        Object.assign(mocks, { marketLoaded: true, liveSourced: false, liveAfterLoad: false });
+    });
+
+    test('read once the market is loaded, not from the page default before it', async () => {
+        mocks.combinedData = { characterItems: [], itemDetailMap: {} };
+        expect((await calculateNetworth()).valuation.pricing_useLivePrices).toBe(false);
+        Object.assign(mocks, { marketLoaded: false, liveAfterLoad: true });
+        expect((await calculateNetworth()).valuation.pricing_useLivePrices).toBe(true);
     });
 });

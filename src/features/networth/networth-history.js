@@ -16,6 +16,7 @@ import {
     diffSignatures,
     buildMarker,
     rebasedWithoutSteps,
+    levelAcrossPriceSources,
     withoutSteps,
     mergeMarkers,
     withoutChangesHeldBy,
@@ -1137,8 +1138,10 @@ class NetworthHistory {
      */
     getForecastSeries() {
         const history = this.getHistory();
+        const series = afterTaxSeries(history, rebasedWithoutSteps(history), this._liveTaxShare(), this._isIronCow());
         return {
-            ...afterTaxSeries(history, rebasedWithoutSteps(history), this._liveTaxShare(), this._isIronCow()),
+            ...series,
+            points: levelAcrossPriceSources(history, series.points),
             ironCow: this._isIronCow(),
         };
     }

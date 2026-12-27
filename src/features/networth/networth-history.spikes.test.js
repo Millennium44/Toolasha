@@ -130,3 +130,69 @@ describe('a reading priced before the value map arrived', () => {
         expect(networthHistory.history).toHaveLength(1);
     });
 });
+
+describe('a switch between the test server prices and the live ones', () => {
+    const HOURS_A_DAY = 24;
+    const reading = (total, live) => ({
+        totalNetworth: total,
+        coins: 0,
+        valuation: { networth_pricingMode: 'ask', ...(live === undefined ? {} : { pricing_useLivePrices: live }) },
+        currentAssets: {
+            inventory: { value: total, breakdown: [] },
+            equipped: { value: 0, breakdown: [] },
+            listings: { value: 0, breakdown: [] },
+        },
+        fixedAssets: {
+            houses: { totalCost: 0, breakdown: [] },
+            abilities: { totalCost: 0, breakdown: [] },
+            abilityBooks: { totalCost: 0, breakdown: [] },
+        },
+    });
+    /** One reading a day, 1% up each day in the prices then in use */
+    const days = async (count, live, from) => {
+        for (let day = 0; day < count; day += 1) {
+            vi.advanceTimersByTime(HOURS_A_DAY * HOUR);
+            networthHistory.networthFeature = { currentData: reading(from * 1.01 ** day, live) };
+            await networthHistory.takeSnapshot(false, true);
+        }
+    };
+
+    beforeEach(() => {
+        networthHistory.markerState = null;
+    });
+
+    test('is marked where it happened, both ways, and nowhere else', async () => {
+        await days(2, true, 5e15);
+        await days(2, false, 5e18);
+        await days(2, true, 5e15);
+        const marked = networthHistory.history.map((point) => point.marker?.changes ?? null);
+        expect(marked).toEqual([
+            null,
+            null,
+            [{ id: 'pricing_useLivePrices', from: true, to: false }],
+            null,
+            [{ id: 'pricing_useLivePrices', from: false, to: true }],
+            null,
+        ]);
+    });
+
+    test('a reading stored before the source was kept marks nothing', async () => {
+        await days(1, undefined, 5e15);
+        await days(1, false, 5e15);
+        expect(networthHistory.history.some((point) => point.marker)).toBe(false);
+    });
+
+    test('the forecast reads the pace on each side and not the switch', async () => {
+        await days(6, true, 5e15);
+        await days(6, false, 5e18);
+        await days(6, true, 5.1e15);
+        const points = networthHistory.getForecastSeries().points;
+        expect(points.at(-1).total).toBeCloseTo(networthHistory.history.at(-1).total, -3);
+        const moves = points.slice(1).map((point, i) => point.total / points[i].total);
+        // 1% a day, and nothing over the two switches
+        expect(moves.filter((move) => Math.abs(move - 1.01) < 1e-6)).toHaveLength(15);
+        expect(moves.filter((move) => Math.abs(move - 1) < 1e-6)).toHaveLength(2);
+        // The record itself is as it was read
+        expect(networthHistory.history[6].total).toBe(5e18);
+    });
+});
