@@ -347,9 +347,23 @@ class AlchemyProfitDisplay {
             });
         }
 
+        const itemAreas = ['SkillActionDetail_itemRequirements', 'SkillActionDetail_primaryItemSelectorContainer'];
+        const isItemArea = (node) =>
+            typeof node?.className === 'string' && itemAreas.some((name) => node.className.includes(name));
+
         // Observer for content changes (item selection)
         this.contentObserver = new MutationObserver((mutations) => {
             for (const mutation of mutations) {
+                // Taking the item out of the slot only removes nodes: no section is added and no href changes
+                if (mutation.type === 'childList' && mutation.removedNodes.length > 0) {
+                    let el = mutation.target;
+                    while (el && el !== alchemyComponent && !isItemArea(el)) el = el.parentElement;
+                    if (isItemArea(el) || Array.from(mutation.removedNodes).some(isItemArea)) {
+                        triggerUpdate();
+                        return;
+                    }
+                }
+
                 // Watch for childList changes (sections being added/removed)
                 if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
                     // Trigger when mutation happens inside the catalyst container
