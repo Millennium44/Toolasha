@@ -225,13 +225,13 @@ export function isResumableCheckpoint(record, { ownerId, now = Date.now() } = {}
 }
 
 /**
- * How many options of a checkpoint were part-way through a staged search: measured for some of the hours, no row yet.
- * @param {Object} record - A resumable record
- * @returns {number}
+ * The rows of a checkpoint a resumed run takes over. Not a combat level's: its time to level is read from the live
+ * character's XP when the row is built, which has moved since, so it is measured again.
+ * @param {{rows: Array<[number, Object]>, candidates: Array<Object>}} record - A resumable record
+ * @returns {Array<[number, Object]>} Entries of `rows`
  */
-export function partWayCount(record) {
-    const done = new Set(record.rows.map(([index]) => index));
-    return (Array.isArray(record.stages) ? record.stages : []).filter(([index]) => !done.has(index)).length;
+export function resumableRows(record) {
+    return (record.rows || []).filter(([index]) => record.candidates?.[index]?.type !== 'combat_level');
 }
 
 /**
@@ -316,7 +316,6 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
         candidateKeys: null,
         baselineDigest: null,
         rows: new Map(),
-        stages: new Map(),
         firstPassMs: 0,
     };
     let status = 'idle';
@@ -356,9 +355,6 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
         candidateKeys: state.candidateKeys,
         baselineDigest: state.baselineDigest,
         rows: [...state.rows.entries()],
-        // Of a staged search, what each fight has measured so far, by the place of its first option: a few figures
-        // each, never a row. A build without stages never reads this record (`scriptVersion`)
-        stages: [...state.stages.entries()],
         firstPassMs: state.firstPassMs,
     });
 
@@ -477,7 +473,7 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
         /**
          * What the run is measuring, once its candidates and prices are fixed: held, not written yet.
          * @param {{seed: number, priceEntries: Array, candidates: Array, candidateKeys: string[], rows?: Map,
-         *   stages?: Array, firstPassMs?: number}} info - From the advisor's `onStart`
+         *   firstPassMs?: number}} info - From the advisor's `onStart`
          */
         begin(info) {
             state.seed = info.seed;
@@ -486,7 +482,6 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
             state.candidateKeys = info.candidateKeys;
             // Copies: the run hands these same row objects on, and later passes change them in place
             state.rows = new Map((info.rows || []).map(([index, row]) => [index, structuredClone(row)]));
-            state.stages = new Map(info.stages || []);
             state.firstPassMs = info.firstPassMs || 0;
         },
         /**
@@ -511,17 +506,6 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
                 console.error('[UpgradeCheckpoint] A row could not be kept:', error);
                 return;
             }
-            state.firstPassMs = firstPassMs;
-            touch();
-        },
-        /**
-         * One fight of a staged search ended a stage: what it has measured so far replaces what was kept of it.
-         * @param {number} index - The place of its first option in the candidate list
-         * @param {{stages: number, seeds: number[], measured: Object}} stage - From the advisor's `onStage`
-         * @param {number} firstPassMs - As {@link row} takes it
-         */
-        stage(index, stage, firstPassMs) {
-            state.stages.set(index, structuredClone(stage));
             state.firstPassMs = firstPassMs;
             touch();
         },

@@ -8,17 +8,8 @@ vi.mock('./trigger-tuning.js', () => ({
     profitScale: (b) => Math.max(Math.abs(b.profit || 0), b.revenue || 0, b.cost || 0, 1),
 }));
 
-const {
-    canStopEarly,
-    earlyStopShortHours,
-    isClearLoser,
-    isOutOfPlaces,
-    onBaseline,
-    poolStretches,
-    rankReading,
-    stageHours,
-    stoppedEarlySummaryText,
-} = await import('./early-stop.js');
+const { canStopEarly, earlyStopShortHours, isClearLoser, onBaseline, poolStretches, stoppedEarlySummaryText } =
+    await import('./early-stop.js');
 
 const ME = 'player1';
 const metrics = (profitPerHour, extra = {}) => ({
@@ -178,22 +169,9 @@ describe('stoppedEarlySummaryText', () => {
             /^2 options were ruled out after a 6\.25 h quick run; their figures/
         );
     });
-
-    test('says each reason apart, with the hours it covers', () => {
-        const row = (hours, reason) => ({ stoppedEarly: { hours, ...(reason ? { reason } : {}) } });
-        expect(stoppedEarlySummaryText([row(6), row(24, 'places'), row(6, 'places'), row(12, 'stop'), {}])).toBe(
-            '1 option was ruled out after a 6 h quick run; 2 options were stopped at 6 to 24 h, settled out of the top 5; ' +
-                "1 option was cut short by Stop at 12 h; their figures are that run's."
-        );
-    });
 });
 
-describe('stages', () => {
-    test('add up to the run, the first being the short run', () => {
-        expect(stageHours(100, 6.25)).toEqual([6.25, 18.75, 25, 50]);
-        expect(stageHours(48, 6)).toEqual([6, 6, 12, 24]);
-    });
-
+describe('poolStretches', () => {
     const stretch = (hours, dps, noise, extra = {}) => ({
         hours,
         metrics: metrics(100, { dps, unpricedCost: [`/items/${dps}`], unpricedCostRates: { tea: dps } }),
@@ -271,57 +249,5 @@ describe('onBaseline', () => {
     test('its own baseline changes nothing', () => {
         const same = measured();
         expect(onBaseline(same, same.base)).toBe(same);
-    });
-});
-
-describe('isOutOfPlaces', () => {
-    const reading = (fight, gain, { cost = 100, error = 0.1 } = {}) => ({
-        fight,
-        cost,
-        gains: Object.fromEntries(['dps', 'xp', 'encounters', 'profit'].map((key) => [key, { gain, error }])),
-    });
-    const five = (extra) => [1, 2, 3, 4, 5].map((fight) => reading(fight, 10, extra));
-
-    test('five fights clearly ahead on every figure', () => {
-        expect(isOutOfPlaces(reading('me', 5), five())).toBe(true);
-        expect(isOutOfPlaces(reading('me', 5), five().slice(1))).toBe(false);
-    });
-
-    test('a loss is out without anything ahead; a figure that could be either is not settled', () => {
-        expect(isOutOfPlaces(reading('me', -5), [])).toBe(true);
-        expect(isOutOfPlaces(reading('me', -0.1), five())).toBe(false);
-        expect(isOutOfPlaces(reading('me', 0.1), five())).toBe(false);
-    });
-
-    test.each([
-        ['ahead by less than their error', reading('me', 5), five({ error: 3 })],
-        ['copies of one fight', reading('me', 5), Array.from({ length: 8 }, () => reading('same', 10))],
-        ['its own fight', reading('me', 5), Array.from({ length: 8 }, () => reading('me', 10))],
-        ['ahead only on the raw gain', reading('me', 5, { cost: 10 }), five()],
-        ['ahead only for their cost', reading('me', 5), [1, 2, 3, 4, 5].map((f) => reading(f, 4, { cost: 1 }))],
-        ['a free gain', reading('me', 5, { cost: 0 }), five()],
-        ['an error it cannot read', reading('me', 5, { error: NaN }), five()],
-        ['nothing to read', null, five()],
-        ['others whose error cannot be read', reading('me', 5), five({ error: NaN })],
-    ])('not out: %s', (_name, mine, readings) => {
-        expect(isOutOfPlaces(mine, readings)).toBe(false);
-    });
-
-    test('a settled free gain is ahead of a purchase for its cost', () => {
-        expect(isOutOfPlaces(reading('me', 5), five({ cost: 0 }))).toBe(true);
-    });
-
-    test('the rankings leave out a combat level, an ability order and a row without a price', () => {
-        const { row, base } = loser();
-        expect(rankReading(row, base.metrics, 1).gains.profit).toEqual({ gain: -50, error: 10 });
-        for (const change of [
-            { candidate: { type: 'combat_level' } },
-            { candidate: { abilityOrder: true } },
-            { cost: null },
-        ]) {
-            expect(rankReading({ ...row, ...change }, base.metrics, 1)).toBeNull();
-        }
-        // A profit gain with an unpriced cost in it puts nothing behind it
-        expect(rankReading({ ...row, costUnpriced: ['tea'] }, base.metrics, 1).gains.profit).toBeUndefined();
     });
 });

@@ -73,14 +73,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
-import {
-    OUT_OF_PLACES,
-    STOPPED_BY_PLAYER,
-    STOPPED_OUT_OF_PLACES,
-    earlyStopShortHours,
-    formatShortHours,
-    stoppedEarlySummaryText,
-} from './early-stop.js';
+import { earlyStopShortHours, stoppedEarlySummaryText, formatShortHours } from './early-stop.js';
 import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
@@ -96,7 +89,7 @@ import {
     createCheckpointWriter,
     describeCheckpointMismatch,
     loadCheckpoint,
-    partWayCount,
+    resumableRows,
 } from './upgrade-checkpoint.js';
 import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
@@ -1948,12 +1941,23 @@ export function resimSummaryText(resim) {
     return `${what} until they separated.`;
 }
 
+/**
+ * An upgrade search's count beside its bar. Close-call rounds are counted on their own, by name: they start after the
+ * count is full, and how many there are is not known before.
+ * @param {{current: number, total: number, round?: {current: number, total: number, multiplier: number}|null}} progress
+ * @returns {string}
+ */
+export function progressCountText({ current, total, round = null }) {
+    return round
+        ? `close calls to ${round.multiplier}× hours: ${round.current} / ${round.total}`
+        : `${current} / ${total}`;
+}
+
 /** The Upgrade tab's Hours box: what runs for that long, and what may not */
 const UPGRADE_HOURS_TITLE =
     'Simulated hours per comparison. More hours means less noise but a slower run. Your build and every option that ' +
-    'could still be among the best run for all of them. With "Stop clear losers early" on (48 h or more, a build that ' +
-    'does not die), clear losers and options settled outside the top ' +
-    `${OUT_OF_PLACES} stop sooner and are marked. Shared with the Hours box on the Configure tab.`;
+    'could be a gain run for all of them. With "Stop clear losers early" on (48 h or more, a build that does not ' +
+    'die), clear losers stop sooner and are marked. Shared with the Hours box on the Configure tab.';
 
 /** Shared styling for the small qualifier chips that sit beside a row's name */
 const ROW_NOTE_STYLE = 'font-size:9px; margin-left:4px; padding:0 3px; border-radius:2px; vertical-align:middle;';
@@ -1985,36 +1989,18 @@ export function cheaperSwapChipHtml(result) {
 }
 
 /**
- * The chip of a row that did not run the full hours, saying why: "ruled out early" for a clear loser, "short run" for
- * one settled out of the top places or cut short by Stop; empty for every other row.
+ * The "ruled out early" chip of a row that ran only its quick run; empty for every other row.
  * @param {Object} result - A result row
  * @returns {string} HTML
  */
 export function stoppedEarlyChipHtml(result) {
     if (!result?.stoppedEarly) return '';
-    const { hours, reason } = result.stoppedEarly;
-    const ran = `${formatShortHours(hours)}h`;
-    const turnOff = 'Turn off "Stop clear losers early" in Sim settings to run every option in full.';
-    let label = 'ruled out early';
-    let title =
-        `Not simulated for the full hours. A ${ran} quick run showed it ` +
+    const title =
+        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h quick run showed it ` +
         'clearly losing DPS, EXP and profit, with no more encounters, so it was ruled out early. These are ' +
-        `that run's figures. ${turnOff}`;
-    if (reason === STOPPED_OUT_OF_PLACES) {
-        label = 'short run';
-        title =
-            `Not simulated for the full hours. After ${ran} at least ${OUT_OF_PLACES} other options were clearly ahead ` +
-            'of it on every figure it gains, as a raw gain and for its cost. These are the figures of ' +
-            `that run, with its wider ±. ${turnOff}`;
-    } else if (reason === STOPPED_BY_PLAYER) {
-        label = 'short run';
-        title = `Not simulated for the full hours: Stop was pressed after ${ran} of it. Its figures are from those hours, with their wider ±.`;
-    }
-    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`;
+        'that run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
+    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">ruled out early</span>`;
 }
-
-/** How many rows Stop cut short: shown with the figures they had, not measured as the run set out to */
-const rowsCutByStop = (rows) => (rows || []).filter((row) => row.stoppedEarly?.reason === STOPPED_BY_PLAYER).length;
 
 /** What a close call is judged on, as the hover and the CSV name it */
 const CLOSE_CALL_NAMES = { dps: 'DPS', xp: 'EXP', profit: 'profit', encounters: 'encounters' };
@@ -15005,10 +14991,8 @@ class CombatSimUI {
      */
     _stampStoppedRun(results, completed, upgradeModes) {
         const total = Number.isFinite(results.candidateCount) ? results.candidateCount : null;
-        // One Stop cut short is shown with the figures it had, but it was not measured as the run set out to
-        const cut = rowsCutByStop(results.results);
-        if (total == null || completed - cut < total) {
-            results.stopped = { completed: completed - cut, total };
+        if (total == null || completed < total) {
+            results.stopped = { completed, total };
         } else if (upgradeModes.includes('food')) {
             results.foodStopped = true;
         }
@@ -15467,7 +15451,7 @@ class CombatSimUI {
                 try {
                     results = await runUpgradeAnalysis(
                         { ...params, playerDTOs: dtos, playerIndex: entry.index, selfHrid },
-                        ({ current: done, total, description }) => {
+                        ({ current: done, total, description, round }) => {
                             if (this._upgradeAborted || !current()) return;
                             const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
                             const text = this.panel?.querySelector('#mwi-csim-upgrade-progress-text');
@@ -15479,7 +15463,7 @@ class CombatSimUI {
                             if (fill) fill.style.width = bar.pct + '%';
                             if (text) {
                                 text.textContent =
-                                    `${entry.label} (${position}): ${done} / ${total}` +
+                                    `${entry.label} (${position}): ${progressCountText({ current: done, total, round })}` +
                                     (remaining ? ` · ${remaining}` : '');
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
@@ -16271,7 +16255,7 @@ class CombatSimUI {
                 try {
                     results = await runUpgradeAnalysis(
                         zoneParams,
-                        ({ current: done, total, description }) => {
+                        ({ current: done, total, description, round }) => {
                             if (this._upgradeAborted || !current()) return;
                             const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
                             const text = this.panel?.querySelector('#mwi-csim-upgrade-progress-text');
@@ -16282,7 +16266,7 @@ class CombatSimUI {
                             if (fill) fill.style.width = bar.pct + '%';
                             if (text) {
                                 text.textContent =
-                                    `${entry.label} (${position}): ${done} / ${total}` +
+                                    `${entry.label} (${position}): ${progressCountText({ current: done, total, round })}` +
                                     (remaining ? ` · ${remaining}` : '');
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
@@ -16529,8 +16513,7 @@ class CombatSimUI {
                     return 'nothing to compare';
                 case 'stopped': {
                     const of = entry.results?.stopped?.total != null ? ` of ${entry.results.stopped.total}` : '';
-                    const whole = entry.results?.stopped?.completed ?? count;
-                    return `stopped: ${whole}${of} candidate${count === 1 && !of ? '' : 's'} measured`;
+                    return `stopped: ${count}${of} candidate${count === 1 && !of ? '' : 's'} measured`;
                 }
                 case 'failed':
                     return `failed: ${entry.error}`;
@@ -17177,6 +17160,7 @@ class CombatSimUI {
         // One tracker per run: it starts its clock where it is made
         const eta = createEtaTracker();
         let barPct = 0;
+        let barRound = null;
 
         try {
             // The builds this analysis measures from, taken before its baseline: an Apply or any edit afterwards
@@ -17189,14 +17173,20 @@ class CombatSimUI {
             this._runHrid = playerDTOs[playerIndex]?.hrid ?? null;
             const results = await runUpgradeAnalysis(
                 params,
-                ({ current, total, description, remainingMs }) => {
+                ({ current, total, description, remainingMs, round = null }) => {
                     if (this._upgradeAborted) return;
                     const fill = this.panel.querySelector('#mwi-csim-upgrade-progress-fill');
                     const text = this.panel.querySelector('#mwi-csim-upgrade-progress-text');
-                    // The food search's sim count is an estimate, so cap the bar. Close-call re-sims add to the
-                    // total, so the bar holds where it was rather than sliding back when they do
+                    // The food search's sim count is an estimate, so cap the bar. Close-call rounds are not known until
+                    // the first pass is done, so each gets a bar of its own rather than sitting on a full one
+                    if ((round?.multiplier ?? null) !== barRound) {
+                        barRound = round?.multiplier ?? null;
+                        barPct = 0;
+                    }
                     const fraction = total > 0 ? Math.min(1, current / total) : 0;
-                    barPct = Math.max(barPct, Math.min(100, Math.round(fraction * 100)));
+                    const shown = round ?? { current, total };
+                    const filled = shown.total > 0 ? Math.min(1, shown.current / shown.total) : 0;
+                    barPct = Math.max(barPct, Math.min(100, Math.round(filled * 100)));
                     const pct = barPct;
                     // The advisor's weighted estimate (see `createWorkEstimator`), smoothed here; the plain pace
                     // estimate only for a caller that sends none
@@ -17208,7 +17198,10 @@ class CombatSimUI {
                         ? ' · progress not saved'
                         : '';
                     if (text) {
-                        text.textContent = `${current} / ${total}` + (remaining ? ` · ${remaining}` : '') + unsaved;
+                        text.textContent =
+                            progressCountText({ current, total, round }) +
+                            (remaining ? ` · ${remaining}` : '') +
+                            unsaved;
                     }
                     this._setStatus(description);
                 },
@@ -17226,14 +17219,12 @@ class CombatSimUI {
                                         candidateKeys: resumeRecord.candidateKeys,
                                         baselineDigest: resumeRecord.baselineDigest,
                                         rows: resumeRecord.rows,
-                                        stages: Array.isArray(resumeRecord.stages) ? resumeRecord.stages : [],
                                         firstPassMs: resumeRecord.firstPassMs,
                                     }
                                   : null,
                               onStart: (info) => checkpointWriter.begin(info),
                               onBaseline: (value) => checkpointWriter.baseline(value),
                               onRow: (index, row, firstPassMs) => checkpointWriter.row(index, row, firstPassMs),
-                              onStage: (index, stage, ms) => checkpointWriter.stage(index, stage, ms),
                           }
                         : null,
                 }
@@ -17303,11 +17294,8 @@ class CombatSimUI {
                     // during the food search, which runs after every candidate, leaves the upgrades whole
                     this._stampStoppedRun(results, completed, upgradeModes);
                     this._renderUpgradeResults(results);
-                    const cut = rowsCutByStop(results.results);
-                    const whole = completed - cut;
                     this._setStatus(
-                        `Analysis cancelled — showing ${whole} completed candidate${whole === 1 ? '' : 's'}` +
-                            `${cut ? ` and ${cut} cut short` : ''}.`
+                        `Analysis cancelled — showing ${completed} completed candidate${completed === 1 ? '' : 's'}.`
                     );
                 } else {
                     drewNothing = true;
@@ -22012,20 +22000,25 @@ class CombatSimUI {
                 : '';
             const blocked = this._checkpointBlocked?.runId === record.runId ? this._checkpointBlocked : null;
             const changed = blocked ? joinReasons(blocked.reasons) : '';
-            const partWay = partWayCount(record);
+            // Counted as the resumed run reports them: the combat levels it measures again are not among them
+            const kept = resumableRows(record).length;
+            const again = record.rows.length - kept;
             text = blocked?.final
                 ? `Can't resume the analysis saved at ${when}: ${changed} changed since. Analyze starts a fresh one.`
                 : blocked
                   ? `Can't resume the analysis saved at ${when} yet: ${changed} changed since. ` +
                     'Put it back and Resume, or Analyze to start fresh.'
-                  : `Interrupted analysis: ${record.rows.length} of ${record.candidates.length} upgrades measured` +
-                    `${partWay ? ` and ${partWay} more part-way` : ''}, ` +
-                    `saved ${when}${where}. Resume runs the rest at the prices read when it started.`;
+                  : `Interrupted analysis: ${kept} of ${record.candidates.length} upgrades measured, ` +
+                    `saved ${when}${where}. Resume runs the rest at the prices read when it started` +
+                    `${again ? `, and the ${again} finished combat level${again === 1 ? '' : 's'} again` : ''}.`;
             buttons =
                 (blocked?.final
                     ? ''
-                    : button('resume', 'Resume', 'Continue the interrupted analysis from where it stopped')) +
-                button('discard', 'Discard', 'Forget the interrupted analysis');
+                    : button(
+                          'resume',
+                          'Resume',
+                          'Continue the interrupted analysis from where it stopped, in its zone and tier'
+                      )) + button('discard', 'Discard', 'Forget the interrupted analysis');
         } else if (!this._upgradeRunning && Number.isFinite(this._upgradeResultsData?.pricesAsOf)) {
             text =
                 'Resumed analysis: every row is priced at the prices and costs read when it started, ' +
@@ -22052,6 +22045,7 @@ class CombatSimUI {
     async _onCheckpointBannerClick(event) {
         const action = event.target?.closest?.('[data-checkpoint-action]')?.dataset.checkpointAction;
         if (action === 'resume') {
+            this._putBackCheckpointZone();
             await this._onUpgradeAnalyze({ resume: true });
         } else if (action === 'discard') {
             if (this._upgradeRunning) return;
@@ -22062,6 +22056,23 @@ class CombatSimUI {
             this._checkpointBlocked = null;
             if (this.panel && this._stillSameCharacter(ownerId)) await this._refreshCheckpointBanner();
         }
+    }
+
+    /**
+     * Select the zone and tier the interrupted analysis ran in: a reload puts the pickers back on the current zone, and
+     * a run resumes only in its own. Left alone when the zone is not offered (the Resume line then says what changed).
+     * @private
+     */
+    _putBackCheckpointZone() {
+        const { zoneHrid, difficultyTier } = this._checkpointRecord?.summary || {};
+        const zoneSelect = this.panel?.querySelector('#mwi-csim-zone');
+        const tierSelect = this.panel?.querySelector('#mwi-csim-tier');
+        if (this._upgradeRunning || !zoneHrid || !zoneSelect || !tierSelect) return;
+        const tier = Number(difficultyTier) || 0;
+        if (zoneSelect.value === zoneHrid && (parseInt(tierSelect.value) || 0) === tier) return;
+        this._applyPartyZone({ zoneHrid, tier });
+        // Compare zones names Configure's zone as its first
+        this._renderZoneScenarioControls();
     }
 
     /**
@@ -23424,7 +23435,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
-                    { key: 'stoppedEarlyHours', label: 'Stopped early after (hours)' },
+                    { key: 'stoppedEarlyHours', label: 'Ruled out early after a quick run of (hours)' },
                     { key: 'closeCall', label: 'Too close to call on' },
                     { key: 'rules', label: 'Rules' },
                 ],

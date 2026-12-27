@@ -1,15 +1,9 @@
 /**
- * Stopping options early (Combat Sim Upgrade analysis, `combatSim_stopClearLosers`).
+ * Stopping clear losers early (Combat Sim Upgrade analysis, `combatSim_stopClearLosers`).
  *
  * A candidate is first simulated for a short stretch against a baseline of the same length and seed, and stops there
- * when even its best case is no gain on any axis ({@link isClearLoser}). The unacceptable outcome is stopping a
- * candidate that could be a gain, or one the full run would put near the top; running one for the full hours only
- * costs time. So everything that cannot be read answers "run it".
- *
- * A search of {@link STAGED_MIN_FIGHTS} or more different fights runs in stages: every candidate gets the first short
- * stretch, then each stage adds another on a seed of its own, and a candidate's figure is all its stretches together,
- * so no hour is simulated twice. Between stages it may also stop once its place is settled out of the top of every
- * ranking ({@link isOutOfPlaces}). One that could still reach the top always runs the full hours.
+ * when even its best case is no gain on any axis. The unacceptable outcome is stopping a candidate that could be a
+ * gain; running a loser for the full hours only costs time. So everything that cannot be read answers "run it".
  *
  * @module early-stop
  */
@@ -24,17 +18,6 @@ export const EARLY_STOP_MIN_HOURS = 6;
 export const EARLY_STOP_FROM_HOURS = 48;
 /** Standard errors a candidate's best case is taken at */
 export const EARLY_STOP_SIGMAS = 3;
-
-/** Different fights a search needs before it runs in stages: with fewer, the stages' own baseline costs more than they save */
-export const STAGED_MIN_FIGHTS = 15;
-/** Where the stages end, as shares of the run's hours; the first ends at the short run's hours */
-const STAGE_ENDS = [1 / 4, 1 / 2, 1];
-/** Different fights that must be ahead of a candidate on a ranking for it to be out of the top there */
-export const OUT_OF_PLACES = 5;
-/** Standard errors of the difference each of those must be ahead by */
-export const OUT_OF_PLACES_SIGMAS = 2.5;
-/** Standard errors a gain must clear zero by before its candidate may stop: its verdict is then settled too */
-const SETTLED_GAIN_SIGMAS = 1.96;
 
 /** Metrics that must have been read, finite, on both sides */
 const READ_METRICS = [
@@ -79,17 +62,6 @@ export function canStopEarly(candidate) {
  */
 export function hasUncertainProfit(metrics) {
     return Boolean(metrics?.unpriced?.length || metrics?.unpricedCost?.length || metrics?.estimatedCost?.length);
-}
-
-/**
- * The hours each stage adds, in order; they sum to the run's hours.
- * @param {number} hours - The run's hours
- * @param {number} shortHours - From {@link earlyStopShortHours}
- * @returns {Array<number>}
- */
-export function stageHours(hours, shortHours) {
-    const ends = [shortHours, ...STAGE_ENDS.map((share) => share * hours)];
-    return ends.map((end, i) => end - (i ? ends[i - 1] : 0));
 }
 
 /** A list of metrics records as one, each weighted by its hours: rates averaged, name lists joined */
@@ -199,92 +171,6 @@ export function onBaseline(measured, table) {
 }
 
 /**
- * A row's gain and its error on each ranked metric, for {@link isOutOfPlaces}: percent for DPS, EXP and encounters,
- * gold per hour for profit.
- * @param {Object} row - Result row
- * @param {Object} base - Metrics of the baseline `row` is read against: the table's, so that what is judged here is
- *   what the table sorts by
- * @param {*} fight - Which fight it is: rows of one fight share their luck and count once
- * @returns {{fight: *, cost: number, gains: Object}|null} Null for a row the rankings leave out
- */
-export function rankReading(row, base, fight) {
-    if (!row || row.candidate?.type === 'combat_level' || row.candidate?.abilityOrder) return null;
-    if (!Number.isFinite(row.cost)) return null;
-    const read = (key) => ({ gain: Number(row.deltas?.[key]), error: Number(row.noise?.[key]) });
-    const gains = { dps: read('dps'), xp: read('xp'), encounters: read('encounters') };
-    // A profit gain with an unpriced cost in it is not ranked
-    if (!row.costUnpriced?.length) {
-        gains.profit = {
-            gain: row.metrics.profitPerHour - base.profitPerHour,
-            error: (Number(row.noise?.profit) / 100) * goldScale(base),
-        };
-    }
-    return { fight, cost: row.cost, gains };
-}
-
-/**
- * Whether a candidate is settled out of the top {@link OUT_OF_PLACES} of every ranking a player can sort by: the raw
- * gain and the gain for its cost, on DPS, EXP, profit and encounters. On each, either it is no gain even at its best,
- * or it is a gain beyond its error and that many other fights are ahead of it by {@link OUT_OF_PLACES_SIGMAS} errors of
- * the difference. The errors are taken as independent; on a shared seed the real error of a difference is smaller.
- * @param {Object} mine - {@link rankReading} of the candidate
- * @param {Array<Object|null>} readings - Of every row measured so far
- * @returns {boolean}
- */
-export function isOutOfPlaces(mine, readings) {
-    if (!mine) return false;
-    for (const [key, { gain, error }] of Object.entries(mine.gains)) {
-        if (!Number.isFinite(gain) || !Number.isFinite(error)) return false;
-        const best = gain + OUT_OF_PLACES_SIGMAS * error;
-        if (best < 0 || (best === 0 && error === 0)) continue;
-        // A free gain is ahead of every purchase
-        if (mine.cost <= 0 || !(gain > SETTLED_GAIN_SIGMAS * error)) return false;
-        for (const forCost of [false, true]) {
-            const ahead = new Set();
-            for (const other of readings) {
-                const theirs = other?.gains[key];
-                if (!theirs || other.fight === mine.fight || !(theirs.gain > 0) || !Number.isFinite(theirs.error))
-                    continue;
-                if (forCost && other.cost <= 0) {
-                    if (theirs.gain > OUT_OF_PLACES_SIGMAS * theirs.error) ahead.add(other.fight);
-                    continue;
-                }
-                const [a, b] = forCost ? [other.cost, mine.cost] : [1, 1];
-                const gap = theirs.gain / a - gain / b;
-                if (gap > OUT_OF_PLACES_SIGMAS * Math.hypot(theirs.error / a, error / b)) ahead.add(other.fight);
-                if (ahead.size >= OUT_OF_PLACES) break;
-            }
-            if (ahead.size < OUT_OF_PLACES) return false;
-        }
-    }
-    return true;
-}
-
-/**
- * Whether a run so far may be judged at all, whatever the verdict: every figure and error read and measured from the
- * time chunks, no price missing or estimated, a build that does not die, and no fewer deaths than its baseline.
- * @param {Object} input - As {@link isClearLoser} takes it
- * @returns {boolean}
- */
-export function canJudge({ row, base, fullBaseline, playerHrid }) {
-    if (!row || !canStopEarly(row.candidate) || !Number.isFinite(row.cost)) return false;
-    // A cost that is unpriced or estimated, or a drop with no price, can hide a gain
-    if (row.costUnpriced?.length || row.costEstimated?.length) return false;
-    if (hasUncertainProfit(base?.metrics) || hasUncertainProfit(row.metrics)) return false;
-    for (const key of READ_METRICS) {
-        if (!Number.isFinite(row.metrics?.[key]) || !Number.isFinite(base?.metrics?.[key])) return false;
-    }
-    for (const key of ['dps', 'xp', 'profit', 'encounters']) {
-        if (row.noise?.pairedBy?.[key] !== true || !Number.isFinite(row.noise?.[key])) return false;
-        if (key !== 'profit' && !Number.isFinite(row.deltas?.[key])) return false;
-    }
-    // Only a build that does not die is judged: with deaths to reduce, a quick run is not trusted to rule one out
-    if (!fullBaseline || Number(fullBaseline.deaths?.[playerHrid]) > 0) return false;
-    // Fewer deaths than the quick baseline is a gain the row would show, whatever the full baseline saw
-    return !(row.deltas?.deaths < 0);
-}
-
-/**
  * Whether a short run shows a candidate cannot be a gain on any axis.
  *
  * DPS, EXP and profit must each be a loss even at {@link EARLY_STOP_SIGMAS} errors in the candidate's favor, so a
@@ -300,17 +186,32 @@ export function canJudge({ row, base, fullBaseline, playerHrid }) {
  * @returns {boolean}
  */
 export function isClearLoser({ row, base, fullBaseline, playerHrid }) {
-    if (!canJudge({ row, base, fullBaseline, playerHrid })) return false;
+    if (!row || !canStopEarly(row.candidate) || !Number.isFinite(row.cost)) return false;
+    // A cost that is unpriced or estimated, or a drop with no price, can hide a gain
+    if (row.costUnpriced?.length || row.costEstimated?.length) return false;
+    if (hasUncertainProfit(base?.metrics) || hasUncertainProfit(row.metrics)) return false;
+    for (const key of READ_METRICS) {
+        if (!Number.isFinite(row.metrics?.[key]) || !Number.isFinite(base?.metrics?.[key])) return false;
+    }
+
+    const measured = (key) => row.noise?.pairedBy?.[key] === true && Number.isFinite(row.noise?.[key]);
+    for (const key of ['dps', 'xp', 'encounters']) {
+        if (!measured(key) || !Number.isFinite(row.deltas?.[key])) return false;
+    }
+    if (!measured('profit')) return false;
+
     const best = (key) => row.deltas[key] + EARLY_STOP_SIGMAS * row.noise[key];
     if (!(best('dps') < 0) || !(best('xp') < 0) || !(best('encounters') <= 0)) return false;
+
     // Profit's error is a share of the gold moving through the fight, not of the net profit
     const gold = row.metrics.profitPerHour - base.metrics.profitPerHour;
-    return gold + EARLY_STOP_SIGMAS * (row.noise.profit / 100) * goldScale(base.metrics) < 0;
-}
+    if (!(gold + EARLY_STOP_SIGMAS * (row.noise.profit / 100) * goldScale(base.metrics) < 0)) return false;
 
-/** A row's `stoppedEarly.reason`; none for a clear loser, as rows saved before the others existed carry none */
-export const STOPPED_OUT_OF_PLACES = 'places';
-export const STOPPED_BY_PLAYER = 'stop';
+    // Only a build that does not die is judged: with deaths to reduce, a quick run is not trusted to rule one out
+    if (!fullBaseline || Number(fullBaseline.deaths?.[playerHrid]) > 0) return false;
+    // Fewer deaths than the quick baseline is a gain the row would show, whatever the full baseline saw
+    return !(row.deltas?.deaths < 0);
+}
 
 /**
  * The results header's line for the rows ruled out early, empty when none were.
@@ -319,22 +220,11 @@ export const STOPPED_BY_PLAYER = 'stop';
  */
 export function stoppedEarlySummaryText(rows) {
     const stopped = (rows || []).filter((row) => row?.stoppedEarly);
-    const say = (list, what) => {
-        if (!list.length) return null;
-        const hours = [...new Set(list.map((row) => row.stoppedEarly.hours))]
-            .sort((a, b) => a - b)
-            .map(formatShortHours);
-        const span = hours.length > 1 ? `${hours[0]} to ${hours[hours.length - 1]}` : hours[0];
-        return `${list.length} option${list.length === 1 ? ' was' : 's were'} ${what(span)}`;
-    };
-    const by = (reason) => stopped.filter((row) => row.stoppedEarly.reason === reason);
-    const parts = [
-        say(by(undefined), (h) => `ruled out after a ${h} h quick run`),
-        say(by(STOPPED_OUT_OF_PLACES), (h) => `stopped at ${h} h, settled out of the top ${OUT_OF_PLACES}`),
-        say(by(STOPPED_BY_PLAYER), (h) => `cut short by Stop at ${h} h`),
-    ].filter(Boolean);
-    if (!parts.length) return '';
-    return `${parts.join('; ')}; ${stopped.length === 1 ? 'its' : 'their'} figures are that run's.`;
+    if (!stopped.length) return '';
+    const hours = formatShortHours(stopped[0].stoppedEarly.hours);
+    return stopped.length === 1
+        ? `1 option was ruled out after a ${hours} h quick run; its figures are that run's.`
+        : `${stopped.length} options were ruled out after a ${hours} h quick run; their figures are that run's.`;
 }
 
 /**

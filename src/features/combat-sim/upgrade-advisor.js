@@ -54,20 +54,12 @@ import {
 export { abilitySlotUnlocks };
 import { profitScale } from './trigger-tuning.js';
 import {
-    STAGED_MIN_FIGHTS,
-    STOPPED_BY_PLAYER,
-    STOPPED_OUT_OF_PLACES,
-    canJudge,
     canStopEarly,
     earlyStopShortHours,
-    formatShortHours,
     hasUncertainProfit,
     isClearLoser,
-    isOutOfPlaces,
     onBaseline,
     poolStretches,
-    rankReading,
-    stageHours,
 } from './early-stop.js';
 import { createFightShare, fightKey, otherExperience } from './same-fight.js';
 import { bestGearForSkill, describeSkillingUpgrade } from './skilling-gear-candidates.js';
@@ -121,7 +113,7 @@ import { breakpointsFor, JEWELRY_EQUIPMENT_TYPES } from '../../utils/enhancement
 import { findMaxLabyrinthLevel, defaultThreshold } from './labyrinth-level-finder.js';
 import { measureRoomLevelGains, ROOM_LEVEL_SHORTLIST_SIZE } from './labyrinth-upgrade-levels.js';
 import { fillEmptySlotsFromWorn, roomXpPerHour } from '../combat/labyrinth-formulas.js';
-import { baselineDigest } from './upgrade-checkpoint.js';
+import { baselineDigest, resumableRows } from './upgrade-checkpoint.js';
 import {
     applyTalismanCandidate,
     beltRowTalismanKeys,
@@ -6540,9 +6532,7 @@ export function testRulesCostDetailNames(costDetail, gameData) {
 /** How long a search works out which options are the same fight before it lets the page run */
 const KEY_SLICE_MS = 30;
 
-/** Where a staged search's seeds start among the ones derived from its own (the food search's start at 1000) */
-const STAGE_SEED_INDEX = 2000;
-/** ...and the close-call rounds' */
+/** Where the close-call rounds' seeds start among the ones derived from a search's own (the food search's start at 1000) */
 const RESIM_SEED_INDEX = 3000;
 
 /**
@@ -6559,15 +6549,15 @@ const RESIM_SEED_INDEX = 3000;
  *   +1 at a time), skipBackSlot, combatLevelTargets, charmTier,
  *   charmEnhancement, houseTargetLevel, houseTargets, guildShrineTargetLevel, guildShrineTargets,
  *   guildShrineCapToGuild, optimizeFood, auraSwapsOnly }
- * @param {Function} onProgress - Called with { current, total, description }
+ * @param {Function} onProgress - Called with { current, total, description }; during the close calls also with
+ *   `round`: { current, total, multiplier }, the round's own count, since how many rounds there are is not known before
  * @param {Object} [options] - { abortSignal: () => boolean, gameData, checkpoint }. `gameData` is the payload the
  *   whole run reads, baseline and every candidate (the test-server rules overlay's, when the panel asked for it).
  *   `checkpoint` keeps the first pass
  *   resumable (see upgrade-checkpoint.js): `onStart({seed, priceEntries, candidates, candidateKeys, rows,
  *   firstPassMs})` once the candidates and prices are fixed, `onBaseline(digest)` once the baseline is measured,
- *   `onRow(index, row, firstPassMs)` per finished candidate, `onStage(index, stage, firstPassMs)` per stage of a staged
- *   search that ends, with what the fight of that candidate has measured so far, and `resume`: a saved `{seed,
- *   priceEntries, candidates, candidateKeys, baselineDigest, rows, stages, firstPassMs}` whose rows are reused only when the candidate
+ *   `onRow(index, row, firstPassMs)` per finished candidate, and `resume`: a saved `{seed,
+ *   priceEntries, candidates, candidateKeys, baselineDigest, rows, firstPassMs}` whose rows are reused only when the candidate
  *   list regenerated now has the same keys in the same order and the baseline re-run under the saved seed and
  *   prices reproduces the saved digest. Otherwise the run returns at once with `resumeRejected` ('candidates' or
  *   'baseline') and no rows
@@ -6692,13 +6682,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     });
     // A resumed run keeps the costs it read when it started: a cost read now would sit beside rows ranked on those
     const candidatesWithCost = resume ? resume.candidates : costedCandidates;
-    // Saved rows reused, by place in the candidate list. Not a combat level's: its time to level is read from the
-    // live character's XP when the row is built, which has moved since, so it is measured again
+    // Saved rows reused, by place in the candidate list, with the list's own candidate, which is what the maps below
+    // know it by
     const savedRows = new Map(
-        (resume ? resume.rows : [])
-            .filter(([index]) => candidatesWithCost[index]?.type !== 'combat_level')
-            // The list's own candidate, which is what the maps below know it by
-            .map(([index, row]) => [index, { ...row, candidate: candidatesWithCost[index] }])
+        (resume ? resumableRows(resume) : []).map(([index, row]) => [
+            index,
+            { ...row, candidate: candidatesWithCost[index] },
+        ])
     );
     // What each option was measured at against the baselines it was paired with, before it was put on the table's
     const measuredOf = new Map();
@@ -6760,7 +6750,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         candidates: candidatesWithCost,
         candidateKeys: candidatesWithCost.map(candidateAssignmentKey),
         rows: [...savedRows.entries()],
-        stages: resume?.stages || [],
         firstPassMs: priorFirstPassMs,
     });
 
@@ -6858,6 +6847,35 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         checkpoint.onBaseline?.(measured);
     }
 
+    // The quick baseline the quick runs are paired with
+    let shortBase = null;
+    // Short sims run this session, the baseline's included
+    let shortSims = 0;
+    if (quickRuns && !abortSignal?.()) {
+        reportProgress({ current, total, description: `Running the ${shortHours}h quick baseline...` });
+        const job = work.start('short:baseline', shortUnits);
+        try {
+            const result = await fights.run({
+                gameData,
+                playerDTOs,
+                zoneHrid,
+                difficultyTier,
+                hours: shortHours,
+                communityBuffs,
+                seed: simSeed,
+                taskDamageMode: TASK_DAMAGE_OFF,
+            });
+            const metrics = computeMetrics(result, gameData, playerHrid, shortHours, { priceCache, saleTaxRate });
+            shortBase = { metrics, result, hours: shortHours };
+            shortSims++;
+        } catch (error) {
+            // Stop: the candidates below see it and measure nothing
+            if (!stoppedHere()) throw error;
+        } finally {
+            work.finish(job, !abortSignal?.());
+        }
+    }
+
     // Run sim for each candidate: one worker each, several candidates at a time (`mapConcurrent` below).
     //
     // The other way round — one candidate at a time with its hours split across
@@ -6870,10 +6888,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     //
     // Fanning out is still right for a *single* run, where there is no queue to
     // fill — a lone 600-hour sim is about twice as quick split four ways.
-    // The quick baseline the quick runs are paired with
-    let shortBase = null;
-    // Short sims run this session, the baseline's included
-    let shortSims = 0;
     const progress = { current };
     // Candidates whose fight another run gives, by place in the list, and the first-pass sims saved that way so far
     // (in full-length sims; one of a combat level's three counts a third)
@@ -7379,16 +7393,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             if (fights.holds(key, hours) || experienceOnly.has(candidate)) baselineGroups.add(group);
         }
     }
-    // A search of enough different fights runs them in stages (see early-stop.js); decided on the whole list, so a
-    // resumed run measures its rows the way the run it goes on from did
-    const stagedGroups = quickRuns
-        ? fightGroups.filter(
-              (group) => !baselineGroups.has(group) && group.some((i) => canStopEarly(candidatesWithCost[i]))
-          )
-        : [];
-    const staged = stagedGroups.length >= STAGED_MIN_FIGHTS;
-    /** How much of a full run a row's own simulation took */
-    const rowUnits = (row) => (row.stoppedEarly ? row.stoppedEarly.hours / hours : 1);
     // Of the rows an earlier session measured, the sims it took from another of its rows, counted as `reusedSims` is
     let savedReusedSims = 0;
     for (const group of fightGroups) {
@@ -7405,52 +7409,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             if (quickRuns && canStopEarly(candidate)) work.cancel(`short:${kind}`, shortUnits);
         }
         for (const index of reusers(group.filter((i) => savedRows.has(i)))) {
-            if (staged) {
-                savedReusedSims += rowUnits(savedRows.get(index));
-                continue;
-            }
             if (!savedRows.get(index).stoppedEarly) savedReusedSims++;
             if (shortHours && baselineAllowsQuick && canStopEarly(candidatesWithCost[index])) {
                 savedReusedSims += shortUnits;
             }
         }
     }
-    if (staged) {
-        // The stages add up to one full run: no quick run beside it, and their baselines to one more full baseline
-        work.cancel('short:baseline', shortUnits);
-        work.add('baseline', 1);
-        candidatesWithCost.forEach((candidate, index) => {
-            if (mayStop(candidate, index) && !followers.has(index)) {
-                work.cancel(`short:${candidateWorkKind(candidate)}`, shortUnits);
-            }
-        });
-    }
-
-    if (quickRuns && !staged && !abortSignal?.()) {
-        reportProgress({ current, total, description: `Running the ${shortHours}h quick baseline...` });
-        const job = work.start('short:baseline', shortUnits);
-        try {
-            const result = await fights.run({
-                gameData,
-                playerDTOs,
-                zoneHrid,
-                difficultyTier,
-                hours: shortHours,
-                communityBuffs,
-                seed: simSeed,
-                taskDamageMode: TASK_DAMAGE_OFF,
-            });
-            const metrics = computeMetrics(result, gameData, playerHrid, shortHours, { priceCache, saleTaxRate });
-            shortBase = { metrics, result, hours: shortHours };
-            shortSims++;
-        } catch (error) {
-            // Stop: the candidates below see it and measure nothing
-            if (!stoppedHere()) throw error;
-        } finally {
-            work.finish(job, !abortSignal?.());
-        }
-    }
-
     reportProgress({
         current: progress.current,
         total,
@@ -7458,215 +7422,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     });
     const rowByIndex = new Array(candidatesWithCost.length);
 
-    /**
-     * Run the fights of a search in stages (see early-stop.js), each lane always taking the one with the fewest stages
-     * behind it, so no lane waits for a stage to end. Before each further stage a fight is judged against everything
-     * measured so far, and stops when every option it stands for may.
-     */
-    const runStaged = async () => {
-        const stretches = stageHours(hours, shortHours);
-        const seedOf = (stage) => deriveSeed(simSeed, STAGE_SEED_INDEX + stage);
-        const stageUnits = (stage) => stretches[stage] / hours;
-        // What an earlier session measured of each fight: taken up only when it is these very stages
-        const savedStages = new Map(resume?.stages || []);
-        const heldStage = (index) => {
-            const held = savedStages.get(index);
-            const { stages, seeds, measured } = held || {};
-            if (!(stages >= 1 && stages <= stretches.length) || !measured?.metrics || !measured.base) return null;
-            if (seeds?.length !== stages || seeds.some((seed, stage) => seed !== seedOf(stage))) return null;
-            const ran = stretches.slice(0, stages).reduce((sum, simHours) => sum + simHours, 0);
-            return Math.abs(measured.hours - ran) < 1e-6 ? held : null;
-        };
-        const readings = new Array(candidatesWithCost.length).fill(null);
-        for (const [index, row] of savedRows) readings[index] = rankReading(row, baselineMetrics, `saved:${index}`);
-        // Options without a price or a stage of their own ran in full before this
-        for (const group of fightGroups) {
-            for (const index of group) {
-                if (rowByIndex[index]) readings[index] = rankReading(rowByIndex[index], baselineMetrics, group);
-            }
-        }
-        const waiting = [];
-        for (const group of stagedGroups) {
-            const open = group.filter((index) => !savedRows.has(index));
-            const held = heldStage(group[0]);
-            for (const index of group) {
-                if (held) measuredOf.set(candidatesWithCost[index], held.measured);
-                if (!savedRows.has(index)) continue;
-                rowByIndex[index] = savedRows.get(index);
-                if (readings[index]) readings[index].fight = group;
-                progress.current++;
-            }
-            if (!open.length) continue;
-            const kind = candidateWorkKind(candidatesWithCost[open[0]]);
-            if (held) work.cancel(kind, held.measured.hours / hours);
-            waiting.push({ group, open, kind, stages: held?.stages ?? 0, measured: held?.measured ?? null });
-        }
-        /** What a fight's options read as so far, for the others to be judged against */
-        const read = (fight) => {
-            for (const index of fight.open) {
-                const row = tableRow(candidatesWithCost[index], fight.measured);
-                readings[index] = rankReading(row, baselineMetrics, fight.group);
-            }
-        };
-        for (const fight of waiting) if (fight.measured) read(fight);
-        const live = new Set(waiting);
-        /** Finished options, plus the finished share of the ones still running */
-        const report = (description) => {
-            let share = 0;
-            for (const fight of live) share += (fight.open.length * poolHours(fight)) / hours;
-            reportProgress({ current: progress.current + Math.floor(share + 1e-9), total, description });
-        };
-        const poolHours = (fight) => fight.measured?.hours ?? 0;
-
-        const bases = [];
-        /** A stage's baseline, run by the first lane that needs it; null when stopped */
-        const baseOf = (stage) => {
-            bases[stage] ??= (async () => {
-                const job = work.start('baseline', stageUnits(stage));
-                try {
-                    const result = await fights.run(
-                        {
-                            gameData,
-                            playerDTOs,
-                            zoneHrid,
-                            difficultyTier,
-                            hours: stretches[stage],
-                            communityBuffs,
-                            seed: seedOf(stage),
-                            taskDamageMode: TASK_DAMAGE_OFF,
-                        },
-                        { keep: () => false }
-                    );
-                    const metrics = computeMetrics(result, gameData, playerHrid, stretches[stage], {
-                        priceCache,
-                        saleTaxRate,
-                    });
-                    return { metrics, result, hours: stretches[stage] };
-                } catch (error) {
-                    if (stoppedHere()) return null;
-                    throw error;
-                } finally {
-                    work.finish(job, !abortSignal?.());
-                }
-            })();
-            return bases[stage];
-        };
-
-        /** Take a fight's rows as they are now; `reason` when it did not run in full */
-        const settle = (fight, stopped = null) => {
-            live.delete(fight);
-            for (const index of fight.open) {
-                const row = tableRow(candidatesWithCost[index], fight.measured);
-                if (stopped) {
-                    const reason = stopped(index);
-                    row.stoppedEarly = { hours: fight.measured.hours, ...(reason ? { reason } : {}) };
-                }
-                rowByIndex[index] = row;
-                // One cut short by Stop is no finished row: a resumed run goes on from its stages (`onStage`)
-                if (row.stoppedEarly?.reason === STOPPED_BY_PLAYER) continue;
-                progress.current++;
-                checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
-            }
-            reusedSims += ((fight.open.length - 1) * fight.measured.hours) / hours;
-        };
-
-        /** Stop a fight every option of which may stop, on what is measured so far */
-        const mayEnd = (fight) => {
-            const pooled = fight.measured;
-            const reasons = new Map();
-            for (const index of fight.open) {
-                // A loser is told against the runs it was paired with, a place on the table's figures
-                const row = rowOf(candidatesWithCost[index], pooled);
-                const input = { row, base: { metrics: pooled.base }, fullBaseline: baselineResult, playerHrid };
-                if (isClearLoser(input)) reasons.set(index, undefined);
-                else if (canJudge(input) && isOutOfPlaces(readings[index], readings)) {
-                    reasons.set(index, STOPPED_OUT_OF_PLACES);
-                } else return false;
-            }
-            work.cancel(fight.kind, 1 - pooled.hours / hours);
-            settle(fight, (index) => reasons.get(index));
-            report(`${candidatesWithCost[fight.open[0]].description}: stopped early`);
-            return true;
-        };
-
-        /** The next fight to run a stage of, null when none is waiting */
-        const next = () => {
-            for (;;) {
-                let least = -1;
-                for (let i = 0; i < waiting.length; i++) {
-                    if (least < 0 || waiting[i].stages < waiting[least].stages) least = i;
-                }
-                if (least < 0) return null;
-                const [fight] = waiting.splice(least, 1);
-                if (!fight.stages) return fight;
-                if (fight.stages === stretches.length) settle(fight);
-                else if (!mayEnd(fight)) return fight;
-            }
-        };
-
-        const lane = async () => {
-            while (!searchFailed && !stoppedHere()) {
-                const fight = next();
-                if (!fight) return;
-                const stage = fight.stages;
-                const simHours = stretches[stage];
-                const candidate = candidatesWithCost[fight.open[0]];
-                // The first lane at a stage runs its baseline before its own fight
-                const first = !bases[stage];
-                if (first && !(await baseOf(stage))) return;
-                if (stoppedHere()) return;
-                const job = work.start(fight.kind, simHours / hours);
-                let simResult;
-                try {
-                    simResult = await fights.run(
-                        { ...candidateFight(candidate), seed: seedOf(stage), hours: simHours },
-                        { keep: () => false }
-                    );
-                } catch (error) {
-                    if (stoppedHere()) return;
-                    throw error;
-                } finally {
-                    work.finish(job, !abortSignal?.());
-                }
-                const base = await baseOf(stage);
-                if (!base || stoppedHere()) return;
-                // One figure per fight, grown stage by stage, so a run that is resumed adds up exactly as this one does
-                const part = measureRun(simResult, base);
-                fight.measured = fight.measured ? poolStretches([fight.measured, part]) : part;
-                fight.stages++;
-                read(fight);
-                checkpoint?.onStage?.(
-                    fight.group[0],
-                    {
-                        stages: fight.stages,
-                        seeds: stretches.slice(0, fight.stages).map((_, i) => seedOf(i)),
-                        measured: fight.measured,
-                    },
-                    priorFirstPassMs + Math.max(0, now() - firstPassStartedAt)
-                );
-                if (fight.stages === stretches.length) settle(fight);
-                else waiting.push(fight);
-                report(
-                    `${candidate.description} (${formatShortHours(poolHours(fight))} of ${formatShortHours(hours)} h)`
-                );
-            }
-        };
-        // The stages every fight left has behind it need no baseline again
-        const firstStage = Math.min(stretches.length, ...waiting.map((fight) => fight.stages));
-        for (let stage = 0; stage < firstStage; stage++) work.cancel('baseline', stageUnits(stage));
-        await mapConcurrent(new Array(lanes).fill(null), orFailSearch(lane), lanes);
-        // Stop: what has a figure is kept with it, and says how long it ran
-        if (stoppedHere()) {
-            for (const fight of [...live]) if (fight.stages) settle(fight, () => STOPPED_BY_PLAYER);
-        }
-        // A stage no fight was left for ran no baseline
-        for (let stage = firstStage; stage < stretches.length; stage++) {
-            if (!bases[stage]) work.cancel('baseline', stageUnits(stage));
-        }
-    };
-
     await mapConcurrent(
-        staged ? fightGroups.filter((group) => !stagedGroups.includes(group)) : fightGroups,
+        fightGroups,
         orFailSearch(async (group) => {
             for (const index of group) {
                 // Another lane failed the search: start nothing more of this group either
@@ -7676,7 +7433,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         }),
         lanes
     );
-    if (staged) await runStaged();
     const results = rowByIndex.filter(Boolean);
     current = progress.current;
 
@@ -7693,21 +7449,24 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         // had one, under the same baseline. So did the short baseline, when this session ran none
         const stoppedCount = results.filter((row) => row.stoppedEarly).length;
         const savedShort =
-            shortHours && baselineAllowsQuick && !staged
+            shortHours && baselineAllowsQuick
                 ? [...savedRows.keys()].filter((index) => canStopEarly(candidatesWithCost[index])).length
                 : 0;
         const savedShortSims = savedShort ? savedShort + (shortBase ? 0 : 1) : 0;
         // With every fight simulated for itself...
-        const separateSims = staged
-            ? // Two full baselines, the table's and the stages', and of a stopped row the share it ran
-              candidatesWithCost.length + 2 - results.reduce((sum, row) => sum + 1 - rowUnits(row), 0)
-            : candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
+        const separateSims = candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
         // ...less the ones that took another option's result: they took no time, and shorten no re-sim either
         const firstPassSims = separateSims - reusedSims - savedReusedSims;
         // The rounds add to what a row has, on seeds the first pass did not use: a row picked for a lucky first run
         // draws its luck anew, and no hour is simulated twice. Step k takes a row from RESIM_MULTIPLIERS[k - 1] (or
         // its first pass) to RESIM_MULTIPLIERS[k]
         const bases = [];
+        /** Each step's baseline run, under way or done; null when stopped */
+        const baseRuns = [];
+        let round = null;
+        /** Progress of the round going on */
+        const reportRound = (description) =>
+            reportProgress({ current, total, phase: 'resim', round: { ...round }, description });
         const extraRuns = new Map();
         const added = (step) => RESIM_MULTIPLIERS[step] - (RESIM_MULTIPLIERS[step - 1] ?? 1);
         const seedOf = (step) => deriveSeed(simSeed, RESIM_SEED_INDEX + step);
@@ -7737,7 +7496,15 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         /** One option's run of a step, once for all the options that are its fight */
         const extraRun = (candidate, step) => {
             const derive = experienceOnly.get(candidate);
-            if (derive) return { held: true, run: async () => derive(bases[step].result) };
+            if (derive) {
+                return {
+                    held: true,
+                    run: async () => {
+                        const base = await baseRuns[step];
+                        return base && derive(base.result);
+                    },
+                };
+            }
             const run = () =>
                 fights.run(
                     { ...candidateFight(candidate), seed: seedOf(step), hours: hours * added(step) },
@@ -7784,82 +7551,83 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 // The round's own baselines, and the hours each row is short of `multiplier`
                 for (const step of stepsTo(rows, multiplier)) if (!bases[step]) work.add('baseline', added(step));
                 for (const row of rows) work.add(candidateWorkKind(row.candidate), multiplier - resimmedTo(row));
-                reportProgress({
-                    current,
-                    total,
-                    phase: 'resim',
-                    description: `Close calls: ${rows.length} rows on to ${multiplier}× hours`,
-                });
+                round = { current: 0, total: rows.length + 1, multiplier };
+                reportRound(`Close calls: ${rows.length} rows on to ${multiplier}× hours`);
             },
             runRound: async (rows, multiplier) => {
-                await mapConcurrent(
-                    stepsTo(rows, multiplier).filter((step) => !bases[step]),
-                    orFailSearch(async (step) => {
-                        const simHours = hours * added(step);
-                        const job = work.start('baseline', added(step));
+                /** Run a step's baseline */
+                const runBase = async (step) => {
+                    const simHours = hours * added(step);
+                    const job = work.start('baseline', added(step));
+                    try {
+                        const result = await fights.run(
+                            { ...baselineFight, seed: seedOf(step), hours: simHours, taskDamageMode: TASK_DAMAGE_OFF },
+                            { keep: () => false }
+                        );
+                        const metrics = computeMetrics(result, gameData, playerHrid, simHours, {
+                            priceCache,
+                            saleTaxRate,
+                        });
+                        bases[step] = { metrics, result, hours: simHours };
+                        return bases[step];
+                    } catch (error) {
+                        if (stoppedHere()) return null;
+                        throw error;
+                    } finally {
+                        work.finish(job, !abortSignal?.());
+                    }
+                };
+                const needed = stepsTo(rows, multiplier).filter((step) => !bases[step]);
+                let basesLeft = needed.length;
+                const baseDone = () => {
+                    round.current++;
+                    current++;
+                    reportRound(`Close calls: baseline to ${hours * multiplier}h`);
+                };
+                if (!basesLeft) baseDone();
+                /** Take one row on to this round's hours */
+                const runRow = async (row) => {
+                    const { candidate } = row;
+                    const parts = [measurementOf(row)];
+                    for (const step of stepsTo([row], multiplier)) {
+                        if (abortSignal?.()) return null;
+                        const kind = candidateWorkKind(candidate);
+                        const { held, run } = extraRun(candidate, step);
+                        if (held) work.cancel(kind, added(step));
+                        const job = held ? null : work.start(kind, added(step));
+                        let simResult;
                         try {
-                            const result = await fights.run(
-                                {
-                                    ...baselineFight,
-                                    seed: seedOf(step),
-                                    hours: simHours,
-                                    taskDamageMode: TASK_DAMAGE_OFF,
-                                },
-                                { keep: () => false }
-                            );
-                            const metrics = computeMetrics(result, gameData, playerHrid, simHours, {
-                                priceCache,
-                                saleTaxRate,
-                            });
-                            bases[step] = { metrics, result, hours: simHours };
+                            simResult = await run();
                         } catch (error) {
-                            if (!stoppedHere()) throw error;
+                            if (stoppedHere()) return null;
+                            throw error;
                         } finally {
                             work.finish(job, !abortSignal?.());
                         }
-                    }),
+                        const base = await baseRuns[step];
+                        if (!base || !simResult) return null;
+                        parts.push(measureRun(simResult, base));
+                    }
+                    if (abortSignal?.()) return null;
+                    round.current++;
+                    current++;
+                    reportRound(`Close call to ${hours * multiplier}h: ${candidate.description}`);
+                    return { candidate, measured: poolStretches(parts) };
+                };
+                // The baselines first in the queue, the rows beside them: a row waits for its baseline only once it has
+                // run itself, so no lane stands idle while a baseline runs alone
+                const finished = await mapConcurrent(
+                    [
+                        ...needed.map((step) => async () => {
+                            baseRuns[step] = runBase(step);
+                            if ((await baseRuns[step]) && --basesLeft === 0) baseDone();
+                        }),
+                        ...rows.map((row) => () => runRow(row)),
+                    ],
+                    orFailSearch((job) => job()),
                     lanes
                 );
-                if (abortSignal?.()) return null;
-                current++;
-                reportProgress({
-                    current,
-                    total,
-                    phase: 'resim',
-                    description: `Close calls: baseline to ${hours * multiplier}h`,
-                });
-                const measured = await mapConcurrent(
-                    rows,
-                    orFailSearch(async (row) => {
-                        const { candidate } = row;
-                        const parts = [measurementOf(row)];
-                        for (const step of stepsTo([row], multiplier)) {
-                            if (abortSignal?.()) return null;
-                            const kind = candidateWorkKind(candidate);
-                            const { held, run } = extraRun(candidate, step);
-                            if (held) work.cancel(kind, added(step));
-                            const job = held ? null : work.start(kind, added(step));
-                            try {
-                                parts.push(measureRun(await run(), bases[step]));
-                            } catch (error) {
-                                if (stoppedHere()) return null;
-                                throw error;
-                            } finally {
-                                work.finish(job, !abortSignal?.());
-                            }
-                        }
-                        if (abortSignal?.()) return null;
-                        current++;
-                        reportProgress({
-                            current,
-                            total,
-                            phase: 'resim',
-                            description: `Close call to ${hours * multiplier}h: ${candidate.description}`,
-                        });
-                        return { candidate, measured: poolStretches(parts) };
-                    }),
-                    lanes
-                );
+                const measured = finished.slice(needed.length);
                 // A round Stop cut short changes nothing: every row keeps its previous figures
                 if (abortSignal?.() || measured.some((entry) => !entry)) return null;
                 return measured.map((entry) => tableRow(entry.candidate, entry.measured));
@@ -8033,7 +7801,7 @@ export function closeCallRows(rows, fightOf = (row) => row) {
 
 /**
  * Per value metric with a close call, its leader and the rows whose range overlaps the leader's, best first. A row
- * settled out of the top places early is not close, whatever its wider range says. Nor is one that is the leader's own
+ * ruled out early is not close, whatever its wider range says. Nor is one that is the leader's own
  * fight: they share every draw, so the cost alone decides between them.
  * @param {Array<Object>} rows - Result rows
  * @param {Function} fightOf - As {@link closeCallRows} takes it
@@ -8047,7 +7815,7 @@ function closeLadders(rows, fightOf) {
             Number.isFinite(row?.cost) &&
             row.cost > 0 &&
             !row.costUnpriced &&
-            (!row.stoppedEarly || row.stoppedEarly.reason === STOPPED_BY_PLAYER)
+            !row.stoppedEarly
     );
     const ladders = [];
     for (const key of RESIM_METRICS) {
