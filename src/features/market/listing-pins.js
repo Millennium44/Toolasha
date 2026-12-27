@@ -27,7 +27,7 @@ import { serverNow } from '../../core/server-clock.js';
 import { onSyncPullApplied, registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
-import { PIN_MARK, gameOrderRows, isRowPinned, pinnedFirst } from '../../utils/listing-pin-mark.js';
+import { PIN_MARK, gameOrderRows, isRowPinned, listingsTableOf, pinnedFirst } from '../../utils/listing-pin-mark.js';
 import listingPriceDisplay from './listing-price-display.js';
 import listingDragOrder from './listing-drag-order.js';
 import collectableListingsSort from './collectable-listings-sort.js';
@@ -220,11 +220,11 @@ class ListingPins {
         this._syncSeen();
     }
 
-    /** @param {HTMLElement} table */
-    _watch(table) {
-        // Watching the container as well would give one tbody two click listeners: one press, two toggles
-        if (table.tagName !== 'TABLE') return;
-        const tbody = table.querySelector('tbody');
+    /** @param {HTMLElement} node - The table or its container */
+    _watch(node) {
+        // Keyed by the table: watching its container too would give one tbody two click listeners
+        const table = listingsTableOf(node);
+        const tbody = table?.querySelector('tbody');
         if (!tbody) return;
 
         if (this.tables.get(table)?.tbody !== tbody) {

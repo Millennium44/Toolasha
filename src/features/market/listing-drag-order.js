@@ -14,7 +14,7 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
-import { gameOrderRows, isRowPinned } from '../../utils/listing-pin-mark.js';
+import { gameOrderRows, isRowPinned, listingsTableOf } from '../../utils/listing-pin-mark.js';
 import { isRowCollectable } from './collectable-listings-sort.js';
 import listingPriceDisplay from './listing-price-display.js';
 
@@ -134,11 +134,11 @@ class ListingDragOrder {
         return [...new Set(value.filter((id) => ['string', 'number'].includes(typeof id)).map(String))];
     }
 
-    /** @param {HTMLElement} table */
-    _watchTable(table) {
-        // Watching the container as well would give one tbody two sets of listeners
-        if (table.tagName !== 'TABLE') return;
-        const tbody = table.querySelector('tbody');
+    /** @param {HTMLElement} node - The table or its container */
+    _watchTable(node) {
+        // Keyed by the table: watching its container too would give one tbody two sets of listeners
+        const table = listingsTableOf(node);
+        const tbody = table?.querySelector('tbody');
         if (!tbody) return;
 
         const held = this.tableResources.get(table);

@@ -2286,8 +2286,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Adds a pin to each My Listings row. Pinned rows stay above everything else. A pin covers the item, ' +
-                    'its enhancement level and buy or sell, so it survives relisting. It is dropped after 7 days with ' +
-                    'no such listing.',
+                    'its enhancement level and buy or sell, so it survives relisting. It goes after a week without ' +
+                    'such a listing, counted while you play.',
             },
             market_bulkSellAssistant: {
                 id: 'market_bulkSellAssistant',

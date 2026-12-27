@@ -10,6 +10,17 @@ import { listingIdsByRow } from './listing-row-ids.js';
 export const PIN_MARK = 'mwiListingPinned';
 
 /**
+ * The My Listings table a watched node stands for. The class is matched by substring, so the node may be the
+ * table's container, and the observer hands over an inserted container without its table.
+ * @param {Element} node - A node carrying the table's class
+ * @returns {Element|null} The table itself, or the one inside
+ */
+export function listingsTableOf(node) {
+    if (node.tagName === 'TABLE') return node;
+    return node.querySelector('table[class*="MarketplacePanel_myListingsTable"]');
+}
+
+/**
  * @param {Element} row - A My Listings row
  * @returns {boolean}
  */

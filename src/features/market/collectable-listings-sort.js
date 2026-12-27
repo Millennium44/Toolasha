@@ -14,7 +14,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
-import { pinnedFirst } from '../../utils/listing-pin-mark.js';
+import { listingsTableOf, pinnedFirst } from '../../utils/listing-pin-mark.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
 const SORT_INDICATOR_PATTERN = /[▲▼#]/;
@@ -68,16 +68,12 @@ class CollectableListingsSort {
     }
 
     /**
-     * @param {HTMLElement} tableNode
+     * @param {HTMLElement} node - The table or its container
      */
-    _watchTable(tableNode) {
-        // The class is matched by substring, so the table's container carries it too. It bears no
-        // dragged-order mark, and sorting through it would ignore that order
-        if (tableNode.tagName !== 'TABLE') {
-            return;
-        }
-
-        const tbody = tableNode.querySelector('tbody');
+    _watchTable(node) {
+        // Sorting is done through the table: the container bears no dragged-order mark
+        const tableNode = listingsTableOf(node);
+        const tbody = tableNode?.querySelector('tbody');
         if (!tbody) {
             return;
         }
