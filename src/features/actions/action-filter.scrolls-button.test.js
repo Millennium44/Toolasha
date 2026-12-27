@@ -216,3 +216,43 @@ describe('action filter: Scrolls picker', () => {
         expect(scrollsBtn()).toBeNull();
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('action filter: the Scrolls menu follows its button', () => {
+    beforeEach(async () => {
+        mocks.listeners = {};
+        mocks.chosen = {};
+        mocks.offered = { [MILKING]: [EFF] };
+        mocks.settings = { actionPanel_showFilter: true, simulateScrollEffects: true };
+        await actionFilter.initialize();
+        actionFilter.injectFilterInput(buildSkillPage());
+        registerTile();
+    });
+
+    afterEach(() => {
+        actionFilter.cleanup();
+        document.body.innerHTML = '';
+    });
+
+    it('moves with a scroll, and not once closed', () => {
+        const button = placeFollowAnchor(scrollsBtn());
+        button.click();
+        const menu = document.getElementById('mwi-action-scrolls-menu');
+        expect(menu.style.top).toBe('124px');
+        scrollFollowPage(button);
+        expect(menu.style.top).toBe('84px');
+        button.click();
+        placeFollowAnchor(button, 10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(menu.style.top).toBe('84px');
+    });
+});

@@ -37,6 +37,7 @@ import {
 import { characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 const GATHERING_TYPES = ['/action_types/foraging', '/action_types/woodcutting', '/action_types/milking'];
 
@@ -1167,6 +1168,7 @@ class PinnedActionsPage {
         document.body.appendChild(popup);
         this.activeFilterPopup = popup;
         this.activeFilterButton = buttonElement;
+        this.stopPopupFollow = followAnchorOnScroll(popup, buttonElement);
 
         // Close on outside click (delayed to avoid immediate close)
         this.timerRegistry.scheduleTimeout(() => {
@@ -1183,6 +1185,8 @@ class PinnedActionsPage {
      * Close any open filter popup
      */
     closeFilterPopup() {
+        this.stopPopupFollow?.();
+        this.stopPopupFollow = null;
         if (this.activeFilterPopup) {
             this.activeFilterPopup.remove();
             this.activeFilterPopup = null;

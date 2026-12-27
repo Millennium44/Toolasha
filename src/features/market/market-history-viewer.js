@@ -30,6 +30,7 @@ import { ARCHIVE_STORE, goneKey } from './listing-archive.js';
 import tradeLedgerStore from './trade-ledger-store.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { styleGameButton, BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 /** The game's status for a listing still open (the list also holds settled ones waiting to be collected) */
 const ACTIVE_LISTING_STATUS = '/market_listing_status/active';
@@ -754,6 +755,7 @@ class MarketHistoryViewer {
      * Close the modal
      */
     closeModal() {
+        this.closeFilterPopup();
         this.redrawWhenLedgerLoaded(false);
         if (this.modal) {
             this.modal.style.display = 'none';
@@ -1515,6 +1517,7 @@ class MarketHistoryViewer {
                     filterBtn.textContent = '⋮';
                 }
 
+                filterBtn.dataset.filterColumn = col.key;
                 filterBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     this.showFilterPopup(col.key, filterBtn);
@@ -2511,25 +2514,12 @@ class MarketHistoryViewer {
     showFilterPopup(columnKey, buttonElement) {
         // If clicking the same button that opened the current popup, close it (toggle behavior)
         if (this.activeFilterPopup && this.activeFilterButton === buttonElement) {
-            this.activeFilterPopup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
-            if (this.popupCloseHandler) {
-                document.removeEventListener('click', this.popupCloseHandler);
-                this.popupCloseHandler = null;
-            }
+            this.closeFilterPopup();
             return;
         }
 
         // Close any existing popup and remove its event listener
-        if (this.activeFilterPopup) {
-            this.activeFilterPopup.remove();
-            this.activeFilterPopup = null;
-        }
-        if (this.popupCloseHandler) {
-            document.removeEventListener('click', this.popupCloseHandler);
-            this.popupCloseHandler = null;
-        }
+        this.closeFilterPopup();
 
         // Create popup based on column type
         let popup;
@@ -2561,6 +2551,10 @@ class MarketHistoryViewer {
         document.body.appendChild(popup);
         this.activeFilterPopup = popup;
         this.activeFilterButton = buttonElement; // Track which button opened this popup
+        // The table redraws its header buttons, so the button is found again by its column
+        this.stopPopupFollow = followAnchorOnScroll(popup, () =>
+            buttonElement.isConnected ? buttonElement : this.modal?.querySelector(`[data-filter-column="${columnKey}"]`)
+        );
 
         // Close popup when clicking outside
         this.popupCloseHandler = (e) => {
@@ -2570,14 +2564,25 @@ class MarketHistoryViewer {
             }
 
             if (!popup.contains(e.target) && e.target !== buttonElement) {
-                popup.remove();
-                this.activeFilterPopup = null;
-                this.activeFilterButton = null;
-                document.removeEventListener('click', this.popupCloseHandler);
-                this.popupCloseHandler = null;
+                this.closeFilterPopup();
             }
         };
         this.timerRegistry.scheduleTimeout(() => document.addEventListener('click', this.popupCloseHandler), 10);
+    }
+
+    /** Close the open column filter popup, if any, with everything listening for it. */
+    closeFilterPopup() {
+        this.stopPopupFollow?.();
+        this.stopPopupFollow = null;
+        if (this.activeFilterPopup) {
+            this.activeFilterPopup.remove();
+            this.activeFilterPopup = null;
+        }
+        this.activeFilterButton = null;
+        if (this.popupCloseHandler) {
+            document.removeEventListener('click', this.popupCloseHandler);
+            this.popupCloseHandler = null;
+        }
     }
 
     /**
@@ -2735,9 +2740,7 @@ class MarketHistoryViewer {
         applyBtn.style.flex = '1';
         const applyDates = (from, to) => {
             this.setDateRange(from, to);
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         };
         applyBtn.addEventListener('click', () => {
             applyDates(
@@ -2897,9 +2900,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         const clearBtn = document.createElement('button');
@@ -2911,9 +2912,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         buttonContainer.appendChild(applyBtn);
@@ -3012,9 +3011,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         const clearBtn = document.createElement('button');
@@ -3026,9 +3023,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         buttonContainer.appendChild(applyBtn);
@@ -3151,9 +3146,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         const clearBtn = document.createElement('button');
@@ -3165,9 +3158,7 @@ class MarketHistoryViewer {
             this.saveFilters();
             this.applyFilters();
             this.renderTable();
-            popup.remove();
-            this.activeFilterPopup = null;
-            this.activeFilterButton = null;
+            this.closeFilterPopup();
         });
 
         buttonContainer.appendChild(applyBtn);
@@ -3233,15 +3224,7 @@ class MarketHistoryViewer {
             }
 
             // Clean up any active filter popup and its event listener
-            if (this.activeFilterPopup) {
-                this.activeFilterPopup.remove();
-                this.activeFilterPopup = null;
-                this.activeFilterButton = null;
-            }
-            if (this.popupCloseHandler) {
-                document.removeEventListener('click', this.popupCloseHandler);
-                this.popupCloseHandler = null;
-            }
+            this.closeFilterPopup();
 
             this.redrawWhenLedgerLoaded(false);
             this.timerRegistry.clearAll();

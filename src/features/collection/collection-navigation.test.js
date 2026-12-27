@@ -282,3 +282,45 @@ describe('a gray tile listener does not outlive the feature', () => {
         expect(reachedGame).toHaveBeenCalledTimes(1);
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the uncollected popover follows its tile', () => {
+    beforeEach(() => {
+        registrations.length = 0;
+        observerReady.handlers = [];
+        observerReady.domReady = true;
+        document.body.innerHTML = '';
+    });
+
+    afterEach(() => {
+        shell.disable();
+        tooltipObserver.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('is placed in viewport pixels and moves with a scroll', () => {
+        document.body.innerHTML =
+            '<div class="Collection_collectionContainer__1"><div class="Collection_collection__2 ' +
+            'Collection_tierGray__3"><svg><use href="/sprite#cheese"></use></svg></div></div>';
+        const tile = placeFollowAnchor(document.body.firstElementChild.firstElementChild);
+        shell.initialize();
+        const own = Object.getOwnPropertyDescriptor(window, 'scrollY');
+        Object.defineProperty(window, 'scrollY', { configurable: true, get: () => 500 });
+        tile.click();
+        if (own) Object.defineProperty(window, 'scrollY', own);
+        else delete window.scrollY;
+        const popover = document.querySelector('.mwi-collection-popover');
+        expect(popover.style.top).toBe('124px');
+        scrollFollowPage(tile);
+        expect(popover.style.top).toBe('84px');
+    });
+});

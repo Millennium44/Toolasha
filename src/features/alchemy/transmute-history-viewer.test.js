@@ -180,3 +180,43 @@ describe('transmute history viewer - catalyst and expected columns', () => {
         expect(cells[4].textContent).toBe('—');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('transmute history: a column filter popup follows its button', () => {
+    afterEach(() => {
+        transmuteHistoryViewer.closeActiveFilterPopup();
+        document.body.innerHTML = '';
+    });
+
+    test('moves with a scroll, and not once closed', () => {
+        document.body.innerHTML = '';
+        const modal = document.createElement('div');
+        modal.innerHTML = ['controls', 'badges', 'table-container', 'pagination']
+            .map((part) => `<div class="mwi-transmute-history-${part}"></div>`)
+            .join('');
+        document.body.appendChild(modal);
+        transmuteHistoryViewer.modal = modal;
+        transmuteHistoryViewer.sessions = [];
+        transmuteHistoryViewer.filteredSessions = [];
+        transmuteHistoryViewer.renderTable();
+        const button = placeFollowAnchor(modal.querySelector('thead button[data-filter-column]'));
+        button.click();
+        const popup = transmuteHistoryViewer.activeFilterPopup;
+        expect(popup.style.top).toBe('125px');
+        scrollFollowPage(button);
+        expect(popup.style.top).toBe('85px');
+        transmuteHistoryViewer.closeActiveFilterPopup();
+        placeFollowAnchor(button, 10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(popup.style.top).toBe('85px');
+    });
+});

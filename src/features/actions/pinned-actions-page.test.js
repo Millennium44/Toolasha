@@ -954,3 +954,40 @@ describe('a simulated zone row that could not price everything', () => {
         expect(page.provenanceHtml(fly)).toContain('not known');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the skill filter popup follows its button', () => {
+    afterEach(() => {
+        page.closeFilterPopup();
+        page.pageContainer?.remove();
+        page.pageContainer = null;
+        page.contentArea = null;
+        page.allActions = [];
+    });
+
+    test('moves with a scroll', () => {
+        page.selectedSkills = [];
+        page.activeTab = 'overview';
+        page.pageContainer = document.createElement('div');
+        document.body.appendChild(page.pageContainer);
+        page.allActions = combatZoneRows(SNAPSHOT, 'gear-a');
+        page.renderTable();
+        const button = placeFollowAnchor(
+            [...page.contentArea.querySelectorAll('button')].find((el) => el.textContent === '\u22EE')
+        );
+        button.click();
+        const popup = page.activeFilterPopup;
+        expect(popup.style.top).toBe('125px');
+        scrollFollowPage(button);
+        expect(popup.style.top).toBe('85px');
+    });
+});

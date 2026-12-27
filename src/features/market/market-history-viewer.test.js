@@ -1334,3 +1334,43 @@ describe('the date choice is remembered', () => {
         expect(marketHistoryViewer.dateBasis).toBe('listed');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('a column filter popup follows its button', () => {
+    afterEach(() => {
+        marketHistoryViewer.closeModal();
+        document.body.innerHTML = '';
+    });
+
+    test('moves with a scroll, and closes with the window', () => {
+        document.body.innerHTML = '';
+        marketHistoryViewer.modal = null;
+        marketHistoryViewer.createModal();
+        marketHistoryViewer.filters = {
+            dateFrom: null,
+            dateTo: null,
+            selectedItems: [],
+            selectedEnhLevels: [],
+            selectedTypes: [],
+        };
+        Object.getPrototypeOf(marketHistoryViewer).renderTable.call(marketHistoryViewer);
+        const button = placeFollowAnchor(marketHistoryViewer.modal.querySelector('button[data-filter-column]'));
+        button.click();
+        const popup = marketHistoryViewer.activeFilterPopup;
+        expect(popup.style.top).toBe('125px');
+        scrollFollowPage(button);
+        expect(popup.style.top).toBe('85px');
+        marketHistoryViewer.closeModal();
+        expect(popup.isConnected).toBe(false);
+        expect(marketHistoryViewer.stopPopupFollow).toBeNull();
+    });
+});

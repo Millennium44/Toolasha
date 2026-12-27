@@ -13,6 +13,7 @@ import { navigateToItem } from '../../utils/item-navigation.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
 /**
  * Get game object via React fiber tree traversal
@@ -251,8 +252,8 @@ class CollectionNavigation {
 
         // Position below the tile, aligned to its left edge
         const popoverWidth = 160;
-        let left = rect.left + window.scrollX;
-        const top = rect.bottom + window.scrollY + 4;
+        let left = rect.left;
+        const top = rect.bottom + 4;
 
         // Keep within viewport horizontally
         if (left + popoverWidth > window.innerWidth) {
@@ -261,6 +262,7 @@ class CollectionNavigation {
 
         popover.style.left = `${left}px`;
         popover.style.top = `${top}px`;
+        this.stopPopoverFollow = followAnchorOnScroll(popover, tile);
 
         // Dismiss on outside click
         this.outsideClickHandler = (e) => {
@@ -289,6 +291,8 @@ class CollectionNavigation {
      * Remove the active custom popover and clean up event listeners
      */
     dismissPopover() {
+        this.stopPopoverFollow?.();
+        this.stopPopoverFollow = null;
         if (this.activePopover) {
             this.activePopover.remove();
             this.activePopover = null;

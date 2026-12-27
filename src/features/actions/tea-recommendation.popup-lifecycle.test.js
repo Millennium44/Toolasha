@@ -329,3 +329,56 @@ describe('an unpriced tea in the tea cost', () => {
         expect(popups()[0].textContent).toContain('Tea cost: 1.2K/hr');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the popups follow their button', () => {
+    test.each([
+        ['one goal', (anchor) => teaRecommendation.showRecommendation('xp', anchor)],
+        ['both goals', (anchor) => teaRecommendation.showBothRecommendation(anchor, 'Foraging', null)],
+        ['an error', (anchor) => teaRecommendation.showError(anchor, 'No')],
+    ])('%s moves with a scroll', async (_label, open) => {
+        const anchor = placeFollowAnchor(makeAnchor());
+        await open(anchor);
+        const popup = popups()[0];
+        const top = parseFloat(popup.style.top);
+        expect(popup.style.position).toBe('fixed');
+        scrollFollowPage(anchor);
+        expect(parseFloat(popup.style.top)).toBe(top - 40);
+    });
+
+    test('a redrawn button is found again, so the result is not hidden', async () => {
+        const anchor = placeFollowAnchor(makeAnchor());
+        anchor.className = 'mwi-tea-recommend-xp';
+        await teaRecommendation.showRecommendation('xp', anchor);
+        const popup = popups()[0];
+        const top = parseFloat(popup.style.top);
+        const next = placeFollowAnchor(makeAnchor());
+        next.className = anchor.className;
+        anchor.remove();
+        scrollFollowPage(next);
+        expect(popup.style.visibility).toBe('');
+        expect(parseFloat(popup.style.top)).toBe(top - 40);
+    });
+
+    test('a popup the player dragged stays where it was put', async () => {
+        const anchor = placeFollowAnchor(makeAnchor());
+        await teaRecommendation.showRecommendation('xp', anchor);
+        const popup = popups()[0];
+        const handle = [...popup.querySelectorAll('*')].find((el) => el.style.touchAction === 'none');
+        handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        document.dispatchEvent(new MouseEvent('pointermove', { clientX: 5, clientY: 5 }));
+        document.dispatchEvent(new MouseEvent('pointerup', {}));
+        const top = popup.style.top;
+        scrollFollowPage(anchor);
+        expect(popup.style.top).toBe(top);
+    });
+});

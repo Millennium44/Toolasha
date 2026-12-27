@@ -88,6 +88,7 @@ import { clickThroughReact } from '../../utils/react-click.js';
 import taskSorter from './task-sorter.js';
 import { hasCoarsePointer, lacksHover } from '../../utils/mobile.js';
 import { dockWhenNarrow } from '../../utils/responsive-dock.js';
+import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { characterKey, readScopedFrom } from '../../utils/character-key.js';
@@ -3459,6 +3460,8 @@ class TaskRerollWalk {
             widget.infoOpen = open;
             panel.style.display = open ? 'flex' : 'none';
             button.setAttribute('aria-expanded', String(open));
+            this._stopInfoFollow?.();
+            this._stopInfoFollow = null;
         };
         button.addEventListener('mousedown', (event) => event.stopPropagation());
         button.addEventListener('pointerdown', (event) => event.stopPropagation());
@@ -3468,6 +3471,8 @@ class TaskRerollWalk {
             if (open && widget.settingsOpen) widget.setSettingsOpen(false);
             setOpen(open);
             if (open) this._placeInfo(widget);
+            // Docked, the panel is fixed under its button and has to be moved with it
+            if (open && panel.style.position === 'fixed') this._stopInfoFollow = followAnchorOnScroll(panel, button);
             this._renderInfo();
         });
         // The info text and the settings drawer share one spot; opening one puts the other away
@@ -3551,6 +3556,8 @@ class TaskRerollWalk {
 
     /** @private */
     _removeWidget() {
+        this._stopInfoFollow?.();
+        this._stopInfoFollow = null;
         this.widget?.remove();
         this.widget = null;
         this.widgetMode = null;

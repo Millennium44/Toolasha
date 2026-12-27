@@ -152,3 +152,32 @@ describe('the 24h breakdown of value no item row carries', () => {
         expect(container.textContent).toContain('Not itemized+900');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the 24h breakdown popout follows its toggle', () => {
+    test('moves with a scroll, and not once closed', () => {
+        const toggle = placeFollowAnchor(document.createElement('div'));
+        toggle.id = 'mwi-nw-24h-toggle';
+        document.body.appendChild(toggle);
+        chart.toggle24hBreakdown();
+        const popout = document.getElementById('mwi-nw-24h-breakdown');
+        expect(popout.style.position).toBe('fixed');
+        scrollFollowPage(toggle);
+        expect(popout.style.top).toBe('84px');
+        chart.toggle24hBreakdown();
+        expect(popout.isConnected).toBe(false);
+        placeFollowAnchor(toggle, 10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(popout.style.top).toBe('84px');
+        document.body.innerHTML = '';
+    });
+});

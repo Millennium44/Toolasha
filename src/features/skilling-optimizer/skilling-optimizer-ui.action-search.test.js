@@ -233,3 +233,29 @@ describe('the Talismans section follows the action selection', () => {
         }
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('the item picker follows its button', () => {
+    test('moves with a scroll, and not once closed', () => {
+        const anchor = placeFollowAnchor(document.createElement('button'));
+        document.body.appendChild(anchor);
+        ui._openItemPicker(anchor, [], null, () => {});
+        const popup = ui._picker;
+        const top = parseFloat(popup.style.top);
+        scrollFollowPage(anchor);
+        expect(parseFloat(popup.style.top)).toBe(top - 40);
+        ui._closePicker();
+        placeFollowAnchor(anchor, 10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(parseFloat(popup.style.top)).toBe(top - 40);
+    });
+});

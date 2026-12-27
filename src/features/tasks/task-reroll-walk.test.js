@@ -4511,3 +4511,28 @@ describe('a card that cannot be pressed', () => {
         });
     });
 });
+
+describe('the docked info panel follows its button', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    test('moves with a scroll', async () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(hover: none)', media: query }));
+        settings.values.tasks_rerollWalkBarPosition = 'toolbar';
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        const { button, panel } = walk.widget.info;
+        const place = (top) => (button.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 30 }));
+        place(100);
+        button.click();
+        expect(panel.style.top).toBe('124px');
+        place(60);
+        document.dispatchEvent(new Event('scroll'));
+        expect(panel.style.top).toBe('84px');
+        button.click();
+        place(10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(panel.style.top).toBe('84px');
+    });
+});

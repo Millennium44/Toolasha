@@ -88,3 +88,44 @@ describe('coinify history viewer - icon-only header accessibility', () => {
         expect(deleteBtn.title).toBe('Delete this session');
     });
 });
+
+/** A button at a known place; `scrollPage` moves it up and announces the scroll, as scrolling would */
+function placeFollowAnchor(element, top = 100) {
+    element.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 10, right: 90, width: 80, height: 20 });
+    return element;
+}
+function scrollFollowPage(element) {
+    placeFollowAnchor(element, 60);
+    document.dispatchEvent(new Event('scroll'));
+}
+
+describe('coinify history: a column filter popup follows its button', () => {
+    afterEach(() => {
+        coinifyHistoryViewer.closeActiveFilterPopup();
+        document.body.innerHTML = '';
+    });
+
+    test('moves with a scroll, and not once closed', () => {
+        document.body.innerHTML = '';
+        const modal = document.createElement('div');
+        modal.innerHTML = ['controls', 'badges', 'table-container', 'pagination']
+            .map((part) => `<div class="mwi-coinify-history-${part}"></div>`)
+            .join('');
+        document.body.appendChild(modal);
+        coinifyHistoryViewer.modal = modal;
+        coinifyHistoryViewer.sessions = [];
+        coinifyHistoryViewer.filteredSessions = [];
+        coinifyHistoryViewer.filters = { dateFrom: null, dateTo: null, selectedInputItems: [] };
+        coinifyHistoryViewer.renderTable();
+        const button = placeFollowAnchor(modal.querySelector('thead button[data-filter-column]'));
+        button.click();
+        const popup = coinifyHistoryViewer.activeFilterPopup;
+        expect(popup.style.top).toBe('125px');
+        scrollFollowPage(button);
+        expect(popup.style.top).toBe('85px');
+        coinifyHistoryViewer.closeActiveFilterPopup();
+        placeFollowAnchor(button, 10);
+        document.dispatchEvent(new Event('scroll'));
+        expect(popup.style.top).toBe('85px');
+    });
+});
