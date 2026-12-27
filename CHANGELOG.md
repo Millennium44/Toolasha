@@ -57,6 +57,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with the Scroll badges setting.
 
+### Badges keep up with the inventory
+
+- Items shown by unfolding a category or clearing the item filter get their value badges and sort place right away.
+- Items above your Alchemy level stay dimmed when you use the item picker's filter.
+- Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
+- A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
