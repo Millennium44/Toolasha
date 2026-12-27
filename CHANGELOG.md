@@ -20,6 +20,17 @@ Each order in My Listings has a pin. Pinned orders stay at the top whichever way
 
 Read books and Open loot now go through a tab in the order you see when your inventory is sorted by ask or bid, and start with the most expensive stack when it isn't. When the last one is done they finish by themselves, so you can start another right away without pressing Done.
 
+### Works alongside TrialMaxxing
+
+- With both on, the guild Members table shows and sorts all its columns, the Trials tab keeps the payout box, and our sign-up list shows when theirs is empty.
+- What it projects for a trial is never recorded as a real result.
+- Chat history and chat tabs keep working around its Guild Network tab: nothing from it is saved as guild chat, and your history is there when you go back.
+- On a phone, the box under each trial no longer breaks words.
+
+### Right-clicking beside an ability icon
+
+Right-clicking in chat or combat no longer opens an ability book you didn't click. Only a right-click on the icon itself opens its book.
+
 ### What the patch changed
 
 - After a game update that touches your character, a one-time notice opens a list: gear, abilities, food and talismans you use with old and new values, and alchemy changes for items you hold.
