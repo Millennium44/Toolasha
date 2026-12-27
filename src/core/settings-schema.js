@@ -3532,7 +3532,7 @@ export const settingsGroups = {
                 label: 'Labyrinth: record what each run leaves unspent',
                 type: 'checkbox',
                 default: true,
-                help: "Records each run's ending (supplies left, deepest floor) and the rooms shrouded and beacons placed on each floor, so the Consumables panel can say whether the rush-for-exit floor could come down. Kept per character, last 30 runs.",
+                help: "Records each run's ending (supplies left, deepest floor) and each floor's shrouds, beacons and loot. The Consumables panel then says whether the rush-for-exit floor could come down and, after 8 runs with each of two beacon counts, how extra beacons did. Kept per character, last 30 runs.",
                 requiresRefresh: true,
             },
             labyrinthTracker: {

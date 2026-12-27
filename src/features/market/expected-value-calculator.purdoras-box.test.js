@@ -79,6 +79,7 @@ vi.mock('../../utils/ev-worker-manager.js', () => ({
 
 const { default: calculator } = await import('./expected-value-calculator.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+const { lootPriceFrom } = await import('../combat/labyrinth-beacon-payoff.js');
 
 const COMBAT = '/items/purdoras_box_combat';
 const SKILLING = '/items/purdoras_box_skilling';
@@ -134,6 +135,35 @@ beforeEach(() => {
 afterEach(() => {
     calculator.cleanup();
     vi.useRealTimers();
+});
+
+describe('the beacon payoff prices a box in full whatever the labyrinth switch says', () => {
+    test.each([true, false])('switch %s', async (on) => {
+        state.settings[LAB] = on;
+        await calculator.initialize();
+        const near = (hrid, value) => {
+            const price = lootPriceFrom(hrid, calculator);
+            expect(price).toMatchObject({ atLeast: false, estimated: false });
+            expect(price.value).toBeCloseTo(value, 4);
+        };
+        near(COMBAT, combatAt(MARKET_TAX));
+        near(SKILLING, skillingAt(MARKET_TAX));
+        near('/items/labyrinth_token', net(6300));
+    });
+
+    test('contents nothing prices leave it a lower figure, and a token with no shop price has none', async () => {
+        delete state.prices[ESSENCE];
+        state.settings[LAB] = false;
+        await calculator.initialize();
+        expect(lootPriceFrom(COMBAT, calculator).atLeast).toBe(true);
+        state.estimated = new Set([SHARD, ...LODESTONES]);
+        expect(lootPriceFrom('/items/labyrinth_token', calculator).estimated).toBe(true);
+        expect(lootPriceFrom(COMBAT, calculator).estimated).toBe(true);
+        state.prices = {};
+        expect(lootPriceFrom('/items/labyrinth_token', calculator)).toBeNull();
+        expect(lootPriceFrom(COMBAT, calculator)).toBeNull();
+        expect(lootPriceFrom(COMBAT, null)).toBeNull();
+    });
 });
 
 describe('with the labyrinth switch on', () => {

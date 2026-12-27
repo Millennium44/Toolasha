@@ -53,6 +53,7 @@ vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.characterId,
+        emit: () => {},
         getCurrentCharacterGameMode: () => 'standard',
         isFromActiveSocket: (context) => context?.socket !== 'old',
         characterData: null,

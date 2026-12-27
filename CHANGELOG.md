@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See how extra labyrinth beacons did
+
+The Consumables panel's Labyrinth block compares the same floors by how many beacons you started them with, and says when the extra ones were worth their cost or came out behind. Loot per floor is recorded from this version on, so it needs eight runs with each of two beacon counts first.
+
 ### Craft & Enhance window tidied up
 
 Tick several enhancement levels at once, any from +1 to +20: each item is one row at its best ticked level, or +0 when that earns more, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.

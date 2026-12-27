@@ -35,7 +35,7 @@ const game = vi.hoisted(() => ({
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 
 /** Who is logged in, and the data manager's event bus */
-const bus = vi.hoisted(() => ({ characterId: 'char1', handlers: {} }));
+const bus = vi.hoisted(() => ({ characterId: 'char1', gameMode: 'standard', handlers: {} }));
 
 // Background work waits on a gate the test holds, the stand-in for "feature startup has not finished"
 const background = vi.hoisted(() => ({ gate: null }));
@@ -103,7 +103,7 @@ vi.mock('../../core/data-manager.js', () => ({
         // Per-character keys and the listeners that reload them: the panel's
         // open state is this character's, not the account's
         getCurrentCharacterId: () => bus.characterId,
-        getCurrentCharacterGameMode: () => 'standard',
+        getCurrentCharacterGameMode: () => bus.gameMode,
         on: (event, handler) => {
             (bus.handlers[event] ||= []).push(handler);
         },
@@ -2437,6 +2437,171 @@ describe('the labyrinth burn trend', () => {
         ]);
         expect(text).toContain('F3 1.5 shrouded, 1.5 beacons (2)');
         expect(text).not.toContain('F4');
+    });
+
+    describe('do extra beacons pay', () => {
+        const TOKEN = '/items/labyrinth_token';
+        const BOX = '/items/purdoras_box_combat';
+        const DAY = 86_400_000;
+        const run = (day, beacons, tokens) => ({
+            ...ledgerRun({ key: new Date(day * DAY).toISOString() }),
+            endedAt: (day + 1) * DAY,
+            floors: {
+                11: {
+                    shrouds: 0,
+                    beacons,
+                    spent: { shroud: 0, beacon: beacons },
+                    partial: false,
+                    gain: { loot: { [TOKEN]: tokens, [BOX]: 1 }, torch: 10, chests: 6, planned: beacons },
+                },
+            },
+        });
+        const runs = Array.from({ length: 18 }, (_, i) => run(20000 - i, 2 + (i % 2), (i % 2 ? 60 : 20) + (i % 3)));
+        const block = () => consumablesPanel.bodyEl.querySelector('.mwi-lab-beacon-payoff');
+        const ledger = { recording: true };
+        let previousBridge;
+        const calculator = (over = {}) => ({
+            isInitialized: true,
+            initialize: vi.fn(async () => true),
+            resolveLabyrinthValue: () => ({ value: 1000 }),
+            calculateExpectedValue: () => ({ expectedValue: 5000, missingCount: 0, drops: [] }),
+            ...over,
+        });
+        beforeEach(() => {
+            previousBridge = window.Toolasha;
+            ledger.recording = true;
+            window.Toolasha = {
+                Market: { expectedValueCalculator: calculator() },
+                Combat: { labyrinthRunLedger: { isRecording: () => ledger.recording } },
+            };
+            for (const hrid of SUPPLIES) game.prices[hrid] = { ask: 100, bid: 90 };
+        });
+        afterEach(() => {
+            window.Toolasha = previousBridge;
+            consumablesPanel._beaconDetails = false;
+            consumablesPanel._evFailed = false;
+            bus.gameMode = 'standard';
+            delete settings.values.labyrinthRunLedger;
+            delete store.data.labyrinthRunLedger_char1;
+        });
+
+        test('nothing recorded yet says what is needed', async () => {
+            await draw([ledgerRun({ key: 'a' })]);
+            expect(block().textContent).toContain('Nothing recorded yet.');
+            expect(block().querySelector('button')).toBeNull();
+        });
+
+        test('the verdict is text on screen, and a press shows the figures', async () => {
+            await draw(runs);
+            expect(block().textContent).toContain('Floor 11: starting with 3 beacons instead of 2 gained about +');
+            expect(block().textContent).toContain('over 9 and 9 runs: worth it.');
+            expect(block().textContent).not.toContain('Runs by starting beacons');
+            block().querySelector('button').click();
+            expect(block().textContent).toContain('Runs by starting beacons: 2 (9 runs), 3 (9 runs)');
+            expect(block().textContent).toContain('Beacons +1.0');
+            expect(block().querySelectorAll('[title]')).toHaveLength(0);
+        });
+
+        test('a price that is only an estimate is said', async () => {
+            await draw(runs);
+            expect(block().textContent).not.toContain('estimates');
+            game.prices[SUPPLIES[2]] = { ask: 100, bid: 90, askEstimated: true };
+            consumablesPanel._render();
+            expect(block().textContent).toContain('Some of these prices are estimates');
+        });
+
+        test('floors with one count only, and the floors left out, are said', async () => {
+            const partial = run(20001, 3, 1);
+            partial.floors[11].partial = true;
+            const old = run(20002, 3, 1);
+            delete old.floors[11].gain;
+            await draw([old, partial, run(20000, 3, 60)]);
+            expect(block().textContent).toContain('Floor 11: only one starting beacon count used on each floor so far');
+            block().querySelector('button').click();
+            expect(block().textContent).toContain('Floors left out: 1 not watched from the first room');
+            expect(block().textContent).toContain('1 recorded without loot');
+        });
+
+        test('a calculator that is not up yet is started once, and gives no verdict', async () => {
+            const cold = calculator({ isInitialized: false, initialize: vi.fn(() => new Promise(() => {})) });
+            window.Toolasha.Market.expectedValueCalculator = cold;
+            consumablesPanel._evStarting = false;
+            await draw(runs);
+            consumablesPanel._render();
+            expect(block().textContent).toContain('prices are still loading.');
+            expect(block().textContent).not.toContain('has no price');
+            expect(cold.initialize).toHaveBeenCalledTimes(1);
+            // Up, and announced: the verdict is drawn without waiting for the next tick
+            cold.isInitialized = true;
+            for (const handler of bus.handlers.expected_value_initialized) handler({});
+            expect(block().textContent).toContain('worth it.');
+            consumablesPanel._evStarting = false;
+        });
+
+        test('a calculator that will not start is a missing price, not a wait', async () => {
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const dead = calculator({
+                isInitialized: false,
+                initialize: vi.fn(async () => Promise.reject(new Error('x'))),
+            });
+            window.Toolasha.Market.expectedValueCalculator = dead;
+            await draw(runs);
+            await settled();
+            consumablesPanel._render();
+            expect(block().textContent).toContain('something gained or used has no price');
+            spy.mockRestore();
+        });
+
+        test('supplies are priced at the ask', async () => {
+            for (const hrid of SUPPLIES) game.prices[hrid] = { ask: 700, bid: 90 };
+            await draw(runs);
+            expect(block().textContent).toContain('for 700 more in supplies');
+        });
+
+        test('an Iron Cow gets no verdict off what its supplies sell for, and still sees the counts', async () => {
+            bus.gameMode = 'ironcow';
+            await draw(runs);
+            expect(block().textContent).toContain('no verdict, as an Iron Cow cannot buy');
+            expect(block().textContent).not.toContain('worth it');
+            block().querySelector('button').click();
+            expect(block().textContent).toContain('Beacons +1.0');
+        });
+
+        test('a ledger switched off, or on but not recording, is said with and without floors on record', async () => {
+            const off = 'the run ledger is switched off. Turn on "record what each run leaves unspent" in settings';
+            const reload = 'the run ledger is switched on but not recording yet. Reload the page.';
+            for (const held of [[ledgerRun({ key: 'a' })], runs]) {
+                ledger.recording = true;
+                settings.values.labyrinthRunLedger = false;
+                await draw(held);
+                expect(block().textContent).toContain(off);
+                expect(block().textContent).not.toContain('Nothing recorded yet');
+                settings.values.labyrinthRunLedger = true;
+                ledger.recording = false;
+                consumablesPanel._render();
+                expect(block().textContent).toContain(reload);
+                // While the features are still starting, the ledger may only be next in line
+                window.Toolasha.Core = { featureRegistry: { isStartupComplete: () => false } };
+                consumablesPanel._render();
+                expect(block().textContent).not.toContain('not being recorded');
+                delete window.Toolasha.Core;
+            }
+        });
+
+        test('a run that ends while the panel is open is read in, and only for this character', async () => {
+            store.data.labyrinthRunLedger_char1 = runs.slice(1);
+            await draw(runs.slice(1));
+            expect(block().textContent).toContain('over 8 and 8 runs');
+            store.data.labyrinthRunLedger_char1 = runs;
+            const told = async (key) => {
+                for (const handler of bus.handlers.labyrinth_run_recorded) handler({ key });
+                await settled();
+            };
+            await told('labyrinthRunLedger_char2');
+            expect(block().textContent).toContain('over 8 and 8 runs');
+            await told('labyrinthRunLedger_char1');
+            expect(block().textContent).toContain('over 9 and 9 runs');
+        });
     });
 
     test('the rush-floor verdict refuses one stale gear cohort against current snapshots', async () => {
