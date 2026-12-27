@@ -17,6 +17,8 @@ const SPEAR = '/items/furious_spear_refined';
 const settings = vi.hoisted(() => ({}));
 const game = vi.hoisted(() => ({ handlers: new Map(), details: {} }));
 const opened = vi.hoisted(() => []);
+/** Whether the game shows no Sell button to insta-sell with */
+const instant = vi.hoisted(() => ({ missing: false }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -62,11 +64,11 @@ vi.mock('./marketplace-shortcuts.js', () => ({
     default: {
         clickInstantActionButton: (label) => {
             opened.push(`now:${label}`);
-            return new Promise(() => {});
+            return instant.missing ? Promise.reject(new Error('Timeout')) : new Promise(() => {});
         },
         clickListingButton: (label) => {
             opened.push(`list:${label}`);
-            return new Promise(() => {});
+            return Promise.resolve();
         },
         findQuantityInput: () => null,
     },
@@ -89,6 +91,7 @@ beforeEach(() => {
     settings.market_bulkSellVendorCheck = false;
     game.details = {};
     opened.length = 0;
+    instant.missing = false;
     bulkSell.state = 'preparing';
     bulkSell._opSeq = 1;
     bulkSell.queue = [];
@@ -175,6 +178,31 @@ describe('Bulk Sell while the price ranges are off', () => {
         const listed = bulkSell._evaluateBook(silly);
         expect(listed.decision).toMatchObject({ insta: false, price: 1_000_000_000 });
         expect(listed.decision.warning).toMatch(/far above the usual price/);
+    });
+
+    test('the strip prints the warning before a listing, and when an insta-sell falls back to one', async () => {
+        vi.spyOn(bulkSell, '_watchClose').mockImplementation(() => {});
+        vi.spyOn(bulkSell, '_render').mockImplementation(() => {});
+        const silly = book([[1_000_000_000, 1]], [[990, 100]]);
+        arrive(buildOrderBooksNoRanges());
+        setTradedAverageSource(() => 1000);
+        for (const fallsBack of [false, true]) {
+            opened.length = 0;
+            instant.missing = fallsBack;
+            settings.market_bulkSellMinListingValue = fallsBack ? 1_000_000 : 0;
+            bulkSell.state = 'preparing';
+            bulkSell.current = { itemHrid: CHEESE, enhancementLevel: 0, count: 5, name: 'Cheese' };
+            bulkSell._decideAndOpen(silly);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(opened.at(-1)).toBe('list:+ New Sell Listing');
+            expect(opened).toHaveLength(fallsBack ? 2 : 1);
+            expect(bulkSell.state).toBe('awaiting_confirm');
+            const { headline, detail, urgent } = bulkSell._statusParts();
+            expect(urgent).toBe(true);
+            expect(headline).toMatch(/^⚠ .*List/);
+            expect(detail).toContain('far above the usual price: check the price before you list');
+        }
+        vi.restoreAllMocks();
     });
 
     test('a lone ask far below the usual price is warned about too', () => {
