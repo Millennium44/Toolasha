@@ -91,6 +91,19 @@ describe('close-call re-sims', () => {
         expect(result.sims).toBe(calls.length);
     });
 
+    test('progress carries the work in first-pass sims, a close call at 4x the hours as four', async () => {
+        const calls = [];
+        const progress = [];
+        await runCombatLineRanking(params(true), (p) => progress.push(p), deps(calls));
+        expect(Math.max(...calls)).toBe(4);
+        const hours = calls.reduce((sum, h) => sum + h, 0);
+        expect(progress.at(-1)).toMatchObject({ workDone: hours, workTotal: hours, current: calls.length });
+        // As the 4x round starts, what is left is its hours and the sims after it, not one per sim
+        const round = progress.find((p) => /again at 4× hours/.test(p.description));
+        const inRound = calls.filter((h) => h === 4).length;
+        expect(round.workTotal - round.workDone - (round.total - round.current)).toBe(inRound * 3);
+    });
+
     test('off: one pass only', async () => {
         const calls = [];
         const result = await runCombatLineRanking(params(false), null, deps(calls));

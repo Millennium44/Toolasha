@@ -1295,6 +1295,24 @@ describe('time left while ranking', () => {
         );
     });
 
+    test('sims at longer hours lengthen the time left by their hours', () => {
+        let t = 1_000;
+        const spy = vi.spyOn(Date, 'now').mockImplementation(() => t);
+        const lines = [];
+        section._progress = (text) => lines.push(text);
+        try {
+            section._etaStart();
+            section._etaProgress(1, 41, 'x');
+            // 40 lines in 40 s, then ten sims at 4x the hours: 40 s of work, not 10
+            t = 41_000;
+            section._etaProgress(41, 51, 'x', { workDone: 41, workTotal: 81 });
+        } finally {
+            spy.mockRestore();
+        }
+        expect(lines.at(-1)).toContain('41 / 51');
+        expect(lines.at(-1)).toContain('about 40 s left');
+    });
+
     test('the progress line gains the time left from the second report, and the next estimate line a rough time', async () => {
         host._editor = { getEditedDTOs: () => ({ '/players/1': structuredClone(mocks.roster[0]) }) };
         let t = 0;

@@ -52,6 +52,8 @@ let pace = () => 1;
 beforeEach(() => {
     sharing.on = true;
     sharing.experience = false;
+    food.sims = 0;
+    food.run = async () => null;
     settings = { combatSim_maxConcurrentSims: 3, combatSim_resimMaxMinutes: 100_000 };
     clock = 0;
     pace = () => 1;

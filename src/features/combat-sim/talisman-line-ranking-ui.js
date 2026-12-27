@@ -171,7 +171,7 @@ export function durationText(seconds) {
  * lanes are taken to be full, so the first wave is not read as one lane's speed. A total that grows (close-call
  * rounds) lengthens the estimate on the next report.
  * @param {Object} p
- * @param {number} p.done - Sims finished, the baseline included
+ * @param {number} p.done - Sims finished, the baseline included; one at 2x the hours counts as two, here and in `total`
  * @param {number} p.total
  * @param {number} p.baseDone - `done` when the baseline finished
  * @param {number} p.sinceBaseMs - Wall time since then
@@ -345,8 +345,14 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         this._eta = { startedAt: Date.now(), baseAt: null, baseDone: 1 };
     }
 
-    /** The progress line: `done / total · what`, with the time left once the baseline and a line are done */
-    _etaProgress(done, total, description) {
+    /**
+     * The progress line: `done / total · what`, with the time left once the baseline and a line are done.
+     * @param {number} done - Sims finished
+     * @param {number} total
+     * @param {string} description
+     * @param {{workDone?: number, workTotal?: number}} [work] - The same in first-pass sims, when some run longer
+     */
+    _etaProgress(done, total, description, { workDone = done, workTotal = total } = {}) {
         const eta = this._eta;
         if (eta && eta.baseAt === null && done >= 1) {
             eta.baseAt = Date.now();
@@ -354,8 +360,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         }
         const left = eta?.baseAt
             ? etaLeftText({
-                  done,
-                  total,
+                  done: workDone,
+                  total: workTotal,
                   baseDone: eta.baseDone,
                   sinceBaseMs: Date.now() - eta.baseAt,
                   lanes: analysisConcurrency(),
@@ -1189,9 +1195,9 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                 capGrade,
                 budget,
             },
-            ({ current: done, total, description }) => {
+            ({ current: done, total, description, workDone, workTotal }) => {
                 if (!current() || this._aborted) return;
-                this._etaProgress(done, total, description);
+                this._etaProgress(done, total, description, { workDone, workTotal });
             },
             {
                 buildGameDataPayload,
