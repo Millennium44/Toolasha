@@ -46,11 +46,15 @@ import feature, { _instance, BADGES_MARK, readScrollBuffs } from './party-scroll
 const scrollType = (id) => ({ buff: { uniqueHrid: `/buff_uniques/personal_${id}`, duration: 1800000000000 } });
 const scrollItem = (id, name) => ({ name, scrollDetail: { personalBuffTypeHrid: `/personal_buff_types/${id}` } });
 
-// The shape measured on the test server 2026-12-26: a scroll states a zero start and its full length
+// Logged on the test server 2026-12-26 (three-player Golem Cave): `players` is an array, and a scroll
+// states a zero start and its full length
 const scrollBuff = (id) => ({
     uniqueHrid: `/buff_uniques/personal_${id}`,
     typeHrid: `/buff_types/${id}`,
-    ratioBoost: 0.08,
+    ratioBoost: id === 'damage' ? 0.08 : 0,
+    ratioBoostLevelBonus: 0,
+    flatBoost: id === 'wisdom' ? 0.2 : 0,
+    flatBoostLevelBonus: 0,
     startTime: '0001-01-01T00:00:00Z',
     duration: 1800000000000,
 });
@@ -74,7 +78,7 @@ const player = (name, id, scrolls, map = true) => ({
           }
         : {}),
 });
-const newBattle = (...players) => ({ type: 'new_battle', wave: 0, players: Object.fromEntries(players.entries()) });
+const newBattle = (...players) => ({ type: 'new_battle', wave: 0, players });
 
 function panel(names, { guild = false, mini = false } = {}) {
     const unit = mini ? 'MiniUnit_miniUnit' : 'CombatUnit_combatUnit';
