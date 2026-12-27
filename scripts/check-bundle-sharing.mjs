@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/upgrade-slot.js',
+        // The action panels (actions) and View Action (ui) read the stack an upgrade slot shows
+        'stateless: DOM reads and a dataManager lookup, no module state',
+    ],
+    [
         'src/utils/scroll-buff.js',
         // The scroll planner (market) and the party scroll badges (combat) read the same time left
         'stateless: two reads of dataManager, no module state',

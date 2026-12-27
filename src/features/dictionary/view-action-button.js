@@ -3,10 +3,13 @@
  * Adds a "View Action" button to Item Dictionary modal for actionable items
  */
 
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { navigateToItem, findActionForItem } from '../../utils/item-navigation.js';
 import { setReactInputValue } from '../../utils/react-input.js';
-import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
+import { calculateMaterialRequirements, mergeMaterialsByItem } from '../../utils/material-calculator.js';
+import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import {
     getActionHridFromName,
     getItemHridFromName,
@@ -311,9 +314,16 @@ class ViewActionButton {
         const numActions = parseInt(input?.value) || 0;
         if (numActions <= 0) return null;
 
-        // Use the same calculation as the Missing Mats button
-        const materials = calculateMaterialRequirements(actionHrid, numActions, true);
-        const mat = materials.find((m) => m.itemHrid === itemHrid);
+        // Use the same calculation as the Missing Mats button: its queue setting, its own claim, and the stack the
+        // upgrade slot shows
+        const accountForQueue = !config.getSetting('actions_missingMaterialsButton_ignoreQueue');
+        const materials = calculateMaterialRequirements(actionHrid, numActions, accountForQueue, {
+            ownerId: 'missingMats',
+            upgradeItemLevel: upgradeLevelForPanel(document, dataManager.getActionDetails(actionHrid)?.upgradeItemHrid),
+        });
+        // A charm takes its lower tier as an input and again in the upgrade slot: both rows are to be made. Making
+        // one gives a +0 copy, so a row for an enhanced stack is not counted
+        const mat = mergeMaterialsByItem(materials).find((m) => m.itemHrid === itemHrid && !m.enhancementLevel);
         if (mat && mat.missing > 0) return Math.ceil(mat.missing);
 
         return null;
