@@ -200,6 +200,24 @@ describe('detected ticks after All Off', () => {
     });
 });
 
+describe('the gift line', () => {
+    test('is the last child of the card, and a search leaves it in place', async () => {
+        const panel = await openPanel();
+        const card = panel.querySelector('#toolasha-settings-content');
+        const line = card.lastElementChild;
+        expect(line.className).toBe('toolasha-gift-line');
+        expect(buttonNamed('Send a Gift', line)).toBeTruthy();
+
+        const search = panel.querySelector('.toolasha-search-input');
+        search.value = 'zzz nothing matches this';
+        search.dispatchEvent(new Event('input'));
+        await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 20));
+
+        expect(card.lastElementChild).toBe(line);
+        expect(line.style.display).toBe('flex');
+    });
+});
+
 describe('search over a folded group', () => {
     test('a match is shown, and the fold comes back when the search is cleared', async () => {
         settingsUI.panelStateReady = Promise.resolve();
