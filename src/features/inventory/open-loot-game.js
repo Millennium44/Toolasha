@@ -29,6 +29,16 @@ export function closeLootModal(root = document) {
     return false;
 }
 
+/**
+ * Where the game's open dialogs are. The frame is measured: its container covers the whole screen.
+ * @returns {DOMRect[]} One for each dialog on screen
+ */
+export function dialogRects(root = document) {
+    return [...root.querySelectorAll('[class*="Modal_modalContainer"] [class*="Modal_modal__"]')]
+        .map((frame) => frame.getBoundingClientRect())
+        .filter((rect) => rect.width > 0 && rect.height > 0);
+}
+
 /** @returns {HTMLElement[]} Every item popup on the page */
 export function itemMenus(root = document) {
     return [...root.querySelectorAll(MENU_SELECTOR)];

@@ -786,6 +786,19 @@ describe('where the button is', () => {
             expect(box().top).toBe(150);
         });
 
+        test('with the header out of view they come beside an open loot window, and are gone again with it', async () => {
+            const list = await startInList();
+            const modal = buildLootModal();
+            modal.firstElementChild.className = 'Modal_modal__x';
+            modal.firstElementChild.getBoundingClientRect = () => rect(400, 300);
+            scrollTo(list, 60);
+            expect(panel().style.visibility).toBe('');
+            expect(box().top).toBe(318 + 6);
+            modal.remove();
+            await tick(300);
+            expect(panel().style.visibility).toBe('hidden');
+        });
+
         test('another list scrolling moves nothing', async () => {
             await startInList();
             const chat = document.createElement('div');
@@ -802,6 +815,85 @@ describe('where the button is', () => {
             scrollTo(list, 150);
             expect(panel()).toBeNull();
             expect(role('note').parentElement).toBe(header);
+        });
+    });
+
+    describe("when the game's loot window lies where the controls are", () => {
+        const frame = (left, top, width, height) => {
+            const modal = buildLootModal();
+            // Told by its classes: the title is in the player's language
+            modal.firstElementChild.className = 'Modal_modal__x';
+            modal.firstElementChild.prepend('開啟的戰利品');
+            modal.firstElementChild.getBoundingClientRect = () => ({
+                left,
+                top,
+                width,
+                height,
+                right: left + width,
+                bottom: top + height,
+            });
+            return modal;
+        };
+        /** Open the first stack; the window comes after the message that brings its loot */
+        const openOne = async (...at) => {
+            await press();
+            opened(SMALL, 21);
+            const modal = frame(...at);
+            await tick(300);
+            return modal;
+        };
+        const phone = async (left = 60) => {
+            window.innerWidth = 412;
+            window.innerHeight = 915;
+            anchorRect = rect(left, 440);
+            await start();
+        };
+        afterEach(() => {
+            window.innerHeight = 768;
+        });
+
+        test('they stand below it, and are back on the header once it is closed', async () => {
+            await phone();
+            const modal = await openOne(100, 360, 212, 200);
+            expect(box()).toEqual({ left: 60, top: 566, width: 150 });
+            expect(label()).toContain('Next');
+            modal.remove();
+            await tick(300);
+            expect(box()).toEqual({ left: 60, top: 440, width: 150 });
+        });
+
+        test('Next closes it and goes on from the header', async () => {
+            await phone();
+            await openOne(100, 360, 212, 200);
+            await press();
+            await tick(300);
+            expect(document.querySelector('[class*="Modal_modalContainer"]')).toBeNull();
+            expect(box().top).toBe(440);
+            expect(label()).toContain('Open 3');
+        });
+
+        test('they stand above it with no room below, and stay put when it fills the screen', async () => {
+            await phone();
+            const modal = await openOne(100, 300, 212, 600);
+            expect(box().top).toBe(300 - 6 - 18);
+            modal.remove();
+            frame(0, 0, 412, 915);
+            await tick(300);
+            expect(box().top).toBe(440);
+            expect(panel().style.visibility).toBe('');
+        });
+
+        test('at the edge of a phone they come in far enough to be on one line', async () => {
+            await phone(345);
+            await openOne(100, 360, 212, 200);
+            expect(box().left + 220).toBeLessThanOrEqual(412 - 4);
+            expect(parseFloat(panel().style.maxWidth)).toBeGreaterThanOrEqual(220);
+        });
+
+        test('one beside them moves nothing', async () => {
+            await phone();
+            await openOne(300, 360, 100, 200);
+            expect(box().top).toBe(440);
         });
     });
 
