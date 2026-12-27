@@ -204,7 +204,7 @@ vi.mock('./combat-sim-ui.js', async (importOriginal) => {
             scoreValueColor: original.scoreValueColor,
             formatScore: original.formatScore,
             formatCompactHours: original.formatCompactHours,
-            upgradeRowPurchase: () => null,
+            upgradeRowPurchase: original.upgradeRowPurchase,
             upgradeRowActionsHtml: () => '',
             wireUpgradeRowActions: () => {},
         },
@@ -235,7 +235,7 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
     },
 }));
 
-const { default: ui } = await import('./lab-sim-ui.js');
+const { default: ui, planPurchases } = await import('./lab-sim-ui.js');
 
 async function settle() {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -312,11 +312,12 @@ describe('talismans in the Lab Upgrade tab, pressed through Analyze', () => {
             el.checked = el === box();
             el.dispatchEvent(new window.Event('change', { bubbles: true }));
         }
-        spied = [];
+        const drawn = [];
+        spied = drawn;
         for (const name of ['_renderAllFightsResults', '_renderUpgradeResults']) {
             const real = Object.getPrototypeOf(ui)[name];
             ui[name] = function (result, ...rest) {
-                spied.push(result);
+                drawn.push(result);
                 return real.call(this, result, ...rest);
             };
         }
@@ -416,6 +417,70 @@ describe('talismans in the Lab Upgrade tab, pressed through Analyze', () => {
         ui.panel.querySelector('#mwi-labsim-budget-input').value = '900b';
         ui.panel.querySelector('#mwi-labsim-budget-plan').click();
         expect(ui.panel.querySelector('#mwi-labsim-budget').textContent).not.toContain('Reroll');
+    });
+
+    test('priced orbs: a reroll row costs coins and joins the plan, which buys no item for it', async () => {
+        for (const hrid of Object.keys(ORB_ITEMS)) char.prices[`${hrid}:0`] = 1000;
+        // One reroll grade is a gain well past the noise
+        sim.winRate = (dto) => Math.min(0.95, 0.1 + armorOf(dto) * 0.05);
+        char.talismans = [owned(1, A2, 1)];
+        await open();
+        await analyze();
+        const rerolls = rows('talisman_reroll');
+        expect(rerolls.length).toBeGreaterThan(0);
+        for (const row of rerolls) {
+            expect(row.cost).toBeGreaterThan(0);
+            expect(row.attemptsSavedPerMillion).toBeGreaterThan(0);
+        }
+        ui.panel.querySelector('#mwi-labsim-budget-input').value = '900b';
+        ui.panel.querySelector('#mwi-labsim-budget-plan').click();
+        const plan = ui.panel.querySelector('#mwi-labsim-budget').textContent;
+        // One talisman, so one of its targets
+        expect((plan.match(/Reroll /g) || []).length).toBe(1);
+        expect(planPurchases(rerolls)).toEqual([]);
+    });
+
+    test('Verify puts the rows on each loadout again', async () => {
+        char.talismans = [owned(1, A2, 1), owned(2, M1, 2), owned(3, A6), owned(4, A6)];
+        char.slotted = char.talismans.slice(0, 2);
+        char.loadouts = { 0: build({ 1: A2, 2: M1 }), 8: build({ 1: M1, 2: A2 }) };
+        char.snapshots = { 8: { name: 'Eight', talismanIdMap: { 1: 2, 2: 1 } } };
+        char.loadoutOf = { [BAT]: 8 };
+        await open();
+        await analyze();
+        const swaps = rows('talisman_swap');
+        expect(swaps.map((r) => reached(r).length)).toEqual([2, 2]);
+
+        sim.calls = [];
+        ui.panel.querySelector('[data-af-verify-top]').click();
+        for (let i = 0; i < 400 && (ui._verify?.running || !sim.calls.length); i++) await settle();
+        await settle();
+        expect(simmed(RAT).map(sigOf)).toContain('1:armor6 2:melee_damage1');
+        expect(simmed(BAT).map(sigOf)).toContain('1:melee_damage1 2:armor6');
+        expect(status()).not.toMatch(/failed/i);
+    });
+
+    test('the joint check measures two talisman picks at once', async () => {
+        for (const hrid of Object.keys(ORB_ITEMS)) char.prices[`${hrid}:0`] = 1000;
+        // One reroll grade is a gain well past the noise
+        sim.winRate = (dto) => Math.min(0.95, 0.1 + armorOf(dto) * 0.05);
+        char.talismans = [owned(1, A2, 1), owned(2, M1, 2), owned(3, A6)];
+        char.slotted = char.talismans.slice(0, 2);
+        char.loadouts = { 0: build({ 1: A2, 2: M1 }) };
+        await open();
+        await analyze();
+        ui.panel.querySelector('#mwi-labsim-budget-input').value = '900b';
+        ui.panel.querySelector('#mwi-labsim-budget-plan').click();
+        sim.calls = [];
+        ui.panel.querySelector('#mwi-labsim-verify-combo').click();
+        for (let i = 0; i < 400 && !sim.calls.length; i++) await settle();
+        for (let i = 0; i < 20; i++) await settle();
+        // A swap in one slot and a reroll in the other, on the same build
+        const together = simmed(RAT).filter((dto) =>
+            dto.talismans.every((t) => ![A2, M1].some((was) => JSON.stringify(was) === JSON.stringify(t.modifiers)))
+        );
+        expect(together.length).toBeGreaterThan(0);
+        expect(ui.panel.querySelector('#mwi-labsim-combo-result').textContent.length).toBeGreaterThan(0);
     });
 
     test('a budget of 0 takes the free swap, once, though the spare fits two places', async () => {
