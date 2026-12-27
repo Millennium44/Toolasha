@@ -48,7 +48,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### See who forgot their scrolls
 
-In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with Party Scroll Badges.
+In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with the Scroll badges setting.
 
 ### Restoring a backup is safer
 
