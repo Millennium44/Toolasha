@@ -75,6 +75,7 @@ import {
     selectIronCowTargets,
 } from './character-modes.js';
 import { createDiagnosticsSection } from './diagnostics-section.js';
+import { cancelSupportGiftWait, createSupportGiftLine } from './support-gift.js';
 import { watchDamagedRecords } from './damaged-records.js';
 import { exportEverythingJSON, importEverything, leftOutText } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
@@ -435,6 +436,7 @@ class SettingsUI {
 
         this.diagnosticsSection?.destroy();
         this.diagnosticsSection = null;
+        cancelSupportGiftWait();
 
         // The keep list shows one character's items; the next character must not edit from it.
         // An open still waiting on its load is called off too.
@@ -733,6 +735,10 @@ class SettingsUI {
 
         // Add refresh notice
         this.addRefreshNotice(card);
+
+        // The gift line is the last thing on the page; keep new sections above it
+        const giftLine = createSupportGiftLine();
+        if (giftLine) card.appendChild(giftLine);
 
         panel.appendChild(card);
 

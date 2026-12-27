@@ -43,6 +43,9 @@
  *     Optional: a session without it, or with it covering fewer units than the
  *     session consumed, is costed at today's market for the uncovered part and
  *     marked so. Edit `totalAttempts` and the cost is scaled to match.
+ *   - AUTHORITATIVE: `promise` (the profit forecast this run started with — see
+ *     `alchemy-promise-record.js`). Optional and never recomputed; leave it out
+ *     and the stored session keeps the one it has.
  *   - DERIVED, never stored on the session (recomputed on every read, so
  *     there is nothing to edit): `profit`, `revenue`, `inputCost`,
  *     `coinCost`, `netConsumed`, and every other field `computeSessionProfit`
@@ -308,6 +311,12 @@ export function validateAlchemySession(kind, session) {
         if (problem) return { ok: false, error: `Session ${label} ${problem}.` };
     }
 
+    // Its figures are not checked here: a reader that cannot use a forecast shows none, and refusing the whole file
+    // over one would keep the sessions out
+    if (session.promise !== undefined && !isPlainObject(session.promise)) {
+        return { ok: false, error: `Session ${label} has a non-object promise.` };
+    }
+
     if (kind === 'transmute' || kind === 'decompose') {
         if (session.results !== undefined) {
             if (!isPlainObject(session.results)) {
@@ -377,6 +386,9 @@ function rescaled(session) {
     return session.costs === undefined ? undefined : rescaleCosts(session);
 }
 
+/** Fields an older file leaves out because its build did not save them, not because they were removed */
+const KEPT_BY_OMISSION = ['costs', 'promise'];
+
 /**
  * Merge an imported sessions array onto the stored (unmerged) ones by id.
  *
@@ -387,9 +399,9 @@ function rescaled(session) {
  * seen is added. A stored session absent from the file is left exactly as it
  * is; import is additive/corrective, never a wholesale replace.
  *
- * `costs` (what the input and catalysts cost when they were spent) is the one field a replacement does not
- * wipe by omission: a file made before costs were saved says nothing about them, so the stored session's
- * `costs` are kept. A file that does carry `costs` wins like any other field, scaled to its own counts.
+ * `costs` (what the input and catalysts cost when they were spent) and `promise` (the forecast it started with) are
+ * the two fields a replacement does not wipe by omission: a file made before they were saved says nothing about
+ * them, so the stored session's are kept. A file that does carry `costs` wins like any other field, scaled to its own counts.
  *
  * A file an older build wrote can hold a correct session that build stamped, or lowered, by mistake. That is undone
  * first: compared as it stands it would replace the correct copy, and the edit stamp would make it permanent.
@@ -420,12 +432,12 @@ export function planAlchemyImportMerge(stored, imported, now = Date.now()) {
         // plain restore does not outrank progress another device recorded since
         const { editedAt: _incomingStamp, ...incomingBody } = incoming;
         const { editedAt: _storedStamp, ...storedBody } = existing;
-        // A file from before costs were saved says nothing about them. Importing it must not wipe what this
-        // device saved; a file that does carry `costs` wins, like every other field
-        const body =
-            incomingBody.costs === undefined && storedBody.costs !== undefined
-                ? { ...incomingBody, costs: storedBody.costs }
-                : incomingBody;
+        // A file from before these were saved says nothing about them. Importing it must not wipe what this
+        // device saved; a file that does carry them wins, like every other field
+        const body = { ...incomingBody };
+        for (const field of KEPT_BY_OMISSION) {
+            if (body[field] === undefined && storedBody[field] !== undefined) body[field] = storedBody[field];
+        }
         if (stableStringify(body) === stableStringify(storedBody)) return existing;
         return body.costs === undefined
             ? { ...body, editedAt: now }

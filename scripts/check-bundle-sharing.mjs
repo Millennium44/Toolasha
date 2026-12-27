@@ -288,6 +288,10 @@ const ALLOWLIST = new Map([
         'stateless HTML escaping; no runtime identity or state to share',
     ],
     [
+        'src/utils/gear-mismatch.js',
+        'A constant rule table and reads of the data manager and worn gear; no module state, so copies cannot disagree.',
+    ],
+    [
         'src/utils/item-requirements.js',
         'Stateless local-character requirement reads and markup; no module state or import-time side effects.',
     ],

@@ -64,6 +64,29 @@ describe('saying how long is left', () => {
         expect(blip.remainingMs).toBeLessThan(steady.remainingMs * 2);
     });
 
+    test('sims finishing in bursts, several at a time, do not halve the time left', () => {
+        // Eight at a time: eight finish within a few ms of each other, then nothing for two seconds
+        const run = tracked();
+        const total = 640;
+        const endOf = (sim) => (Math.floor(sim / 8) + 1) * 2_000 + (sim % 8) * 3;
+        const finish = endOf(total - 1);
+        for (let sim = 0; sim < total - 1; sim++) {
+            const { remainingMs } = run.at(endOf(sim), (sim + 1) / total);
+            if (sim < 64 || sim > 560) continue;
+            const real = finish - endOf(sim);
+            expect(remainingMs / real).toBeGreaterThan(0.6);
+            expect(remainingMs / real).toBeLessThan(1.6);
+        }
+    });
+
+    test('sims finishing in the same millisecond all count towards the pace', () => {
+        const run = tracked();
+        for (let done = 1; done <= 10; done++) {
+            for (let sim = 1; sim <= 4; sim++) run.at(done * 1_000, ((done - 1) * 4 + sim) / 100);
+        }
+        expect(run.at(10_000, 0.4).remainingMs).toBeCloseTo(15_000, -4);
+    });
+
     test('a run that has not moved is not a run that has stalled forever', () => {
         const run = tracked();
         run.at(5_000, 0.25);

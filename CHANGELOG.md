@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A warning when a saved loadout is faster than your gear
+
+Gathering and production panels now say when a loadout saved for the skill, gear and teas, does at least 3% more actions per hour than what you would start with, or have on while it runs. "Use it" picks that loadout, or puts it on if the skill is running.
+
+### Alchemy history: promised vs. got
+
+- Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
+- It also shows how much of what you made has sold, at what price, and what the rest is worth now.
+- A line under the totals sums the sessions in view. Older sessions have no forecast and are counted as left out.
+
 ### Two tabs or a sync no longer drop each other's records
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
@@ -124,6 +134,14 @@ A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enh
 ### Popups scroll with their button
 
 The Scrolls menu, tea results, history filters, player menu and other small popups now move with the button that opened them instead of staying behind when you scroll.
+
+### Send a gift
+
+A line at the bottom of the Toollennium settings opens the game's gift window with Millennium44 filled in. You press Next yourself.
+
+### Simulators show a truer time left
+
+The time left on Lab Simulator and Combat Simulator runs no longer reads about half of what it really is when several simulations run at once.
 
 ### Restoring a backup is safer
 

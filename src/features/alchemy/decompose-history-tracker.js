@@ -30,6 +30,7 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
 import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
+import { followPromise, promiseStamp } from './alchemy-promise-stamp.js';
 import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
@@ -480,6 +481,7 @@ class DecomposeHistoryTracker {
         }
         const session = this.activeSession;
         session.lastActivityTime = Date.now();
+        followPromise('decompose', session, this.extractItemHrid(action.secondaryItemHash));
 
         const itemDetails = dataManager.getItemDetails(inputItemHrid);
         const bulkMultiplier = itemDetails?.alchemyDetail?.bulkMultiplier ?? 1;
@@ -708,6 +710,13 @@ class DecomposeHistoryTracker {
         // time the record is read. Unstamped sessions are excluded, never
         // retro-stamped.
         const stamp = predictedSuccessStamp('decompose', inputItemHrid, timestamp, this.stampOptions(baseline, action));
+        // And the profit the panel quotes for it at today's prices, so the history can say later what became of it
+        const promise = promiseStamp('decompose', inputItemHrid, {
+            enhancementLevel,
+            ...this.stampOptions(baseline, action),
+            now: timestamp,
+            inventory: baseline ? (baseline.inventory ?? dataManager.characterItems) : null,
+        });
         this.activeSession = {
             id: `decompose_${timestamp}`,
             startTime: timestamp,
@@ -735,6 +744,7 @@ class DecomposeHistoryTracker {
             predictedRate: stamp?.predictedRate ?? null,
             predictedAt: stamp?.predictedAt ?? null,
             predictedCatalystHrid: stamp?.predictedCatalystHrid ?? null,
+            promise,
             results: {},
         };
         this.itemCounts.reset();

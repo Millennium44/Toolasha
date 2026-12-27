@@ -1504,6 +1504,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'loadoutGearWarning',
+            name: 'Loadout Gear Warning',
+            category: 'Actions',
+            module: Actions.loadoutGearWarning,
+            async: false,
+            setting: 'loadoutGearWarning',
+            liveStop: true,
+        },
+        {
             key: 'missingMaterialsButton',
             name: 'Missing Materials Button',
             category: 'Actions',
