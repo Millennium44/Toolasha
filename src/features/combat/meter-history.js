@@ -620,16 +620,42 @@ async function sweepOrphans(characterId, type, candidates) {
 
 /**
  * Write an index and the cache together.
+ *
+ * Folded into the stored index as it lands ({@link mergeHistoryIndex}): the cache is read once per page, and
+ * a session another tab or a sync pull listed since would otherwise be dropped here, and its body swept with
+ * the orphans. What the write put down, those sessions included, becomes the cache.
  * @param {string} characterId - Whose
  * @param {string} type - Which
  * @param {Array<Object>} index - Summaries
+ * @param {Array<Object>} [dropped] - Summaries whose bodies the caller deletes: never folded back
  */
-async function writeIndex(characterId, type, index) {
+async function writeIndex(characterId, type, index, dropped = []) {
     const cacheKey = `${characterId}:${type}`;
     indexCache.set(cacheKey, index);
     const deleted = freshDeletions(deletionCache.get(cacheKey));
     deletionCache.set(cacheKey, deleted);
-    await storage.set(historyIndexKey(characterId, type), joinIndex(index, deleted), HISTORY_STORE, true);
+    const gone = new Set(dropped.map((summary) => summary.id));
+    let folded = null;
+    const wrote = await storage.set(
+        historyIndexKey(characterId, type),
+        joinIndex(index, deleted),
+        HISTORY_STORE,
+        true,
+        {
+            fold: (stored, held) => {
+                folded = null;
+                if (!Array.isArray(stored)) return held;
+                const rest = stored.filter((element) => !gone.has(element?.id));
+                // `forUpload` only ages the markers of both sides, as this write always did with its own
+                folded = mergeHistoryIndex(rest, held, Date.now(), { forUpload: true });
+                return folded;
+            },
+        }
+    );
+    const landed = wrote === false ? null : splitIndex(folded);
+    if (!landed) return;
+    indexCache.set(cacheKey, landed.summaries);
+    deletionCache.set(cacheKey, landed.deleted);
 }
 
 /**
@@ -728,10 +754,13 @@ export async function saveHistoryEntry(entry, characterId) {
             const { kept, dropped } = trimIndex([summary, ...index.filter((held) => held.id !== summary.id)]);
             if (!kept.includes(summary)) return null;
 
-            const wrote = await storage.set(historyEntryKey(owner, type, summary.id), fitted, HISTORY_STORE, true);
+            // By the rule the index write folds with, so the pair stays from one save
+            const wrote = await storage.set(historyEntryKey(owner, type, summary.id), fitted, HISTORY_STORE, true, {
+                fold: mergeHistoryBody,
+            });
             if (wrote === false) return null;
             bodyCache.delete(historyEntryKey(owner, type, summary.id));
-            await writeIndex(owner, type, kept);
+            await writeIndex(owner, type, kept, dropped);
 
             for (const gone of dropped) {
                 const key = historyEntryKey(owner, type, gone.id);
@@ -867,14 +896,17 @@ export async function deleteEntry(type, id, characterId = currentCharacterId()) 
     try {
         return await runQueued(historyIndexKey(owner, type), async () => {
             const index = await readIndex(owner, type);
-            if (!index.some((summary) => summary.id === id)) return false;
+            const held = index.find((summary) => summary.id === id);
+            if (!held) return false;
             // Marked, so a sync pull of a copy that still lists it does not bring it back
             const cacheKey = `${owner}:${type}`;
             deletionCache.set(cacheKey, { ...(deletionCache.get(cacheKey) || {}), [id]: Date.now() });
             await writeIndex(
                 owner,
                 type,
-                index.filter((summary) => summary.id !== id)
+                index.filter((summary) => summary.id !== id),
+                // Its marker alone would let back a session that ended ahead of this device's clock
+                [held]
             );
             const key = historyEntryKey(owner, type, id);
             bodyCache.delete(key);

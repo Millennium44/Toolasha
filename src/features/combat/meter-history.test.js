@@ -26,8 +26,9 @@ vi.mock('../../core/storage.js', () => ({
             // As the real one does: a failed read answers the default
             return opts.stored.has(key) && !opts.tryGetFails ? opts.stored.get(key) : fallback;
         },
-        set: async (key, value) => {
-            opts.stored.set(key, value);
+        // A folding write is handed what is stored when it lands, as the real one is
+        set: async (key, value, _store, _immediate, options) => {
+            opts.stored.set(key, options?.fold ? (options.fold(opts.stored.get(key), value) ?? value) : value);
             return true;
         },
         delete: async (key) => opts.stored.delete(key),
@@ -578,6 +579,82 @@ describe('two devices’ indexes fold together', () => {
     test('an older build’s bare index folds, and anything else is taken whole', () => {
         expect(ids(mergeHistoryIndex([summary('a', 1)], [summary('b', 2)], NOW))).toEqual(['b', 'a']);
         expect(mergeHistoryIndex(null, [summary('b', 2)], NOW)).toEqual([summary('b', 2)]);
+    });
+});
+
+describe('sessions listed since this page read the index', () => {
+    const KEY = historyIndexKey('A', 'combat');
+    const storedIds = () =>
+        opts.stored
+            .get(KEY)
+            .filter((element) => element.id)
+            .map((element) => element.id);
+    /** Another tab, or a sync pull, lists one more session and stores its body */
+    const listElsewhere = (id, endedAt, extra = {}) => {
+        const summary = { id, type: 'combat', endedAt, favourite: false, name: null, savedAt: endedAt, ...extra };
+        opts.stored.set(KEY, [summary, ...structuredClone(opts.stored.get(KEY))]);
+        opts.stored.set(historyEntryKey('A', 'combat', id), entry(id, endedAt));
+    };
+
+    beforeEach(async () => {
+        await saveHistoryEntry(entry('mine1', 1000), 'A');
+        await saveHistoryEntry(entry('mine2', 2000), 'A');
+    });
+
+    test.each([
+        ['saving', () => saveHistoryEntry(entry('mine3', 4000), 'A'), ['mine3', 'theirs', 'mine2', 'mine1']],
+        ['starring', () => setFavourite('combat', 'mine1', true, 'A'), ['theirs', 'mine2', 'mine1']],
+        ['renaming', () => renameEntry('combat', 'mine1', 'Best', 'A'), ['theirs', 'mine2', 'mine1']],
+        ['deleting', () => deleteEntry('combat', 'mine1', 'A'), ['theirs', 'mine2']],
+    ])('%s one of this page’s keeps them, and shows them', async (_name, act, expected) => {
+        listElsewhere('theirs', 3000, { favourite: true, favouriteAt: 3000, name: 'Record run', nameAt: 3000 });
+        await act();
+        expect(storedIds()).toEqual(expected);
+        const shown = cachedHistoryIndex('combat', 'A');
+        expect(shown.map((summary) => summary.id)).toEqual(expected);
+        expect(shown.find((summary) => summary.id === 'theirs')).toMatchObject({ favourite: true, name: 'Record run' });
+
+        // Nor is the body swept as an orphan by the saves after the next page load
+        _resetMeterHistory();
+        await loadHistoryIndex('combat', 'A');
+        await saveHistoryEntry(entry('later', 5000), 'A');
+        expect(opts.stored.has(historyEntryKey('A', 'combat', 'theirs'))).toBe(true);
+    });
+
+    test('a session the cap lets go of is not folded back without its body', async () => {
+        for (let i = 3; i <= MAX_RECENT; i++) await saveHistoryEntry(entry(`mine${i}`, i * 1000), 'A');
+        await setFavourite('combat', 'mine1', true, 'A');
+        await saveHistoryEntry(entry('mine11', 11_000), 'A');
+        // Unstarred, it is over the cap until the next save, here of a session already listed
+        await setFavourite('combat', 'mine1', false, 'A');
+        await saveHistoryEntry(entry('mine11', 11_500), 'A');
+        expect(opts.stored.has(historyEntryKey('A', 'combat', 'mine1'))).toBe(false);
+        expect(storedIds()).not.toContain('mine1');
+    });
+
+    test('deleting a session that ended ahead of this device’s clock delists it', async () => {
+        await saveHistoryEntry(entry('ahead', Date.now() + 60_000), 'A');
+        await deleteEntry('combat', 'ahead', 'A');
+        expect(storedIds()).toEqual(['mine2', 'mine1']);
+        expect(cachedHistoryIndex('combat', 'A').map((summary) => summary.id)).toEqual(['mine2', 'mine1']);
+    });
+
+    test('a game-totals reading another tab saved keeps its body as well as its summary', async () => {
+        listElsewhere('x', 3000, { basis: 'game' });
+        opts.stored.set(historyEntryKey('A', 'combat', 'x'), entry('x', 3000, { basis: 'game', savedAt: 3000 }));
+        await saveHistoryEntry(entry('x', 3000), 'A');
+        expect(opts.stored.get(KEY).find((summary) => summary.id === 'x').basis).toBe('game');
+        expect(opts.stored.get(historyEntryKey('A', 'combat', 'x')).basis).toBe('game');
+    });
+
+    test('a deletion marker past its age still leaves the index when it is written', async () => {
+        opts.stored.set(KEY, [
+            ...opts.stored.get(KEY).filter((element) => element.id),
+            { deleted: { gone: Date.now() - DELETION_TTL_MS - 1000 } },
+        ]);
+        _resetMeterHistory();
+        await renameEntry('combat', 'mine1', 'x', 'A');
+        expect(opts.stored.get(KEY).some((element) => element.deleted)).toBe(false);
     });
 });
 
