@@ -55,6 +55,9 @@ const ITEMS = {
     basic: { hrid: '/items/basic_brewing_charm', name: 'Basic Brewing Charm', isTradable: true },
     advanced: { hrid: '/items/advanced_brewing_charm', name: 'Advanced Brewing Charm', isTradable: true },
     trainee: { hrid: '/items/trainee_brewing_charm', name: 'Trainee Brewing Charm', isTradable: false },
+    amber: { hrid: '/items/amber', name: 'Amber', isTradable: true },
+    crushed: { hrid: '/items/crushed_amber', name: 'Crushed Amber', isTradable: true },
+    coffee: { hrid: '/items/super_defense_coffee', name: 'Super Defense Coffee', isTradable: true },
 };
 
 beforeEach(() => {
@@ -76,6 +79,12 @@ beforeEach(() => {
             [{ itemHrid: ITEMS.basic.hrid, count: 8 }],
             ITEMS.basic.hrid
         ),
+        action('/actions/crafting/crushed_amber', 'crafting', ITEMS.crushed, 15, [
+            { itemHrid: ITEMS.amber.hrid, count: 1 },
+        ]),
+        action('/actions/brewing/super_defense_coffee', 'brewing', ITEMS.coffee, 1, [
+            { itemHrid: ITEMS.crushed.hrid, count: 1 },
+        ]),
     ];
     state.gameData = {
         itemDetailMap: Object.fromEntries(Object.values(ITEMS).map((item) => [item.hrid, item])),
@@ -142,5 +151,16 @@ describe('the count View Action fills', () => {
         vi.clearAllMocks();
         state.settings.actions_missingMaterialsButton_ignoreQueue = true;
         expect(pressViewAction('Advanced Brewing Charm', 2, ITEMS.basic, slotShowing(0))).toBe(9);
+    });
+
+    test('a craft that gives several items is filled in crafts, rounded up', () => {
+        state.inventory = [bag(ITEMS.crushed.hrid, 10)];
+        // 290 crushed gems short, 15 a craft
+        expect(pressViewAction('Super Defense Coffee', 300, ITEMS.crushed)).toBe(20);
+    });
+
+    test('with nothing short, no count is filled', () => {
+        state.inventory = [bag(ITEMS.crushed.hrid, 300)];
+        expect(pressViewAction('Super Defense Coffee', 300, ITEMS.crushed)).toBeNull();
     });
 });

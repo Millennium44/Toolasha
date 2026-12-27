@@ -52,6 +52,21 @@ export function parseHaveNeedCount(haveText, needText) {
 }
 
 /**
+ * Crafts that make a number of items: a recipe can give several per craft (15 crushed gems, 10 torches). A
+ * gathering action's drops are random, so its count stays the number of items.
+ * @param {number} count - Items still needed
+ * @param {string} itemHrid - The item
+ * @param {{actionHrid: string, type: string}} actionInfo - From `findActionForItem`
+ * @returns {number}
+ */
+function craftsFor(count, itemHrid, actionInfo) {
+    if (actionInfo.type !== 'production') return count;
+    const outputs = dataManager.getActionDetails(actionInfo.actionHrid)?.outputItems;
+    const perCraft = Number(outputs?.find((output) => output.itemHrid === itemHrid)?.count);
+    return perCraft > 1 ? Math.ceil(count / perCraft) : count;
+}
+
+/**
  * ViewActionButton class manages action button in Item Dictionary
  */
 class ViewActionButton {
@@ -135,7 +150,8 @@ class ViewActionButton {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            this.pendingActionCount = this._extractRequiredCount(actionMenu, itemHrid, itemName);
+            const missing = this._extractRequiredCount(actionMenu, itemHrid, itemName);
+            this.pendingActionCount = missing === null ? null : craftsFor(missing, itemHrid, actionInfo);
             // Nothing opened: the count box on screen belongs to the action already there
             if (!navigateToItem(itemHrid)) return;
             this._fillActionCountAfterNavigation();
@@ -258,10 +274,10 @@ class ViewActionButton {
     }
 
     /**
-     * Extract the required craft count by finding the item in the main page DOM
-     * (not the tooltip portal) and reading the "X / Y" sibling quantity text.
+     * How many of the item the open action is still short of: the Missing Mats figure, or else the item
+     * found in the main page DOM (not the tooltip portal) and its "X / Y" sibling quantity text.
      * @param {string} itemName - Display name of the item (e.g. "Reptile Leather")
-     * @returns {number|null}
+     * @returns {number|null} Items, not crafts
      */
     _extractRequiredCount(actionMenu, itemHrid, itemName) {
         // Primary: calculate from game data using the same logic as Missing Mats button
