@@ -35,8 +35,9 @@ vi.mock('../../core/storage.js', () => ({
 const getHistory = vi.fn(() => []);
 const getDetailSnapshot = vi.fn(() => null);
 const deleteSnapshot = vi.fn(async () => {});
+const hiddenReadings = vi.fn(() => 0);
 vi.mock('./networth-history.js', () => ({
-    default: { getHistory, getDetailSnapshot, deleteSnapshot },
+    default: { getHistory, getDetailSnapshot, deleteSnapshot, hiddenReadings },
     GAP_THRESHOLD_MS: 2 * 60 * 60 * 1000,
 }));
 
@@ -294,6 +295,20 @@ describe('All-Time High stat', () => {
         const statsRow = document.getElementById('mwi-nw-chart-stats');
         expect(statsRow.textContent).toContain('All-Time High');
         expect(statsRow.innerHTML).toContain('(now)');
+    });
+
+    test('says how many readings were left out as price faults, and nothing when none were', async () => {
+        getHistory.mockReturnValue([
+            { t: OLD_T, total: 5_000_000, nonExcluded: 5_000_000 },
+            { t: NEW_T, total: 9_000_000, nonExcluded: 9_000_000 },
+        ]);
+        hiddenReadings.mockReturnValueOnce(2);
+        await networthHistoryChart.openModal();
+        expect(document.getElementById('mwi-nw-chart-stats').textContent).toContain('(2 bad readings left out)');
+
+        document.body.innerHTML = '';
+        await networthHistoryChart.openModal();
+        expect(document.getElementById('mwi-nw-chart-stats').textContent).not.toContain('left out');
     });
 });
 
@@ -863,5 +878,17 @@ describe('where the point tooltip sits', () => {
         expect(el.style.maxWidth).toBe('320px');
         const line = [...el.querySelectorAll('div')].find((d) => d.textContent.startsWith('◆ Setting change'));
         expect(line.closest('[style*="white-space: normal"], [style*="white-space:normal"]')).not.toBeNull();
+    });
+});
+
+describe('the panel on a phone', () => {
+    test('the figures wrap, and the chart keeps its height while the panel scrolls', async () => {
+        await networthHistoryChart.openModal();
+        const stats = document.getElementById('mwi-nw-chart-stats');
+        expect(stats.style.flexWrap).toBe('wrap');
+        // Squeezed to nothing by an opened Forecast, the drawn chart hung out of its box and over the section below
+        const box = document.getElementById('mwi-nw-chart-canvas').parentElement;
+        expect(parseInt(box.style.minHeight, 10)).toBeGreaterThanOrEqual(200);
+        expect(stats.parentElement.style.overflowY).toBe('auto');
     });
 });

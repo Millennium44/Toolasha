@@ -59,6 +59,7 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
         };
     },
 }));
+vi.mock('../../core/connection-state.js', () => ({ default: { getState: () => 'connected' } }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (event, handler) => {

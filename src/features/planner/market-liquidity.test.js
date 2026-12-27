@@ -428,6 +428,10 @@ describe('bounding each output on its own where its earnings are known', () => {
         const bound = boundPace(800, [output('slow', undefined, 0.1), output('fast', 800, 1)]);
         expect(bound.throttle).toBe(0.1);
         expect(describeBound(bound)).toBe('slow trades ~24/day, and you are not the only seller.');
+        const idle = { ...bound.binding, volume: { unitsPerDay: 0, known: true } };
+        expect(describeBound({ ...bound, binding: idle })).toBe(
+            'slow has not traded, and you are not the only seller.'
+        );
     });
 
     test('a slow output that earns nothing costs nothing', () => {

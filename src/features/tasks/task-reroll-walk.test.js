@@ -86,13 +86,20 @@ vi.mock('../../utils/adoption-consent.js', () => ({
         return null;
     },
 }));
+const purse = vi.hoisted(() => ({ inventory: null }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getCurrentCharacterId: () => 7, getMooPassBuffs: () => mooPass.buffs },
+    default: {
+        getCurrentCharacterId: () => 7,
+        getMooPassBuffs: () => mooPass.buffs,
+        getInventory: () => purse.inventory,
+    },
 }));
 // A real little registry rather than a stub: `quests_updated` is what the walk
 // re-plans on, and the post-read sort was being cancelled by exactly that
 // message — invisible for as long as no test could send one
 const ws = vi.hoisted(() => ({ handlers: {} }));
+const connection = vi.hoisted(() => ({ state: 'connected' }));
+vi.mock('../../core/connection-state.js', () => ({ default: { getState: () => connection.state } }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
         on: (event, handler) => {
@@ -339,6 +346,8 @@ beforeEach(() => {
         tasks_rerollWalkCurrency: 'auto',
         tasks_rerollWalkTrashAtLimit: true,
     };
+    connection.state = 'connected';
+    purse.inventory = null;
     // Cap protection on, which is what makes the thresholds below mean anything
     stored.values = { taskCapProtection_7: true };
     stored.transactions = [];
@@ -1483,8 +1492,10 @@ describe('the walk replans rather than clicking the wrong thing', () => {
 
         expect(walk.advance()).toBe(false);
         expect(clicks).toEqual([]);
-        expect(walk.step).toBe(null);
-        expect(walk.state).toBe('stopped');
+        expect(walk.step?.kind).not.toBe('confirmDiscard');
+        // Nothing on this card can be pressed for a reroll now: its open menu is closed, by a press
+        vi.advanceTimersByTime(1000);
+        expect(walk.step.kind).toBe('back');
     });
 
     test('a card that is no longer in its slot is planned again, not clicked', async () => {
@@ -1984,7 +1995,12 @@ describe('a currency that runs out during the walk', () => {
         setButtons(list, 1, AT_REST);
         vi.advanceTimersByTime(200);
         expect(chipText()).toContain('Reroll #2');
-        expect(walk.tally).toMatchObject({ kept: 1, rerolled: 0, trashed: 0 });
+        expect(walk.tally).toMatchObject({
+            kept: 0,
+            rerolled: 0,
+            trashed: 0,
+            skipped: [{ slot: 1, reason: 'no reroll on offer' }],
+        });
     });
 });
 
@@ -4266,5 +4282,171 @@ describe('a task 75% or more done is never rerolled or discarded', () => {
         expect(chipText()).not.toContain('highlighted');
         expect(list.querySelector('button[style*="outline"]')).toBeNull();
         walk.cleanup();
+    });
+});
+
+describe('a card that cannot be pressed', () => {
+    const STEW = '/actions/cooking/stew';
+    const TEA = '/actions/brewing/coffee';
+    const buttonOf = (list, slot, label) =>
+        [...list.children[slot - 1].querySelectorAll('button')].find((button) => button.textContent === label);
+    const held = (coins, cowbells) => [
+        { itemHrid: '/items/coin', itemLocationHrid: '/item_locations/inventory', count: coins },
+        { itemHrid: '/items/cowbell', itemLocationHrid: '/item_locations/inventory', count: cowbells },
+    ];
+
+    test('a greyed-out reroll button is passed over with no press, and named when the walk ends', async () => {
+        const list = board([
+            { name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+        ]);
+        buttonOf(list, 1, 'Reroll').disabled = true;
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        expect(walk.state).toBe('ready');
+        expect(chipText()).toContain('Reroll #2');
+        expect(clicks).toEqual([]);
+
+        // The second card is protected after all, so the walk ends there
+        walk.protectedHrids = new Set([STEW]);
+        taskRerollProtection.protection.protectedHrids = new Set([STEW]);
+        walk._replan();
+        expect(walk.state).toBe('done');
+        expect(chipText()).toBe('↻ Walk again (1 skipped)');
+        expect(chipTitle()).toContain('skipped #1 Milking - Cow (reroll button is greyed out)');
+        expect(clicks).toEqual([]);
+    });
+
+    test('a button greyed out only for a redraw is waited for, not passed over', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const button = buttonOf(list, 1, 'Reroll');
+        button.className = 'Button_button__1Fe9z Button_disabled__wCyIq';
+        await walk.start();
+        expect(walk.state).toBe('waiting');
+        button.className = 'Button_button__1Fe9z';
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toContain('Reroll #1');
+    });
+
+    test('a board of nothing but unpressable cards ends once and says so, without looping', async () => {
+        board([
+            { name: 'Milking - Cow', buttons: ['Go', ''], quest: quest(MILKING) },
+            { name: 'Milking - Cow', buttons: ['Go', ''], quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: ['Go', ''], quest: quest(STEW) },
+        ]);
+        await walk.start();
+        vi.advanceTimersByTime(60_000);
+        expect(walk.state).toBe('stopped');
+        expect(walk.message).toContain('No card on the board could be pressed');
+        expect(walk.message).toContain('#1 Milking - Cow (no reroll button), #2 Milking - Cow (no reroll button)');
+        expect(walk.tally.skipped).toHaveLength(3);
+        expect(clicks).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('a menu with nothing to press is closed by one press, then the walk goes on', async () => {
+        const list = board([
+            { name: 'Milking - Cow', buttons: ['Back', '10,000', '1'], quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+        ]);
+        for (const label of ['10,000', '1']) buttonOf(list, 1, label).disabled = true;
+        purse.inventory = held(1_000_000, 0);
+        await walk.start();
+        vi.advanceTimersByTime(5000);
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:Back']);
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(200);
+        // Not opened a second time, though its price would have allowed it
+        expect(chipText()).toContain('Reroll #2');
+        expect(walk.tally.skipped).toEqual([{ slot: 1, name: 'Milking - Cow', reason: 'no reroll can be pressed' }]);
+    });
+
+    test('a Reroll button whose menu never opens is given up after a few presses', async () => {
+        board([
+            { name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+        ]);
+        await walk.start();
+        for (let i = 0; i < 3; i++) {
+            expect(chipText()).toContain('Reroll #1');
+            walk.advance();
+            vi.advanceTimersByTime(200);
+        }
+        expect(clicks).toHaveLength(3);
+        expect(chipText()).toContain('Reroll #2');
+        expect(walk.tally.skipped[0].reason).toBe('its menu did not open');
+    });
+
+    test('a task at its cap with no discard button is passed over', async () => {
+        board([
+            { name: 'Milking - Cow', buttons: ['Go', 'Reroll'], quest: quest(MILKING, 9, 9) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+        ]);
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        expect(chipText()).toContain('Reroll #2');
+        expect(walk.tally.skipped[0].reason).toBe('no discard button');
+    });
+
+    test('no coins or cowbells for any card left stops at once, rather than walking every card', async () => {
+        const list = board([
+            { name: 'Milking - Cow', buttons: ['Back', '10,000', '1'], quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+            { name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(TEA) },
+        ]);
+        for (const label of ['10,000', '1']) buttonOf(list, 1, label).disabled = true;
+        purse.inventory = held(9_999, 0);
+        await walk.start();
+        vi.advanceTimersByTime(5000);
+        expect(walk.state).toBe('stopped');
+        expect(walk.message).toContain('Not enough coins or cowbells');
+        expect(walk.tally.skipped).toBeUndefined();
+        expect(clicks).toEqual([]);
+    });
+
+    test('a disconnect stops at once, mid-walk, and presses nothing', async () => {
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        connection.state = 'disconnected';
+        walk.advance();
+        expect(clicks).toEqual([]);
+        expect(walk.state).toBe('stopped');
+        expect(walk.message).toContain('disconnected');
+    });
+
+    test('looking for new work after the walk does not add to what it skipped', async () => {
+        const list = board([
+            { name: 'Milking - Cow', buttons: ['Go', ''], quest: quest(MILKING) },
+            { name: 'Cooking - Stew', buttons: AT_REST, quest: quest(STEW) },
+        ]);
+        purse.inventory = held(1_000_000, 0);
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        walk.protectedHrids = new Set([STEW]);
+        taskRerollProtection.protection.protectedHrids = new Set([STEW]);
+        walk._replan();
+        expect(walk.state).toBe('done');
+        // Another card loses its button and its protection: still nothing the walk could press
+        walk.protectedHrids = new Set();
+        taskRerollProtection.protection.protectedHrids = new Set();
+        setButtons(list, 2, ['Go', '']);
+        for (let i = 0; i < 6; i++) expect(walk._boardHasWork()).toBe(false);
+        expect(walk.tally.skipped).toHaveLength(1);
+        expect(walk.unpressable.size).toBe(1);
+        expect(walk._doneLabel()).toBe('↻ Walk again (1 skipped)');
+    });
+
+    test('a new walk looks at a skipped card again', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const button = buttonOf(list, 1, 'Reroll');
+        button.disabled = true;
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        expect(walk.state).toBe('stopped');
+        button.disabled = false;
+        await walk.start();
+        expect(chipText()).toContain('Reroll #1');
     });
 });

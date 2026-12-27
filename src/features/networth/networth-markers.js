@@ -58,6 +58,13 @@ export const VALUATION_SETTINGS = [
     'expectedValue_respectPricingMode',
 ];
 
+/**
+ * Which server's market a reading was priced from (true: the live server's, on the test server). Kept beside the
+ * settings in a signature, but as the source in use rather than the setting: the setting applies on reload, and one
+ * that could not be read leaves the page on the test server's own prices. Always false on the live server.
+ */
+export const PRICE_SOURCE = 'pricing_useLivePrices';
+
 const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 
 const isSealScroll = (hrid) => /^\/items\/seal_of_/.test(String(hrid || ''));
@@ -236,6 +243,7 @@ const LABELS = {
     [IRONCOW_VALUATION_SETTING]: 'Iron Cow valuation',
     untradableCapeBaseValue: 'Untradable cape base value',
     expectedValue_respectPricingMode: 'Use pricing mode for token valuation',
+    [PRICE_SOURCE]: 'Live-server prices on the test server',
 };
 
 /**
@@ -346,7 +354,7 @@ export function isRelevant(id, before, after, context = {}) {
 export function diffSignatures(before, after, context = {}) {
     if (!before || typeof before !== 'object' || !after) return [];
     const changes = [];
-    for (const id of VALUATION_SETTINGS) {
+    for (const id of [...VALUATION_SETTINGS, PRICE_SOURCE]) {
         if (!(id in before)) continue;
         const from = before[id] ?? null;
         const to = after[id] ?? null;
@@ -1051,6 +1059,26 @@ export function rebasedWithoutSteps(history) {
     const gap = history.at(-1).total - shifted.at(-1).total;
     if (!gap) return shifted;
     return shifted.map((point) => ({ ...point, total: point.total + gap }));
+}
+
+/**
+ * A series read for percentage changes, with every reading before a change of price source scaled to the level after
+ * it. The two servers' markets can sit a thousand times apart, so the change is a new unit and not growth; and being
+ * a factor it cannot be taken out as a step. What was earned between the two readings goes with it.
+ * @param {Array<Object>} history - The stored points (carry the markers), oldest first
+ * @param {Array<Object>} points - The same points as read for the trend, same order
+ * @returns {Array<Object>} The same array when no price source changed
+ */
+export function levelAcrossPriceSources(history, points) {
+    let factor = 1;
+    const levelled = [...points];
+    for (let i = points.length - 1; i >= 0; i -= 1) {
+        if (factor !== 1) levelled[i] = { ...points[i], total: points[i].total * factor };
+        if (i === 0 || !history[i]?.marker?.changes?.some((change) => change.id === PRICE_SOURCE)) continue;
+        const ratio = points[i].total / points[i - 1].total;
+        if (Number.isFinite(ratio) && ratio > 0) factor *= ratio;
+    }
+    return factor === 1 ? points : levelled;
 }
 
 /**

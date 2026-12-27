@@ -385,6 +385,9 @@ export function soldName(sold) {
     return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
+/** @param {Object} volume @returns {string} "trades ~5/day", or that nothing did */
+const tradedText = (volume) => (volume?.unitsPerDay > 0 ? `trades ${describeVelocity(volume)}` : 'has not traded');
+
 /** Outputs named in full before the rest are counted */
 const NAMED_OUTPUTS = 4;
 
@@ -395,12 +398,12 @@ const NAMED_OUTPUTS = 4;
  */
 export function describeBound({ binding, short, pace, maxPace = 1 }) {
     if (!Number.isFinite(binding?.revenuePerHour)) {
-        return `${soldName(binding)} trades ${describeVelocity(binding.volume)}, and you are not the only seller.`;
+        return `${soldName(binding)} ${tradedText(binding.volume)}, and you are not the only seller.`;
     }
     const listed = short.slice(0, NAMED_OUTPUTS).map((entry) => {
         const percent = entry.share * 100;
         const part = percent > 0 && percent < 1 ? 'under 1%' : `${Math.round(percent)}%`;
-        return `${soldName(entry)} trades ${describeVelocity(entry.volume)} (room for ${part} of yours)`;
+        return `${soldName(entry)} ${tradedText(entry.volume)} (room for ${part} of yours)`;
     });
     const more = short.length - listed.length;
     const names = `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;

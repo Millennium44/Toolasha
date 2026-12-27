@@ -1,5 +1,5 @@
 /**
- * The game's item popup and "Opened Loot" window, as the Open loot walk reads and sets them.
+ * The game's item popup and "Opened Loot" window, as the custom tabs' walks read and set them.
  *
  * Kept apart from the walk so its state machine can be tested against drawn markup. Everything here reads the live
  * DOM when called. Tiles are told by their icon, buttons by position, class and the number they print, never by
@@ -130,4 +130,26 @@ export function findOpenButton(menu, count) {
         return /\p{L}/u.test(label) && Boolean(first) && Number(first[0].replace(/\D/g, '')) === count;
     });
     return found.length === 1 ? found[0] : null;
+}
+
+/**
+ * The game's Learn button in a book's popup: the one right after the amount box's "1" and "All". Told by where it
+ * sits, since its label is in the player's language and changes with whether the ability is already learned.
+ *
+ * @param {HTMLElement} menu
+ * @returns {HTMLButtonElement|null}
+ */
+export function findLearnButton(menu) {
+    const input = amountInput(menu);
+    if (!input) return null;
+    const after = [...menu.querySelectorAll('button')].filter(
+        (button) =>
+            input.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING &&
+            !/(^|\s)(mwi-|toolasha-)/.test(String(button.className || ''))
+    );
+    const [one, , learn] = after;
+    // Anything but "1" first means this is not the popup as measured: press nothing
+    if (one?.textContent.trim() !== '1' || !learn) return null;
+    if (String(learn.className || '').includes('Button_sell') || !/\p{L}/u.test(learn.textContent || '')) return null;
+    return learn;
 }

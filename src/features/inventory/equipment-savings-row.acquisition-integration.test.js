@@ -58,6 +58,7 @@ const game = vi.hoisted(() => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => game.inventory,
+        isItemLocked: (hrid, level) => Boolean(game.locked?.has(`${hrid}:${level}`)),
         getSkills: () => game.skills,
         getActionDrinkSlots: () => game.drinks,
         getEquipment: () => game.equipment,
@@ -351,6 +352,13 @@ vi.mock('../combat-sim/combat-sim-runner.js', () => ({
     getMaxWorkers: () => 4,
     plannedWorkerCount: vi.fn(() => 1),
 }));
+vi.mock('../../utils/item-navigation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    navigateToEnhanceItem: (hash) => {
+        game.enhanceOpens.push(hash);
+        return true;
+    },
+}));
 vi.mock('../combat/labyrinth-clear-rate.js', () => ({ default: {} }));
 vi.mock('../combat-sim/labyrinth-level-finder.js', () => ({
     findMaxLabyrinthLevel: vi.fn(),
@@ -358,13 +366,15 @@ vi.mock('../combat-sim/labyrinth-level-finder.js', () => ({
 }));
 vi.mock('../../utils/tester-shop.js', () => ({ testerShopEnabled: () => false, testerGearPrice: () => null }));
 vi.mock('../combat-sim/direct-enhancement-cost.js', () => ({
-    calculateDirectEnhancementCost: (_hrid, from, to) => (from < to ? game.enhanceCost : 0),
+    calculateDirectEnhancementCost: (_hrid, from, to) =>
+        from < to ? (game.enhanceStep ? (to - from) * game.enhanceStep : game.enhanceCost) : 0,
     enhancementSweepParams: () => ({ teas: { blessed: false }, blessedTeaBonus: 0 }),
 }));
 vi.mock('../combat-sim/skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
 const { computeBestCraftingPlan } = await import('../crafting-plan/crafting-plan-calculator.js');
 const { explainUpgradeCost, calculateUpgradeCost, explainLabCandidateCost, priceMergedAcquisition } =
     await import('../combat-sim/upgrade-advisor.js');
+const upgradeAdvisorModule = await import('../combat-sim/upgrade-advisor.js');
 const { actionStartEligibility } = await import('../../utils/craft-start-eligibility.js');
 const { calculateMaterialRequirements } = await vi.importActual('../../utils/material-calculator.js');
 const M = 1_000_000;
@@ -1173,5 +1183,194 @@ describe('the advisor ranks a supported row on the shared route', () => {
             game.compareRoutesThrows = false;
             spy.mockRestore();
         }
+    });
+});
+
+describe('routes that start from another copy', () => {
+    const BAG = '/item_locations/inventory';
+    const rows = (value) => Object.fromEntries(value.routes.map((row) => [row.id, row]));
+    const tableRow = (id, level = 7) =>
+        explainUpgradeCost({ ...candidate(), upgradeLevel: level }, data()).acquisitionComparison.routes.find(
+            (row) => row.id === id
+        );
+    const own = (itemHrid, enhancementLevel, extra = {}) =>
+        game.inventory.push({ itemHrid, enhancementLevel, count: 1, itemLocationHrid: BAG, ...extra });
+    const card = () => {
+        equipmentSavingsPanel.show();
+        equipmentSavingsPanel.render();
+        expect(text()).not.toContain(FAILED);
+        return equipmentSavingsPanel.panel;
+    };
+    const press = (label) => {
+        const button = [...card().querySelectorAll('button')].find((el) => el.textContent.includes(label));
+        expect(button, label).toBeTruthy();
+        button.click();
+        return button;
+    };
+
+    beforeEach(() => {
+        initializeRoutes();
+        resetEquipmentSavings();
+        game.actions['/actions/refine'].retainAllEnhancement = false;
+        game.inventory = [];
+        game.locked = null;
+        Object.assign(game.details[TARGET], { itemLevel: 90, enhancementCosts: [{ itemHrid: SHARD, count: 1 }] });
+        game.enhanceOpens = [];
+        game.enhanceStep = 10 * M;
+        game.prices = {
+            [SHARD + ':0']: { ask: M, bid: M },
+            [TARGET + ':7']: { ask: 200 * M, bid: 190 * M },
+        };
+        window.Toolasha.Sim = { upgradeAdvisor: upgradeAdvisorModule };
+        watchTarget(TARGET, 7);
+    });
+    afterEach(() => {
+        game.enhanceStep = null;
+        delete window.Toolasha;
+    });
+
+    test('Auto takes a craft from an enhanced base, at the price the upgrade table shows', async () => {
+        // 20 shards and a +10, which always lands on +7
+        game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+        expect(watch()).toMatchObject({ route: 'craft', cost: 120 * M, realCost: 120 * M, upgradeBaseLevel: 10 });
+        expect(rows(watch()).craft).toMatchObject({ label: 'Craft from +10', real: tableRow('craft').real });
+        expect(card().textContent).toContain('always +7');
+        expect(card().querySelector('[data-average-note]')).toBeNull();
+        expect(await clickBill()).toEqual([
+            '/actions/refine',
+            1,
+            {
+                upgradeItemLevel: 10,
+                upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 10, targetLevel: 10 },
+            },
+        ]);
+    });
+
+    test('Auto buys a lower copy and enhances it, says it is an average, and opens that level', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        expect(watch()).toMatchObject({ route: 'lower', cost: 90 * M, realCost: 90 * M });
+        expect(rows(watch()).lower).toMatchObject({ label: 'Buy +4, enhance', real: tableRow('enhance').real });
+        expect(card().querySelector('[data-average-note]').textContent).toContain('Enhancing is an average');
+        game.navigations = [];
+        press('Buy the +4 on the market');
+        expect(JSON.stringify(game.navigations)).toContain('4');
+        expect(game.bills).toEqual([]);
+    });
+
+    test('a held lower copy is charged at the sale it gives up, buys nothing and opens Enhancing on it', () => {
+        own(TARGET, 4, { hash: 'me::/item_locations/inventory::/items/refined_spear::4' });
+        game.prices[TARGET + ':4'] = { ask: 130 * M, bid: 100 * M };
+        expect(watch()).toMatchObject({ route: 'lower', cost: 30 * M, realCost: 126 * M });
+        press('Open Enhancing on your +4');
+        expect(game.enhanceOpens).toEqual(['me::/item_locations/inventory::/items/refined_spear::4']);
+        expect(game.navigations).toEqual([]);
+        game.inventory = [];
+        // Sold since: the button says so rather than opening something else
+        const button = [...equipmentSavingsPanel.panel.querySelectorAll('button')].find((el) =>
+            el.textContent.includes('Open Enhancing')
+        );
+        button.click();
+        expect(button.textContent).toBe('Put your +4 in the bag first');
+        expect(game.enhanceOpens).toHaveLength(1);
+    });
+
+    test('a held copy the Enhance button would keep safe is named, not counted, as in the tables', () => {
+        own(TARGET, 5);
+        game.prices[TARGET + ':5'] = { ask: 0, bid: 100 * M };
+        expect(watch().route).toBe('buy');
+        expect(card().querySelector('[data-passed-over]').textContent).toBe(
+            'Cheaper by hand: enhance your +5 (real cost 116.0M).'
+        );
+    });
+
+    test('buying stays the route when the enhance would cost more, and both routes are still listed', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        game.enhanceStep = 90 * M;
+        expect(watch().route).toBe('buy');
+        expect(rows(watch()).lower.real).toBe(330 * M);
+        expect(card().querySelector('[data-average-note]')).toBeNull();
+    });
+
+    test('no price for the enhance is no route, never a free one', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        game.enhanceStep = null;
+        game.enhanceCost = null;
+        expect(watch().route).toBe('buy');
+        expect(rows(watch()).lower).toBeUndefined();
+    });
+
+    test('a locked copy is not spent', () => {
+        own(TARGET, 4);
+        game.prices[TARGET + ':4'] = { ask: 0, bid: 10 * M };
+        game.locked = new Set([`${TARGET}:4`]);
+        expect(rows(watch()).lower).toBeUndefined();
+        game.locked = null;
+        expect(rows(watch()).lower).toBeDefined();
+    });
+
+    test('a craft whose material would be crafted too is named, not counted, as in the tables', () => {
+        game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+        game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+        game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+        expect(watch().route).toBe('buy');
+        expect(watch().passedOver).toMatchObject({ route: 'craft', level: 10 });
+        expect(card().querySelector('[data-passed-over]').textContent).toContain('Cheaper by hand: craft from a +10');
+        setRoutePin(TARGET, 7, 'craft');
+        expect(watch()).toMatchObject({ route: 'craft', pin: 'craft', passedOver: null });
+    });
+
+    test('the chip steps through the new route and the setting prefers it', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        game.enhanceStep = 90 * M;
+        game.routePreference = 'enhance';
+        expect(watch()).toMatchObject({ route: 'lower', pin: null });
+        game.routePreference = 'auto';
+        press('Auto: Buy');
+        press('Pinned: Buy');
+        // Too low for a Mirror build, so the lower copy is next
+        press('Pinned: Mirror');
+        expect(watch()).toMatchObject({ route: 'lower', pin: 'lower' });
+        press('Pinned: Enhance a lower copy');
+        expect(watch().pin).toBeNull();
+    });
+
+    test('a pin to the new route is stored under a name an older build keeps and reads as Auto', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        setRoutePin(TARGET, 7, 'lower');
+        const stored = game.writes.at(-1);
+        const target = Object.values((stored?.value || stored).targets)[0];
+        expect(target.route).toBe('lower');
+        expect(target.craft).toBeUndefined();
+        // Every build deletes a stored 'enhance' or 'ladder' on load
+        expect(['enhance', 'ladder']).not.toContain(target.route);
+    });
+
+    test('a piece nobody lists: the run from the held copy reads the table price, and a craft may beat it', () => {
+        delete game.prices[TARGET + ':7'];
+        own(TARGET, 2);
+        game.prices[TARGET + ':2'] = { ask: 0, bid: 5 * M };
+        expect(watch()).toMatchObject({ enhancing: true, route: 'lower', cost: 50 * M });
+        expect(watch().realCost).toBeCloseTo(tableRow('enhance').real, 6);
+        expect(rows(watch()).enhance).toBeUndefined();
+        game.prices[BASE + ':10'] = { ask: 20 * M, bid: 10 * M };
+        expect(watch()).toMatchObject({ enhancing: true, route: 'craft', cost: 40 * M });
+        expect(card().textContent).toContain('Craft from +10');
+    });
+
+    test('your own worn copy: enhancing it sells nothing', () => {
+        delete game.prices[TARGET + ':7'];
+        const worn = { itemHrid: TARGET, enhancementLevel: 5, itemLocationHrid: '/item_locations/main_hand' };
+        game.inventory.push(worn);
+        game.equipment.set('/item_locations/main_hand', worn);
+        game.prices[TARGET + ':5'] = { ask: 0, bid: 100 * M };
+        expect(watch()).toMatchObject({ enhancing: true, route: 'enhance', cost: 20 * M, realCost: 20 * M });
+        expect(card().querySelector('[data-average-note]')).not.toBeNull();
+    });
+
+    test('without the simulator library the card is as it was', () => {
+        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+        delete window.Toolasha.Sim;
+        expect(watch().route).toBe('buy');
+        expect(Object.keys(rows(watch()))).toEqual(['buy', 'mirror']);
     });
 });

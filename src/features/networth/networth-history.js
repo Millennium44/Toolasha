@@ -16,6 +16,7 @@ import {
     diffSignatures,
     buildMarker,
     rebasedWithoutSteps,
+    levelAcrossPriceSources,
     withoutSteps,
     mergeMarkers,
     withoutChangesHeldBy,
@@ -264,6 +265,66 @@ export function pruneHistory(history, now = Date.now()) {
     const toCarry = withoutChangesHeldBy(carried, kept[0].marker);
     if (toCarry) kept[0] = { ...kept[0], marker: mergeMarkers(toCarry, kept[0].marker) };
     return kept;
+}
+
+/** A reading this many times both its neighbors is a price fault, not a balance */
+const SPIKE_FACTOR = 100;
+/** ...when the balance is back within this long */
+const SPIKE_MAX_MS = 48 * 60 * 60 * 1000;
+/** ...and it is at least this much: a new character's first coins can move a hundredfold for real */
+const SPIKE_MIN_TOTAL = 1e9;
+
+/** Readings looked at on each side, so a real one between two faulty low ones is not taken for the fault */
+const SPIKE_NEIGHBORS = 5;
+
+/** The middle total (the higher of two middles) of the readings around a run, the run itself left out */
+function typicalAround(history, from, to) {
+    const around = [
+        ...history.slice(Math.max(0, from - SPIKE_NEIGHBORS), from),
+        ...history.slice(to, to + SPIKE_NEIGHBORS),
+    ];
+    const totals = around.map((point) => point.total).sort((a, b) => a - b);
+    return totals[Math.floor(totals.length / 2)];
+}
+
+/**
+ * The history without the readings that cannot be real: one or more in a row, each at least {@link SPIKE_FACTOR}
+ * times the reading before them, the reading after them and the middle one of those around them, over within
+ * {@link SPIKE_MAX_MS}. Nothing in the game takes away 99% of what a character owns, back to where it was, in two days. A total that rose and stayed, the
+ * newest reading (nothing after it yet) and any reading a setting change explains (a marker on it or on the one
+ * after) are kept. For reading only: the stored points are never changed.
+ * @param {Array<Object>} history - Snapshots, oldest first
+ * @returns {Array<Object>} The same array when nothing is left out
+ */
+export function withoutSpikes(history) {
+    const kept = [];
+    let i = 0;
+    while (i < history.length) {
+        const before = kept[kept.length - 1]?.total;
+        const floor = Math.max(SPIKE_MIN_TOTAL, before * SPIKE_FACTOR);
+        let end = i;
+        let lowest = Infinity;
+        while (before > 0 && end < history.length && history[end].total >= floor && !history[end].marker) {
+            lowest = Math.min(lowest, history[end].total);
+            end += 1;
+        }
+        const after = history[end];
+        const spike =
+            end > i &&
+            after?.total > 0 &&
+            !after.marker &&
+            lowest >= after.total * SPIKE_FACTOR &&
+            lowest >= typicalAround(history, i, end) * SPIKE_FACTOR &&
+            after.t - history[i].t <= SPIKE_MAX_MS;
+        if (spike) {
+            i = end;
+            continue;
+        }
+        // Not a spike: the whole run stays, so a long plateau is walked once
+        const upTo = Math.max(end, i + 1);
+        while (i < upTo) kept.push(history[i++]);
+    }
+    return kept.length === history.length ? history : kept;
 }
 
 class NetworthHistory {
@@ -688,6 +749,10 @@ class NetworthHistory {
         // here would draw a cliff on the chart and a day's loss of everything
         // on the calendar, and the next reading would book it all back as gain
         if (data.unavailable) return;
+        // Priced before the game's value map arrived: listings far outside their tradable range were taken at face
+        // value, and the point can come out thousands of times too high. Never forced, unlike unpriced chests, which
+        // only read low. The map's arrival reprices by itself, and the next hourly reading takes the point
+        if (data.marketValuesMissing) return;
         // Priced while the exclusion list was still unread: excluded items are counted, so the point would be
         // inflated. Priced while the chest calculator was rebuilding: held chests are 0, and a setting-change
         // marker measured from that would be wrong for good. Wait, reprice, and take the point then. A list
@@ -1003,11 +1068,17 @@ class NetworthHistory {
     }
 
     /**
-     * Get the full history array
+     * The history as every reader shows it: the stored points without the ones no balance can explain
+     * (see {@link withoutSpikes}), which stay in storage.
      * @returns {Array} Array of snapshot objects
      */
     getHistory() {
-        return this.history;
+        return withoutSpikes(this.history);
+    }
+
+    /** @returns {number} How many stored readings {@link getHistory} leaves out */
+    hiddenReadings() {
+        return this.history.length - this.getHistory().length;
     }
 
     /**
@@ -1050,7 +1121,7 @@ class NetworthHistory {
      * @returns {Array<Object>} Points, oldest first
      */
     getGrowthHistory() {
-        return withoutSteps(this.history);
+        return withoutSteps(this.getHistory());
     }
 
     /**
@@ -1066,8 +1137,11 @@ class NetworthHistory {
      * @returns {{points: Array<Object>, basis: 'after-tax'|'gross', legacyScaled: boolean}} The series
      */
     getForecastSeries() {
+        const history = this.getHistory();
+        const series = afterTaxSeries(history, rebasedWithoutSteps(history), this._liveTaxShare(), this._isIronCow());
         return {
-            ...afterTaxSeries(this.history, rebasedWithoutSteps(this.history), this._liveTaxShare(), this._isIronCow()),
+            ...series,
+            points: levelAcrossPriceSources(history, series.points),
             ironCow: this._isIronCow(),
         };
     }

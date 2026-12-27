@@ -126,6 +126,21 @@ export function refreshMarketValues(now = Date.now()) {
 }
 
 /**
+ * Whether the game publishes a value map and this page has not been given one yet (a browser with no stored
+ * copy, before the game's first push). Until it lands no price is held to its tradable range: a listing far
+ * outside it is returned as quoted. False when the game offers no map at all, or one this build cannot read:
+ * waiting would not bring one.
+ * @returns {boolean}
+ */
+export function marketValuesMissing() {
+    if (refreshMarketValues()) return false;
+    if (typeof localStorageUtil === 'undefined' || typeof localStorageUtil.getMarketItemValues !== 'function') {
+        return false;
+    }
+    return !dataManager.getMarketItemValues();
+}
+
+/**
  * Per-call context for the price helpers below.
  *
  * @typedef {Object} BookOptions

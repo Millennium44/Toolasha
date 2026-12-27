@@ -6,7 +6,8 @@
  */
 
 import config from '../../core/config.js';
-import { ADVISOR_ROUTES, compareAdvisorAcquisition } from './upgrade-route-comparison.js';
+import { ADVISOR_ROUTES, compareAdvisorAcquisition, pickAlternative } from './upgrade-route-comparison.js';
+import { craftAcquisitionRoutes, lowerCopyRoutes } from '../../utils/acquisition-craft.js';
 import { acquisitionBookPrice, selectAcquisitionRoute } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
@@ -5499,11 +5500,113 @@ function sharedRouteMayApply(candidate, gameData, isSelf) {
 function advisorRouteComparison(candidate, gameData, isSelf) {
     const scope = sharedRouteScope(candidate, gameData, isSelf);
     if (!scope) return null;
-    const { itemHrid, reason: unsupported } = scope;
-    if (unsupported) return compareAdvisorAcquisition({ unsupported }, {});
+    if (scope.reason) return compareAdvisorAcquisition({ unsupported: scope.reason }, {});
+    const inputs = sharedRouteInputs(candidate, scope.itemHrid, gameData);
+    if (inputs.unsupported) return compareAdvisorAcquisition({ unsupported: inputs.unsupported }, {});
+    const { context, services } = inputs;
+    const compared = compareAdvisorAcquisition(context, services);
+    const { follow, followReason } = sharedRouteShopping(compared, context);
+    return {
+        ...compared,
+        target: context.target,
+        baseHrid: context.recipe?.upgradeItemHrid || null,
+        // The copies the routes were priced against: which the row sells (`taken`) and what each fetches
+        held: context.copies.map(({ id, itemHrid: hrid, level: at, sale, taken }) => ({
+            id,
+            itemHrid: hrid,
+            level: at,
+            sale,
+            taken: Boolean(taken),
+        })),
+        follow,
+        followReason,
+    };
+}
+
+/**
+ * The two routes to an enhanced target that start from another copy, priced for Equipment Watch exactly as the
+ * upgrade tables price them: a lower copy of the item enhanced the rest of the way, and a craft that keeps part of
+ * its base's level. Same stock rules, book reads, planner and bench, so the card and the table cannot disagree.
+ *
+ * What a used-up copy costs is left to the caller, which has its own trade-in switch: `gross` is the outlay
+ * and `copy` the held copy the route spends. `byHand` says why no button can follow the route, or is null.
+ * @param {{itemHrid: string, level: number, worn: Array<{itemHrid: string, enhancementLevel?: number}>,
+ *   keep: boolean}} target - The target, the worn pieces it replaces and whether they are kept
+ * @param {Object} gameData - `{itemDetailMap, actionDetailMap}`
+ * @returns {{lower: Object|null, craft: Object|null, passedOver: Array<{route: string, owned: boolean, level: number,
+ *   gross: number, real: number, reason: string}>}} Each route null when it does not apply or cannot be priced. `passedOver` holds the cheaper
+ *   alternatives not chosen because the player's own copies make them unclear to shop for or open
+ */
+export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, gameData) {
+    const none = { lower: null, craft: null, passedOver: [] };
+    if (!(level > 0)) return none;
+    const candidate = {
+        type: 'equipment',
+        upgradeHrid: itemHrid,
+        upgradeLevel: level,
+        removedItems: worn.map((piece) => ({ hrid: piece.itemHrid, enhancementLevel: piece.enhancementLevel || 0 })),
+    };
+    // Every rule of the shared scope but the one on several replaced pieces: a two-hander over a weapon and an
+    // off-hand sells both, and neither is an input here
+    const scope = sharedRouteScope({ ...candidate, removedItems: [] }, gameData, true);
+    if (!scope || scope.reason) return none;
+    const inputs = sharedRouteInputs(candidate, itemHrid, gameData);
+    if (inputs.unsupported) return none;
+    const context = { ...inputs.context, keep };
+    const { services } = inputs;
+    const spent = (route) => context.copies.find((copy) => copy.id === route.consumed?.[0]?.id) || null;
+    const { pick: lower, over: lowerOver } = pickAlternative(lowerCopyRoutes(context, services));
+    const { pick: craft, over: craftOver } =
+        context.recipe && !context.recipe.retainAllEnhancement
+            ? pickAlternative(craftAcquisitionRoutes(context, services))
+            : { pick: null, over: [] };
+    // What the upgrade tables would not count, because their buttons cannot act on it, is not counted here either
+    const { follow, followReason } = sharedRouteShopping({ routes: [lower, craft].filter(Boolean) }, context);
+    const byHand = (route) =>
+        follow[route.id] ? null : followReason[route.id] || 'Its shopping is not supported here yet.';
+    const heldReason = (route) => (route.baseAcquisition === 'owned' ? OTHER_COPY_REASON : HELD_COPY_REASON);
+    return {
+        lower: lower && {
+            byHand: byHand(lower),
+            gross: lower.gross,
+            finish: lower.finish,
+            fromLevel: lower.fromLevel,
+            owned: lower.baseAcquisition === 'owned',
+            copy: spent(lower),
+        },
+        craft: craft && {
+            byHand: byHand(craft),
+            gross: craft.gross,
+            landing: craft.landing,
+            baseHrid: context.recipe.upgradeItemHrid,
+            baseLevel: craft.upgradeBaseLevel,
+            owned: craft.baseAcquisition === 'owned',
+            copy: spent(craft),
+            eligibility: craft.eligibility,
+        },
+        passedOver: [...craftOver, ...lowerOver]
+            .filter((route) => route.eligibility?.status !== 'blocked')
+            .map((route) => ({
+                route: route.id === 'craft' ? 'craft' : 'lower',
+                owned: route.baseAcquisition === 'owned',
+                level: route.id === 'craft' ? route.upgradeBaseLevel : route.fromLevel,
+                gross: route.gross,
+                real: route.real,
+                reason: heldReason(route),
+            })),
+    };
+}
+
+/**
+ * The inventory snapshot and pricing services the shared routes are compared with, for one target.
+ * @param {Object} candidate - The candidate, with the pieces it takes off
+ * @param {string} itemHrid - The target item
+ * @param {Object} gameData - Simulation game data
+ * @returns {{context: Object, services: Object}|{unsupported: string}} Or why it cannot be priced from local stock
+ */
+function sharedRouteInputs(candidate, itemHrid, gameData) {
     const inventory = dataManager.getInventory?.();
-    if (!Array.isArray(inventory))
-        return compareAdvisorAcquisition({ unsupported: 'Local inventory is not loaded.' }, {});
+    if (!Array.isArray(inventory)) return { unsupported: 'Local inventory is not loaded.' };
     const level = Math.max(0, Math.floor(Number(candidate.upgradeLevel) || 0));
     const producer = findProducingAction(itemHrid, { actionDetailMap: gameData?.actionDetailMap });
     const action = producer?.action;
@@ -5615,10 +5718,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
             (piece) => !copies.some((copy) => copy.taken && copy.itemHrid === piece.hrid && copy.level === piece.level)
         )
     )
-        return compareAdvisorAcquisition(
-            { unsupported: 'The simulated replaced copy is not verified in local inventory.' },
-            {}
-        );
+        return { unsupported: 'The simulated replaced copy is not verified in local inventory.' };
     // The shared routes read the order book only. A custom price the advisor honors on anything the routes
     // buy or sell would be silently dropped, so such a row keeps the advisor quote. An enhanced base of a
     // craft that keeps part of the level is the exception: `buy` reads its price at the level, custom included
@@ -5632,11 +5732,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
                 (at) => getCustomPrice(recipe.upgradeItemHrid, at, 'buy') !== null
             )) ||
         copies.some((copy) => getCustomPrice(copy.itemHrid, copy.level, 'sell') !== null);
-    if (customed)
-        return compareAdvisorAcquisition(
-            { unsupported: 'A custom price applies, and the shared routes read the market only.' },
-            {}
-        );
+    if (customed) return { unsupported: 'A custom price applies, and the shared routes read the market only.' };
     const context = {
         target: { itemHrid, level },
         recipe,
@@ -5705,7 +5801,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
         const price = hrid === '/items/coin' ? 1 : buy(hrid, 0);
         return { cost: price === null ? null : price * count, eligibility: { status: 'available' }, bought: true };
     };
-    const compared = compareAdvisorAcquisition(context, {
+    const services = {
         buy,
         listed,
         material,
@@ -5743,23 +5839,8 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
                         }
                       : null;
               },
-    });
-    const { follow, followReason } = sharedRouteShopping(compared, context);
-    return {
-        ...compared,
-        target: { itemHrid, level },
-        baseHrid: recipe?.upgradeItemHrid || null,
-        // The copies the routes were priced against: which the row sells (`taken`) and what each fetches
-        held: copies.map(({ id, itemHrid: hrid, level: at, sale, taken }) => ({
-            id,
-            itemHrid: hrid,
-            level: at,
-            sale,
-            taken: Boolean(taken),
-        })),
-        follow,
-        followReason,
     };
+    return { context, services };
 }
 
 /**

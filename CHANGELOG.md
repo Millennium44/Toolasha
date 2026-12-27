@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth ignores impossible readings
+
+- A reading over 100 times too high from a price fault no longer sets the All-Time High or flattens the chart. It stays in your saved history, and the chart says how many it left out.
+- No reading is saved before the game has sent its price ranges, which is how one could come out that high.
+- On a phone, the chart's figures wrap instead of running off screen, and opening the Forecast no longer draws over the chart.
+
+### Read a tab's ability books, and more routes in Equipment Watch
+
+- A custom inventory tab can have a Read books button that reads its ability books, two presses per book.
+- Equipment Watch's Auto route also weighs crafting from an enhanced base and enhancing a lower copy, at the upgrade tables' prices.
+- The reroll walk skips a card it cannot press and lists it at the end, instead of stopping.
+
 ### Alchemy profit counts what you can actually buy
 
 - Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full, and what the market lacks is bought from the shop when it sells it.
