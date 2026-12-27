@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See whether extra labyrinth beacons pay
+
+The Consumables panel's Labyrinth block compares your runs by beacons used on the same floors and says whether the extra ones earned back their cost. Loot per floor is recorded from this version on, so it needs five runs with each of two beacon counts first.
+
 ### Two tabs or a sync no longer drop each other's records
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
