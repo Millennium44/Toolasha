@@ -144,7 +144,7 @@ class RequiredMaterials {
         }
 
         // Warn if artisan tea is slotted but out of stock
-        if (isArtisanTeaOutOfStock(actionHrid)) {
+        if (isArtisanTeaOutOfStock(actionHrid, pickedLoadoutId(panel))) {
             const warning = document.createElement('div');
             warning.className = 'mwi-artisan-warning';
             warning.style.cssText = 'color:#f0a830; font-size:11px; text-align:center; padding:3px 0 1px 0;';

@@ -258,6 +258,19 @@ export function resolveLoadoutContext(actionTypeHrid, characterLoadoutID, { runn
 }
 
 /**
+ * The drinks a panel's Loadout pick runs with, in stock or not: the saved loadout's, else the skill's slots.
+ *
+ * @param {string} actionTypeHrid
+ * @param {number} characterLoadoutID - 0 for "No Loadout"
+ * @returns {Array<Object>}
+ */
+export function loadoutDrinks(actionTypeHrid, characterLoadoutID) {
+    const snapshot = characterLoadoutID > 0 ? loadouts().getSnapshotById?.(characterLoadoutID) : null;
+    const filled = (snapshot?.drinks || []).filter((d) => d.itemHrid);
+    return filled.length > 0 ? filled : dataManager.getActionDrinkSlots(actionTypeHrid);
+}
+
+/**
  * The gear and drinks the RUNNING action is using, by the loadout id it carries.
  *
  * The game applies a loadout when its action starts (gear swap, drink slots rewritten), so what
