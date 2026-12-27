@@ -70,6 +70,12 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Clearing a Market History of more than 1,000 listings no longer brings some of them back after a sync.
 - Ending a My Listings column sort no longer brings back the row of a listing that has gone.
 
+### Two tabs or a sync no longer drop each other's records
+
+- Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
+- Saved combat and trial sessions from another tab or a sync stay listed when you save, star, rename or delete one.
+- Guild member XP history is no longer cut short when a read fails at login after someone has left the guild.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
