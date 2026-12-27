@@ -173,6 +173,14 @@ function signupListStyle() {
 }
 
 /**
+ * With our columns its Contributions grid needs 60 + 150 + 7 x 70 = 700 px, plus the scrollbar and padding,
+ * and the game holds the tab to 700 px. `__` keeps this off the table and its container, whose class names
+ * start the same way.
+ */
+const WIDE_MEMBERS_TAB = `@media (min-width: 601px) {
+        [class*="GuildPanel_membersTab__"]:has(table.${TABLE_CLASS}[data-tm-gm-view="contributions"]) { max-width: min(760px, 100%) !important; } }`;
+
+/**
  * Add the style that lets our parts live beside its own. Inert without it.
  * @param {string} cssPrefix - Class of the columns we add to the members table
  */
@@ -183,6 +191,7 @@ export function ensureTrialMaxxingStyle(cssPrefix) {
     style.textContent = `
         table.${TABLE_CLASS} > * > tr > [class*="GuildPanel_activity"] { display: flex !important; }
         @media (max-width: 600px) { table.${TABLE_CLASS} .${cssPrefix} { display: none !important; } }
+        ${WIDE_MEMBERS_TAB}
         ${signupListStyle()}`;
     document.head.appendChild(style);
 }

@@ -868,6 +868,8 @@ class GuildXPDisplay {
                     setTimeout(() => {
                         this._injectMembersColumns(tableEl);
                         this._highlightMembersRows(tableEl);
+                        // In the same task as the new headers, before anything else can read their arrows
+                        syncTrialMaxxingTable(tableEl, CSS_PREFIX);
                     }, 50);
                 });
                 obs.observe(theadTrEl, { childList: true, subtree: true, characterData: true });
@@ -889,7 +891,10 @@ class GuildXPDisplay {
         if (memberList.length === 0) return;
 
         // Widen the container
-        const containerEl = tableEl.closest('[class*="GuildPanel_membersTab"]');
+        // The table's own class holds "GuildPanel_membersTab" too, so its container is asked for by name first
+        const containerEl =
+            tableEl.closest('[class*="GuildPanel_membersTableContainer"]') ||
+            tableEl.closest('[class*="GuildPanel_membersTab"]');
         if (containerEl) {
             containerEl.style.maxWidth = '1100px';
         }

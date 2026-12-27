@@ -567,6 +567,73 @@ describe('beside its features', () => {
         });
     });
 
+    test('its Contributions view gets a wider members tab, its Status view and narrow screens do not', async () => {
+        const table = drawMembers('contributions');
+        const tab = document.querySelector('.GuildPanel_membersTab__m');
+        table.classList.add('tm-gm');
+        table.dataset.tmGmView = 'contributions';
+        await settle();
+
+        expect(getComputedStyle(tab).maxWidth).toBe('min(760px, 100%)');
+        expect(getComputedStyle(table).maxWidth).not.toBe('min(760px, 100%)');
+
+        // happy-dom keeps what it matched after a change below the element, so the Status view is asked of a copy
+        const rule = document
+            .getElementById('mwi-beside-trialmaxxing')
+            .textContent.match(/\[class\*="GuildPanel_membersTab__"\]:has\([^)]*\)/)[0];
+        expect(Array.from(document.querySelectorAll(rule))).toEqual([tab]);
+        const status = tab.cloneNode(true);
+        status.querySelector('table').dataset.tmGmView = 'status';
+        expect(status.matches(rule)).toBe(false);
+        window.happyDOM.setViewport({ width: 390 });
+        document.body.appendChild(document.createElement('i'));
+        expect(getComputedStyle(tab).maxWidth).not.toBe('min(760px, 100%)');
+        window.happyDOM.setViewport({ width: 1024 });
+    });
+
+    test('the table’s container is what gets widened for our columns', () => {
+        const table = membersTable('contributions');
+        const container = document.createElement('div');
+        container.className = 'GuildPanel_membersTableContainer__c';
+        table.replaceWith(container);
+        container.appendChild(table);
+        guildXPDisplay.initialize();
+        game.observers['GuildPanel_membersTable'](container);
+
+        expect(container.style.maxWidth).toBe('1100px');
+    });
+
+    test('labels it read before we removed the arrows are read again without them', async () => {
+        const table = drawMembers('contributions');
+        const read = () => Array.from(table.querySelectorAll('thead th'), (th) => th.textContent.trim());
+        let labels;
+        // It rereads the headers after any change to the page, and reads them as it adds its class
+        const reader = new MutationObserver(() => (labels = read()));
+        reader.observe(document.body, { childList: true, subtree: true, characterData: true });
+        table.classList.add('tm-gm');
+        labels = read();
+        expect(labels.join()).toContain('△');
+        await settle();
+        reader.disconnect();
+
+        expect(labels.join()).not.toMatch(/[▲△▼▽]/);
+    });
+
+    test('headers drawn again while it has the table never wait a frame with arrows', async () => {
+        const table = drawMembers('contributions');
+        table.classList.add('tm-gm');
+        await settle();
+        // A hidden tab gets no animation frames, while its timers still read the headers
+        vi.stubGlobal('requestAnimationFrame', () => 1);
+        table.querySelector('thead th').firstChild.textContent = 'Member';
+        await settle();
+        vi.unstubAllGlobals();
+
+        expect(table.querySelectorAll('th.mwi-guild-xp')).toHaveLength(3);
+        const ours = Array.from(table.querySelectorAll('th.mwi-guild-xp'), (th) => th.textContent).join();
+        expect(ours).not.toMatch(/[▲△▼▽]/);
+    });
+
     test.each([
         ['folded', 'closed'],
         ['open', 'open'],
