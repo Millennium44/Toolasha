@@ -384,7 +384,10 @@ describe('saved history with the other chat tab', () => {
         openOther();
         gameList().append(line('underneath'));
         await flush();
+        const handler = chatHistoryExtender.tabHandlers.get(gameList());
+        expect(handler._coverWatch).not.toBeNull();
         await chatHistoryExtender.disable();
+        expect(handler._coverWatch).toBeNull();
         record.mockClear();
         const load = vi.spyOn(chatHistoryPersistence, 'load');
 

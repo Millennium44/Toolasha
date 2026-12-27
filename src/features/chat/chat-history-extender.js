@@ -1496,7 +1496,8 @@ class ChatTabHandler {
                 chatHistoryPersistence.setLiveCount(this.tabKey, count);
             }
         }
-        const messages = this._liveMessageNodes();
+        // The buffer is still empty here, so these are the game's lines only
+        const messages = this.container.querySelectorAll('[class*="ChatMessage_chatMessage"]');
         this.hydrateMessages(messages);
         messages.forEach((msg) => {
             // Tagged before it is recorded, the same order `_onMutation`
