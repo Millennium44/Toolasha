@@ -359,6 +359,50 @@ describe('beacon payoff refusals', () => {
         expect(say(only(runs, part(5000)))).toContain('partly priced');
     });
 
+    test('the same runs seen on more floors are no more certain than on one', () => {
+        // Eight pairs of runs, half 5 ahead and half 25 ahead, on one floor or repeated on three of the same runs
+        const runs = (floors) =>
+            Array.from({ length: 16 }, (_, i) => {
+                const tokens = i % 2 ? 100 + (i % 4 === 1 ? 5 : 25) : 100;
+                return run(i, Object.fromEntries(floors.map((floor) => [floor, whole(i % 2 ? 3 : 2, tokens)])));
+            });
+        const free = { lootPrice: () => ({ value: 1 }), supplyPrice: () => 0 };
+        const one = only(runs([11]), free);
+        const three = only(runs([10, 11, 12]), free);
+        expect(one).toMatchObject({ status: 'spread', pairs: 8, net: 15 });
+        expect(three).toMatchObject({ status: 'spread', pairs: 24, net: 15 });
+        expect(three.margin).toBeCloseTo(one.margin, 9);
+        // Floors of one run that cancel out are not taken as proof of a small range either
+        const seesaw = Array.from({ length: 16 }, (_, i) =>
+            run(i, { 10: whole(i % 2 ? 3 : 2, i % 2 ? 130 : 100), 11: whole(i % 2 ? 3 : 2, 100) })
+        );
+        expect(only(seesaw, free).margin).toBeGreaterThan(10);
+    });
+
+    test('a partly priced box is said even when both sides dropped as many', () => {
+        const part = {
+            lootPrice: (hrid) => (hrid === BOX ? { value: 5000, atLeast: true } : { value: 1000, atLeast: false }),
+        };
+        const same = alternating(
+            8,
+            () => whole(2, 20),
+            () => whole(3, 60)
+        );
+        expect(only(same, part)).toMatchObject({ status: 'worth', atLeast: true });
+        expect(say(only(same, part))).toContain('Some of the loot is only partly priced.');
+        // As many in all, but not pair by pair: what is missing would widen the range by an unknown amount
+        const boxes = (i) => ({ gain: { loot: { [TOKEN]: 60, [BOX]: i % 4 === 1 ? 2 : 1 } } });
+        const uneven = alternating(
+            8,
+            (i) => whole(2, 20, { gain: { loot: { [TOKEN]: 20, [BOX]: i % 4 === 2 ? 2 : 1 } } }),
+            (i) => whole(3, 60, boxes(i))
+        );
+        const band = only(uneven, part);
+        expect(band.loot[BOX]).toBeUndefined();
+        expect(band).toMatchObject({ status: 'part-priced', atLeast: true });
+        expect(only(uneven).status).toBe('worth');
+    });
+
     test('another beacon tier is not compared, even placed late, and a run stored twice is read once', () => {
         const basic = { itemHrids: { ...HRIDS, beacon: '/items/basic_beacon' } };
         const runs = alternating(

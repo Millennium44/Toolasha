@@ -230,6 +230,28 @@ function averageDifference(pairs, itemsOf) {
     );
 }
 
+/**
+ * Variance of the average of `nets`, one per pair. Floors of one run rise and fall together, so a run counts once
+ * however many of its floors are compared, on both sides (each pair belongs to a run with more beacons and one with
+ * fewer). Never below what the floors' own spread gives over `have` runs, as floors that happen to cancel within a
+ * run are no proof of a small range.
+ */
+function varianceOfMean(nets, pairs, have) {
+    const average = mean(nets);
+    const off = nets.map((n) => n - average);
+    const within = (groupOf) => {
+        const sums = new Map();
+        pairs.forEach((pair, i) => sums.set(groupOf(pair), (sums.get(groupOf(pair)) || 0) + off[i]));
+        const total = [...sums.values()].reduce((sum, n) => sum + n * n, 0);
+        return (sums.size / (sums.size - 1)) * (total / nets.length ** 2);
+    };
+    const more = within(({ more }) => more.run);
+    const fewer = within(({ fewer }) => fewer.run);
+    const both = within(({ more, fewer }) => `${more.run}|${fewer.run}`);
+    const single = off.reduce((sum, n) => sum + n * n, 0) / (nets.length - 1) / have;
+    return Math.max(more + fewer - both, more, fewer, single);
+}
+
 const spreadOf = (list) => ({ average: mean(list), min: Math.min(...list), max: Math.max(...list) });
 
 /**
@@ -278,18 +300,25 @@ function judgeBand(rows, { lootPrice, supplyPrice, isLoading }) {
     out.cost = mean(priced.map(({ cost }) => cost[0] - cost[1]));
     const nets = priced.map(({ gain, cost }) => gain[0] - gain[1] - (cost[0] - cost[1]));
     out.net = mean(nets);
-    const variance = nets.reduce((sum, n) => sum + (n - out.net) ** 2, 0) / (nets.length - 1);
-    out.margin = tStrict(have) * Math.sqrt(variance / have);
+    out.margin = tStrict(have) * Math.sqrt(varianceOfMean(nets, pairs, have));
 
     // An item priced on only part of its contents is worth at least that, so the real difference lies further the
     // way the extra ones go
-    const atLeast = Object.entries(out.loot).filter(([hrid]) => lootPrice(hrid)?.atLeast);
-    out.atLeast = atLeast.length > 0;
+    const compared = new Set(
+        pairs.flatMap(({ more, fewer }) => [...Object.keys(more.loot), ...Object.keys(fewer.loot)])
+    );
+    const partly = [...compared].filter((hrid) => lootPrice(hrid)?.atLeast);
+    out.atLeast = partly.length > 0;
+    // As many of it on both sides moves the average nowhere, but where single pairs differ the range is too small
+    const turnsAnswer = (hrid) =>
+        out.loot[hrid]
+            ? out.loot[hrid] > 0 !== out.net > 0
+            : pairs.some(({ more, fewer }) => (more.loot[hrid] || 0) !== (fewer.loot[hrid] || 0));
 
     const newer = newerShare(pairs);
     if (newer > ONE_SIDED || newer < 1 - ONE_SIDED) return { ...out, status: 'one-sided', newer: newer > 0.5 };
     if (Math.abs(out.net) <= out.margin) return { ...out, status: 'spread' };
-    if (atLeast.some(([, n]) => n > 0 !== out.net > 0)) return { ...out, status: 'part-priced' };
+    if (partly.some(turnsAnswer)) return { ...out, status: 'part-priced' };
     return { ...out, status: out.net > 0 ? 'worth' : 'behind' };
 }
 
