@@ -76,7 +76,10 @@ const GRAVES_BASE = 'marketListingGraves';
  */
 const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Cap on remembered deletions, newest kept — a fifth of the log's own cap */
+/**
+ * Cap on remembered single deletions, newest kept — a fifth of the log's own cap. Those a Clear History made
+ * (ids at or below the watermark) are capped apart, at the log's own cap: a clear names the whole log.
+ */
 const MAX_LISTING_TOMBSTONES = 1000;
 
 /**
@@ -261,11 +264,12 @@ function mergeRestoreStamps(sources) {
  * Per id, the latest of two stamp maps, less what `cancelled` takes back, and capped to the newest. Aging is
  * the caller's (see {@link agedGraves}).
  * @param {Array<Object<string, number>>} sources - Stamp maps
- * @param {(id: string, at: number) => boolean} [cancelled] - Dropped before the cap, so a cancelled stamp
+ * @param {(id: string, at: number) => boolean} cancelled - Dropped before the cap, so a cancelled stamp
  *   cannot push a live one out of it
+ * @param {number} clearedThrough - The clear watermark; ids it covers have a cap of their own
  * @returns {Object<string, number>}
  */
-function newestStamps(sources, cancelled = () => false) {
+function newestStamps(sources, cancelled, clearedThrough) {
     const out = {};
     for (const source of sources) {
         for (const [id, at] of Object.entries(source)) {
@@ -279,8 +283,11 @@ function newestStamps(sources, cancelled = () => false) {
     const ids = Object.keys(out);
     if (ids.length <= MAX_LISTING_TOMBSTONES) return out;
     ids.sort((a, b) => out[b] - out[a]);
+    const byClear = (id) => clearedThrough > 0 && Number(id) <= clearedThrough;
+    const cleared = ids.filter(byClear).slice(0, LISTING_RETENTION_MAX);
+    const single = ids.filter((id) => !byClear(id)).slice(0, MAX_LISTING_TOMBSTONES);
     const capped = {};
-    for (const id of ids.slice(0, MAX_LISTING_TOMBSTONES)) capped[id] = out[id];
+    for (const id of [...cleared, ...single]) capped[id] = out[id];
     return capped;
 }
 
@@ -365,9 +372,10 @@ function foldGraves(ours, theirs) {
             if (!(restoredAt.get(String(id)) >= at)) restoredAt.set(String(id), at);
         }
     }
-    const removed = newestStamps([ours.removed, theirs.removed], (id, at) => restoredAt.get(id) >= at);
+    const clearedThrough = Math.max(ours.clearedThrough, theirs.clearedThrough);
+    const removed = newestStamps([ours.removed, theirs.removed], (id, at) => restoredAt.get(id) >= at, clearedThrough);
 
-    const folded = { removed, clearedThrough: Math.max(ours.clearedThrough, theirs.clearedThrough) };
+    const folded = { removed, clearedThrough };
     if (restored.length > 0) folded.restored = restored;
     return folded;
 }
@@ -527,7 +535,9 @@ function matchesExpiredRow(listing, candidate) {
  * @param {string} candidate.itemHrid
  * @param {number} candidate.enhancementLevel
  * @param {number} candidate.price
- * @param {number} candidate.quantity - Remaining (unfilled) quantity
+ * @param {number} candidate.quantity - Remaining (unfilled) quantity, as the row shows it
+ * @param {number} [candidate.quantitySuffixMultiplier] - The abbreviation it was read with: the game cuts sizes
+ *   from 100,000 up ("138K" for 138,967)
  * @param {boolean} candidate.isSell
  * @returns {boolean}
  */
@@ -536,7 +546,11 @@ function matchesBeyondTopRow(listing, candidate) {
         listing.itemHrid === candidate.itemHrid &&
         (listing.enhancementLevel || 0) === (candidate.enhancementLevel || 0) &&
         Math.abs(listing.price - candidate.price) < 0.01 &&
-        listing.orderQuantity - listing.filledQuantity === candidate.quantity &&
+        quantityShownAs(
+            listing.orderQuantity - listing.filledQuantity,
+            candidate.quantity,
+            candidate.quantitySuffixMultiplier
+        ) &&
         listing.isSell === candidate.isSell
     );
 }
@@ -2588,6 +2602,7 @@ class EstimatedListingAge {
                             enhancementLevel,
                             price,
                             quantity,
+                            quantitySuffixMultiplier: this.quantitySuffixMultiplier(quantityText),
                             isSell: isSellTable,
                         });
                     });
@@ -2671,7 +2686,11 @@ class EstimatedListingAge {
                     // first, and only use it when they all agree on the item.
                     const matches = this.knownListings.filter((listing) => {
                         const priceMatch = Math.abs(listing.price - price) < 0.01;
-                        const qtyMatch = listing.orderQuantity - listing.filledQuantity === quantity;
+                        const qtyMatch = quantityShownAs(
+                            listing.orderQuantity - listing.filledQuantity,
+                            quantity,
+                            this.quantitySuffixMultiplier(quantityText)
+                        );
                         return priceMatch && qtyMatch;
                     });
 
@@ -2707,19 +2726,24 @@ class EstimatedListingAge {
     }
 
     /**
+     * The abbreviation a quantity is shown with.
+     * @param {string} text - Quantity text
+     * @returns {number} 1000 for "138K", 1000000 for "10M", 1 for a full figure
+     */
+    quantitySuffixMultiplier(text) {
+        const upper = text.toUpperCase();
+        if (upper.includes('K')) return 1000;
+        return upper.includes('M') ? 1000000 : 1;
+    }
+
+    /**
      * Parse quantity from text (handles K/M suffixes)
      * @param {string} text - Quantity text
      * @returns {number} Quantity value
      */
     parseQuantity(text) {
-        let multiplier = 1;
-        if (text.toUpperCase().includes('K')) {
-            multiplier = 1000;
-            text = text.replace(/K/gi, '');
-        } else if (text.toUpperCase().includes('M')) {
-            multiplier = 1000000;
-            text = text.replace(/M/gi, '');
-        }
+        const multiplier = this.quantitySuffixMultiplier(text);
+        if (multiplier > 1) text = text.replace(multiplier === 1000 ? /K/gi : /M/gi, '');
         // Grouped and decimal-pointed by the game's current locale. The
         // hardcoded `[^0-9.]` this replaces kept every period and dropped
         // every comma unconditionally — right for en-US, but in a

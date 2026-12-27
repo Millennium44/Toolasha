@@ -439,6 +439,13 @@ function createRow(leftText, rightText, options = {}) {
     return row;
 }
 
+/** "no price for X, Y", naming the materials that leave a cost unknown */
+function noPriceFor({ unpriced }) {
+    if (!unpriced?.length) return 'an input has no price';
+    const more = unpriced.length > 3 ? ` and ${unpriced.length - 3} more` : '';
+    return `no price for ${unpriced.slice(0, 3).join(', ')}${more}`;
+}
+
 /**
  * How much crafting the plan's item saves compared with buying the same quantity from the market.
  * Uses the plan's own totals, so it follows the pricing mode (buy side), artisan mode and time cost.
@@ -454,7 +461,10 @@ export function calculateCraftingSavings(plan) {
     if (!plan || plan.strategy !== 'craft') return null;
     const productUnpriced = !(plan.buyPrice > 0);
     const inputsUnpriced = !Number.isFinite(plan.totalCost);
-    if (productUnpriced || inputsUnpriced) return { status: 'unpriced', productUnpriced, inputsUnpriced };
+    if (productUnpriced || inputsUnpriced) {
+        const unpriced = inputsUnpriced && plan.unpriced ? { unpriced: plan.unpriced } : {};
+        return { status: 'unpriced', productUnpriced, inputsUnpriced, ...unpriced };
+    }
     const buyTotal = plan.buyPrice * plan.quantity;
     const saving = buyTotal - plan.totalCost;
     return {
@@ -537,7 +547,7 @@ function buildSavingsSection(savings, quantity, timeCostEnabled, craftSeconds) {
     if (savings.status === 'unpriced') {
         const reasons = [];
         if (savings.productUnpriced) reasons.push('the product has no buy price');
-        if (savings.inputsUnpriced) reasons.push('an input has no price');
+        if (savings.inputsUnpriced) reasons.push(noPriceFor(savings));
         const note = document.createElement('div');
         note.style.cssText = 'font-size: 0.85em; line-height: 1.35; color: var(--text-color-secondary, #e8a87c);';
         note.textContent = `Cannot compare crafting with buying: ${reasons.join(' and ')}.`;
@@ -648,17 +658,22 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
     const content = document.createElement('div');
 
     // === Summary comparison ===
-    const unitCostText = plan.unitCost === Infinity ? '?' : formatWithSeparator(Math.round(plan.unitCost));
+    const unitCostText = Number.isFinite(plan.unitCost)
+        ? `${formatWithSeparator(Math.round(plan.unitCost))}/ea`
+        : 'cost unknown';
     const buyText = plan.buyPrice !== null ? formatWithSeparator(Math.round(plan.buyPrice)) : 'N/A';
-    const craftText = plan.craftCost !== null ? formatWithSeparator(Math.round(plan.craftCost)) : 'N/A';
+    const craftKnown = Number.isFinite(plan.craftCost);
+    const craftText = craftKnown ? formatWithSeparator(Math.round(plan.craftCost)) : 'unknown';
     const strategyText = plan.strategy === 'buy' ? 'Buy from market' : 'Craft from materials';
+    // Nothing is "optimal" when the craft side could not be compared
+    const strategyLead = craftKnown ? 'Optimal: ' : '';
 
     const summary = document.createElement('div');
     summary.style.cssText = 'margin-bottom: 6px;';
     summary.innerHTML = `
         <div style="display: flex; justify-content: space-between; color: var(--text-color-primary, #fff);">
-            <span>Optimal: <strong>${strategyText}</strong></span>
-            <span>${unitCostText}/ea</span>
+            <span>${strategyLead}<strong>${strategyText}</strong></span>
+            <span>${unitCostText}</span>
         </div>
         <div style="display: flex; justify-content: space-between; color: var(--text-color-secondary, #888); font-size: 0.9em;">
             <span>Market buy: ${buyText}</span>
@@ -666,6 +681,14 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         </div>
     `;
     content.appendChild(summary);
+    if (!craftKnown) {
+        const unpricedNote = document.createElement('div');
+        unpricedNote.className = 'mwi-crafting-plan-unpriced';
+        unpricedNote.style.cssText =
+            'margin-bottom: 6px; font-size: 0.85em; line-height: 1.35; color: var(--text-color-secondary, #e8a87c);';
+        unpricedNote.textContent = `Craft cost is unknown: ${noPriceFor(plan)}.`;
+        content.appendChild(unpricedNote);
+    }
     if (plan.gourmetCounted) {
         const gourmetNote = document.createElement('div');
         gourmetNote.className = 'mwi-crafting-plan-gourmet';
@@ -686,7 +709,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         summary.firstElementChild.firstElementChild.textContent =
             eligibility.status === 'blocked'
                 ? 'Hypothetical craft (cannot start selected setup)'
-                : 'Optimal: Craft from materials';
+                : `${strategyLead}Craft from materials`;
         content.appendChild(warning);
     }
 
@@ -857,7 +880,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
 
     // Only show breakdown if crafting is the optimal strategy
     if (plan.strategy !== 'craft' || plan.children.length === 0) {
-        const costText = plan.unitCost === Infinity ? '?' : `${formatKMB(Math.round(plan.unitCost))}/ea`;
+        const costText = Number.isFinite(plan.unitCost) ? `${formatKMB(Math.round(plan.unitCost))}/ea` : 'cost unknown';
         const section = createCollapsibleSection('', 'Best Crafting Plan', costText, content, defaultOpen, 0);
         section.id = UI_ID;
         section.className = 'mwi-crafting-plan-section';
@@ -938,7 +961,10 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         // Total buy cost: the priced lines only, and said so when a line has no price
         const totalBuyCost = sortedItems.filter(isPriced).reduce((sum, item) => sum + item.totalCost, 0);
         const anyUnpriced = sortedItems.some((item) => !isPriced(item));
-        const totalText = `${formatWithSeparator(Math.round(totalBuyCost))}${anyUnpriced ? ' + unpriced' : ''}`;
+        // With no priced line at all there is no figure to show: "0" would read as free
+        const totalText = sortedItems.some(isPriced)
+            ? `${formatWithSeparator(Math.round(totalBuyCost))}${anyUnpriced ? ' + unpriced' : ''}`
+            : 'unknown';
         const totalRow = createRow('Total still to buy', totalText, {
             leftColor: 'var(--text-color-primary, #fff)',
         });
@@ -1211,7 +1237,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         );
     }
 
-    const costText = plan.unitCost === Infinity ? '?' : `${formatKMB(Math.round(plan.unitCost))}/ea`;
+    const costText = Number.isFinite(plan.unitCost) ? `${formatKMB(Math.round(plan.unitCost))}/ea` : 'cost unknown';
     const section = createCollapsibleSection('', 'Best Crafting Plan', costText, content, defaultOpen, 0);
     section.id = UI_ID;
     section.className = 'mwi-crafting-plan-section';

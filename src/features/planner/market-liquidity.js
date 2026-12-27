@@ -296,7 +296,7 @@ export function absorbablePerHour(volume) {
  */
 export function describeVelocity(volume) {
     const perDay = Math.max(0, Number(volume?.unitsPerDay) || 0);
-    if (perDay <= 0) return 'none traded';
+    if (perDay <= 0) return 'has not traded';
 
     // The largest unit the count still rounds to at least one in. The threshold
     // is 0.995 rather than 1 because the number arrives as a quotient — an item
@@ -551,7 +551,10 @@ export async function applyInputNote(rate) {
             ...(rate.limits || []),
             {
                 kind: 'input',
-                note: `restocking ${name} means buying into a ${describeVelocity(volume)} book`,
+                note:
+                    volume.unitsPerDay > 0
+                        ? `restocking ${name} means buying into a ${describeVelocity(volume)} book`
+                        : `restocking ${name} means buying an item that has not traded`,
                 itemHrid: rate.itemHrid,
             },
         ],

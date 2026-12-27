@@ -1188,7 +1188,8 @@ describe('items_updated redraw', () => {
     });
 
     afterEach(() => {
-        clearTimeout(display.equipmentChangeTimeout);
+        clearTimeout(display.redrawTimeout);
+        display.redrawTimeout = null;
         display.isActive = false;
         display.isInitialized = false;
         vi.useRealTimers();
@@ -1200,6 +1201,17 @@ describe('items_updated redraw', () => {
         vi.advanceTimersByTime(500);
         expect(check).not.toHaveBeenCalled();
         expect(display.lastFingerprint).toBe('kept');
+    });
+
+    test('a finished action’s items and consumables updates rebuild the line once, within half a second', () => {
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        game.itemsHandler(equipping);
+        display.consumablesChangeHandler();
+        game.itemsHandler(equipping);
+        vi.advanceTimersByTime(300);
+        expect(check).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(500);
+        expect(check).toHaveBeenCalledTimes(1);
     });
 
     test('an equipment move still redraws', () => {
@@ -1223,5 +1235,33 @@ describe('items_updated redraw', () => {
         game.itemsHandler({});
         vi.advanceTimersByTime(500);
         expect(check).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('taking the item out of the slot', () => {
+    afterEach(() => {
+        display.contentObserver?.disconnect();
+        display.contentObserver = null;
+        document.body.innerHTML = '';
+        vi.restoreAllMocks();
+    });
+
+    // Removing an item only removes nodes: no section is added and no icon href changes
+    test.each([
+        ['the requirement row', '.Item_itemContainer__x'],
+        ['the whole requirements block', '.SkillActionDetail_itemRequirements__x'],
+    ])('redraws when the game removes %s', async (_label, selector) => {
+        document.body.innerHTML = `
+            <div class="SkillActionDetail_alchemyComponent__x">
+                <div class="SkillActionDetail_itemRequirements__x">
+                    <div class="Item_itemContainer__x"></div>
+                </div>
+            </div>`;
+        const redraw = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        display.setupContentObserver(document.querySelector('.SkillActionDetail_alchemyComponent__x'));
+
+        document.querySelector(selector).remove();
+
+        await vi.waitFor(() => expect(redraw).toHaveBeenCalled());
     });
 });

@@ -1990,6 +1990,12 @@ class TreasureTracker {
         return row;
     }
 
+    /** Take down the last opening's figures, for a walk that moves on to its next stack. */
+    closeOpening() {
+        this._removePopup();
+    }
+
+    /** @private */
     _removePopup() {
         this._stopDialogWait();
         clearTimeout(this._popupArm);

@@ -378,6 +378,12 @@ export function preferredRerollOption(options, currency = null) {
     return null;
 }
 
+/** The line under the toolbar that says why the docked walk passed cards over */
+const SKIP_LINE_ID = 'mwi-task-reroll-walk-skips';
+
+/** The longest list of skip reasons the floating panel's finished chip writes out */
+const DONE_REASONS_MAX_LENGTH = 40;
+
 /**
  * What the walk should do about one card.
  *
@@ -547,6 +553,8 @@ class TaskRerollWalk {
         this.manualFor = new Set();
         /** Tasks (with their reroll counts) whose open menu had nothing to press, so this walk leaves them */
         this.refused = new Set();
+        /** The tally whose skip line the player dismissed */
+        this.dismissedSkips = null;
         /** Cards this walk could not press and has passed over, by their key; named in `tally.skipped` */
         this.unpressable = new Set();
         /** Presses on each card's Reroll button that have opened no menu so far */
@@ -2795,9 +2803,12 @@ class TaskRerollWalk {
             return `${this.step.manual ? '👉' : '▶'} ${action}`;
         }
         if (this.state === 'waiting') return '⏳ Walking…';
-        if (this.state === 'stopped') return '⚠ Walk stopped';
+        // The docked button is one narrow line: a count only, with the reasons in the line under the toolbar.
+        // Every card passed over ends as a stop, so that state counts them too
+        const skipped = this.tally.skipped?.length || 0;
+        if (this.state === 'stopped') return skipped ? `⚠ Stopped · ${skipped} skipped` : '⚠ Walk stopped';
         if (this.state === 'idle') return '▶ Reroll walk';
-        return this._doneLabel();
+        return skipped ? `↻ Again · ${skipped} skipped` : '↻ Walk again';
     }
 
     /**
@@ -2827,10 +2838,61 @@ class TaskRerollWalk {
         return this._doneLabel();
     }
 
-    /** @returns {string} A finished walk's label, with how many cards it could not press @private */
+    /**
+     * The floating panel's finished label: how many cards were passed over, and why when that is short enough.
+     * @returns {string}
+     * @private
+     */
     _doneLabel() {
-        const skipped = this.tally.skipped?.length || 0;
-        return skipped ? `↻ Walk again (${skipped} skipped)` : '↻ Walk again';
+        const skipped = this.tally.skipped || [];
+        if (!skipped.length) return '↻ Walk again';
+        const reasons = [...new Set(skipped.map((card) => card.reason))].join(', ');
+        const why = reasons.length <= DONE_REASONS_MAX_LENGTH ? `: ${reasons}` : '';
+        return `↻ Walk again (${skipped.length} skipped${why})`;
+    }
+
+    /**
+     * Why the docked walk passed cards over, as a line under the board's toolbar row: the button has room for
+     * the count alone and a touch screen cannot open its hover. It follows the row rather than joining it (the
+     * game's row is one fixed line), so it wraps without moving the button. Up only while a finished or stopped
+     * walk has skips; a press takes it away.
+     * @private
+     */
+    _renderSkipLine() {
+        const skipped = this.tally.skipped || [];
+        const ended = this.state === 'done' || this.state === 'stopped';
+        const header = document.querySelector(GAME.TASK_PANEL);
+        if (this.widgetMode !== 'toolbar' || !ended || !skipped.length || this.dismissedSkips === this.tally) {
+            this._removeSkipLine();
+            return;
+        }
+        const counts = new Map();
+        for (const { reason } of skipped) counts.set(reason, (counts.get(reason) || 0) + 1);
+        const reasons = [...counts].map(([reason, n]) => (counts.size > 1 ? `${reason} (${n})` : reason));
+        const text = `Skipped ${skipped.length} card${skipped.length === 1 ? '' : 's'}: ${reasons.join(', ')}`;
+
+        let line = document.getElementById(SKIP_LINE_ID);
+        if (!line) {
+            line = document.createElement('div');
+            line.id = SKIP_LINE_ID;
+            line.setAttribute('role', 'status');
+            line.title = 'Press to dismiss';
+            line.style.cssText =
+                'box-sizing:border-box; width:100%; padding:2px 8px; font-size:11px; line-height:16px; ' +
+                `white-space:normal; overflow-wrap:anywhere; cursor:pointer; color:${GAME_COLORS.textDim};`;
+            line.addEventListener('click', () => {
+                this.dismissedSkips = this.tally;
+                this._removeSkipLine();
+            });
+        }
+        if (line.textContent !== text) line.textContent = text;
+        const row = header.closest('[class*="TasksPanel_taskBoardInfo"]') || header;
+        if (row.nextElementSibling !== line) row.after(line);
+    }
+
+    /** @private */
+    _removeSkipLine() {
+        document.getElementById(SKIP_LINE_ID)?.remove();
     }
 
     /**
@@ -3308,6 +3370,7 @@ class TaskRerollWalk {
         // a moment after the gear opened it
         if (done && this.widgetMode !== 'toolbar' && widget.settingsOpen) widget.setSettingsOpen(false);
         this._renderInfo();
+        this._renderSkipLine();
     }
 
     /**
@@ -3492,6 +3555,7 @@ class TaskRerollWalk {
         this.widget = null;
         this.widgetMode = null;
         document.getElementById(CHIP_ID)?.remove();
+        this._removeSkipLine();
     }
 
     /** Take the walk's control and widget off the page and stop listening. */
@@ -3524,6 +3588,7 @@ class TaskRerollWalk {
         this.offered = '';
         this.summaryTally = null;
         this.priorTally = null;
+        this.dismissedSkips = null;
         this.pendingClaim = null;
         this.claimWaits = 0;
         this.pendingGift = null;

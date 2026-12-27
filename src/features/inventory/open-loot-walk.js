@@ -1,6 +1,6 @@
 /**
  * The Open loot walk: a custom inventory tab's chests and crates, each opened at the most it can (the stack, or the
- * keys held). The walk itself is in `tab-walk.js`. A stack is finished when the server answers with `loot_opened`
+ * keys held), the stack worth most first. The walk itself is in `tab-walk.js`. A stack is finished when the server answers with `loot_opened`
  * for its item, and the "Opened Loot" window is closed before the next one.
  */
 
@@ -9,7 +9,7 @@ import webSocketHook from '../../core/websocket.js';
 import { TabWalk } from './tab-walk.js';
 import { closeLootModal, findItemMenu, findOpenButton, setAmount } from './open-loot-game.js';
 import { classifyLootEntries, lootName, openableNow } from '../../utils/open-loot-items.js';
-import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
+import { expectedValueCalculator, treasureTracker } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -90,6 +90,40 @@ export function sellsForMore(hrid) {
     }
 }
 
+/**
+ * Stacks by what they are expected to pay, most first. One whose contents cannot be valued goes last, and equals
+ * keep the tab's order.
+ * @param {Array<{hrid: string}>} items
+ * @returns {Array<{hrid: string}>} A new list
+ */
+export function byWorth(items) {
+    const calculator = expectedValueCalculator();
+    if (!calculator?.isInitialized) return [...items];
+    const worth = new Map();
+    for (const { hrid } of items) {
+        let each = null;
+        try {
+            each = calculator.calculateContainerValue(hrid)?.expectedValue;
+        } catch (error) {
+            console.error('[OpenLootWalk] Chest value failed:', error);
+        }
+        worth.set(hrid, Number.isFinite(each) ? each * openableNow(hrid).count : -1);
+    }
+    return [...items].sort((a, b) => worth.get(b.hrid) - worth.get(a.hrid));
+}
+
+/** The stacks to open and the ones left out, the stack worth most first. @param {Array<string>} entries */
+function classify(entries) {
+    const { items, skipped } = classifyLootEntries(entries);
+    return { items: byWorth(items), skipped };
+}
+
+/** The last opening's two windows: the game's "Opened Loot" and the treasure tracker's figures beside it */
+function closeLastOpening() {
+    closeLootModal();
+    treasureTracker()?.closeOpening?.();
+}
+
 /** Ask the calculator to start (its own setting may be off) and redraw when it can price */
 async function startExpectedValue(walk) {
     const calculator = expectedValueCalculator();
@@ -99,7 +133,11 @@ async function startExpectedValue(walk) {
     } catch (error) {
         console.error('[OpenLootWalk] Expected value start failed:', error);
     }
-    if (walk.active) walk._render();
+    if (!walk.active) return;
+    // The stack already up stays; the ones after it can be ordered now
+    const upNext = walk.index + 1;
+    walk.steps = [...walk.steps.slice(0, upNext), ...byWorth(walk.steps.slice(upNext))];
+    walk._render();
 }
 
 /** The server's answer. It finishes the step only when it names the step's item: whoever pressed Open. */
@@ -129,12 +167,12 @@ export const lootKind = {
     empty: 'Opened 0',
     refusal: () => '',
     nothing: () => 'Nothing here can be opened.',
-    classify: classifyLootEntries,
+    classify,
     now: openableNow,
     findButton: findOpenButton,
     blocked: () => null,
     disabled: (walk) => walk._say(walk.text.disabled),
-    beforePresent: () => closeLootModal(),
+    beforePresent: closeLastOpening,
     begin() {},
     sending() {},
     started: startExpectedValue,

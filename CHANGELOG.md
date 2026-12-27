@@ -64,6 +64,19 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Plan on a scroll chip opens the Scroll Planner with no quantities left over from an earlier plan.
 - The budget calculator's per action cost shows ≥ when it leaves out an input that can't be bought.
 
+### Unknown prices and finished goals read plainly
+
+- The crafting plan says which material has no price instead of showing an infinite craft cost.
+- A piece you already own reads Reached in Equipment Watch, with nothing left to buy listed, and a copy nobody bids for is no longer shown as a sale of 0.
+- The reroll walk's button says how many cards it skipped, and a line below it says why.
+- The alchemy profit line no longer stays behind after you take the item out of the slot.
+
+### Market listings and history
+
+- Your own orders of 100,000 or more below the top 20 of an order book show their listing age instead of ~Unknown.
+- Clearing a Market History of more than 1,000 listings no longer brings some of them back after a sync.
+- Ending a My Listings column sort no longer brings back the row of a listing that has gone.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
@@ -77,7 +90,7 @@ Toollennium keeps a copy of each character's settings for every day you play. Pr
 
 ### Open loot button on custom inventory tabs
 
-Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
+Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches, the stack worth most first. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
 
 ### Skilling Optimizer starts from your loadout and plans alchemy for profit
 

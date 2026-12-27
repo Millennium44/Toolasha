@@ -2364,6 +2364,32 @@ describe('savings vs buying', () => {
         expect(text).toContain('-');
     });
 
+    test('a material nobody sells reads as an unknown cost with its name, never ∞ or ?/ea', () => {
+        state.plan = craftPlan({
+            unitCost: Infinity,
+            totalCost: Infinity,
+            craftCost: Infinity,
+            buyPrice: null,
+            unpriced: ['Holy Sprout'],
+            children: [
+                {
+                    strategy: 'buy',
+                    itemHrid: '/items/holy_sprout',
+                    itemName: 'Holy Sprout',
+                    quantity: 5,
+                    unitCost: Infinity,
+                    totalCost: Infinity,
+                    children: [],
+                },
+            ],
+        });
+        const text = buildPlanUI('/actions/crafting/wooden_bow').textContent;
+        expect(text).toContain('Craft cost: unknown');
+        expect(text).toContain('Craft cost is unknown: no price for Holy Sprout.');
+        expect(text).toContain('Total still to buyunknown');
+        expect(text).not.toMatch(/∞|\?\/ea|Optimal:/);
+    });
+
     test('an unpriced product or input says so and never shows a partial figure', () => {
         state.plan = craftPlan({ buyPrice: null });
         let text = savingsText(buildPlanUI('/actions/crafting/wooden_bow'));
