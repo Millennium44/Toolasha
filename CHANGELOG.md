@@ -23,8 +23,9 @@ Read books and Open loot now go through a tab in the order you see when your inv
 ### Works alongside TrialMaxxing
 
 - With both on, the guild Members table shows and sorts all its columns, the Trials tab keeps the payout box, and our sign-up list shows when theirs is empty.
-- What it projects for a trial is never recorded as a real result.
-- Chat history and chat tabs keep working around its Guild Network tab: nothing from it is saved as guild chat, and your history is there when you go back.
+- What it projects is never recorded as a real result, and our trial boxes stay out of its own tab, which no longer jumps up.
+- Chat history and chat tabs keep working around its Guild Network tab, and nothing from it is saved as guild chat.
+- "Next board" on the leaderboard finds the tab, and one Escape closes only its popup, not our panel too.
 - On a phone, the box under each trial no longer breaks words.
 
 ### Right-clicking beside an ability icon
