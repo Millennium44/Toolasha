@@ -127,6 +127,10 @@ In dungeons your build clears every time, the Upgrade tab's profit ± is several
 
 A line at the bottom of the Toollennium settings opens the game's gift window with Millennium44 filled in. You press Next yourself.
 
+### Simulators show a truer time left
+
+The time left on Lab Simulator and Combat Simulator runs no longer reads about half of what it really is when several simulations run at once.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.

@@ -16,6 +16,9 @@
  * it claim another ten minutes. Averaging the two gives an estimate that moves
  * when the run's character changes without lurching on every step.
  *
+ * Both are kept as time per share of the run, never as speed. Sims run several at a time and finish in bursts,
+ * and a gap of a few milliseconds is an enormous speed: averaging speeds showed about half the real time left.
+ *
  * ## Why it says nothing at first
  *
  * The first second of a run is mostly workers starting, and a percent or two of
@@ -52,6 +55,9 @@ export function formatEta(remainingMs) {
     return mins ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
+/** Share of a run the recent pace looks back over when its steps are small */
+const RECENT_SHARE = 0.05;
+
 /**
  * Track a run's pace and estimate what is left of it.
  *
@@ -60,7 +66,7 @@ export function formatEta(remainingMs) {
  *
  * @param {Object} [options] - Overrides
  * @param {Function} [options.now] - Clock, for tests
- * @param {number} [options.smoothing] - EWMA weight on the newest pace reading
+ * @param {number} [options.smoothing] - Weight on the newest step at most; small steps weigh less
  * @param {number} [options.minElapsedMs] - Stay quiet until the run is this old
  * @param {number} [options.minFraction] - Stay quiet until this much is done
  * @returns {{update: Function, updateRemaining: Function, elapsedMs: Function}} Tracker
@@ -74,7 +80,9 @@ export function createEtaTracker({
     const start = now();
     let lastAt = start;
     let lastFraction = 0;
-    let recentRate = null;
+    // The last few steps as faded sums: the time they took and the share of the run they covered
+    let recentMs = 0;
+    let recentShare = 0;
     // `updateRemaining`'s shown estimate and when it was taken
     let shownMs = null;
     let shownAt = start;
@@ -131,20 +139,22 @@ export function createEtaTracker({
             const stepFraction = done - lastFraction;
             // Only real forward movement carries pace; a repeated percentage
             // would otherwise read as the run having stalled
-            if (stepMs > 0 && stepFraction > 0) {
-                const instant = stepFraction / stepMs;
-                recentRate = recentRate === null ? instant : recentRate + smoothing * (instant - recentRate);
+            if (stepMs >= 0 && stepFraction > 0) {
+                // A run of many small steps looks back over more of them, so the window spans several bursts
+                const keep = Math.max(1 - smoothing, Math.exp(-stepFraction / RECENT_SHARE));
+                recentMs = keep * recentMs + stepMs;
+                recentShare = keep * recentShare + stepFraction;
                 lastAt = at;
                 lastFraction = done;
             }
 
             if (done >= 1) return { elapsedMs, remainingMs: 0, text: '' };
-            if (!recentRate || elapsedMs < minElapsedMs || done < minFraction) {
+            if (!(recentShare > 0) || elapsedMs < minElapsedMs || done < minFraction) {
                 return { elapsedMs, remainingMs: null, text: 'estimating…' };
             }
 
-            const rate = (recentRate + done / elapsedMs) / 2;
-            const remainingMs = (1 - done) / rate;
+            const pace = (recentMs / recentShare + elapsedMs / done) / 2;
+            const remainingMs = (1 - done) * pace;
             return { elapsedMs, remainingMs, text: `~${formatEta(remainingMs)} left` };
         },
     };
