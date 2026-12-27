@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Badges keep up with the inventory
+
+- Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.
+- Item price badges show when the game loads even with Inventory Sort off.
+- Items above your Alchemy level stay dimmed when you use the item picker's filter.
+- Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
+- A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
+
 ### Effective DPS and time at low health in the Combat Sim
 
 - Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.

@@ -16,6 +16,8 @@ class AlchemyItemDimming {
     constructor() {
         this.unregisterObserver = null; // Unregister function from centralized observer
         this.unregisterReady = null;
+        this.menuObserver = null;
+        this.watchedMenu = null;
         this.isActive = false;
         this.isInitialized = false;
     }
@@ -51,11 +53,28 @@ class AlchemyItemDimming {
     }
 
     /**
+     * Watch the open menu's contents. Typing in its filter box draws tiles inside a menu that stays
+     * mounted, so a watcher that only sees the menu appear never dims the ones that come back.
+     * @param {HTMLElement|null} menu - The open menu, or null to stop watching
+     */
+    watchMenu(menu) {
+        if (menu === this.watchedMenu) return;
+        this.menuObserver?.disconnect();
+        this.menuObserver = null;
+        this.watchedMenu = menu;
+        if (!menu) return;
+        // Children only: dimming writes classes and styles, and must not wake itself
+        this.menuObserver = new MutationObserver(() => this.processAlchemyItems());
+        this.menuObserver.observe(menu, { childList: true, subtree: true });
+    }
+
+    /**
      * Process all items in the alchemy panel
      */
     processAlchemyItems() {
         // Check if alchemy panel is open
         const alchemyPanel = findAlchemizeMenu();
+        if (this.isInitialized) this.watchMenu(alchemyPanel);
         if (!alchemyPanel) {
             return;
         }
@@ -134,6 +153,8 @@ class AlchemyItemDimming {
                 this.unregisterReady();
                 this.unregisterReady = null;
             }
+
+            this.watchMenu(null);
 
             // Remove all dimming effects
             const dimmedItems = document.querySelectorAll('.mwi-alchemy-dimmed');

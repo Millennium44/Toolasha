@@ -72,6 +72,7 @@ import {
     updateParty,
     removeParty,
     usableMembers,
+    withoutOwnCharacter,
 } from './party-saved.js';
 import { tuneTemplate, clearTunerCache } from './party-template-tuner.js';
 import { readHoursBox } from './sim-hours-input.js';
@@ -1089,7 +1090,14 @@ export class PartyFinderTab {
             const id = this._lockMode.slice('saved:'.length);
             const party = this._saved.parties.find((p) => p.id === id);
             if (party) {
-                const { members, skipped } = usableMembers(party);
+                const usable = usableMembers(party);
+                const { skipped } = usable;
+                const you = this._resolveSelf();
+                const { members, note } = withoutOwnCharacter(
+                    usable.members,
+                    !you || you.isLive ? dataManager.characterData?.character?.name : null
+                );
+                if (note) prefix = `In "${party.name}", ${note} `;
                 const ids = savedMemberIds(party, members);
                 const picks = this._savedPicks(party, members);
                 const rows = members.map((member, index) => {
@@ -2173,9 +2181,16 @@ export class PartyFinderTab {
     _loadSavedPartyInEditor(party) {
         const editor = this.host?._editor;
         if (!editor?.loadParty) return false;
-        const { members, skipped } = usableMembers(party);
+        const usable = usableMembers(party);
+        const { skipped } = usable;
+        const { members, note } = withoutOwnCharacter(usable.members, dataManager.characterData?.character?.name);
         if (!members.length) {
-            this._savedPartyNote(`"${party.name}" has no member this version can load.`, true);
+            this._savedPartyNote(
+                note
+                    ? `"${party.name}" has nobody else to load: ${note}`
+                    : `"${party.name}" has no member this version can load.`,
+                true
+            );
             return false;
         }
         if (1 + members.length > DUNGEON_MAX_PARTY) {
@@ -2196,8 +2211,8 @@ export class PartyFinderTab {
             { selfIsLive: true, note: `From the saved party "${party.name}"` }
         );
         this._savedPartyNote(
-            `Loaded "${party.name}" into the editor.${skipped.length ? ` ${skipped.join(', ')} could not be loaded.` : ''}`,
-            skipped.length > 0
+            `Loaded "${party.name}" into the editor.${skipped.length ? ` ${skipped.join(', ')} could not be loaded.` : ''}${note ? ` ${note}` : ''}`,
+            skipped.length > 0 || Boolean(note)
         );
         this.host._switchTab?.('configure');
         return true;
