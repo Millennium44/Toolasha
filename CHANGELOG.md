@@ -36,9 +36,20 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The combat statistics window can be moved and resized, and updates while it is open.
 - Buy Missing Materials says when there is nothing to buy, and why.
 
+### Guild fights nobody measured say so
+
+- A combat trial with no measured damage now says it is not projectable. The old tier guess, and the "If it started now" line, came from a damage bonus read as damage.
+- The per-player panel and its copied text no longer rank members by the same made-up estimate.
+
+### Consumables panel fixes
+
+- It no longer tells you to buy labyrinth supplies for full capacity when your run history could not be read for a moment.
+- The idle plan's refill cost follows your Buy setting, like the other rows.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
+- Nor is one that was cut short, by another tab that had lost its storage connection.
 - Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
 - Back Up Everything now says when the file holds your GitHub token or sync passphrase.
 
