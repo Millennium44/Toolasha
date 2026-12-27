@@ -114,7 +114,14 @@ function watchIcons(panel) {
     if (panel === watchedPanel || !unregisterHandler || typeof MutationObserver === 'undefined') return;
     iconObserver?.disconnect();
     watchedPanel = panel;
-    iconObserver = new MutationObserver(() => scheduleRefresh());
+    iconObserver = new MutationObserver((mutations) => {
+        // The +N is the previous item's: it goes before the next paint, and the refresh draws the new one
+        for (const { target } of mutations) {
+            const itemDiv = target.closest('svg')?.parentElement?.parentElement;
+            itemDiv?.querySelector(`.${OVERLAY_CLASS}`)?.remove();
+        }
+        scheduleRefresh();
+    });
     iconObserver.observe(panel, { subtree: true, attributes: true, attributeFilter: ['href', 'xlink:href'] });
 }
 

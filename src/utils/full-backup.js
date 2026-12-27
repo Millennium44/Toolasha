@@ -989,11 +989,18 @@ export async function exportEverything() {
 }
 
 /**
- * Repairs that run once over a stored record, then leave a marker beside it: store → record key → marker key. The
- * keys are repeated from `features/combat/dungeon-tracker-storage.js`, which a module of utils cannot import;
- * its restore test pins them.
+ * Repairs that run once over a stored record, then leave a marker beside it: store → the record's key and its
+ * marker's, a match in the first (a character id) carried into the second. The keys are repeated from
+ * `features/combat/dungeon-tracker-storage.js` and `features/networth/networth-history.js`, which a module of utils
+ * cannot import; their restore tests pin them.
+ *
+ * Only repairs that change nothing on data they already ran over belong here. The leaderboard's `playerXPLegacyPurged`
+ * does not: its purge also matches series that are real today.
  */
-const ONE_TIME_REPAIRS = { unifiedRuns: { allRuns: 'allRunsDateOrderRepairedAt' } };
+const ONE_TIME_REPAIRS = {
+    unifiedRuns: [{ record: /^allRuns$/, marker: 'allRunsDateOrderRepairedAt' }],
+    networthHistory: [{ record: /^networthSeries_(.+)_\d{4}-\d{2}$/, marker: 'networthMarkerRepair_$1' }],
+};
 
 /**
  * Set before a backup restore writes its first store and cleared once its caller has recorded it for sync and said
@@ -1177,10 +1184,11 @@ export async function importEverything(payload, options = {}) {
  * @returns {Array<string>} The marker keys to delete with the write
  */
 function outdatedRepairMarkers(storeName, entries, leftOut) {
-    return Object.entries(ONE_TIME_REPAIRS[storeName] ?? {})
-        .filter(([record, marker]) => Object.hasOwn(entries, record) && !Object.hasOwn(entries, marker))
-        .map(([, marker]) => marker)
-        .filter((marker) => !leftOut.has(marker));
+    const markers = new Set();
+    for (const { record, marker } of ONE_TIME_REPAIRS[storeName] ?? []) {
+        for (const key of Object.keys(entries)) if (record.test(key)) markers.add(key.replace(record, marker));
+    }
+    return [...markers].filter((marker) => !Object.hasOwn(entries, marker) && !leftOut.has(marker));
 }
 
 /**

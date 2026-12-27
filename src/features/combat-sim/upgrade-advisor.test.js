@@ -222,7 +222,6 @@ const {
     estimateUpgradeSims,
     closeCallRows,
     resimCloseCallRows,
-    alignResimMetrics,
     RESIM_MAX_ROWS,
     RESIM_MIN_BUDGET_MS,
     applyCandidateToDTO,
@@ -3675,15 +3674,9 @@ describe('close-call re-sims', () => {
             for (const r of resimmed) {
                 const gain = r.metrics.dps - result.baseline.dps;
                 expect(Math.sign(gain)).toBe(Math.sign(r.deltas.dps));
-                expect(gain).toBeCloseTo(r.candidate.upgradeLevel - 5);
+                expect(gain).toBeCloseTo(r.candidate.upgradeLevel - 5, 0);
+                expect((gain / result.baseline.dps) * 100).toBeCloseTo(r.deltas.dps, 8);
             }
-            expect(
-                alignResimMetrics(
-                    { dps: 990, deathsPerHour: 0 },
-                    { dps: 980, deathsPerHour: 2 },
-                    { dps: 1000, deathsPerHour: 1 }
-                )
-            ).toEqual({ dps: 1010, deathsPerHour: 0 });
         });
 
         test('a re-simmed row’s time to afford divides by the table’s profit rate, as every other row’s does', async () => {

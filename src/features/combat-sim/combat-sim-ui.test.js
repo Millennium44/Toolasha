@@ -12262,6 +12262,9 @@ describe('Re-sim close calls', () => {
         expect(chip).toContain('data-stopped-early');
         expect(chip).toContain('ruled out early');
         expect(chip).toContain('6h quick run');
+        const close = upgradeRowNotesHtml({ candidate: { type: 'tier' }, closeCall: ['dps', 'xp'] });
+        expect(close).toMatch(/data-close-call title="Too close to call on gold per DPS, EXP: .*>close</);
+        expect(upgradeRowNotesHtml({ candidate: { type: 'tier' } })).not.toContain('data-close-call');
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'separated' })).toMatch(/No close calls/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'time-cap' })).toMatch(/time limit/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'stopped' })).toMatch(/Stop came first/);

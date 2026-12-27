@@ -64,6 +64,112 @@ export function hasUncertainProfit(metrics) {
     return Boolean(metrics?.unpriced?.length || metrics?.unpricedCost?.length || metrics?.estimatedCost?.length);
 }
 
+/** A list of metrics records as one, each weighted by its hours: rates averaged, name lists joined */
+function poolMetrics(records, weights) {
+    const pooled = {};
+    for (const key of new Set(records.flatMap((record) => Object.keys(record)))) {
+        const values = records.map((record) => record[key]);
+        const sample = values.find((value) => value != null);
+        if (Array.isArray(sample)) {
+            pooled[key] = [...new Set(values.flatMap((value) => value || []))];
+        } else if (sample && typeof sample === 'object') {
+            pooled[key] = poolMetrics(
+                values.map((value) => value || {}),
+                weights
+            );
+        } else {
+            // A rate one stretch did not see at all is 0 there
+            pooled[key] = values.reduce((sum, value, i) => sum + weights[i] * (value ?? 0), 0);
+        }
+    }
+    return pooled;
+}
+
+/** The gold moving through a run per hour, which profit's error is a share of */
+const goldScale = (metrics) =>
+    profitScale({ profit: metrics.profitPerHour, revenue: metrics.revenuePerHour, cost: metrics.costPerHour });
+
+/**
+ * A candidate's stretches as one measurement. Each stretch was paired with a baseline of its own hours and seed, so
+ * the stretches are independent and their errors add in quadrature, by hours. A metric counts as measured from the
+ * time chunks only when every stretch measured it.
+ * @param {Array<{hours: number, metrics: Object, base: Object, noise: Object, deaths: {baseline: number, upgraded: number}}>} parts
+ * @returns {{hours: number, metrics: Object, base: Object, noise: Object, deaths: Object}}
+ */
+export function poolStretches(parts) {
+    if (parts.length === 1) return parts[0];
+    const hours = parts.reduce((sum, part) => sum + part.hours, 0);
+    const weights = parts.map((part) => part.hours / hours);
+    const pairedBy = {};
+    const noise = { pairedBy };
+    for (const key of ['dps', 'xp', 'profit', 'encounters', 'deaths']) {
+        noise[key] = Math.hypot(...parts.map((part, i) => weights[i] * part.noise[key]));
+        pairedBy[key] = parts.every((part) => part.noise.pairedBy?.[key] === true);
+    }
+    const deaths = {
+        baseline: parts.reduce((sum, part) => sum + (Number(part.deaths.baseline) || 0), 0),
+        upgraded: parts.reduce((sum, part) => sum + (Number(part.deaths.upgraded) || 0), 0),
+    };
+    // Rare deaths are judged on the counts, so their error is the counts' own, as for a single run
+    if (!pairedBy.deaths && deaths.baseline + deaths.upgraded > 0) {
+        noise.deaths = (Math.sqrt(deaths.baseline + deaths.upgraded) / (deaths.baseline || deaths.upgraded)) * 100;
+    }
+    const base = poolMetrics(
+        parts.map((part) => part.base),
+        weights
+    );
+    // Profit's error is a share of the gold in its own stretch: added up as gold
+    noise.profit =
+        Math.hypot(...parts.map((part, i) => weights[i] * part.noise.profit * goldScale(part.base))) / goldScale(base);
+    return {
+        hours,
+        metrics: poolMetrics(
+            parts.map((part) => part.metrics),
+            weights
+        ),
+        base,
+        noise,
+        deaths,
+    };
+}
+
+/** Rates a run's gain on is a share of, so another baseline moves the figure and not the share */
+const SHARED_RATES = { dps: 'dps', xp: 'xpPerHour', encounters: 'encountersPerHour' };
+
+/**
+ * A measurement read against another baseline than the one it was paired with: the figures the paired runs differ by,
+ * on `table`. Every reader then takes `metrics` against that one baseline, and rows paired with different baselines
+ * (a stopped row's few hours, a finished one's all, a re-simmed one's more) compare on one scale.
+ *
+ * DPS, EXP and encounters keep the percentage they were measured at, error included. Profit keeps its gold per hour,
+ * since its baseline can be anything down to a loss, and its error the gold it stands for. Deaths keep their
+ * difference; counts never go below 0.
+ * @param {Object} measured - From {@link poolStretches} or a single run
+ * @param {Object} table - The baseline metrics to read it against
+ * @returns {Object} A measurement whose `base` is `table`, and `paired` the baseline it was measured against
+ */
+export function onBaseline(measured, table) {
+    const { metrics, base, noise } = measured;
+    if (base === table) return measured;
+    const moved = { ...metrics };
+    const error = { ...noise };
+    const shifted = (name) => {
+        const value = table[name] + (metrics[name] - base[name]);
+        return Number.isFinite(value) ? value : metrics[name];
+    };
+    for (const name of Object.values(SHARED_RATES)) {
+        moved[name] =
+            base[name] > 0 && table[name] > 0 ? table[name] * (metrics[name] / base[name]) : Math.max(0, shifted(name));
+    }
+    for (const name of ['profitPerHour', 'revenuePerHour', 'costPerHour']) moved[name] = shifted(name);
+    error.profit = (noise.profit * goldScale(base)) / goldScale(table);
+    moved.deathsPerHour = Math.max(0, shifted('deathsPerHour'));
+    if (base.deathsPerHour > 0 && table.deathsPerHour > 0) {
+        error.deaths = (noise.deaths * base.deathsPerHour) / table.deathsPerHour;
+    }
+    return { ...measured, metrics: moved, base: table, noise: error, paired: base };
+}
+
 /**
  * Whether a short run shows a candidate cannot be a gain on any axis.
  *
@@ -98,13 +204,8 @@ export function isClearLoser({ row, base, fullBaseline, playerHrid }) {
     if (!(best('dps') < 0) || !(best('xp') < 0) || !(best('encounters') <= 0)) return false;
 
     // Profit's error is a share of the gold moving through the fight, not of the net profit
-    const scale = profitScale({
-        profit: base.metrics.profitPerHour,
-        revenue: base.metrics.revenuePerHour,
-        cost: base.metrics.costPerHour,
-    });
     const gold = row.metrics.profitPerHour - base.metrics.profitPerHour;
-    if (!(gold + EARLY_STOP_SIGMAS * (row.noise.profit / 100) * scale < 0)) return false;
+    if (!(gold + EARLY_STOP_SIGMAS * (row.noise.profit / 100) * goldScale(base.metrics) < 0)) return false;
 
     // Only a build that does not die is judged: with deaths to reduce, a quick run is not trusted to rule one out
     if (!fullBaseline || Number(fullBaseline.deaths?.[playerHrid]) > 0) return false;

@@ -2613,6 +2613,14 @@ export function getTeaBuffDescription(teaHrid, drinkConcentration = 0) {
             case '/buff_types/action_level':
                 descriptions.push(formatBuffWithDC(scaledValue, dcBonus, ' action lvl', false));
                 break;
+            case '/buff_types/alchemy_success': {
+                // Catalytic Tea: the game sends this one as a ratioBoost
+                const ratio = buff.ratioBoost || 0;
+                descriptions.push(
+                    formatBuffWithDC(ratio * dcMultiplier * 100, ratio * drinkConcentration * 100, '% success', true)
+                );
+                break;
+            }
             default:
                 if (buff.typeHrid.endsWith('_level')) {
                     const skill = buff.typeHrid.match(/\/buff_types\/(\w+)_level/)?.[1];

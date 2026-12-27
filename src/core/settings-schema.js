@@ -1844,6 +1844,7 @@ export const settingsGroups = {
                 tiers: [
                     { value: 'philo', label: 'Philo' },
                     { value: 'speed', label: 'Speed' },
+                    { value: 'wisdom', label: 'Wisdom' },
                 ],
                 disabledBy: 'enhanceSim_autoDetect',
             },

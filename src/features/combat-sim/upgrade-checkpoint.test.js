@@ -46,6 +46,7 @@ const {
     describeCheckpointMismatch,
     isResumableCheckpoint,
     loadCheckpoint,
+    resumableRows,
 } = await import('./upgrade-checkpoint.js');
 
 const KEY = 'combatSimUpgradeCheckpoint_101';
@@ -209,6 +210,13 @@ describe('the writer', () => {
         // Infinity survives (IndexedDB stores by structured clone)
         expect(saved.rows[0][1].goldPer.dps).toBe(Infinity);
         expect(writer.status).toBe('saved');
+    });
+
+    test('a resumed run takes over every row but the combat levels', () => {
+        const candidates = [{ type: 'tier' }, { type: 'combat_level' }, { type: 'house' }];
+        const rows = [2, 1, 0].map((index) => [index, { candidate: candidates[index] }]);
+        expect(resumableRows({ candidates, rows }).map(([index]) => index)).toEqual([2, 0]);
+        expect(resumableRows({ candidates })).toEqual([]);
     });
 
     test('the baseline lands at once, and a row after a quiet spell does too: a reload right after loses nothing', async () => {

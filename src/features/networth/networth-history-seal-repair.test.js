@@ -363,6 +363,75 @@ describe('the seal scroll step the 3.92.0 widening left unmarked', () => {
         expect(repairDone()).toBe(true);
         expect(networthHistory.getHistory()[2].marker.step).toBe(SEALS);
     });
+
+    test.each([
+        ['the month of history', SERIES_KEY],
+        ['the map of the jump', `networthMovers_${CID}_${T_CUR}`],
+    ])('%s could not be read: not recorded as nothing to repair, and marked next load', async (_name, damaged) => {
+        seed(theJump());
+        const real = storageMock.getMany.getMockImplementation();
+        // What the storage answers for a key whose read failed
+        storageMock.getMany.mockImplementation(async (keys) => {
+            const read = await real(keys);
+            if (read.has(damaged)) read.set(damaged, null);
+            return read;
+        });
+        try {
+            await load();
+        } finally {
+            storageMock.getMany.mockImplementation(real);
+        }
+        expect(repairDone()).toBe(false);
+        await load();
+        expect(repairDone()).toBe(true);
+        expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+    });
+
+    test('a stored state that never reads does not hold back a jump the maps show', async () => {
+        seed(theJump());
+        const real = storageMock.tryGet.getMockImplementation();
+        storageMock.tryGet.mockImplementation(async (key, name) =>
+            key === `networthMarkerState_${CID}` ? null : real(key, name)
+        );
+        try {
+            await load();
+        } finally {
+            storageMock.tryGet.mockImplementation(real);
+        }
+        expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+        expect(repairDone()).toBe(true);
+    });
+
+    // Another device widened first; this one's old-build readings came after it, then its own upgrade (the jump)
+    test.each([1, 3])('%i widened readings of another device before the old ones: not marked', async (count) => {
+        const jump = theJump();
+        const other = Array.from({ length: count }, (_, i) =>
+            point(T_BEFORE - (count - i) * HOUR, BASE - 2_000_000 + SEALS)
+        );
+        seed({ ...jump, points: [...other, ...jump.points] });
+        await load();
+        expect(networthHistory.getHistory().some((p) => p.marker)).toBe(false);
+        expect(repairDone()).toBe(true);
+        // The drop to the old readings stays cancelled by the rise: no lasting loss
+        const g = networthHistory.getGrowthHistory();
+        expect(g.find((p) => p.t === T_CUR).total - g[0].total).toBe(EARNED + 2_000_000);
+    });
+
+    test('own readings whose maps retention dropped, small dips included, still get the jump marked', async () => {
+        const jump = theJump();
+        const own = [5, 4, 3, 2, 1].map((h) => point(T_BEFORE - h * HOUR, BASE - 2_000_000 - (h % 2) * 5_000_000));
+        seed({ ...jump, points: [...own, ...jump.points] });
+        await load();
+        expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+    });
+
+    test('a map that is gone for good does not hold back a jump the others show', async () => {
+        seed(theJump());
+        storageMock.store.delete(`networthMovers_${CID}_${T_BEFORE}`);
+        await load();
+        expect(networthHistory.getHistory().find((p) => p.t === T_CUR).marker.step).toBe(SEALS);
+        expect(repairDone()).toBe(true);
+    });
 });
 
 describe('no labyrinth token held, so nothing proves the old rule', () => {
@@ -603,6 +672,24 @@ describe('a device that upgrades straight from a pre-3.92 build after the releas
         expect(networthHistory.getHistory().filter((p) => p.marker)).toHaveLength(1);
         expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(SEALS);
         expect(growth().at(-1)).toBe(COINS);
+    });
+
+    test('a stored state that could not be read is not an answer: nothing recorded, and marked next load', async () => {
+        vi.setSystemTime(new Date(NOW_IN_WINDOW));
+        seedOldBuild();
+        const [get, tryGet] = [storageMock.get.getMockImplementation(), storageMock.tryGet.getMockImplementation()];
+        const damaged = `networthMarkerState_${CID}`;
+        storageMock.get.mockImplementation(async (key, ...rest) => (key === damaged ? rest[1] : get(key, ...rest)));
+        storageMock.tryGet.mockImplementation(async (key, name) => (key === damaged ? null : tryGet(key, name)));
+        try {
+            await open(null);
+        } finally {
+            storageMock.get.mockImplementation(get);
+            storageMock.tryGet.mockImplementation(tryGet);
+        }
+        expect(repairDone()).toBe(false);
+        await open(live());
+        expectWidenedReadingMarked();
     });
 
     test('an older state stored before the release: the reading marks itself and the repair adds nothing', async () => {

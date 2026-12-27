@@ -108,4 +108,43 @@ describe('reading monster names off the battle panel', () => {
         listeners.battle_updated(tick(11, { 1: { cHP: 250, mHP: 300 } }));
         expect(panel.reads).toBe(1);
     });
+
+    /** The wave before the one nothing announces: one named Eyes, hit once */
+    const announcedFight = (battleId) => {
+        listeners.new_battle({
+            combatStartTime: '2026-12-14T03:00:00Z',
+            players: [{ name: 'Ann' }],
+            monsters: { 0: { name: 'Eyes', currentHitpoints: 900, combatDetails: { maxHitpoints: 900 } } },
+        });
+        listeners.battle_updated(hit(battleId, 1, 850, 900));
+    };
+    const hit = (battleId, swings, cHP, mHP) => ({
+        battleId,
+        pMap: { 0: { cHP: 1000, mHP: 1000, cMP: 500, atkCounter: swings, isAutoAtk: true } },
+        mMap: { 0: { cHP, mHP, dmgCounter: swings } },
+    });
+    const damageBy = () =>
+        Object.fromEntries(tracker.damageBreakdown().enemies.map((enemy) => [enemy.name, enemy.damage]));
+
+    test('a wave a reconnect joined without its new_battle is not filed under the last wave’s monster', () => {
+        announcedFight(7);
+        panel.names = { 0: 'Veyes' };
+        listeners.battle_updated(hit(8, 2, 5000, 5000));
+        listeners.battle_updated(hit(8, 3, 4000, 5000));
+
+        expect(damageBy()).toEqual({ Eyes: 50, Veyes: 1000 });
+        // The new monster's bar is not taken for the old one's either
+        expect(tracker.damageBreakdown().enemies.find((enemy) => enemy.name === 'Eyes').maxHP).toBe(900);
+    });
+
+    test('nor when the last fight kept its battle id, as every labyrinth room does', () => {
+        announcedFight(1);
+        // A second fight announced under the same id: its first tick moves no id
+        announcedFight(1);
+        panel.names = { 0: 'Veyes' };
+        listeners.battle_updated(hit(2, 2, 5000, 5000));
+        listeners.battle_updated(hit(2, 3, 4000, 5000));
+
+        expect(damageBy()).toEqual({ Eyes: 100, Veyes: 1000 });
+    });
 });
