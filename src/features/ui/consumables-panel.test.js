@@ -2439,6 +2439,91 @@ describe('the labyrinth burn trend', () => {
         expect(text).not.toContain('F4');
     });
 
+    describe('do extra beacons pay', () => {
+        const TOKEN = '/items/labyrinth_token';
+        const DAY = 86_400_000;
+        const run = (day, beacons, tokens) => ({
+            ...ledgerRun({ key: new Date(day * DAY).toISOString() }),
+            endedAt: (day + 1) * DAY,
+            floors: {
+                11: {
+                    shrouds: 0,
+                    beacons,
+                    spent: { shroud: 0, beacon: beacons },
+                    partial: false,
+                    gain: { loot: { [TOKEN]: tokens }, torch: 10, chests: 6 },
+                },
+            },
+        });
+        const runs = Array.from({ length: 12 }, (_, i) => run(20000 - i, 2 + (i % 2), (i % 2 ? 60 : 20) + (i % 3)));
+        const block = () => consumablesPanel.bodyEl.querySelector('.mwi-lab-beacon-payoff');
+        let previousBridge;
+        const calculator = (over = {}) => ({
+            isInitialized: true,
+            initialize: vi.fn(async () => true),
+            resolveLabyrinthValue: () => ({ value: 1000 }),
+            calculateExpectedValue: () => null,
+            ...over,
+        });
+        beforeEach(() => {
+            previousBridge = window.Toolasha;
+            window.Toolasha = { Market: { expectedValueCalculator: calculator() } };
+            for (const hrid of SUPPLIES) game.prices[hrid] = { ask: 100, bid: 90 };
+        });
+        afterEach(() => {
+            window.Toolasha = previousBridge;
+            consumablesPanel._beaconDetails = false;
+        });
+
+        test('nothing recorded yet says what is needed', async () => {
+            await draw([ledgerRun({ key: 'a' })]);
+            expect(block().textContent).toContain('Nothing recorded yet.');
+            expect(block().querySelector('button')).toBeNull();
+        });
+
+        test('the verdict is text on screen, and a press shows the figures', async () => {
+            await draw(runs);
+            expect(block().textContent).toContain('Floor 11: 3 beacons instead of 2 gained about +');
+            expect(block().textContent).toContain('over 6 and 6 runs: worth it.');
+            expect(block().textContent).not.toContain('Runs by beacons used');
+            block().querySelector('button').click();
+            expect(block().textContent).toContain('Runs by beacons used: 2 (6 runs), 3 (6 runs)');
+            expect(block().textContent).toContain('Beacons +1.0');
+            expect(block().querySelectorAll('[title]')).toHaveLength(0);
+        });
+
+        test('a price that is only an estimate is said', async () => {
+            await draw(runs);
+            expect(block().textContent).not.toContain('estimates');
+            game.prices[SUPPLIES[2]] = { ask: 100, bid: 90, askEstimated: true };
+            consumablesPanel._render();
+            expect(block().textContent).toContain('Some of these prices are estimates');
+        });
+
+        test('floors with one count only, and the floors left out, are said', async () => {
+            const partial = run(20001, 3, 1);
+            partial.floors[11].partial = true;
+            const old = run(20002, 3, 1);
+            delete old.floors[11].gain;
+            await draw([old, partial, run(20000, 3, 60)]);
+            expect(block().textContent).toContain('Floor 11: only one beacon count used on each floor so far');
+            block().querySelector('button').click();
+            expect(block().textContent).toContain('Floors left out: 1 not watched from the first room');
+            expect(block().textContent).toContain('1 recorded without loot');
+        });
+
+        test('a calculator that is not up yet is started once, and gives no verdict', async () => {
+            const cold = calculator({ isInitialized: false, initialize: vi.fn(() => new Promise(() => {})) });
+            window.Toolasha.Market.expectedValueCalculator = cold;
+            consumablesPanel._evStarting = false;
+            await draw(runs);
+            consumablesPanel._render();
+            expect(block().textContent).toContain('not clear yet (something gained or used has no price)');
+            expect(cold.initialize).toHaveBeenCalledTimes(1);
+            consumablesPanel._evStarting = false;
+        });
+    });
+
     test('the rush-floor verdict refuses one stale gear cohort against current snapshots', async () => {
         const previousBridge = window.Toolasha;
         window.Toolasha = {

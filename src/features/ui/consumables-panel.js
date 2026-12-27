@@ -148,6 +148,14 @@ import {
     floorSummary,
     recordedFloorNumbers,
 } from '../combat/labyrinth-run-ledger-math.js';
+import {
+    beaconPayoff,
+    bandName,
+    lootPriceFrom,
+    payoffSentence,
+    MIN_PAYOFF_RUNS,
+    PAIR_DAYS,
+} from '../combat/labyrinth-beacon-payoff.js';
 import { labCapacity, labPerRunNeed, labShortfall } from '../combat/labyrinth-stock-target.js';
 import { labyrinthPickedCrates } from '../../utils/labyrinth-session.js';
 import { rushFloorVerdict } from '../combat/labyrinth-rush-floor-verdict.js';
@@ -159,7 +167,7 @@ import { estimateFillSeconds } from '../../utils/order-book.js';
 import { openShoppingList } from './consumables-shopping-list.js';
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
 import { calculatePlayerStats } from '../combat-stats/combat-stats-calculator.js';
-import { missingMaterialsButton, queueLengthEstimator } from '../../utils/bundle-bridge.js';
+import { expectedValueCalculator, missingMaterialsButton, queueLengthEstimator } from '../../utils/bundle-bridge.js';
 import { DUNGEON_CHEST_CHEST_KEYS, DUNGEON_CHEST_ENTRY_KEYS } from '../../utils/dungeon-keys.js';
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
 import { readScoped, readScopedChecked, writeScoped, characterKey } from '../../utils/character-key.js';
@@ -481,6 +489,8 @@ class ConsumablesPanel {
         this._labFightAttemptsOwner = null;
         /** The storage key `_ledgerRuns` was read under, which says whose runs they are */
         this._ledgerKey = null;
+        /** Whether the beacon payoff lines show the figures behind them */
+        this._beaconDetails = false;
         /** Same purpose as `_idlePinsGeneration`, for `_refreshStoredReadings()` */
         this._storedReadingsGeneration = 0;
         // The entry key's buy-versus-craft costing lives in utils/dungeon-party-keys.js
@@ -4639,8 +4649,161 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
         }
 
         out.push(this._floorShroudLine(runs, dim));
+        out.push(this._beaconPayoffBlock(runs));
 
         return out;
+    }
+
+    /**
+     * What one looted labyrinth item is worth, after tax (`lootPriceFrom`), starting the expected-value calculator
+     * when nothing else has.
+     * @param {string} itemHrid - The item
+     * @returns {{value: number, atLeast: boolean, estimated: boolean}|null} Null when nothing prices it, or the calculator is not up yet
+     */
+    _labLootPrice(itemHrid) {
+        const calculator = expectedValueCalculator();
+        if (!calculator) return null;
+        if (!calculator.isInitialized) {
+            // Its own entry is gated by a tooltip setting, so nothing else may ever start it. The next tick redraws
+            if (!this._evStarting) {
+                this._evStarting = true;
+                Promise.resolve(calculator.initialize?.())
+                    .catch((error) => console.error('[ConsumablesPanel] Expected-value start failed:', error))
+                    .finally(() => {
+                        this._evStarting = false;
+                    });
+            }
+            return null;
+        }
+        return lootPriceFrom(itemHrid, calculator);
+    }
+
+    /**
+     * Whether extra beacons on a floor paid for themselves, one sentence per band of floors, with the figures behind
+     * them under a Details press (nothing here is only on hover). The rules are in labyrinth-beacon-payoff.js.
+     * @param {Array<Object>} runs - Ledger records
+     * @returns {HTMLElement}
+     */
+    _beaconPayoffBlock(runs) {
+        const memo = new Map();
+        let estimated = false;
+        const once = (itemHrid, read) => {
+            if (!memo.has(itemHrid)) memo.set(itemHrid, read(itemHrid));
+            return memo.get(itemHrid);
+        };
+        const { bands, leftOut, recorded } = beaconPayoff(runs, {
+            lootPrice: (hrid) => once(hrid, (id) => this._labLootPrice(id)),
+            supplyPrice: (hrid) =>
+                once(hrid, (id) => {
+                    const prices = getItemPrices(id);
+                    const ask = Number(prices?.ask);
+                    if (prices?.askEstimated) estimated = true;
+                    return ask > 0 ? ask : null;
+                }),
+        });
+        if ([...memo.values()].some((price) => price?.estimated)) estimated = true;
+
+        const block = document.createElement('div');
+        block.className = 'mwi-lab-beacon-payoff';
+        block.style.cssText = 'margin-top:3px; font-size:0.9em; overflow-wrap:anywhere;';
+        block.style.color = COLORS.textDim;
+        const line = (text, color = null) => {
+            const el = document.createElement('div');
+            el.textContent = text;
+            if (color) el.style.color = color;
+            block.appendChild(el);
+            return el;
+        };
+
+        const head = line('Do extra beacons pay? ');
+        if (!recorded) {
+            head.append(
+                `Nothing recorded yet. Loot per floor is kept from now on, and ${MIN_PAYOFF_RUNS} runs with each of ` +
+                    'two beacon counts on the same floors are needed.'
+            );
+            return block;
+        }
+        const toggle = document.createElement('button');
+        styleGameButton(toggle, 'quiet', true);
+        toggle.textContent = this._beaconDetails ? 'Hide details' : 'Details';
+        toggle.setAttribute('aria-expanded', String(Boolean(this._beaconDetails)));
+        toggle.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this._beaconDetails = !this._beaconDetails;
+            this._render();
+        });
+        head.appendChild(toggle);
+
+        const gold = (n) => formatLargeNumber(Math.round(n));
+        const tones = { good: ROW_COLORS.good, bad: ROW_COLORS.gold, dim: null };
+        const same = [];
+        for (const band of bands) {
+            if (band.status === 'same') {
+                same.push(bandName(band));
+                continue;
+            }
+            const { text, tone } = payoffSentence(band, gold);
+            line(text, tones[tone]);
+            if (this._beaconDetails) for (const detail of this._beaconBandDetails(band, gold)) line(`· ${detail}`);
+        }
+        if (same.length)
+            line(`${same.join('; ')}: only one beacon count used on each floor so far, nothing to compare.`);
+
+        if (estimated) line('Some of these prices are estimates, not listings.');
+
+        if (this._beaconDetails) {
+            const skipped = [
+                [
+                    leftOut.partial,
+                    'not watched from the first room to the way down (failed, abandoned or joined there)',
+                ],
+                [leftOut.noGain, 'recorded without loot'],
+                [leftOut.gaveUp, 'where beacons were placed only after a shroud'],
+                [leftOut.otherTier, 'with another beacon tier'],
+            ].filter(([count]) => count > 0);
+            if (skipped.length) {
+                line(`Floors left out: ${skipped.map(([count, why]) => `${count} ${why}`).join('; ')}.`);
+            }
+            line(
+                `Each floor is compared with the same floor of a run within ${PAIR_DAYS} days that had as many treasure ` +
+                    'rooms. Loot is room and chest loot: the floor exit pays the same either way. Experience and time ' +
+                    'are not counted, and beacons added because a floor went badly count against beacons.'
+            );
+        }
+        return block;
+    }
+
+    /**
+     * The figures behind one band's sentence.
+     * @param {Object} band - From `beaconPayoff`
+     * @param {function(number): string} gold - Coin formatter
+     * @returns {string[]}
+     */
+    _beaconBandDetails(band, gold) {
+        const lines = [
+            `Runs by beacons used: ${band.used.map((row) => `${row.beacons} (${row.runs} run${row.runs === 1 ? '' : 's'})`).join(', ')}`,
+        ];
+        if (band.gains) {
+            const side = (beacons, spread) =>
+                `${beacons}: ${gold(spread.average)} a floor (${gold(spread.min)} to ${gold(spread.max)})`;
+            lines.push(`Loot with ${side(band.lo, band.gains.lo)}; with ${side(band.hi, band.gains.hi)}`);
+            lines.push(
+                `After supplies: ${band.net < 0 ? '-' : '+'}${gold(Math.abs(band.net))} a floor, ±${gold(band.margin)}`
+            );
+        }
+        if (band.loot) {
+            const named = {
+                beacon: 'Beacons',
+                shroud: 'Shrouds',
+                torch: 'Torches',
+            };
+            const name = (key) => named[key] || dataManager.getItemDetails?.(key)?.name || key.split('/').pop();
+            const parts = [...Object.entries(band.loot), ...Object.entries(band.supplies)].map(
+                ([key, n]) => `${name(key)} ${n < 0 ? '-' : '+'}${Math.abs(n).toFixed(1)}`
+            );
+            lines.push(`Difference a floor: ${parts.join(', ') || 'none'}`);
+        }
+        return lines;
     }
 
     /**

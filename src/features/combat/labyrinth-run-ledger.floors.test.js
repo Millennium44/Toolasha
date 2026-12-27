@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { buildLabyrinthUpdated } from '../../__fixtures__/wire/labyrinth.js';
 
 const storageMock = vi.hoisted(() => {
     const stores = new Map();
@@ -66,6 +67,7 @@ const { default: labyrinthRunLedger, foldSighting } = await import('./labyrinth-
 const { fullFloors, floorSummary, decisionSample, recordedFloorNumbers } =
     await import('./labyrinth-run-ledger-math.js');
 const { getLiveFloor } = await import('./labyrinth-live-floor.js');
+const { mergeFloors } = await import('./labyrinth-run-floors.js');
 
 const COMBAT = '/labyrinth_room_types/combat';
 
@@ -305,6 +307,125 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
         delete old.floors;
         expect(fullFloors([old])).toEqual([]);
         expect(floorSummary([old], 1)).toBeNull();
+    });
+});
+
+describe('what a floor brought in (gain)', () => {
+    const TOKEN = '/items/labyrinth_token';
+    const BOX = '/items/purdoras_box_combat';
+    const lab = (over = {}) => ({
+        isActive: true,
+        startedAt: '2026-12-27T00:00:00.000Z',
+        currentFloor: 1,
+        torchCount: 100,
+        shroudCount: 6,
+        beaconCount: 4,
+        roomData: gridOf(FLOOR1),
+        lootedItemsData: '{}',
+        totalTreasureRooms: 2,
+        ...over,
+    });
+    const loot = (token, box) =>
+        JSON.stringify({ ...(token ? { [TOKEN]: token } : {}), ...(box ? { [BOX]: box } : {}) });
+    const step = (state, over, rows) =>
+        foldSighting(state, lab({ ...over, ...(rows ? { roomData: gridOf(rows) } : {}) }), 1000).state;
+    const start = () => step({ phase: 'unknown', run: null }, {});
+    // Every room open but the last three, then the walk down the right edge to the exit
+    const NEAR = ['xxxx', 'cccx', 'cccc', 'cccc'];
+    const toDoor = (s, tally = loot(3)) => {
+        s = step(s, {}, OPEN);
+        let torch = 99;
+        for (const rows of [['xxcc'], ['xxxc'], ['xxxx'], ['xxxx', 'cccx']]) {
+            s = step(s, { torchCount: torch--, lootedItemsData: tally }, [...rows, ...OPEN.slice(rows.length)]);
+        }
+        return step(s, { torchCount: torch, lootedItemsData: tally }, ['xxxx', 'cccx', 'cccx', 'cccc']);
+    };
+    const EXIT = ['xxxx', 'cccx', 'cccx', 'cccx'];
+    const NEXT = ['xc..', 'c...', '....', '....'];
+
+    test('room loot and torches add up, the exit reward does not, and the chest count is kept', () => {
+        let s = toDoor(start());
+        s = step(s, { torchCount: 94, lootedItemsData: loot(8, 2) }, EXIT);
+        // a chest after the exit still counts
+        s = step(s, { torchCount: 93, lootedItemsData: loot(9, 3) }, ['xxxx', 'ccxx', 'cccx', 'cccx']);
+        s = step(s, { torchCount: 93, lootedItemsData: loot(9, 3), currentFloor: 2 }, NEXT);
+        expect(s.run.floors[1]).toMatchObject({
+            partial: false,
+            gain: { loot: { [TOKEN]: 4, [BOX]: 1 }, torch: 7, chests: 2 },
+        });
+        // the next floor starts from the tally it opened on
+        expect(s.run.floors[2].gain).toEqual({ loot: {}, torch: 0, chests: 2 });
+    });
+
+    test('an exit reward that comes in its own message, or with the new floor, is still left out', () => {
+        let own = step(toDoor(start()), { torchCount: 94, lootedItemsData: loot(3) }, EXIT);
+        own = step(own, { torchCount: 94, lootedItemsData: loot(8, 2) }, EXIT);
+        own = step(own, { torchCount: 94, lootedItemsData: loot(8, 2), currentFloor: 2 }, NEXT);
+        expect(own.run.floors[1].gain.loot).toEqual({ [TOKEN]: 3 });
+        let late = step(toDoor(start()), { torchCount: 94, lootedItemsData: loot(3) }, EXIT);
+        late = step(late, { torchCount: 94, lootedItemsData: loot(8, 2), currentFloor: 2 }, NEXT);
+        expect(late.run.floors[1].gain.loot).toEqual({ [TOKEN]: 3 });
+    });
+
+    test('no gain rather than a wrong one: another room in the exit message, a payout missed, an unreadable or falling tally', () => {
+        const mixed = step(toDoor(start()), { torchCount: 94, lootedItemsData: loot(9) }, [
+            'xxxx',
+            'cccx',
+            'ccxx',
+            'cccx',
+        ]);
+        expect(mixed.run.floors[1].gain).toBeUndefined();
+        let missed = step(toDoor(start()), { torchCount: 94, lootedItemsData: loot(8) }, EXIT);
+        missed = step(missed, { torchCount: 94, lootedItemsData: loot(9), currentFloor: 2 }, NEXT);
+        expect(missed.run.floors[1]).toMatchObject({ partial: false });
+        expect(missed.run.floors[1].gain).toBeUndefined();
+        for (const bad of ['{broken', undefined, '[]', '{"/items/labyrinth_token":null}', loot(2)]) {
+            let s = toDoor(start());
+            s = step(s, { torchCount: 94, lootedItemsData: bad }, NEAR);
+            s = step(s, { torchCount: 94, lootedItemsData: loot(4) }, NEAR);
+            expect(s.run.floors[1].gain, String(bad)).toBeUndefined();
+        }
+    });
+
+    test('a floor joined part-way, and the floor a run ended on, carry none in the saved record', () => {
+        const joined = step({ phase: 'unknown', run: null }, { lootedItemsData: loot(50) }, NEAR);
+        expect(joined.run.floors[1]).toMatchObject({ partial: true });
+        expect(joined.run.floors[1].gain).toBeUndefined();
+        // the ending carries an empty tally: it must not be read as a loss or a gain
+        const { ended } = foldSighting(toDoor(start()), { isActive: false, roomData: [], lootedItemsData: '{}' }, 5000);
+        expect(ended.floors[1]).toMatchObject({ partial: true, beacons: 1 });
+        expect(ended.floors[1].gain).toBeUndefined();
+    });
+
+    test('the captured descent from floor 9 to 10 reads the same tally on both sides', () => {
+        const at = (name) => buildLabyrinthUpdated(name).labyrinth;
+        const s = foldSighting({ phase: 'unknown', run: null }, at('lastFloor'), 1000).state;
+        const next = foldSighting(s, at('newFloor'), 2000).state;
+        expect(next.run.floors[9].partial).toBe(true);
+        expect(next.run.floors[10].gain).toEqual({ loot: {}, torch: 0, chests: 6 });
+        expect(next.grid.loot[TOKEN]).toBe(368);
+    });
+
+    test("two characters: a floor never counts the other one's tally", () => {
+        labyrinthRunLedger.cleanup();
+        game.characterId = 'char1';
+        labyrinthRunLedger.observe(lab({ lootedItemsData: loot(3) }));
+        game.characterId = 'char2';
+        labyrinthRunLedger.observe(lab({ lootedItemsData: loot(90) }));
+        labyrinthRunLedger.observe(lab({ lootedItemsData: loot(91) }));
+        expect(labyrinthRunLedger.state.run.floors[1].gain.loot).toEqual({ [TOKEN]: 1 });
+        labyrinthRunLedger.cleanup();
+        game.characterId = 'char1';
+    });
+
+    test('a copy from an older build does not cost a floor its gain, and a partial copy never lends one', () => {
+        const base = { shrouds: 0, beacons: 2, spent: { shroud: 0, beacon: 2 }, partial: false };
+        const gain = { loot: { [TOKEN]: 3 }, torch: 5, chests: 2 };
+        const full = { ...base, gain };
+        expect(mergeFloors({ 4: full }, { 4: base })[4]).toEqual(full);
+        expect(mergeFloors({ 4: base }, { 4: full })[4]).toEqual(full);
+        expect(mergeFloors({ 4: { ...full, partial: true } }, { 4: base })[4]).toEqual(base);
+        expect(mergeFloors({ 4: { ...full, beacons: 3 } }, { 4: base })[4]).toEqual(base);
     });
 });
 
