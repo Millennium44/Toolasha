@@ -5858,6 +5858,17 @@ export const settingsGroups = {
                 },
                 help: 'How long before the skilling trial starts to warn about a missing sign-up.',
             },
+            notifications_trialGearGuard: {
+                id: 'notifications_trialGearGuard',
+                label: 'Guild trials: watch the gear in my signed-up loadouts',
+                type: 'checkbox',
+                default: true,
+                // Offered only beside TrialMaxxing, which either script may start first: asked each time it is read
+                get hidden() {
+                    return !isTrialMaxxingInstalled();
+                },
+                help: 'Item tooltips name the trial loadout an item is in this week, and you are warned if a piece of a signed-up loadout can no longer be worn before that trial opens. Shown because TrialMaxxing is installed.',
+            },
             notifications_trialResults: {
                 id: 'notifications_trialResults',
                 label: 'Notify when a guild trial finishes, with what it paid',

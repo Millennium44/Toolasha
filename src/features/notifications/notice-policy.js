@@ -71,6 +71,7 @@ export const NOTICE_KINDS = [
     { prefix: 'guild-trial-start', category: 'guild', noun: { one: 'trial starting', many: 'trials starting' } },
     { prefix: 'guild-trial-signup', category: 'guild', noun: { one: 'sign-up missing', many: 'sign-ups missing' } },
     { prefix: 'guild-trial-results', category: 'guild', noun: { one: 'trial finished', many: 'trials finished' } },
+    { prefix: 'trial-gear', category: 'guild', noun: { one: 'gear missing', many: 'gear missing' } },
     { prefix: 'skill-levelup', category: 'skills', noun: { one: 'level up', many: 'level ups' } },
     { prefix: 'enhancement-target', category: 'enhancement', noun: { one: 'target reached', many: 'targets reached' } },
     { prefix: 'ttl-target', category: 'progress', noun: { one: 'target reached', many: 'targets reached' } },

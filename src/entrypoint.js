@@ -3297,6 +3297,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'trialGearGuard',
+            name: 'Trial Gear Guard',
+            category: 'Guild',
+            module: Guild.trialGearGuard,
+            async: false,
+            setting: 'notifications_trialGearGuard',
+            liveStop: true,
+        },
+        {
             key: 'taskSlotAlerts',
             name: 'Task Slot Alerts',
             category: 'Notifications',

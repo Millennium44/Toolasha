@@ -649,6 +649,11 @@ const ALLOWLIST = new Map([
         'stateless loadout-equipment resolvers; no module state to share',
     ],
     [
+        'src/utils/trial-signup.js',
+        // Reads one member row and a week stamp: the sign-up alert and gear guard (guild), the tooltip (market)
+        'stateless: one pure function, no module state',
+    ],
+    [
         'src/utils/dps-graph-svg.js',
         // Two constants and three functions that turn the series they are handed into SVG/HTML text; no
         // module state, no import-time side effects. The combat bundle's DPS graphs and the guild bundle's

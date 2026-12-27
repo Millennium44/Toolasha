@@ -25,6 +25,7 @@ import * as guildTrialExport from '../features/guild/guild-trial-recorder.js';
 import guildTrialScoreboard from '../features/guild/guild-trial-scoreboard.js';
 import guildTrialLedgerView from '../features/guild/guild-trial-ledger-view.js';
 import guildMemberSkills from '../features/guild/guild-member-skills.js';
+import trialGearGuard from '../features/guild/trial-gear-guard.js';
 // The live trial stream, read by the combat bundle's unit badges and monster stat check through the
 // stand-in singletonOwnership gives them (rollup.config.js)
 import guildTrialDamage from '../features/guild/guild-trial-damage.js';
@@ -87,6 +88,7 @@ toolashaRoot.Guild = {
     guildTrialLedgerView,
     // Read by the Trial Sim's skilling assignment for members' captured skill levels
     guildMemberSkills,
+    trialGearGuard,
     guildTrialDamage,
     guildTrialSim,
     riskOfRuinUI,

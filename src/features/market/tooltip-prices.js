@@ -55,9 +55,11 @@ import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import { getActionHridFromName, getActionHridFromFiber } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
-import { craftingPlanCalculator } from '../../utils/bundle-bridge.js';
+import { craftingPlanCalculator, guildXpTracker } from '../../utils/bundle-bridge.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { parseWearable, highestOwnedEnhancements, resolveEnhancementLevel } from '../../utils/loadout-equipment.js';
+import { isTrialMaxxingInstalled } from '../../utils/trialmaxxing-dom.js';
+import { trialSignup } from '../../utils/trial-signup.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import {
     CHAIN_MAX_DEPTH,
@@ -132,6 +134,14 @@ const TOOLTIP_FEATURE_SETTINGS = [
     'itemTooltip_enhancementMilestones',
     'itemTooltip_loadoutMarks',
 ];
+
+/** Names the signed-up trial loadout an item is in; offered only beside TrialMaxxing (features/guild/trial-gear-guard) */
+const TRIAL_GUARD_SETTING = 'notifications_trialGearGuard';
+
+/** @returns {boolean} Whether the trial loadout line is wanted, asked each time */
+function trialLineWanted() {
+    return Boolean(config.getSetting(TRIAL_GUARD_SETTING)) && isTrialMaxxingInstalled();
+}
 
 /** The setting that shows the Keep chip (and arms K) on tooltips */
 const KEEP_CHIP_SETTING = 'itemTooltip_selfUseKeepChip';
@@ -331,7 +341,7 @@ const SELF_USE_KEEP_NAMES = 2;
 
 /** Whether any tooltip-injection feature is enabled. */
 function anyTooltipFeatureEnabled() {
-    return TOOLTIP_FEATURE_SETTINGS.some((id) => config.getSetting(id));
+    return TOOLTIP_FEATURE_SETTINGS.some((id) => config.getSetting(id)) || trialLineWanted();
 }
 
 /**
@@ -722,13 +732,14 @@ export function loadoutSlotsItem(loadout, itemHrid, enhancementLevel, owned) {
  * @param {string} itemHrid - Item to look for
  * @param {number} enhancementLevel - The hovered stack's enhancement level
  * @param {Map<string, number>} owned - From `highestOwnedEnhancements`
+ * @param {Set<string>} [skip] - Loadout ids named elsewhere in the tooltip, left out of `loadouts`
  * @returns {{hasLoadouts: boolean, loadouts: string[]}}
  */
-export function loadoutsContainingItem(loadoutMap, itemHrid, enhancementLevel, owned) {
-    const named = Object.values(loadoutMap || {}).filter((loadout) => loadout?.name);
+export function loadoutsContainingItem(loadoutMap, itemHrid, enhancementLevel, owned, skip = new Set()) {
+    const named = Object.entries(loadoutMap || {}).filter(([, loadout]) => loadout?.name);
     const loadouts = named
-        .filter((loadout) => loadoutSlotsItem(loadout, itemHrid, enhancementLevel, owned))
-        .map((loadout) => loadout.name);
+        .filter(([id, loadout]) => !skip.has(id) && loadoutSlotsItem(loadout, itemHrid, enhancementLevel, owned))
+        .map(([, loadout]) => loadout.name);
     return { hasLoadouts: named.length > 0, loadouts };
 }
 
@@ -1285,7 +1296,7 @@ class TooltipPrices {
         // a loadout are checked, both to keep noise off plain materials'
         // tooltips and because a loadout has nowhere else to put anything else.
         if (
-            config.getSetting('itemTooltip_loadoutMarks') &&
+            (config.getSetting('itemTooltip_loadoutMarks') || trialLineWanted()) &&
             (itemDetails.equipmentDetail || itemDetails.consumableDetail)
         ) {
             const loadoutMarks = this.getLoadoutMarks(itemHrid, enhancementLevel);
@@ -3678,7 +3689,38 @@ class TooltipPrices {
         // enhanced past a loadout's stale wearableMap level is reflected the
         // next time this item is hovered, not until some invalidation fires.
         const owned = highestOwnedEnhancements();
-        return loadoutsContainingItem(characterData.characterLoadoutMap, itemHrid, enhancementLevel, owned);
+        const loadoutMap = characterData.characterLoadoutMap;
+        const trial = this.getTrialLoadouts(itemHrid, enhancementLevel, owned);
+        const skip = new Set(trial.map((entry) => entry.id));
+        const marks = config.getSetting('itemTooltip_loadoutMarks')
+            ? loadoutsContainingItem(loadoutMap, itemHrid, enhancementLevel, owned, skip)
+            : null;
+        return { hasLoadouts: false, loadouts: [], ...marks, showList: Boolean(marks), trial };
+    }
+
+    /**
+     * The loadouts this character is signed up with for this week's trials that slot an item stack.
+     * @param {string} itemHrid - Item HRID
+     * @param {number} enhancementLevel - The hovered stack's enhancement level
+     * @param {Map<string, number>} owned - From `highestOwnedEnhancements`
+     * @returns {Array<{id: string, name: string, kinds: string[]}>} Empty without TrialMaxxing
+     */
+    getTrialLoadouts(itemHrid, enhancementLevel, owned) {
+        if (!trialLineWanted()) return [];
+        const characterId = dataManager.getCurrentCharacterId?.();
+        const tracker = guildXpTracker();
+        const signup = trialSignup(tracker?.getMemberMeta?.(String(characterId)), tracker?.getCurrentWeekStartAt?.());
+        if (!signup) return [];
+
+        const found = new Map();
+        for (const kind of ['combat', 'skilling']) {
+            const id = String(signup[`${kind}LoadoutId`]);
+            const loadout = dataManager.characterData?.characterLoadoutMap?.[id];
+            if (!loadout?.name || !loadoutSlotsItem(loadout, itemHrid, enhancementLevel, owned)) continue;
+            if (!found.has(id)) found.set(id, { id, name: loadout.name, kinds: [] });
+            found.get(id).kinds.push(kind);
+        }
+        return [...found.values()];
     }
 
     /**
@@ -3711,13 +3753,26 @@ class TooltipPrices {
 
         // Named rather than counted: "in 2 loadouts" still makes you open the
         // loadouts tab to find out which two (same reasoning as ability status).
-        if (marks.loadouts.length) {
+        // With the item's only loadouts named on the trial line, there is nothing left for this one
+        if (!marks.showList || (marks.trial?.length && !marks.loadouts.length)) {
+            div.innerHTML = '';
+        } else if (marks.loadouts.length) {
             div.innerHTML = `<div style="color: ${config.COLOR_TOOLTIP_INFO};">In loadouts: ${marks.loadouts.join(', ')}</div>`;
         } else if (marks.hasLoadouts) {
             div.innerHTML = `<div style="color: ${config.COLOR_TEXT_SECONDARY};">Not in any saved loadout</div>`;
         } else {
             div.innerHTML = `<div style="color: ${config.COLOR_TEXT_SECONDARY};">No loadouts saved</div>`;
         }
+
+        if (marks.trial?.length) {
+            const line = document.createElement('div');
+            line.className = 'mwi-trial-loadout';
+            line.style.color = config.COLOR_TOOLTIP_INFO;
+            const names = marks.trial.map((entry) => `${entry.name} (${entry.kinds.join(', ')})`);
+            line.textContent = `In your trial loadout this week: ${names.join(', ')}`;
+            div.appendChild(line);
+        }
+        if (!div.childNodes.length) return;
 
         tooltipText.appendChild(div);
     }

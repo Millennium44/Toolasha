@@ -447,6 +447,7 @@ const GUILD_EXTRAS = [
  */
 export const LEFT_OUT = {
     ironCowFarm: 'a mode helper for Iron Cow; a preset must not decide it',
+    notifications_trialGearGuard: 'needs TrialMaxxing, which the player may not run; a preset leaves it as it is',
     notifications_trialSignup: 'needs TrialMaxxing, which the player may not run; a preset leaves it as it is',
     notifications_communityBuff_experience: 'child of a default-off parent (community buff notices)',
     notifications_communityBuff_gatheringQuantity: 'child of a default-off parent (community buff notices)',

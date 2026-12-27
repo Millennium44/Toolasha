@@ -6,7 +6,7 @@ import { getSettingDefinition } from '../../core/settings-schema.js';
 import { LEFT_OUT, presetTargetIds, SETTING_PRESETS } from './setting-presets.js';
 import { NOTIFICATION_SETTING_KEYS } from '../notifications/notification-service.js';
 
-const SWITCHES = ['notifications_trialSignup'];
+const SWITCHES = ['notifications_trialSignup', 'notifications_trialGearGuard'];
 const ALL = [...SWITCHES, 'notifications_trialSignupHours'];
 
 afterEach(() => delete globalThis.__TRIAL_MAXING__);
