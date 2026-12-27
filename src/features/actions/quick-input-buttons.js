@@ -20,6 +20,7 @@ import { parseEquipmentSpeedBonuses, debugEquipmentSpeedBonuses } from '../../ut
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { panelActionContext, pickedPanelContext, watchPanelLoadout } from './panel-loadout-context.js';
 import { formatPercentage, timeReadable, formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
 import { describeExperienceFactors } from '../../utils/action-experience.js';
@@ -485,21 +486,29 @@ class QuickInputButtons {
         // computed without it; drop it so the rebuilt panel measures the new selection.
         clearUnlimitedEstimateCache();
         for (const panel of [...this._panelReleases.keys()]) {
-            if (!panel.isConnected) continue;
-            const profitSections = [...panel.querySelectorAll('[data-mwi-profit-display]')];
-            profitSections.forEach((section) => section.remove());
-            // The rebuilt sections start closed; the ones the player had open open again
-            const openTitles = openSectionTitles(panel);
-            delete panel.dataset.mwiInjectedAction;
-            this.injectButtons(panel);
-            reopenSections(panel, openTitles);
-            if (profitSections.length === 0) continue;
-            const sections = panel.querySelectorAll('.mwi-collapsible-section');
-            const anchor = sections[sections.length - 1];
-            for (const section of profitSections) {
-                if (anchor) anchor.insertAdjacentElement('afterend', section);
-                else panel.appendChild(section);
-            }
+            if (panel.isConnected) this._redrawPanel(panel);
+        }
+    }
+
+    /**
+     * Draw one panel's sections again, keeping the ones the player had open and the profit section.
+     * @param {HTMLElement} panel
+     * @private
+     */
+    _redrawPanel(panel) {
+        const profitSections = [...panel.querySelectorAll('[data-mwi-profit-display]')];
+        profitSections.forEach((section) => section.remove());
+        // The rebuilt sections start closed; the ones the player had open open again
+        const openTitles = openSectionTitles(panel);
+        delete panel.dataset.mwiInjectedAction;
+        this.injectButtons(panel);
+        reopenSections(panel, openTitles);
+        if (profitSections.length === 0) return;
+        const sections = panel.querySelectorAll('.mwi-collapsible-section');
+        const anchor = sections[sections.length - 1];
+        for (const section of profitSections) {
+            if (anchor) anchor.insertAdjacentElement('afterend', section);
+            else panel.appendChild(section);
         }
     }
 
@@ -625,7 +634,8 @@ class QuickInputButtons {
             // Calculate action duration and efficiency
             // One atomic equipment+drinks context for the whole panel, so speed, efficiency and the
             // displayed breakdown never mix worn gear with saved-loadout drinks (or vice versa).
-            const actionContext = resolveActionContext(actionDetails.type);
+            // The loadout picked in the game's Loadout picker decides which gear these figures are for
+            const actionContext = panelActionContext(panel, actionDetails.type);
             const { actionTime, totalEfficiency, efficiencyBreakdown } = this.calculateActionMetrics(
                 actionDetails,
                 gameData,
@@ -646,7 +656,7 @@ class QuickInputButtons {
             const currentRates = () =>
                 building
                     ? { actionTime, totalEfficiency, efficiencyMultiplier, levelEfficiencyDeficit, levelContext }
-                    : this._readRates(actionDetails, gameData);
+                    : this._readRates(actionDetails, gameData, panel);
 
             // Find the container to insert after (same as original MWI Tools)
             const inputContainer = numberInput.parentNode.parentNode.parentNode;
@@ -671,7 +681,7 @@ class QuickInputButtons {
             let speedSection = null;
 
             if (hasNormalXP) {
-                levelContext = this._buildLevelContext(actionDetails, gameData);
+                levelContext = this._buildLevelContext(actionDetails, gameData, actionContext);
 
                 const speedContent = document.createElement('div');
                 speedContent.style.cssText = `
@@ -892,7 +902,12 @@ class QuickInputButtons {
                 // printing ∞ at someone who can see the finite answer one click later.
                 const unlimitedTimeText = () =>
                     actionDetails.hrid
-                        ? formatUnlimitedTimeText(estimateUnlimitedAction({ actionHrid: actionDetails.hrid }))
+                        ? formatUnlimitedTimeText(
+                              estimateUnlimitedAction({
+                                  actionHrid: actionDetails.hrid,
+                                  actionContext: panelActionContext(panel, actionDetails.type),
+                              })
+                          )
                         : null;
 
                 const updateTotalTime = () => {
@@ -1112,6 +1127,11 @@ class QuickInputButtons {
                 regularComponent.style.maxHeight = maxH + 'px';
                 regularComponent.style.overflowY = 'auto';
             }
+
+            this._trackPanelRelease(
+                panel,
+                this.cleanupRegistry.registerCleanup(watchPanelLoadout(panel, () => this._redrawPanel(panel)))
+            );
         } catch (error) {
             console.error('[Toolasha] Error injecting quick input buttons:', error);
         } finally {
@@ -1129,15 +1149,16 @@ class QuickInputButtons {
      *   levelEfficiencyDeficit: number, levelContext: Object|null}}
      * @private
      */
-    _readRates(actionDetails, gameData) {
+    _readRates(actionDetails, gameData, panel = null) {
         // A profit section awaiting its figures may hold a simulation of its own; it goes back after
         const armed = dataManager.scrollSimulationByActionType?.[actionDetails.type];
         dataManager.setScrollSimulation(actionDetails.type, getChosenScrolls(actionDetails.type));
         try {
+            const context = panelActionContext(panel, actionDetails.type);
             const { actionTime, totalEfficiency, efficiencyBreakdown } = this.calculateActionMetrics(
                 actionDetails,
                 gameData,
-                resolveActionContext(actionDetails.type)
+                context
             );
             return {
                 actionTime,
@@ -1147,7 +1168,7 @@ class QuickInputButtons {
                     0,
                     (efficiencyBreakdown?.effectiveRequirement ?? 0) - (efficiencyBreakdown?.effectiveLevel ?? 0)
                 ),
-                levelContext: this._buildLevelContext(actionDetails, gameData),
+                levelContext: this._buildLevelContext(actionDetails, gameData, context),
             };
         } finally {
             if (armed) dataManager.setScrollSimulation(actionDetails.type, armed);
@@ -1455,7 +1476,7 @@ class QuickInputButtons {
             // Get Artisan Tea reduction if active. resolveActionContext drops a drink that is
             // slotted but out of stock and no longer buffed, matching the Missing Materials panel.
             const itemDetailMap = gameData?.itemDetailMap || {};
-            const { equipment, drinks: activeDrinks } = resolveActionContext(actionDetails.type);
+            const { equipment, drinks: activeDrinks } = panelActionContext(panel, actionDetails.type);
             // Invigoration (talisman): the reduction is the weighted mix of its two outcomes
             const artisanBonus = artisanBonusFor({
                 equipment,
@@ -1568,7 +1589,7 @@ class QuickInputButtons {
      * @param {Object} gameData
      * @returns {Object|null}
      */
-    _buildLevelContext(actionDetails, gameData) {
+    _buildLevelContext(actionDetails, gameData, actionContext = null) {
         const experienceGain = actionDetails.experienceGain;
         if (!experienceGain || !experienceGain.skillHrid || experienceGain.value <= 0) {
             return null;
@@ -1589,7 +1610,7 @@ class QuickInputButtons {
 
         if (!levelExperienceTable[currentLevel + 1]) return null; // max level
 
-        const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type);
+        const xpData = calculateExperienceMultiplier(skillHrid, actionDetails.type, actionContext);
         const baseXP = experienceGain.value;
         const modifiedXP = baseXP * xpData.totalMultiplier;
 
@@ -1604,11 +1625,12 @@ class QuickInputButtons {
      * @returns {Promise<Object>} `expData` itself when the upgrade item is not crafted
      * @private
      */
-    async _readUpgradeCrafts(actionHrid, expData) {
+    async _readUpgradeCrafts(actionHrid, expData, actionContext = null) {
         // The same call the profit section makes, so the two agree on whether the item is crafted. Its arithmetic is
         // done before the first await, so the panel's armed scrolls are in it.
         const profitData = await calculateProductionProfit(actionHrid, {
             upgradeItemLevel: queuedUpgradeLevel(actionHrid),
+            ...(actionContext ? { actionContext } : {}),
         });
         return includeUpgradeCrafts(expData, profitData);
     }
@@ -1682,7 +1704,8 @@ class QuickInputButtons {
             const actionsNeeded = Math.ceil(xpNeeded / modifiedXP);
 
             // Calculate rates using shared utility (includes efficiency)
-            const expData = calculateExpPerHour(actionDetails.hrid, null, { taskSpeed: true });
+            const actionContext = pickedPanelContext(panel, actionDetails.type)?.context ?? null;
+            const expData = calculateExpPerHour(actionDetails.hrid, actionContext, { taskSpeed: true });
             const xpPerHour =
                 expData?.expPerHour || (actionsNeeded > 0 ? calculateActionsPerHour(actionTime) * modifiedXP : 0);
             const xpPerDay = xpPerHour * 24;
@@ -1833,7 +1856,9 @@ class QuickInputButtons {
             );
             // Started here, while the panel's scrolls are armed; its line is filled in once the result is back
             const crafting =
-                expData && actionDetails.upgradeItemHrid ? this._readUpgradeCrafts(actionDetails.hrid, expData) : null;
+                expData && actionDetails.upgradeItemHrid
+                    ? this._readUpgradeCrafts(actionDetails.hrid, expData, actionContext)
+                    : null;
             if (crafting) lines.push('<div class="mwi-upgrade-crafts-xp"></div>');
 
             content.innerHTML = lines.join('<br>');

@@ -149,7 +149,8 @@ export function estimateUnlimitedAction(spec) {
         // agree and a changed loadout, scroll buff or tea is a different cache entry.
         const actionDetails = dataManager.getActionDetails(spec.actionHrid);
         if (!actionDetails) return null;
-        const actionContext = resolveActionContext(actionDetails.type);
+        // A panel passes the gear of its picked loadout
+        const actionContext = spec.actionContext ?? resolveActionContext(actionDetails.type);
 
         const key = [
             contextSignature(actionContext),
