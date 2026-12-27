@@ -113,6 +113,14 @@ In a party fight, each member's tile shows the scrolls they have running, update
 
 In dungeons your build clears every time, the Upgrade tab's profit ± is several times narrower on longer runs, so fewer real gains read "within noise".
 
+### Craft & Enhance window tidied up
+
+Tick several enhancement levels at once: each item is one row at its best ticked level, and tapping it shows the others with every cost, route and note. Hide items with x and bring them back from the foot of the table. Filters sit behind one button that says how many are on, and the window fits a phone.
+
+### Enhance & decompose table
+
+A second table in the Craft & Enhance window (also in Ctrl+K) rates gear you enhance and then decompose: cost, net per hour over both skills, enhancing and alchemy XP per hour, how many you can buy a day, and the chance an item loses money.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
