@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### View Action fills the right number of crafts
+
+- Recipes that make several at once, such as crushed gems, no longer fill the number of items as the number of crafts.
+- It counts the same missing amount as Missing Mats, including the extra charm that goes in the upgrade slot.
+- Plan on a scroll chip opens the Scroll Planner with no quantities left over from an earlier plan.
+- The budget calculator's per action cost shows ≥ when it leaves out an input that can't be bought.
+
 ### Badges keep up with the inventory
 
 - Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.

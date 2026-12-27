@@ -24,7 +24,10 @@ vi.mock('../../utils/item-navigation.js', () => ({
     findActionForItem: vi.fn(() => null),
 }));
 vi.mock('../../utils/react-input.js', () => ({ setReactInputValue: vi.fn() }));
+vi.mock('../../core/config.js', () => ({ default: { getSetting: () => false } }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getActionDetails: () => null } }));
 vi.mock('../../utils/material-calculator.js', () => ({
+    mergeMaterialsByItem: (materials) => materials,
     calculateMaterialRequirements: (actionHrid, numActions) => {
         lookups.materialCalls.push({ actionHrid, numActions });
         return [{ itemHrid: '/items/milk', missing: 3 }];
