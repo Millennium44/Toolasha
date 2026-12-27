@@ -531,7 +531,9 @@ class NetworthHistory {
      *
      * Runs once per character on this device: `networthMarkerRepair_<id>` (device-only, sync-ownership.js) records
      * that it ran, written once the repaired point is on disk, or at once when there was nothing to repair. Not
-     * recorded when no map could be read, so the next load tries again. A second run finds the marker and stops.
+     * recorded when the history, a map or the stored state could not be read, so the next load tries again. A second
+     * run finds the marker and stops. A backup restore that brings the series back without the record clears it
+     * (`ONE_TIME_REPAIRS` in full-backup.js).
      *
      * A device whose last reading was under a build without the seals (an older build's stored state, and its newest
      * map holding a seal at 0 beside a priced token) has no widened reading yet: nothing is recorded, and the repair
@@ -550,12 +552,16 @@ class NetworthHistory {
             Promise.resolve(storage.set(doneKey, { seals: true, at: Date.now() }, STORE_NAME)).catch(() => {});
         try {
             if (!networthMovers.ready || networthMovers.characterId !== characterId) return;
+            // An unread history is empty here, and an unread state tells nothing: neither is an answer, so not done
+            if (seriesStore.wasUnreadable(characterId) || this._markerStateUnread) return;
             const done = await storage.get(doneKey, STORE_NAME, null);
             if (stale() || done?.seals === true) return;
             const keys = networthMovers.index.map((entry) => `${MOVERS_PREFIX}_${characterId}_${entry.t}`);
             const read = keys.length > 0 ? await storage.getMany(keys, STORE_NAME) : new Map();
             if (stale()) return;
             const records = keys.map((key) => read.get(key)).filter((record) => record && record.cid === characterId);
+            // The jump may be in a map that did not read: what the others show can be marked, "nothing" cannot be kept
+            const someUnread = keys.some((key) => !read.get(key));
             // This load's own reading: its map is in memory, and its write may not have reached the disk yet
             if (ownReading?.cid === characterId && !records.some((record) => record.t === ownReading.t)) {
                 records.push(ownReading);
@@ -570,7 +576,7 @@ class NetworthHistory {
             }
             if (stale()) return;
             if (found.state !== 'repair') {
-                recordDone();
+                if (!someUnread || found.state === 'already') recordDone();
                 return;
             }
             const idx = this.history.findIndex((point) => point.t === found.t);
@@ -605,8 +611,9 @@ class NetworthHistory {
     async _lastReadingUnwidened(characterId, records) {
         const newest = records.reduce((a, b) => (b.t > a.t ? b : a));
         if (!valuedUnderOldRule(newest)) return false;
-        const raw = await storage.get(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME, null);
-        const settings = raw?.settings;
+        const probed = await storage.tryGet(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME);
+        if (!probed) throw new Error('the stored marker state could not be read');
+        const settings = probed.value?.settings;
         return Boolean(settings) && typeof settings === 'object' && !Number.isFinite(settings[ruleKey(LAB_SWITCH)]);
     }
 
