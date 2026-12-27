@@ -2,7 +2,12 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 import dataManager from '../core/data-manager.js';
 import loadoutSnapshot from '../features/combat/loadout-snapshot.js';
-import { resolveActionContext, resolveLoadoutContext, resolveRunningContext } from './action-context.js';
+import {
+    resolveActionContext,
+    resolveLoadoutContext,
+    resolveRunningContext,
+    withActionContext,
+} from './action-context.js';
 
 vi.mock('../core/data-manager.js', () => ({
     default: {
@@ -280,5 +285,24 @@ describe('reading the bag', () => {
             expect(resolveActionContext(TYPE).drinks).toEqual(kept);
         }
         expect(dataManager.getInventory).not.toHaveBeenCalled();
+    });
+});
+
+describe("withActionContext (a panel's picked setup)", () => {
+    const picked = { equipment: new Map(), drinks: [{ itemHrid: '/items/picked_tea' }] };
+
+    test('answers for its own action type only while it runs, even when it throws', () => {
+        expect(withActionContext(TYPE, picked, () => resolveActionContext(TYPE))).toBe(picked);
+        expect(withActionContext(TYPE, picked, () => resolveActionContext('/action_types/other'))).not.toBe(picked);
+        expect(() =>
+            withActionContext(TYPE, picked, () => {
+                throw new Error('draw failed');
+            })
+        ).toThrow('draw failed');
+        expect(resolveActionContext(TYPE)).not.toBe(picked);
+    });
+
+    test('an action without a type is still answered when no panel is being drawn', () => {
+        expect(resolveActionContext(undefined).drinks).toBeDefined();
     });
 });

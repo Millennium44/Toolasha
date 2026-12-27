@@ -113,7 +113,7 @@ export function withActionContext(actionTypeHrid, context, fn) {
  * @returns {{equipment: Map, drinks: Array}}
  */
 export function resolveActionContext(actionTypeHrid) {
-    if (panelOverride?.actionTypeHrid === actionTypeHrid) return panelOverride.context;
+    if (panelOverride && panelOverride.actionTypeHrid === actionTypeHrid) return panelOverride.context;
     const pick = runningPick(actionTypeHrid);
     if (pick) return resolveLoadoutContext(actionTypeHrid, 0);
     return skillDefaultContext(actionTypeHrid);
