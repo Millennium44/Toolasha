@@ -168,31 +168,30 @@ class PlayerBuff {
         this.sources = sources;
     }
 
-    /** What `unit` applied of the same buff itself, which would be in force without this one */
-    _ownOf(unit) {
+    /** The strongest other application of the same buff, which would be in force without this one */
+    _nextBest() {
         const sources = this.sources;
-        if (sources.length > 1) {
-            for (let i = 0; i < sources.length; i++) if (sources[i][BUFF_APPLIER] === unit) return sources[i];
+        let next = null;
+        for (let i = 0; i < sources.length; i++) {
+            const b = sources[i];
+            if (b === this.buff) continue;
+            if (next === null || compareBuffStrength(b.ratioBoost, b.flatBoost, next.ratioBoost, next.flatBoost) > 0) {
+                next = b;
+            }
         }
-        return null;
+        return next;
     }
 
-    /**
-     * The flat boost beyond what `unit` would have from its own application.
-     * @param {Object} unit
-     * @returns {number}
-     */
-    flatOver(unit) {
-        return this.buff.flatBoost - (this._ownOf(unit)?.flatBoost ?? 0);
+    /** The flat boost beyond what would be in force without this application */
+    get flatAdded() {
+        const flat = this.buff.flatBoost;
+        return this.sources.length > 1 ? flat - (this._nextBest()?.flatBoost ?? 0) : flat;
     }
 
-    /**
-     * The same for the ratio boost.
-     * @param {Object} unit
-     * @returns {number}
-     */
-    ratioOver(unit) {
-        return this.buff.ratioBoost - (this._ownOf(unit)?.ratioBoost ?? 0);
+    /** The same for the ratio boost */
+    get ratioAdded() {
+        const ratio = this.buff.ratioBoost;
+        return this.sources.length > 1 ? ratio - (this._nextBest()?.ratioBoost ?? 0) : ratio;
     }
 }
 

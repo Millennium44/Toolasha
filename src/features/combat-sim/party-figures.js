@@ -6,10 +6,11 @@
 /** Hover for the effective DPS row */
 export const EFFECTIVE_DPS_HOVER =
     'Damage by who caused it: each hit is shared between the player who dealt it and the teammates whose effects ' +
-    'raised it, each credited with what the hit would lose without them. The players add up to the party DPS. ' +
+    'raised it, each credited with what the hit would lose without their effect. When two cast the same buff, the ' +
+    'stronger one counts only for what it adds over the other. The players add up to the party DPS. ' +
     'Counted: Amplify, crit, attack speed (autos) and cast speed (spells with no cooldown) auras; damage taken, ' +
     'armor, resistance and evasion debuffs, Provoke included. Not counted: healing, mana, threat and defensive ' +
-    'effects, or cooldowns.';
+    'effects, or cooldowns. A killing blow is shared the same way, even when a weaker hit would have killed too.';
 
 /** Hover for the two low-health rows */
 export const LOW_HEALTH_HOVER =
@@ -25,7 +26,7 @@ export const DEAD_TIME_HOVER = 'Share of the whole run this player was down, wai
  * @param {string} hrid - The player
  * @returns {{effective: number, own: number, given: number, received: number}|null} All per second: `own` as dealt,
  *   `given` the part of it credited to teammates, `received` what they dealt thanks to this player. Null for one
- *   player alone and on a result without the counters
+ *   player alone, on a result without the counters and for a player who was not in the run
  */
 export function effectiveDps(simResult, hrid) {
     const dealt = simResult?.totalDamageDealt;
@@ -39,6 +40,8 @@ export function effectiveDps(simResult, hrid) {
             else if (helper === hrid) received += helped[dealer][helper];
         }
     }
+    // Nobody's damage and nobody's time: not a 0 but no such player. One who dealt nothing still has their time
+    if (dealt[hrid] === undefined && received === 0 && !simResult.lowHealthTime?.[hrid]) return null;
     const seconds = simResult.simulatedTime / 1e9;
     const own = dealt[hrid] || 0;
     return {

@@ -11,7 +11,7 @@ import CombatUtilities from './combat-utilities.js';
 import { DamageCredit } from './damage-credit.js';
 import { setGameData } from './game-data.js';
 import Monster from './monster.js';
-import { clearSimRng, seedSimRng } from './rng.js';
+import { clearSimRng, random, randomSetup, randomSpawn, seedSimRng } from './rng.js';
 import {
     BULWARK,
     CURSER,
@@ -78,13 +78,17 @@ describe('the party adds up', () => {
         expect(run({ party: [dto('fury_spear', [], { food: false })], room: 60, hours: 0.2 }).damageHelped).toBe(null);
     });
 
-    test('a run that does not ask records nothing, and fights the same fight', () => {
-        const party = { party: [SPEAR, PIERCER, TRIDENT], hours: 0.5 };
-        const { damageHelped: none, ...plain } = fight(party);
-        const { damageHelped: some, ...asked } = run(party);
-        expect(none).toBe(null);
-        expect(sum(Object.values(some).map(sum))).toBeGreaterThan(0);
-        expect(JSON.stringify(asked)).toBe(JSON.stringify(plain));
+    test.each(parties)('%s: the same fight, to the next draw, whether it is recorded or not', (_name, options) => {
+        const played = (credit) => {
+            const { damageHelped, ...rest } = fight({ hours: 1, ...options, credit });
+            const draws = [random(), randomSpawn(), randomSetup()];
+            const text = JSON.stringify([rest, draws], (key, value) => (key === 'timestamp' ? undefined : value));
+            return { damageHelped, text };
+        };
+        const [off, on] = [played(false), played(true)];
+        expect(off.damageHelped).toBe(null);
+        expect(sum(Object.values(on.damageHelped).map(sum))).toBeGreaterThan(0);
+        expect(on.text === off.text).toBe(true);
     });
 
     test('a party that brings nothing for each other keeps its own damage', () => {
@@ -286,18 +290,35 @@ describe('who gets it', () => {
         expect(share()).toBeCloseTo(0.15 / 1.15, 4);
     });
 
-    test('of two teammates casting the same aura, the one in force gets it', () => {
+    test('of two teammates casting the same aura, the stronger gets only what it adds', () => {
         const amplify = { on: 'dealer', type: 'physical_amplify' };
-        const { helped } = attacks(
+        const share = (first, second) => {
+            const buffs = [
+                { ...amplify, flat: first },
+                { ...amplify, by: 'second', flat: second },
+            ];
+            const { damage, helped } = attacks(duel(SPEAR, buffs), { count: 500 });
+            return [helped.player2 ?? 0, helped.player3 ?? 0].map((credit) => credit / damage);
+        };
+        const [weaker, stronger] = share(0.1, 0.2);
+        expect(weaker).toBe(0);
+        expect(stronger).toBeCloseTo(0.1 / 1.2, 4);
+        // Either could go and nothing would be lost
+        expect(share(0.2, 0.2)).toEqual([0, 0]);
+    });
+
+    test('of three copies of a debuff, the strongest counts over the next, the dealer’s own included', () => {
+        const taken = { on: 'ogre', type: 'damage_taken' };
+        const { damage, helped } = attacks(
             duel(SPEAR, [
-                { ...amplify, flat: 0.1 },
-                { ...amplify, by: 'second', flat: 0.2 },
+                { ...taken, by: 'dealer', flat: 0.05 },
+                { ...taken, flat: 0.2 },
+                { ...taken, by: 'second', flat: 0.3 },
             ]),
-            {
-                count: 500,
-            }
+            { count: 500 }
         );
         expect(Object.keys(helped)).toEqual(['player3']);
+        expect(helped.player3 / damage).toBeCloseTo(0.1 / 1.3, 4);
     });
 
     test("the dealer's own debuff and a monster's own buff move nothing", () => {

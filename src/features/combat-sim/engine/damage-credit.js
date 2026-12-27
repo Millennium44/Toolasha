@@ -10,9 +10,10 @@
  * - on the monster: damage taken, lower armor and resistances (Provoke's expose included), and lower evasion.
  *
  * Chances are credited at what they are worth on average: a crit was owed to the aura in the share of the crit chance
- * the aura gave, so no draw is needed. An effect the dealer also has from their own cast counts only for what the
- * teammate's adds over it. Damage over time keeps the shares of the hit that started it. Thorns and retaliation are
- * shared for Amplify and the monster's debuffs only. Everything not listed stays with the dealer.
+ * the aura gave, so no draw is needed. An effect cast by several counts only for what the one in force adds over the
+ * next strongest, whoever cast that: the rest would be there without it, and stays with the dealer. Damage over time
+ * keeps the shares of the hit that started it. Thorns and retaliation are shared for Amplify and the monster's debuffs
+ * only. Everything not listed stays with the dealer.
  *
  * It reads the fight after each hit and never draws a random number, so recording it cannot move a result.
  */
@@ -196,23 +197,23 @@ function findHelp(dealer, target, type, amplifyBuff, style, effect, isCrit, chan
         const entry = onDealer[i];
         const kind = entry.kind;
         if (kind === amplifyBuff) {
-            const flat = entry.flatOver(dealer);
+            const flat = entry.flatAdded;
             if (note(entry.owner, 1 - flat / (1 + type.amplify(stats)))) amplify += flat;
         } else if (kind === 'critical_rate') {
             if (!isCrit) continue;
-            const plainer = withoutCritChance(dealer, style, effect, chance, entry.flatOver(dealer));
+            const plainer = withoutCritChance(dealer, style, effect, chance, entry.flatAdded);
             if (note(entry.owner, plainer)) without *= plainer;
         } else if (kind === 'critical_damage') {
             if (!isCrit) continue;
-            const lost = entry.flatOver(dealer) / (1 + stats.criticalDamage);
+            const lost = entry.flatAdded / (1 + stats.criticalDamage);
             if (note(entry.owner, 1 - lost)) without *= 1 - lost;
         } else if (kind === 'attack_speed') {
             if (pace !== 'auto') continue;
-            const slower = withoutAttackSpeed(dealer, entry.ratioOver(dealer));
+            const slower = withoutAttackSpeed(dealer, entry.ratioAdded);
             if (note(entry.owner, slower)) without *= slower;
         } else if (kind === 'cast_speed') {
             if (pace !== 'cast') continue;
-            const slower = 1 - entry.flatOver(dealer) / (1 + stats.castSpeed);
+            const slower = 1 - entry.flatAdded / (1 + stats.castSpeed);
             if (note(entry.owner, slower)) without *= slower;
         }
     }
@@ -238,21 +239,21 @@ function findHelp(dealer, target, type, amplifyBuff, style, effect, isCrit, chan
             if (entry.owner === dealer) continue;
             const kind = entry.kind;
             if (kind === 'damage_taken') {
-                const more = entry.flatOver(dealer);
+                const more = entry.flatAdded;
                 if (note(entry.owner, 1 - more / damageTaken)) taken += more;
             } else if (kind === type.resistanceBuff) {
-                const r = entry.ratioOver(dealer);
-                const f = entry.flatOver(dealer);
+                const r = entry.ratioAdded;
+                const f = entry.flatAdded;
                 if (note(entry.owner, withoutResistance(penetration, target, type, exposed, r, f, 0))) {
                     ratio += r;
                     flat += f;
                 }
             } else if (kind === 'exposed') {
-                const r = entry.ratioOver(dealer);
+                const r = entry.ratioAdded;
                 if (note(entry.owner, withoutResistance(penetration, target, type, exposed, 0, 0, r))) expose += r;
             } else if (kind === 'evasion' && style !== null) {
-                const r = entry.ratioOver(dealer);
-                const f = entry.flatOver(dealer);
+                const r = entry.ratioAdded;
+                const f = entry.flatAdded;
                 if (note(entry.owner, withoutEvasion(dealer, target, style, effect, isCrit, chance, r, f))) {
                     evasionRatio += r;
                     evasionFlat += f;

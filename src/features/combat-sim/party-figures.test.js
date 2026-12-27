@@ -15,6 +15,12 @@ describe('effectiveDps', () => {
         expect(effectiveDps(result, 'player3')).toEqual({ effective: 15, own: 0, given: 0, received: 15 });
     });
 
+    test('a player who was not in the run has none; one who was and did nothing has 0', () => {
+        expect(effectiveDps(result, 'player4')).toBeNull();
+        const idle = { ...result, lowHealthTime: { player4: { fight: 1, under50: 0, under25: 0, dead: 0 } } };
+        expect(effectiveDps(idle, 'player4')).toMatchObject({ effective: 0 });
+    });
+
     test('a result from before it, a lone player or no time has no figure', () => {
         expect(effectiveDps({ ...result, damageHelped: undefined }, 'player1')).toBeNull();
         expect(effectiveDps({ ...result, damageHelped: null }, 'player1')).toBeNull();
