@@ -13,6 +13,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
+import { withinBeltSlots } from '../../utils/talisman-bonuses.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
     COMBAT_TALISMAN_TYPE,
@@ -46,6 +47,7 @@ import {
     analysisConcurrency,
     attemptsNoise,
     expectedFightAttempts,
+    laneCost,
     pairedTrialRule,
 } from './upgrade-advisor.js';
 
@@ -208,7 +210,8 @@ function runNote(groups, notes) {
  * @param {boolean} [args.pool] - False for a single fight, whose rows can name the slot
  * @param {Function} args.abortSignal - `() => boolean`
  * @param {number} [args.sims] - Simulations the run plans without these rows
- * @param {Function} [args.onProgress] - `{current, total, description}` of the whole run, while the lines are ranked
+ * @param {number} [args.work] - Their time, in simulations with every worker busy (see `laneCost`)
+ * @param {Function} [args.onProgress] - `{current, total, timeShare, description}` of the whole run, while the lines are ranked
  * @returns {Promise<{candidates: Array<Object>, note: string|null, sims: number}>} `sims` is what the rankings ran. Throws 'Cancelled' when stopped
  */
 export async function prepareLabTalismanRows({
@@ -222,6 +225,7 @@ export async function prepareLabTalismanRows({
     isSelf = true,
     pool = true,
     sims = 0,
+    work = sims,
     abortSignal,
     onProgress,
 }) {
@@ -235,7 +239,11 @@ export async function prepareLabTalismanRows({
     const byBuild = new Map();
     for (const fight of fights) {
         const key = JSON.stringify(fight.dto);
-        const group = byBuild.get(key) || { dto: fight.dto, name: fight.loadoutName, fights: [] };
+        // Talismans past the belt's slots do nothing, so they are not worn ones to rank or reroll; the fight's own build
+        // keeps them, for a row whose belt has room
+        const belt = fight.dto.equipment?.['/equipment_types/belt']?.hrid;
+        const talismans = withinBeltSlots(fight.dto.talismans || [], belt, gameData.itemDetailMap);
+        const group = byBuild.get(key) || { dto: { ...fight.dto, talismans }, name: fight.loadoutName, fights: [] };
         group.fights.push(fight);
         byBuild.set(key, group);
     }
@@ -274,17 +282,22 @@ export async function prepareLabTalismanRows({
         // The most rows this build can add: its swaps or belts, and a full set of rerolls per worn talisman
         const known = generateTalismanCandidates(group.dto, gameData, group.inputs, { isSelf }).length;
         const rerolls = !beltless && combatWorn ? group.dto.talismans.length * REROLLS_PER_TALISMAN : 0;
-        group.rowSims = group.fights.length * (known + rerolls + (group.newSlots ? 2 : 0));
+        const rows = known + rerolls + (group.newSlots ? 2 : 0);
+        group.rowSims = group.fights.length * rows;
+        // All fights runs one row at a time, over its fights; a single fight's rows run side by side
+        group.rowWork = (pool ? laneCost(group.fights.length) : group.fights.length) * rows;
     }
 
     // One count for the whole run: what the rankings ran, what they still may, their rows and everything else.
     // Each part is its most until it is known, so the bar only ever moves on
     const rowSims = groups.reduce((sum, group) => sum + group.rowSims, 0);
+    const rowWork = groups.reduce((sum, group) => sum + group.rowWork, 0);
     const progress = { ran: 0, left: groups.reduce((sum, group) => sum + group.sims, 0), description: '' };
     const report = () =>
         onProgress?.({
             current: progress.ran,
             total: progress.ran + progress.left + rowSims + sims,
+            timeShare: progress.ran / (progress.ran + progress.left + rowWork + work),
             description: progress.description,
         });
     const run = {

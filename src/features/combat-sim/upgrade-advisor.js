@@ -9506,16 +9506,17 @@ function routeDetailAtPricing(candidate, cost, gameData, isSelf) {
 /**
  * Rows a caller works out with simulations of its own (the Lab's talisman rows rank their lines first), as part of
  * the run: its simulations count toward the run's one total.
- * @param {Function|null} prepare - `({sims, onProgress}) => Promise<{candidates, sims}>`; `sims` handed in is what the
+ * @param {Function|null} prepare - `({sims, work, onProgress}) => Promise<{candidates, sims}>`; `sims` handed in is what the
  *   run plans without them, returned is what preparing them ran
  * @param {number} sims
  * @param {Function|undefined} onProgress
  * @param {Function} keyOf - What tells two rows apart
  * @param {Map} taken - Keys the run already has
+ * @param {number} [work] - The time `sims` take, in simulations with every worker busy (see {@link laneCost})
  * @returns {Promise<{candidates: Array<Object>, sims: number}>} Each change once
  */
-async function preparedRows(prepare, sims, onProgress, keyOf, taken) {
-    const prepared = prepare ? await prepare({ sims, onProgress }) : null;
+async function preparedRows(prepare, sims, onProgress, keyOf, taken, work = sims) {
+    const prepared = prepare ? await prepare({ sims, work, onProgress }) : null;
     const fresh = new Map();
     for (const candidate of prepared?.candidates || []) {
         const key = keyOf(candidate);
@@ -11647,6 +11648,17 @@ export function analysisConcurrency() {
     return Math.max(1, Math.min(budget, maxConcurrentSims()));
 }
 
+/**
+ * What a step of `sims` simulations run together costs in time, counted in simulations with every worker busy: two on
+ * six workers take as long as six. For the time left; the count shown stays the simulations.
+ * @param {number} sims
+ * @param {number} [lanes] - How many run at once
+ * @returns {number}
+ */
+export function laneCost(sims, lanes = analysisConcurrency()) {
+    return Math.ceil(sims / lanes) * lanes;
+}
+
 /** Expected labyrinth attempts to clear one fight (retry until win) */
 export function expectedFightAttempts(winRate) {
     return 1 / Math.max(winRate, ATTEMPT_WIN_RATE_FLOOR);
@@ -12247,12 +12259,17 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     const candidates = rowsOf([...candidatesByKey.values()]);
     const simsPlanned = () =>
         [...candidates, ...tokenCandidates].reduce((sum, c) => sum + c.appliesTo.filter(Boolean).length, fights.length);
+    // The time the same simulations take: a row runs alone, over the fights it reaches
+    const reachOf = (candidate) => candidate.appliesTo.filter(Boolean).length;
+    const workPlanned = () =>
+        [...candidates, ...tokenCandidates].reduce((sum, c) => sum + laneCost(reachOf(c)), laneCost(fights.length));
     const prepared = await preparedRows(
         prepareCandidates,
         simsPlanned(),
         onProgress,
         allFightsPoolKey,
-        candidatesByKey
+        candidatesByKey,
+        workPlanned()
     );
     candidates.push(...rowsOf(prepared.candidates));
     // A belt row cannot share a plan with a talisman row (see `conflictKeys`): it carries what those replace
@@ -12272,16 +12289,27 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // An object rather than a counter variable: the fight passes run
     // concurrently and close over it, and a plain `let` shared by closures
     // inside a loop is exactly the shape lint is right to be suspicious of
-    const progress = { current: prepared.sims };
+    const progress = { current: prepared.sims, work: prepared.sims };
     const unapplied = { rows: [], sims: 0 };
+    const totalWork = prepared.sims + workPlanned();
+    // `sims` of a step of `reach` are done: the count moves by them, the time by their share of the step
+    const step = (sims, reach) => {
+        progress.current += sims;
+        progress.work += (sims / reach) * laneCost(reach);
+    };
+    const report = (description, extra = {}) =>
+        onProgress?.({
+            current: progress.current,
+            total,
+            timeShare: Math.min(1, progress.work / totalWork),
+            description,
+            ...extra,
+        });
 
     // Said before any of it runs, and said as a count rather than a promise:
     // this is the one moment where a run that is going to take a long time can
     // still be stopped by somebody who did not mean to ask for it.
-    onProgress?.({
-        current: progress.current,
-        total,
-        description: `${candidates.length + tokenCandidates.length} upgrades × ${fights.length} fights = ${total} sims`,
+    report(`${candidates.length + tokenCandidates.length} upgrades × ${fights.length} fights = ${total} sims`, {
         plan: {
             candidates: candidates.length + tokenCandidates.length,
             fights: fights.length,
@@ -12363,7 +12391,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // Baseline pass: every fight with its current levels. Fights are independent
     // — their own worker, their own seed — so they run several at a time.
     if (abortSignal?.()) return { baseline: null, results: [] };
-    onProgress?.({ current: progress.current, total, description: `Baseline: ${fights.length} fights` });
+    report(`Baseline: ${fights.length} fights`);
     const baselineFights = await mapConcurrent(fights, async (fight, i) => {
         if (abortSignal?.()) return { ...fightMeta(fight), winRate: 0, trials: 1 };
         const { winRate, trials, experienceGained, simulatedTime } = await simFightWinRate(
@@ -12373,8 +12401,8 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
             i
         );
         poolBaselineXp({ experienceGained, simulatedTime, trials });
-        progress.current++;
-        onProgress?.({ current: progress.current, total, description: `Baseline: ${fight.monsterName}` });
+        step(1, fights.length);
+        report(`Baseline: ${fight.monsterName}`);
         return { ...fightMeta(fight), winRate, trials };
     });
     if (abortSignal?.()) return { baseline: null, results: [] };
@@ -12399,11 +12427,11 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                 isToken || !candidate.appliesTo[i] ? null : applyCandidateToDTO(fight.dto, candidate, gameData)
             );
         } catch (error) {
-            const reach = candidate.appliesTo.filter(Boolean).length;
+            const reach = reachOf(candidate);
             unapplied.rows.push(leftOutRow(candidate, error));
             unapplied.sims += reach;
-            progress.current += reach;
-            onProgress?.({ current: progress.current, total, description: `Left out: ${candidate.description}` });
+            step(reach, reach);
+            report(`Left out: ${candidate.description}`);
             continue;
         }
         // A combat level is graded by how long the grind takes at the XP rates
@@ -12434,12 +12462,8 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                 }
             }
             const { winRate, trials } = await simFightWinRate(fight, boostedDTO, fightSeed(i), i, tokenBuffs);
-            progress.current++;
-            onProgress?.({
-                current: progress.current,
-                total,
-                description: `${candidate.description}: ${fight.monsterName}`,
-            });
+            step(1, reachOf(candidate));
+            report(`${candidate.description}: ${fight.monsterName}`);
             return {
                 ...fightMeta(fight),
                 winRate,

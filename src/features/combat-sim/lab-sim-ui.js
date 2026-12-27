@@ -6477,12 +6477,12 @@ class LabSimUI {
                             prepareCandidates: talismans?.prepare,
                             claimLoadouts,
                         },
-                        ({ current, total, description, plan: runPlan }) => {
+                        ({ current, total, timeShare, description, plan: runPlan }) => {
                             if (this._upgradeAborted) return;
                             if (runPlan) this._setStatus(describeAllFightsPlan(runPlan));
                             const fill = this.panel.querySelector('#mwi-labsim-upgrade-progress-fill');
                             const text = this.panel.querySelector('#mwi-labsim-upgrade-progress-text');
-                            const { text: remaining } = eta.update(total > 0 ? current / total : 0);
+                            const { text: remaining } = eta.update(timeShare ?? (total > 0 ? current / total : 0));
                             if (fill) fill.style.width = `${Math.round((current / total) * 100)}%`;
                             if (text) {
                                 text.textContent =
@@ -7902,10 +7902,11 @@ class LabSimUI {
      */
     _talismanRows(args, isCurrent) {
         const rows = { note: null, prepare: null };
-        rows.prepare = async ({ sims, onProgress }) => {
+        rows.prepare = async ({ sims, work, onProgress }) => {
             const prepared = await prepareLabTalismanRows({
                 ...args,
                 sims,
+                work,
                 onProgress,
                 abortSignal: () => this._upgradeAborted || !isCurrent(),
             });

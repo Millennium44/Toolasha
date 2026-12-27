@@ -70,7 +70,7 @@ const game = vi.hoisted(() => ({
     remember: false,
     loadoutAbilities: [],
 }));
-const sim = vi.hoisted(() => ({ cancelled: 0, calls: [], armorWins: true, winRate: null, before: null }));
+const sim = vi.hoisted(() => ({ cancelled: 0, workers: 2, calls: [], armorWins: true, winRate: null, before: null }));
 /** loadouts: id → build; snapshots: id → saved loadout; loadoutOf: monster → id; prices: `hrid:level` → ask */
 const char = vi.hoisted(() => ({
     talismans: [],
@@ -170,7 +170,7 @@ vi.mock('./combat-sim-runner.js', () => ({
     cancelSimulation: () => {
         sim.cancelled++;
     },
-    getMaxWorkers: () => 2,
+    getMaxWorkers: () => sim.workers,
 }));
 vi.mock('./combat-sim-ui.js', async (importOriginal) => {
     const original = await importOriginal();
@@ -193,6 +193,7 @@ vi.mock('./combat-sim-ui.js', async (importOriginal) => {
 
 const { default: ui } = await import('./lab-sim-ui.js');
 const { default: store } = await import('../combat/loadout-snapshot.js');
+const { applyCandidateToDTO } = await import('./upgrade-advisor.js');
 const { default: clearRate } = await import('../combat/labyrinth-clear-rate.js');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -295,7 +296,7 @@ describe('Lab talisman rows over real loadout builds', () => {
 
     beforeEach(() => {
         drawn = [];
-        Object.assign(sim, { cancelled: 0, calls: [], before: null });
+        Object.assign(sim, { cancelled: 0, workers: 2, calls: [], before: null });
         sim.winRate = (dto) => Math.min(0.95, 0.3 + armorOf(dto) * 0.01);
         live.init = {
             abilityDetailMap: {},
@@ -328,7 +329,7 @@ describe('Lab talisman rows over real loadout builds', () => {
         vi.restoreAllMocks();
     });
 
-    test('a loadout with a smaller belt of its own: talismans past its slots are out, and every row still runs', async () => {
+    test('a loadout with a smaller belt of its own: talismans past its slots do nothing, and every row still runs', async () => {
         wear(THREE);
         live.talismans = [owned(1, 2, 1), owned(2, 6, 3), owned(3, 1)];
         // No talisman map: the slotted ones stay on, as many as one slot takes
@@ -339,10 +340,12 @@ describe('Lab talisman rows over real loadout builds', () => {
         expect(rows('talisman_swap').length).toBeGreaterThan(0);
         for (const dto of simmed(RAT)) {
             expect(dto.equipment[BELT].hrid).toBe(ONE);
-            expect(Object.keys(slotsOf(dto)).every((slot) => slot === '1')).toBe(true);
         }
         // The slot-3 talisman is a spare to the one-slot loadout, so its swap runs there
-        expect(simmed(RAT).map(slotsOf)).toContainEqual({ 1: '6' });
+        expect(simmed(RAT).map(slotsOf)).toContainEqual({ 1: '6', 3: '6' });
+        expect(
+            rows().some((r) => r.candidate.type === 'talisman_reroll' && r.candidate.replacesSig.includes('@6'))
+        ).toBe(false);
         // The map moved talisman 1 to slot 2 and named nothing else, so slot 3 keeps its own
         expect(simmed(BAT).map(slotsOf)).toContainEqual({ 2: '2', 3: '6' });
     });
@@ -466,6 +469,53 @@ describe('Lab talisman rows over real loadout builds', () => {
         expect(phone).toContain('white-space: normal !important');
     });
 
+    test('a row for a belt with more slots counts the loadout’s talisman the smaller belt has no slot for', () => {
+        wear(ONE);
+        live.talismans = [owned(1, 2), owned(2, 6)];
+        saveLoadouts({ 7: loadout('Small', ONE, { 1: 1, 2: 2, 3: 0 }) }, [7, 7]);
+        const dto = clearRate.buildLabyrinthPlayerDTO(7);
+        const belt = (upgradeHrid) =>
+            applyCandidateToDTO(dto, { type: 'equipment', slot: BELT, upgradeHrid, upgradeLevel: 0 }, live.init);
+        const lone = { ...belt(TWO), talismans: dto.talismans.filter((t) => t.slotIndex === 1) };
+        expect(armorOf(belt(TWO))).toBeGreaterThan(armorOf(lone) * 2);
+        // And the belt it wears counts the first alone
+        expect(armorOf(dto)).toBe(armorOf({ ...dto, talismans: lone.talismans }));
+    });
+
+    test.each([
+        ['all', 'one build, two fights', [7, 7]],
+        ['all', 'two builds, a fight each', [7, 8]],
+        ['single', 'one fight', [7, 7]],
+    ])('the time left while lines are ranked covers the rows that follow (%s: %s)', async (scope, _name, assigned) => {
+        wear(TWO);
+        live.talismans = [owned(1, 2, 1), owned(2, 6), owned(3, 4)];
+        saveLoadouts(
+            { 7: loadout('Seven', TWO, { 1: 1, 2: 0, 3: 0 }), 8: loadout('Eight', TWO, { 1: 3, 2: 0, 3: 0 }) },
+            assigned
+        );
+        await open(scope);
+        const text = ui.panel.querySelector('#mwi-labsim-upgrade-progress-text');
+        vi.useFakeTimers();
+        try {
+            sim.workers = 6;
+            const shown = [];
+            sim.before = () => {
+                const [, minutes = 0, seconds = 0] = text.textContent.match(/~(?:(\d+)m ?)?(?:(\d+)s)? left/) || [];
+                const left = Number(minutes) * 60 + Number(seconds);
+                if (left && /Talisman line/.test(text.textContent)) shown.push([Date.now(), left]);
+                return new Promise((resolve) => setTimeout(resolve, 3000));
+            };
+            ui.panel.querySelector('#mwi-labsim-upgrade-run').click();
+            for (let i = 0; i < 2000 && ui._upgradeRunning; i++) await vi.advanceTimersByTimeAsync(500);
+            expect(ui._upgradeRunning).toBe(false);
+            const end = Date.now();
+            expect(shown.length).toBeGreaterThan(3);
+            for (const [at, left] of shown) expect(left).toBeGreaterThanOrEqual(((end - at) / 1000) * 0.8);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     const wearAll = (belt, necklaceLevel) => {
         wear(belt);
         const neck = '/item_locations/neck';
@@ -492,8 +542,8 @@ describe('Lab talisman rows over real loadout builds', () => {
         const tile = kitOf(clearRate.buildLabyrinthPlayerDTO(7));
         expect(tile.equipment[BELT]).toEqual({ hrid: TWO, enhancementLevel: 0 });
         expect(tile.equipment['/equipment_types/neck']).toEqual({ hrid: '/items/neck', enhancementLevel: 7 });
-        // Slot 3 is past the belt
-        expect(tile.slots).toEqual({ 1: '6', 2: '3' });
+        // Slot 3 is past the belt: it stays in the build, for a belt with room, and the fight does not count it
+        expect(tile.slots).toEqual({ 1: '6', 2: '3', 3: '5' });
 
         const editor = ui._editor;
         setBox('#mwi-labsim-monster', BAT);

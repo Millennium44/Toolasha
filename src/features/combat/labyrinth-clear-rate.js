@@ -2436,7 +2436,7 @@ class LabyrinthClearRate {
             // nameless loadout fell back to whatever was worn the same way.
             // It is this character's own, so a slot the loadout leaves blank keeps the worn piece, as the game does.
             // Which pieces those are is in the room's cache key (`_keptGearPart`)
-            applyLoadoutSnapshotToDTO(dto, snapshot, gameData, { keepWorn: true, beltSlotsOnly: true });
+            applyLoadoutSnapshotToDTO(dto, snapshot, gameData, { keepWorn: true });
         }
         return dto;
     }

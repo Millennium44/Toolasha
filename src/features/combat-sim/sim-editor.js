@@ -268,7 +268,6 @@ export class SimEditor {
         // The owning panel's game data (the Combat Sim's test-server rules overlay); live when unset or when it
         // answers undefined. Per editor, never module-wide: the Lab's editors stay on live data.
         this._gameDataSource = typeof gameDataSource === 'function' ? gameDataSource : null;
-        // `(dto, loadout)`, once a loadout is on the live character's own build: what it leaves blank, the Lab keeps
         this.labMode = labMode;
         this.skillingMode = skillingMode;
 
@@ -6041,9 +6040,7 @@ export class SimEditor {
         if (!dto) return false;
         // The loadouts and the worn gear are this character's: only their own tab keeps worn pieces in blank slots
         const keepWorn = Boolean(this._selfHrid) && this._activeEditPlayer === this._selfHrid;
-        // The Lab builds its fights with `buildLabyrinthPlayerDTO`: the Configure fight wears a loadout the same way
-        const options = { keepWorn, beltSlotsOnly: keepWorn && this.labMode };
-        const putOn = (build) => applyLoadoutSnapshotToDTO(build, loadoutName, gameData, options) !== false;
+        const putOn = (build) => applyLoadoutSnapshotToDTO(build, loadoutName, gameData, { keepWorn }) !== false;
         const applied = putOn(dto);
         if (applied) {
             // The baseline is the loadout applied to current gear, not a copy of
