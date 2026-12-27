@@ -245,7 +245,7 @@ class StaleCapitalView {
         const fromStore = isSell ? stored?.ask : stored?.bid;
         if (typeof fromStore === 'number' && fromStore > 0) return fromStore;
 
-        const snapshot = marketAPI.getPrice(itemHrid, enhancementLevel);
+        const snapshot = marketAPI.getPrice(itemHrid, enhancementLevel, { quote: true });
         const fromSnapshot = isSell ? snapshot?.ask : snapshot?.bid;
         return typeof fromSnapshot === 'number' && fromSnapshot > 0 ? fromSnapshot : null;
     }

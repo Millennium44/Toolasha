@@ -28,6 +28,15 @@
  * trades sat far outside ±10%. So a computed band gives way to the market's own
  * trades — see {@link setTradedAverageSource}.
  *
+ * The developer can also switch the ranges off for a whole server (live, 2026-12-27). Its order books then
+ * carry no band keys at all, which is how this module knows: see {@link noteRangeState}. While they are off
+ * two questions that share one answer otherwise come apart:
+ *
+ *  - What will the game **accept**? Any price. {@link clampToBand} passes everything through.
+ *  - What is a quote **believable** as, for valuing? The range also kept a lone listing at a hundred times the
+ *    real price out of net worth and profit, so the market file's own trades do that job instead: see
+ *    {@link holdToTrades}.
+ *
  * The map is reached through the game's own `localStorageUtil.getMarketItemValues()`
  * (via dataManager), which decompresses the localStorage blob for us — reading it
  * raw yields compressed bytes. The dev's advice was to cache it rather than
@@ -72,7 +81,7 @@ let valuesEpoch = 0;
 
 /**
  * A counter that moves whenever the official value map (and so every band and every empty-side fill
- * derived from it) is replaced.
+ * derived from it) is replaced, and whenever the game's price ranges go off or come back.
  * @returns {number}
  */
 export function getMarketValuesEpoch() {
@@ -134,6 +143,8 @@ export function refreshMarketValues(now = Date.now()) {
  */
 export function marketValuesMissing() {
     if (refreshMarketValues()) return false;
+    // With the ranges off the map holds no price to anything, and the game may not send one at all
+    if (rangesOff === true) return false;
     if (typeof localStorageUtil === 'undefined' || typeof localStorageUtil.getMarketItemValues !== 'function') {
         return false;
     }
@@ -315,7 +326,105 @@ let wireBands = new Map();
 const WIRE_BAND_TTL_MS = 60 * 60_000;
 
 /**
- * Record the bands a `market_item_order_books_updated` message carries.
+ * Whether this server's price ranges are switched off: null while nothing has said either way, which prices
+ * exactly as `false` does.
+ */
+let rangesOff = null;
+/** When a book last said so on this page, in ms, or null when what is known came from storage */
+let rangesObservedAt = null;
+/** Told of every book that says whether the ranges are on; see {@link setRangeStateListener} */
+let rangeStateListener = null;
+
+/**
+ * Whether this server's price ranges are known to be switched off, so the game takes an order at any price.
+ * False while that is unknown.
+ * @returns {boolean}
+ */
+export function areTradableRangesOff() {
+    return rangesOff === true;
+}
+
+/**
+ * What the books of this page have said about the ranges, for a listener that joined late.
+ * @returns {{off: boolean, at: number}|null} Null when no book has said anything yet
+ */
+export function observedRangeState() {
+    return rangesObservedAt === null ? null : { off: rangesOff === true, at: rangesObservedAt };
+}
+
+/**
+ * Follow the ranges going off and coming back. Set by the market API, which keeps the last state in storage and
+ * reprices everything on a change.
+ * @param {((state: {off: boolean, at: number, changed: boolean, observed: boolean}) => void)|null} listener -
+ *   Called for every book that answers the question (`observed`), and for a stored state taken over. `changed`
+ *   when prices already worked out no longer stand
+ */
+export function setRangeStateListener(listener) {
+    rangeStateListener = typeof listener === 'function' ? listener : null;
+}
+
+/**
+ * Take in a state of the ranges, from a book or from storage.
+ * @param {boolean} off - Whether they are off
+ * @param {number} at - When that was so
+ * @param {boolean} observed - Read off a book by this page, rather than remembered
+ */
+function setRangeState(off, at, observed) {
+    // Unknown prices as "on" does, so only a change of the answer reaches any price
+    const changed = (rangesOff === true) !== off;
+    rangesOff = off;
+    if (observed) rangesObservedAt = at;
+    if (changed) {
+        // A band pushed before the switch says nothing after it, in either direction
+        wireBands = new Map();
+        valuesEpoch += 1;
+    }
+    rangeStateListener?.({ off, at, changed, observed });
+}
+
+/**
+ * Take over the state another session or tab stored, unless this page's own books are newer news.
+ * @param {boolean} off - Whether the ranges were off
+ * @param {number} at - When that was seen
+ * @returns {boolean} Whether it was taken
+ */
+export function adoptStoredRangeState(off, at) {
+    if (typeof off !== 'boolean' || !Number.isFinite(at)) return false;
+    // A stamp from the future (the clock stepped back) proves nothing against a book this page read
+    if (rangesObservedAt !== null && !(at > rangesObservedAt && at <= Date.now())) return false;
+    setRangeState(off, at, false);
+    return true;
+}
+
+/**
+ * Whether an object has anything in it.
+ * @param {*} value - Any value
+ * @returns {boolean} True for a non-empty array or object
+ */
+function isFilledObject(value) {
+    return Boolean(value) && typeof value === 'object' && Object.keys(value).length > 0;
+}
+
+/**
+ * Learn from an order book whether the ranges are on.
+ *
+ * With them on every book carries both band keys, an item with no value yet included (its bounds are 0). With
+ * them off the message is `{ itemHrid, orderBooks }` and nothing else (live, 2026-12-27). A message that is
+ * neither (one key, a key holding no list, no books) is malformed and changes nothing.
+ * @param {Object|undefined} books - `marketItemOrderBooks`
+ * @param {number} now - Arrival time
+ */
+function noteRangeState(books, now) {
+    if (typeof books?.itemHrid !== 'string' || !isFilledObject(books.orderBooks)) return;
+    const hasMins = 'priceBandMins' in books;
+    const hasMaxs = 'priceBandMaxs' in books;
+    if (!hasMins && !hasMaxs) setRangeState(true, now, true);
+    else if (isFilledObject(books.priceBandMins) && isFilledObject(books.priceBandMaxs))
+        setRangeState(false, now, true);
+}
+
+/**
+ * Record the bands a `market_item_order_books_updated` message carries, and whether it carries any.
  *
  * The game sends `priceBandMins`/`priceBandMaxs` keyed by enhancement
  * level (as a string) beside the order books. A level whose bounds are missing,
@@ -326,6 +435,7 @@ const WIRE_BAND_TTL_MS = 60 * 60_000;
  */
 function applyOrderBookBands(data, now = Date.now()) {
     const books = data?.marketItemOrderBooks;
+    noteRangeState(books, now);
     const itemHrid = books?.itemHrid;
     const mins = books?.priceBandMins;
     const maxs = books?.priceBandMaxs;
@@ -372,13 +482,89 @@ let tradedAverageOf = null;
  * Give this module the market file's trades. Set by the market API, which loads before this module and
  * cannot be imported here.
  *
- * Nothing trades outside the game's band, so an average price paid outside the computed one proves the real
- * band reaches further on that side. A lone listing at an odd price proves nothing and is still clamped.
+ * They do two jobs. While the ranges are off they are what a quote is checked against ({@link holdToTrades}).
+ * While they are on, nothing trades outside the game's band, so an average price paid outside the computed one
+ * proves the real band reaches further on that side. A lone listing at an odd price proves nothing and is still
+ * clamped.
  * @param {((itemHrid: string, enhancementLevel: number) => number|null)|null} source - The average price paid in
  *   a recent file, or null when too little traded to say
  */
 export function setTradedAverageSource(source) {
     tradedAverageOf = typeof source === 'function' ? source : null;
+}
+
+/**
+ * The average price really paid for an item, when the market file says enough to tell.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {number|null}
+ */
+function tradedAverage(itemHrid, enhancementLevel) {
+    const paid = tradedAverageOf ? tradedAverageOf(itemHrid, enhancementLevel) : null;
+    return paid > 0 ? paid : null;
+}
+
+/**
+ * Whether a book's two sides are close enough to vouch for each other.
+ *
+ * A bid is coins on the table and an ask is an item on it, so neither can sit at a false price beside the other:
+ * the first player to see it takes the free money. Only a side with nothing near it can name any price it likes.
+ * @param {number|null} ask - Best ask
+ * @param {number|null} bid - Best bid
+ * @returns {boolean}
+ */
+function sidesAgree(ask, bid) {
+    return ask > 0 && bid > 0 && ask <= bid * WIDE_BAND_FACTOR;
+}
+
+/**
+ * Hold a book's quotes to what the item really trades at, for valuing while the game's ranges are off.
+ *
+ * A side more than {@link WIDE_BAND_FACTOR} away from the average paid in the market file is pulled to that
+ * distance, so one listing at a hundred times the price does not carry a net worth or a profit. Left as quoted:
+ * both sides when they agree with each other (a price that really moved moves both, and is believed at once), and
+ * any side with no recent trades to check it against: a price is never invented. A real move that only one side
+ * shows is held at the edge until the next market file has its trades.
+ *
+ * Passes both through while the ranges are on or unknown (the band does this job), and for another server's
+ * prices. Applying it twice changes nothing.
+ * @param {number|null} ask - Best ask, or null
+ * @param {number|null} bid - Best bid, or null
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @param {BookOptions} [options] - `foreign` passes the book through
+ * @returns {{ask: number|null, bid: number|null}}
+ */
+export function holdToTrades(ask, bid, itemHrid, enhancementLevel = 0, options = {}) {
+    if (rangesOff !== true || options?.foreign || sidesAgree(ask, bid)) return { ask, bid };
+    const paid = tradedAverage(itemHrid, enhancementLevel);
+    if (paid === null) return { ask, bid };
+    const { min, max } = bandFromValue(paid, enhancementLevel, vendorPriceOf(itemHrid), WIDE_BAND_FACTOR);
+    const hold = (price) => (price > 0 ? Math.min(Math.max(price, min), max) : price);
+    return { ask: hold(ask), bid: hold(bid) };
+}
+
+/**
+ * How far from an item's usual price a sale may go before the player should be asked, while the ranges are off
+ * and the game itself stops nothing.
+ *
+ * The usual price is the book's own when its sides agree, else the average paid, else the game's value. With none
+ * of those and two sides far apart, neither can be trusted: a bid has to come near the ask, and the ask near the bid.
+ * @param {number|null} ask - Best ask
+ * @param {number|null} bid - Best bid
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @returns {{floor: number, ceiling: number}|null} The lowest bid and the highest ask that are still usual; null
+ *   while the ranges are on or unknown, and when nothing says what is usual
+ */
+export function usualPriceBounds(ask, bid, itemHrid, enhancementLevel = 0) {
+    if (rangesOff !== true) return null;
+    if (sidesAgree(ask, bid)) return { floor: bid / WIDE_BAND_FACTOR, ceiling: ask * WIDE_BAND_FACTOR };
+    refreshMarketValues();
+    const usual = tradedAverage(itemHrid, enhancementLevel) ?? marketValueFor(itemHrid, enhancementLevel);
+    if (usual !== null) return { floor: usual / WIDE_BAND_FACTOR, ceiling: usual * WIDE_BAND_FACTOR };
+    if (ask > 0 && bid > 0) return { floor: ask / WIDE_BAND_FACTOR, ceiling: bid * WIDE_BAND_FACTOR };
+    return null;
 }
 
 /**
@@ -389,8 +575,8 @@ export function setTradedAverageSource(source) {
  * @returns {number|null} Null when the trades agree with the band, or say nothing
  */
 function contradictingAverage(band, itemHrid, enhancementLevel) {
-    const paid = band && tradedAverageOf ? tradedAverageOf(itemHrid, enhancementLevel) : null;
-    return paid > 0 && (paid < band.min || paid > band.max) ? paid : null;
+    const paid = band ? tradedAverage(itemHrid, enhancementLevel) : null;
+    return paid !== null && (paid < band.min || paid > band.max) ? paid : null;
 }
 
 /**
@@ -417,10 +603,10 @@ function widenedToTrades(band, itemHrid, enhancementLevel) {
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @param {BookOptions} [options] - `foreign` yields no band (the bands are the page server's)
- * @returns {{min:number, max:number}|null}
+ * @returns {{min:number, max:number}|null} Null while the game has its ranges off: it takes any price
  */
 function bandFor(itemHrid, enhancementLevel, options = {}) {
-    if (options?.foreign) return null;
+    if (options?.foreign || rangesOff === true) return null;
     return (
         wireBandFor(itemHrid, enhancementLevel) ??
         widenedToTrades(computedBand(itemHrid, enhancementLevel), itemHrid, enhancementLevel)
@@ -448,13 +634,14 @@ function computedBand(itemHrid, enhancementLevel) {
 }
 
 /**
- * Clamp one price into the item's tradable range, when one is known.
+ * Clamp one price into the item's tradable range, when one is known: what the game accepts, or lets match.
  *
  * The single-price face of {@link reconcileBook}: a present price parked
  * outside the band is pulled to the nearest edge (as far as an order could
  * actually reach); a missing price stays missing — this never invents a
  * price, so callers that treat null as "no market" keep that meaning.
- * Pass-through when the item has no band (no pushed band and no official value).
+ * Pass-through when the item has no band (no pushed band and no official value), and for every item
+ * while the game has its ranges off. What a quote is worth believing then is {@link holdToTrades}'s question.
  *
  * @param {number|null} price - A raw ask or bid
  * @param {string} itemHrid - Item HRID
@@ -491,6 +678,11 @@ export function clampToBand(price, itemHrid, enhancementLevel = 0, options = {})
  * pushed band but no value, present sides are clamped and a missing side stays
  * missing.
  *
+ * While the game has its ranges off a present side is held to the item's real trades instead
+ * ({@link holdToTrades}), and a missing one is still estimated: at the average paid when the market file has one
+ * (the value map may no longer be refreshed), else at the value, and never on the wrong side of the quote that
+ * is there.
+ *
  * @param {number|null} ask - Raw best ask
  * @param {number|null} bid - Raw best bid
  * @param {string} itemHrid - Item HRID
@@ -510,6 +702,7 @@ export function reconcileBook(ask, bid, itemHrid, enhancementLevel = 0, options 
     // order ever offered.
     const sourceOf = (x) => (typeof x === 'number' && x > 0 ? 'book' : null);
     const value = marketValueFor(itemHrid, enhancementLevel, options);
+    if (rangesOff === true && !options?.foreign) return reconcileWithoutRange(ask, bid, itemHrid, enhancementLevel);
     const band = bandFor(itemHrid, enhancementLevel, options);
     // What an empty side is estimated at: the value, unless real trades sit outside the usual range around it
     const usual = options?.foreign ? null : computedBand(itemHrid, enhancementLevel);
@@ -526,6 +719,28 @@ export function reconcileBook(ask, bid, itemHrid, enhancementLevel = 0, options 
         bid: bidIsBook ? clamp(bid) : estimate,
         askSource: sourceFor(askIsBook),
         bidSource: sourceFor(bidIsBook),
+    };
+}
+
+/**
+ * {@link reconcileBook} while the game has its ranges off.
+ * @param {number|null} rawAsk - Raw best ask
+ * @param {number|null} rawBid - Raw best bid
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {{ask:number|null, bid:number|null, askSource:string|null, bidSource:string|null}}
+ */
+function reconcileWithoutRange(rawAsk, rawBid, itemHrid, enhancementLevel) {
+    const quoted = (x) => (typeof x === 'number' && x > 0 ? x : null);
+    const { ask, bid } = holdToTrades(quoted(rawAsk), quoted(rawBid), itemHrid, enhancementLevel);
+    const estimate = tradedAverage(itemHrid, enhancementLevel) ?? marketValueFor(itemHrid, enhancementLevel);
+    const estimated = estimate === null ? null : 'value';
+    return {
+        // Nobody sells below a standing bid or buys above a standing ask, so an estimate stops at the quote
+        ask: ask ?? (estimate === null ? null : Math.max(estimate, bid ?? 0)),
+        bid: bid ?? (estimate === null ? null : Math.min(estimate, ask ?? Infinity)),
+        askSource: ask === null ? estimated : 'book',
+        bidSource: bid === null ? estimated : 'book',
     };
 }
 
@@ -587,6 +802,9 @@ export function _resetMarketValues() {
     valuesEpoch += 1;
     bandCache = new Map();
     wireBands = new Map();
+    rangesOff = null;
+    rangesObservedAt = null;
+    rangeStateListener = null;
     lastRefresh = 0;
     lastEmptyRead = null;
 }

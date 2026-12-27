@@ -90,6 +90,8 @@ vi.mock('../../utils/market-values.js', () => ({
         if (typeof price !== 'number' || band.value === null) return price ?? null;
         return Math.min(Math.max(price, band.value.min), band.value.max);
     },
+    // The game's ranges are on in this suite; bulk-sell-assistant.no-ranges.test.js covers them off
+    usualPriceBounds: () => null,
 }));
 vi.mock('./marketplace-shortcuts.js', () => ({
     default: {

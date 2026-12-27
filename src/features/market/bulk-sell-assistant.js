@@ -37,7 +37,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { clampToBand } from '../../utils/market-values.js';
+import { clampToBand, usualPriceBounds } from '../../utils/market-values.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
 import {
@@ -447,6 +447,9 @@ const SALE_ANSWER_WAIT_MS = 8000;
 /** A press that would go out later than this after the player's own click is handed back instead */
 const PRESS_MAX_LAG_MS = 100;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
+/** Shown beside a listing that would follow an ask nothing backs up; only while the game bounds no price */
+const HIGH_ASK_WARNING = 'the lowest sell offer is far above the usual price: check the price before you list';
+const LOW_ASK_WARNING = 'the lowest sell offer is far below the usual price: check the price before you list';
 
 /**
  * A fragment of the status line as a sentence: first letter up, a full stop on the end.
@@ -3071,7 +3074,7 @@ class BulkSellAssistant {
         // market at all: the vendor wins when it pays anything
         const referencePrice = result?.insta
             ? Number(result.decision?.avgPrice) || 0
-            : result?.askPrice || result?.bidPrice || 0;
+            : (result?.askWorth ?? result?.askPrice) || result?.bidPrice || 0;
         if (referencePrice <= 0 && !result?.insta) return false;
         // Cowbell bags are taxed at 18%, everything else at MARKET_TAX — a flat
         // market rate here overstated the market side by 14% of the price and sent bags to the
@@ -3119,7 +3122,8 @@ class BulkSellAssistant {
     _decideAndOpen(book) {
         const result = this._evaluateBook(book);
         if (!result) {
-            this._skip('no orders');
+            const farBids = book?.bids?.length > 0 && this._usualBounds(book) !== null;
+            this._skip(farBids ? 'only bids far below the usual price' : 'no orders');
             return;
         }
         // Vendor pays more than the market path would: the item menu replaces the market form for this step
@@ -3153,6 +3157,7 @@ class BulkSellAssistant {
                 price: askPrice || bidPrice || 0,
                 avgPrice: null,
                 reason: 'no sellable bid',
+                ...(result.askWarning ? { warning: result.askWarning } : {}),
             };
             marketplaceShortcuts
                 .clickListingButton('+ New Sell Listing', 'Button_sell', 3000, isStale)
@@ -3169,19 +3174,39 @@ class BulkSellAssistant {
     }
 
     /**
+     * How far from the item's usual price this step's book may be followed. Null while the game bounds prices
+     * itself, or when nothing says what is usual.
+     * @param {Object|null} book - The item's order book
+     * @returns {{floor: number, ceiling: number}|null}
+     */
+    _usualBounds(book) {
+        const { itemHrid, enhancementLevel } = this.current;
+        return usualPriceBounds(
+            book?.asks?.[0]?.price ?? null,
+            book?.bids?.[0]?.price ?? null,
+            itemHrid,
+            enhancementLevel || 0
+        );
+    }
+
+    /**
      * The insta-vs-listing decision for the current step's count against an order book. Pure: it
      * reads `this.current` and settings and changes nothing, so the press can run it again for a new count.
      * @param {Object|null} book - The item's order book
-     * @returns {{insta: boolean, askPrice: number, bidPrice: number, decision: Object}|null} Null with no orders
+     * @returns {{insta: boolean, askPrice: number, askWorth: number, bidPrice: number, askWarning: string|null,
+     *   decision: Object}|null} Null with no orders. `askWorth` is the ask as far as it is believed
      */
     _evaluateBook(book) {
         const asks = book?.asks || [];
+        // While the game has its price ranges off a bid can stand at a tiny part of what the item is worth, and
+        // a rule or the walk down the book would sell into it. Those do not count either: the item lists instead
+        const usual = this._usualBounds(book);
         // A bid below the tradable range can't be insta-sold into — the game puts it under "Outside
         // current tradable range" and its Sell button holds an hourglass icon rather than text — so only
         // bids at or above the range minimum count toward insta-selling. With none left the item lists.
         const bids = (book?.bids || []).filter((row) => {
             const clamped = clampToBand(row.price, this.current.itemHrid, this.current.enhancementLevel);
-            return !(clamped > row.price);
+            return !(clamped > row.price) && !(usual && row.price < usual.floor);
         });
         if (!asks.length && !bids.length) return null;
 
@@ -3217,23 +3242,32 @@ class BulkSellAssistant {
         const askRaw = asks[0]?.price ?? null;
         const askPrice = clampToBand(askRaw, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
         const bidPrice = bids[0]?.price ?? 0;
+        // A listing follows the ask wherever it is, but what waiting is worth is judged at a price someone may
+        // pay: one ask at a hundred times the price would make every stack look worth listing
+        const askWorth = usual ? Math.min(askPrice, usual.ceiling) : askPrice;
+        const askWarning =
+            askPrice > askWorth
+                ? HIGH_ASK_WARNING
+                : usual && askPrice > 0 && askPrice < usual.floor
+                  ? LOW_ASK_WARNING
+                  : null;
 
         // Value the stack at the (banded) ask — what a listing would target
-        const stackValue = this.current.count * (askPrice || bidPrice || 0);
+        const stackValue = this.current.count * (askWorth || bidPrice || 0);
         // The listing's whole edge over insta-selling is the ask−bid spread.
         // With the game's finer price increments that edge is often a sliver,
         // and a sliver is not worth a listing slot plus the queue wait. Stated
         // both ways: as a share of the ask, and as the after-tax coins the
         // whole stack would earn by waiting.
-        const spreadPct = askPrice > 0 && bidPrice > 0 ? ((askPrice - bidPrice) / askPrice) * 100 : null;
+        const spreadPct = askWorth > 0 && bidPrice > 0 ? ((askWorth - bidPrice) / askWorth) * 100 : null;
         const patientTax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
         const patientPremium =
-            askPrice > 0 && bidPrice > 0
+            askWorth > 0 && bidPrice > 0
                 ? // Each unit nets floor(price * (1 - tax)), so the premium is the units times the gap of the two nets
                   Math.max(
                       0,
                       this.current.count *
-                          (floorPriceAfterTax(askPrice, patientTax) - floorPriceAfterTax(bidPrice, patientTax))
+                          (floorPriceAfterTax(askWorth, patientTax) - floorPriceAfterTax(bidPrice, patientTax))
                   )
                 : null;
         const supplyTriggered = supplyRatio > 0 && askQty > bidQty * supplyRatio;
@@ -3305,7 +3339,9 @@ class BulkSellAssistant {
         return {
             insta,
             askPrice,
+            askWorth,
             bidPrice,
+            askWarning,
             decision: {
                 insta,
                 price,
@@ -3313,6 +3349,7 @@ class BulkSellAssistant {
                 netAvgPrice: insta ? instaNetAvg : null,
                 reason: reason + depthNote,
                 ...(aboveBand ? { warning: ABOVE_BAND_WARNING } : {}),
+                ...(askWarning && !insta ? { warning: askWarning } : {}),
             },
         };
     }

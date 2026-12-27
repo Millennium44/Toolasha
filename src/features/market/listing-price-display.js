@@ -435,7 +435,8 @@ class ListingPriceDisplay {
             itemHrid: listing.itemHrid,
             enhancementLevel: listing.enhancementLevel,
         }));
-        const priceCache = marketAPI.getPricesBatch(itemsToPrice);
+        // Orders on the board to compare yours with, not values
+        const priceCache = marketAPI.getPricesBatch(itemsToPrice, { quote: true });
 
         // Build set of user's own listing IDs so we can exclude them when
         // looking up the "top competing order" in the shared order book.
@@ -1180,7 +1181,7 @@ class ListingPriceDisplay {
     _freshMarketBeat(itemHrid, enhancementLevel, isSell, ownPrice, bookUpdated) {
         if (typeof ownPrice !== 'number' || !(ownPrice > 0)) return null;
 
-        const market = marketAPI.getPrice(itemHrid, enhancementLevel);
+        const market = marketAPI.getPrice(itemHrid, enhancementLevel, { quote: true });
         const marketPrice = market ? (isSell ? market.ask : market.bid) : null;
         if (typeof marketPrice !== 'number' || !(marketPrice > 0)) return null;
 

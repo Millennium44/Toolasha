@@ -691,6 +691,61 @@ describe('raising the buy price until it covers the quantity', () => {
         expect(view.quantityValue()).toBe('24');
     });
 
+    test('a dialog that names no range is not raised to a lone offer at any price its seller likes', () => {
+        cacheAsks([
+            { price: 470_000, quantity: 15 },
+            { price: 471_000, quantity: 4 },
+            { price: 900_000_000, quantity: 1000 },
+        ]);
+        const manager = createAutofillManager('Test-Observer');
+        manager.setQuantity(24, { itemHrid: ITEM });
+        manager.initialize();
+
+        const view = buildBuyNowModal({ price: '470,000', available: 15 });
+        observerState.handlers['Test-Observer'](view.modal);
+
+        expect(view.priceValue()).toBe('470,000');
+        expect(view.quantityValue()).toBe('24');
+    });
+
+    test('and the step up after a stale book stops below it too', () => {
+        vi.useFakeTimers();
+        try {
+            cacheAsks([
+                { price: 470_000, quantity: 15 },
+                { price: 471_000, quantity: 100 },
+                { price: 900_000_000, quantity: 1000 },
+            ]);
+            const manager = createAutofillManager('Test-Observer');
+            manager.setQuantity(24, { itemHrid: ITEM });
+            manager.initialize();
+
+            const view = buildBuyNowModal({ price: '470,000', available: 15 });
+            observerState.handlers['Test-Observer'](view.modal);
+            expect(view.priceValue()).toBe('471000');
+            view.setAvailable(20);
+            vi.advanceTimersByTime(2000);
+            expect(view.priceValue()).toBe('471000');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a dialog that names a range is held by that range alone', () => {
+        cacheAsks([
+            { price: 470_000, quantity: 15 },
+            { price: 940_000, quantity: 1000 },
+        ]);
+        const manager = createAutofillManager('Test-Observer');
+        manager.setQuantity(24, { itemHrid: ITEM });
+        manager.initialize();
+
+        const view = buildBuyNowModal({ price: '470,000', available: 15, tradableRange: '100,000 – 1,000,000' });
+        observerState.handlers['Test-Observer'](view.modal);
+
+        expect(view.priceValue()).toBe('940000');
+    });
+
     test('an uncached book leaves the price alone and the quantity fill unchanged', () => {
         const manager = createAutofillManager('Test-Observer');
         manager.setQuantity(24, { itemHrid: ITEM });

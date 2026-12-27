@@ -2102,7 +2102,7 @@ export const settingsGroups = {
                 help:
                     'For Buy Now dialogs Toollennium auto-fills (missing materials, ability books, house costs, ' +
                     'consumables, shopping list and others), raises the price until listings cover the whole ' +
-                    'quantity. Never exceeds the modal range, never lowers a price, never presses buy.',
+                    "quantity. Stays in the dialog's range, or near the lowest offer. Never lowers a price or buys.",
             },
             market_autoFillSellStrategy: {
                 id: 'market_autoFillSellStrategy',
@@ -2661,7 +2661,7 @@ export const settingsGroups = {
                 label: 'Market: Show sell depth cap (Risk of Ruin)',
                 type: 'checkbox',
                 default: true,
-                help: "Shows how many actions worth of the currently-viewed item the order book can profitably absorb, based on the last Risk of Ruin calculation. Ignores the marketplace's tradable range floor, which isn't exposed in game data.",
+                help: 'Shows how many actions worth of the currently-viewed item the order book can profitably absorb, based on the last Risk of Ruin calculation. Any lower limit the game puts on prices is not counted.',
             },
             market_enhanceProfitPerHour: {
                 id: 'market_enhanceProfitPerHour',

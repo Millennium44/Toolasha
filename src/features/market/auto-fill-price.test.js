@@ -75,6 +75,8 @@ describe('reading the tradable range off the modal', () => {
 
     test('an inverted band is treated as unreadable', () => {
         expect(tradableRangeFrom('Tradable range: 400M – 300M')).toBeNull();
+        // An item with no value yet: held to it, every price would be 0
+        expect(tradableRangeFrom('Tradable range: 0 – 0')).toBeNull();
     });
 });
 

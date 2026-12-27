@@ -271,8 +271,8 @@ class MarketDepthCap {
                     ? 'Every visible resting bid still clears cost — the true cap may be higher than shown. '
                     : 'Estimated number of actions worth of this item the visible order book can absorb before the ' +
                       'marginal sale price drops below cost. ') +
-                "Ignores the marketplace's tradable range floor (not exposed in game data), so a large sell-off " +
-                'may hit that floor and queue with a delay before this estimate suggests.';
+                'Any lower limit the game puts on prices is not counted: where there is one, a large sell-off can ' +
+                'reach it and wait before this estimate suggests.';
         }
 
         // Outside the row, so neither button moves

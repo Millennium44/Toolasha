@@ -234,3 +234,94 @@ export function buildOrderBookWithOwnBid(overrides = {}) {
     book.marketItemOrderBooks.orderBooks[0].bids = [{ listingId: BUY_ID, quantity: 6, price: 584 }];
     return { ...book, ...overrides };
 }
+
+/*
+ * Order books with the game's price ranges switched OFF, captured on the live server 2026-12-27. `marketItemOrderBooks`
+ * holds only `itemHrid` and `orderBooks`: `priceBandMins`, `priceBandMaxs` and `marketValues` are absent, not empty.
+ * A level nobody trades is `{ asks: null, bids: null }`, a one-sided one carries an empty array. Listing ids are synthetic.
+ */
+
+/**
+ * @param {number[][]} rows - `[price, quantity]` pairs, best first
+ * @param {number} firstId - Listing id of the first row
+ * @returns {Array<{listingId: number, quantity: number, price: number}>} One side of a book
+ */
+const side = (rows, firstId) => rows.map(([price, quantity], i) => ({ listingId: firstId + i, quantity, price }));
+
+/**
+ * @returns {Object} A liquid item (milk): two close sides, bids down to 69 and asks up to 109
+ */
+export function buildOrderBooksNoRanges() {
+    return {
+        type: 'market_item_order_books_updated',
+        marketItemOrderBooks: {
+            itemHrid: '/items/milk',
+            orderBooks: [
+                {
+                    asks: side(
+                        [
+                            [84, 149158],
+                            [85, 68647],
+                            [86, 191635],
+                            [87, 1000],
+                            [87, 157],
+                            [100, 11128661],
+                            [100, 19142],
+                            [105, 13454],
+                            [105, 192696],
+                            [107, 9020],
+                            [108, 2608615],
+                            [109, 1],
+                        ],
+                        900401
+                    ),
+                    bids: side(
+                        [
+                            [72, 9516],
+                            [71, 2874923],
+                            [70, 838332],
+                            [69, 1],
+                        ],
+                        900421
+                    ),
+                },
+            ],
+        },
+    };
+}
+
+/**
+ * @returns {Object} A thin enhanced item: mostly null levels, one-sided books, a lone bid at +0 and a real pair at +12
+ */
+export function buildEnhancedOrderBooksNoRanges() {
+    const levels = {
+        0: [[], [852000000]],
+        7: [[1080000000], []],
+        10: [[1225000000, 1275000000], []],
+        11: [[1680000000], []],
+        12: [[1740000000, 1770000000, 2120000000], [1500000000]],
+        13: [[3480000000], []],
+        14: [[], []],
+        15: [[9200000000], []],
+    };
+    return {
+        type: 'market_item_order_books_updated',
+        marketItemOrderBooks: {
+            itemHrid: '/items/furious_spear_refined',
+            orderBooks: Array.from({ length: 21 }, (_, level) => {
+                if (!levels[level]) return { asks: null, bids: null };
+                const [asks, bids] = levels[level].map((prices) => prices.map((price) => [price, 1]));
+                return { asks: side(asks, 900500 + level * 10), bids: side(bids, 900505 + level * 10) };
+            }),
+        },
+    };
+}
+
+/**
+ * @returns {Object} An item with no value yet while the ranges are ON (test server): the three keys are there, at 0
+ */
+export function buildOrderBooksNoValueYet() {
+    const message = buildOrderBooksUpdated();
+    Object.assign(message.marketItemOrderBooks, { marketValues: [0], priceBandMins: [0], priceBandMaxs: [0] });
+    return message;
+}

@@ -9,7 +9,7 @@ import domObserver from '../core/dom-observer.js';
 import { setReactInputValue } from './react-input.js';
 import { parseItemCount } from './number-parser.js';
 import { estimatedListingAge } from './bundle-bridge.js';
-import { priceCoveringQuantity, nextPriceAbove } from './order-book.js';
+import { bestPrice, priceCoveringQuantity, nextPriceAbove } from './order-book.js';
 import { tradableRangeFrom } from './tradable-range.js';
 
 /**
@@ -21,6 +21,13 @@ import { tradableRangeFrom } from './tradable-range.js';
  * so a book that disagrees with the modal forever cannot spin.
  */
 const MAX_COVER_STEPS = 3;
+
+/**
+ * How far above the lowest ask a raise may go when the dialog names no range to stop it (the game can switch its
+ * price ranges off). The game's own ranges have reached 1.8x at the widest; past that, an ask is one lone offer at
+ * any price its seller likes, and covering the quantity with it is not what the player asked for.
+ */
+const MAX_RAISE_FACTOR = 1.8;
 
 /** Milliseconds to wait for the sleeping price control to swap its input in */
 const PRICE_WAKE_MS = 120;
@@ -414,9 +421,10 @@ function stepPriceToCover(modal, listings, quantity, target, budget) {
  *
  * The best ask only holds the units listed at that price, so a larger order
  * buys only those. The lowest price whose cumulative supply covers the whole
- * amount is filled in instead — never above the modal's tradable maximum,
- * never below the price already shown, and never further up the ladder than
- * coverage requires. The player still presses the button.
+ * amount is filled in instead — never above the modal's tradable maximum (or, when
+ * it names none, {@link MAX_RAISE_FACTOR} times the lowest ask), never below the price
+ * already shown, and never further up the ladder than coverage requires. The player
+ * still presses the button.
  *
  * Nothing happens when the setting is off, when the modal already covers the
  * quantity, when it shows no price field, when it does not itself name the item
@@ -439,8 +447,11 @@ function raisePriceToCoverQuantity(modal, itemHrid, quantity) {
     if (!priceRow(modal)) return;
     if (modalCoversQuantity(modal, quantity)) return;
 
-    const listings = estimatedListingAge()?.cachedBookSide?.(itemHrid, modalEnhancementLevel(modal), true)?.listings;
-    if (!Array.isArray(listings) || listings.length === 0) return;
+    const book = estimatedListingAge()?.cachedBookSide?.(itemHrid, modalEnhancementLevel(modal), true)?.listings;
+    if (!Array.isArray(book) || book.length === 0) return;
+    const ranged = tradableRangeFrom(modal.textContent || '') !== null;
+    const ceiling = ranged ? Infinity : (bestPrice(book) ?? 0) * MAX_RAISE_FACTOR;
+    const listings = book.filter((ask) => ask?.price <= ceiling);
 
     const target = priceCoveringQuantity(listings, quantity);
     if (!(target > 0)) return;

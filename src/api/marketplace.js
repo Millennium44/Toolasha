@@ -27,6 +27,16 @@ function marketValues() {
  */
 export const LIVE_PRICES_MIRROR_KEY = 'Toolasha_marketAPI_livePrices';
 
+/**
+ * Whether the game last had its price ranges switched off, one record per server: `{ off, at }`. The answer
+ * only arrives with an order book, so without it every reload would price on a guessed range until the player
+ * opened an item. Under the `Toolasha_marketAPI_` prefix so sync leaves it device-local: a device reads it off
+ * the server itself.
+ */
+const RANGE_STATE_KEY = 'Toolasha_marketAPI_priceRanges';
+/** A book that says what the stored record already says rewrites it only once the record is this old */
+const RANGE_STATE_REWRITE_MS = 10 * 60 * 1000;
+
 /** Appended to every cache key while the data comes from the live server, so the two never mix */
 const LIVE_KEY_SUFFIX = '_live';
 
@@ -113,6 +123,10 @@ class MarketAPI {
 
         /** Active getPrice() read recorders, see recordPriceReads() */
         this._readRecorders = new Set();
+
+        /** The band module this has been joined to, and the range state read from storage for it */
+        this._joinedBands = null;
+        this._storedRangeState = null;
 
         /** The fetch currently running, shared by every concurrent caller */
         this._inFlightFetch = null;
@@ -268,6 +282,86 @@ class MarketAPI {
         this._switchPending = true;
     }
 
+    /**
+     * The key of this page's server in storage. The page's own, whatever market the snapshot comes from: the
+     * ranges are read off the page's order books.
+     * @returns {string}
+     * @private
+     */
+    _rangeStateKey() {
+        return `${RANGE_STATE_KEY}_${isTestServer() ? 'test' : 'live'}`;
+    }
+
+    /**
+     * Read what this server's price ranges last were. Awaited ahead of a snapshot being installed, so the first
+     * prices of a session already follow it, and read again with every fetch, so a tab in which no item is opened
+     * learns what another one saw.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _loadRangeState() {
+        // Whatever storage says: from here on a book that changes the state is heard and kept
+        this._joinBands(marketValues());
+        try {
+            const read = await storage.tryGet?.(this._rangeStateKey(), 'settings');
+            const record = read?.found ? read.value : null;
+            if (typeof record?.off !== 'boolean' || !Number.isFinite(record.at)) return;
+            this._storedRangeState = { off: record.off, at: record.at };
+            // Read again: the module may have loaded meanwhile. One not here yet is handed the state when it joins
+            if (!this._joinBands(marketValues())) this._joinedBands?.adoptStoredRangeState?.(record.off, record.at);
+        } catch (error) {
+            this.logError('Reading the price range state failed', error);
+        }
+    }
+
+    /**
+     * Keep the state an order book just showed.
+     * @param {boolean} off - Whether the ranges are off
+     * @param {number} at - When the book arrived
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _saveRangeState(off, at) {
+        try {
+            await storage.update?.(
+                this._rangeStateKey(),
+                (current) => {
+                    const age = at - Number(current?.at);
+                    // Several tabs write this, and the newest book is right. A stamp ahead of the clock is no book's
+                    if (age < 0 && Number(current.at) <= Date.now()) return undefined;
+                    if (current?.off === off && age >= 0 && age < RANGE_STATE_REWRITE_MS) return undefined;
+                    return { off, at };
+                },
+                'settings'
+            );
+        } catch (error) {
+            this.logError('Saving the price range state failed', error);
+        }
+    }
+
+    /**
+     * Hand the band module what it cannot import: the market file's trades, the stored state of the price ranges
+     * and somewhere to report a change of it. The module loads later than this one, so this runs on first use.
+     * @param {Object|null} bands - The band module
+     * @returns {boolean} True when this call joined it
+     * @private
+     */
+    _joinBands(bands) {
+        if (!bands || bands === this._joinedBands) return false;
+        this._joinedBands = bands;
+        bands.setTradedAverageSource?.((hrid, level) => this.getTradedAverage(hrid, level));
+        const stored = this._storedRangeState;
+        if (stored) bands.adoptStoredRangeState?.(stored.off, stored.at);
+        const seen = bands.observedRangeState?.();
+        if (seen) this._saveRangeState(seen.off, seen.at);
+        bands.setRangeStateListener?.(({ off, at, changed, observed }) => {
+            // Every price may read differently now, and no order book says so: an unnamed change is a full one
+            if (changed) this.scheduleNotify();
+            if (observed) this._saveRangeState(off, at);
+        });
+        return true;
+    }
+
     /** Stop the page-lifetime base-snapshot refresh interval. */
     stopAutoRefresh() {
         if (!this._autoRefreshRunning) return;
@@ -332,6 +426,7 @@ class MarketAPI {
      */
     async _fetchInner(forceFetch = false, options = {}) {
         await this._resolveSource();
+        await this._loadRangeState();
         // Check cache first (unless force fetch)
         if (!forceFetch) {
             const cached = await this.getCachedData();
@@ -648,12 +743,18 @@ class MarketAPI {
     }
 
     /**
-     * Get price for an item
+     * Get price for an item.
+     *
+     * Two callers ask two things. One values something with the answer, which is the default; the other compares
+     * an order with what stands on the board, and passes `quote`. They differ only while the game has its price
+     * ranges off: a value is then held to what the item really trades at (`holdToTrades` in market-values.js),
+     * where a quote is the price on the board however far out, so a rival's order is never read as another price.
      * @param {string} itemHrid - Item HRID (e.g., "/items/cheese")
      * @param {number} enhancementLevel - Enhancement level (default: 0)
+     * @param {{quote?: boolean}} [options] - `quote` for the order on the board rather than a value
      * @returns {Object|null} { ask: number, bid: number } or null if not found
      */
-    getPrice(itemHrid, enhancementLevel = 0) {
+    getPrice(itemHrid, enhancementLevel = 0, options = {}) {
         // Every price this returns is a cached snapshot, so a figure parked
         // outside the game's tradable range is one no order could actually
         // reach — clamp it to the band here, once, and every caller (present
@@ -661,11 +762,7 @@ class MarketAPI {
         // band never invents a price where the book has none.
         const bands = marketValues();
         bands?.refreshMarketValues();
-        if (bands && bands !== this._bandsWithTrades) {
-            // The band module loads later than this one, so it is handed the trades on first use
-            this._bandsWithTrades = bands;
-            bands.setTradedAverageSource?.((hrid, level) => this.getTradedAverage(hrid, level));
-        }
+        if (bands !== this._joinedBands) this._joinBands(bands);
         const normalizeMarketPriceValue = (value) => {
             if (typeof value !== 'number') {
                 return null;
@@ -682,6 +779,11 @@ class MarketAPI {
 
             return bands ? bands.clampToBand(value, itemHrid, enhancementLevel, { foreign: this.liveSourced }) : value;
         };
+        const bookOf = (rawAsk, rawBid) => {
+            const book = { ask: normalizeMarketPriceValue(rawAsk), bid: normalizeMarketPriceValue(rawBid) };
+            if (options?.quote || !bands?.areTradableRangesOff?.()) return book;
+            return bands.holdToTrades(book.ask, book.bid, itemHrid, enhancementLevel, { foreign: this.liveSourced });
+        };
 
         // Check for fresh patch first
         const patchKey = `${itemHrid}:${enhancementLevel}`;
@@ -692,10 +794,7 @@ class MarketAPI {
 
         if (patch && patch.timestamp > this.lastFetchTimestamp) {
             // Patch is fresher than API data - use it
-            return {
-                ask: normalizeMarketPriceValue(patch.a),
-                bid: normalizeMarketPriceValue(patch.b),
-            };
+            return bookOf(patch.a, patch.b);
         }
 
         // Fall back to API data
@@ -720,10 +819,7 @@ class MarketAPI {
             return null;
         }
 
-        return {
-            ask: normalizeMarketPriceValue(price.a), // Sell price
-            bid: normalizeMarketPriceValue(price.b), // Buy price
-        };
+        return bookOf(price.a, price.b); // a: sell offers, b: buy offers
     }
 
     /**
@@ -786,15 +882,16 @@ class MarketAPI {
     /**
      * Get prices for multiple items with enhancement levels (batch optimized)
      * @param {Array<{itemHrid: string, enhancementLevel: number}>} items - Array of items with enhancement levels
+     * @param {{quote?: boolean}} [options] - As in getPrice()
      * @returns {Map<string, Object>} Map of "hrid:level" -> { ask, bid }
      */
-    getPricesBatch(items) {
+    getPricesBatch(items, options = {}) {
         const priceMap = new Map();
 
         for (const { itemHrid, enhancementLevel = 0 } of items) {
             const key = `${itemHrid}:${enhancementLevel}`;
             if (!priceMap.has(key)) {
-                const price = this.getPrice(itemHrid, enhancementLevel);
+                const price = this.getPrice(itemHrid, enhancementLevel, options);
                 if (price) {
                     priceMap.set(key, price);
                 }

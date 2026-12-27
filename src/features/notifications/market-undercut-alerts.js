@@ -79,8 +79,8 @@ const MOOKET_CONCURRENCY = 4;
 const DEPARTED_KEEP_MS = 2 * 60 * 60 * 1000;
 
 /**
- * The band clamp `marketAPI.getPrice` puts the game's figures through, so a listing's raw price can be compared
- * with them.
+ * The band clamp `marketAPI.getPrice` puts the game's figures through when asked for a quote, so a listing's raw
+ * price can be compared with them. Both pass prices through while the game has its price ranges off.
  * @param {number} price - A raw listing price
  * @param {string} itemHrid - Item
  * @param {number} enhancementLevel - Enhancement level
@@ -270,7 +270,8 @@ class MarketUndercutAlerts {
     sideObservation(itemHrid, enhancementLevel, isSell) {
         const candidates = [];
 
-        const price = marketAPI.getPrice(itemHrid, enhancementLevel);
+        // The order on the board, not a value: held to past trades, a rival far below would read as one you beat
+        const price = marketAPI.getPrice(itemHrid, enhancementLevel, { quote: true });
         if (price) {
             const patch = marketAPI.pricePatchs?.[`${itemHrid}:${enhancementLevel}`];
             const usedPatch =

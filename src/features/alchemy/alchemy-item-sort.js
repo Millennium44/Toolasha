@@ -87,6 +87,7 @@ import alchemyItemPins from './alchemy-item-pins.js';
 import { orderTiles, sameOrder, pinRanks } from '../../utils/item-picker-pins.js';
 import { tileEnhancementLevel } from '../../utils/item-selector-dom.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { getMarketValuesEpoch } from '../../utils/market-values.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 
@@ -194,6 +195,8 @@ class AlchemyItemSort {
         this.openAction = null;
         /** `tileKey -> profitData|null`, the calculator's raw answer for the action currently open — profit and XP are both read off it, never re-derived */
         this.priceCache = new Map();
+        /** `getMarketValuesEpoch()` the cached answers were priced at: it moves when the price ranges go off or return */
+        this.priceCacheEpoch = null;
         this.resumeTimer = null;
     }
 
@@ -683,6 +686,11 @@ class AlchemyItemSort {
      */
     reorderRanked(grid, tiles, action, mode) {
         const start = nowMs();
+        const epoch = getMarketValuesEpoch();
+        if (epoch !== this.priceCacheEpoch) {
+            this.priceCache.clear();
+            this.priceCacheEpoch = epoch;
+        }
         for (const tile of tiles) {
             const key = this.tileKey(tile);
             if (!this.priceCache.has(key)) this.priceCache.set(key, this.computePriceData(action, tile));

@@ -280,7 +280,8 @@ class MyListingsPriceRefresh {
 
                         // Keep the side Mooket did not see rather than blanking it — a
                         // one-sided sighting should not erase a known price on the other
-                        const existing = marketAPI.getPrice(item.itemHrid, item.enhancementLevel);
+                        // (as quoted: this is written back as a price seen on the board)
+                        const existing = marketAPI.getPrice(item.itemHrid, item.enhancementLevel, { quote: true });
                         const ask = sighting.ask !== null ? sighting.ask : (existing?.ask ?? null);
                         const bid = sighting.bid !== null ? sighting.bid : (existing?.bid ?? null);
                         // The sighting's own time, not now: everything downstream that

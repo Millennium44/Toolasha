@@ -89,6 +89,7 @@ vi.mock('./alchemy-item-pins.js', () => ({ default: pinsMock }));
 vi.mock('./alchemy-rankings.js', () => rankingsMock);
 
 const { default: alchemyItemSort } = await import('./alchemy-item-sort.js');
+const { adoptStoredRangeState, _resetMarketValues } = await import('../../utils/market-values.js');
 
 const TOGGLE_SELECTOR = '.mwi-alchemy-sort-toggle';
 const RATE_SELECTOR = '.mwi-alchemy-sort-rate';
@@ -560,6 +561,25 @@ describe('alchemy item sort', () => {
         alchemyItemSort.apply();
 
         expect(calculatorMock.calculateCoinifyProfit).toHaveBeenCalledTimes(2);
+    });
+
+    test("an open menu is priced again once the game's price ranges go off", () => {
+        buildTabs('coinify');
+        profitAnswers.set('coinify:/items/a:0', { profitPerHour: 10 });
+        profitAnswers.set('coinify:/items/b:0', { profitPerHour: 20 });
+        const { menu, grid } = buildPicker([
+            ['/items/a', 0],
+            ['/items/b', 0],
+        ]);
+        alchemyItemSort.apply();
+        menu.querySelector('[data-mwi-sort-mode="profit"]').click();
+        expect(tileHrids(grid)).toEqual(['/items/b', '/items/a']);
+
+        profitAnswers.set('coinify:/items/a:0', { profitPerHour: 30 });
+        adoptStoredRangeState(true, Date.now());
+        alchemyItemSort.apply();
+        expect(tileHrids(grid)).toEqual(['/items/a', '/items/b']);
+        _resetMarketValues();
     });
 
     test('equal values and unpriced tiles keep the game order, whichever mode came before', () => {

@@ -27,7 +27,8 @@ export function tradableRangeFrom(text) {
     if (!match) return null;
     const min = parseItemCount(match[1], NaN);
     const max = parseItemCount(match[2], NaN);
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+    // A range topping out at 0 bounds nothing (an item with no value yet): held to it, every price would be 0
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max || !(max > 0)) return null;
     return { min, max };
 }
 
