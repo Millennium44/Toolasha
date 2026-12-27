@@ -53,6 +53,7 @@ vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
     applyLoadoutSnapshotToDTO: vi.fn(),
     getCommunityBuffs: () => ({ mooPass: false, comExp: 0, comDrop: 0 }),
     getGuildBuffDetailMap: () => ({}),
+    getLabyrinthMonsters: () => [],
     applyGuildBuffLevel: (buffs) => buffs,
 }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({

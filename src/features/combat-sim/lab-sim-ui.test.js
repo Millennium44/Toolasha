@@ -4909,12 +4909,26 @@ describe('a Skill Loadouts row resolves its name among skilling loadouts only', 
         });
     });
 
-    test('a loadout with no belt and no talisman list leaves the talismans to the live ones', () => {
-        expect(ui._buildSkillTalismanMap()).toEqual({});
+    test('a loadout takes its talismans over the slotted ones, belt of its own or not', async () => {
+        const { default: dm } = await import('../../core/data-manager.js');
+        const row = (id, slotIndex, grade) => ({
+            id,
+            slotIndex,
+            modifiers: [{ hrid: '/talisman_modifiers/a', grade }],
+        });
+        const all = [row(1, 1, 2), row(2, 2, 3), row(3, 0, 5)];
+        const saved = { owned: dm.getCharacterTalismans, slotted: dm.getSlottedTalismans };
+        Object.assign(dm, { getCharacterTalismans: () => all, getSlottedTalismans: () => all.slice(0, 2) });
         const [, woodcutting] = bundledLoadoutSnapshotMock.getAllSnapshots();
-        woodcutting.equipment.push({ itemLocationHrid: '/item_locations/belt', itemHrid: '/items/belt' });
-        // Its own belt with nothing in it is an answer: none
-        expect(ui._buildSkillTalismanMap()).toEqual({ '/skills/woodcutting': [] });
+        const grades = (map) => {
+            woodcutting.talismanIdMap = map;
+            const list = ui._buildSkillTalismanMap()['/skills/woodcutting'];
+            return Object.fromEntries(list.map((t) => [t.slotIndex, t.modifiers[0].grade]));
+        };
+        expect(grades(undefined)).toEqual({ 1: 2, 2: 3 });
+        expect(grades({ 1: 3, 2: 0, 3: 0 })).toEqual({ 1: 5, 2: 3 });
+        expect(grades({ 1: 0, 2: 0, 3: 0 })).toEqual({});
+        Object.assign(dm, { getCharacterTalismans: saved.owned, getSlottedTalismans: saved.slotted });
     });
 
     test('a slot the loadout leaves empty keeps the worn item, but no other skill tool', () => {

@@ -38,6 +38,8 @@ import { roomXpPerHour } from './labyrinth-formulas.js';
 import { DISCARD_LEGACY } from './labyrinth-outcomes.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { simBuild } from '../../utils/script-version.js';
+import { fightKitOf } from '../../utils/all-zones-snapshot.js';
+import { BELT_LOCATION, withinBeltSlots } from '../../utils/talisman-bonuses.js';
 import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 import {
     copyReplayInputs,
@@ -112,6 +114,13 @@ export function gearChangedSince(stored, current, snapshotsReady) {
     if (!snapshotsReady) return false;
     if (!stored || !current) return false;
     return stored !== current;
+}
+
+/** Talismans as one comparable string: slot, then each line's hrid and grade */
+function talismanLinesOf(talismans) {
+    return talismans
+        .map((t) => `${t.slotIndex}:${(t.modifiers || []).map((m) => `${m.hrid}@${m.grade}`).join('+')}`)
+        .join(';');
 }
 
 /**
@@ -458,7 +467,7 @@ export const simCacheMethods = {
         const upgrades = this.getLabyrinthCombatBuffs()
             .map((buff) => `${buff.typeHrid}=${buff.ratioBoost || 0}|${buff.flatBoost || 0}`)
             .join(',');
-        return `${monsterHrid}:${roomLevel}:${loadoutId}:${mode}:${crateHrids.join(',')}${abilities}:${upgrades}${this._combatBuffsPart()}${this._gameDataPart()}${this._fallbackWornPart(loadoutId)}`;
+        return `${monsterHrid}:${roomLevel}:${loadoutId}:${mode}:${crateHrids.join(',')}${abilities}:${upgrades}${this._combatBuffsPart()}${this._gameDataPart()}${this._fallbackWornPart(loadoutId)}${this._keptGearPart(loadoutId)}`;
     },
 
     /**
@@ -537,16 +546,65 @@ export const simCacheMethods = {
     },
 
     /**
+     * The worn pieces and slotted talismans a room's loadout keeps on, because it leaves their slots blank.
+     *
+     * The saved loadout is in the build fingerprint; what fills its blank slots is not, and must not be: that
+     * fingerprint is one hash over every loadout, so the lab's own swaps between rooms would throw away every room's
+     * result. In the room's key it re-sims only the rooms it changes, and swapping back finds the earlier result.
+     *
+     * '' for a loadout that keeps nothing a fight reads (tools and skilling gear are left out), so its key, and every
+     * result saved under it, is the one it had before blank slots kept anything.
+     * @param {number} loadoutId - From getLabyrinthLoadoutId
+     * @returns {string} '' or ':kept=<slot=item+level,...>' and ':ktl=<talisman lines>'
+     */
+    _keptGearPart(loadoutId) {
+        if (!(Number(loadoutId) > 0) || !loadoutSnapshot.snapshotsReady) return '';
+        const snapshot = loadoutSnapshot.snapshots?.[loadoutId];
+        if (!snapshot) return '';
+        const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
+        // Which slots it names is enough here: their levels are in the fingerprint
+        const pieces = snapshot.equipment || [];
+        const kit = fightKitOf(snapshot, pieces, {
+            worn: dataManager.getEquipment?.(),
+            slotted: dataManager.getSlottedTalismans?.(),
+            owned: dataManager.getCharacterTalismans?.(),
+            itemDetailMap,
+        });
+        const gear = kit.equipment
+            .filter((item) => !pieces.includes(item))
+            .map((item) => `${item.itemLocationHrid}=${item.itemHrid}+${item.enhancementLevel || 0}`)
+            .sort();
+        const belt = kit.equipment.find((item) => item.itemLocationHrid === BELT_LOCATION);
+        const named = new Set(Object.values(snapshot.talismanIdMap || {}).map(String));
+        const talismans = belt
+            ? talismanLinesOf(
+                  withinBeltSlots(kit.talismans, belt.itemHrid, itemDetailMap)
+                      .filter((t) => !named.has(String(t.id)))
+                      .sort((x, y) => x.slotIndex - y.slotIndex)
+              )
+            : '';
+        return `${gear.length ? `:kept=${gear.join(',')}` : ''}${talismans ? `:ktl=${talismans}` : ''}`;
+    },
+
+    /**
+     * Whether a result's loadout kept other gear in its blank slots when it was simmed than it would now. One simmed
+     * before that gear counted carries no record of it, and was simmed with those slots empty.
+     * @param {Object|null|undefined} result - A combat clear result
+     * @returns {boolean}
+     */
+    _keptGearMoved(result) {
+        if (!result?.monsterHrid || !loadoutSnapshot.snapshotsReady) return false;
+        return (result.keptGear || '') !== this._keptGearPart(this.getLabyrinthLoadoutId(result.monsterHrid));
+    },
+
+    /**
      * The talismans slotted right now, as the DTO builder reads them: slot, then each line's hrid and grade.
      * A room that sims the worn kit keeps these (see buildLabyrinthPlayerDTO), and a reroll or a swap keeps the
      * talisman's id, so nothing else names them. Empty when none is slotted.
      * @returns {string} '' or e.g. '1:/talisman_modifiers/armor@2+...;2:...'
      */
     _liveTalismanLines() {
-        const slotted = dataManager.getSlottedTalismans?.() || [];
-        return slotted
-            .map((t) => `${t.slotIndex}:${(t.modifiers || []).map((m) => `${m.hrid}@${m.grade}`).join('+')}`)
-            .join(';');
+        return talismanLinesOf(dataManager.getSlottedTalismans?.() || []);
     },
 
     /**
@@ -1467,11 +1525,17 @@ export const simCacheMethods = {
         }
 
         const rooms = new Set();
+        // A room keeps a result per set of gear its loadout's blank slots have held, so one of them being for other
+        // gear says nothing while another is for the gear worn now
+        const answered = new Set();
+        const otherKept = new Set();
         for (const [cacheKey, meta] of this._combatCacheMeta) {
-            if (!gearChangedSince(meta?.snapshotFingerprint, current, ready)) continue;
             const [monsterHrid, roomLevel] = String(cacheKey).split(':');
-            rooms.add(`${monsterHrid}:${roomLevel}`);
+            const room = `${monsterHrid}:${roomLevel}`;
+            if (gearChangedSince(meta?.snapshotFingerprint, current, ready)) rooms.add(room);
+            else (this._keptGearMoved(this.combatCache.get(cacheKey)) ? otherKept : answered).add(room);
         }
+        for (const room of otherKept) if (!answered.has(room)) rooms.add(room);
         return [...rooms];
     },
 
@@ -1557,6 +1621,8 @@ export const simCacheMethods = {
         // cache; a result that lands afterwards answers for the old inputs and must not be
         // cached (or stamped with the new fingerprint) on top of that clear
         const fingerprintAtStart = this._snapshotContentFingerprint();
+        // Read with the key and the build, so the three agree whatever is put on while the worker runs
+        const keptGear = this._keptGearPart(loadoutId);
         const dto = this.buildLabyrinthPlayerDTO(loadoutId);
         if (!dto) return { clearChance: 0, expectedSeconds: Infinity, failed: true };
 
@@ -1664,6 +1730,8 @@ export const simCacheMethods = {
                 xpPerRoom: xpPerClear,
                 buildExperience,
                 xpPerHour: roomXpPerHour(xpPerClear, expectedSeconds, winRate),
+                // Only when there is some: a full loadout's saved record keeps the shape it had
+                ...(keptGear ? { keptGear } : {}),
             };
 
             // A 0% is cached like any other result, but only when the sim ran on

@@ -32,6 +32,7 @@ import {
     slottedCombatTalismansForSim,
     talismanIdsAfterLoadout,
     toSimTalismans,
+    withinBeltSlots,
 } from '../../utils/talisman-bonuses.js';
 import { overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
@@ -1892,9 +1893,16 @@ export function getCommunityBuffs() {
  * @param {boolean} [options.keepWorn] - The DTO is the local character's own: a gear slot (and talisman slot) the
  *   loadout leaves blank keeps what is worn now, as the game does. Never for another player's DTO, whose worn gear
  *   is not this character's. Blank food and drink slots are cleared either way
+ * @param {boolean} [options.beltSlotsOnly] - Leave out talismans past the slots of the belt the build ends up with.
+ *   The engine never reads them, and the Lab's talisman rows must not place one there
  * @returns {boolean} True if snapshot was found and applied, false otherwise
  */
-export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData, { keepWorn = false } = {}) {
+export function applyLoadoutSnapshotToDTO(
+    dto,
+    snapshotName,
+    gameData,
+    { keepWorn = false, beltSlotsOnly = false } = {}
+) {
     // Multi-bundle build: the sim bundle loads before combat, and the loadout
     // store is a stateful singleton fed by the websocket in the combat bundle.
     // Reach that shared copy through the bridge at call time; the bundled import
@@ -1944,7 +1952,10 @@ export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData, { keepWor
             : snapshot.talismanIdMap,
         dataManager.getCharacterTalismans?.()
     );
-    if (loadoutTalismans.length > 0) dto.talismans = toSimTalismans(loadoutTalismans);
+    const fitting = beltSlotsOnly
+        ? withinBeltSlots(loadoutTalismans, newEquipment['/equipment_types/belt']?.hrid, itemDetailMap)
+        : loadoutTalismans;
+    if (fitting.length > 0) dto.talismans = toSimTalismans(fitting);
     else delete dto.talismans;
 
     // Ability levels come from current character (not the snapshot)

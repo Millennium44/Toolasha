@@ -591,24 +591,6 @@ describe('talismans in the Lab Upgrade tab, pressed through Analyze', () => {
                 expect(row.cost).toBeNull();
             }
         });
-
-        test('a loadout with an empty belt slot is fought in the worn belt, not beltless', async () => {
-            char.talismans = [owned(1, A2, 1), owned(2, A6)];
-            char.slotted = [owned(1, A2, 1)];
-            char.snapshots = { 7: { name: 'Seven' }, 8: { name: 'Eight', talismanIdMap: { 1: 0, 2: 0 } } };
-            char.loadouts = { 0: build({ 1: A2 }), 7: build({}, null), 8: build({}, null) };
-            char.loadoutOf = { [RAT]: 7, [BAT]: 8 };
-            await open();
-            await analyze();
-            expect(rows('talisman_belt')).toEqual([]);
-            // Every simulation wears the belt, the ranking's talisman-less baseline included
-            expect(simmed(RAT).every((dto) => dto.equipment[BELT].hrid === MEDIUM)).toBe(true);
-            expect(simmed(RAT).map(sigOf)).toContain('1:armor2');
-            expect(simmed(BAT)[0].equipment[BELT].hrid).toBe(MEDIUM);
-            // Every slot blank takes them all out
-            const base = last().baseline.fights;
-            expect(base[0].winRate).toBeGreaterThan(base[1].winRate);
-        });
     });
 
     test('nothing to try says so in the empty table and the status line', async () => {

@@ -445,7 +445,60 @@ describe('Lab talisman rows over real loadout builds', () => {
             }
         });
         expect(text.textContent).toMatch(new RegExp(`^${ran} / ${ran}\\b`));
+        // While the lines are ranked the count, and the time left read off it, already holds the rows that follow
+        expect(seen[0][1]).toBeGreaterThanOrEqual(ran);
         if (scope === 'all') expect(status()).toContain(`${ran} simulations`);
+    });
+
+    test('a fight’s outcome in the opened details may wrap on a phone, and only there', async () => {
+        wear(TWO);
+        live.talismans = [owned(1, 2, 1), owned(2, 6)];
+        saveLoadouts({ 7: loadout('Seven', TWO, { 1: 1, 2: 0, 3: 0 }) }, [7, 7]);
+        await open('all');
+        await analyze();
+        const fight = results().querySelector('[data-fight-changed]');
+        expect(fight.className).toBe('mwi-lab-fight');
+        expect(fight.lastElementChild.style.whiteSpace).toBe('nowrap');
+        const css = [...document.querySelectorAll('style')].map((el) => el.textContent).join('');
+        const [desktop, phone] = css.split('@media (max-width: 768px) {\n        .mwi-lab-fight');
+        expect(desktop).not.toContain('.mwi-lab-fight');
+        expect(phone).toMatch(/^ \{ flex-wrap: wrap; \}/);
+        expect(phone).toContain('white-space: normal !important');
+    });
+
+    test('Stop between simulations: the status says stopped, and counts what ran', async () => {
+        wear(TWO);
+        live.talismans = [owned(1, 2, 1), owned(2, 6), owned(3, 4)];
+        saveLoadouts({ 7: loadout('Seven', TWO, { 1: 1, 2: 0, 3: 0 }) }, [7, 7]);
+        await open('all');
+        const text = ui.panel.querySelector('#mwi-labsim-upgrade-progress-text');
+        let inRows = 0;
+        sim.before = async () => {
+            // In the rows, with some of them already measured
+            if (/ → |swap/i.test(text.textContent) && ++inRows === 4) {
+                ui.panel.querySelector('#mwi-labsim-upgrade-stop').click();
+            }
+        };
+        await analyze();
+        expect(rows().length).toBeGreaterThan(0);
+        const ran = sim.calls.length;
+        expect(status()).toContain('All-fights analysis stopped: ');
+        expect(status()).toContain(`, ${ran} simulations run before Stop`);
+        expect(status()).not.toContain('complete');
+    });
+
+    test('every talisman slot blank under a blank belt slot: the worn belt, with nothing in it', async () => {
+        wear(TWO);
+        live.talismans = [owned(1, 2, 1), owned(2, 6)];
+        saveLoadouts({ 7: loadout('No map', null), 8: loadout('All out', null, { 1: 0, 2: 0, 3: 0 }) }, [7, 8]);
+        await open('all');
+        await analyze();
+        expect(rows('talisman_belt')).toEqual([]);
+        expect([...simmed(RAT), ...simmed(BAT)].every((dto) => dto.equipment[BELT].hrid === TWO)).toBe(true);
+        expect(simmed(RAT).map(slotsOf)).toContainEqual({ 1: '2' });
+        expect(slotsOf(simmed(BAT)[0])).toEqual({});
+        const winRate = (hrid) => drawn.at(-1).baseline.fights.find((f) => f.monsterHrid === hrid).winRate;
+        expect(winRate(RAT)).toBeGreaterThan(winRate(BAT));
     });
 
     test('changing another tick before the talisman data loads keeps Talismans in the saved selection', async () => {

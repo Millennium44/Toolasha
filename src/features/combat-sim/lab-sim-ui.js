@@ -8,7 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
-import { BELT_LOCATION, resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
+import { resolveLoadoutTalismans, talismanIdsAfterLoadout, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { characterKey, readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
@@ -166,7 +166,7 @@ import {
     searchAbilities,
     searchEquipmentItems,
 } from './lab-swap-check.js';
-import { prepareLabTalismanRows, withWornBelt } from './lab-talisman-rows.js';
+import { prepareLabTalismanRows } from './lab-talisman-rows.js';
 import { talismanRankingAvailable } from './talisman-line-ranking-ui.js';
 import {
     isFreeTalismanRow,
@@ -1611,8 +1611,6 @@ class LabSimUI {
             editorEl: editorArea,
             labMode: true,
             onRender: () => this._scheduleEditorEditCheck(),
-            // The Configure fight wears a loadout as the All fights scope does
-            afterLoadout: (dto, loadout) => this._keepWornBelt(dto, loadout),
         });
         // Most of the editor's inputs write straight into its DTOs without redrawing, so the edits that
         // matter to the Configure-fight trigger tuning are caught as events bubbling out of the editor
@@ -6728,7 +6726,7 @@ class LabSimUI {
                 } else if (queued) {
                     const note = this._describeQueuedRun(queued, analysisResult, gameData);
                     this._setStatus(
-                        `Upgrade analysis complete: ${analysisResult.results.length} upgrades` +
+                        `Upgrade analysis ${this._upgradeAborted ? 'stopped' : 'complete'}: ${analysisResult.results.length} upgrades` +
                             (note.included
                                 ? `, including ${note.included} queued swap${note.included === 1 ? '' : 's'}`
                                 : '') +
@@ -7889,40 +7887,6 @@ class LabSimUI {
     }
 
     /**
-     * A saved loadout's build with the belt and talismans it is really fought in: a blank belt slot keeps the worn
-     * belt, and the talismans follow the loadout's map over the slotted ones.
-     * @private
-     * @param {number} loadoutId - 0 or an unknown id is the worn gear
-     * @returns {Object|null}
-     */
-    _loadoutDTO(loadoutId) {
-        const clearRate = labyrinthClearRate() || bundledLabyrinthClearRate;
-        const dto = clearRate.buildLabyrinthPlayerDTO(loadoutId);
-        const snapshot = (loadoutSnapshot() || bundledLoadoutSnapshot).snapshots?.[loadoutId];
-        if (dto && snapshot) this._keepWornBelt(dto, snapshot);
-        return dto;
-    }
-
-    /**
-     * Put the worn belt and talismans a loadout leaves on into a build it was just applied to.
-     * @private
-     * @param {Object} dto - The live character's own build, changed in place
-     * @param {Object|string} loadout - The saved loadout, or its name
-     */
-    _keepWornBelt(dto, loadout) {
-        const snapshot =
-            typeof loadout === 'object'
-                ? loadout
-                : (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots().find((s) => s.name === loadout);
-        const worn = (labyrinthClearRate() || bundledLabyrinthClearRate).buildLabyrinthPlayerDTO(0);
-        const items = dataManager.getInitClientData()?.itemDetailMap;
-        const kept = withWornBelt(dto, worn, snapshot?.talismanIdMap, items);
-        dto.equipment = kept.equipment;
-        if (kept.talismans) dto.talismans = kept.talismans;
-        else delete dto.talismans;
-    }
-
-    /**
      * The analysis's hook for the talisman rows of this run (`prepareCandidates`): their lines are ranked on its own
      * fights first (see `prepareLabTalismanRows`), inside the run's one count. Throws 'Cancelled' on Stop.
      * @private
@@ -7960,7 +7924,7 @@ class LabSimUI {
         for (const id of Object.keys(snapshots)) {
             const loadoutId = Number(id) || 0;
             if (!loadoutId || worn.has(loadoutId)) continue;
-            const dto = this._loadoutDTO(loadoutId);
+            const dto = (labyrinthClearRate() || bundledLabyrinthClearRate).buildLabyrinthPlayerDTO(loadoutId);
             if (!dto) continue;
             worn.add(loadoutId);
             owned.push({ dto, loadoutName: snapshots[id]?.name || `Loadout #${loadoutId}`, loadoutId });
@@ -8013,7 +7977,7 @@ class LabSimUI {
                 : liveCombatRoomLevel(clearRate, monster.hrid) || clearRate.getCombatSkipRoomLevel(monster.hrid);
             if (!roomLevel) continue; // no skip threshold configured for this monster
             const loadoutId = (labyrinthClearRate() || bundledLabyrinthClearRate).getLabyrinthLoadoutId(monster.hrid);
-            const dto = this._loadoutDTO(loadoutId);
+            const dto = (labyrinthClearRate() || bundledLabyrinthClearRate).buildLabyrinthPlayerDTO(loadoutId);
             if (!dto) continue;
             const snapshot = (loadoutSnapshot() || bundledLoadoutSnapshot).snapshots[loadoutId];
             const loadoutName = snapshot?.name || (loadoutId ? `Loadout #${loadoutId}` : 'Current gear');
@@ -9951,7 +9915,7 @@ class LabSimUI {
                         <span style="color:${deltaColor(delta)};">${pts}</span>
                         <span style="color:${GAME_COLORS.textDim};">· ${tries}` +
                     `${fight.replaced ? `, over ${fight.replaced}` : ''}${fight.note ? `, ${fight.note}` : ''}</span>`;
-                fightRows += `<div data-fight-changed style="display:flex; justify-content:space-between; gap:10px; padding:2px 0;">
+                fightRows += `<div data-fight-changed class="mwi-lab-fight" style="display:flex; justify-content:space-between; gap:10px; padding:2px 0;">
                     <span style="color:#aaa;">${simEntityLabelHtml(fight.monsterHrid, fight.monsterName)} <span style="color:${GAME_COLORS.textDim};">(Lv ${fight.roomLevel}, "${fight.loadoutName}")</span></span>
                     <span style="white-space:nowrap;">${outcome}</span>
                 </div>`;
@@ -10201,11 +10165,13 @@ class LabSimUI {
         // Carried by the result itself (saved with it), so a restored or cloned redraw keeps it
         const queuedNote = analysisResult.queuedNote || null;
         this._setStatus(
-            `All-fights analysis complete: ${results.length} upgrades across ${baseline.fights.length} fights` +
+            `All-fights analysis ${budget?.stopped ? 'stopped' : 'complete'}: ${results.length} upgrades across ${baseline.fights.length} fights` +
                 (queuedNote?.included
                     ? `, including ${queuedNote.included} queued swap${queuedNote.included === 1 ? '' : 's'}`
                     : '') +
-                (budget?.sims ? `, ${budget.sims.toLocaleString()} simulations` : '') +
+                (budget?.sims
+                    ? `, ${budget.sims.toLocaleString()} simulations${budget.stopped ? ' run before Stop' : ''}`
+                    : '') +
                 (budget?.reduced
                     ? ` at ${Math.round(budget.trialScale * 100)}% of the ${budget.requestedHours}h per fight — every fight simulated, win rates noisier.`
                     : '.') +
@@ -12278,12 +12244,13 @@ class LabSimUI {
             const snapshot = skillingSnapshotNamed(allSnapshots, loadoutName);
             if (!snapshot?.equipment?.length) continue;
             // Same loadouts as _buildSkillEquipmentMap; an empty set is an answer (this loadout has none)
-            const listed = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
-            // Except with no belt of its own: it keeps the worn belt, and with no list of its own that belt's
-            // talismans too (not measured, and the same choice as the live tiles)
-            const hasBelt = snapshot.equipment.some((e) => e.itemHrid && e.itemLocationHrid === BELT_LOCATION);
-            if (!hasBelt && listed.length === 0) continue;
-            talismanMap[skillHrid] = toSimTalismans(listed);
+            // Over the slotted ones, as the game puts a loadout on and the live tiles read it
+            talismanMap[skillHrid] = toSimTalismans(
+                resolveLoadoutTalismans(
+                    talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.()),
+                    dataManager.getCharacterTalismans?.()
+                )
+            );
         }
         return talismanMap;
     }

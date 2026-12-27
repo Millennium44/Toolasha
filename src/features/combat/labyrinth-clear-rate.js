@@ -32,12 +32,7 @@ import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 import Monster from '../combat-sim/engine/monster.js';
 import { setGameData } from '../combat-sim/engine/game-data.js';
 import loadoutSnapshot from './loadout-snapshot.js';
-import {
-    BELT_LOCATION,
-    computeTalismanBonuses,
-    resolveLoadoutTalismans,
-    talismanBonusesOf,
-} from '../../utils/talisman-bonuses.js';
+import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 import { multipliesActionExperience } from '../../utils/action-experience.js';
 import {
     SKILLING_CHALLENGE_BASE_RATE,
@@ -170,6 +165,8 @@ const BUFF_INPUT_EVENTS = [
     'abilities_updated',
     'combat_triggers_updated',
     'all_combat_triggers_updated',
+    // A loadout that leaves a talisman slot blank fights with the talisman slotted there
+    'talismans_updated',
 ];
 /** How often the orphan check runs — slow on purpose, see `_previewWatchdogTick` */
 const PREVIEW_WATCHDOG_MS = 500;
@@ -303,6 +300,7 @@ class LabyrinthClearRate {
         this.snapshotUpdateHandler = null;
         this._settingsFingerprint = null;
         this._snapshotFingerprint = null;
+        this._keptGearBaseline = null;
         this._pathData = null;
         this._labyrinth = null;
         this._outcomes = {};
@@ -971,6 +969,7 @@ class LabyrinthClearRate {
             this.recommendRunning = false;
             this._settingsFingerprint = null;
             this._snapshotFingerprint = null;
+            this._keptGearBaseline = null;
             // One character's sim results and the fingerprint that says they
             // are still current. Nothing reuses them across a switch today —
             // the fingerprint folds in the gear snapshot, which differs — but
@@ -1479,23 +1478,8 @@ class LabyrinthClearRate {
             }
         }
 
-        // The loadout's own slotted talismans (its belt and its talisman map, not the character's current ones).
-        // Not measured: a loadout with no belt. It keeps the worn belt like any empty slot, so the loadout's
-        // talisman list is scaled by that belt, and the worn belt's own talismans count when it has no list.
-        let talismans = talismanBonusesOf(loadoutSnapshot.equipmentMapOf?.(snapshot)).noncombat;
-        const wornBelt = own[BELT_LOCATION] ? null : kit[BELT_LOCATION];
-        if (wornBelt) {
-            const listed = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
-            talismans = listed.length
-                ? computeTalismanBonuses({
-                      talismans: listed,
-                      belt: wornBelt,
-                      itemDetailMap: gameData.itemDetailMap,
-                      modifierDetailMap: gameData.talismanModifierDetailMap,
-                      enhancementTable: gameData.enhancementLevelTotalBonusMultiplierTable,
-                  }).noncombat
-                : talismanBonusesOf(worn).noncombat;
-        }
+        // The talismans slotted once the loadout is on, under the belt it ends up with
+        const talismans = talismanBonusesOf(loadoutSnapshot.equipmentMapOf?.(snapshot)).noncombat;
         for (const [key, value] of Object.entries(talismans)) {
             if (Number.isFinite(value)) totals[key] = (totals[key] || 0) + value;
         }
@@ -2193,6 +2177,16 @@ class LabyrinthClearRate {
     }
 
     /**
+     * The gear and talismans the combat rooms' loadouts keep on in their blank slots, as one comparable string.
+     * @private
+     * @returns {string}
+     */
+    _keptGearSignature() {
+        const loadouts = new Set(getLabyrinthMonsters().map((monster) => this.getLabyrinthLoadoutId(monster.hrid)));
+        return [...loadouts].map((id) => `${id}${this._keptGearPart(id)}`).join('|');
+    }
+
+    /**
      * The ability kit and house rooms the sim would run, read off the DTO
      * builder rather than re-derived.
      *
@@ -2440,7 +2434,9 @@ class LabyrinthClearRate {
             // every room configured for the second one through the first one's
             // gear — a skilling outfit, say, simmed as the fighting build. A
             // nameless loadout fell back to whatever was worn the same way.
-            applyLoadoutSnapshotToDTO(dto, snapshot, gameData);
+            // It is this character's own, so a slot the loadout leaves blank keeps the worn piece, as the game does.
+            // Which pieces those are is in the room's cache key (`_keptGearPart`)
+            applyLoadoutSnapshotToDTO(dto, snapshot, gameData, { keepWorn: true, beltSlotsOnly: true });
         }
         return dto;
     }
@@ -3433,7 +3429,11 @@ class LabyrinthClearRate {
         // A build change also drops the combat sims cached under the old build: house rooms
         // reach the sim but not the cache key, so a pass would otherwise re-badge the old sim
         // The badges of the recommendations it dropped go with them; nothing else redraws them here
-        if (this._invalidateIfInputsChanged()) this.injectRecommendationBadges();
+        const kept = this._keptGearBaseline;
+        const dropped = this._invalidateIfInputsChanged();
+        // The clear badges of the automation table too, when a loadout's blank slots now hold other gear
+        if (kept != null && kept !== this._keptGearBaseline) this.injectOverlays();
+        else if (dropped) this.injectRecommendationBadges();
         if (config.getSetting('labyrinthAutoCalcTiles') && this.roomData && !this.autoTileTimer) {
             this.scheduleAutoTileCalc();
         }
@@ -8965,7 +8965,8 @@ class LabyrinthClearRate {
             console.error('[LabyrinthClearRate] Reading the current gear fingerprint failed:', error);
             return false;
         }
-        if (!gearChangedSince(result?.snapshotFingerprint, current, ready)) return false;
+        if (!gearChangedSince(result?.snapshotFingerprint, current, ready) && !this._keptGearMoved(result))
+            return false;
 
         const note = document.createElement('div');
         note.style.cssText = 'margin-top:4px; opacity:0.85; font-style:italic; color:#f0ad4e;';

@@ -12383,6 +12383,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
 
     // One pass per candidate, over the fights that candidate is about
     const results = [];
+    let stopped = false;
     for (const candidate of [...candidates, ...tokenCandidates]) {
         const isToken = candidate.type === 'labyrinth_buff';
         // Built once per candidate rather than once per fight: the buff array is
@@ -12450,7 +12451,10 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                 replaced: isToken ? null : replacedIn(candidate, fight.dto, gameData),
             };
         });
-        if (aborted) break;
+        if (aborted) {
+            stopped = true;
+            break;
+        }
 
         const applied = fightResults.filter((f) => f.applied);
         const runClearChance = fightResults.reduce((product, f) => product * f.winRate, 1);
@@ -12546,8 +12550,9 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         budget: {
             candidates: candidates.length,
             fights: fights.length,
-            // What ran: a prepared row's own simulations count, a row left out never did
-            sims: total - unapplied.sims,
+            // What ran: a prepared row's own simulations count, a row left out or not reached before Stop never did
+            sims: progress.current - unapplied.sims,
+            stopped,
             hours: simHours,
             requestedHours: hours,
             trialScale: budget.scale,

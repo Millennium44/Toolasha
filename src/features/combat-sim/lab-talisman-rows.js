@@ -14,7 +14,6 @@
 
 import dataManager from '../../core/data-manager.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { getBeltSlotCount, resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import {
     COMBAT_TALISMAN_TYPE,
     DEFAULT_CAP_GRADE,
@@ -23,7 +22,7 @@ import {
     talismanLimits,
     talismanLines,
 } from '../../utils/talisman-line-sets.js';
-import { SIM_BELT_SLOT, startingTriedBelt, triedBeltForRows, withTriedBelt } from '../talismans/try-belt.js';
+import { startingTriedBelt, triedBeltForRows, withTriedBelt } from '../talismans/try-belt.js';
 import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
 import { runLabyrinthSimulation } from './combat-sim-runner.js';
 import { deriveSeed } from './engine/rng.js';
@@ -49,38 +48,6 @@ import {
     expectedFightAttempts,
     pairedTrialRule,
 } from './upgrade-advisor.js';
-
-/**
- * The belt and talismans a saved loadout is fought in, laid over what is worn, as the game does it (measured live): a
- * blank belt slot keeps the worn belt; a talisman map with every slot blank takes them all out, one naming some slots
- * keeps what is in the others, and a loadout with no map leaves the slotted ones in. A talisman the map moves leaves the
- * slot it was in. Talismans past the slots of the belt the loadout ends up in are left out: what the game does with
- * them is not measured, and the sim engine never reads them.
- * @param {Object} dto - The loadout's sim build (not changed)
- * @param {Object|null} worn - The sim build of what is worn now
- * @param {Object<string, number>|undefined} named - The loadout's `talismanIdMap`
- * @param {Object|null} [itemDetailMap] - For the belt's slot count
- * @returns {Object} The build, or `dto` itself when nothing changes
- */
-export function withWornBelt(dto, worn, named, itemDetailMap = null) {
-    if (!dto || !worn) return dto;
-    const belt = worn.equipment?.[SIM_BELT_SLOT];
-    const out =
-        wearsNoBelt(dto) && belt?.hrid ? { ...dto, equipment: { ...dto.equipment, [SIM_BELT_SLOT]: belt } } : dto;
-    const slots = Object.entries(named || {});
-    const chosen = slots.filter(([, id]) => id);
-    const wornBelt = out.equipment?.[SIM_BELT_SLOT];
-    const room = wornBelt?.hrid ? getBeltSlotCount({ itemHrid: wornBelt.hrid }, itemDetailMap || {}) : 0;
-    const { talismans: _unmeasured, ...bare } = out;
-    if (slots.length && !chosen.length) return bare;
-    const slotted = (dataManager.getSlottedTalismans?.() || []).map((row) => [String(row.slotIndex), row.id]);
-    const moved = new Set(chosen.map(([, id]) => String(id)));
-    const after = Object.fromEntries([...slotted.filter(([, id]) => !moved.has(String(id))), ...chosen]);
-    const talismans = toSimTalismans(
-        resolveLoadoutTalismans(after, dataManager.getCharacterTalismans?.() || [])
-    ).filter((t) => !room || t.slotIndex <= room);
-    return talismans.length ? { ...bare, talismans } : bare;
-}
 
 /** The owned records as the build slots them, so a talisman another loadout holds is found with its locked line */
 function ownedAsWorn(dto, records) {
