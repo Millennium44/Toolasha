@@ -12,6 +12,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Labyrinth tiles, clear chances and the Lab Simulator now count the gear, belt and talismans you keep on where a loadout's slot is empty.
 - The time left on a long upgrade run is accurate, with one progress bar for the whole run.
 
+### What the patch changed
+
+- After a game update that touches your character, a one-time notice opens a list: gear, abilities, food and talismans you use with old and new values, and alchemy changes for items you hold.
+- It also names recipes that became or stopped being profitable, and the queued actions, goals and loadouts to recheck.
+- Open it any time from Ctrl+K. It is on by default and keeps about 1 MB on this device. The first update after you install this one is the first it can compare.
+
 ### Times and rates match what really happens
 
 - XP per hour and time to level leave out time spent idle or on another skill, and no longer read high in a skill's first minutes: they show a dash until there is enough to measure.
