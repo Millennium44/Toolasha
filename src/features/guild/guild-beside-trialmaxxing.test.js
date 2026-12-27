@@ -654,6 +654,8 @@ describe('beside its features', () => {
         const block = document.querySelector('.mwi-trial-signups');
         expect(intro.contains(block)).toBe(false);
         expect(intro.previousElementSibling).toBe(block);
+        // Outside the game's row the tab would center it
+        expect(block.style.textAlign).toBe('left');
 
         // Drawn again with the payout there, it stays on top
         const payout = document.createElement('div');

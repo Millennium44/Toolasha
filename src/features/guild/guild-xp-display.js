@@ -1256,6 +1256,7 @@ class GuildXPDisplay {
             border-radius: 6px;
             font-size: 12px;
             line-height: 1.6;
+            text-align: left;
         `;
 
         const makeList = (label, names) => {
