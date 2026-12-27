@@ -27,11 +27,14 @@ import {
     linesText,
     ownedCombatTalismans,
     pendingRerollEstimate,
+    pooledTalismanCandidate,
+    pooledWornKey,
     prepareTalismanRerolls,
     talismanAssignmentKey,
     talismanConflictKeys,
     talismanCostDetail,
     talismanCostSentence,
+    talismanForDTO,
     talismanInputsSignature,
     talismanRowNote,
     talismanRunNote,
@@ -553,6 +556,50 @@ describe('keys, notes and details', () => {
         expect(linesText(AM, MODIFIERS)).toBe('Armor G1, Melee Damage G1');
         expect(linesText(lines(['/talisman_modifiers/new_thing', 2]), {})).toBe('New thing G2');
         expect(linesText([], MODIFIERS)).toBe('no lines');
+    });
+});
+
+describe('rows pooled over a labyrinth run', () => {
+    const spare = [{ hrid: ARMOR, grade: 6 }];
+    const pooled = (build, records) => {
+        const inputs = buildTalismanInputs({ ownedRecords: records, modifierDetailMap: MODIFIERS, rerolls: null });
+        return generateTalismanCandidates(build, gameData(), inputs, { isSelf: true }).map((c) =>
+            pooledTalismanCandidate(c, inputs, MODIFIERS)
+        );
+    };
+
+    test('the row finds its talisman in whichever slot each loadout keeps it', () => {
+        const row = pooled(dto({ 1: A2 }), [owned(A2, { slotIndex: 1 }), owned(spare)]).find((c) => c.replacesSig);
+        expect(row.talismanSlot).toBeUndefined();
+        const other = dto({ 1: M3, 3: A2 });
+        expect(talismanForDTO(row, other, gameData()).talismanSlot).toBe(3);
+        applyTalismanCandidate(other, row);
+        expect(other.talismans.find((t) => t.slotIndex === 3).modifiers).toEqual(spare);
+        // A loadout without it, with no belt, or already wearing the only copy
+        expect(talismanForDTO(row, dto({ 1: M3 }), gameData())).toBeNull();
+        expect(talismanForDTO(row, { equipment: {}, talismans: [] }, gameData())).toBeNull();
+        expect(talismanForDTO(row, dto({ 1: A2, 2: spare }), gameData())).toBeNull();
+        expect(() => applyTalismanCandidate(dto({ 1: M3 }), row)).toThrow(/Analyze again/);
+    });
+
+    test('an empty socket is one the belt has: a full Medium belt has none', () => {
+        const row = pooled(dto({ 1: A2 }), [owned(A2, { slotIndex: 1 }), owned(spare)]).find((c) => !c.replacesSig);
+        expect(talismanForDTO(row, dto({ 1: A2 }), gameData()).talismanSlot).toBe(2);
+        const full = dto({ 1: A2, 2: M3 }, '/items/medium_talisman_belt');
+        expect(talismanForDTO(row, full, gameData())).toBeNull();
+    });
+
+    test('one key per change over every loadout, and clashes follow the talisman, not the slot', () => {
+        const records = [owned(A2, { slotIndex: 1 }), owned(spare)];
+        const one = pooled(dto({ 1: A2 }), records).find((c) => c.replacesSig);
+        const two = pooled(dto({ 3: A2 }), records).find((c) => c.replacesSig);
+        expect(talismanAssignmentKey(one)).toBe(talismanAssignmentKey(two));
+        expect(one.description).toBe(two.description);
+        const keys = talismanConflictKeys(one);
+        expect(keys).toEqual([pooledWornKey(lineSignature(A2)), `talisman_spare:${lineSignature(spare)}`]);
+        const reroll = { type: TALISMAN_REROLL, talismanPooled: true, replacesSig: lineSignature(spare) };
+        // Rerolling a talisman uses up the lines a swap would move
+        expect(talismanConflictKeys(reroll).some((key) => keys.includes(key))).toBe(true);
     });
 });
 

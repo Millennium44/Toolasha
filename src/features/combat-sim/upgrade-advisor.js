@@ -122,10 +122,13 @@ import {
     isFreeTalismanRow,
     isTalismanCandidate,
     pendingRerollEstimate,
+    pooledReplacedSigs,
+    pooledWornKey,
     talismanResultNote,
     talismanAssignmentKey,
     talismanConflictKeys,
     talismanCostDetail,
+    talismanForDTO,
 } from './talisman-upgrade-candidates.js';
 
 const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
@@ -2773,7 +2776,7 @@ export function generateDrinkCandidates(playerDTO, gameData) {
  * @returns {boolean}
  */
 function labCanUse(candidate) {
-    return candidate?.type !== 'drink' && candidate?.type !== 'scroll' && !isTalismanCandidate(candidate);
+    return candidate?.type !== 'drink' && candidate?.type !== 'scroll';
 }
 
 /**
@@ -9420,7 +9423,8 @@ export function buildModifiedCombatBuffs(baseBuffs, candidate) {
  * @returns {Object|null}
  */
 function allFightsCostDetail(candidate, gameData, cost) {
-    if (candidate.noPurchase || candidate.abilityOrder) return null;
+    // A talisman row carries its own cost story (orbs, a tried belt), though it is no single market purchase
+    if ((candidate.noPurchase && !isTalismanCandidate(candidate)) || candidate.abilityOrder) return null;
     if (['guild_shrine', 'labyrinth_buff', 'combat_level'].includes(candidate.type)) return null;
     try {
         const isSelf = candidate.isSelf !== false;
@@ -9497,6 +9501,18 @@ function routeDetailAtPricing(candidate, cost, gameData, isSelf) {
         console.error('[UpgradeAdvisor] Reading a route-priced breakdown failed:', error);
         return null;
     }
+}
+
+/**
+ * Whether a change in win rate is larger than the error of the two samples behind it, each `trials` fights long.
+ * @param {number} winRate
+ * @param {number} baseWinRate
+ * @param {number} trials
+ * @returns {boolean}
+ */
+function winRateDeltaClears(winRate, baseWinRate, trials) {
+    const variance = [winRate, baseWinRate].reduce((sum, p) => sum + (p * (1 - p)) / Math.max(1, trials), 0);
+    return Math.abs(winRate - baseWinRate) > SIGNIFICANCE_Z * Math.sqrt(variance);
 }
 
 /**
@@ -9862,20 +9878,25 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         results.push({
             candidate,
             // An owned copy that is only moved buys nothing, so it has no purchase to break down beside its zero
-            costDetail: candidate.noPurchase
-                ? null
-                : (routeDetails.get(candidate) ??
-                  detailForCost(
-                      explainLabCandidateCost(candidate, gameData, isSelf),
-                      candidate.cost,
-                      candidate,
-                      gameData,
-                      isSelf
-                  )),
+            costDetail:
+                candidate.noPurchase && !isTalismanCandidate(candidate)
+                    ? null
+                    : (routeDetails.get(candidate) ??
+                      detailForCost(
+                          explainLabCandidateCost(candidate, gameData, isSelf),
+                          candidate.cost,
+                          candidate,
+                          gameData,
+                          isSelf
+                      )),
             costType: 'gold',
             cost: candidate.cost,
             winRate,
             winRateDelta,
+            // A free talisman row is worth ranking on value only when its gain cleared the sampling error
+            ...(isTalismanCandidate(candidate)
+                ? { significant: winRateDeltaClears(winRate, baselineWinRate, baselineAttempts) }
+                : {}),
             goldPerWinRate:
                 winRateDelta > 0 && candidate.cost != null ? candidate.cost / (winRateDelta * 100) : Infinity,
             xpPerHourDelta: (candidateXpPerHour.get(candidate) ?? baselineXp.xpPerHour) - baselineXp.xpPerHour,
@@ -10180,6 +10201,7 @@ export function attemptsNoise(appliedFights, baselineFights = []) {
  * @returns {string} Display name, or '' where it displaces nothing
  */
 export function replacedIn(candidate, dto, gameData) {
+    if (isTalismanCandidate(candidate)) return candidate.replacesSig ? candidate.replacesText : '';
     const names = [];
     for (const worn of replacedPieces(candidate, dto)) {
         const detail = gameData?.itemDetailMap?.[worn.hrid];
@@ -10325,7 +10347,9 @@ export function conflictKeys(candidate) {
     }
     // A belt change moves the slot count and the Talisman Power every talisman line is scaled by: it cannot share a
     // plan with a talisman row
-    if (slots.includes('/equipment_types/belt')) keys.push(...beltRowTalismanKeys());
+    if (slots.includes('/equipment_types/belt')) {
+        keys.push(...beltRowTalismanKeys(), ...(candidate.talismanSigs || []).map(pooledWornKey));
+    }
     return keys;
 }
 
@@ -11909,6 +11933,16 @@ export function labAllFightsTrialBudget(sims, hours, budget = ALL_FIGHTS_SIM_BUD
 }
 
 /**
+ * The hours each simulation of a whole-run pass gets, by the player's own shorten setting.
+ * @param {number} sims - Simulations planned
+ * @param {number} hours - Hours asked for
+ * @returns {number}
+ */
+export function allFightsHours(sims, hours) {
+    return labAllFightsTrialBudget(sims, hours, allFightsSimBudgetSetting(0)).hours;
+}
+
+/**
  * Sim every labyrinth combat room — each with its assigned loadout at its
  * skip-derived room level — under each combat-level boost, to rank which
  * skill level upgrade improves the whole run the most. The collective metric
@@ -12087,6 +12121,14 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         // player asked for, and `allLoadouts` may widen its reach past the generated row's
         if (!candidatesByKey.has(key) || candidate.checkedSwap) {
             candidatesByKey.set(key, queuedArmorPricedLikeGenerated(candidate, keepReplacedGear));
+        }
+    }
+    // A belt row cannot share a plan with a talisman row (see `conflictKeys`): it carries what those replace
+    const talismanSigs = pooledReplacedSigs([...candidatesByKey.values()]);
+    if (talismanSigs.length) {
+        for (const [key, candidate] of candidatesByKey) {
+            const slots = [candidate.slot, ...Object.keys(candidate.addedSlots || {})];
+            if (slots.includes('/equipment_types/belt')) candidatesByKey.set(key, { ...candidate, talismanSigs });
         }
     }
     // Which archetype each loadout resolved to, for the panel to say out loud.
@@ -12356,7 +12398,10 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         // says so. Candidates with no gold price — a combat level costs
         // experience — get null rather than a zero that would sort them last.
         const attemptsSaved = -attemptsDelta;
-        const perGold = valuePerMillion(cost, attemptsSaved);
+        const significant = Math.abs(attemptsDelta) > SIGNIFICANCE_Z * attemptsDeltaNoise;
+        // A free talisman row would top the table on a gain inside the noise: it has a value only past it
+        const perGold =
+            isFreeTalismanRow(candidate, cost) && !significant ? null : valuePerMillion(cost, attemptsSaved);
 
         results.push({
             candidate,
@@ -12396,7 +12441,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
             attemptsDeltaNoise,
             // A gain smaller than the sampling error of the sims it came from is
             // not a gain that has been measured, whatever the number says
-            significant: Math.abs(attemptsDelta) > SIGNIFICANCE_Z * attemptsDeltaNoise,
+            significant,
             avgWinDelta,
             cost,
             attemptsSavedPerMillion: perGold,
@@ -13056,6 +13101,8 @@ export function candidateAppliesToDTO(candidate, dto, gameData = null) {
 
     // Only the Lab asks this, and a Labyrinth fight runs no drink slot and no combat scroll (see `labCanUse`)
     if (!labCanUse(candidate)) return false;
+
+    if (isTalismanCandidate(candidate)) return Boolean(talismanForDTO(candidate, dto, gameData));
 
     // The character's own, wherever they are worn: skills, rooms, shrine levels
     // and community buffs are not held in a loadout and change every fight at

@@ -717,6 +717,7 @@ describe('the Upgrade tab asks two questions instead of one', () => {
             'community_buff',
             'combat_level',
             'guild_shrine',
+            'talisman',
         ]);
     });
 

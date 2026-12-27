@@ -797,8 +797,10 @@ describe('a build with no belt, tried with one it does not wear', () => {
         expect(mod.generateTalismanCandidates(bare(), DATA, beltInputs(TWO, tried(PRICED)), { isSelf: false })).toEqual(
             []
         );
-        // The lab leaves talisman rows out, these included
-        expect(advisor.candidateAppliesToDTO(rowsOf(bare(), TWO, tried(PRICED))[0], bare(), DATA)).toBe(false);
+        // The lab asks the same of a loadout: a tried belt is for one with none
+        const [row] = rowsOf(bare(), TWO, tried(PRICED));
+        expect(advisor.candidateAppliesToDTO(row, bare(), DATA)).toBe(true);
+        expect(advisor.candidateAppliesToDTO(row, player({ 1: A2 }), DATA)).toBe(false);
     });
 
     test('more held than fit: each alone, plus the ones slotted within the belt', () => {
@@ -897,4 +899,23 @@ describe('a build with no belt, tried with one it does not wear', () => {
         expect(say(tried(HELD)).text).toBe('belt not worn');
         expect(say(tried(PRICED, { needs: 'needs total level 1500, you have 900' })).title).toMatch(/you have 900/);
     });
+});
+
+test('a whole-run plan never takes a belt with a talisman the belt would scale', () => {
+    const swap = {
+        type: 'talisman_swap',
+        talismanPooled: true,
+        slot: 'talisman',
+        replacesSig: mod.lineSignature(A2),
+        talismanSpareSig: mod.lineSignature(A6),
+        talismanLines: A6,
+        description: 'swap',
+    };
+    const belt = { type: 'equipment', slot: BELT, upgradeHrid: '/items/large_talisman_belt', description: 'belt' };
+    const row = (candidate, cost) => ({ candidate, cost, attemptsDelta: -1, significant: true });
+    const planned = (candidate) =>
+        advisor.planWithinBudget([row(swap, 0), row(candidate, 10)], 100).picks.map((p) => p.candidate.description);
+    expect(planned({ ...belt, talismanSigs: mod.pooledReplacedSigs([swap]) })).toHaveLength(1);
+    // The clash is the signature's doing: a belt that does not carry it would be planned beside the swap
+    expect(planned(belt)).toHaveLength(2);
 });

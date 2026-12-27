@@ -25,6 +25,7 @@ const CALLERS = {
 };
 /** Files that hand `runSimulation` on under another name, and none of whose runs is shown in full */
 const HANDED_ON = [
+    'features/combat-sim/lab-talisman-rows.js',
     'features/combat-sim/talisman-line-ranking-ui.js',
     'features/combat-sim/upgrade-advisor.js',
     'features/combat-sim/weapon-switch.js',
