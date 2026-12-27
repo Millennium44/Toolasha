@@ -46,6 +46,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - It no longer tells you to buy labyrinth supplies for full capacity when your run history could not be read for a moment.
 - The idle plan's refill cost follows your Buy setting, like the other rows.
 
+### See who forgot their scrolls
+
+In a party fight, each member's tile shows the scrolls they have running, updated at every new wave. A question mark means the game has not described that member yet. Turn it off with Party Scroll Badges.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
