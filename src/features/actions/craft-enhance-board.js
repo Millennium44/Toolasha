@@ -101,12 +101,19 @@ const VIEWS = [
     ['decompose', 'Enhance & decompose'],
 ];
 const MAX_ROWS = 100;
+/** The least time between two redraws for progress or landed volumes, in ms */
+const REDRAW_MS = 250;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
 /** Why a closed row past them has no volume, and what that means for its hourly figure */
 const NOT_LOOKED_UP_NOTE =
     `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
     'held to what the market trades.';
+
+/** Why a row showing +0 is placed and filtered as one with no figure */
+const STANDS_IN_NOTE =
+    'No ticked level has a figure, so +0 is shown instead. The row is placed last and left out of Profitable only, as ' +
+    'one with no price.';
 
 /** The table's figure columns; the volume is not a sort key */
 const COLUMNS = [
@@ -196,6 +203,8 @@ class CraftEnhanceBoard {
         this.opened = new Set();
         this.showHidden = false;
         this.showFilters = false;
+        this.redrawTimer = null;
+        this.lastScheduled = -Infinity;
         /** Ticked levels and hidden items */
         this.prefs = createCraftEnhancePrefs({
             onChange: () => {
@@ -289,6 +298,7 @@ class CraftEnhanceBoard {
     disable() {
         try {
             this.generation++;
+            clearTimeout(this.redrawTimer);
             unregisterCommand(COMMAND_NAME);
             unregisterCommand(DECOMPOSE_COMMAND_NAME);
             this.decompose.clear();
@@ -302,6 +312,8 @@ class CraftEnhanceBoard {
             console.error('[CraftEnhance] Disable failed part-way:', error);
         } finally {
             this.panel = null;
+            this.redrawTimer = null;
+            this.lastScheduled = -Infinity;
             this.rows = null;
             this.rowsKey = null;
             this.ratedLevels = null;
@@ -508,7 +520,9 @@ class CraftEnhanceBoard {
                     if (!isCurrent()) return;
                     this.progress = { done, total };
                     this.rows = partial;
-                    if (this.view === 'craft') this.redraw();
+                    if (this.view !== 'craft') return;
+                    this.redrawStatus();
+                    this.scheduleRedraw();
                 },
             });
             // null: superseded while it ran, so these rows are not for what is on screen
@@ -641,7 +655,8 @@ class CraftEnhanceBoard {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
                 'Each row is its best ticked level, or +0 when that earns more; tap it for the rest. Sorted by ' +
-                `${label}${this.sort === 'base' ? '' : ' at the best ticked level'}, before the market volume is counted. ` +
+                `${label}${this.sort === 'base' ? '' : ' at the best ticked level'}, before the market volume is counted` +
+                `${this.sort === 'base' ? '' : ' (a +0 row by the figure it shows)'}. ` +
                 ' "—": a price is missing. "*": see why in the row.';
         }
         return status;
@@ -804,7 +819,7 @@ class CraftEnhanceBoard {
             render();
         });
         profitable.setAttribute('data-ce-profitable', 'true');
-        profitable.title = 'Hide rows no ticked level makes money on, or that have a price missing';
+        profitable.title = 'Hide rows that lose money, or that have a price missing at every ticked level';
         const craftable = toggleButton('Craftable now', this.craftableOnly, () => {
             this.craftableOnly = !this.craftableOnly;
             render();
@@ -888,16 +903,17 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * Redraw once for every volume that lands in the same turn: a row asks for several levels at once.
-     * @param {number} generation - The run the lookup belongs to
+     * Redraw soon, once for everything that lands meanwhile: volumes come in one by one, hundreds for a full table, and
+     * a redraw each would hold the page for seconds. On a timer, so it never shares a turn with a slice of the ranking.
      */
-    scheduleRedraw(generation) {
-        if (this.redrawQueued) return;
-        this.redrawQueued = true;
-        queueMicrotask(() => {
-            this.redrawQueued = false;
-            if (generation === this.generation && this.panel) this.redraw();
-        });
+    scheduleRedraw() {
+        if (this.redrawTimer) return;
+        const wait = Math.max(0, this.lastScheduled + REDRAW_MS - performance.now());
+        this.redrawTimer = setTimeout(() => {
+            this.redrawTimer = null;
+            if (this.panel) this.redraw();
+            this.lastScheduled = performance.now();
+        }, wait);
     }
 
     /**
@@ -941,7 +957,7 @@ class CraftEnhanceBoard {
             // A run abandoned since (character switch, new target) leaves this answer unused
             if (generation !== this.generation || this.volumePending.get(key) !== token) return;
             this.volumes.set(key, volume);
-            this.scheduleRedraw(generation);
+            this.scheduleRedraw();
         } catch (error) {
             console.error('[CraftEnhance] Reading volume failed:', error);
         } finally {
@@ -952,13 +968,18 @@ class CraftEnhanceBoard {
     /**
      * The row as the window ranks it: `target` is its best ticked level before the market volume is counted, so rows
      * do not change places as volumes arrive. With no ticked level priced it is the lowest one, which says why, and the row
-     * goes last: +0 is not ranked, since before its volume is counted it would outrank everything.
+     * goes last. A row that shows +0 because it earns more is ranked by that figure as shown, held to its volume;
+     * +0 is never ranked by an uncapped one, which would outrank everything.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @returns {Object}
      */
     rankedRow(row, ticked) {
         const { best } = bestLevelByVolume(row.sweep || [], ticked, () => undefined);
+        if (best) {
+            const shown = this.shownLevel(row, ticked, (level) => this.volumes.get(`${row.itemHrid}:${level}`)).best;
+            if (shown.level === 0) return { ...row, target: { ...shown.entry, profitPerHour: shown.profitPerHour } };
+        }
         const entry = sweepEntry(row, best?.level ?? ticked.find((level) => sweepEntry(row, level)));
         return { ...row, target: entry ?? row.target };
     }
@@ -1147,6 +1168,8 @@ class CraftEnhanceBoard {
         const volume = volumeOf(level);
         const asked = open || index < VOLUME_ROWS;
 
+        // Shown for want of a ticked figure: not what the row is placed by
+        const standsIn = best?.level === 0 && ranked.level !== 0;
         const marks = figureMarks(row, shown);
         const cost =
             Number.isFinite(shown.craftCostPerUnit) && Number.isFinite(shown.enhanceCost)
@@ -1156,6 +1179,7 @@ class CraftEnhanceBoard {
         const why = [
             held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
+            standsIn ? STANDS_IN_NOTE : '',
             best && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
@@ -1184,7 +1208,12 @@ class CraftEnhanceBoard {
             note: [row.levelMet ? '' : `✗ needs ${row.requiredLevel}`, extra].filter(Boolean).join(' · '),
             noteBad: !row.levelMet,
             levelText: `+${level}${best && unrated.length ? '*' : ''}`,
-            levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
+            levelWhy: [
+                best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
+                standsIn ? STANDS_IN_NOTE : '',
+            ]
+                .filter(Boolean)
+                .join('\n'),
             columns: COLUMNS,
             figures,
             open,
