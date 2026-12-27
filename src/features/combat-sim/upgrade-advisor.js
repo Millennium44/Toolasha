@@ -33,7 +33,7 @@ import {
     guildBuffMaxLevel,
     applyGuildBuffLevel,
 } from './combat-sim-adapter.js';
-import { runSimulation, runLabyrinthSimulation, getMaxWorkers } from './combat-sim-runner.js';
+import { runSimulation, runLabyrinthSimulation, getMaxWorkers, plannedWorkerCount } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
 import { TIME_CHUNKS_PER_RUN } from './engine/time-chunks.js';
 import { buildBuffDrinkPools, estimateFoodSimCount, runFoodOptimization } from './food-optimizer.js';
@@ -6729,7 +6729,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     });
     const anyMayStop = candidatesWithCost.some(mayStop);
     if (anyMayStop) work.add('short:baseline', shortUnits);
-    if (foodSimCount) work.add('food', 1, foodSimCount);
+    // The food search runs one sim at a time and holds every lane while it does, split over as many workers as its
+    // hours allow; the estimate divides by the lanes, so a food sim's units and time are counted over all of them
+    const foodUnits = foodSimCount ? lanes / Math.min(lanes, plannedWorkerCount(hours)) : 0;
+    if (foodSimCount) work.add('food', foodUnits, foodSimCount);
     /** Progress with the weighted time left on it (null until a piece has finished) */
     const reportProgress = (payload) => onProgress?.({ ...payload, remainingMs: work.remainingMs() });
 
@@ -7651,7 +7654,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Food is not a ranked upgrade — it is a cost floor at fixed survival, so it
     // gets its own search and its own result shape
     let food = null;
-    let foodTickAt = now();
+    // When the food sim now running started, null before the first
+    let foodTickAt = null;
     if (optimizeFood && !abortSignal?.()) {
         try {
             food = await runFoodOptimization(
@@ -7668,9 +7672,9 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 },
                 ({ description }) => {
                     current++;
-                    // Each food sim is one unit of 'food', timed from the one before it
+                    // Called as each food sim starts, which is when the one before it has ended
                     const at = now();
-                    work.complete('food', 1, at - foodTickAt);
+                    if (foodTickAt !== null) work.complete('food', foodUnits, (at - foodTickAt) * lanes);
                     foodTickAt = at;
                     reportProgress({ current, total, description });
                 },

@@ -31,6 +31,13 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
     runSimulation: vi.fn(),
 }));
 
+const food = vi.hoisted(() => ({ sims: 0, run: null }));
+vi.mock('./food-optimizer.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    estimateFoodSimCount: () => food.sims,
+    runFoodOptimization: (...args) => food.run(...args),
+}));
+
 const { runUpgradeAnalysis, estimateUpgradeSims } = await import('./upgrade-advisor.js');
 const { runSimulation } = await import('./combat-sim-runner.js');
 const { default: config } = await import('../../core/config.js');
@@ -233,6 +240,29 @@ describe('options that are the same fight', () => {
 });
 
 describe('progress and time left', () => {
+    test('the food search is counted one sim at a time, however many run at once before it', async () => {
+        food.sims = 6;
+        // Six food sims in a row, 1 s each on this clock, reported as each starts
+        food.run = async (_params, onProgress) => {
+            for (let i = 0; i < 6; i++) {
+                onProgress({ description: `Food ${i}` });
+                clock += 1000;
+            }
+            return null;
+        };
+        const progress = [];
+        // Three at once: these sims queue on one clock, so give each the 1 s a real one would take beside the others
+        runSimulation.mockImplementation(async (params) => {
+            const startedAt = clock;
+            await null;
+            clock = Math.max(clock, startedAt + 1000);
+            return runEngine(params);
+        });
+        await search(setup({ optimizeFood: true }), {}, (entry) => progress.push(entry));
+        const left = progress.filter((entry) => /^Food/.test(entry.description)).map((entry) => entry.remainingMs);
+        expect(left).toEqual([6000, 5000, 4000, 3000, 2000, 1000]);
+    });
+
     test('one step per option as before, and nothing planned that will not run', async () => {
         const progress = [];
         const params = setup();
