@@ -28,6 +28,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - A reading over 100 times too high from a price fault no longer sets the All-Time High or flattens the chart. It stays in your saved history, and the chart says how many it left out.
 - No reading is saved before the game has sent its price ranges, which is how one could come out that high.
+- On a phone, the chart's figures wrap instead of running off screen, and opening the Forecast no longer draws over the chart.
 
 ### Restoring a backup is safer
 
