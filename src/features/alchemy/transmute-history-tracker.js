@@ -26,6 +26,7 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
 import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
+import { followPromise, promiseStamp } from './alchemy-promise-stamp.js';
 import { createItemCountLedger, deltasByItem, gainedOf, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
@@ -380,6 +381,7 @@ class TransmuteHistoryTracker {
                 actionId: transmuteAction.id ?? null,
                 currentCount: transmuteAction.currentCount,
                 catalystHrid: this.extractItemHrid(transmuteAction.secondaryItemHash),
+                enhancementLevel: parseItemHash(transmuteAction.primaryItemHash).level,
             };
             // Messages held while the history is read are measured from here, and the cached rows change in place
             if (options.queue) baseline.inventory = options.queue.inventory;
@@ -449,6 +451,7 @@ class TransmuteHistoryTracker {
         }
         const session = this.activeSession;
         session.lastActivityTime = Date.now();
+        followPromise('transmute', session, this.extractItemHrid(action.secondaryItemHash));
 
         // bulkMultiplier defines how many items are consumed and returned per action
         const itemDetailsForBulk = dataManager.getItemDetails(inputItemHrid);
@@ -745,6 +748,13 @@ class TransmuteHistoryTracker {
         // time anybody reads the record back. A session with no stamp is
         // excluded from calibration rather than judged against a later model.
         const stamp = predictedSuccessStamp('transmute', inputItemHrid, timestamp, this.stampOptions(baseline, action));
+        // And the profit the panel quotes for it at today's prices, so the history can say later what became of it
+        const promise = promiseStamp('transmute', inputItemHrid, {
+            enhancementLevel: this.inputLevel(baseline, action),
+            ...this.stampOptions(baseline, action),
+            now: timestamp,
+            inventory: baseline ? (baseline.inventory ?? dataManager.characterItems) : null,
+        });
         this.activeSession = {
             id: `transmute_${timestamp}`,
             startTime: timestamp,
@@ -763,6 +773,7 @@ class TransmuteHistoryTracker {
             predictedRate: stamp?.predictedRate ?? null,
             predictedAt: stamp?.predictedAt ?? null,
             predictedCatalystHrid: stamp?.predictedCatalystHrid ?? null,
+            promise,
             // What was actually spent, hrid → count, recorded per message as
             // the run goes. Kept ALONGSIDE the prediction above rather than
             // replacing it: the prediction is still the only answer a session
@@ -788,6 +799,16 @@ class TransmuteHistoryTracker {
         if (baseline) return { catalystHrid: baseline.catalystHrid };
         if (action) return { catalystHrid: this.extractItemHrid(action.secondaryItemHash) };
         return {};
+    }
+
+    /**
+     * The enhancement level of the item put in, which a transmute session does not record.
+     * @param {{enhancementLevel?: number}|null} baseline - The queued action's slots
+     * @param {Object|null} action - The message's action
+     * @returns {number}
+     */
+    inputLevel(baseline, action) {
+        return baseline?.enhancementLevel ?? (action ? parseItemHash(action.primaryItemHash).level : 0);
     }
 
     /**

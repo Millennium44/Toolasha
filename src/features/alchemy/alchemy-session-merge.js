@@ -57,6 +57,7 @@
 
 import { mergedTrackerVersion } from './alchemy-tracker-version.js';
 import { mergeCosts } from './alchemy-cost-record.js';
+import { combinePromises } from './alchemy-promise-record.js';
 
 /**
  * @param {*} value - Anything
@@ -265,6 +266,12 @@ function foldSession(accumulated, next) {
     // covers less, and the reader prices what is uncovered at today's market
     const costs = mergeCosts(accumulated.costs, next.costs);
     if (costs) merged.costs = costs;
+
+    // The forecast each part began with. Spreading the first part's over the whole would promise it for attempts it
+    // never covered; see `combinePromises` for when there is none to give
+    const promise = combinePromises(accumulated, next);
+    if (promise) merged.promise = promise;
+    else delete merged.promise;
 
     const repair = mergeRepairStamp(accumulated.repair, next.repair);
     if (repair) merged.repair = repair;
