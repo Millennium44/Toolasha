@@ -23,6 +23,7 @@
  * Without TrialMaxxing none of these exist and nothing here does anything.
  */
 
+const MAIN_STYLE_ID = 'trial-maxing-style';
 const TAB_ID = 'tm-guild-tab';
 const TAB_PANEL_ID = 'tm-guild-tab-panel';
 const INTRO_ID = 'tm-trials-intro';
@@ -58,6 +59,22 @@ const STYLE_ID = 'mwi-beside-trialmaxxing';
 /** Sort value hidden at the start of a cell, or the mark in a header */
 const HIDDEN_ATTR = 'data-mwi-sort-value';
 const SORT_ICON = '.mwi-col-sort-icon';
+
+/**
+ * Whether TrialMaxxing runs on this page. It adds its style and a page object as it starts, on every page and
+ * for every character, also one it is switched off for. Either script can start first, so ask when the answer
+ * is needed and never keep it. Only the object's presence is looked at: nothing on it is called or read.
+ * @returns {boolean} True once it has started here
+ */
+export function isTrialMaxxingInstalled() {
+    try {
+        if (typeof document !== 'undefined' && document.getElementById(MAIN_STYLE_ID)) return true;
+        const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis;
+        return Boolean(page?.__TRIAL_MAXING__);
+    } catch {
+        return false;
+    }
+}
 
 /**
  * @param {Node|null|undefined} node - Any node
