@@ -41,6 +41,7 @@ import {
     buyModalIdentityProblem,
 } from '../../utils/market-modal.js';
 import { buyStrategy, ownBuyOrders } from '../../utils/consumable-forecast.js';
+import { GAME_COLORS, GAME_TILE_CSS, gameButtonCss } from '../../utils/game-look.js';
 
 export const EXCHANGE_MODAL_SELECTOR = '[class*="GuildPanel_exchangeModalContent"]';
 const INVENTORY = '/item_locations/inventory';
@@ -960,13 +961,13 @@ export class ShrineWalker {
         this._noteBuys(steps);
 
         el.style.cssText =
-            'margin-top:8px; padding:6px; border-radius:4px; border:1px solid rgba(196,181,253,0.3); ' +
-            'background:rgba(0,0,0,0.2); font-size:11px; white-space:normal; overflow-wrap:anywhere;';
+            `margin-top:8px; padding:6px; ${GAME_TILE_CSS} ` +
+            'font-size:11px; white-space:normal; overflow-wrap:anywhere;';
         if (mount.bar) {
             // Kept at the top of the planner's scroll box, so the button is never a scroll away
             mount.bar.style.cssText =
                 'display:block; position:sticky; top:0; z-index:2; margin-bottom:6px; padding:5px 6px; ' +
-                'border-radius:4px; border:1px solid rgba(196,181,253,0.4); background:rgb(19, 20, 25); ' +
+                `${GAME_TILE_CSS} ` +
                 'font-size:11px; white-space:normal; overflow-wrap:anywhere;';
         }
         const listEl = el;
@@ -974,7 +975,7 @@ export class ShrineWalker {
         const head = document.createElement('div');
         head.style.cssText = 'display:flex; align-items:center; gap:6px; margin-bottom:4px;';
         const title = document.createElement('span');
-        title.style.cssText = 'flex:1; color:#c4b5fd; font-weight:600;';
+        title.style.cssText = `flex:1; color:${GAME_COLORS.heading}; font-weight:600;`;
         title.textContent = 'Walk this plan';
         const button = document.createElement('button');
         button.type = 'button';
@@ -991,10 +992,8 @@ export class ShrineWalker {
         }
         button.disabled = !enabled;
         button.style.cssText =
-            'padding:3px 10px; border-radius:4px; font-size:11px; font-weight:600; ' +
-            `cursor:${enabled ? 'pointer' : 'not-allowed'}; color:${enabled ? '#fff' : '#6b7280'}; ` +
-            `background:${enabled ? 'rgba(74,222,128,0.25)' : 'rgba(255,255,255,0.05)'}; ` +
-            `border:1px solid ${enabled ? 'rgba(74,222,128,0.5)' : 'rgba(255,255,255,0.1)'};`;
+            gameButtonCss(enabled ? 'primary' : 'quiet', enabled ? undefined : GAME_COLORS.textDim) +
+            ` padding:3px 10px; font-size:11px; cursor:${enabled ? 'pointer' : 'not-allowed'};`;
         button.title = buy
             ? "Press the game's own confirm for you, once. Refuses unless the open form is for exactly this item, " +
               '+0 and this quantity.'
@@ -1016,7 +1015,7 @@ export class ShrineWalker {
         status.className = 'mwi-shrine-walk-status';
         status.style.cssText = 'margin-bottom:4px;';
         let statusText;
-        let tone = '#9ca3af';
+        let tone = GAME_COLORS.textDim;
         if (buy) {
             const form = (buy.kind || buy.mode) === 'order' ? 'buy order' : 'Buy Now';
             const qty = buy.count.toLocaleString();
@@ -1038,7 +1037,7 @@ export class ShrineWalker {
             statusText = `Exchange sent: waiting for ${this.pending.label} to reach your inventory…`;
         } else if (this.message) {
             statusText = this.message.text;
-            tone = this.message.tone === 'warn' ? '#fbbf24' : '#9ca3af';
+            tone = this.message.tone === 'warn' ? '#fbbf24' : GAME_COLORS.textDim;
         } else if (
             !next &&
             plan.levelTokensShort > 0 &&
@@ -1063,7 +1062,7 @@ export class ShrineWalker {
         barEl.appendChild(status);
 
         const listTitle = document.createElement('div');
-        listTitle.style.cssText = 'color:#c4b5fd; font-weight:600; margin-bottom:3px;';
+        listTitle.style.cssText = `color:${GAME_COLORS.heading}; font-weight:600; margin-bottom:3px;`;
         listTitle.textContent = 'Plan steps';
         if (mount.bar) listEl.appendChild(listTitle);
         for (const line of this.log) {
@@ -1080,7 +1079,7 @@ export class ShrineWalker {
             row.dataset.stepId = step.id;
             row.dataset.state = step === next ? 'next' : step.blocked ? 'blocked' : 'later';
             const marker = step === next ? '▶' : step.blocked ? '⏸' : '·';
-            const color = step === next ? '#e0e0e0' : step.blocked ? '#9ca3af' : '#9ca3af';
+            const color = step === next ? '#e0e0e0' : GAME_COLORS.textDim;
             row.style.cssText = `color:${color}; padding:1px 0;`;
             let text = `${marker} ${openerText(step)}${describeStep(step)}`;
             if (step.blocked) text += ` (${step.blocked.text})`;

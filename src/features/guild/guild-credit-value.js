@@ -56,7 +56,7 @@ import {
     exchangesFromClientData,
     explainGuildTokenValue,
 } from './guild-token-value.js';
-import { GAME_COLORS } from '../../utils/game-look.js';
+import { BUTTON_LOOK, GAME_COLORS, GAME_TILE_CSS, gameButtonCss } from '../../utils/game-look.js';
 import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
 import { openShrinePlannerPopout } from './guild-shrine-popout.js';
 import { bringPanelToFront } from '../../utils/panel-z-index.js';
@@ -2096,8 +2096,7 @@ class GuildCreditValue {
         button.textContent = '⧉ Shrine planner';
         button.title = 'Open the shrine upgrade planner in its own panel';
         button.style.cssText =
-            'margin-left:8px; padding:1px 8px; background:rgba(196,181,253,0.12); ' +
-            'border:1px solid rgba(196,181,253,0.4); border-radius:4px; color:#c4b5fd; cursor:pointer; ' +
+            `${gameButtonCss()} margin-left:8px; padding:1px 8px; cursor:pointer; ` +
             'font-size:12px; line-height:18px; vertical-align:middle;';
         button.addEventListener('click', (event) => {
             event.preventDefault();
@@ -2309,9 +2308,9 @@ class GuildCreditValue {
         const header = document.createElement('div');
         header.style.cssText = `
             display:flex; justify-content:space-between; align-items:center;
-            padding:5px 6px; background:rgba(255,255,255,0.04); border-radius:4px;
-            cursor:pointer; font-size:11px; color:#9ca3af; user-select:none;
-            border:1px solid rgba(255,255,255,0.08); margin-bottom:4px;
+            padding:5px 6px; ${GAME_TILE_CSS}
+            cursor:pointer; font-size:11px; color:${GAME_COLORS.textDim}; user-select:none;
+            margin-bottom:4px;
         `;
         const headerTitle = document.createElement('span');
         headerTitle.textContent = 'Shrine Upgrade Planner';
@@ -2326,7 +2325,7 @@ class GuildCreditValue {
         popoutBtn.title = 'Open the planner in its own panel (it stays open when this window closes)';
         popoutBtn.style.cssText =
             'margin-right:6px; padding:0 5px; background:none; border:1px solid rgba(255,255,255,0.15); ' +
-            'border-radius:3px; color:#c4b5fd; cursor:pointer; font-size:11px; line-height:16px;';
+            `border-radius:3px; color:${GAME_COLORS.heading}; cursor:pointer; font-size:11px; line-height:16px;`;
         popoutBtn.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2378,16 +2377,14 @@ class GuildCreditValue {
         walkBarEl.className = 'mwi-shrine-walk-bar';
         walkBarEl.style.display = 'none';
         body.appendChild(walkBarEl);
-        suggestEl.style.cssText =
-            'margin-bottom:8px; padding:6px; border-radius:4px; border:1px solid rgba(255,255,255,0.1); background:rgba(0,0,0,0.2);';
+        suggestEl.style.cssText = `margin-bottom:8px; padding:6px; ${GAME_TILE_CSS}`;
         body.appendChild(suggestEl);
 
         // Track target inputs for cost recalculation
         const planInputs = []; // [{buffHrid, currentLevel, capLevel, builtLevel, label, inputEl}]
 
         const totalsEl = document.createElement('div');
-        totalsEl.style.cssText =
-            'margin-top:8px; padding:6px; border-radius:4px; border:1px solid rgba(255,255,255,0.1); background:rgba(0,0,0,0.2);';
+        totalsEl.style.cssText = `margin-top:8px; padding:6px; ${GAME_TILE_CSS}`;
 
         // The whole bill for the targets, before anything held comes off it
         const grossEl = document.createElement('div');
@@ -2420,8 +2417,7 @@ class GuildCreditValue {
             matsEl.innerHTML = '';
 
             if (plans.length === 0) {
-                totalsEl.innerHTML =
-                    '<div style="color:#6b7280; text-align:center; font-size:11px;">Set target levels above current to see costs</div>';
+                totalsEl.innerHTML = `<div style="color:${GAME_COLORS.textDim}; text-align:center; font-size:11px;">Set target levels above current to see costs</div>`;
                 this._walker.mount(slot, walkEl, null, walkBarEl);
                 return;
             }
@@ -2445,11 +2441,11 @@ class GuildCreditValue {
             };
             const ownedNote = (owned) =>
                 owned > 0
-                    ? ` <span style="color:#6b7280; font-weight:400;">(own ${owned.toLocaleString()})</span>`
+                    ? ` <span style="color:${GAME_COLORS.textDim}; font-weight:400;">(own ${owned.toLocaleString()})</span>`
                     : '';
 
             const titleEl = document.createElement('div');
-            titleEl.style.cssText = 'color:#9ca3af; font-size:11px; margin-bottom:6px;';
+            titleEl.style.cssText = `color:${GAME_COLORS.textDim}; font-size:11px; margin-bottom:6px;`;
             titleEl.textContent = 'Still needed for these targets';
             totalsEl.appendChild(titleEl);
 
@@ -2462,11 +2458,11 @@ class GuildCreditValue {
             if (tokenRow.owed > 0) {
                 const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask');
                 const goldStr = tokenGold
-                    ? ` <span style="color:#6b7280; font-weight:400;" title="${tokenGold.title.replace(/"/g, '&quot;')}">(${tokenGold.text})</span>`
+                    ? ` <span style="color:${GAME_COLORS.textDim}; font-weight:400;" title="${tokenGold.title.replace(/"/g, '&quot;')}">(${tokenGold.text})</span>`
                     : '';
                 const row = document.createElement('div');
                 row.style.cssText = 'display:flex; justify-content:space-between; padding:2px 0; font-size:12px;';
-                row.innerHTML = `<span style="color:#aaa;">Guild Tokens</span><span style="color:#e0e0e0; font-weight:600;">${tokenRow.owed.toLocaleString()}${goldStr}${ownedNote(tokenRow.owned)}</span>`;
+                row.innerHTML = `<span style="color:${GAME_COLORS.textDim};">Guild Tokens</span><span style="color:#e0e0e0; font-weight:600;">${tokenRow.owed.toLocaleString()}${goldStr}${ownedNote(tokenRow.owned)}</span>`;
                 totalsEl.appendChild(row);
             }
 
@@ -2528,7 +2524,7 @@ class GuildCreditValue {
                 const row = document.createElement('div');
                 row.style.cssText =
                     'display:flex; justify-content:space-between; gap:6px; padding:2px 0; font-size:12px;';
-                row.innerHTML = `<span style="color:#aaa;">${name}</span><span style="color:#e0e0e0; font-weight:600;">${owed.toLocaleString()}<span style="color:#6b7280; font-weight:400;">${goldStr}</span>${ownedNote(owned)}</span>`;
+                row.innerHTML = `<span style="color:${GAME_COLORS.textDim};">${name}</span><span style="color:#e0e0e0; font-weight:600;">${owed.toLocaleString()}<span style="color:${GAME_COLORS.textDim}; font-weight:400;">${goldStr}</span>${ownedNote(owned)}</span>`;
                 totalsEl.appendChild(row);
 
                 // The per-color token cover. Ticked before buying, so the
@@ -2544,7 +2540,7 @@ class GuildCreditValue {
                 cover.dataset.creditHrid = itemHrid;
                 cover.style.cssText =
                     'display:inline-flex; align-items:center; gap:3px; margin-left:6px; cursor:pointer; ' +
-                    'color:#c4b5fd; font-size:10px; user-select:none; vertical-align:middle;';
+                    `color:${GAME_COLORS.heading}; font-size:10px; user-select:none; vertical-align:middle;`;
                 const coverBox = document.createElement('input');
                 coverBox.type = 'checkbox';
                 coverBox.style.cssText = 'margin:0; cursor:pointer;';
@@ -2600,7 +2596,7 @@ class GuildCreditValue {
                         const saved = formatKMB(value.goldPerToken);
                         worth.textContent = `${value.best ? '★ ' : ''}${saved}/tok`;
                         worth.style.cssText =
-                            `margin-left:4px; font-size:10px; color:${value.best ? '#4ade80' : '#6b7280'};` +
+                            `margin-left:4px; font-size:10px; color:${value.best ? '#4ade80' : GAME_COLORS.textDim};` +
                             (value.best ? ' font-weight:600;' : '');
                         const lead = `1 tok here saves ${saved} gold vs buying ${shortCreditName(name)}'s mats.`;
                         worth.title = value.best
@@ -2622,8 +2618,7 @@ class GuildCreditValue {
                 const note = document.createElement('div');
                 note.className = 'mwi-shrine-credit-convert';
                 note.dataset.creditHrid = itemHrid;
-                note.style.cssText =
-                    'padding:0 0 2px 0; font-size:10px; color:#6b7280; white-space:normal; overflow-wrap:anywhere;';
+                note.style.cssText = `padding:0 0 2px 0; font-size:10px; color:${GAME_COLORS.textDim}; white-space:normal; overflow-wrap:anywhere;`;
                 if (!described) {
                     note.textContent = `${shortCreditName(name)}: token ${NO_RATE_NOTE}`;
                     note.title = NO_RATE_TITLE;
@@ -2739,7 +2734,7 @@ class GuildCreditValue {
             if (steps.length === 0 && tokenSteps.length === 0) return flow;
 
             const title = document.createElement('div');
-            title.style.cssText = 'margin-top:5px; font-size:10px; color:#9ca3af;';
+            title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
             title.textContent = 'then convert:';
             matsEl.appendChild(title);
 
@@ -2748,8 +2743,7 @@ class GuildCreditValue {
                 const line = document.createElement('div');
                 line.className = 'mwi-shrine-plan-token-step';
                 line.dataset.creditHrid = step.creditItemHrid;
-                line.style.cssText =
-                    'font-size:10px; color:#c4b5fd; white-space:normal; overflow-wrap:anywhere; padding:1px 0;';
+                line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                 const cap = capped?.[step.creditItemHrid];
                 const held = cap && !cap.chosen ? ' (token cap)' : '';
                 line.textContent = `convert ${step.tokens.toLocaleString()} tok → ${step.credits.toLocaleString()} ${shortCreditName(step.creditName)}${held}`;
@@ -2775,8 +2769,7 @@ class GuildCreditValue {
                 const line = document.createElement('div');
                 line.className = 'mwi-shrine-plan-convert-step';
                 line.dataset.creditHrid = step.creditItemHrid;
-                line.style.cssText =
-                    'font-size:10px; color:#c4b5fd; white-space:normal; overflow-wrap:anywhere; padding:1px 0;';
+                line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                 line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
                 line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
                 matsEl.appendChild(line);
@@ -2815,8 +2808,7 @@ class GuildCreditValue {
             if (Object.keys(credits).length > 0) parts.push(`credits ${atLeast}${formatKMB(creditGold)}`);
             const allIn = creditGold + (tokenGold || 0);
 
-            grossEl.style.cssText =
-                'margin-top:8px; padding:6px; border-radius:4px; border:1px solid rgba(255,255,255,0.1); background:rgba(0,0,0,0.2);';
+            grossEl.style.cssText = `margin-top:8px; padding:6px; ${GAME_TILE_CSS}`;
             const line = document.createElement('div');
             line.className = 'mwi-shrine-plan-total-line';
             line.style.cssText = 'font-size:12px; color:#e0e0e0; white-space:normal; overflow-wrap:anywhere;';
@@ -2847,16 +2839,14 @@ class GuildCreditValue {
             button.className = 'mwi-shrine-plan-mats-btn';
             button.style.cssText = `
                 width:100%; padding:8px 12px; margin-top:8px;
-                background:linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%);
-                color:#fff; border:1px solid rgba(91,141,239,0.4); border-radius:6px;
-                cursor:pointer; font-size:12px; font-weight:600;
+                ${gameButtonCss()} font-size:12px;
             `;
             button.textContent = 'Missing Mats Marketplace';
             button.addEventListener('mouseenter', () => {
-                button.style.background = 'linear-gradient(180deg,rgba(91,141,239,0.35) 0%,rgba(91,141,239,0.25) 100%)';
+                button.style.background = BUTTON_LOOK.primary.hover;
             });
             button.addEventListener('mouseleave', () => {
-                button.style.background = 'linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%)';
+                button.style.background = BUTTON_LOOK.primary.rest;
             });
             // The shared list, not this file's older hand-rolled tab code above:
             // one module owns the marketplace tab bar, and a second watcher on it
@@ -2885,8 +2875,7 @@ class GuildCreditValue {
             shrineSection.style.cssText = 'margin-bottom:6px;';
 
             const shrineTitleEl = document.createElement('div');
-            shrineTitleEl.style.cssText =
-                'color:#c4b5fd; font-size:11px; font-weight:600; margin-bottom:3px; padding:2px 0;';
+            shrineTitleEl.style.cssText = `color:${GAME_COLORS.heading}; font-size:11px; font-weight:600; margin-bottom:3px; padding:2px 0;`;
             const builtNote =
                 shrineCapLevel > 0 ? ` (built to ${shrineCapLevel})` : shrineLevelsKnown ? ' (not built)' : '';
             shrineTitleEl.textContent = `${shrineLabel} Shrine${builtNote}`;
@@ -2906,7 +2895,7 @@ class GuildCreditValue {
                 row.style.cssText = 'display:flex; align-items:center; gap:6px; padding:2px 0; font-size:11px;';
 
                 const label = document.createElement('span');
-                label.style.cssText = 'flex:1; color:#9ca3af;';
+                label.style.cssText = `flex:1; color:${GAME_COLORS.textDim};`;
                 label.textContent = `${buffLabel} (lvl ${currentLevel})`;
 
                 const input = document.createElement('input');
@@ -3027,8 +3016,7 @@ class GuildCreditValue {
             const mode = spendMode();
 
             const heading = document.createElement('div');
-            heading.style.cssText =
-                'display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:11px; color:#9ca3af; margin-bottom:5px;';
+            heading.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:11px; color:${GAME_COLORS.textDim}; margin-bottom:5px;`;
             // The ranking is by effective *token* cost in every mode — tokens are
             // the scarce pocket, and the gold figure rides alongside rather than
             // being blended into it. What changes per mode is which colors
@@ -3079,12 +3067,12 @@ class GuildCreditValue {
             // folding body rather than in the heading, so it is out of the way
             // when the section is folded and its clicks cannot be mistaken for
             // the fold's. Pills in the shape the other panels' range selectors
-            // use, in the planner's own purple.
+            // use, in the game's own blues.
             const modeRow = document.createElement('div');
             modeRow.className = 'mwi-shrine-spend-mode';
             modeRow.style.cssText = 'display:flex; gap:4px; align-items:center; margin-bottom:5px;';
             const modeLabel = document.createElement('span');
-            modeLabel.style.cssText = 'font-size:10px; color:#6b7280; margin-right:2px;';
+            modeLabel.style.cssText = `font-size:10px; color:${GAME_COLORS.textDim}; margin-right:2px;`;
             modeLabel.textContent = 'Missing credits:';
             modeRow.appendChild(modeLabel);
             for (const option of SPEND_MODES) {
@@ -3096,10 +3084,8 @@ class GuildCreditValue {
                 button.dataset.active = active ? 'yes' : 'no';
                 button.textContent = SPEND_MODE_LABELS[option];
                 button.style.cssText =
-                    'padding:2px 8px; font-size:10px; cursor:pointer; border-radius:3px; ' +
-                    'border:1px solid rgba(255,255,255,0.16); ' +
-                    `background:${active ? 'rgba(196,181,253,0.18)' : 'transparent'}; ` +
-                    `color:${active ? '#c4b5fd' : '#9ca3af'};`;
+                    gameButtonCss(active ? 'primary' : 'quiet', active ? undefined : GAME_COLORS.heading) +
+                    ' padding:3px 9px; font-size:10px;';
                 button.title = {
                     auto: 'Cheapest way per color — the recommendation.',
                     tokens: 'Exchange guild tokens for every color that has a known rate, cheaper or not.',
@@ -3121,7 +3107,7 @@ class GuildCreditValue {
 
             if (nextBuys.length === 0) {
                 const none = document.createElement('div');
-                none.style.cssText = 'color:#6b7280; text-align:center; font-size:11px;';
+                none.style.cssText = `color:${GAME_COLORS.textDim}; text-align:center; font-size:11px;`;
                 none.textContent = 'Every buff is at its shrine cap';
                 suggestBody.appendChild(none);
                 return;
@@ -3184,14 +3170,14 @@ class GuildCreditValue {
                 label.className = 'mwi-shrine-next-buy-label';
                 label.style.cssText =
                     'flex:0 1 auto; min-width:0; max-width:62%; white-space:nowrap; overflow:hidden; ' +
-                    `text-overflow:ellipsis; color:${affordable ? '#4ade80' : '#9ca3af'};`;
+                    `text-overflow:ellipsis; color:${affordable ? '#4ade80' : GAME_COLORS.textDim};`;
                 label.textContent = `${affordable ? '✓ ' : ''}${buy.label} · ${buy.fromLevel}→${buy.toLevel}`;
                 label.title = label.textContent;
                 row.appendChild(label);
 
                 const tok = document.createElement('span');
                 tok.className = 'mwi-shrine-next-buy-tok';
-                tok.style.cssText = `margin-left:auto; flex:0 0 auto; white-space:nowrap; color:${affordable ? '#e0e0e0' : '#6b7280'};`;
+                tok.style.cssText = `margin-left:auto; flex:0 0 auto; white-space:nowrap; color:${affordable ? '#e0e0e0' : GAME_COLORS.textDim};`;
                 tok.textContent = `${entry.effective.toLocaleString()} tok`;
                 // "about" only where an approximate rate is doing the converting:
                 // a published or standard rate is exact, so hedging it would be a caveat about
@@ -3213,8 +3199,7 @@ class GuildCreditValue {
                     credits.className = 'mwi-shrine-next-buy-credits';
                     // A whole line of its own, wrapping within it — this is the
                     // half that used to run off the right of the modal
-                    credits.style.cssText =
-                        'flex:1 1 100%; min-width:0; white-space:normal; overflow-wrap:anywhere; color:#6b7280;';
+                    credits.style.cssText = `flex:1 1 100%; min-width:0; white-space:normal; overflow-wrap:anywhere; color:${GAME_COLORS.textDim};`;
                     credits.textContent = `+ ${buy.creditCosts.map(({ itemHrid, count: n }) => creditText(itemHrid, n, true)).join(', ')}`;
                     credits.title = buy.creditCosts
                         .map(({ itemHrid, count: n }) => creditText(itemHrid, n, false))
@@ -3259,7 +3244,7 @@ class GuildCreditValue {
                     }
                     note.textContent = noteParts.join(' · ');
                     note.title = titles.join(' ');
-                    note.style.color = entry.unknown.length > 0 ? '#9ca3af' : '#c4b5fd';
+                    note.style.color = entry.unknown.length > 0 ? GAME_COLORS.textDim : GAME_COLORS.heading;
                     row.appendChild(note);
                 }
 
@@ -3268,8 +3253,7 @@ class GuildCreditValue {
 
             const walk = document.createElement('div');
             walk.className = 'mwi-shrine-spend-all';
-            walk.style.cssText =
-                'margin-top:5px; padding-top:4px; border-top:1px solid rgba(255,255,255,0.1); font-size:11px; color:#9ca3af; white-space:normal; overflow-wrap:anywhere;';
+            walk.style.cssText = `margin-top:5px; padding-top:4px; border-top:1px solid rgba(255,255,255,0.1); font-size:11px; color:${GAME_COLORS.textDim}; white-space:normal; overflow-wrap:anywhere;`;
             const converted =
                 plan.conversionSpent > 0
                     ? `, ${plan.conversionSpent.toLocaleString()} of them converted into credits`
@@ -3333,19 +3317,15 @@ class GuildCreditValue {
                 button.className = 'mwi-shrine-next-buy-mats-btn';
                 button.style.cssText = `
                     width:100%; box-sizing:border-box; padding:6px 10px;
-                    background:linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%);
-                    color:#fff; border:1px solid rgba(91,141,239,0.4); border-radius:6px;
-                    cursor:pointer; font-size:11px; font-weight:600;
+                    ${gameButtonCss()} font-size:11px;
                 `;
                 button.textContent = 'Missing Mats Marketplace';
                 button.title = 'The raw materials the affordable buys above are short of, at the cheapest conversion';
                 button.addEventListener('mouseenter', () => {
-                    button.style.background =
-                        'linear-gradient(180deg,rgba(91,141,239,0.35) 0%,rgba(91,141,239,0.25) 100%)';
+                    button.style.background = BUTTON_LOOK.primary.hover;
                 });
                 button.addEventListener('mouseleave', () => {
-                    button.style.background =
-                        'linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%)';
+                    button.style.background = BUTTON_LOOK.primary.rest;
                 });
                 button.addEventListener('click', () => openShoppingList(mats, { heading: 'Next buys' }));
                 flow.appendChild(button);
@@ -3353,7 +3333,7 @@ class GuildCreditValue {
 
             if (steps.length > 0 || tokenSteps.length > 0) {
                 const title = document.createElement('div');
-                title.style.cssText = 'margin-top:5px; font-size:10px; color:#9ca3af;';
+                title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
                 title.textContent = 'then convert:';
                 flow.appendChild(title);
 
@@ -3362,8 +3342,7 @@ class GuildCreditValue {
                     const line = document.createElement('div');
                     line.className = 'mwi-shrine-token-convert-step';
                     line.dataset.creditHrid = step.creditItemHrid;
-                    line.style.cssText =
-                        'font-size:10px; color:#c4b5fd; white-space:normal; overflow-wrap:anywhere; padding:1px 0;';
+                    line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.tokens.toLocaleString()} tok → ${step.credits.toLocaleString()} ${shortCreditName(step.creditName)}`;
                     line.title = [
                         `${step.tokens.toLocaleString()} guild tokens exchange here for ${step.credits.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges. Cheaper than buying its materials.`,
@@ -3378,8 +3357,7 @@ class GuildCreditValue {
                     const line = document.createElement('div');
                     line.className = 'mwi-shrine-convert-step';
                     line.dataset.creditHrid = step.creditItemHrid;
-                    line.style.cssText =
-                        'font-size:10px; color:#c4b5fd; white-space:normal; overflow-wrap:anywhere; padding:1px 0;';
+                    line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
                     line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
                     flow.appendChild(line);
@@ -4146,18 +4124,14 @@ class GuildCreditValue {
             const missingBtn = document.createElement('button');
             missingBtn.style.cssText = `
                 width:100%; padding:8px 12px; margin-top:8px;
-                background:linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%);
-                color:#fff; border:1px solid rgba(91,141,239,0.4); border-radius:6px;
-                cursor:pointer; font-size:12px; font-weight:600;
+                ${gameButtonCss()} font-size:12px;
             `;
             missingBtn.textContent = 'Missing Mats Marketplace';
             missingBtn.addEventListener('mouseenter', () => {
-                missingBtn.style.background =
-                    'linear-gradient(180deg,rgba(91,141,239,0.35) 0%,rgba(91,141,239,0.25) 100%)';
+                missingBtn.style.background = BUTTON_LOOK.primary.hover;
             });
             missingBtn.addEventListener('mouseleave', () => {
-                missingBtn.style.background =
-                    'linear-gradient(180deg,rgba(91,141,239,0.2) 0%,rgba(91,141,239,0.1) 100%)';
+                missingBtn.style.background = BUTTON_LOOK.primary.rest;
             });
             missingBtn.addEventListener('click', async () => {
                 // Captured before the poll below: a character switch mid-poll
