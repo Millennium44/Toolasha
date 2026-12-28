@@ -1134,7 +1134,13 @@ export class BestBuildSection {
             record.notWorn &&
             this._signatureOf(record.base) === this._signatureOf(earlier.build)
         ) {
-            this._message = `Searched on from the build below, for ${OBJECTIVES[record.objective]}: nothing clearly better was found, so it stays. To measure it against your own build again, press Reset to Me on Configure, then Search.`;
+            // The answer it came from stays on screen, so this is the only place to say the talismans went untried
+            const cut = record.extrasStopped
+                ? ' You stopped it before your talismans and belts were all tried.'
+                : record.untried === 'failed' || record.untried === 'sims'
+                  ? ' Trying your talismans and belts failed.'
+                  : '';
+            this._message = `Searched on from the build below, for ${OBJECTIVES[record.objective]}: nothing clearly better was found, so it stays.${cut} To measure it against your own build again, press Reset to Me on Configure, then Search.`;
         } else if (
             earlier?.talismansSearched &&
             // This one never got through its talismans, so it says nothing against one that did

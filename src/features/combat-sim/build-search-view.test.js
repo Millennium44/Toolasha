@@ -2050,6 +2050,29 @@ describe('talismans', () => {
         expect(kept()).toEqual(before);
     });
 
+    test('searching on from the loaded answer says when Stop cut the talismans short', async () => {
+        await searched();
+        press('load');
+        const run = io.simulate;
+        const held = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            // Seeds from two million are the talisman step's
+            if (holding && params.seed >= 2_000_000) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        press('search');
+        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        press('stop');
+        holding = false;
+        held.forEach((resolve) => resolve());
+        await finished();
+        expect(message()).toBe(
+            'Searched on from the build below, for EXP/hr: nothing clearly better was found, so it stays. You stopped it before your talismans and belts were all tried. To measure it against your own build again, press Reset to Me on Configure, then Search.'
+        );
+        expect(lines('change')).toEqual([CHANGE]);
+    });
+
     test('talismans whose every sim fails are said not to have been tried', async () => {
         const run = io.simulate;
         io.simulate = async (params, onProgress, options) => {
