@@ -248,6 +248,7 @@ const creditValueModule = await import('../guild/guild-credit-value.js');
 const guildCreditValue = creditValueModule.default;
 const { shrinePlanRecord, shrinePlanner } = creditValueModule;
 const { upgradeRowActionsHtml, wireUpgradeRowActions } = await import('./combat-sim-ui.js');
+const { rowActionsInlineHtml, rowActionsDetailHtml } = await import('./sim-phone-layout.js');
 const { generateCandidates, generateGuildShrineCandidates } = await import('./upgrade-advisor.js');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 
@@ -351,6 +352,44 @@ describe("guild shrine row's Shrine walk button", () => {
         expect(button.textContent).toBe('Shrine walk');
         expect(button.title).toContain('Tempo Shrine (combat) set to Lv6');
         expect(document.querySelectorAll('[data-buy-action]')).toHaveLength(1);
+    });
+
+    test('the button survives the remembered results, with a numeric character id', () => {
+        game.currentCharId = 603281;
+        const remembered = JSON.parse(JSON.stringify(candidate(TEMPO, 6)));
+
+        const button = draw(remembered);
+        button.click();
+
+        expect(button.textContent).toBe('Opened ✓');
+    });
+
+    test('the copy in the expanded row (shown on a phone) is wired too', () => {
+        const actions = upgradeRowActionsHtml({ candidate: candidate(TEMPO, 6) });
+        const container = document.createElement('div');
+        container.innerHTML = rowActionsInlineHtml(actions) + rowActionsDetailHtml(actions);
+        document.body.appendChild(container);
+        wireUpgradeRowActions(container);
+
+        const copy = container.querySelector('.mwi-ract-detail button');
+        copy.click();
+
+        expect(copy.textContent).toBe('Opened ✓');
+        expect(popout()).not.toBeNull();
+    });
+
+    test('a table drawn before the planner has started keeps its button, which fails until it has', () => {
+        const row = candidate(TEMPO, 6);
+        guildCreditValue.cleanup();
+        const button = draw(row);
+
+        button.click();
+        expect(button.textContent).toBe('Failed');
+        expect(popout()).toBeNull();
+
+        guildCreditValue.initialize();
+        button.click();
+        expect(button.textContent).toBe('Opened ✓');
     });
 
     test('sets that target, keeps the others and opens the planner, with a press before the plan is read', async () => {

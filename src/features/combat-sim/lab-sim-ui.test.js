@@ -7839,6 +7839,31 @@ describe('large token, credit and cowbell figures in the lab tables', () => {
         expect(detail.style.display).toBe('table-row');
     });
 
+    test('skilling: a shrine row carries the shared row actions, beside its name and in its opened row', () => {
+        ui._renderSkillingUpgradeResults(
+            {
+                baseline: { clearRate: 0.6, xpPerRoom: 100 },
+                results: [
+                    {
+                        candidate: { type: 'guild_shrine', description: 'Force Shrine Lv9' },
+                        costType: 'guild',
+                        cost: 1000,
+                        tokenCost: 30,
+                        clearRate: 0.65,
+                        clearRateDelta: 0.05,
+                    },
+                ],
+            },
+            container
+        );
+
+        const row = container.querySelector('tr[data-skilling-exact-row^="guild"]');
+        const detail = container.querySelector('[data-skilling-exact-detail^="guild"]');
+        expect(row.querySelector('.mwi-ract-inline [data-shared-action="Force Shrine Lv9"]')).not.toBeNull();
+        expect(detail.querySelector('.mwi-ract-detail [data-shared-action="Force Shrine Lv9"]')).not.toBeNull();
+        expect(rowActions.wired).toContain(container);
+    });
+
     test('skilling: guild credits and gold rows are short with the exact figures in an opened row', () => {
         ui._renderSkillingUpgradeResults(
             {

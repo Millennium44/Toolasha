@@ -13001,6 +13001,7 @@ class LabSimUI {
                 ...extraFields(r),
                 desc: r.candidate?.description || '',
                 candidate: r.candidate,
+                actions: combatSimUI.upgradeRowActionsHtml(r),
                 // Unpriced sorts last, as in the gear table: a missing price is not the cheapest shrine
                 cost: Number.isFinite(r.cost) ? r.cost : Infinity,
                 costStr: r.cost == null ? '\u2014' : partialCostMarkHtml(r, shortFigure(r.cost)),
@@ -13078,7 +13079,7 @@ class LabSimUI {
         const exactDetailRow = (table, i, row, colspan) =>
             row.exactHtml
                 ? `<tr data-skilling-exact-detail="${table}-${i}" style="display:none;">` +
-                  `<td colspan="${colspan}" style="padding:6px 10px; background:${GAME_COLORS.raised}; border-bottom:1px solid #222;">${row.exactHtml}</td></tr>`
+                  `<td colspan="${colspan}" style="padding:6px 10px; background:${GAME_COLORS.raised}; border-bottom:1px solid #222;">${rowActionsDetailHtml(row.actions)}${row.exactHtml}</td></tr>`
                 : '';
         const pickTh = '<th style="width:1%; border-bottom:1px solid #333;"></th>';
         const pickCellHtml = (row) =>
@@ -13197,7 +13198,7 @@ class LabSimUI {
             guildRows.forEach((row, i) => {
                 const note = row.shrineNote ? ` title="${row.shrineNote}"` : '';
                 html += `<tr${exactRowAttrs('guild', i, row)}${note}>
-                    ${pickCellHtml(row)}<td style="${tdNameStyle}">${simCandidateLabelHtml(row.candidate)}${row.shrineNote ? ' <span style="color:#ff9800;">*</span>' : ''}</td>
+                    ${pickCellHtml(row)}<td style="${tdNameStyle}">${simCandidateLabelHtml(row.candidate)}${row.shrineNote ? ' <span style="color:#ff9800;">*</span>' : ''}${rowActionsInlineHtml(row.actions)}</td>
                     <td style="${tdStyle} color:#ccc;">${row.costStr}</td>
                     <td style="${tdStyle} color:#ccc;">${row.tokenCostStr}</td>
                     <td style="${tdStyle} color:#ccc;">${row.clearRateStr}</td>
@@ -13476,6 +13477,7 @@ class LabSimUI {
                     { key: 'xpDelta', label: 'XP/Room' },
                 ],
                 extra: (row) => ({
+                    actionsHtml: row.actions || '',
                     unpriced: !Number.isFinite(row.cost),
                     detailHtml:
                         (row.exactHtml || '') +

@@ -1996,7 +1996,6 @@ class GuildCreditValue {
      */
     canPlan(buffHrid) {
         return Boolean(
-            this.initialized &&
             config.getSetting('guildCreditValue', true) &&
             config.getSetting('guildShrineUpgradePlanner', true) &&
             dataManager.getInitClientData()?.guildBuffDetailMap?.[buffHrid]?.levelCosts
@@ -2013,7 +2012,10 @@ class GuildCreditValue {
      */
     openPlannerFor(buffHrid, targetLevel) {
         // Mid-switch the plan record is being written out and reset for the departing character
-        if (!this.canPlan(buffHrid) || dataManager.isCharacterSwitching) return { status: 'failed' };
+        // Not asked at draw time: a remembered table can draw before this module's init, and keeps its buttons
+        if (!this.initialized || !this.canPlan(buffHrid) || dataManager.isCharacterSwitching) {
+            return { status: 'failed' };
+        }
         const buff = dataManager.getInitClientData().guildBuffDetailMap[buffHrid];
         const { currentLevel, capLevel } = this._shrineLevels(buffHrid, buff);
         const level = Math.min(Math.floor(Number(targetLevel)), capLevel);
