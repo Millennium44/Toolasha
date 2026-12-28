@@ -2,17 +2,18 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ setting: true, onClass: null }));
+const game = vi.hoisted(() => ({ setting: true, onClass: null, onConfirm: null }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (id) => id === 'talismanRollButtonNames' && game.setting },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
-        onClass: (_name, _class, callback) => {
-            game.onClass = callback;
+        onClass: (_name, cls, callback) => {
+            const key = cls.startsWith('TalismanModal') ? 'onClass' : 'onConfirm';
+            game[key] = callback;
             return () => {
-                game.onClass = null;
+                game[key] = null;
             };
         },
     },
@@ -32,6 +33,18 @@ const roll = (keep = 'Keep Current', use = 'Use New Roll') => {
     document.getElementById('roll').innerHTML =
         `<div role="dialog"><button>${use}</button><button>${keep}<span></span></button></div>`;
 };
+
+/** As live: a second window on the body, outside the talisman's own */
+function openConfirm() {
+    document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div class="MuiDialog-root DialogModal_dialogModal__1KGzv"><h2>Keep current modifiers?</h2>' +
+            '<p>Total modifier grades: 13 → 10</p><button>Back to Comparison</button><button>Keep Current</button></div>'
+    );
+    const confirm = document.body.lastElementChild;
+    game.onConfirm?.(confirm);
+    return confirm;
+}
 
 beforeEach(() => {
     game.setting = true;
@@ -102,6 +115,44 @@ describe('the reroll buttons', () => {
     });
 });
 
+describe('the window that asks before a better roll is thrown away', () => {
+    test('says the same as the button that opened it, and gets the game’s words back when turned off', () => {
+        openWindow();
+        roll();
+        const confirm = openConfirm();
+        expect(confirm.querySelector('h2').textContent).toBe('Discard the new roll?');
+        expect(confirm.querySelector('h2').title).toBe('');
+        expect([...confirm.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+            'Back to Comparison',
+            'Discard New Roll',
+        ]);
+        expect(confirm.querySelector('p').textContent).toBe('Total modifier grades: 13 → 10');
+        feature.disable();
+        expect(confirm.querySelector('h2').textContent).toBe('Keep current modifiers?');
+        expect(confirm.querySelectorAll('button')[1].textContent).toBe('Keep Current');
+        feature.initialize();
+        expect(confirm.querySelector('h2').textContent).toBe('Discard the new roll?');
+    });
+
+    test('the talisman window is still followed after it, and closed windows are let go', async () => {
+        openWindow();
+        roll();
+        openConfirm().remove();
+        openConfirm().remove();
+        openConfirm();
+        expect(feature.watched.size).toBe(2);
+        roll();
+        await observed();
+        expect(names()).toContain('Take New Roll');
+        expect(names()).not.toContain('Use New Roll');
+    });
+
+    test('a question with no talisman window open is left alone', () => {
+        document.body.innerHTML = '';
+        expect(openConfirm().querySelector('h2').textContent).toBe('Keep current modifiers?');
+    });
+});
+
 describe('turning it off and on', () => {
     test('puts the game’s words back in an open window, and names it again when turned on', async () => {
         openWindow();
@@ -123,6 +174,7 @@ describe('turning it off and on', () => {
         game.setting = false;
         feature.initialize();
         expect(game.onClass).toBeNull();
+        expect(game.onConfirm).toBeNull();
         expect(rollButtonName('Keep Current')).toBe('Keep Current');
         expect(rollButtonName('Use New Roll')).toBe('Use New Roll');
     });
