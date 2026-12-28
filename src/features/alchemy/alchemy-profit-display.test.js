@@ -1158,6 +1158,17 @@ describe('the retransmute line under Net Profit', () => {
         expect(line(draw())).toBeNull();
     });
 
+    test('nothing is drawn where it prints the same as Net Profit, a floor included', () => {
+        const at = (clockPerHour, partial = false) => {
+            retransmute.result = { status: 'ok', adjustedPerHour: 99999, clockPerHour, differs: true, partial };
+            return line(draw());
+        };
+        // Net Profit 5,000 prints 5.00K, and so does 5,004
+        expect(at(5004)).toBeNull();
+        expect(at(5004, true)).toBeNull();
+        expect(at(5006).textContent).toBe('With retransmuting: 5.01K/hr');
+    });
+
     test('with no gold rate a note says to set it, only where outputs can be retransmuted', () => {
         retransmute.result = { status: 'noGoldRate' };
         retransmute.outputs = true;

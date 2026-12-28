@@ -3042,7 +3042,9 @@ class TooltipPrices {
                 html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
             }
 
-            if (retransmute && profit.actionType === 'transmute') {
+            // Two rows printing the same hourly figure say nothing the first does not
+            const sameText = retransmute && formatKMB(retransmute.perHour) === formatKMB(profit.profitPerHour);
+            if (retransmute && !sameText && profit.actionType === 'transmute') {
                 const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
                 const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
                 // The mark follows the equipped result's own missing prices (an unpriced tea the optimized row drops

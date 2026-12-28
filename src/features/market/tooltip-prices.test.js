@@ -1736,6 +1736,20 @@ describe('self-use alchemy lines', () => {
         expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
     });
 
+    test('no Retransmute line where its hourly figure prints the same as Transmute, a floor included', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        for (const partial of [false, true]) {
+            // 4,040 prints 4.0K as the plain 4,000 does, though the figure per action prints another
+            retState.result = okRetransmute({ clockPerHour: 4040, clockPerAction: 41, partial });
+            const block = await blockFor('/items/cheese_sword');
+            expect(block.textContent).toContain('• Transmute: 4.0K/hr (40/action)');
+            expect(block.textContent).not.toContain('Retransmute');
+        }
+        retState.result = okRetransmute({ clockPerHour: 4060, clockPerAction: 41 });
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: 4.1K/hr (41/action)');
+    });
+
     test('the Retransmute line takes its marks from the Transmute row, never from the equipped setup', async () => {
         settings.multiAction = true;
         alchemyState.profits = { transmute: cheeseTransmute() };

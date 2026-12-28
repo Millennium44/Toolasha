@@ -852,8 +852,9 @@ class AlchemyProfitDisplay {
 
     /**
      * The extra line under Net Profit for a Transmute: what it earns per hour of the clock when the outputs worth more
-     * transmuted again than sold are retransmuted. Only drawn when that beats the plain transmute; with no gold rate set, a short note
-     * says so for an item whose outputs can be transmuted at all.
+     * transmuted again than sold are retransmuted. Only drawn when that beats the plain transmute and prints a figure
+     * other than Net Profit's; with no gold rate set, a short note says so for an item whose outputs can be transmuted
+     * at all.
      * @param {Object} profitData - The forecast being shown (the what-if's when one is)
      * @param {Object|null} whatIf - From `_computeWhatIf`; its catalyst choice is the setup the figure is worked under
      * @returns {HTMLElement|null}
@@ -886,11 +887,11 @@ class AlchemyProfitDisplay {
             return line;
         }
         if (result.status !== 'ok' || !result.differs || !Number.isFinite(result.clockPerHour)) return null;
+        const perHour = formatLargeNumber(Math.round(result.clockPerHour));
+        if (perHour === formatLargeNumber(Math.round(profitData.profitPerHour))) return null;
         const color = result.clockPerHour >= 0 ? '#4ade80' : config.getSetting('color_loss') || '#f87171';
         line.style.cssText += `color: ${color}; font-weight: 500;`;
-        line.textContent =
-            `With retransmuting: ${result.partial ? '≥' : ''}` +
-            `${formatLargeNumber(Math.round(result.clockPerHour))}/hr`;
+        line.textContent = `With retransmuting: ${result.partial ? '≥' : ''}${perHour}/hr`;
         line.title = describeRetransmutePolicy(result);
         return line;
     }
