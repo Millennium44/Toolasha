@@ -81,6 +81,7 @@ import '../features/skills/skill-level-row.js';
 // Action features
 import lootLogStats from '../features/actions/loot-log-stats.js';
 import lootLogPivot from '../features/actions/loot-log-pivot-panel.js';
+import lootLogUnsaved from '../features/actions/loot-log-unsaved.js';
 
 // House
 import housePanelObserver from '../features/house/house-panel-observer.js';
@@ -239,6 +240,7 @@ toolashaRoot.UI = {
     skillCheckpoints,
     lootLogStats,
     lootLogPivot,
+    lootLogUnsaved,
     housePanelObserver,
     settingsUI,
     syncTrace: getSyncTrace,

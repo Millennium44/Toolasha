@@ -1,0 +1,464 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * The sidebar count of runs the loot log has not saved, driven through the events it listens to.
+ */
+
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+const game = vi.hoisted(() => ({
+    charId: 'c1',
+    actions: [],
+    settings: {},
+    listeners: new Map(),
+    socket: new Map(),
+    store: new Map(),
+    writeListeners: new Set(),
+    quota: false,
+    failWrites: false,
+    gate: null,
+    updates: 0,
+    history: [],
+    fromInitialized: true,
+}));
+
+vi.mock('../../core/config.js', () => ({ default: { getSetting: (key) => game.settings[key] } }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => game.charId,
+        getCurrentActions: () => [...game.actions],
+        isFromInitializedCharacter: () => game.fromInitialized,
+        on: (event, fn) => {
+            if (!game.listeners.has(event)) game.listeners.set(event, new Set());
+            game.listeners.get(event).add(fn);
+        },
+        off: (event, fn) => game.listeners.get(event)?.delete(fn),
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: (type, fn) => {
+            if (!game.socket.has(type)) game.socket.set(type, new Set());
+            game.socket.get(type).add(fn);
+        },
+        off: (type, fn) => game.socket.get(type)?.delete(fn),
+    },
+}));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        isQuotaExceeded: () => game.quota,
+        onWrite: (fn) => {
+            game.writeListeners.add(fn);
+            return () => game.writeListeners.delete(fn);
+        },
+        update: async (key, mutate) => {
+            game.updates += 1;
+            if (game.gate) await game.gate;
+            if (game.failWrites) return null;
+            const current = game.store.has(key) ? structuredClone(game.store.get(key)) : undefined;
+            const next = mutate(current, current !== undefined);
+            if (next === undefined) return { written: false, value: current };
+            game.store.set(key, structuredClone(next));
+            return { written: true, value: next };
+        },
+    },
+}));
+vi.mock('./loot-log-history.js', () => ({
+    default: { getHistoricalEntries: vi.fn(async () => game.history) },
+}));
+
+import domObserver from '../../core/dom-observer.js';
+import lootLogUnsaved, { hoverText } from './loot-log-unsaved.js';
+
+const KEY = 'toolasha_local_lootLogUnsaved_c1';
+const START = Date.parse('2026-12-27T10:00:00.000Z');
+
+/** An action as the queue carries it */
+const action = (id, ordinal, extra = {}) => ({
+    id,
+    actionHrid: '/actions/combat/fly',
+    partyID: 0,
+    ordinal,
+    isDone: false,
+    primaryItemHash: '',
+    ...extra,
+});
+
+/** A loot log row as the game sends it */
+const row = (id, start, end = start) => ({
+    startTime: new Date(start).toISOString(),
+    endTime: new Date(end).toISOString(),
+    characterActionId: id,
+    actionHrid: '/actions/combat/fly',
+    difficultyTier: 0,
+    primaryItemHash: '',
+    secondaryItemHash: '',
+    actionCount: 3,
+    partyId: 0,
+    drops: { '/items/coin': 10 },
+    xpGains: {},
+    totalActiveMillis: 1000,
+});
+
+const navLink = (icon, label, extra = '') => `
+    <div class="NavigationBar_navigationLink__3eAHA ${extra}">
+        <div class="NavigationBar_contentContainer__1x6WS">
+            <svg><use href="/static/media/misc_sprite.svg#${icon}"></use></svg>
+            <div class="NavigationBar_textContainer__7TdaI"><span class="NavigationBar_label__1uH-y">${label}</span></div>
+        </div>
+    </div>`;
+
+const sidebar = () =>
+    `<div class="NavigationBar_navigationLinks__1XSSb">${navLink('tasks', 'Tasks')}` +
+    `${navLink('loot_tracker', '掉落与经验记录')}</div>`;
+
+const flush = async () => {
+    for (let i = 0; i < 3; i += 1) {
+        await lootLogUnsaved.session?.chain;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+};
+
+const emit = (event, data) => [...(game.listeners.get(event) || [])].forEach((fn) => fn(data));
+const openLog = (lootLog = []) =>
+    [...(game.socket.get('loot_log_updated') || [])].forEach((fn) => fn({ type: 'loot_log_updated', lootLog }, {}));
+const storageWrite = (write) => [...game.writeListeners].forEach((fn) => fn(write));
+
+/** Make `id` the running action, as an `actions_updated` does */
+async function run(id, extra) {
+    vi.setSystemTime(Date.now() + 60_000);
+    game.actions = [action(id, 1, extra)];
+    emit('actions_updated', { endCharacterActions: game.actions });
+    await flush();
+}
+
+const badges = () => [...document.querySelectorAll('.mwi-loot-unsaved')];
+const badge = () => badges()[0] ?? null;
+
+async function start() {
+    await lootLogUnsaved.initialize();
+    await flush();
+}
+
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START);
+    Object.assign(game, {
+        charId: 'c1',
+        actions: [action(100, 1)],
+        settings: { lootLogUnsavedCount: true, lootLogHistory: true },
+        quota: false,
+        failWrites: false,
+        gate: null,
+        updates: 0,
+        history: [],
+        fromInitialized: true,
+    });
+    game.store.clear();
+    game.listeners.clear();
+    game.socket.clear();
+    game.writeListeners.clear();
+    document.body.innerHTML = sidebar();
+    domObserver.start();
+});
+
+afterEach(() => {
+    lootLogUnsaved.disable();
+    vi.useRealTimers();
+});
+
+describe('counting runs', () => {
+    test('shows nothing until another run starts', async () => {
+        await start();
+        expect(badge()).toBeNull();
+        await run(101);
+        expect(badge().textContent).toBe('1');
+        expect(badge().title).toBe('At least 1 run since counting started.');
+        // Found by icon, under a Chinese label, after the label
+        expect(badge().parentElement.className).toContain('NavigationBar_textContainer');
+        expect(badge().parentElement.textContent).toBe('掉落与经验记录1');
+        expect(badges()).toHaveLength(1);
+    });
+
+    test('counts an interrupted action again when it resumes', async () => {
+        await start();
+        await run(200);
+        await run(100);
+        await run(200);
+        await run(100);
+        expect(badge().textContent).toBe('4');
+    });
+
+    test('ignores ticks, progress and queued additions of the running action', async () => {
+        await start();
+        const writes = game.updates;
+        for (let i = 0; i < 30; i += 1) emit('action_completed', { endCharacterAction: action(100, 1) });
+        game.actions = [action(100, 1), action(101, 2), action(102, 3)];
+        emit('actions_updated', {});
+        await flush();
+        expect(game.updates).toBe(writes);
+        expect(badge()).toBeNull();
+    });
+
+    test('goes by queue order: a party action runs ahead of a lower ordinal, going idle counts nothing', async () => {
+        await start();
+        game.actions = [action(300, -4294967077), action(301, 0, { partyID: 7 })];
+        emit('actions_updated', {});
+        await flush();
+        expect(game.store.get(KEY).runId).toBe('301');
+        expect(badge().textContent).toBe('1');
+
+        game.actions = [];
+        emit('actions_updated', {});
+        await flush();
+        expect(badge().textContent).toBe('1');
+        await run(302);
+        expect(badge().textContent).toBe('2');
+    });
+
+    test('a first action after an idle first load is a run', async () => {
+        game.actions = [];
+        await start();
+        await run(101);
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('turns orange from 15 and caps at 20+ with the warning', async () => {
+        await start();
+        for (let i = 1; i <= 14; i += 1) await run(100 + i);
+        expect(badge().classList.contains('mwi-loot-unsaved-warn')).toBe(false);
+        await run(115);
+        expect(badge().classList.contains('mwi-loot-unsaved-warn')).toBe(true);
+        expect(badge().title).not.toContain('already lost');
+        for (let i = 16; i <= 25; i += 1) await run(100 + i);
+        expect(badge().textContent).toBe('20+');
+        expect(badge().title).toBe(
+            'At least 20 runs since counting started. The game keeps only the last 20, so older ones are ' +
+                'already lost. Open this to save the rest.'
+        );
+        expect(game.store.get(KEY).starts).toHaveLength(20);
+    });
+
+    test('still counts when the write fails, and keeps those starts once it works', async () => {
+        await start();
+        game.failWrites = true;
+        await run(101);
+        await run(102);
+        expect(badge().textContent).toBe('2');
+        game.failWrites = false;
+        await run(103);
+        expect(badge().textContent).toBe('3');
+        expect(game.store.get(KEY).starts).toHaveLength(3);
+    });
+});
+
+describe('opening the log', () => {
+    test('clears the count, counts the running run as saved, and the next hover says so', async () => {
+        await start();
+        await run(101);
+        await run(102);
+        openLog([row(101, Date.now() - 60_000), row(102, Date.now())]);
+        await flush();
+        expect(badge()).toBeNull();
+        emit('actions_updated', {});
+        await flush();
+        expect(badge()).toBeNull();
+        await run(101);
+        expect(badge().textContent).toBe('1');
+        expect(badge().title).toBe('At least 1 run since you last opened this.');
+    });
+
+    test('clears a full badge in the same millisecond', async () => {
+        await start();
+        for (let i = 1; i <= 22; i += 1) await run(100 + i);
+        openLog([]);
+        await flush();
+        expect(badge()).toBeNull();
+        expect(game.store.get(KEY).starts).toEqual([]);
+    });
+
+    test.each([
+        ['storage is full, so the rows are not saved', () => (game.quota = true)],
+        ['the message belongs to another connection', () => (game.fromInitialized = false)],
+    ])('does not clear when %s', async (_name, arrange) => {
+        await start();
+        await run(101);
+        arrange();
+        openLog([row(101, Date.now())]);
+        await flush();
+        expect(badge().textContent).toBe('1');
+    });
+});
+
+describe('reloads, characters, other tabs and devices', () => {
+    test('a different action after a reload is at least one more run; the same one is not', async () => {
+        await start();
+        await run(101);
+        lootLogUnsaved.disable();
+        expect(badge()).toBeNull();
+
+        await start();
+        expect(badge().textContent).toBe('1');
+        lootLogUnsaved.disable();
+
+        game.actions = [action(140, 9)];
+        vi.setSystemTime(Date.now() + 3_600_000);
+        await start();
+        expect(badge().textContent).toBe('2');
+        expect(badge().title).toMatch(/^At least 2 runs/);
+    });
+
+    test('a reconnect compares the queue again', async () => {
+        await start();
+        game.actions = [action(101, 1)];
+        emit('character_initialized', {});
+        await flush();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a switch during a save leaves each character its own count', async () => {
+        await start();
+        let release;
+        game.gate = new Promise((resolve) => (release = resolve));
+        vi.setSystemTime(Date.now() + 60_000);
+        game.actions = [action(101, 1)];
+        emit('actions_updated', {});
+        const pending = lootLogUnsaved.session.chain;
+
+        game.charId = 'c2';
+        game.actions = [action(900, 1)];
+        emit('actions_updated', {});
+        lootLogUnsaved.disable();
+        game.gate = null;
+        const second = lootLogUnsaved.initialize();
+        release();
+        await pending;
+        await second;
+        await flush();
+
+        expect(game.store.get(KEY)).toMatchObject({ runId: '101' });
+        expect(game.store.get('toolasha_local_lootLogUnsaved_c2')).toMatchObject({ runId: '900', starts: [] });
+        expect(badge()).toBeNull();
+    });
+
+    test('another tab opening the log clears this one', async () => {
+        await start();
+        await run(101);
+        const stored = game.store.get(KEY);
+        game.store.set(KEY, { ...stored, starts: [], savedThrough: Date.now() + 1, opened: true });
+        storageWrite({ storeName: 'settings', keys: [KEY], origin: 'remote' });
+        await flush();
+        expect(badge()).toBeNull();
+    });
+
+    test('saved rows pulled from another device clear only the starts they had seen', async () => {
+        await start();
+        await run(101);
+        await run(102);
+        const openedElsewhere = Date.now() + 30_000;
+        for (let i = 3; i <= 14; i += 1) await run(100 + i);
+        expect(badge().textContent).toBe('14');
+
+        game.history = [row(102, openedElsewhere - 90_000, openedElsewhere)];
+        storageWrite({
+            storeName: 'lootLogHistory',
+            keys: ['lootLogRec_c1_2026-12-27T10'],
+            origin: 'commit',
+        });
+        await flush();
+        expect(badge().textContent).toBe('12');
+        expect(badge().title).toBe('At least 12 runs since you last opened this.');
+    });
+
+    test('old history, or a pull for another character, clears nothing', async () => {
+        game.history = [row(1, START - 86_400_000)];
+        await start();
+        await run(101);
+        expect(badge().textContent).toBe('1');
+        expect(badge().title).toContain('since counting started');
+
+        game.history = [row(5, Date.now() + 1000)];
+        storageWrite({ storeName: 'lootLogHistory', keys: ['lootLogRec_c2_2026-12-27T10'], origin: 'remote' });
+        await flush();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a log opened while the count was off is found in the history on the next start', async () => {
+        await start();
+        await run(101);
+        lootLogUnsaved.disable();
+        game.history = [row(101, Date.now() + 5000)];
+        vi.setSystemTime(Date.now() + 60_000);
+        await start();
+        expect(badge()).toBeNull();
+    });
+});
+
+describe('the sidebar', () => {
+    beforeEach(async () => {
+        await start();
+        await run(101);
+    });
+
+    test('puts the count back when the game redraws the row or drops the node', async () => {
+        document.body.innerHTML = sidebar();
+        await flush();
+        expect(badges()).toHaveLength(1);
+
+        badge().remove();
+        await flush();
+        expect(badges()).toHaveLength(1);
+    });
+
+    test('marks both the desktop and the phone bar', async () => {
+        document.body.insertAdjacentHTML('beforeend', sidebar());
+        await flush();
+        expect(badges()).toHaveLength(2);
+    });
+
+    test('takes the count off a row the game reuses for another entry', async () => {
+        const use = badge().closest('[class*="navigationLink__"]').querySelector('use');
+        use.setAttribute('href', '/static/media/misc_sprite.svg#settings');
+        await run(102);
+        expect(badges()).toHaveLength(0);
+    });
+});
+
+describe('settings', () => {
+    test.each(['lootLogUnsavedCount', 'lootLogHistory'])('does nothing with %s off', async (key) => {
+        game.settings[key] = false;
+        await start();
+        await run(101);
+        expect(badge()).toBeNull();
+        expect(game.updates).toBe(0);
+        expect(game.listeners.size).toBe(0);
+    });
+
+    test('disable takes everything with it, and enabling again picks the count up', async () => {
+        await start();
+        await run(101);
+        lootLogUnsaved.disable();
+        expect(badge()).toBeNull();
+        expect(document.getElementById('mwi-loot-unsaved-style')).toBeNull();
+        expect([...game.listeners.values()].every((set) => set.size === 0)).toBe(true);
+        expect(game.socket.get('loot_log_updated').size).toBe(0);
+        expect(game.writeListeners.size).toBe(0);
+        document.body.innerHTML = sidebar();
+        await flush();
+        expect(badge()).toBeNull();
+
+        await start();
+        expect(badge().textContent).toBe('1');
+    });
+});
+
+test('never asks the game for the loot log', () => {
+    const source = readFileSync(path.join(import.meta.dirname, 'loot-log-unsaved.js'), 'utf8');
+    expect(source).not.toMatch(/get_loot_log|\.send\(|\.click\(/);
+});
+
+test('one run is singular', () => {
+    expect(hoverText(1, true)).toBe('At least 1 run since you last opened this.');
+});

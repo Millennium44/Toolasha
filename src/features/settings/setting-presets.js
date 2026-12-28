@@ -222,6 +222,7 @@ const COMBAT_EXTRAS = [
     'manaTracker',
     'lootLogStats',
     'lootLogHistory',
+    'lootLogUnsavedCount',
     'treasureTracker',
     'treasureTracker_popup',
     'watchlist',

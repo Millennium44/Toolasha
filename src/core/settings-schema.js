@@ -1150,6 +1150,14 @@ export const settingsGroups = {
                 default: true,
                 help: 'Saves loot log entries and displays older entries below current ones in the loot log panel, with an Export CSV button',
             },
+            lootLogUnsavedCount: {
+                id: 'lootLogUnsavedCount',
+                label: 'Loot Log: Count runs not yet saved, on the sidebar',
+                type: 'checkbox',
+                default: true,
+                help: 'Shows on the Loot & XP Log sidebar entry how many runs started since you last opened it, orange from 15. The game keeps only the last 20. The log is never opened for you',
+                requires: 'lootLogHistory',
+            },
             lootLogPivot: {
                 id: 'lootLogPivot',
                 label: 'Loot Log: Analytics pivot table (📊 button beside Refresh)',

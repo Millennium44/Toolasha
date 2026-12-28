@@ -210,6 +210,7 @@ describe('feature registry gates', () => {
         'talismanRerollAdvisor',
         'leaderboardXPTracker',
         'labyrinthTracker',
+        'lootLogUnsaved',
     ];
 
     test.each(LIVE_STOP)('%s stops live when its setting is switched off', (key) => {

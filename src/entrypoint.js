@@ -1686,6 +1686,16 @@ function registerFeatures() {
             liveStop: false,
         },
         {
+            key: 'lootLogUnsaved',
+            name: 'Loot Log Unsaved Count',
+            category: 'Actions',
+            module: UI.lootLogUnsaved,
+            async: true,
+            // Without saved history an opening saves nothing, so both switches must be on
+            customCheck: () => Boolean(config.getSetting('lootLogUnsavedCount') && config.getSetting('lootLogHistory')),
+            liveStop: true,
+        },
+        {
             key: 'lootLogPivot',
             name: 'Loot Log Analytics',
             category: 'Actions',
