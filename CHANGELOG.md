@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Next button for Missing Mats
+
+The Missing Mats and House rows get a Next button: each press opens the next item you are still short of, with the amount filled in, and you press Buy yourself. What is already on order is taken off, and items you have or have ordered are skipped.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
