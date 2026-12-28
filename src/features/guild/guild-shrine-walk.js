@@ -443,6 +443,34 @@ function findShopTiles(match) {
     return tiles;
 }
 
+/**
+ * The Guild Shop when the player can see it. Another script's guild tab hides the game's page under its own
+ * (`display: none`) and leaves the game's picked tab alone, so a shop in the page is not always one on screen: a tile
+ * clicked there opens its window unseen.
+ * @returns {Element|null}
+ */
+function shownShop() {
+    const shop = typeof document === 'undefined' ? null : document.querySelector(SHOP_TAB_SELECTOR);
+    for (let node = shop; node; node = node.parentElement) {
+        if (getComputedStyle(node).display === 'none') return null;
+    }
+    return shop;
+}
+
+/** `findCreditTiles` or `findBuffTiles`, with nothing found in a shop that is covered */
+function shownTiles(findTiles) {
+    return shownShop() ? findTiles() : new Map();
+}
+
+/**
+ * Bring the game's own guild tab back from under another script's: a click on the tab the game has picked, which is
+ * what such a tab listens for to step aside. The other script's tab can read as selected too, but React does not own it.
+ */
+function pressGameGuildTab() {
+    const picked = document.querySelectorAll(`${GUILD_TABS_SELECTOR} [role="tab"][aria-selected="true"]`);
+    [...picked].find((tab) => fiberFor(tab))?.click();
+}
+
 /** The guild page's own tab bar, whose owner is the guild panel component */
 const GUILD_TABS_SELECTOR = '[class*="GuildPanel_tabsComponentContainer"]';
 
@@ -475,7 +503,7 @@ function isGuildless() {
  * @returns {{opener: string}|{blocked: {code: string, text: string}}}
  */
 function viaShop(opener, blocked) {
-    if (typeof document !== 'undefined' && document.querySelector(SHOP_TAB_SELECTOR)) return { blocked };
+    if (shownShop()) return { blocked };
     if (isGuildless())
         return { blocked: { code: 'noGuild', text: 'you are not in a guild, so there is no Guild Shop' } };
     return { opener };
@@ -808,7 +836,7 @@ export class ShrineWalker {
             // A window the walker can reach itself is a press of its own: open the color's tile, or close the
             // other color's window first (one game action a press either way)
             if (block.code === 'closed') {
-                tiles ??= findCreditTiles();
+                tiles ??= shownTiles(findCreditTiles);
                 if (tiles.has(step.creditHrid)) return { ...step, opener: 'open' };
                 return { ...step, ...viaShop('shop', block) };
             }
@@ -881,7 +909,7 @@ export class ShrineWalker {
                 } else if (buffWindow.modal && buffWindow.buffHrid !== step.buffHrid) {
                     step.opener = 'closeBuff';
                 } else if (!buffWindow.modal) {
-                    tiles ??= findBuffTiles();
+                    tiles ??= shownTiles(findBuffTiles);
                     if (tiles.has(step.buffHrid)) step.opener = 'openBuff';
                     else {
                         const text = `open Guild → Shop for the ${step.label} shrine`;
@@ -1153,15 +1181,15 @@ export class ShrineWalker {
      * @returns {Promise<{tile?: Element, failure?: string}|null>} Null when the press was stood down
      */
     async _reachTile(findTiles, hrid, missing, still) {
-        const shown = () => findTiles().get(hrid);
+        const shown = () => shownTiles(findTiles).get(hrid);
         const arrives = async (condition) => {
             const met = await waitFor(() => !still() || condition(), this.shopWaitMs);
             return still() ? met : null;
         };
         const stop = (met, failure) => (met === null ? null : { failure });
         if (shown()) return { tile: shown() };
-        const onScreen = () => document.querySelector(SHOP_TAB_SELECTOR);
-        if (!onScreen()) {
+        const inPage = () => document.querySelector(SHOP_TAB_SELECTOR);
+        if (!inPage()) {
             if (isGuildless()) return { failure: 'You are not in a guild, so there is no Guild Shop.' };
             if (!document.querySelector(GUILD_TABS_SELECTOR)) {
                 const game = getGameObject();
@@ -1175,8 +1203,13 @@ export class ShrineWalker {
             const panel = findGuildPanel();
             if (!panel) return { failure: 'The Shop tab could not be picked; open Guild → Shop yourself.' };
             panel.tabChanged('shop');
-            const open = await arrives(onScreen);
+            const open = await arrives(inPage);
             if (!open) return stop(open, 'The Guild Shop did not open; open Guild → Shop yourself.');
+        }
+        if (!shownShop()) {
+            pressGameGuildTab();
+            const uncovered = await arrives(shownShop);
+            if (!uncovered) return stop(uncovered, 'Another tab covers the Guild Shop; open Guild → Shop yourself.');
         }
         // The tiles can render after the tab
         const found = await arrives(shown);

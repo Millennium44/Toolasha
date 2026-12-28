@@ -1314,10 +1314,15 @@ describe('ShrineWalker going to the Guild Shop', () => {
             guildBuffDetailMap: BUFFS,
         });
 
-    function openWorld({ page = 'marketplace', tab = 'overview', tiles = [BLUE, PURPLE, FORCE_C] } = {}) {
+    function openWorld({
+        page = 'marketplace',
+        tab = 'overview',
+        tiles = [BLUE, PURPLE, FORCE_C],
+        covered = false,
+    } = {}) {
         document.body.innerHTML = '<div id="root"></div>';
         const characterItemMap = itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]);
-        const made = { nav: [], tabs: [], tileClicks: [], confirms: 0, upgrades: 0, stuck: {}, tiles };
+        const made = { nav: [], tabs: [], tileClicks: [], confirms: 0, upgrades: 0, stuck: {}, tiles, covered };
         let navTarget = page;
         let tilesDrawn = true;
         const later = (fn) => timers.push(setTimeout(fn, BEAT));
@@ -1381,9 +1386,31 @@ describe('ShrineWalker going to the Guild Shop', () => {
             root.innerHTML = '';
             const children = [];
             if (navTarget === 'guild') {
-                children.push(fiber(div('GuildPanel_tabsComponentContainer__x', root)));
+                const bar = div('GuildPanel_tabsComponentContainer__x', root);
+                const tabButton = (label, selected) => {
+                    const button = document.createElement('button');
+                    button.setAttribute('role', 'tab');
+                    button.setAttribute('aria-selected', String(selected));
+                    button.textContent = label;
+                    bar.appendChild(button);
+                    return button;
+                };
+                // Another script's tab reads as selected beside the game's, and leaves on a click on a game tab
+                if (made.covered) tabButton('Other script', true).addEventListener('click', () => made.foreignClicks++);
+                const gameTabs = ['overview', 'shop'].map((key) => {
+                    const button = tabButton(key, panel.state.selectedTabKey === key);
+                    button.addEventListener('click', () => {
+                        if (made.stuck.cover) return;
+                        made.covered = false;
+                        render();
+                    });
+                    return fiber(button);
+                });
+                children.push(link(fiber(bar), gameTabs));
                 if (panel.state.selectedTabKey === 'shop') {
-                    const shopEl = div('GuildPanel_shopTab__x', root);
+                    const page = div('TabPanel_tabPanel__x', root);
+                    if (made.covered) page.style.display = 'none';
+                    const shopEl = div('GuildPanel_shopTab__x', page);
                     const tileFibers = (tilesDrawn ? made.tiles : []).map((hrid) => {
                         const tile = div('GuildPanel_guildTile__x', shopEl);
                         const onClick = () => {
@@ -1482,6 +1509,39 @@ describe('ShrineWalker going to the Guild Shop', () => {
         expect(await walker.pressNext('popout')).toBe('opened');
         expect(world.nav).toEqual([]);
         expect(world.tabs).toEqual([]);
+    });
+
+    test.each([
+        ['shop', []],
+        ['overview', ['shop']],
+    ])(
+        "another script's tab over the game's %s tab: the shop is uncovered before a tile is clicked",
+        async (tab, tabs) => {
+            for (const [walkPlan, hrid] of [
+                [exchangePlan(), BLUE],
+                [shrinePlan(), FORCE_C],
+            ]) {
+                world = openWorld({ page: 'guild', tab, covered: true });
+                world.foreignClicks = 0;
+                const el = mounted(walkPlan);
+                expect(statusOf(el)).toContain('Next: open the Guild Shop, then ');
+                expect(await walker.pressNext('popout')).toBe('opened');
+                expect(world.covered).toBe(false);
+                expect(world.foreignClicks).toBe(0);
+                expect(world.tabs).toEqual(tabs);
+                expect(world.tileClicks).toEqual([hrid]);
+                walker.reset();
+            }
+        }
+    );
+
+    test('a tab that does not step aside: says so and clicks no tile', async () => {
+        world = openWorld({ page: 'guild', tab: 'shop', covered: true });
+        world.stuck.cover = true;
+        const el = mounted(exchangePlan());
+        expect(await walker.pressNext('popout')).toBe('failed');
+        expect(world.tileClicks).toEqual([]);
+        expect(statusOf(el)).toContain('Another tab covers the Guild Shop; open Guild → Shop yourself.');
     });
 
     test.each([[null], [{}]])('no guild (%j): says so instead of offering the press', async (guild) => {
