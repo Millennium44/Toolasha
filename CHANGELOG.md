@@ -6,10 +6,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Coffees last through a death in the Combat Sim
-
-A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
-
 ### Notices, Build Score and popups
 
 - The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
@@ -22,6 +18,10 @@ A live fight showed that buffs still running when you die are still there after 
 - Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
 - The Watchlist shows item names, whole values and its close button.
 - Queue Monitor shows both Yes and No when it asks whether to hide a character.
+
+### Coffees last through a death in the Combat Sim
+
+A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
 ### Abundance in luck figures
 
