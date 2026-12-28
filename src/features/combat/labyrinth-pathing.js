@@ -396,8 +396,9 @@ function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways }) {
  *   that add at most `CHEST_NEAR_ROOMS` rooms besides themselves (see `nearChestSets`), or none. One that lies on the way
  *   out is opened in any case. Never one that needs an extra shroud
  * @param {{torches: number, shrouds: number}} [options.cap] - Supplies to stay within (`computeLabyrinthPathWithin`)
- * @param {number} [options.paid] - The room being run now: under a cap its torch is not charged again, and under
- *   `tieBreak: 'time'` its fight, which goes on whichever way the route goes, takes no time
+ * @param {number} [options.paid] - The room being run now, whose torch is spent and whose fight goes on whichever way the
+ *   route goes: under a cap or `tieBreak: 'time'` neither counts when routes are ranked. The `torches` returned leave it
+ *   out under a cap only
  * @returns {Object|null} { route: Set<number>, chests: Set<number>,
  *   exitRoute: Set<number> (the rooms on the way out, before the chest branches were added),
  *   chestBranch: Set<number> (rooms entered only to reach a chest, the chest rooms themselves not included), shrouds,
@@ -409,9 +410,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // computeLabyrinthPathWithin); without them every line below behaves exactly as it always has
     const cap = options.cap || null;
     const timeFirst = options.tieBreak === 'time';
-    // The room being run now, its torch already spent: under a cap it costs nothing more to finish
-    const paid = cap && Number.isInteger(options.paid) ? options.paid : -1;
-    const running = Number.isInteger(options.paid) ? options.paid : -1;
+    // The room being run now, its torch already spent and its fight under way: it costs nothing more to finish. The
+    // order of 'reveals' has always charged it unless a cap was given
+    const paid = (cap || timeFirst) && Number.isInteger(options.paid) ? options.paid : -1;
     const target = tiles.findIndex((t) => t?.isExit && !t.cleared);
     const targetIdx = target >= 0 ? target : tiles.findIndex((t) => t?.isExit);
     if (targetIdx < 0) return null;
@@ -522,12 +523,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // Rounded down, so a whole floor of the slowest room stays within `timeStepsMax`
     const stepsPerSecond = slowest > 0 ? timeStepsMax / (slowest * tiles.length) : 0;
     const timeSteps = (idx) =>
-        addsTime(tiles[idx]) && idx !== running ? Math.floor(stepsPerSecond * (knownSeconds[idx] ?? slowest)) : 0;
+        addsTime(tiles[idx]) && idx !== paid ? Math.floor(stepsPerSecond * (knownSeconds[idx] ?? slowest)) : 0;
     const missedReveals = (idx) => REVEALS_MAX - revealScore(idx);
     /** What one shroud weighs in `enterCost`: more than all the rooms of the floor */
     const shroudWeight = timeFirst ? shroudUnit : PATH_SHROUD_WEIGHT;
 
-    // The room being run now is already paid for, so it costs nothing to route through (only known under a cap)
+    // The room being run now is already paid for, so it costs nothing to route through
     const paidFor = (idx) => idx === paid && !tiles[idx]?.needsShroud;
 
     // Entering a tile costs shrouds*W + 1 torch when uncleared, less the reveal
@@ -754,9 +755,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const routeTiles = (set) => [...set].filter((i) => tiles[i] && !tiles[i].cleared && !tiles[i].isEntrance);
     const shroudsOf = (set, bestCase) =>
         routeTiles(set).filter((i) => tiles[i].needsShroud && !bestCase?.has(i)).length;
-    // The room being run now is on the bill only until its torch is spent, which only a cap knows about
+    // The room being run now is on the bill only until its torch is spent
     const paidIn = (set) => (paid >= 0 && set.has(paid) && !tiles[paid]?.needsShroud && !tiles[paid]?.cleared ? 1 : 0);
-    // What two routes are ranked by. 'reveals' counts the paid room like any other
+    // What two routes are ranked by: the torches still to spend under 'time', while 'reveals' counts the paid room too
     const torchesOf = (set) => routeTiles(set).length - (timeFirst ? paidIn(set) : 0);
     // Distinct unknown rooms a route uncovers: each route room, and its unknown
     // neighbours, counted once via a set (no double-count of a shared corner).
@@ -793,7 +794,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         const by =
             path.chests.size - usual.chests.size ||
             usual.shrouds - path.shrouds ||
-            usual.torches - path.torches ||
+            entriesOf(usual.route) - entriesOf(path.route) ||
             timeOf(usual.route) - timeOf(path.route);
         return by < 0 ? usual : path;
     };
@@ -1114,7 +1115,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         if (!t || t.cleared || t.isEntrance) continue;
         rooms++;
         if (t.needsShroud) shrouds++;
-        else if (idx !== paid) torches++;
+        // Without a cap the caller takes the paid room off the bill (`torchBill`)
+        else if (!cap || idx !== paid) torches++;
     }
 
     // Rooms the plan enters only to reach a chest — on the route but not on the
@@ -1165,10 +1167,10 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) 
             : Math.max(0, Math.floor(Number(value)));
     const shrouds = limitOf(supplies.shroud);
     const torches = limitOf(supplies.torch);
-    if (shrouds !== null && path.shrouds > shrouds) return { ...path, budget: { limited: false, shroudsShort: true } };
     const room = tiles[paid];
     const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
     const today = paidOn ? { ...path, torchBill: path.torches - paidOn } : path;
+    if (shrouds !== null && path.shrouds > shrouds) return { ...today, budget: { limited: false, shroudsShort: true } };
     if (torches === null || path.torches - paidOn <= torches) return today;
     // No shroud cap: as many as the floor has rooms, which no route can exceed
     const capped = computeLabyrinthPath(tiles, cols, {

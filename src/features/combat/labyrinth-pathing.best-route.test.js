@@ -317,6 +317,37 @@ describe('the labyrinth route is the best one', () => {
             expect(computeLabyrinthPathWithin(tiles, cols, { ...supplies, paid: 1 }, TIME).route.has(1)).toBe(true);
         });
 
+        test('the torch of the room being run is spent, so leaving that room for another costs one more', () => {
+            // Down the left through the running room, or along the top, which is 30 seconds less from here
+            const { tiles, cols } = floorOf(['S..', '...', '..F']);
+            for (const i of [1, 2, 3, 4, 5]) tiles[i].seconds = i === 4 ? 60 : 30;
+            const at = (paid) =>
+                computeLabyrinthPathWithin(tiles, cols, { known: true, torch: 9, shroud: 0, paid }, TIME);
+            expect(at(3).route.has(3)).toBe(true);
+            expect(at(3)).toMatchObject({ torches: 4, torchBill: 3 });
+            expect(at(undefined).route.has(3)).toBe(false);
+        });
+
+        test('mid-run it costs no torch more than uncovering more does', () => {
+            const random = randomFrom(5);
+            const bill = (p) => p.torchBill ?? p.torches;
+            let compared = 0;
+            for (let q = 0; q < 80; q++) {
+                const tiles = fullFloor(random, q % 4);
+                const held = { known: true, torch: 64, shroud: q % 2 ? 64 : 0, paid: 4 + Math.floor(random() * 59) };
+                const [fast, wide] = ['time', 'reveals'].map((tieBreak) =>
+                    computeLabyrinthPathWithin(tiles, 8, held, { tieBreak })
+                );
+                expect([fast.chests.size, fast.shrouds]).toEqual([wide.chests.size, wide.shrouds]);
+                expect({ q, dearer: bill(fast) > bill(wide) }).toEqual({ q, dearer: false });
+                // What is reported is what the rooms add up to, short of shrouds or not
+                const entered = [...fast.route].filter((i) => !tiles[i].cleared && !tiles[i].needsShroud);
+                expect(bill(fast)).toBe(entered.filter((i) => i !== held.paid).length);
+                if (fast.route.has(held.paid)) compared++;
+            }
+            expect(compared).toBeGreaterThan(20);
+        });
+
         /** The least time fought among every set of rooms that costs and collects what the plan does */
         const fastest = (tiles, cols, path, paid) => {
             const n = tiles.length;
