@@ -806,6 +806,8 @@ const devHeader =
  * each a comment of its own to terser, so one that is passed in as Rollup's
  * `banner` comes out as just its `@license` line; it goes in as terser's
  * `preamble` instead, which is emitted first and untouched.
+ *
+ * Output is ASCII (non-ASCII characters are escaped). Terser leaves a tagged template's raw text as written.
  * @param {string} [preamble] - Text to emit verbatim ahead of the minified code
  * @returns {Object} Options for @rollup/plugin-terser
  */
@@ -815,6 +817,7 @@ function terserOptions(preamble) {
         keep_fnames: true,
         format: {
             comments: /@preserve|@license/,
+            ascii_only: true,
             ...(preamble ? { preamble } : {}),
         },
     };
