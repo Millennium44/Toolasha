@@ -601,6 +601,9 @@ const marketExternalGlobals = new Map([
     // "nothing recorded" (the row read "started before recording" though the owner copy was
     // actively recording).
     [normalize(join(__dirname, 'src/features/networth/item-flow-recorder.js')), 'Toolasha.Market.itemFlowRecorder'],
+    // The recorded net worth series, loaded once by networth/index.js. The roadmap (actions bundle) reads it for the
+    // other income; an inline copy would never be initialized and would answer with no history at all
+    [normalize(join(__dirname, 'src/features/networth/networth-history.js')), 'Toolasha.Market.networthHistory'],
     // The self-use keep list: cached per character, read by the item tooltip and edited from
     // the settings panel's review list (ui bundle). Left inline, the settings copy's removals
     // would land in a cache the tooltip never reads.

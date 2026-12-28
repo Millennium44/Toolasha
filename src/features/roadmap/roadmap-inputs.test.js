@@ -18,14 +18,20 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
-const rates = vi.hoisted(() => ({ byType: {} }));
-vi.mock('./skilling-adapter.js', () => ({
-    plannedSkillOf: (actionType) => {
+const rates = vi.hoisted(() => ({ byType: {}, limited: {} }));
+vi.mock('./skilling-adapter.js', () => {
+    const nameIn = (skills) => (actionType) => {
         const name = String(actionType || '').replace('/action_types/', '');
-        return ['milking', 'foraging', 'woodcutting', 'crafting'].includes(name) ? name : null;
-    },
-    skillingRates: (_state, actionType) => rates.byType[actionType] || [],
-}));
+        return skills.includes(name) ? name : null;
+    };
+    const planned = ['milking', 'foraging', 'woodcutting'];
+    return {
+        plannedSkillOf: nameIn(planned),
+        ratedSkillOf: nameIn([...planned, 'crafting']),
+        skillingRates: (_state, actionType, { limitSales = false } = {}) =>
+            (limitSales && rates.limited[actionType]) || rates.byType[actionType] || [],
+    };
+});
 
 import dataManager from '../../core/data-manager.js';
 import { mergeForKey } from '../../utils/sync-merge-registry.js';
@@ -63,6 +69,7 @@ beforeEach(() => {
     disk.readFails = false;
     disk.writeFails = false;
     rates.byType = {};
+    rates.limited = {};
     dataManager.initClientData = {
         actionDetailMap: Object.fromEntries(
             ['milking/cow', 'milking/holy_cow', 'foraging/egg', 'woodcutting/tree', 'crafting/bow', 'combat/fly'].map(
@@ -206,7 +213,8 @@ describe('the schedule from the queue', () => {
             action('combat/fly', { ordinal: 5 }),
         ];
         const shares = sharesFromQueue(queue, HOUR_EACH);
-        expect(Object.keys(shares)).toEqual([FORAGING, '/action_types/woodcutting', MILKING]);
+        // Crafting is beside them: the planner has to say that it leaves it out
+        expect(Object.keys(shares)).toEqual([FORAGING, '/action_types/woodcutting', MILKING, '/action_types/crafting']);
         expect(shares[FORAGING]).toBeCloseTo(0.25, 9);
         expect(sharesFromQueue([], HOUR_EACH)).toEqual({});
     });
@@ -222,6 +230,32 @@ describe('what the planned skills earn', () => {
         const state = withShares({ [MILKING]: 0.5, [FORAGING]: 0.25 });
         expect(skillEarningsPerDay(state, [action('milking/cow')])).toBe(10 * 12 + 40 * 6);
         expect(skillEarningsPerDay(withShares({}), [])).toBe(0);
+    });
+
+    test('a skill that is not planned earns outside the plan, and its time is not given to the others', () => {
+        const crafting = '/action_types/crafting';
+        rates.byType[MILKING] = [rateRow('/actions/milking/cow', 10)];
+        rates.byType[crafting] = [rateRow('/actions/crafting/bow', 1_000)];
+        const queue = [
+            action('crafting/bow', { ordinal: 1, hasMaxCount: true, maxCount: 18, currentCount: 0 }),
+            action('milking/cow', { ordinal: 2 }),
+        ];
+        const shares = sharesFromQueue(queue, HOUR_EACH);
+        expect(shares).toEqual({ [crafting]: 0.75, [MILKING]: 0.25 });
+        expect(skillEarningsPerDay(withShares(shares), queue)).toBe(10 * 6);
+    });
+
+    test('with nothing queued, the best action is one that sells; a queued one counts all it makes', () => {
+        rates.byType[MILKING] = [rateRow('/actions/milking/cow', 10), rateRow('/actions/milking/holy_cow', 900)];
+        rates.limited[MILKING] = [
+            rateRow('/actions/milking/cow', 8),
+            { ...rateRow('/actions/milking/holy_cow', null, false), unpriced: [], unsold: ['/items/holy_milk'] },
+        ];
+        const state = withShares({ [MILKING]: 1 });
+        expect(skillEarningsPerDay(state, [])).toBe(8 * 24);
+        expect(skillEarningsPerDay(state, [action('milking/holy_cow')])).toBe(900 * 24);
+        rates.limited[MILKING] = rates.limited[MILKING].slice(1);
+        expect(skillEarningsPerDay(state, [])).toBeNull();
     });
 
     test('an unknown rate is unknown, never 0', () => {
