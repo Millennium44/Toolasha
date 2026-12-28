@@ -675,6 +675,7 @@ describe('every ending has its words', () => {
         expect(text()).not.toContain('Buy next');
         expect(text()).toContain('Carrying on as now');
         expect(greens()).toHaveLength(0);
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('in a plan that pays, the rooms that do not are apart from it, and the headline is without them', async () => {
@@ -700,6 +701,7 @@ describe('every ending has its words', () => {
         world.game = simple();
         await plan();
         expect(text()).not.toContain('Would not earn back');
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('a buff that ends counts in the headline, and is said to have been tried', async () => {
@@ -729,6 +731,7 @@ describe('every ending has its words', () => {
         await plan();
         expect(text()).toContain('By day 30 the plan ends +12.0M ahead of carrying on.');
         expect(text()).not.toContain('running buffs ending');
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('a room that pays only at your prices: no clear gain, and what the plan is without it', async () => {
@@ -740,6 +743,7 @@ describe('every ending has its words', () => {
         expect(text()).toContain('No clear gain in 30 days.');
         expect(text()).toContain('Leaving out what goes into house rooms, which cannot be sold: -8.8M to +2.0M.');
         expect(greens()).toHaveLength(0);
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('a first step that pays only with the next one is not "Buy next"', async () => {
@@ -749,6 +753,7 @@ describe('every ending has its words', () => {
         await open();
         await plan();
         expect(text()).toContain('Nothing yet. The first step pays only together with one after it.');
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('a plan that pays is green', async () => {
