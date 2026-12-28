@@ -83,7 +83,7 @@ done
 if [ "${READABLE:-}" = 1 ]; then minify=''; else minify=1; fi
 (cd "$work" && MINIFY="$minify" npm run -s build:dev)
 # Asked again here: another chat may have claimed the build while this one was being made
-[ -z "$chat" ] || claim take dist "test build of $base_ref${*:+ $*}" $replace || refuse
+[ -z "$chat" ] || claim take dist "test build of $base_ref${*:+ + $*}" $replace || refuse
 cp "$work/dist/Toolasha-dev.user.js" "$here/dist/Toolasha-dev.user.js"
 
 # Record what this build holds. /pickup compares the stamp here with dist's own: when they differ, something else

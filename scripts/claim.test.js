@@ -146,49 +146,63 @@ fs.writeFileSync('dist/Toolasha-dev.user.js', '// ==UserScript==\\n// @version  
         mkdirSync(join(main, 'dist'));
     });
 
-    it("refuses to replace another chat's build until it is given up or --replace is passed", () => {
-        const first = load('chat-a', 'main');
-        expect(first.all).toContain("buildStamp = '2026-12-28T15:00:00Z'");
-        expect(first.status).toBe(0);
+    // Each load is a build with a dozen processes behind it, so a claim another chat holds is written directly
+    const heldBy = (chat) =>
+        takeClaim(join(main, '.git', 'claims'), { thing: 'dist', chat, what: 'test build of main' });
+    const claims = () => readClaim(join(main, '.git', 'claims'), 'dist');
 
-        const refused = load('chat-b', 'feat/two');
-        expect(refused.status).toBe(1);
-        expect(refused.all).toContain('chat chat-a, test build of main');
-        expect(built()).toContain('20261228150000');
-
-        const forced = load('chat-b', '--replace', 'feat/two');
-        expect(forced.status).toBe(0);
-        expect(forced.all).toContain('Replacing the dev build of 2026-12-28T15:00:00Z: main');
-        expect(built()).toContain('20261228151000');
-
-        expect(load('chat-a', 'main').status).toBe(1);
-        spawnSync(process.execPath, ['scripts/claim.mjs', 'free', 'dist'], { cwd: main, env: envFor('chat-b') });
-        expect(load('chat-a', 'main').status).toBe(0);
-    });
-
-    it('lets a chat reload its own, and says when something else made the build it replaces', () => {
-        expect(load('chat-a', 'main').status).toBe(0);
-        writeFileSync(join(main, 'dist', 'Toolasha-dev.user.js'), '// @version      9.9.9.20261228152000\n');
-        const again = load('chat-a', 'main', 'feat/two');
-        expect(again.all).toContain('Replacing a dev build of 2026-12-28T15:20:00Z that this script did not make');
-        expect(again.status).toBe(0);
+    it('claims the build it loads, for the chat that loads it, and records what it holds', () => {
+        const run = load('chat-a', 'main', 'feat/two');
+        expect(run.all).toContain("buildStamp = '2026-12-28T15:10:00Z'");
+        expect(run.status).toBe(0);
+        expect(claims()).toMatchObject({ chat: 'chat-a', what: 'test build of main + feat/two' });
         const manifest = readFileSync(join(main, 'dist', 'dev-build-manifest.json'), 'utf8');
         expect(JSON.parse(manifest)).toMatchObject({
             stamp: '2026-12-28T15:10:00Z',
-            merged: [{ ref: 'feat/two' }],
+            merged: [{ ref: 'feat/two', sha: git(main, 'rev-parse', '--short', 'feat/two') }],
         });
     });
 
-    it('claims nothing when a merge conflicts, and never refuses a run with no chat', () => {
+    it("refuses to replace another chat's build, and does once that chat gives it up", () => {
+        heldBy('chat-a');
+        const refused = load('chat-b', 'main');
+        expect(refused.status).toBe(1);
+        expect(refused.all).toContain('chat chat-a, test build of main');
+        expect(existsSync(join(main, 'dist', 'Toolasha-dev.user.js'))).toBe(false);
+
+        spawnSync(process.execPath, ['scripts/claim.mjs', 'free', 'dist'], { cwd: main, env: envFor('chat-a') });
+        expect(load('chat-b', 'main').status).toBe(0);
+        expect(built()).toContain('20261228150000');
+    });
+
+    it('replaces it with --replace, naming the build that goes', () => {
+        heldBy('chat-a');
+        writeFileSync(join(main, 'dist', 'Toolasha-dev.user.js'), '// @version      9.9.9.20261228152000\n');
+        writeFileSync(
+            join(main, 'dist', 'dev-build-manifest.json'),
+            '{\n  "stamp": "2026-12-28T15:20:00Z",\n  "base": "origin/main",\n  "baseSha": "abc",\n  "merged": [\n    {"ref": "feat/x", "sha": "def"}\n  ]\n}\n'
+        );
+        const forced = load('chat-b', '--replace', 'main');
+        expect(forced.all).toContain('Replacing the dev build of 2026-12-28T15:20:00Z: origin/main feat/x');
+        expect(forced.status).toBe(0);
+        expect(claims().chat).toBe('chat-b');
+    });
+
+    it('never refuses a run with no chat, and says when something else made the build it replaces', () => {
+        heldBy('chat-a');
+        writeFileSync(join(main, 'dist', 'Toolasha-dev.user.js'), '// @version      9.9.9.20261228152000\n');
+        const run = load('', 'main');
+        expect(run.all).toContain('Replacing a dev build of 2026-12-28T15:20:00Z that this script did not make');
+        expect(run.status).toBe(0);
+        expect(claims().chat).toBe('chat-a');
+    });
+
+    it('claims nothing when a merge conflicts', () => {
         git(main, 'switch', '-qc', 'feat/three', 'main');
         writeFileSync(join(main, 'stamp.txt'), '20261228153000');
         git(main, 'commit', '-qam', 'feat: three');
         git(main, 'switch', '-q', 'main');
         expect(load('chat-a', 'feat/two', 'feat/three').status).toBe(1);
-        expect(existsSync(join(main, '.git', 'claims', 'dist.json'))).toBe(false);
-
-        expect(load('chat-a', 'main').status).toBe(0);
-        expect(load('', 'feat/two').status).toBe(0);
-        expect(built()).toContain('20261228151000');
+        expect(claims()).toBe(null);
     });
 });
