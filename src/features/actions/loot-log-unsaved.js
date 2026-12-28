@@ -86,12 +86,12 @@ const CSS = `
     }
     .${DOT_CLASS} {
         display: none;
-        flex: none;
-        align-self: flex-start;
-        vertical-align: top;
-        width: 5.6px;
-        height: 5.6px;
-        margin-left: -5.6px;
+        /* Where the game puts its own dots, and out of the row so the icon keeps its size */
+        position: absolute;
+        top: 0.25rem;
+        right: 0.25rem;
+        width: 0.5rem;
+        height: 0.5rem;
         border-radius: 50%;
         background: #5a6178;
         pointer-events: none;
@@ -106,7 +106,7 @@ const CSS = `
             display: none;
         }
         [class*="NavigationBar_collapsed"] .${DOT_CLASS} {
-            display: inline-block;
+            display: block;
         }
     }
 `;

@@ -738,8 +738,10 @@ describe('the sidebar', () => {
         // Which of the two shows is the stylesheet's: the game's own collapsed class, on a phone only
         const css = document.getElementById('mwi-loot-unsaved-style').textContent.replace(/\s+/g, ' ');
         expect(css).toContain('[class*="NavigationBar_collapsed"] .mwi-loot-unsaved { display: none; }');
-        expect(css).toContain('[class*="NavigationBar_collapsed"] .mwi-loot-unsaved-dot { display: inline-block; }');
+        expect(css).toContain('[class*="NavigationBar_collapsed"] .mwi-loot-unsaved-dot { display: block; }');
         expect(css).toMatch(/\.mwi-loot-unsaved-dot \{ display: none;[^}]*pointer-events: none;/);
+        // In the row it squeezed the icon from 17 px to 13
+        expect(css).toMatch(/\.mwi-loot-unsaved-dot \{[^}]*position: absolute;/);
 
         openLog([]);
         await flush();
