@@ -144,6 +144,7 @@ export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, 
     const askOnly = options?.side === 'ask';
     const bookPrice = askOnly ? ask : (ask + bid) / 2;
     const cost = { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook, held };
-    if (prices.askEstimated || (!askOnly && prices.bidEstimated)) cost.estimated = true;
+    // The bid counts when it is averaged in, and when it stands in for a missing ask
+    if (prices.askEstimated || (prices.bidEstimated && (!askOnly || prices.ask == null))) cost.estimated = true;
     return cost;
 }

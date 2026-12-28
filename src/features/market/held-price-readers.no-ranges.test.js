@@ -133,6 +133,9 @@ describe('a side held at the usual price', () => {
         marketAPI.marketData[BOOK][0] = { a: 1050, b: 2, p: 0, v: 0 };
         expect(cost({ side: 'ask' }).estimated).toBeUndefined();
         expect(cost().estimated).toBe(true);
+        // A held bid standing in for a missing ask is what the book is priced at
+        marketAPI.marketData[BOOK][0] = { a: -1, b: 2, p: 0, v: 0 };
+        expect(cost({ side: 'ask' })).toMatchObject({ bookPrice: 552, estimated: true });
     });
 
     test('combat loot and supplies leave it out, flagged as unpriced', () => {
