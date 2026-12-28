@@ -26,6 +26,9 @@ const loggedWarnings = new Set();
  */
 let profitPricingModeOverride = null;
 
+/** True only inside a {@link withProfitPricingMode} call made with `toBuyers` */
+let sellingToBuyers = false;
+
 /**
  * Run `fn` with the `'profit'` pricing context pinned to a specific mode.
  *
@@ -35,15 +38,22 @@ let profitPricingModeOverride = null;
  *
  * @param {string|null} mode - A `profitCalc_pricingMode` value ('conservative'|'hybrid'|'optimistic'|'patientBuy'), or null for no override
  * @param {Function} fn - Synchronous callback
+ * @param {Object} [options]
+ * @param {boolean} [options.toBuyers=false] - Every sale in `fn` goes at once to the best buy offer: a custom sell
+ *   price is no buyer and is ignored, and a sell-side read that names the ask or the average (a token priced off its
+ *   shop) is answered with the bid. Buy-side reads, custom buy prices included, are untouched
  * @returns {*} Whatever `fn` returns
  */
-export function withProfitPricingMode(mode, fn) {
+export function withProfitPricingMode(mode, fn, { toBuyers = false } = {}) {
     const previous = profitPricingModeOverride;
+    const previousToBuyers = sellingToBuyers;
     profitPricingModeOverride = mode;
+    sellingToBuyers = previousToBuyers || toBuyers;
     try {
         return fn();
     } finally {
         profitPricingModeOverride = previous;
+        sellingToBuyers = previousToBuyers;
     }
 }
 
@@ -118,8 +128,9 @@ export function getItemPriceInfo(itemHrid, options = {}) {
 
     const { enhancementLevel = 0, mode, context, side = 'sell', marketQuote = false } = options;
 
-    // Check for custom price override
-    const customPrice = getCustomPrice(itemHrid, enhancementLevel, side);
+    // Check for custom price override. A custom sell price is what the player hopes to get, not somebody buying
+    const saleToBuyers = sellingToBuyers && side === 'sell';
+    const customPrice = saleToBuyers ? null : getCustomPrice(itemHrid, enhancementLevel, side);
     if (customPrice !== null) {
         return { price: customPrice, source: 'custom', estimated: false };
     }
@@ -149,7 +160,9 @@ export function getItemPriceInfo(itemHrid, options = {}) {
     }
 
     // Determine pricing mode
-    const pricingMode = mode || getPricingMode(context, side);
+    const requestedMode = mode || getPricingMode(context, side);
+    const pricingMode =
+        saleToBuyers && (requestedMode === 'ask' || requestedMode === 'average') ? 'bid' : requestedMode;
 
     // Validate pricing mode
     const validModes = ['ask', 'bid', 'average'];

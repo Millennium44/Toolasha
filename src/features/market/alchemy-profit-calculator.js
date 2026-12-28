@@ -588,7 +588,7 @@ class AlchemyProfitCalculator {
         const previous = sellingToBuyers;
         sellingToBuyers = true;
         try {
-            return withProfitPricingMode(mode, compute);
+            return withProfitPricingMode(mode, compute, { toBuyers: true });
         } finally {
             sellingToBuyers = previous;
         }
@@ -607,13 +607,15 @@ class AlchemyProfitCalculator {
         if (actionType !== 'decompose' && actionType !== 'transmute') return null;
         const catalystHrid = listed.winningCatalystHrid ?? null;
         const usesTea = Boolean(listed.winningTeaUsed);
+        // The row's own input price, not one worked out again: an untradable cape's value is read off sell prices
+        const pinned = { ...options, inputCost: listed.requirementCosts?.[0]?.price };
         const previous = this._comboFilter;
         this._comboFilter = (combo) => combo.catalystHrid === catalystHrid && combo.usesTea === usesTea;
         try {
             return this.atBuyersPrices(() =>
                 actionType === 'decompose'
-                    ? this.calculateDecomposeProfit(itemHrid, enhancementLevel, false, null, null, null, null, options)
-                    : this.calculateTransmuteProfit(itemHrid, false, null, null, null, enhancementLevel, null, options)
+                    ? this.calculateDecomposeProfit(itemHrid, enhancementLevel, false, null, null, null, null, pinned)
+                    : this.calculateTransmuteProfit(itemHrid, false, null, null, null, enhancementLevel, null, pinned)
             );
         } finally {
             this._comboFilter = previous;
@@ -2131,7 +2133,8 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
-     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
+     * @param {{honorExcludeSellTax?: boolean, inputCost?: number}} [options] - As for
+     *   {@link calculateDecomposeProfit}
      * @returns {Object|null} Profit data or null if not transmutable
      */
     calculateTransmuteProfit(
@@ -2233,7 +2236,9 @@ class AlchemyProfitCalculator {
             });
 
             // Get input cost (market price of the item being transmuted)
-            const inputQuote = this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
+            const inputQuote = Number.isFinite(options?.inputCost)
+                ? { price: options.inputCost, assumedCape: null }
+                : this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
             const inputPrice = inputQuote.price;
             if (inputPrice === null) {
                 return null; // No market data

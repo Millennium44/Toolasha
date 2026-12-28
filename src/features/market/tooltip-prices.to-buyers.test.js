@@ -6,12 +6,20 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ settings: {}, books: {}, values: {}, gameMode: 'standard', game: null }));
+const state = vi.hoisted(() => ({
+    settings: {},
+    books: {},
+    custom: {},
+    realCapes: false,
+    gameMode: 'standard',
+    game: null,
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => state.settings[key] ?? false,
         getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
+        isFeatureEnabled: () => false,
         onSettingChange: () => () => {},
         COLOR_TOOLTIP_INFO: '#abc',
         COLOR_TOOLTIP_LOSS: '#f00',
@@ -44,9 +52,19 @@ vi.mock('../../api/marketplace.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../enhancement/untradable-cape-value.js', () => ({
-    getUntradableCapeValue: () => ({ value: 100_000, partial: false }),
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: (hrid, _level, side = 'sell') => state.custom[hrid]?.[side] ?? null,
+    getCustomPriceVersion: () => Object.keys(state.custom).length,
+    getCustomPriceOverrides: () => state.custom,
 }));
+vi.mock('../enhancement/untradable-cape-value.js', async (importOriginal) => {
+    const real = await importOriginal();
+    return {
+        ...real,
+        getUntradableCapeValue: (...args) =>
+            state.realCapes ? real.getUntradableCapeValue(...args) : { value: 100_000, partial: false },
+    };
+});
 
 const { default: tooltipPrices } = await import('./tooltip-prices.js');
 const { default: calculator } = await import('./alchemy-profit-calculator.js');
@@ -107,6 +125,8 @@ const transmuteOf = (hrid) => calculator.calculateAllProfits(hrid).transmute;
 beforeEach(() => {
     window.Toolasha = { Market: { alchemyProfitCalculator: calculator, expectedValueCalculator: containers } };
     state.gameMode = 'standard';
+    state.custom = {};
+    state.realCapes = false;
     state.settings = { itemTooltip_multiActionProfit: true, profitCalc_pricingMode: 'hybrid' };
     state.books = {
         [SWORD]: { ask: 1000, bid: 900 },
@@ -427,5 +447,137 @@ describe('the Retransmute row', () => {
         state.books[PUNCTURE].bid = null;
         const rows = await rowsOf(BOOK);
         expect(rows.retransmute.buyers.textContent).toBe('not all have buyers');
+    });
+});
+
+describe('a price the player set is not a buyer', () => {
+    test('a custom sell price above the bid is left out of the buyers figure, the row keeps it', async () => {
+        const unset = inMode('conservative', () => transmuteOf(BOOK).profitPerHour);
+        state.custom[PUNCTURE] = { sell: 500_000 };
+        state.custom[ESSENCE] = { sell: 90_000 };
+        state.custom[PEARL] = { sell: 900_000 };
+        const listed = transmuteOf(BOOK);
+        const result = calculator.resultAtBuyersPrices(listed);
+        expect(result.profitPerHour).toBeCloseTo(unset, 6);
+        expect(result.dropRevenues.find((row) => row.itemHrid === PUNCTURE).price).toBe(40_000);
+        expect((await rowsOf(BOOK)).transmute.buyers.textContent).toBe(`${formatKMB(unset)} to buyers`);
+        // The row's own figures are what they were before the second run, custom prices included
+        containers.containerCache.clear();
+        expect(transmuteOf(BOOK).profitPerHour).toBeCloseTo(listed.profitPerHour, 6);
+        expect(listed.dropRevenues.find((row) => row.itemHrid === PUNCTURE).price).toBe(500_000);
+        expect(listed.profitPerHour).toBeGreaterThan(unset);
+    });
+
+    test('a custom sell price with no buy offer prints no sum', async () => {
+        state.custom[PUNCTURE] = { sell: 500_000 };
+        state.books[PUNCTURE].bid = null;
+        expect((await rowsOf(BOOK)).transmute.buyers.textContent).toBe('not all have buyers');
+        state.books[VAMPIRISM].bid = null;
+        state.custom[VAMPIRISM] = { sell: 500_000 };
+        expect((await rowsOf(BOOK)).transmute.buyers.textContent).toBe('no buyers');
+    });
+
+    test('a custom buy price on the input is kept', () => {
+        state.custom[BOOK] = { buy: 123, sell: 999_999 };
+        const listed = transmuteOf(BOOK);
+        const result = calculator.resultAtBuyersPrices(listed);
+        expect(listed.requirementCosts[0].price).toBe(123);
+        expect(result.requirementCosts[0].price).toBe(123);
+    });
+
+    test('a retransmuted book is sold at its bid', async () => {
+        state.settings.alchemy_retransmute = true;
+        state.settings.actionPanel_craftingPlanGoldPerHour = 1_000;
+        state.books[VAMPIRISM] = { ask: 2_000, bid: 1_500 };
+        state.game.itemDetailMap[VAMPIRISM].alchemyDetail = {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 0.9,
+            transmuteDropTable: [drop(PUNCTURE, 1)],
+        };
+        const unset = (await rowsOf(BOOK)).retransmute.buyers.textContent;
+        state.custom[PUNCTURE] = { sell: 500_000 };
+        clearRetransmuteCaches();
+        expect((await rowsOf(BOOK)).retransmute.buyers.textContent).toBe(unset);
+    });
+
+    test('a token’s shop item needs a real buyer, custom price or not', async () => {
+        const [token, shard] = ['/items/labyrinth_token', '/items/labyrinth_refinement_shard'];
+        state.game.itemDetailMap[token] = { name: 'Labyrinth Token' };
+        state.game.itemDetailMap[shard] = { name: 'Labyrinth Refinement Shard', isTradable: true };
+        state.game.labyrinthShopItemDetailMap = { a: { itemHrid: shard, cost: { count: 500 }, outputCount: 1 } };
+        state.game.itemDetailMap[SWORD].alchemyDetail.decomposeItems = [{ itemHrid: token, count: 5 }];
+        state.books[shard] = { ask: 3_000_000, bid: null };
+        state.custom[shard] = { sell: 9_000_000 };
+        applyMarketValuesMessage({ marketValuesVersion: 1, marketItemValues: { [shard]: { 0: 2_900_000 } } });
+        expect((await rowsOf(SWORD)).decompose.buyers.textContent).toBe('no buyers');
+    });
+
+    test('a token inside a bonus crate is priced off the bid for a Hybrid player', () => {
+        const [token, shard] = ['/items/labyrinth_token', '/items/labyrinth_refinement_shard'];
+        state.settings['expectedValue_respectPricingMode'] = true;
+        state.settings.networth_includeLabyrinthTokens = true;
+        state.game.itemDetailMap[token] = { name: 'Labyrinth Token' };
+        state.game.itemDetailMap[shard] = { name: 'Labyrinth Refinement Shard', isTradable: true };
+        state.game.labyrinthShopItemDetailMap = { a: { itemHrid: shard, cost: { count: 10 }, outputCount: 1 } };
+        state.game.openableLootDropMap[CRATE] = [{ itemHrid: token, dropRate: 1, minCount: 10, maxCount: 10 }];
+        state.books[shard] = { ask: 3_000_000, bid: 2_000_000 };
+        const rare = (result) => result.dropRevenues.find((row) => row.isRare).price;
+        const sold = inMode('conservative', () => rare(transmuteOf(BOOK)));
+        const listed = transmuteOf(BOOK);
+        expect(rare(calculator.resultAtBuyersPrices(listed))).toBeCloseTo(sold, 6);
+        expect(sold).toBeLessThan(rare(listed));
+    });
+
+    test('a shop piece with a custom sell price counts at its decompose route inside a box', () => {
+        const [compass, labEssence] = ['/items/explorers_compass', '/items/labyrinth_essence'];
+        state.game.itemDetailMap[compass] = {
+            name: 'Compass',
+            isTradable: true,
+            alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: labEssence, count: 100 }] },
+        };
+        state.game.itemDetailMap[labEssence] = { name: 'Labyrinth Essence', isTradable: true };
+        state.game.labyrinthShopItemDetailMap = { a: { itemHrid: compass, cost: { count: 1 }, outputCount: 1 } };
+        state.game.openableLootDropMap[CRATE] = [{ itemHrid: compass, dropRate: 1, minCount: 1, maxCount: 1 }];
+        state.books[labEssence] = { ask: 300, bid: 200 };
+        const value = () => containers.calculateContainerValueAtTaxRate(CRATE, 0.02);
+        const route = inMode('conservative', value);
+        state.custom[compass] = { sell: 9_000_000 };
+        expect(value()).toBeGreaterThan(8_000_000);
+        expect(calculator.atBuyersPrices(value)).toBeCloseTo(route, 6);
+    });
+});
+
+describe('an untradable cape put in', () => {
+    const CAPE = '/items/chance_cape';
+
+    beforeEach(() => {
+        state.realCapes = true;
+        state.settings.untradableCapeBaseValue = 'decompose';
+        state.game.itemDetailMap[CAPE] = {
+            name: 'Chance Cape',
+            equipmentDetail: { type: '/equipment_types/back' },
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                transmuteSuccessRate: 0.6,
+                transmuteDropTable: [drop(CAPE, 0.4), drop(PUNCTURE, 0.6)],
+                decomposeItems: [{ itemHrid: ESSENCE, count: 1000 }],
+            },
+        };
+        state.books[ESSENCE] = { ask: 200, bid: 150 };
+    });
+
+    test.each(['decompose', 'transmute'])('%s: the buyers run pays the input price the row shows', (actionType) => {
+        const listed = calculator.calculateAllProfits(CAPE)[actionType];
+        const result = calculator.resultAtBuyersPrices(listed);
+        const price = listed.requirementCosts[0].price;
+        // 1,000 essence at the 200 ask after tax, not at the 150 bid
+        expect(price).toBe(192_000);
+        expect(result.requirementCosts[0].price).toBe(price);
+        // The input, less the copies a transmute hands back, is what an attempt and a failure cost
+        const material = actionType === 'decompose' ? price : price * (1 - 0.4 * result.successRate);
+        expect(result.requirementCosts[0].costPerAction).toBeCloseTo(material, 6);
+        const coins = result.requirementCosts.find((cost) => cost.itemHrid === '/items/coin')?.costPerAction ?? 0;
+        expect(result.costPerAttempt).toBeCloseTo(material + coins + (result.catalystCost?.costPerAttempt ?? 0), 6);
+        expect(calculator.calculateAllProfits(CAPE)[actionType].requirementCosts[0].price).toBe(price);
     });
 });

@@ -378,7 +378,11 @@ export function readBuyers(result) {
     }
     // A token is worth what the best thing it buys sells for, so that thing needs the buyer
     for (const { itemHrid, sourceItemHrid } of result.shopValuedOutputs || []) {
-        if (!sourceItemHrid || !getItemPriceInfo(sourceItemHrid, { mode: 'bid', side: 'sell' }).estimated) continue;
+        if (!sourceItemHrid) continue;
+        const offer = alchemyProfitCalculator.atBuyersPrices(() =>
+            getItemPriceInfo(sourceItemHrid, { mode: 'bid', side: 'sell' })
+        );
+        if (!offer.estimated) continue;
         if (marketAPI.getPrice(sourceItemHrid)?.bid > 0) standIn.add(itemHrid);
         else missing.add(itemHrid);
     }
