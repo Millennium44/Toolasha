@@ -422,12 +422,26 @@ function priceChecksOn() {
     return config.getSetting?.(PRICE_CHECKS_SETTING) === true;
 }
 
-// Every price reads differently after the switch and no order book says so, as when the ranges go off or come back
-config.onSettingChange?.(PRICE_CHECKS_SETTING, () => {
-    if (rangesOff !== true) return;
+/** What the switch said when prices were last told to follow it */
+let checksFollowed = false;
+
+/**
+ * Reprice everything after the switch: every price reads differently then and no order book says so, as when the
+ * ranges go off or come back.
+ */
+function followPriceChecks() {
+    const before = checksFollowed;
+    checksFollowed = priceChecksOn();
+    // Left out only where checks are off on both sides. While a character's settings are on their way the switch
+    // reads off, so prices worked out in between are wrong for one who has it on, whoever came before
+    if (rangesOff !== true || !(before || checksFollowed)) return;
     valuesEpoch += 1;
     rangeStateListener?.({ off: true, at: rangesObservedAt ?? 0, changed: true, observed: false });
-});
+}
+
+config.onSettingChange?.(PRICE_CHECKS_SETTING, followPriceChecks);
+// A character switch brings its own value and fires no change for it
+config.onSettingsLoaded?.(followPriceChecks);
 
 /**
  * Learn from an order book whether the ranges are on.

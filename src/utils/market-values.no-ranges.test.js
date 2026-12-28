@@ -369,7 +369,10 @@ describe('with price checks off, as they are by default', () => {
     test('flipping the switch reprices everything while the ranges are off, and nothing while they are on', () => {
         const heard = vi.fn();
         marketValues.setRangeStateListener(heard);
-        const flip = () => mocks.changed.get('market_priceChecks')();
+        const flip = () => {
+            mocks.checks = !mocks.checks;
+            mocks.changed.get('market_priceChecks')();
+        };
         let epoch = getMarketValuesEpoch();
         flip();
         expect(getMarketValuesEpoch()).toBe(epoch + 1);

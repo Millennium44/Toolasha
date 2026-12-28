@@ -341,7 +341,7 @@ export function estimatedPriceNote(profit, nameOf) {
     return {
         text: `Estimated price: ${named.join(', ')}`,
         title:
-            'No usable market order (none, or one far from the usual price), so a usual or official value stands ' +
+            'No usable market order (none, or with price checks on, one far from the usual price), so a usual or official value stands ' +
             `in and the profit may not be reached: ${hrids.map(nameOf).join(', ')}`,
     };
 }
