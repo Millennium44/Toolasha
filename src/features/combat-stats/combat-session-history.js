@@ -195,9 +195,16 @@ function mergeConsumables(early, late, durationSeconds) {
 
 /** One player of a run, as the two observers saw them */
 function mergePlayer(early, late, durationSeconds) {
+    // A later observer who joined after the last chest has no time for it: an earlier one's clock over
+    // the same chests stands. `dungeonLootDuration` refuses a clock whose chest count is not the loot's
+    const clock =
+        !(late.dungeonClock?.lootSeconds > 0) && early.dungeonClock?.lootSeconds > 0
+            ? early.dungeonClock
+            : late.dungeonClock;
     return {
         ...early,
         ...late,
+        ...(clock ? { dungeonClock: clock } : {}),
         loot: mergeLoot(early.loot, late.loot),
         experience: mergeCounterMap(early.experience, late.experience),
         deathCount: larger(early.deathCount, late.deathCount),
@@ -568,6 +575,8 @@ export function combineSessions(sessions) {
                     consumables: [],
                     deathCount: 0,
                     durationSeconds: 0,
+                    // One run's clock says nothing about the summed time
+                    dungeonClock: undefined,
                 });
             }
             const combined = byName.get(name);

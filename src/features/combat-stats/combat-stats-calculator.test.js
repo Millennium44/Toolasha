@@ -887,3 +887,51 @@ describe('a key bought at the ask for want of a bid', () => {
         configured.source = undefined;
     });
 });
+
+describe('dungeon daily figures leave out the run in progress', () => {
+    // Three clears (1,699 + 1,683 + 1,601 s), ten minutes into the fourth
+    const player = (dungeonClock) => ({
+        name: 'me',
+        loot: { a: { itemHrid: CHIMERICAL_CHEST, count: 3 } },
+        consumables: [{ itemHrid: '/items/tea', consumed: 10, consumedPerDay: 100 }],
+        experience: { '/skills/attack': 1000 },
+        deathCount: 1,
+        ...(dungeonClock ? { dungeonClock } : {}),
+    });
+    const clock = { chests: 3, lootSeconds: 4983, clears: 3, watchSeconds: 0 };
+
+    beforeEach(() => {
+        ev.value = 1000000;
+        market.prices['/items/tea'] = { ask: 100, bid: 90 };
+    });
+    afterEach(() => {
+        delete market.prices['/items/tea'];
+    });
+
+    test('income and both key costs are rated over the chests, food and experience over all of it', () => {
+        const before = calculatePlayerStats(player(), 5583);
+        const after = calculatePlayerStats(player(clock), 5583);
+        const ratio = 5583 / 4983;
+
+        for (const side of ['ask', 'bid', 'value']) {
+            expect(after.dailyIncome[side]).toBeCloseTo(before.dailyIncome[side] * ratio);
+        }
+        expect(after.dailyKeyCosts).toBeCloseTo(before.dailyKeyCosts * ratio);
+        expect(after.dailyKeyCostsBid).toBeCloseTo(before.dailyKeyCostsBid * ratio);
+        expect(after.keyBreakdown[0].consumedPerDay).toBeCloseTo((3 / 4983) * 86400);
+        expect(after.income).toEqual(before.income);
+        expect(after.dailyConsumableCosts).toBe(before.dailyConsumableCosts);
+        expect(after.consumableCosts).toEqual(before.consumableCosts);
+        expect(after.expPerHour).toBe(before.expPerHour);
+        expect(after.duration).toBe(5583);
+    });
+
+    test('a run with no dungeon chest is unchanged whatever clock it carries', () => {
+        const zone = (dungeonClock) => ({
+            ...player(dungeonClock),
+            loot: { a: { itemHrid: '/items/coin', count: 3 } },
+        });
+
+        expect(calculatePlayerStats(zone({ ...clock, chests: 0 }), 5583)).toEqual(calculatePlayerStats(zone(), 5583));
+    });
+});

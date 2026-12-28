@@ -8,7 +8,7 @@
  * reload and the overlay did not.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetServerClock, learnServerClock, observeMessage } from '../../core/server-clock.js';
 
 const store = vi.hoisted(() => ({
@@ -850,5 +850,88 @@ describe('the difficulty tier a run records', () => {
         await wave(START, 1);
 
         expect(collector.getLatestData()).not.toHaveProperty('difficultyTier');
+    });
+});
+
+describe('the dungeon loot clock on a snapshot', () => {
+    const START = '2026-08-03T01:00:00Z';
+    const at = (seconds) => Date.parse(START) + seconds * 1000;
+    let now = 0;
+
+    /** Fight until `seconds`, heard from all the way, then receive a battle with `chests` each */
+    const battle = async (seconds, chests, { silent = false, start = START, names = ['A', 'B'] } = {}) => {
+        for (let t = now + 100; !silent && t < seconds; t += 100) collector.noteBattleTraffic(at(t));
+        now = seconds;
+        vi.setSystemTime(at(seconds));
+        await collector.onNewBattle({
+            battleId: Math.floor(seconds / 30) + 1,
+            combatStartTime: start,
+            players: names.map((name, index) => ({
+                character: { id: index === 0 ? 'me' : name, name },
+                totalLootMap: chests ? { x: { itemHrid: '/items/constellation_chest', count: chests } } : {},
+            })),
+        });
+        return collector.getLatestData().players.map((player) => player.dungeonClock);
+    };
+
+    beforeEach(() => {
+        now = 0;
+        vi.useFakeTimers();
+        vi.setSystemTime(at(0));
+        fighting('/actions/combat/constellation_temple');
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test('one run clock for the party, each with their own chest count', async () => {
+        await battle(5, 0);
+        await battle(1699, 1);
+        await battle(3382, 2);
+        await battle(4983, 3);
+        const [mine, theirs] = await battle(5583, 3);
+
+        expect(mine).toMatchObject({ partyChests: 6, chests: 3, lootSeconds: 4983, clears: 3, watchSeconds: 5 });
+        expect(theirs).toEqual(mine);
+    });
+
+    test('a chest that dropped while nobody was watching is not timed', async () => {
+        await battle(5, 0);
+        await battle(1699, 1);
+        const [mine] = await battle(6000, 3, { silent: true });
+
+        expect(mine).toMatchObject({ lootSeconds: 0, clears: 0, watchSeconds: 6000 });
+    });
+
+    test('a reload keeps the stamp, but a drop during a long one is not timed', async () => {
+        await battle(5, 0);
+        await battle(1699, 1);
+        store.saved = JSON.parse(JSON.stringify(collector.getLatestData()));
+
+        collector.onCharacterSwitching();
+        await collector.loadLatestData();
+        expect((await battle(1750, 1, { silent: true }))[0]).toMatchObject({ lootSeconds: 1699, clears: 1 });
+
+        collector.onCharacterSwitching();
+        store.saved = { ...store.saved, timestamp: at(1699) };
+        await collector.loadLatestData();
+        expect((await battle(6000, 3, { silent: true }))[0]).toMatchObject({ lootSeconds: 0, clears: 0 });
+    });
+
+    test('a new combat session starts the clock over', async () => {
+        await battle(5, 0);
+        await battle(1699, 1);
+        const [mine] = await battle(1800, 0, { start: '2026-08-03T01:29:00Z' });
+
+        expect(mine).toMatchObject({ partyChests: 0, lootSeconds: 0, clears: 0 });
+    });
+
+    test('a character switch starts the clock over', async () => {
+        await battle(5, 0);
+        await battle(1699, 1);
+        collector.onCharacterSwitching();
+        const [mine] = await battle(1800, 1);
+
+        expect(mine).toMatchObject({ lootSeconds: 0, clears: 0 });
     });
 });

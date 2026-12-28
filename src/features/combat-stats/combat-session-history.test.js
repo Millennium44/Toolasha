@@ -907,3 +907,25 @@ describe('the difficulty tier of a merged run', () => {
         expect(merged.difficultyTier).toBeNull();
     });
 });
+
+describe('the dungeon loot clock across stored runs', () => {
+    const run = (timestamp, chests, dungeonClock) => ({
+        combatStartTime: '2026-08-03T01:00:00Z',
+        timestamp,
+        durationSeconds: 100,
+        players: [{ name: 'A', loot: { x: { itemHrid: '/items/constellation_chest', count: chests } }, dungeonClock }],
+    });
+    const timed = { chests: 2, lootSeconds: 3382, clears: 2, watchSeconds: 0 };
+
+    test('a later observer with no timed drop does not erase an earlier stamp', () => {
+        const merged = mergeSessionRecords(run(1000, 2, timed), run(2000, 2, { chests: 2, lootSeconds: 0 }));
+
+        expect(merged.players[0].dungeonClock).toEqual(timed);
+    });
+
+    test('combined runs carry no single clock', () => {
+        const combined = combineSessions([run(1000, 2, timed), run(2000, 0, undefined)]);
+
+        expect(combined.players[0].dungeonClock).toBeUndefined();
+    });
+});
