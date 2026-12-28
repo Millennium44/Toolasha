@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See how many Loot Log runs are not saved yet
+
+The Loot & XP Log entry in the sidebar now shows about how many runs have finished or started since you last opened it, turning orange from 15. The game keeps only the last 20, so open the log before the older ones are gone. Runs you cancel before their first action finishes are not counted.
+
 <!-- shipped in 3.107.0 -->
 
 ### Prices stay right while the game's price ranges are off
