@@ -1007,6 +1007,7 @@ function rivalsOf(group, run, confirmed) {
     const first = standing(run);
     const [{ key: own, step }] = group;
     const meanOf = (tables, key) => {
+        if (group.some((pick) => isDropped(run, pick.step, key, pick.at))) return null;
         const each = group.map((pick) => figuresAt(tables, { ...pick, key }));
         if (each.some((figures) => !figures || rules.tooDeadly(figures.deaths) || rules.value(figures) === null)) {
             return null;
@@ -1774,12 +1775,26 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
             // were added that have no noise yet
             [...run.firstLook, ...run.fresh].forEach(setNoise);
             run.tables = standing(run);
-            const refused = (point, key) => {
-                const row = run.fresh[point]?.get(key);
-                return row !== undefined && isRefused(row, run.rules);
-            };
-            const allowed = (step, key, at) =>
-                !refused(step, key) && !refused(step + 1, key) && !isDropped(run, step, key, at);
+            // Out at either end of a step, a zone is off all of it, and so is a higher tier of one that kills too often or
+            // is not cleared: it does no better, and nobody asked it yet
+            for (const [step, { at }] of run.steps.entries()) {
+                const known = [step, step + 1].flatMap((point) => [...(run.fresh[point]?.values() ?? [])]);
+                const out = known.filter((row) => isRefused(row, run.rules));
+                for (const key of new Set(
+                    [step, step + 1].flatMap((point) => [...(run.tables[point]?.keys() ?? [])])
+                )) {
+                    const { zoneHrid, difficultyTier } = placeOf(key);
+                    const barred = out.some(
+                        (row) =>
+                            row.key === key ||
+                            (row.zoneHrid === zoneHrid &&
+                                row.difficultyTier < difficultyTier &&
+                                isBlocked(row, run.rules))
+                    );
+                    if (barred) for (const each of at) run.dropped.add(`${step}|${each}|${key}`);
+                }
+            }
+            const allowed = (step, key, at) => !isDropped(run, step, key, at);
             settle(pickZones(run.steps, run.tables, run.rules, today?.key, allowed), false);
         }
         return { ...result, ...error.detail, status, stoppedIn: status === 'stopped' ? phase : undefined };

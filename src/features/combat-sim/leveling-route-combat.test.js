@@ -738,9 +738,9 @@ describe('a zone the second check refuses', () => {
             };
             const result = await route(worn(), limited(65), { signal: stop.signal }, { runSimulation: stopping });
             expect(result).toMatchObject({ status: 'stopped', verdict: null });
-            expect(zonesOf(result.stages).filter((name) => name === 'beta T0')).toEqual([]);
-            const named = result.stages.flatMap(({ rivals }) => zonesOf(rivals));
-            expect(named).not.toContain('beta T0');
+            // Nor is a higher tier of it, which nobody asked with the fresh seeds yet
+            const named = result.stages.flatMap((stage) => zonesOf([stage, ...stage.rivals]));
+            expect(named.filter((name) => name.startsWith('beta'))).toEqual([]);
         }
     });
 });

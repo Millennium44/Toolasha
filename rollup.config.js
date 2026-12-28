@@ -270,6 +270,8 @@ const utilsExternalGlobals = new Map([
     // last won. The stateless ones are here for weight: the combat and ui
     // bundles both sit near the bundle-size ceiling.
     [normalize(join(__dirname, 'src/utils/action-context.js')), 'Toolasha.Utils.actionContext'],
+    // The account reading of the roadmap (actions) and of the combat route (simui)
+    [normalize(join(__dirname, 'src/utils/account-state.js')), 'Toolasha.Utils.accountState'],
     [normalize(join(__dirname, 'src/utils/craft-start-eligibility.js')), 'Toolasha.Utils.craftStartEligibility'],
     [normalize(join(__dirname, 'src/utils/adoption-consent.js')), 'Toolasha.Utils.adoptionConsent'],
     [normalize(join(__dirname, 'src/utils/alchemy-fees.js')), 'Toolasha.Utils.alchemyFees'],
