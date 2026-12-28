@@ -1352,6 +1352,7 @@ class HouseCostDisplay {
             getTabs: () => this.currentMaterialsTabs,
             owner: TAB_OWNER,
             isCurrent: () => generation === this.billGeneration,
+            arm: (itemHrid, quantity) => this.autofillManager.setPendingCalculation(quantity, { itemHrid }),
             clearArmed: () => this.autofillManager.clearQuantity(),
         });
         if (next) {

@@ -1703,6 +1703,13 @@ function buyUnitsOnOrder(itemHrid, level, credited) {
     return units;
 }
 
+/** Whether a window is really on screen: the game can leave an empty or unshown container behind */
+function windowShowing() {
+    return Array.from(document.querySelectorAll('[class*="Modal_modalContainer"]')).some(
+        (modal) => modal.childElementCount > 0 && modal.getClientRects().length > 0
+    );
+}
+
 /** Whether Next may open an order form: the Consumables walk's rule, asked again after every wait */
 function nextFormShortcuts() {
     if (!config.getSetting('market_consumableBuyOpenRecommended') || isIronCowCharacter()) return null;
@@ -1757,7 +1764,8 @@ async function openOrderForm(shortcuts, mode, level, isCancelled, isReady) {
 
 /**
  * The "Next" control of a material row: each press opens the next item still short, by pressing that item's own
- * tab (which arms the amount) and then opening the recommended buy form. It never presses anything inside a form.
+ * tab, arming what no open buy order will deliver, and opening the recommended buy form. It never presses anything
+ * inside a form.
  *
  * Also used by the house panel's own row, through this module's published object.
  *
@@ -1766,6 +1774,7 @@ async function openOrderForm(shortcuts, mode, level, isCancelled, isReady) {
  * @param {() => HTMLElement[]} options.getTabs - The row's tabs, in row order
  * @param {string} options.owner - Tab owner, as the material tabs carry it
  * @param {() => boolean} options.isCurrent - Whether the bill this row was drawn for is still the open one
+ * @param {(itemHrid: string, quantity: () => number) => void} options.arm - Arm the buy form's amount for one item
  * @param {() => void} options.clearArmed - Disarm the quantity, when the bill went away during a press
  * @param {(itemHrid: string) => Set} [options.creditedOrders] - Order ids the bill is already netted by
  * @returns {HTMLElement} The control, with `noteOpened(tab)` for the row's tab clicks
@@ -1775,6 +1784,7 @@ export function createNextMaterialControl({
     getTabs,
     owner,
     isCurrent,
+    arm,
     clearArmed,
     creditedOrders = () => new Set(),
 }) {
@@ -1858,7 +1868,11 @@ export function createNextMaterialControl({
             count.textContent = `· ${todo.indexOf(next) + 1} of ${todo.length}`;
             note.textContent =
                 message || (next.onOrder > 0 ? `${formatWithSeparator(next.onOrder)} of these already on order` : '');
-            control.title = `Open ${lineName(next.tab)}. You press Buy or place the order yourself.`;
+            const netted = next.onOrder
+                ? `\n${formatWithSeparator(next.onOrder)} of these are already on order; Next fills the other ` +
+                  `${formatWithSeparator(next.missing - next.onOrder)}.`
+                : '';
+            control.title = `Open ${lineName(next.tab)}. You press Buy or place the order yourself.${netted}`;
             return;
         }
         const untradeable = named('untradeable');
@@ -1879,7 +1893,7 @@ export function createNextMaterialControl({
 
     const press = async () => {
         // Never navigate under an open form: the player may be filling it
-        if (document.querySelector('[class*="Modal_modalContainer"]')) {
+        if (windowShowing()) {
             refresh('Close the open window first');
             return;
         }
@@ -1896,9 +1910,14 @@ export function createNextMaterialControl({
             dataManager.getCurrentCharacterId?.() !== characterId ||
             !next.tab.isConnected ||
             !control.isConnected;
+        // What is short and not on its way, as of the moment it is asked
+        const unordered = () =>
+            (Number(next.tab.getAttribute('data-missing-quantity')) || 0) -
+            buyUnitsOnOrder(next.hrid, next.level, creditedOrders(next.hrid));
         try {
-            // The item's own tab: the one way its amount is armed
+            // The item's own tab selects it, arming the whole shortfall; that is then cut to what is not on order
             next.tab.click();
+            arm(next.hrid, () => (gone() ? 0 : Math.max(0, unordered())));
             const mine = opens;
             refresh();
             if (!nextFormShortcuts()) return;
@@ -1912,7 +1931,7 @@ export function createNextMaterialControl({
             // Another tab pressed, the bill gone, a window up, or the player moved the marketplace on: this press
             // is over, so nothing opens by itself once that window closes
             const isCancelled = () => {
-                if (gone() || opens !== mine || document.querySelector('[class*="Modal_modalContainer"]')) return true;
+                if (gone() || opens !== mine || windowShowing() || unordered() <= 0) return true;
                 const current = shortcuts.currentMarketItem();
                 if (shows(current)) reached = true;
                 return Boolean(reached && current && !shows(current));
@@ -1920,7 +1939,7 @@ export function createNextMaterialControl({
             // The form is opened only on this item's own page at this level, never on whatever is still up
             const isReady = () => shows(shortcuts.currentMarketItem());
             if (isCancelled()) return;
-            const mode = recommendedForm(next.hrid, next.level, next.missing);
+            const mode = recommendedForm(next.hrid, next.level, unordered());
             try {
                 const asked = await openOrderForm(shortcuts, mode, next.level, isCancelled, isReady);
                 if (!asked) message = `Open the buy form for ${lineName(next.tab)} by hand`;
@@ -2701,6 +2720,7 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
         getTabs: () => currentMaterialsTabs,
         owner: TAB_OWNER,
         isCurrent: () => generation === billGeneration,
+        arm: (itemHrid, quantity) => autofillManager.setPendingCalculation(quantity, { itemHrid }),
         clearArmed: () => autofillManager.clearQuantity(),
         creditedOrders: (itemHrid) =>
             new Set(

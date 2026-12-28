@@ -180,6 +180,8 @@ function openForm(kind) {
     confirm.textContent = kind === 'instant' ? 'Buy' : 'Post Buy Listing';
     confirm.addEventListener('click', () => state.confirms++);
     modal.appendChild(confirm);
+    // On screen
+    modal.getClientRects = () => [{}];
     document.body.appendChild(modal);
     state.opened.push({ kind, ...state.page });
 }
@@ -332,6 +334,8 @@ describe('Next on the missing-material tabs', () => {
         await vi.advanceTimersByTimeAsync(100);
         const modal = document.createElement('div');
         modal.className = 'Modal_modalContainer__y';
+        modal.appendChild(document.createElement('div'));
+        modal.getClientRects = () => [{}];
         document.body.appendChild(modal);
         await vi.advanceTimersByTimeAsync(500);
         modal.remove();
@@ -366,7 +370,58 @@ describe('Next on the missing-material tabs', () => {
         expect(label()).toBe('Next ▸Cheese· 1 of 1');
         expect(next().textContent).toContain('5 of these already on order');
         await press();
+        expect(armedQuantity()).toBe(7);
+        expect(next().title).toContain('5 of these are already on order; Next fills the other 7.');
+        // The tab's badge and a plain click on it are the whole shortfall, as before
+        expect(tabFor(CHEESE).getAttribute('data-missing-quantity')).toBe('12');
+        tabFor(CHEESE).click();
         expect(armedQuantity()).toBe(12);
+    });
+
+    test('the amount is worked out again when the form is filled', async () => {
+        state.listings = [order(CHEESE, 5)];
+        await open([{ itemHrid: CHEESE, count: 12 }]);
+        await press();
+        // Three of the order filled and are in the bag: two are still coming, nine are short
+        state.listings = [order(CHEESE, 5, { filledQuantity: 3 })];
+        setMissing(CHEESE, 9);
+        expect(armedQuantity()).toBe(7);
+        // Cancelled: nothing is coming
+        state.listings = [];
+        expect(armedQuantity()).toBe(9);
+    });
+
+    test('a line an order comes to cover during the wait is not opened, and the control moves on', async () => {
+        await open();
+        next().click();
+        state.listings = [order(ESSENCE, 71000)];
+        await vi.advanceTimersByTimeAsync(500);
+        expect(state.opened).toEqual([]);
+        expect(armedQuantity()).toBe(0);
+        expect(label()).toBe('Next ▸Cheese· 1 of 2');
+    });
+
+    test('an empty or unseen leftover window does not block a press', async () => {
+        const empty = document.createElement('div');
+        empty.className = 'Modal_modalContainer__z';
+        empty.getClientRects = () => [{}];
+        const unseen = document.createElement('div');
+        unseen.className = 'Modal_modalContainer__w';
+        unseen.appendChild(document.createElement('div'));
+        unseen.getClientRects = () => [];
+        document.body.append(empty, unseen);
+        await open();
+        await press();
+        expect(state.opened).toHaveLength(1);
+    });
+
+    test('the form setting names Next too', async () => {
+        const { settingsGroups } = await import('../../core/settings-schema.js');
+        const setting = Object.values(settingsGroups)
+            .map((group) => group.settings?.market_consumableBuyOpenRecommended)
+            .find(Boolean);
+        expect(setting.label).toContain('Missing Mats Next');
+        expect(setting.help).toContain('Missing Mats Next');
     });
 
     test('an order the bill was already netted by is not counted twice', async () => {
@@ -374,6 +429,8 @@ describe('Next on the missing-material tabs', () => {
         await open([{ itemHrid: CHEESE, count: 300, onOrder: 400 }]);
         expect(label()).toBe('Next ▸Cheese· 1 of 1');
         expect(next().textContent).not.toContain('already on order');
+        await press();
+        expect(armedQuantity()).toBe(300);
     });
 
     test('+0 and +10 of one item are two lines, each opened at its own level and matched to its own order', async () => {
