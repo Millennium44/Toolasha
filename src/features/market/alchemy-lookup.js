@@ -46,8 +46,7 @@ import {
     bonusSourcesOf,
     sourceSupply,
 } from './alchemy-instead-of-buying.js';
-import { boundAlchemyHour } from './alchemy-hour-bound.js';
-import { HELD_STOCK_HOURS } from '../../utils/held-stock.js';
+import { boundHeldHour } from './alchemy-hour-bound.js';
 import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
@@ -420,22 +419,20 @@ export function computeUseIt(itemHrid, deps) {
                 .filter((line) => line.role === 'self' && line.kept !== false)
                 .reduce((sum, line) => sum + line.units, 0);
             const rate = evaluation.clockActionsPerHour;
-            const used = rate * Math.max(0, evaluation.bulk - returned);
-            // What a copy bought costs over one of yours, and the copies an hour at `pace` has to buy
-            const premium = atHeld && itemAsk !== null ? itemAsk - itemSell : 0;
-            const boughtAt = (pace) => Math.max(0, used * pace - stock / HELD_STOCK_HOURS);
-            const bound = boundAlchemyHour({
-                perHourAt: (pace) => evaluation.netPerHour * pace - premium * boughtAt(pace),
+            const bound = boundHeldHour({
+                full: evaluation.netPerHour,
                 itemHrid,
-                used,
+                used: rate * Math.max(0, evaluation.bulk - returned),
                 held: stock,
+                // What a copy bought costs over one of yours
+                premium: atHeld && itemAsk !== null ? itemAsk - itemSell : 0,
                 ...(deps.supplyOf ? tradedByChoices(result, evaluation.lines, rate) : {}),
                 supplyOf: deps.supplyOf ?? null,
             });
             return {
                 netPerHour: bound.perHour,
                 ...(bound.supply ? { supply: bound.supply } : {}),
-                ...(premium > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 ? { buysCopies: true } : {}),
+                ...(bound.buysCopies ? { buysCopies: true } : {}),
             };
         };
         // What an hour of one setup sells, and has to buy besides the item itself, under the choices made

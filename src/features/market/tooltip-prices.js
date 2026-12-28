@@ -11,7 +11,15 @@ import profitCalculator from './profit-calculator.js';
 import { calculateTooltipCraftProfit, tooltipScrollSignature } from './tooltip-tile-scrolls.js';
 import { tileScrollMarker, tileScrollTitle } from '../actions/tile-scrolls.js';
 import alchemyProfitCalculator from './alchemy-profit-calculator.js';
-import { boundResultHour, volumeItemsOf } from './alchemy-hour-bound.js';
+import {
+    BOUGHT_COPIES_NOTE,
+    boundHeldHour,
+    boundResultHour,
+    boundSellRouteHour,
+    copyPremium,
+    tradedByResult,
+    volumeItemsOf,
+} from './alchemy-hour-bound.js';
 import {
     capProfitRateCached,
     hasMeasuredVolume,
@@ -180,6 +188,13 @@ const INSTEAD_SECTION_CLASS = 'mwi-alchemy-instead';
 
 /** How long a hover rests on an item before the volumes its figures read are looked up */
 const VOLUME_DWELL_MS = 250;
+
+/** A self-use line's hourly figure as printed: the word alone for a rarely sold item */
+function selfUseHourText(bound, lowerBound) {
+    if (bound.perHour === null) return bound.supply.label;
+    const held = bound.supply ? ` (${bound.supply.label})` : '';
+    return `${lowerBound}${formatKMB(bound.perHour)}/hr${held}`;
+}
 
 /** The "Instead of selling" section's class */
 const SELLING_SECTION_CLASS = 'mwi-alchemy-instead-selling';
@@ -1711,12 +1726,12 @@ class TooltipPrices {
                 '',
                 SELLING_SECTION_CLASS
             );
-            div.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser);
+            div.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser, itemHrid);
             tooltipText.appendChild(div);
             const figures = routes.map((route) => ({ result: route.result }));
             this.warmVolumes(tooltipElement, div, volumeItemsOf(figures), () => {
                 const drawn = document.createElement('div');
-                drawn.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser);
+                drawn.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser, itemHrid);
                 // Only the alchemy lines: the craft lines added since stay where they are
                 for (const line of drawn.querySelectorAll('[data-selling-action]')) {
                     div.querySelector(`[data-selling-action="${line.dataset.sellingAction}"]`)?.replaceWith(line);
@@ -1733,9 +1748,10 @@ class TooltipPrices {
      * @param {Array<Object>} routes - From `liveSellRoutes`, best margin first
      * @param {boolean} [divided=true] - Draw the rule above the first line
      * @param {Object|null} [bestLoser] - With no winning route, the best action that lost to selling
+     * @param {string|null} [itemHrid] - The item sold, whose copies beyond your own are charged at the buy price
      * @returns {string}
      */
-    buildInsteadOfSellingHTML(sellValue, routes, divided = true, bestLoser = null) {
+    buildInsteadOfSellingHTML(sellValue, routes, divided = true, bestLoser = null, itemHrid = null) {
         if (!routes.length && !bestLoser) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
         let html =
@@ -1753,17 +1769,20 @@ class TooltipPrices {
             parts.push(`${perUnit}/unit`);
             // Per hour of alchemy, like the "Instead of buying" figure: over the gold rate when one is charged
             const fullGain = route.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
-            // Held to what can be had of the item, your own counted, and to what the outputs sell
-            const bounded = fullGain > 0 && route.result ? boundResultHour(route.result, { perHour: fullGain }) : null;
+            // Copies beyond your own at the buy price, held to what can be had of the item and what the outputs sell
+            const bounded =
+                fullGain > 0
+                    ? boundSellRouteHour(itemHrid ?? route.result?.requirementCosts?.[0]?.itemHrid, route)
+                    : null;
             const gainPerHour = bounded ? bounded.perHour : fullGain;
-            const paced = bounded?.supply && !bounded.supply.rare ? bounded.perHour / fullGain : 1;
+            const pace = bounded?.pace ?? 1;
             const held = bounded?.supply ? ` (${bounded.supply.label})` : '';
             const overRate = route.timeCostPerUnit > 0 ? ' over your gold rate' : '';
             const hourly = gainPerHour > 0 ? `${atLeast}+${formatKMB(gainPerHour)}/hr${overRate}` : '';
             // Before the time value comes off, to read against the other hourly figures and the gold rate itself
             const totalPerHour =
                 overRate && gainPerHour !== null
-                    ? `${atLeast}${formatKMB((((route.margin + route.timeCostPerUnit) * 3600) / route.secondsPerUnit) * paced)}/hr`
+                    ? `${atLeast}${formatKMB(gainPerHour + ((route.timeCostPerUnit * 3600) / route.secondsPerUnit) * pace)}/hr`
                     : '';
             if (hourly && totalPerHour) parts.push(`${totalPerHour} more than selling before time value`);
             if (hourly) parts.push(`${atLeast}${formatKMB(gainPerHour)}/hr of alchemy more than selling${overRate}`);
@@ -1773,6 +1792,7 @@ class TooltipPrices {
             const missing = unpricedNote(route.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
             if (bounded?.supply) parts.push(bounded.supply.detail);
+            if (bounded?.buysCopies) parts.push(BOUGHT_COPIES_NOTE);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
             html += `<div data-selling-action="${route.actionType}" style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
             const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
@@ -3328,9 +3348,15 @@ class TooltipPrices {
                     html += `<div style="opacity: 0.6; font-size: 0.9em; margin-top: 2px;">${line.text}</div>`;
                     continue;
                 }
-                html += `<div style="color: ${line.color};" title="${selfUseTitle()}">• ${line.text}`;
-                if (line.detail) {
-                    html += ` <span style="opacity: 0.7;">${line.detail}</span>`;
+                const bound = line.hour ? boundHeldHour(line.hour) : null;
+                const shown = bound ? { ...line, ...line.print(bound) } : line;
+                const held = [bound?.supply?.detail, bound?.buysCopies ? BOUGHT_COPIES_NOTE : '']
+                    .filter(Boolean)
+                    .map((part) => `\n${escapeAttribute(part)}`)
+                    .join('');
+                html += `<div style="color: ${shown.color};" title="${selfUseTitle()}${held}">• ${shown.text}`;
+                if (shown.detail) {
+                    html += ` <span style="opacity: 0.7;">${shown.detail}</span>`;
                 }
                 html += '</div>';
                 if (line.note) {
@@ -3353,7 +3379,14 @@ class TooltipPrices {
 
         const figures = allProfits.map((result) => ({ result }));
         if (retransmute) figures.push({ result: retransmute.plain, plan: retransmute.plan });
-        this.warmVolumes(tooltipElement, profitDiv, volumeItemsOf(figures), () => {
+        const selfUseItems = selfUseLines.flatMap((line) =>
+            line.hour ? [{ itemHrid: line.hour.itemHrid }, ...line.hour.sells, ...line.hour.buys] : []
+        );
+        const items = [
+            ...volumeItemsOf(figures),
+            ...selfUseItems.map((entry) => ({ itemHrid: entry.itemHrid, level: entry.enhancementLevel || 0 })),
+        ];
+        this.warmVolumes(tooltipElement, profitDiv, items, () => {
             profitDiv.innerHTML = render();
         });
     }
@@ -3476,10 +3509,15 @@ class TooltipPrices {
                 const step = stepPick?.evaluation;
                 if (step) {
                     const lowerBound = step.partlyUnpriced ? '≥' : '';
+                    // Charged at what one costs to get, so no buy premium on top
+                    const hour = this.selfUseHour(itemHrid, stepPick.result, step);
                     lines.push({
-                        text: `Decompose (${keepTag(step.kept)}): ${lowerBound}${formatKMB(step.netPerHour)}/hr`,
+                        hour,
+                        print: (bound) => ({
+                            text: `Decompose (${keepTag(step.kept)}): ${selfUseHourText(bound, lowerBound)}`,
+                            color: step.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(bound.perHour ?? 0),
+                        }),
                         detail: `(${lowerBound}${formatKMB(step.netPerAction)}/action${unpricedTag(step.partlyUnpriced, stepPick.optimized)})`,
-                        color: step.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(step.netPerHour),
                     });
                 }
 
@@ -3490,11 +3528,16 @@ class TooltipPrices {
                         .join(', ');
                     const time = timeReadable(chain.seconds);
                     if (chain.net !== null) {
+                        const text = `Full decompose chain (${keepTag(chain.kept)}): ${chain.partial ? '≥' : ''}${formatKMB(chain.net)}/item`;
+                        const crate = chain.partial ? ', a bonus crate partly unpriced' : '';
                         lines.push({
-                            text: `Full decompose chain (${keepTag(chain.kept)}): ${chain.partial ? '≥' : ''}${formatKMB(chain.net)}/item`,
-                            detail: `(${time}, ${chain.partial ? '≥' : ''}${formatKMB(chain.netPerHour)}/hr${chain.partial ? ', a bonus crate partly unpriced' : ''})`,
+                            hour: this.selfUseChainHour(itemHrid, chain),
+                            print: (bound) => ({
+                                text,
+                                detail: `(${time}, ${selfUseHourText(bound, chain.partial ? '≥' : '')}${crate})`,
+                                color: lineColor(chain.net),
+                            }),
                             note: `collects ${names}`,
-                            color: lineColor(chain.net),
                         });
                     } else {
                         // Some step or output has no price: show what is known, not a net
@@ -3522,10 +3565,15 @@ class TooltipPrices {
                 const held = heldPick?.evaluation;
                 if (held) {
                     const lowerBound = held.partlyUnpriced ? '≥' : '';
+                    const hour = this.selfUseHour(itemHrid, heldPick.result, held);
+                    hour.premium = copyPremium(itemHrid, held.inputValue);
                     lines.push({
-                        text: `Transmute held item (${keepTag(held.kept)}): ${lowerBound}${formatKMB(held.netPerHour)}/hr`,
+                        hour,
+                        print: (bound) => ({
+                            text: `Transmute held item (${keepTag(held.kept)}): ${selfUseHourText(bound, lowerBound)}`,
+                            color: held.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(bound.perHour ?? 0),
+                        }),
                         detail: `(${lowerBound}${formatKMB(held.netPerAction)}/action${unpricedTag(held.partlyUnpriced, heldPick.optimized)})`,
-                        color: held.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(held.netPerHour),
                     });
                 }
             }
@@ -3542,6 +3590,45 @@ class TooltipPrices {
             console.error('[TooltipPrices] Self-use alchemy lines failed:', error);
         }
         return lines;
+    }
+
+    /**
+     * What a self-use step's hour takes from the market and sells, kept outputs aside, for {@link boundHeldHour}.
+     * @param {string} itemHrid - The item put through
+     * @param {Object} result - The calculator result the step ran on
+     * @param {Object} step - Its self-use evaluation (`netPerHour`, `kept`)
+     * @returns {Object}
+     */
+    selfUseHour(itemHrid, result, step) {
+        const traded = tradedByResult(result);
+        const kept = new Set(step.kept || []);
+        const others = (entry) => entry.itemHrid !== itemHrid;
+        return {
+            full: step.netPerHour,
+            itemHrid,
+            used: traded.used,
+            sells: traded.sells.filter((entry) => others(entry) && !kept.has(entry.itemHrid)),
+            buys: traded.buys.filter(others),
+        };
+    }
+
+    /** As {@link selfUseHour} for the whole decompose chain: one top item takes `chain.seconds` */
+    selfUseChainHour(itemHrid, chain) {
+        const items = chain.seconds > 0 ? 3600 / chain.seconds : 0;
+        const kept = new Set(chain.kept || []);
+        return {
+            full: chain.netPerHour,
+            itemHrid,
+            used: items,
+            sells: (chain.terminals || [])
+                .filter((out) => !kept.has(out.itemHrid))
+                .map((out) => ({
+                    itemHrid: out.itemHrid,
+                    unitsPerHour: out.expected * items,
+                    revenuePerHour: (out.value ?? 0) * items,
+                })),
+            buys: [],
+        };
     }
 
     /**

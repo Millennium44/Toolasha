@@ -10,7 +10,10 @@
 import { capProfitRateCached, sellsFromProfitData } from '../../utils/liquidity-cap.js';
 import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 import { retransmutePlanSells } from '../../utils/retransmute-value.js';
-import { sourceSupply } from './alchemy-instead-of-buying.js';
+import { bookPrice, liveSellRoutes, sourceSupply } from './alchemy-instead-of-buying.js';
+import { alchemyBeatsSellingText } from './transmute-beats-selling.js';
+import { effectiveInventory } from '../../utils/inventory-reservations.js';
+import { HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 
 /**
  * A figure held by the supply of its input and by the market for the rest.
@@ -141,4 +144,125 @@ export function volumeItemsOf(figures) {
         }
     }
     return items;
+}
+
+/** The hover's words where an hour charges copies bought beyond your own */
+export const BOUGHT_COPIES_NOTE = 'Your own copies count for a day of running; the rest are charged at your buy price.';
+
+/**
+ * {@link boundAlchemyHour} for a figure that values the input as one of your own copies: the copies your stock does
+ * not give an hour (held, spread over a day) are charged `premium` on top, what buying one costs over that value.
+ * @param {Object} figure - As {@link boundAlchemyHour}, with the figure as `full` per hour at full speed
+ * @param {number} figure.full - The figure at full speed, every copy valued as held
+ * @param {number} [figure.premium=0] - Buy price less the value a held copy is charged at
+ * @param {number} [figure.copies] - Copies an hour at full speed takes; `used` when absent
+ * @returns {{perHour: number|null, supply: Object|null, buysCopies: boolean}}
+ */
+export function boundHeldHour({ full, premium = 0, copies, held, ...figure }) {
+    const stock = held === undefined ? effectiveInventory(figure.itemHrid, figure.level ?? 0) : held;
+    const taken = copies ?? figure.used ?? 0;
+    const boughtAt = (pace) => Math.max(0, taken * pace - stock / HELD_STOCK_HOURS);
+    const bound = boundAlchemyHour({
+        ...figure,
+        held: stock,
+        perHourAt: (pace) => full * pace - premium * boughtAt(pace),
+    });
+    return { ...bound, buysCopies: premium > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 };
+}
+
+/** What buying a +0 copy costs over `value`; 0 where there is no buy price or value to compare */
+export function copyPremium(itemHrid, value) {
+    const ask = bookPrice(itemHrid, 'buy');
+    return ask !== null && value > 0 ? ask - value : 0;
+}
+
+/**
+ * One "Instead of selling" alchemy route's hourly gain: the copies bought beyond your own at the buy price, held to
+ * what can be had of the item and what the outputs sell. The tooltip, the inventory dot and the Bulk Sell hint all
+ * read it. Cached volumes only.
+ * @param {string} itemHrid
+ * @param {Object} route - One of `liveSellRoutes(...).routes`
+ * @returns {{perHour: number|null, supply: Object|null, buysCopies: boolean, pace: number}} `perHour` is over the
+ *   gold rate, null for a rarely sold item or a route with no rate; `pace` is the share of full speed it runs at
+ */
+export function boundSellRouteHour(itemHrid, route) {
+    const full = route?.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
+    const open = { perHour: full, supply: null, buysCopies: false, pace: 1 };
+    if (!(full > 0)) return open;
+    try {
+        const traded = route.result ? tradedByResult(route.result) : { used: 0, sells: [], buys: [] };
+        const bound = boundHeldHour({
+            full,
+            itemHrid,
+            used: traded.used,
+            copies: traded.used || 3600 / route.secondsPerUnit,
+            sells: traded.sells,
+            buys: traded.buys.filter((bought) => bought.itemHrid !== itemHrid),
+            premium: copyPremium(itemHrid, route.sellValue),
+        });
+        return { ...bound, pace: bound.supply && !bound.supply.rare ? bound.supply.pace : 1 };
+    } catch (error) {
+        console.error('[AlchemyHourBound] Bounding the selling route failed for', itemHrid, error);
+        return open;
+    }
+}
+
+/** A hover's figure as printed: null when there is nothing to hold back or change */
+function shownHour(bound, full) {
+    if (!bound.supply && bound.perHour === full) return null;
+    const perHour = bound.perHour > 0 ? bound.perHour : null;
+    return { perHour, label: bound.supply?.label ?? '' };
+}
+
+/**
+ * The inventory dot's and Bulk Sell's line for a win from `alchemyBeatsSelling`, its hourly figure the tooltip's.
+ * Which items win is decided there and is not changed here. A rarely sold item gets no figure.
+ * @param {string} itemHrid
+ * @param {{gainPerHour: number, actionType: string}} win
+ * @returns {string}
+ */
+export function beatsSellingHourText(itemHrid, win) {
+    let shown = null;
+    try {
+        const route = (liveSellRoutes(itemHrid)?.routes || []).find(
+            (one) => one.actionType === win.actionType && one.margin === win.gainPerUnit
+        );
+        if (route) shown = shownHour(boundSellRouteHour(itemHrid, route), win.gainPerHour);
+    } catch (error) {
+        console.error('[AlchemyHourBound] Bounding the hint failed for', itemHrid, error);
+    }
+    return shown
+        ? alchemyBeatsSellingText(shown.perHour, win.actionType, shown.label)
+        : alchemyBeatsSellingText(win.gainPerHour, win.actionType);
+}
+
+/**
+ * A craft or enhance dot route's gain per hour, held to what can be had of the held item and what the product
+ * sells. Cached volumes only.
+ * @param {string} itemHrid - The held item
+ * @param {Object} route - From `settleCraftDotRoutes`
+ * @param {number} gainPerHour - `craftRouteGainPerHour(route)`
+ * @returns {{perHour: number|null, label: string}} `perHour` is null for a rarely sold item
+ */
+export function boundCraftRouteHour(itemHrid, route, gainPerHour) {
+    try {
+        const products = 3600 / route.secondsPerProduct;
+        const bound = boundAlchemyHour({
+            perHourAt: (pace) => gainPerHour * pace,
+            itemHrid,
+            used: (route.heldUnitsPerProduct ?? 1) * products,
+            sells: [
+                {
+                    itemHrid: route.productHrid,
+                    enhancementLevel: route.level || 0,
+                    unitsPerHour: products,
+                    revenuePerHour: (route.productSale || 0) * products,
+                },
+            ],
+        });
+        return { perHour: bound.perHour, label: bound.supply?.label ?? '' };
+    } catch (error) {
+        console.error('[AlchemyHourBound] Bounding the craft route failed for', itemHrid, error);
+        return { perHour: gainPerHour, label: '' };
+    }
 }

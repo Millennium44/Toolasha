@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
     realCapes: false,
     marketData: null,
     gameMode: 'standard',
+    inventory: [],
     game: null,
 }));
 
@@ -32,7 +33,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => state.game.itemDetailMap[hrid] ?? null,
         getSkills: () => [{ skillHrid: '/skills/alchemy', level: 100 }],
         getEquipment: () => new Map(),
-        getInventory: () => [],
+        getInventory: () => state.inventory,
         getActionDrinkSlots: () => [],
         getHouseRooms: () => new Map(),
         getCommunityBuffLevel: () => 0,
@@ -79,10 +80,14 @@ const { default: containers } = await import('./expected-value-calculator.js');
 const { computeGetIt, computeUseIt } = await import('./alchemy-lookup.js');
 const { itemCandidates, lookupMarketPricing, sourceSupply, clearInsteadCache } =
     await import('./alchemy-instead-of-buying.js');
-const { boundResultHour } = await import('./alchemy-hour-bound.js');
+const { beatsSellingHourText, boundCraftRouteHour, boundResultHour, boundSellRouteHour } =
+    await import('./alchemy-hour-bound.js');
+const { alchemyBeatsSelling } = await import('./transmute-beats-selling.js');
+const { liveSellRoutes } = await import('./alchemy-instead-of-buying.js');
 const { default: marketLiquidity } = await import('../planner/market-liquidity.js');
 const { clearRetransmuteCaches } = await import('../../utils/retransmute-value.js');
 const { formatKMB } = await import('../../utils/formatters.js');
+const { default: selfUseWanted } = await import('./self-use-wanted.js');
 
 const SWORD = '/items/cheese_sword';
 const CHEESE = '/items/cheese';
@@ -128,6 +133,7 @@ beforeEach(() => {
     };
     state.gameMode = 'standard';
     state.marketData = null;
+    state.inventory = [];
     state.settings = {
         itemTooltip_multiActionProfit: true,
         itemTooltip_instead: true,
@@ -460,5 +466,183 @@ describe('the Lookup\'s "Get it" and supply', () => {
         expect(getIt(100, () => 100_000).rows.every((row) => !row.supply)).toBe(true);
         volumes = { [EYE]: 10_000_000, [OTHER]: 10_000_000 };
         expect(getIt().rows.map((row) => row.sourceHrid)).toEqual([EYE, OTHER]);
+    });
+});
+
+const stack = (itemHrid, count, enhancementLevel = 0) => ({
+    itemHrid,
+    count,
+    enhancementLevel,
+    itemLocationHrid: '/item_locations/inventory',
+});
+const GOLD = 'actionPanel_craftingPlanGoldPerHour';
+
+describe('"Instead of selling", the dot and the Bulk Sell hint', () => {
+    // A priced crate, so no figure is partial (a partial one gets no dot at all)
+    beforeEach(() => {
+        state.books[CRATE] = { ask: 100, bid: 90 };
+    });
+    const busy = () => {
+        volumes = { [EYE]: 10_000_000, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+    };
+    const route = () => {
+        clearInsteadCache();
+        state.settings[GOLD] = 1000;
+        return liveSellRoutes(EYE).routes.find((one) => one.actionType === 'transmute');
+    };
+    const section = async () => {
+        const el = tooltip();
+        await tooltipPrices.injectInsteadOfSellingDisplay(el, EYE, 'Eye');
+        return el.querySelector('[data-selling-action="transmute"]');
+    };
+    const full = (one) => (one.margin * 3600) / one.secondsPerUnit;
+
+    test('copies beyond your own are charged at the buy price; a stack is not, enhanced copies do not count', async () => {
+        busy();
+        const one = route();
+        const premium = 1000 - one.sellValue;
+        const used = 3600 / one.secondsPerUnit;
+        const bought = boundSellRouteHour(EYE, one);
+        expect(premium).toBeGreaterThan(0);
+        expect(bought.perHour).toBeCloseTo(full(one) - premium * used, -1);
+        const line = await section();
+        expect(line.textContent).toContain(`+${formatKMB(bought.perHour)}/hr over your gold rate`);
+        expect(line.title).toContain('charged at your buy price');
+
+        state.inventory = [stack(EYE, 1_000_000, 5)];
+        expect(boundSellRouteHour(EYE, one).perHour).toBeCloseTo(bought.perHour, 3);
+        state.inventory = [stack(EYE, 1_000_000)];
+        expect(boundSellRouteHour(EYE, one)).toMatchObject({ buysCopies: false, supply: null });
+        expect(boundSellRouteHour(EYE, one).perHour).toBeCloseTo(full(one), 3);
+    });
+
+    test('the dot and the hint read the tooltip figure and word, and ask the history for nothing', async () => {
+        volumes = { [EYE]: 960, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const one = route();
+        const win = alchemyBeatsSelling(EYE);
+        expect(win.gainPerHour).toBeCloseTo(full(one), 3);
+        const shown = boundSellRouteHour(EYE, one);
+        expect(shown.supply.label).toBe('buy-capped');
+        const text = beatsSellingHourText(EYE, win);
+        expect(text).toBe(
+            `Transmuting beats selling: +${formatKMB(shown.perHour)}/hr over your gold rate (buy-capped)`
+        );
+        expect(window.Toolasha.Actions.marketLiquidity.dailyVolume).not.toHaveBeenCalled();
+        const line = await section();
+        expect(line.textContent).toContain(`+${formatKMB(shown.perHour)}/hr over your gold rate`);
+
+        volumes[EYE] = 1;
+        expect(beatsSellingHourText(EYE, win)).toBe('Transmuting beats selling (rarely sold)');
+        expect((await section()).textContent).not.toContain('/hr');
+
+        delete volumes[EYE];
+        state.marketData = { [EYE]: { 0: { v: 0 } }, [GEM]: { 0: { v: 5 } } };
+        expect(beatsSellingHourText(EYE, win)).toContain('(volume not known yet)');
+    });
+
+    test('with the setting off nothing is capped or marked; an Iron Cow gets no line at all', () => {
+        volumes = { [EYE]: 1 };
+        state.settings.profitCalc_liquidityCap = false;
+        const one = route();
+        state.inventory = [stack(EYE, 1_000_000)];
+        expect(boundSellRouteHour(EYE, one).supply).toBeNull();
+        expect(beatsSellingHourText(EYE, alchemyBeatsSelling(EYE))).not.toContain('(');
+        state.settings.profitCalc_liquidityCap = true;
+        state.gameMode = 'ironcow';
+        expect(alchemyBeatsSelling(EYE)).toBeNull();
+        expect(boundSellRouteHour(EYE, one).supply).toBeNull();
+    });
+});
+
+describe('the craft dot per hour', () => {
+    const route = (over = {}) => ({
+        kind: 'craft',
+        productHrid: SWORD,
+        level: 0,
+        productSale: 900,
+        heldUnitsPerProduct: 2,
+        secondsPerProduct: 36,
+        ...over,
+    });
+
+    test('is held by the product it sells, at its own level, and by the item it uses', () => {
+        volumes = { [EYE]: 10_000_000, [SWORD]: 960, [`${SWORD}+5`]: 10_000_000 };
+        expect(boundCraftRouteHour(EYE, route(), 36_000)).toEqual({ perHour: 3600, label: 'vol-capped' });
+        expect(boundCraftRouteHour(EYE, route({ level: 5 }), 36_000)).toEqual({ perHour: 36_000, label: '' });
+        volumes[EYE] = 1;
+        expect(boundCraftRouteHour(EYE, route({ level: 5 }), 36_000)).toEqual({ perHour: null, label: 'rarely sold' });
+        state.inventory = [stack(EYE, 1_000_000)];
+        expect(boundCraftRouteHour(EYE, route({ level: 5 }), 36_000).perHour).toBe(36_000);
+    });
+
+    test('is left alone with the setting off or for an Iron Cow', () => {
+        volumes = { [EYE]: 1, [SWORD]: 1 };
+        state.settings.profitCalc_liquidityCap = false;
+        expect(boundCraftRouteHour(EYE, route(), 36_000)).toEqual({ perHour: 36_000, label: '' });
+        state.settings.profitCalc_liquidityCap = true;
+        state.gameMode = 'ironcow';
+        expect(boundCraftRouteHour(EYE, route(), 36_000)).toEqual({ perHour: 36_000, label: '' });
+    });
+});
+
+describe('the self-use lines per hour', () => {
+    const BLADE = '/items/blade';
+    const busy = () => {
+        volumes = Object.fromEntries([EYE, GEM, ESSENCE, SWORD, CHEESE, MILK, BLADE].map((h) => [h, 10_000_000]));
+    };
+    beforeEach(() => {
+        // Marked means sold: every output goes to the market
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+        state.books[CRATE] = { ask: 100, bid: 90 };
+    });
+    const selfLines = async (hrid) => {
+        state.settings.itemTooltip_selfUseAlchemy = true;
+        const el = tooltip();
+        await tooltipPrices.injectMultiActionProfitDisplay(el, hrid, 0);
+        return rowsIn(el).filter((row) => /self-use/.test(row));
+    };
+    const held = async () => (await selfLines(EYE)).find((row) => row.includes('Transmute held item'));
+
+    test('"Transmute held item" reads what the Lookup\'s "Your choices" reads, held stack or not', async () => {
+        busy();
+        for (const count of [0, 3, 1_000_000]) {
+            state.inventory = count ? [stack(EYE, count)] : [];
+            const choices = lookupTransmute(() => count).choices;
+            expect(await held()).toContain(`${formatKMB(choices.netPerHour)}/hr`);
+        }
+        volumes[EYE] = 960;
+        state.inventory = [];
+        const slow = lookupTransmute().choices;
+        expect(slow.supply.label).toBe('buy-capped');
+        expect(await held()).toContain(`${formatKMB(slow.netPerHour)}/hr (buy-capped)`);
+        volumes[EYE] = 1;
+        expect(await held()).toContain('rarely sold');
+        expect(await held()).not.toContain('/hr');
+        state.settings.profitCalc_liquidityCap = false;
+        expect(await held()).toContain('/hr');
+        expect(await held()).not.toContain('rarely');
+    });
+
+    test('the decompose and full chain lines are held too, and not for an Iron Cow', async () => {
+        state.game.itemDetailMap[SWORD].equipmentDetail = {};
+        state.game.itemDetailMap[BLADE] = {
+            name: 'Blade',
+            isTradable: true,
+            equipmentDetail: {},
+            alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: SWORD, count: 1 }] },
+        };
+        state.books[BLADE] = { ask: 100, bid: 90 };
+        busy();
+        volumes[CHEESE] = 960;
+        const slow = await selfLines(BLADE);
+        expect(slow.find((row) => row.startsWith('• Full decompose chain'))).toContain('(vol-capped)');
+        volumes[BLADE] = 1;
+        const rare = await selfLines(BLADE);
+        expect(rare.find((row) => row.startsWith('• Decompose'))).toContain('rarely sold');
+        expect(rare.find((row) => row.startsWith('• Decompose'))).not.toContain('/hr');
+        state.gameMode = 'ironcow';
+        expect((await selfLines(BLADE)).join(' ')).not.toMatch(/capped|rarely/);
     });
 });

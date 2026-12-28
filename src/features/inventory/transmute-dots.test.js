@@ -18,6 +18,7 @@ const world = vi.hoisted(() => ({
     loadedListeners: new Set(),
     setup: 'gear-a',
     dmListeners: new Map(),
+    bounded: [],
     priceListeners: new Set(),
 }));
 
@@ -63,6 +64,13 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     itemAlchemyActions: (hrid) => world.actions[hrid] ?? ['transmute'],
     alchemySetupSignature: () => world.setup,
     pricingSignature: () => 'pricing',
+}));
+vi.mock('../market/alchemy-hour-bound.js', () => ({
+    beatsSellingHourText: (hrid) => {
+        world.bounded.push(hrid);
+        return `bounded ${hrid}`;
+    },
+    boundCraftRouteHour: (_hrid, _route, gainPerHour) => ({ perHour: gainPerHour, label: '' }),
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) => {
@@ -112,6 +120,7 @@ beforeEach(() => {
     world.actionOf = {};
     world.actions = {};
     world.calls = 0;
+    world.bounded = [];
     world.providers.clear();
     world.anySettingListeners.clear();
     world.loadedListeners.clear();
@@ -137,6 +146,19 @@ describe('which tiles get a dot', () => {
         expect(dotOf(a)).not.toBeNull();
         expect(dotOf(a).title).toBe('Transmuting beats selling: +2K/hr over your gold rate');
         expect(dotOf(b)).toBeNull();
+    });
+
+    test('drawing the inventory holds nothing to supply; only a hover does', () => {
+        world.gains['/items/gem'] = '2K';
+        const tiles = [tile('gem'), tile('gem'), tile('rock')];
+        grid(...tiles);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        tiles.forEach(provide);
+        expect(world.bounded).toEqual([]);
+        dotOf(tiles[0]).dispatchEvent(new Event('pointerenter'));
+        expect(world.bounded).toEqual(['/items/gem']);
+        expect(dotOf(tiles[0]).title).toBe('bounded /items/gem');
     });
 
     test('an enhanced copy is never dotted', () => {

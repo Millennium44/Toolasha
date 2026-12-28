@@ -90,7 +90,8 @@ import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { blockHeldKey } from '../../utils/action-press.js';
 import connectionState from '../../core/connection-state.js';
-import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
+import { alchemyBeatsSelling } from './transmute-beats-selling.js';
+import { beatsSellingHourText } from './alchemy-hour-bound.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import { serverNow } from '../../core/server-clock.js';
 
@@ -709,7 +710,7 @@ class BulkSellAssistant {
         let text = '';
         try {
             const found = alchemyBeatsSelling(this.current.itemHrid);
-            if (found) text = alchemyBeatsSellingText(found.gainPerHour, found.actionType);
+            if (found) text = beatsSellingHourText(this.current.itemHrid, found);
         } catch (error) {
             console.error('[BulkSellAssistant] Transmute hint failed:', error);
         }
