@@ -32,6 +32,9 @@ vi.mock('../../core/websocket.js', () => ({ default: { on: vi.fn(), off: vi.fn()
 vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, tryGet: async () => null } }));
 vi.mock('../../api/marketplace.js', () => ({ default: { isLoaded: () => false, getPrice: () => null } }));
 
+// A large module: loaded here so that its load does not count against one test's time limit
+const { default: clearRate } = await import('./labyrinth-clear-rate.js');
+
 const ORC = '/monsters/orc';
 const COOKING = '/skills/cooking';
 const LEVEL = 100;
@@ -187,6 +190,22 @@ describe('autoStep', () => {
         expect(autoStep(unread, AUTO).action).toBe('enter');
     });
 
+    test('answers "not measured" where a cleared room cut off from the ground would change the way', () => {
+        // Through the cleared rooms 4 is nearest; were they shut, 1 and 4 would be as far and 1 the lower number
+        const state = draw(`x f f f
+                            f f f f
+                            x f f f
+                            x x x f`);
+        expect(autoStep(state, AUTO)).toEqual({ action: 'stop', idx: 4, why: WALK_STOPS.notMeasured });
+        // One that changes nothing is no reason to stop
+        const beside = draw(`x f f f
+                             f f f f
+                             x f f f
+                             f f f f`);
+        beside.cells[1].level = LEVEL + 1;
+        expect(autoStep(beside, AUTO)).toEqual({ action: 'enter', idx: 4 });
+    });
+
     test('answers "not measured" for a subject without a skip level or a room of no known kind', () => {
         const state = draw(`x f .
                             s . .
@@ -325,6 +344,33 @@ describe('nextStep endings', () => {
         expect(nextStep(state, settings)).toMatchObject({ action: 'stop', why: WALK_STOPS.noRoute });
         state.cells[5].cleared = true;
         expect(nextStep(state, settings).action).toBe('descend');
+        // The game counts a chest nobody has seen yet among those left
+        Object.assign(state.cells[7], { kind: 'treasure', revealed: false });
+        expect(nextStep(state, settings)).toMatchObject({ action: 'stop', why: WALK_STOPS.noRoute });
+    });
+
+    test('nothing but the number of chests is read off a hidden room', () => {
+        const plain = draw(`x f . .
+                            f . . .
+                            . . . .
+                            . . . .`);
+        const known = structuredClone(plain);
+        known.cells.forEach((cell, idx) => {
+            if (cell.revealed) return;
+            Object.assign(cell, {
+                kind: idx % 2 ? 'treasure' : 'combat',
+                subject: ORC,
+                level: 999,
+                chance: 0,
+                seconds: 9,
+            });
+        });
+        for (const held of [{}, { beacon: 0 }]) {
+            Object.assign(plain.held, held);
+            Object.assign(known.held, held);
+            expect(nextStep(known, NEXT)).toEqual(nextStep(plain, NEXT));
+            expect(autoStep(known, AUTO)).toEqual(autoStep(plain, AUTO));
+        }
     });
 
     test('no route: every way out goes through rooms the player will not walk unseen', () => {
@@ -528,6 +574,47 @@ describe('nextStep beacons', () => {
         expect(staged.placed.length).toBeLessThan(6);
     });
 
+    test('a beacon put off for later is brought forward for a hidden room that needs a shroud', () => {
+        const state = draw(DARK, { held: { beacon: 9 } });
+        const settings = { ...NEXT, beaconCount: 1, beaconPlanFor: 5 };
+        const { notes } = nextStep(state, settings);
+        const [now, ...later] = notes.beacons.centers;
+        expect(now.later).toBe(false);
+        const target = later.find((c) => c.later);
+        expect(target).toBeDefined();
+        // The route waits on a room only that later beacon reveals, and the ones for now are used up
+        const need = target.watch.find((idx) => !now.watch.includes(idx) && idx !== 35);
+        const from = beaconRooms(need, 6, 36, 5).find((idx) => idx !== need);
+        state.cells[from].cleared = true;
+        const waiting = {
+            ...notes,
+            route: { ...notes.route, order: [need, 35], shrouds: [need], sights: 0 },
+            beacons: { ...notes.beacons, centers: [target], placed: [now.idx] },
+        };
+        waiting.route.sights = state.cells.filter((c) => c.revealed || c.cleared).length;
+        const step = nextStep({ ...state, notes: waiting }, settings);
+        expect(bare(step)).toEqual({ action: 'beacon', idx: target.idx });
+        expect(step.notes.beacons.placed).toEqual([now.idx, target.idx]);
+    });
+
+    test('works the plan out again when fewer beacons are held than it still has to place', () => {
+        const state = draw(DARK, { held: { beacon: 9 } });
+        const settings = { ...NEXT, beaconCount: 4 };
+        const { notes } = nextStep(state, settings);
+        const planned = notes.beacons.centers.length;
+        expect(planned).toBeGreaterThan(2);
+        state.held.beacon = 2;
+        const short = nextStep({ ...state, notes: { ...notes, beacons: { ...notes.beacons, placed: [] } } }, settings);
+        expect(short.notes.beacons.centers.length).toBeLessThanOrEqual(2);
+        // More in hand than before fills a plan that was cut short, and changes nothing for one that was not
+        const poor = nextStep({ ...state, notes: null }, settings).notes;
+        state.held.beacon = 9;
+        const rich = nextStep({ ...state, notes: { ...poor, beacons: { ...poor.beacons, placed: [] } } }, settings);
+        expect(rich.notes.beacons.centers.length).toBeGreaterThan(poor.beacons.centers.length);
+        const { beacons } = nextStep({ ...state, held: { ...state.held, beacon: 12 }, notes }, settings).notes;
+        expect(beacons.centers).toEqual(notes.beacons.centers);
+    });
+
     test('a floor whose way out is in sight needs none', () => {
         const state = draw(`x f f
                             F F f
@@ -598,6 +685,20 @@ describe('nextStep skipping beacons', () => {
         const first = nextStep(state, SKIP);
         const second = nextStep({ ...state, queue: [first.idx], notes: first.notes }, SKIP);
         expect(bare(second)).toEqual({ action: 'enter', idx: first.idx, why: WALK_QUEUED });
+    });
+
+    test('goes back to beacons when the next room is hidden and needs a shroud, or can never come into sight', () => {
+        const route = (order, shrouds) => {
+            const state = draw(DARK);
+            const { notes } = nextStep(state, SKIP);
+            return { ...state, notes: { ...notes, route: { ...notes.route, order, shrouds } } };
+        };
+        expect(nextStep(route([5, 15], [5]), SKIP).notes.skip).toBe('hidden');
+        // Hidden with nothing queued: no room about to clear will show it
+        const stuck = nextStep(route([5, 15], []), SKIP);
+        expect(stuck.notes.skip).toBe('stuck');
+        expect(stuck.action).toBe('beacon');
+        expect(nextStep({ ...route([5, 15], []), queue: [1] }, SKIP).notes.skip).toBeNull();
     });
 
     test('goes back to beacons for the rest of the floor once the shrouds are used up', () => {
@@ -727,8 +828,7 @@ describe('walkStep', () => {
 });
 
 describe('tilesFor', () => {
-    test('judges every room as buildPathTiles does', async () => {
-        const { default: clearRate } = await import('./labyrinth-clear-rate.js');
+    test('judges every room as buildPathTiles does', () => {
         // Two rooms alike, one of them cleared; an unjudged room; a chest, a cleared chest, hidden rooms, the exit unseen
         const state = draw(`x f f F
                             u u t x

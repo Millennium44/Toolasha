@@ -12,8 +12,8 @@
  *
  * **Next** follows `describeNextStepBase` in `labyrinth-clear-rate.js`, on the same planners. A change there has to be
  * made here too; `labyrinth-run-walkers.test.js` holds this against recorded presses. Not modeled: Auto-path switched
- * off (the route is taken to be drawn again after every reveal), the short wait while it is drawn, and a route gone stale
- * for any reason but a reveal or a supply count.
+ * off (the route is taken to be drawn again after every reveal), the short wait while it is drawn, a setting changed in
+ * the middle of a floor, and a page load, which clears the button's memory.
  *
  * Players also press rooms on the map by hand. That is not simulated: a run where the player did so is walked
  * differently here.
@@ -43,7 +43,8 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
 
 /**
  * @typedef {Object} WalkCell
- * @property {'entrance'|'combat'|'skilling'|'treasure'|'exit'} kind - Read only once the room is revealed; the exit by place
+ * @property {'entrance'|'combat'|'skilling'|'treasure'|'exit'} kind - Read only once the room is revealed; the exit by
+ *   place, and the chests left on the floor by number, as the game gives it
  * @property {string|null} subject - Monster or skill hrid
  * @property {number|null} level - Room level
  * @property {boolean} revealed
@@ -212,21 +213,23 @@ export function autoStep(state, settings) {
     if (!open.length) return cleared[exit] ? { action: 'descend' } : stop(WALK_STOPS.nothingAllowed);
     if (cleared[exit]) return enter(open[0]);
 
-    const far = roomsToExit(board, ground, (idx) => !shown[idx] || allowed(idx));
-    const best = Math.min(...open.map((idx) => far[idx]));
-    if (best === Infinity) return enter(open[0]);
     const hiddenBeside = (idx) => beside(idx, cols, count).filter((nb) => !shown[nb]).length;
     const straight = (idx) => (cols - 1 - (idx % cols)) ** 2 + (Math.floor(exit / cols) - Math.floor(idx / cols)) ** 2;
-    const ranked = open
-        .filter((idx) => far[idx] === best)
-        .sort((a, b) => hiddenBeside(b) - hiddenBeside(a) || straight(a) - straight(b) || a - b);
-    return enter(ranked[0]);
+    const pick = (throughCleared) => {
+        const far = roomsToExit(board, ground, (idx) => (cleared[idx] ? throughCleared : !shown[idx] || allowed(idx)));
+        const best = Math.min(...open.map((idx) => far[idx]));
+        if (best === Infinity) return open[0];
+        return open
+            .filter((idx) => far[idx] === best)
+            .sort((a, b) => hiddenBeside(b) - hiddenBeside(a) || straight(a) - straight(b) || a - b)[0];
+    };
+    // A cleared room not joined to the ground (a shroud's) was never recorded on the automation's way: whether it walks
+    // through one is not known, so where that would change the room there is no answer
+    const idx = pick(true);
+    return idx === pick(false) ? enter(idx) : stop(WALK_STOPS.notMeasured, idx);
 }
 
-/**
- * Rooms still to clear from each room to the exit, the exit not counted. A cleared room apart from the ground (one a
- * shroud cleared) is walked through for nothing; the recordings hold no case of it.
- */
+/** Rooms still to clear from each room to the exit, the exit not counted; a cleared room on the way costs nothing */
 function roomsToExit({ cols, count, exit, cleared }, ground, passable) {
     const far = new Array(count).fill(Infinity);
     far[exit] = 0;
@@ -234,7 +237,7 @@ function roomsToExit({ cols, count, exit, cleared }, ground, passable) {
     while (queue.length) {
         const cur = queue.shift();
         for (const nb of beside(cur, cols, count)) {
-            if (ground.has(nb) || !(cleared[nb] || passable(nb))) continue;
+            if (ground.has(nb) || !passable(nb)) continue;
             const cost = far[cur] + (cleared[nb] ? 0 : 1);
             if (cost >= far[nb]) continue;
             far[nb] = cost;
@@ -643,7 +646,8 @@ function decideNext(ctx, notes) {
         case 'not-pathable':
             return waitOrStop(board, WALK_STOPS.notPathable, idx);
         default: {
-            // The route is done or none could be drawn. With none drawn the way down waits for the chests
+            // The route is done or none could be drawn. With none drawn the way down waits for the chests. The game says how
+            // many are left on the floor, the hidden ones too, so this counts them; where they are stays unread
             const chestsLeft = board.cells.some((cell, i) => cell.kind === 'treasure' && !board.cleared[i]);
             const over = next.code === 'done' || !chestsLeft;
             if (board.cleared[board.exit] && over && !board.queue.length) return { action: 'descend' };
