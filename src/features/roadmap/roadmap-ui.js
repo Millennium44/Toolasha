@@ -9,6 +9,7 @@
  * Nothing is bought, sold or queued here, and a figure that is not known is never written as 0.
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import networthHistory from '../networth/networth-history.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
@@ -18,10 +19,10 @@ import { formatKMB, parseKMB } from '../../utils/formatters.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
 import { pricingInputs } from '../planner/pricing-inputs.js';
-import { liveAdapters, livePricings, planRoadmap } from './roadmap-planner.js';
+import { cachedDailyVolume } from '../planner/market-liquidity.js';
+import { liveAdapters, livePricings, planBasis, planRoadmap } from './roadmap-planner.js';
 import { PLANNED_SKILLS, plannedSkillOf } from './skilling-adapter.js';
 import {
-    applyExclusions,
     excludedIds,
     HISTORY_DAYS,
     loadRoadmapInputs,
@@ -31,18 +32,6 @@ import {
     saveRoadmapInputs,
     sharesFromQueue,
 } from './roadmap-inputs.js';
-
-const COLORS = {
-    hairline: 'rgba(255, 255, 255, 0.10)',
-    card: 'rgba(255, 255, 255, 0.04)',
-    text: GAME_COLORS.text,
-    textDim: GAME_COLORS.textDim,
-    plan: '#7fb0ff',
-    carry: '#b0b0b0',
-    good: '#7fd6a3',
-    bad: '#f0776c',
-    warn: '#ffb020',
-};
 
 /** How often a running plan's clock moves, and how many of those pass between looks at whether a drawn plan is old */
 const TICK_MS = 1000;
@@ -79,10 +68,9 @@ const ENDINGS = {
     'purchases-unpriced': 'Something could be bought, but none of it has a price right now, so nothing was planned.',
     'rates-unpriced': 'None of your planned skills has a known income right now, so nothing could be compared.',
     'no-schedule':
-        'No gathering or production skill to plan. Put one in your action queue, or choose skills above, then plan.',
-    'skills-not-planned':
-        'The skills chosen are not ones the roadmap plans yet. It plans gathering and production skills, not combat, ' +
-        'alchemy or enhancing.',
+        'Nothing to plan. Put milking, foraging or woodcutting in your action queue, or choose one above, then plan.',
+    'skills-not-planned': 'None of the skills chosen is planned. The roadmap plans milking, foraging and woodcutting.',
+    ironCow: 'The roadmap does not plan for an Iron Cow: it has no market, so what you gather never turns into coins.',
     stopped: 'Stopped. Nothing was drawn.',
     changed:
         'Your character, your buffs or the prices changed while it was planning, so the result was thrown away. ' +
@@ -91,6 +79,10 @@ const ENDINGS = {
     'no-inputs': 'Your saved roadmap choices could not be read, so nothing was planned. Reload the page to try again.',
     error: 'Planning failed. See the console.',
 };
+
+/** Said once, under the choices: why the other skills are left out */
+const ONLY_GATHERING =
+    "Only milking, foraging and woodcutting are planned: one hour's trades do not say what other skills can really sell.";
 
 const STALE = {
     moved: 'Your character or the prices have changed since this plan. Plan again before acting on it.',
@@ -169,8 +161,9 @@ function el(tag, text = '', style = {}) {
 
 const line = (text, style = {}) =>
     el('div', text, { marginTop: '3px', minWidth: '0', overflowWrap: 'anywhere', ...style });
-const dim = (text, style = {}) => line(text, { color: COLORS.textDim, fontSize: '11px', ...style });
-const warn = (text) => line(text, { color: COLORS.warn, fontSize: '11px' });
+const dim = (text, style = {}) => line(text, { color: GAME_COLORS.textDim, fontSize: '11px', ...style });
+/** Something to mind, in the full text color: green and red are kept for verdicts */
+const warn = (text) => line(text, { color: GAME_COLORS.text, fontSize: '11px' });
 const heading = (text) => line(text, { fontWeight: 'bold', marginTop: '10px' });
 
 function button(label, onClick, variant = 'quiet') {
@@ -188,10 +181,10 @@ function button(label, onClick, variant = 'quiet') {
 function field(value, width, placeholder = '') {
     const element = el('input', '', {
         width,
-        background: 'rgba(0, 0, 0, 0.35)',
-        border: `1px solid ${COLORS.hairline}`,
+        background: GAME_COLORS.inputBackground,
+        border: `1px solid ${GAME_COLORS.inputBorder}`,
         borderRadius: '3px',
-        color: COLORS.text,
+        color: GAME_COLORS.text,
         fontSize: hasCoarsePointer() ? '16px' : '11px',
         padding: '2px 6px',
     });
@@ -241,11 +234,11 @@ function chart(result) {
 
     const svg = shape('svg', { viewBox: '0 0 320 120', width: '100%', preserveAspectRatio: 'none', role: 'img' });
     svg.style.display = 'block';
-    svg.style.background = COLORS.card;
+    svg.style.background = GAME_COLORS.raised;
     svg.setAttribute('aria-label', 'Net worth gained from today, with the plan and carrying on');
-    svg.appendChild(shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0), stroke: COLORS.hairline }));
+    svg.appendChild(shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0), stroke: GAME_COLORS.border }));
     for (const side of sides) {
-        const color = side === 'plan' ? COLORS.plan : COLORS.carry;
+        const color = side === 'plan' ? GAME_COLORS.text : GAME_COLORS.textDim;
         const upper = days.map((row) => `${x(row.day)},${y(row[side].high)}`);
         const lower = days.map((row) => `${x(row.day)},${y(low(row[side]))}`).reverse();
         svg.appendChild(shape('polygon', { points: [...upper, ...lower].join(' '), fill: color, opacity: '0.22' }));
@@ -266,7 +259,7 @@ function chart(result) {
         const row = el('div', '', {
             display: 'flex',
             justifyContent: 'space-between',
-            color: COLORS.textDim,
+            color: GAME_COLORS.textDim,
             fontSize: '10px',
         });
         row.append(el('span', left), el('span', right));
@@ -280,8 +273,8 @@ function chart(result) {
         edge('today', `day ${Math.round(last)}`)
     );
     const end = days.at(-1);
-    if (planned) wrap.appendChild(line(`With the plan: ${spread(end.plan, signed)}`, { color: COLORS.plan }));
-    wrap.appendChild(line(`Carrying on as now: ${spread(end.carry, signed)}`, { color: COLORS.carry }));
+    if (planned) wrap.appendChild(line(`With the plan: ${spread(end.plan, signed)}`, { color: GAME_COLORS.text }));
+    wrap.appendChild(line(`Carrying on as now: ${spread(end.carry, signed)}`, { color: GAME_COLORS.textDim }));
     return wrap;
 }
 
@@ -297,9 +290,34 @@ function ownedGearKey() {
         .join(',');
 }
 
-/** What a drawn plan rests on, as one string */
+/** What moves before a plan does: the buffs, and everything a price rests on */
 function fingerprint() {
-    return [ambientKey(), pricingInputs(), ownedGearKey()].join('\n');
+    return [ambientKey(), pricingInputs()].join('\n');
+}
+
+/** What the character holds that a plan could have said to buy: a change makes the plan old whatever the prices */
+function heldKey() {
+    const rooms = [...(dataManager.getHouseRooms?.()?.values() || [])]
+        .map((room) => `${room.houseRoomHrid}=${room.level}`)
+        .sort();
+    return `${ownedGearKey()};${rooms.join(',')}`;
+}
+
+/** The recorded net worth for this character, and why there is none when there is none */
+function readHistory(characterId) {
+    if (!config.getSetting('networth') || !config.getSetting('networth_historyChart')) {
+        return { points: null, why: 'off' };
+    }
+    const points = networthHistory.characterId === characterId ? networthHistory.getGrowthHistory() : [];
+    // A loaded history holds at least the reading taken as it loaded
+    return points.length ? { points, why: null } : { points: null, why: 'loading' };
+}
+
+/** Whether something on a purchase's bill is bought on the market and how often it trades was never looked up */
+function unmeasured(purchase) {
+    return (purchase.cost?.lines || []).some(
+        (row) => row.side && row.side !== 'shop' && !cachedDailyVolume(row.itemHrid, row.enhancementLevel || 0)?.known
+    );
 }
 
 class RoadmapView {
@@ -311,6 +329,8 @@ class RoadmapView {
         this.ticks = 0;
         /** Choices saved so far, so a run knows one was saved after it read them */
         this.saves = 0;
+        /** Which reading of the character this is: moved by reset(), not by a run */
+        this.epoch = 0;
         this.onLogin = () => this.reset();
         dataManager.on('character_initialized', this.onLogin);
 
@@ -325,6 +345,8 @@ class RoadmapView {
     reset() {
         if (this.destroyed) return;
         this.token += 1;
+        this.epoch += 1;
+        this.checking = false;
         this._stopTimer();
         this.running = false;
         this.progress = null;
@@ -354,16 +376,20 @@ class RoadmapView {
     }
 
     async _readInputs() {
-        const token = this.token;
+        const epoch = this.epoch;
         let inputs = null;
         try {
             inputs = await loadRoadmapInputs(this.owner);
         } catch (error) {
             console.error('[Roadmap] Reading the saved choices failed:', error);
         }
-        if (!this._current(token)) return;
-        this.inputs = inputs;
-        this.inputsState = inputs ? 'read' : 'unread';
+        // Only a reset() or destroy() drops a reading: a run, or a Stop, leaves it wanted
+        if (this.destroyed || epoch !== this.epoch || dataManager.getCurrentCharacterId() !== this.owner) return;
+        // A save answered first has the newer record
+        if (this.inputsState === 'reading') {
+            this.inputs = inputs;
+            this.inputsState = inputs ? 'read' : 'unread';
+        }
         this._drawControls();
     }
 
@@ -377,10 +403,12 @@ class RoadmapView {
         this.running = true;
         this.startedAt = Date.now();
         this.progress = null;
+        this.restarted = false;
         this.ending = null;
         this.result = null;
         this.stale = null;
         this.run = null;
+        this.checking = false;
         this._draw();
         this._startTimer();
         try {
@@ -433,32 +461,41 @@ class RoadmapView {
         const state = captureAccountState();
         const stamp = ambientKey();
         if (!state || state.characterId !== this.owner) return this._end('not-loaded');
-        const points = networthHistory.characterId === this.owner ? networthHistory.getGrowthHistory() : null;
-        const planned = planInputs(state, inputs, { points });
-        const basis = fingerprint();
-        const result = await planRoadmap(planned.state, liveAdapters(), {
+        const history = readHistory(this.owner);
+        const planned = planInputs(state, inputs, { points: history.points });
+        const seen = fingerprint();
+        const held = heldKey();
+        const options = {
             horizonHours: planned.horizonHours,
             pricings: livePricings(),
+            excluded: planned.excluded,
+        };
+        const result = await planRoadmap(planned.state, liveAdapters(), {
+            ...options,
             stamp,
-            filter: (purchases) => applyExclusions(purchases, planned.excluded),
             stopped: () => token !== this.token,
             onProgress: (progress) => {
                 if (token !== this.token) return;
                 this.progress = progress;
+                // 0 is the planner starting over, on prices that moved
+                if (progress.done === 0) this.restarted = true;
                 this._drawProgress();
             },
         });
         return {
             result,
             run: {
-                basis,
+                seen,
+                held,
+                state: planned.state,
+                options,
+                history: history.why,
                 saves,
                 at: Date.now(),
                 income: planned.state.otherIncomePerDay,
                 incomeWhy: planned.incomeWhy,
                 shares: planned.state.schedule.shares,
                 sharesFrom: planned.sharesFrom,
-                ironcow: String(state.gameMode || '').includes('ironcow'),
             },
         };
     }
@@ -511,16 +548,35 @@ class RoadmapView {
         this._checkStale();
     }
 
-    _checkStale() {
-        if (!this.run || this.stale === 'moved') return;
-        let now = null;
+    /**
+     * Whether the drawn plan still holds. Gear or a room bought since makes it old at once. Anything else that moved
+     * makes it old only when what the plan rests on moved with it, which is worked out once per change.
+     */
+    async _checkStale() {
+        const { run, result, token } = this;
+        if (!run || this.stale === 'moved' || this.checking) return;
         try {
-            now = fingerprint();
+            if (heldKey() !== run.held) {
+                this._moved();
+                return;
+            }
+            const seen = fingerprint();
+            if (seen === run.seen) return;
+            run.seen = seen;
+            this.checking = true;
+            const basis = result.basis ? await planBasis(run.state, liveAdapters(), run.options) : null;
+            if (!this._current(token) || this.run !== run) return;
+            if (!result.basis || basis !== result.basis) this._moved();
         } catch (error) {
+            // Another character: the next tick starts clean
+            if (error?.problem === 'character') return;
             console.error('[Roadmap] Looking at whether the plan is old failed:', error);
-            return;
+        } finally {
+            if (this.run === run) this.checking = false;
         }
-        if (now === this.run.basis) return;
+    }
+
+    _moved() {
         this.stale = 'moved';
         this._drawStale();
     }
@@ -574,6 +630,7 @@ class RoadmapView {
         const root = this.controlsEl;
         root.replaceChildren();
         root.appendChild(dim('What to buy so your net worth grows the most. It only suggests: nothing is bought.'));
+        root.appendChild(dim(ONLY_GATHERING));
         if (this.inputsState === 'reading') {
             root.appendChild(dim('Reading your choices…'));
             return;
@@ -589,7 +646,7 @@ class RoadmapView {
             console.error('[Roadmap] Drawing the choices failed:', error);
             root.appendChild(warn('The choices could not be drawn.'));
         }
-        if (this.saveNotice) root.appendChild(line(this.saveNotice, { color: COLORS.bad }));
+        if (this.saveNotice) root.appendChild(line(this.saveNotice, { color: GAME_COLORS.bad }));
     }
 
     _drawSkillsControl(root) {
@@ -597,11 +654,13 @@ class RoadmapView {
         const shares = picked ?? sharesFromQueue(dataManager.getCurrentActions());
         const names = Object.entries(shares)
             .filter(([, share]) => share > 0)
-            .map(([type, share]) => `${skillName(type)} ${Math.round(share * 100)}%`);
+            .map(([type, share]) => {
+                const left = plannedSkillOf(type) ? '' : ' (not planned)';
+                return `${skillName(type)} ${Math.round(share * 100)}%${left}`;
+            });
         const label = el('span', '', { minWidth: '0', overflowWrap: 'anywhere' });
         label.textContent =
-            `Skills (${picked ? 'your choice' : 'from your queue'}): ` +
-            (names.length ? names.join(', ') : 'none to plan');
+            `Skills (${picked ? 'your choice' : 'from your queue'}): ` + (names.length ? names.join(', ') : 'none');
         root.appendChild(
             rowOf(
                 label,
@@ -633,7 +692,7 @@ class RoadmapView {
         }
         root.appendChild(grid);
         root.appendChild(dim(`Share of the day for up to ${MAX_SKILLS} skills.`));
-        const problem = el('div', '', { color: COLORS.bad, fontSize: '11px' });
+        const problem = el('div', '', { color: GAME_COLORS.bad, fontSize: '11px' });
         const save = button('Save skills', () => {
             const value = {};
             for (const [type, input] of boxes) {
@@ -682,7 +741,7 @@ class RoadmapView {
         root.appendChild(dim('What comes in besides the planned skills: combat, tasks, trading. Coins a day.'));
         const input = field(known(typed) ? formatKMB(typed) : '', '110px', '1.2M');
         input.dataset.roadmapIncome = '1';
-        const problem = el('div', '', { color: COLORS.bad, fontSize: '11px' });
+        const problem = el('div', '', { color: GAME_COLORS.bad, fontSize: '11px' });
         const save = button('Save income', () => {
             const value = parseKMB(input.value);
             if (!(value >= 0) || !known(value)) {
@@ -706,7 +765,7 @@ class RoadmapView {
         root.replaceChildren();
         this.progressEl = null;
         if (this.running) {
-            this.progressEl = el('span', '', { color: COLORS.textDim, minWidth: '0' });
+            this.progressEl = el('span', '', { color: GAME_COLORS.textDim, minWidth: '0' });
             root.appendChild(
                 rowOf(
                     button('Stop', () => this.stop()),
@@ -726,8 +785,10 @@ class RoadmapView {
     _drawProgress() {
         if (!this.progressEl) return;
         const seconds = Math.floor((Date.now() - this.startedAt) / 1000);
-        const done = this.progress ? `, ${this.progress.done} of ${this.progress.of} sets of prices done` : '';
-        this.progressEl.textContent = `Planning… ${seconds}s${done}`;
+        let done = '';
+        if (this.progress?.done) done = `, ${this.progress.done} of ${this.progress.of} sets of prices done`;
+        const again = this.restarted ? ' Prices changed, starting again.' : '';
+        this.progressEl.textContent = `Planning… ${seconds}s${done}.${again}`;
     }
 
     _drawOutput() {
@@ -739,14 +800,16 @@ class RoadmapView {
         if (this.running) return;
         if (this.ending) {
             const bad = this.ending === 'error' || this.ending === 'no-inputs';
-            root.appendChild(line(ENDINGS[this.ending], { marginTop: '8px', color: bad ? COLORS.bad : COLORS.warn }));
+            root.appendChild(
+                line(ENDINGS[this.ending], { marginTop: '8px', color: bad ? GAME_COLORS.bad : GAME_COLORS.text })
+            );
         }
         if (this.result) {
             try {
                 this._drawResult(root);
             } catch (error) {
                 console.error('[Roadmap] Drawing the plan failed:', error);
-                root.appendChild(line('The plan could not be drawn. See the console.', { color: COLORS.bad }));
+                root.appendChild(line('The plan could not be drawn. See the console.', { color: GAME_COLORS.bad }));
             }
         }
         root.appendChild(this.excludedEl);
@@ -784,14 +847,16 @@ class RoadmapView {
         const { result, run } = this;
         const days = Math.round(result.horizonHours / 24);
 
-        this.staleEl = line('', { color: COLORS.warn, marginTop: '6px', fontWeight: 'bold' });
+        this.staleEl = line('', { color: GAME_COLORS.text, marginTop: '6px', fontWeight: 'bold' });
         root.appendChild(this.staleEl);
         this._drawStale();
         this.ageEl = dim('');
         root.appendChild(this.ageEl);
         this._drawAge();
 
-        this._drawHeadline(root, result, days);
+        this._drawHeadline(root, result, days, run);
+        // Nothing was read for an Iron Cow: there is nothing more to say
+        if (result.status === 'ironCow') return;
         this._drawBuffs(root, result);
         const drawn = chart(result);
         if (drawn) root.appendChild(drawn);
@@ -808,49 +873,54 @@ class RoadmapView {
         this._drawCounted(root, result, run);
     }
 
-    _drawHeadline(root, result, days) {
+    _drawHeadline(root, result, days, run) {
         const { status, gain } = result;
-        if (status === 'plan') {
-            root.appendChild(
-                line(`By day ${days} the plan ends ${spread(gain.netWorth, signed)} ahead of carrying on.`, {
-                    fontWeight: 'bold',
-                    fontSize: '13px',
-                    color: COLORS.good,
-                    marginTop: '8px',
-                })
-            );
-            root.appendChild(dim(`At your prices ${signed(gain.netWorth.mid)}. Ahead under every set of prices.`));
+        const head = (text, color = GAME_COLORS.text) =>
+            root.appendChild(line(text, { fontWeight: 'bold', fontSize: '13px', color, marginTop: '8px' }));
+        const incomes = run.income?.high > run.income?.low;
+        const tried = incomes ? 'every set of prices and level of other income tried' : 'every set of prices tried';
+        const rooms = () =>
             root.appendChild(
                 dim(`Leaving out what goes into house rooms, which cannot be sold: ${spread(gain.sellable, signed)}.`)
             );
-            if (gain.bandsOverlap) {
-                root.appendChild(
-                    dim(
-                        'The two bands overlap because a week of low prices lowers both lines. Compared price for ' +
-                            'price, the plan is ahead.'
-                    )
-                );
-            }
-        } else if (status === 'no-clear-gain') {
-            root.appendChild(
-                line(`No clear gain in ${days} days.`, { fontWeight: 'bold', color: COLORS.warn, marginTop: '8px' })
+
+        if (status === 'plan') {
+            head(
+                `By day ${days} the plan ends ${spread(gain.netWorth, signed)} ahead of carrying on.`,
+                GAME_COLORS.good
             );
+            root.appendChild(dim(`At your prices ${signed(gain.netWorth.mid)}. Ahead under ${tried}.`));
+            rooms();
+        } else if (status === 'not-paid-back') {
+            head(`The purchases do not earn back their price in ${days} days.`);
             root.appendChild(
-                dim(`Against carrying on, the plan ends ${spread(gain.netWorth, signed)} across the prices tried.`)
+                dim(
+                    `Net worth still ends ${spread(gain.netWorth, signed)} ahead, because a house room counts at ` +
+                        'what it cost.'
+                )
+            );
+            rooms();
+        } else if (status === 'no-clear-gain') {
+            head(`No clear gain in ${days} days.`);
+            root.appendChild(
+                dim(`Against carrying on, the plan ends ${spread(gain.netWorth, signed)} across ${tried}.`)
             );
         } else if (status === 'out-of-reach') {
             const { coins: forCoins = 0, level = 0 } = result.outOfReach || {};
             const waits = [];
             if (forCoins) waits.push(`${forCoins} wait for coins`);
             if (level) waits.push(`${level} wait for a skill level`);
-            root.appendChild(
-                line(`Nothing can be bought within ${days} days: ${waits.join(', ') || 'out of reach'}.`, {
-                    color: COLORS.warn,
-                    marginTop: '8px',
-                })
-            );
+            head(`Nothing can be bought within ${days} days: ${waits.join(', ') || 'out of reach'}.`);
         } else {
-            root.appendChild(line(ENDINGS[status] || `No plan (${status}).`, { color: COLORS.warn, marginTop: '8px' }));
+            root.appendChild(line(ENDINGS[status] || `No plan (${status}).`, { marginTop: '8px' }));
+        }
+        if ((status === 'plan' || status === 'not-paid-back') && gain.bandsOverlap) {
+            root.appendChild(
+                dim(
+                    'The two bands overlap because lower prices or less other income lower both lines. Compared like ' +
+                        'for like, the plan is ahead.'
+                )
+            );
         }
     }
 
@@ -871,6 +941,7 @@ class RoadmapView {
         const groups = { next: [], then: [], later: [] };
         for (const step of result.steps) (groups[step.group] || groups.later).push(step);
         const clear = result.status === 'plan';
+        const rest = result.status === 'not-paid-back' ? 'The rest of the plan, not advised' : 'Compared, not advised';
 
         root.appendChild(heading('Buy next'));
         if (groups.next.length) {
@@ -880,25 +951,27 @@ class RoadmapView {
             root.appendChild(warn(`Nothing yet. ${why}`));
         }
         if (groups.then.length) {
-            root.appendChild(heading(clear ? 'Then, in any order' : 'Compared, not advised: any order'));
+            root.appendChild(heading(clear ? 'Then, in any order' : `${rest}: any order`));
             root.appendChild(dim('Their order changes the result by 1% at most.'));
             for (const step of groups.then) root.appendChild(this._step(step, result, days));
         }
         if (groups.later.length) {
-            root.appendChild(heading(clear ? 'Later, if prices hold' : 'Compared, not advised'));
+            root.appendChild(heading(clear ? 'Later, if prices hold' : rest));
             for (const step of groups.later) root.appendChild(this._step(step, result, days));
         }
     }
 
     _step(step, result, days) {
         const { purchase } = step;
+        const clear = result.status === 'plan';
         const card = el('div', '', {
-            background: COLORS.card,
+            background: GAME_COLORS.box,
+            border: `1px solid ${GAME_COLORS.border}`,
             borderRadius: '4px',
             padding: '5px 7px',
             marginTop: '5px',
             minWidth: '0',
-            borderLeft: step.group === 'next' ? `3px solid ${COLORS.good}` : `3px solid ${COLORS.hairline}`,
+            borderLeft: `3px solid ${clear && step.group === 'next' ? GAME_COLORS.good : GAME_COLORS.border}`,
         });
         card.dataset.roadmapStep = step.id;
 
@@ -911,7 +984,7 @@ class RoadmapView {
         if (known(cost?.mid) && cost.mid < 0) costText = `brings in ${coins(-cost.mid)} once the old one is sold`;
         else if (!known(cost?.mid)) costText = `price ${coins(purchase.cost?.coins)}`;
         title.appendChild(el('span', costText));
-        title.appendChild(el('span', dayText(step.day, days), { color: COLORS.textDim }));
+        title.appendChild(el('span', dayText(step.day, days), { color: GAME_COLORS.textDim }));
         card.appendChild(title);
 
         // Why
@@ -919,21 +992,23 @@ class RoadmapView {
         const serves = wearers ? skillName(wearers) : (purchase.wearers || []).map(skillName).join(', ');
         const what = purchase.kind === 'room' ? 'House room' : 'Gear';
         card.appendChild(dim(`${what} for ${serves || 'your skills'}.`));
-        const better = known(step.worth?.mid) && step.worth.mid >= 0;
+        const worse = known(step.worth?.mid) && step.worth.mid < 0;
+        const good = clear && step.paysBack && !worse;
         card.appendChild(
             line(`Worth ${spread(step.worth, signed)} net worth by day ${days}, compared with leaving it out.`, {
-                color: better ? COLORS.good : COLORS.warn,
+                color: good ? GAME_COLORS.good : GAME_COLORS.text,
                 fontSize: '11px',
             })
         );
-        card.appendChild(
-            dim(
-                step.paysBack
-                    ? 'Earns back its price before the plan ends.'
-                    : `Does not earn back its price in ${days} days.` +
-                          (purchase.kind === 'room' ? ' A room still counts in net worth at what it cost.' : '')
-            )
-        );
+        let back = 'Earns back its price before the plan ends.';
+        if (!step.paysBack) {
+            const room = purchase.kind === 'room' ? ' A room still counts in net worth at what it cost.' : '';
+            back =
+                step.sellable?.mid > 0
+                    ? 'Earns back its price at your prices, but not under every set of prices or income tried.'
+                    : `Does not earn back its price in ${days} days.${room}`;
+        }
+        card.appendChild(dim(back));
 
         const level = (skillHrid) => dataManager.getSkills()?.find((skill) => skill.skillHrid === skillHrid)?.level;
         for (const need of purchase.requires || []) {
@@ -959,9 +1034,10 @@ class RoadmapView {
             card.appendChild(dim(`Uses what you hold: ${names.join(', ')}.`));
         }
         if (step.resaleUnknown) {
-            card.appendChild(warn('Cannot be sold, or nobody bids on it under some prices: counted as worth nothing.'));
+            card.appendChild(warn('It cannot be sold, or has no bid under some prices: counted as 0 there.'));
         }
         if (step.thin) card.appendChild(warn('Barely trades: the price may jump.'));
+        else if (unmeasured(purchase)) card.appendChild(dim('How often it trades was not measured.'));
         if (step.doubts?.length) {
             card.appendChild(warn(`Close call: ${step.doubts.map((code) => DOUBTS[code] || code).join('; ')}.`));
         }
@@ -973,12 +1049,22 @@ class RoadmapView {
         const rows = [];
         for (const skill of result.skills || []) {
             const name = skillName(skill.actionType);
+            const unsold = (skill.unsold || []).map(
+                (row) => `${actionName(row.actionHrid)} (${(row.items || []).map((h) => itemName(h)).join(', ')})`
+            );
             if (!skill.known) {
                 const items = [...new Set((skill.unpriced || []).flatMap((row) => row.items || []))];
-                const missing = items.length ? ` (no price for ${items.map((h) => itemName(h)).join(', ')})` : '';
-                rows.push(warn(`${name}: income unknown${missing}, so nothing for it is planned.`));
+                const why = [];
+                if (items.length) why.push(`no price for ${items.map((h) => itemName(h)).join(', ')}`);
+                if (unsold.length) why.push(`hardly traded: ${unsold.join(', ')}`);
+                const reason = why.length ? ` (${why.join('; ')})` : '';
+                rows.push(warn(`${name}: income unknown${reason}, so nothing for it is planned.`));
                 continue;
             }
+            if (unsold.length)
+                rows.push(
+                    dim(`${name}: some actions are left out, as what they make hardly trades: ${unsold.join(', ')}.`)
+                );
             const [first, ...later] = skill.switches || [];
             if (first?.actionHrid) {
                 const moves = later
@@ -1005,7 +1091,6 @@ class RoadmapView {
     }
 
     _drawCounted(root, result, run) {
-        const days = Math.round(result.horizonHours / 24);
         root.appendChild(heading('How sure, and what is left out'));
         if (result.steps?.length) {
             const orders = result.orders || {};
@@ -1031,19 +1116,13 @@ class RoadmapView {
                 )
             );
         } else {
-            const why =
-                run.incomeWhy === 'unpriced'
-                    ? 'a planned skill has no known income'
-                    : `there are fewer than ${MIN_HISTORY_DAYS} days of net worth history`;
+            let why = `there are fewer than ${MIN_HISTORY_DAYS} days of net worth history`;
+            if (run.history === 'off') why = 'net worth history is turned off';
+            else if (run.history === 'loading') why = 'net worth history has not loaded yet';
+            else if (run.incomeWhy === 'unpriced') why = 'a planned skill has no known income';
             root.appendChild(warn(`No other income counted, because ${why}. You can type it above.`));
         }
-        root.appendChild(
-            dim(
-                run.ironcow
-                    ? 'An Iron Cow cannot sell, so bought gear counts as nothing.'
-                    : 'Gear is counted at what buyers bid now, after tax; gear nobody bids on counts as nothing.'
-            )
-        );
+        root.appendChild(dim('Gear counts at what buyers bid now, after tax. Gear with no bid counts as 0.'));
 
         const names = (rows) => rows.map(purchaseName).join(', ');
         if (result.notPriced?.length) {
@@ -1053,17 +1132,19 @@ class RoadmapView {
             root.appendChild(warn(`Not judged, for skills with unknown income: ${names(result.notJudged)}.`));
         }
         for (const row of result.notCounted || []) {
-            const text = notCountedText(row, days);
+            const text = notCountedText(row);
             if (text) root.appendChild(dim(text));
         }
         root.appendChild(dim('Never counted: combat, alchemy, enhancing your own gear, changing teas.'));
     }
 }
 
-function notCountedText(row, days) {
+function notCountedText(row) {
     switch (row.kind) {
         case 'skill':
-            return `${skillName(row.actionType)} is not planned yet.`;
+            return row.why === 'sales'
+                ? `${skillName(row.actionType)} is not planned: what it can really sell is not known.`
+                : `${skillName(row.actionType)} is not planned yet.`;
         case 'belt':
             return 'No belt is suggested; yours stays as it is.';
         case 'missing':
@@ -1073,12 +1154,8 @@ function notCountedText(row, days) {
             );
         case 'missingDrink':
             return `Out of stock for ${skillName(row.actionType)}: ${itemName(row.itemHrid)}. It is not counted.`;
-        case 'saleCap':
-            return `No limit on sales is applied: it assumes everything made sells, for all ${days} days.`;
         case 'upgradeCrafts':
             return `${skillName(row.actionType)} upgrade crafts of other skills use your gear and level as they are now.`;
-        case 'saleCut':
-            return 'The lower-price check takes 15% off profit where sales are not known.';
         default:
             return null;
     }
