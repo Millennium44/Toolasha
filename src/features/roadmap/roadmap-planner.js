@@ -1,0 +1,652 @@
+/**
+ * The account roadmap's plan: what to buy over the next days so that net worth grows the most, against carrying on
+ * without buying anything.
+ *
+ * The plan is the better of two rules (`payback` and `rollout` in the model), or the best of every order when there
+ * are few enough choices. It is then walked again under other prices, other incomes and with the running buffs gone,
+ * and what is told about it is the range over those walks:
+ *
+ * - `next`: one purchase, and only when nothing speaks against it: it comes first (or within 1% of first) under every
+ *   set of prices, leaving it out costs net worth under every one, it earns back in coins and sale value what it costs,
+ *   and it still would without the buffs that end on the way
+ * - `then`: purchases whose order among themselves moves the gain by 1% at most
+ * - `later`: the rest, if prices hold
+ *
+ * An end is compared with an end under the same prices. Two bands that overlap on the chart can still be a clear gain,
+ * because a week of low prices lowers both.
+ *
+ * Nothing unknown counts as nothing: what has no price is listed in `notPriced`, `notJudged`, `skills[].unpriced` and
+ * `notCounted`, and never planned.
+ *
+ * @typedef {import('./roadmap-model.js').RoadmapAdapters} RoadmapAdapters
+ * @typedef {import('../../utils/account-state.js').AccountState} AccountState
+ * @typedef {import('../../utils/account-state.js').Purchase} Purchase
+ *
+ * @typedef {{low: number|null, mid: number, high: number|null}} Range - `low` null: not known under some prices
+ *
+ * @typedef {Object} RoadmapStep
+ * @property {string} id
+ * @property {Purchase} purchase - At the player's own prices
+ * @property {'next'|'then'|'later'} group
+ * @property {Range} netCost - After what is held and what the old piece sells for
+ * @property {Range} day - Days from now; `high` null when it is never reached under some prices
+ * @property {Range} worth - Net worth lost by leaving it out
+ * @property {Range} sellable - The same without what goes into rooms
+ * @property {boolean} paysBack - Whether it earns back its cost before the end under every set of prices. A room can
+ *   add to net worth, which counts it at cost, without that
+ * @property {string[]} doubts - Why it is a close call: 'crosses-zero', 'not-priced', 'not-reached', 'buffs' (not worth
+ *   it once a counted buff has ended), 'buff-unknown' (one ends whose size cannot be taken off). Empty when it is not
+ *   one
+ * @property {boolean} resaleUnknown - Gear nothing says the sale price of: counted at nothing, so worth more than shown
+ * @property {boolean} thin - Something on its bill barely trades
+ * @property {Array<Object>} sold - Pieces it replaces that are sold, `kept` those that are not and why, `used` what it
+ *   takes from the bag
+ */
+
+import dataManager from '../../core/data-manager.js';
+import marketAPI from '../../api/marketplace.js';
+import { ambientKey, expiringWithin } from '../../utils/account-state.js';
+import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
+import { BELT_LOCATION } from '../../utils/talisman-bonuses.js';
+import { withProfitPricingMode } from '../../utils/market-data.js';
+import { resolveItemPrice } from '../../utils/profit-helpers.js';
+import { calculateSlotUpgradeCost, helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
+import { pricingInputs } from '../planner/pricing-inputs.js';
+import {
+    betterRule,
+    createWorld,
+    EVERY_ORDER_LIMIT,
+    everyOrder,
+    rateAt,
+    startRun,
+    trailOf,
+    valueOf,
+    variantOf,
+    walkOrder,
+    whenBuyable,
+} from './roadmap-model.js';
+import { plannedSkillOf, skillingNotCounted, skillingPurchases, skillingRates } from './skilling-adapter.js';
+
+/** Orders this close to each other, as a share of the plan's gain, are the same */
+const TIE = 0.01;
+/** Purchases that may go into the "in any order" group: every order of it is walked */
+const TIE_GROUP = 4;
+const SLICE_MS = 12;
+const HOUR_MS = 3_600_000;
+/** How far sale prices moved in the four days of price files measured on 2026-12-27, until a longer measurement */
+export const SALE_CUT = 0.15;
+
+/** Buffs whose end takes the same share off everything a skill makes, and what that touches */
+const SIZED_BUFFS = {
+    '/buff_types/efficiency': ['gold', 'xp'],
+    '/buff_types/action_speed': ['gold', 'xp'],
+    '/buff_types/gathering': ['gold'],
+    '/buff_types/rare_find': ['gold'],
+    '/buff_types/essence_find': ['gold'],
+    '/buff_types/wisdom': ['xp'],
+};
+
+const range = (values) => {
+    const known = values.filter((value) => value !== null);
+    const whole = known.length === values.length;
+    return { low: whole ? Math.min(...known) : null, mid: values[0], high: Math.max(...known) };
+};
+
+/** The scheduled skills that have a kit */
+const scheduled = (state) =>
+    Object.entries(state.schedule?.shares || {})
+        .filter(([actionType, share]) => share > 0 && state.kits[actionType])
+        .map(([actionType]) => actionType);
+
+// --- What it is told -----------------------------------------------------------------------------------------------
+
+/**
+ * The buffs that end inside the plan, as what their end takes off the skills it touches: the most it could, as if the
+ * skill had no other bonus of that kind.
+ * @returns {{cuts: Array<Object>, unknown: Array<Object>}} `unknown`: rows whose size cannot be taken off like that
+ */
+function endingBuffs(state, rows) {
+    const cuts = [];
+    const unknown = [];
+    for (const row of rows) {
+        // An end nobody stated may be now
+        const at = row.endsAt == null ? 0 : Math.max(0, (row.endsAt - state.takenAt) / HOUR_MS);
+        const cut = { at, actionTypes: row.actionTypes, gold: 1, xp: 1 };
+        let sized = row.buffs.length > 0;
+        for (const { typeHrid, flatBoost = 0, ratioBoost = 0 } of row.buffs) {
+            const size = flatBoost + ratioBoost;
+            const touched = SIZED_BUFFS[typeHrid];
+            if (!touched || !(size >= 0)) sized = false;
+            else for (const what of touched) cut[what] /= 1 + size;
+        }
+        if (sized) cuts.push(cut);
+        else unknown.push(row);
+    }
+    return { cuts, unknown };
+}
+
+/** A purchase at this set of prices: gear can be made dearer, and what is sold brings less */
+function atPricing(purchase, pricing) {
+    let { cost, replaces } = purchase;
+    if (pricing.saleCut && replaces) {
+        replaces = replaces.map((row) =>
+            Number.isFinite(row.sellPrice) ? { ...row, sellPrice: row.sellPrice * (1 - pricing.saleCut) } : row
+        );
+    }
+    if (pricing.gearPrice && purchase.kind === 'gear' && cost.known) {
+        const lines = cost.lines.map((line) => ({ ...line, unitPrice: pricing.gearPrice(line) }));
+        const coins = lines.reduce((sum, line) => sum + line.count * line.unitPrice, 0);
+        cost = { ...cost, coins, lines };
+    }
+    return { ...purchase, cost, replaces };
+}
+
+// --- One set of prices ---------------------------------------------------------------------------------------------
+
+function* orderValue({ world, start }, order) {
+    return valueOf(yield* walkOrder(world, start, order), start);
+}
+
+/** The best plan at one set of prices, with no step that takes net worth away */
+function* bestOrder({ world, start }, purchases) {
+    if (purchases.length > EVERY_ORDER_LIMIT) return yield* betterRule(world, start, purchases);
+    const { order } = yield* everyOrder(world, start, purchases);
+    return { order, rule: 'every-order' };
+}
+
+/** A plan walked at one set of prices: its end, carrying on's, and what each step adds */
+function* judge(scene, order) {
+    const { world, start } = scene;
+    const priced = order.filter(Boolean);
+    const run = yield* walkOrder(world, start, priced, true);
+    const carry = yield* walkOrder(world, start, [], true);
+    const whole = valueOf(run, start);
+    const steps = [];
+    for (const purchase of order) {
+        const bought = purchase && run.bought.find(({ id }) => id === purchase.id);
+        if (!bought) {
+            steps.push(null);
+            continue;
+        }
+        const without = yield* orderValue(
+            scene,
+            priced.filter((other) => other !== purchase)
+        );
+        steps.push({
+            ...bought,
+            worth: whole.netWorth - without.netWorth,
+            sellable: whole.sellable - without.sellable,
+        });
+        yield;
+    }
+    return { run, carry, steps, plan: whole, stay: valueOf(carry, start) };
+}
+
+/** Net worth at an hour of a traced run */
+function netWorthAt({ points }, start, hour) {
+    const at = points.findLastIndex(({ t }) => t <= hour);
+    const now = valueOf(points[at], start).netWorth;
+    const next = points[at + 1];
+    if (!next || next.t <= points[at].t) return now;
+    const part = (hour - points[at].t) / (next.t - points[at].t);
+    return now + (valueOf(next, start).netWorth - now) * part;
+}
+
+// --- Groups --------------------------------------------------------------------------------------------------------
+
+function* ordersOf(rows) {
+    if (rows.length < 2) yield rows;
+    for (const row of rows) {
+        if (rows.length < 2) return;
+        for (const rest of ordersOf(rows.filter((other) => other !== row))) yield [row, ...rest];
+    }
+}
+
+/**
+ * The steps, from the front of what is left, that can be bought in any order: no order of them costs more than 1% of
+ * the gain.
+ */
+function* anyOrder(scene, order, first) {
+    const lead = order.slice(0, first);
+    const rest = order.slice(first);
+    const value = (yield* orderValue(scene, order)).netWorth;
+    const least = value - TIE * (value - (yield* orderValue(scene, [])).netWorth);
+    let group = [];
+    for (const purchase of rest) {
+        if (group.length === TIE_GROUP) break;
+        const tried = [...group, purchase];
+        const others = rest.filter((row) => !tried.includes(row));
+        let holds = true;
+        for (const some of ordersOf(tried)) {
+            const run = yield* walkOrder(scene.world, scene.start, [...lead, ...some, ...others]);
+            // All of them bought, and the end no worse
+            holds &&= run.bought.length === order.length && valueOf(run, scene.start).netWorth >= least;
+            if (!holds) break;
+        }
+        if (holds) group = tried;
+    }
+    // One alone has no order to be free in
+    return group.length > 1 ? group : [];
+}
+
+/** Whether a purchase comes first, or within 1% of it, in the plan these prices would give */
+function* comesFirst(scene, id) {
+    const own = scene.order;
+    if (own[0]?.id === id) return true;
+    const purchase = scene.byId.get(id);
+    if (!purchase) return false;
+    const best = (yield* orderValue(scene, own)).netWorth;
+    const led = (yield* orderValue(scene, [purchase, ...own.filter((other) => other.id !== id)])).netWorth;
+    return led >= best - TIE * (best - (yield* orderValue(scene, [])).netWorth);
+}
+
+// --- The plan ------------------------------------------------------------------------------------------------------
+
+/** One set of prices, with the account at its start and everything on offer */
+function openScene(state, adapters, pricing, { horizonHours, actionTypes, filter }, sameAs = null) {
+    const world = createWorld(state, adapters, {
+        hours: horizonHours,
+        actionTypes,
+        pricing,
+        otherPerDay: state.otherIncomePerDay?.value || 0,
+        sameAs,
+    });
+    const start = startRun(world, state);
+    const offered = filter(world.run(() => adapters.purchases(start.account, horizonHours))).map((purchase) =>
+        atPricing(purchase, pricing)
+    );
+    return { pricing, world, start, offered, byId: new Map(offered.map((purchase) => [purchase.id, purchase])) };
+}
+
+/** What each skill does and makes, and what could not be read of it */
+function describeSkills({ world, start }, plan) {
+    const trail = trailOf(world, start);
+    return world.skills.map((skill) => {
+        const levels = [start, trail.at(-1).run, plan ?? trail.at(-1).run].map(
+            (run) => run.levels.get(skill.skillHrid).level
+        );
+        const at = (run) => rateAt(world, run.account, skill, run.levels.get(skill.skillHrid).level);
+        const now = at(start);
+        const switches = [];
+        for (const { run } of trail) {
+            const { actionHrid } = at(run);
+            if (actionHrid !== (switches.at(-1)?.actionHrid ?? null)) switches.push({ day: run.t / 24, actionHrid });
+        }
+        const unpriced = new Map(trail.flatMap(({ run }) => at(run).unpriced).map((row) => [row.actionHrid, row]));
+        return {
+            actionType: skill.actionType,
+            part: skill.part,
+            known: now.known,
+            actionHrid: now.actionHrid,
+            goldPerHour: now.known ? now.gold : null,
+            losesGold: now.known && now.gold < 0,
+            // Both lines move to a better action as levels come: free, and no purchase's doing
+            switches,
+            unpriced: [...unpriced.values()],
+            levels: { now: levels[0], carry: levels[1], plan: levels[2] },
+            countsUpgradeCrafts: now.countsUpgradeCrafts,
+        };
+    });
+}
+
+/** Owned gear both lines put on first, by skill and slot */
+function describeWorn(state, start) {
+    const rows = [];
+    for (const [actionType, kit] of Object.entries(start.account.kits)) {
+        const before = state.kits[actionType].equipment;
+        for (const [slot, piece] of Object.entries(kit.equipment)) {
+            const old = before[slot];
+            if (old?.itemHrid === piece.itemHrid && old.enhancementLevel === piece.enhancementLevel) continue;
+            rows.push({ actionType, slot, ...piece });
+        }
+    }
+    return rows;
+}
+
+/** The ending without a plan, and why */
+function emptyEnding(scene, priced, notPriced) {
+    if (!priced.length) return { status: notPriced.length ? 'purchases-unpriced' : 'nothing-to-buy' };
+    const trail = trailOf(scene.world, scene.start);
+    if (priced.some((purchase) => whenBuyable(scene.world, trail, purchase))) return { status: 'nothing-worth-buying' };
+    // Whether coins or a level is missing: with the coins given, only the level is left
+    const rich = trail.map((leg) => ({ ...leg, run: { ...leg.run, coins: Number.MAX_SAFE_INTEGER } }));
+    const forCoins = priced.filter((purchase) => whenBuyable(scene.world, rich, purchase)).length;
+    return { status: 'out-of-reach', outOfReach: { coins: forCoins, level: priced.length - forCoins } };
+}
+
+function* compute(state, adapters, { horizonHours, pricings, filter, onProgress }) {
+    const wanted = scheduled(state);
+    const actionTypes = wanted.filter((actionType) => adapters.plans?.(actionType) ?? true);
+    const ending = expiringWithin(state, horizonHours);
+    const result = {
+        status: 'plan',
+        horizonHours,
+        takenAt: state.takenAt,
+        characterId: state.characterId,
+        skills: [],
+        wearFirst: [],
+        steps: [],
+        gain: null,
+        days: [],
+        notPriced: [],
+        notJudged: [],
+        notCounted: [...(adapters.notCounted?.(state) || []), { kind: 'saleCap' }],
+        ending,
+        orders: { checked: false, choices: 0 },
+    };
+    if (!actionTypes.length) return { ...result, status: wanted.length ? 'skills-not-planned' : 'no-schedule' };
+
+    const owned = { ...adapters, ownedGear: adapters.ownedGear?.(state) || [] };
+    const told = { horizonHours, actionTypes, filter };
+    const main = openScene(state, owned, pricings[0], told);
+    yield;
+    result.skills = describeSkills(main);
+    result.wearFirst = describeWorn(state, main.start);
+    const { rates } = main.world;
+    if (rates.capped) result.notCounted = result.notCounted.filter(({ kind }) => kind !== 'saleCap');
+    for (const { actionType, countsUpgradeCrafts } of result.skills) {
+        if (countsUpgradeCrafts) result.notCounted.push({ kind: 'upgradeCrafts', actionType });
+    }
+    const readable = new Set(result.skills.filter(({ known }) => known).map(({ actionType }) => actionType));
+    if (!readable.size) return { ...result, status: 'rates-unpriced' };
+
+    // Worn only by skills whose pay is not known: neither worth it nor not
+    const judged = ({ wearers }) =>
+        !wearers || wearers.some((type) => readable.has(type) || !actionTypes.includes(type));
+    result.notPriced = main.offered.filter(({ cost }) => !cost.known);
+    result.notJudged = main.offered.filter((purchase) => purchase.cost.known && !judged(purchase));
+    const priced = main.offered.filter((purchase) => purchase.cost.known && judged(purchase));
+    const found = yield* bestOrder(main, priced);
+    main.order = found.order;
+    onProgress?.({ done: 1, of: pricings.length });
+    const scenesRead = [main.world.read];
+    const calls = () => scenesRead.reduce((sum, read) => sum + read.calls, 0);
+    result.orders = { checked: priced.length > 0 && priced.length <= EVERY_ORDER_LIMIT, choices: priced.length };
+
+    const { cuts, unknown } = endingBuffs(state, ending);
+    if (!main.order.length) {
+        const carry = yield* judge(main, []);
+        return {
+            ...result,
+            ...emptyEnding(main, priced, result.notPriced),
+            days: bandsOf([{ ...carry, start: main.start }], horizonHours),
+            shortAt: carry.carry.shortAt,
+            rateCalls: calls(),
+        };
+    }
+
+    // The same plan at every set of prices, and the plan each would have given
+    const scenes = [main];
+    for (const pricing of pricings.slice(1)) {
+        const scene = openScene(state, owned, pricing, told, main.world);
+        yield;
+        const own = scene.offered.filter((purchase) => purchase.cost.known && judged(purchase));
+        scene.order = (yield* bestOrder(scene, own)).order;
+        for (const { id } of main.order) {
+            if (scene.byId.get(id)?.cost.known) continue;
+            // Another piece beats it here, or it has no price
+            const again = scene.world.run(() => owned.reprice?.(main.byId.get(id)));
+            if (again?.cost.known) scene.byId.set(id, atPricing(again, pricing));
+            else scene.byId.delete(id);
+        }
+        scenes.push(scene);
+        if (!scenesRead.includes(scene.world.read)) scenesRead.push(scene.world.read);
+        onProgress?.({ done: scenes.length, of: pricings.length });
+    }
+    const verdicts = [];
+    for (const scene of scenes) {
+        const order = main.order.map(({ id }) => scene.byId.get(id) ?? null);
+        verdicts.push({ ...(yield* judge(scene, order)), start: scene.start });
+    }
+    if (scenes.some(({ world }) => world.rates.guessedSales)) result.notCounted.push({ kind: 'saleCut' });
+
+    const { low, high, value } = state.otherIncomePerDay || {};
+    const incomes = [];
+    for (const otherPerDay of new Set([low, high])) {
+        if (!Number.isFinite(otherPerDay) || otherPerDay === value) continue;
+        const world = variantOf(main.world, { otherPerDay });
+        const run = yield* walkOrder(world, main.start, main.order, true);
+        const carry = yield* walkOrder(world, main.start, [], true);
+        incomes.push({ run, carry, start: main.start });
+    }
+    const faded = cuts.length
+        ? yield* judge({ ...main, world: variantOf(main.world, { cuts }) }, main.order)
+        : verdicts[0];
+
+    const gains = verdicts.map(({ plan, stay }) => plan.netWorth - stay.netWorth);
+    const days = bandsOf([...verdicts, ...incomes], horizonHours);
+    const gain = {
+        netWorth: range(gains),
+        sellable: range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable)),
+        clear: Math.min(...gains) > 0,
+        bandsOverlap: days.at(-1).plan.low <= days.at(-1).carry.high,
+    };
+
+    const steps = main.order.map((purchase, i) => {
+        const rows = verdicts.map((verdict) => verdict.steps[i]);
+        const reached =
+            rows.every(Boolean) && incomes.every(({ run }) => run.bought.some(({ id }) => id === purchase.id));
+        const of = (name) => range(rows.map((row) => (row ? row[name] : null)));
+        const times = [
+            ...rows.map((row) => row?.at),
+            ...incomes.map(({ run }) => run.bought.find(({ id }) => id === purchase.id)?.at),
+        ];
+        const known = times.filter(Number.isFinite).map((hours) => hours / 24);
+        const worth = of('worth');
+        const sellable = of('sellable');
+        const doubts = [];
+        if (worth.low !== null && worth.low <= 0) doubts.push('crosses-zero');
+        if (scenes.some(({ byId }) => !byId.has(purchase.id))) doubts.push('not-priced');
+        else if (!reached) doubts.push('not-reached');
+        if (!(faded.steps[i]?.worth > 0)) doubts.push('buffs');
+        if (unknown.length) doubts.push('buff-unknown');
+        const { resale, sold, kept, used } = rows[0];
+        return {
+            id: purchase.id,
+            purchase,
+            group: 'later',
+            netCost: of('netCost'),
+            day: { low: Math.min(...known), mid: known[0], high: reached ? Math.max(...known) : null },
+            worth,
+            sellable,
+            paysBack: sellable.low > 0,
+            doubts,
+            resaleUnknown: purchase.kind === 'gear' && resale === null,
+            thin: purchase.cost.lines.some((line) => line.thin === true),
+            sold,
+            kept,
+            used,
+        };
+    });
+
+    const [first] = steps;
+    let nextHeld = null;
+    if (!gain.clear) nextHeld = 'no-clear-gain';
+    else if (first.doubts.length) nextHeld = 'close-call';
+    else if (!first.paysBack) nextHeld = 'not-paid-back';
+    else {
+        for (const scene of scenes) if (!(yield* comesFirst(scene, first.id))) nextHeld = 'prices-disagree';
+    }
+    if (!nextHeld) first.group = 'next';
+    const free = yield* anyOrder(main, main.order, nextHeld ? 0 : 1);
+    for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
+
+    return {
+        ...result,
+        status: gain.clear ? 'plan' : 'no-clear-gain',
+        rule: found.rule,
+        skills: describeSkills(main, verdicts[0].run),
+        steps,
+        nextHeld,
+        gain,
+        days,
+        shortAt: verdicts[0].run.shortAt ?? verdicts[0].carry.shortAt,
+        rateCalls: calls(),
+    };
+}
+
+/** The two bands of the chart, day by day: the change in net worth since now, over every walk given */
+function bandsOf(verdicts, hours) {
+    const marks = [];
+    for (let hour = 0; hour < hours; hour += 24) marks.push(hour);
+    marks.push(hours);
+    return marks.map((hour) => ({
+        day: hour / 24,
+        plan: range(verdicts.map(({ run, start }) => netWorthAt(run, start, hour))),
+        carry: range(verdicts.map(({ carry, start }) => netWorthAt(carry, start, hour))),
+    }));
+}
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Plan the purchases of the next days.
+ *
+ * Works in slices and lets the page breathe between them. The calculators read live buffs and prices on every call, so
+ * a run during which either moved is thrown away and says so.
+ *
+ * @param {AccountState} state - With its schedule and other income set; not changed
+ * @param {RoadmapAdapters & {purchases: (state: AccountState, hours: number) => Purchase[],
+ *   plans?: (actionType: string) => boolean, notCounted?: (state: AccountState) => Array<Object>,
+ *   ownedGear?: (state: AccountState) => Array<Object>, reprice?: (purchase: Purchase) => Purchase|null,
+ *   stamp?: () => string|null, inputs?: () => string}} adapters - `stamp`: the live buffs, looked at after every pause.
+ *   `inputs`: everything a price rests on, looked at before and after. `reprice`: a purchase at the prices in force
+ * @param {Object} options
+ * @param {number} options.horizonHours
+ * @param {Array<{id: string, run?: Function, saleCut?: number, gearPrice?: Function}>} [options.pricings] - The
+ *   player's own first: the plan is made there. See {@link livePricings}
+ * @param {string|null} [options.stamp] - `ambientKey()` taken in the tick the state was read
+ * @param {(purchases: Purchase[]) => Purchase[]} [options.filter] - Takes out what the player does not want
+ * @param {() => boolean} [options.stopped]
+ * @param {({done: number, of: number}) => void} [options.onProgress] - After each set of prices
+ * @param {number} [options.sliceMs]
+ * @returns {Promise<Object>} `status`, and what goes with it:
+ *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (why nothing is "next", or null)
+ *   - 'no-clear-gain': the same, and under some prices the plan ends no better than carrying on
+ *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
+ *     (`outOfReach`: how many wait for coins, how many for a level)
+ *   - 'rates-unpriced': no scheduled skill has a known income
+ *   - 'no-schedule', 'skills-not-planned' (only skills the roadmap does not plan)
+ *   - 'stopped', 'changed' (another character, other buffs or other prices): nothing else is in it
+ *
+ *   On all but the last two also `skills`, `wearFirst` (owned gear both lines put on first), `notPriced`, `notJudged`
+ *   (gear only for skills whose income is unknown), `notCounted`, `ending` (counted buffs that end on the way),
+ *   `orders.checked` (every order was walked) and `shortAt` (the hour a skill at a loss has used up the coins).
+ *   Amounts are changes since the start. After `shortAt`, `gain` and `worth` go on counting what the skill at a loss
+ *   would have lost, and `days` does not
+ * @throws {RangeError} For a horizon that is not above 0
+ */
+export async function planRoadmap(
+    state,
+    adapters,
+    {
+        horizonHours,
+        pricings = [{ id: 'player' }],
+        stamp = adapters.stamp?.() ?? null,
+        filter = (purchases) => purchases,
+        stopped = () => false,
+        onProgress,
+        sliceMs = SLICE_MS,
+    }
+) {
+    if (!(horizonHours > 0)) throw new RangeError(`[Roadmap] Cannot plan ${horizonHours} hours`);
+    const inputs = adapters.inputs?.();
+    const moved = () => Boolean(adapters.stamp) && adapters.stamp() !== stamp;
+    if (moved()) return { status: 'changed' };
+    try {
+        const search = compute(state, adapters, { horizonHours, pricings, filter, onProgress });
+        for (;;) {
+            const until = performance.now() + sliceMs;
+            let step = search.next();
+            while (!step.done && performance.now() < until) step = search.next();
+            if (!step.done) await pause();
+            if (stopped()) return { status: 'stopped' };
+            if (moved()) return { status: 'changed' };
+            if (!step.done) continue;
+            return adapters.inputs && adapters.inputs() !== inputs ? { status: 'changed' } : step.value;
+        }
+    } catch (error) {
+        // The adapter refuses a state that is no longer the character being played
+        if (error?.problem === 'character') return { status: 'changed' };
+        throw error;
+    }
+}
+
+// --- The live game -------------------------------------------------------------------------------------------------
+
+const slotOf = (detail) => detail?.equipmentDetail?.type?.replace('/equipment_types/', '/item_locations/') ?? null;
+
+/** What one piece sells for before tax, on a real quote; null for an estimate or what cannot be traded */
+function salePrice({ itemHrid, enhancementLevel = 0 }) {
+    if (dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.isTradable !== true) return null;
+    const sell = resolveItemPrice(itemHrid, { context: 'profit', side: 'sell', enhancementLevel });
+    if (sell.missing || sell.partial || sell.production || sell.estimated) return null;
+    return typeof sell.price === 'number' ? sell.price : null;
+}
+
+/** Everything owned that a planned skill gets something from. Belts stay as they are: the state refuses them */
+function ownedGear(state) {
+    const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
+    const types = scheduled(state).filter(plannedSkillOf);
+    const rows = [];
+    for (const { itemHrid, enhancementLevel } of state.items) {
+        const detail = getItemDetailResolved(itemDetailMap, itemHrid);
+        const slot = slotOf(detail);
+        if (!slot || slot === BELT_LOCATION) continue;
+        const actionTypes = types.filter((type) =>
+            slot.endsWith('_tool')
+                ? slot === `/item_locations/${plannedSkillOf(type)}_tool`
+                : helpsSkill(itemHrid, plannedSkillOf(type))
+        );
+        if (!actionTypes.length) continue;
+        const requires = (detail.equipmentDetail.levelRequirements || []).filter(({ skillHrid }) => skillHrid);
+        rows.push({ itemHrid, enhancementLevel, slot, requires, actionTypes });
+    }
+    return rows;
+}
+
+/** A gear purchase at the prices in force, for one the offers of these prices leave out */
+function reprice(purchase) {
+    if (purchase.kind !== 'gear') return null;
+    const coins = calculateSlotUpgradeCost(purchase.itemHrid, purchase.enhancementLevel, null);
+    const known = coins > 0;
+    return {
+        ...purchase,
+        cost: { coins, known, lines: known ? [{ ...purchase.cost.lines[0], unitPrice: coins }] : [] },
+        replaces: purchase.replaces.map((row) => ({ ...row, sellPrice: salePrice(row) })),
+    };
+}
+
+/**
+ * The adapters on the character being played: the skilling side of the account, priced by the live calculators.
+ * @returns {Object} See {@link planRoadmap}
+ */
+export const liveAdapters = () => ({
+    rates: skillingRates,
+    purchases: skillingPurchases,
+    notCounted: (state) => skillingNotCounted(state),
+    plans: (actionType) => plannedSkillOf(actionType) !== null,
+    levelXp: dataManager.getInitClientData()?.levelExperienceTable || [],
+    salePrice,
+    ownedGear,
+    reprice,
+    stamp: ambientKey,
+    inputs: pricingInputs,
+});
+
+/**
+ * The three sets of prices a plan is walked at: the player's own; buying at the ask and selling at the bid; and the
+ * player's own with every sale 15% lower and gear at the dearer of its price and what it has really sold for.
+ */
+export const livePricings = () => [
+    { id: 'player' },
+    { id: 'instant', run: (fn) => withProfitPricingMode('conservative', fn) },
+    {
+        id: 'worse',
+        saleCut: SALE_CUT,
+        gearPrice: ({ itemHrid, enhancementLevel = 0, unitPrice, side }) =>
+            side === 'shop'
+                ? unitPrice
+                : Math.max(unitPrice, marketAPI.getTradedAverage(itemHrid, enhancementLevel) ?? 0),
+    },
+];
