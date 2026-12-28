@@ -123,6 +123,26 @@ describe('release-test-build.sh', { timeout: 120000 }, () => {
         expect(existsSync(`${main}/dist/release-test-keep`)).toBe(false);
     });
 
+    it('a companion released as several files is loaded in its release shape', () => {
+        const scripts = { build: 'node build.cjs', 'build:release-shape': 'node shape.cjs' };
+        put(`${acme}/package.json`, JSON.stringify({ scripts }));
+        const shape = userscript('2.1.0.202612281900', 'bothFiles();');
+        put(
+            `${acme}/shape.cjs`,
+            `const fs = require('node:fs');
+            fs.mkdirSync('dist/release', { recursive: true });
+            fs.writeFileSync('dist/release/Acme.user.js', 'needs its second file');
+            fs.writeFileSync('dist/release/AcmeLibrary.js', 'second file');
+            fs.writeFileSync('dist/release/Acme.release-shape.user.js', ${JSON.stringify(shape)});`
+        );
+        must('git add . && git commit -q -m "chore: release 2.1.0"', acme);
+        ok(load());
+        expect(read('acme-dev.user.js')).toContain('bothFiles();');
+        expect(read('acme-dev.user.js')).toMatch(/@version {6}2\.1\.0\.202612281900\.\d{14}/);
+        ok('restore');
+        expect(read('acme-dev.user.js')).toBe(ACME_DEV);
+    });
+
     it('a second load never keeps the split or released build as the dev build', () => {
         ok(load());
         ok(load());
