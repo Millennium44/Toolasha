@@ -6,6 +6,8 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+<!-- shipped in 3.107.0 -->
+
 ### Prices stay right while the game's price ranges are off
 
 The game can switch its tradable price ranges off, and then anyone can post an order at any price.
@@ -10696,6 +10698,154 @@ The marketplace layout change gave the price row its own "Max" button and put it
 ### Combat sim nets the market sale tax off drop revenue
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
+
+## [3.107.0](https://github.com/Millennium44/Toolasha/compare/v3.106.0...v3.107.0) (2026-12-28)
+
+### Features
+
+- add the shrine walk to lab skilling shrine rows, and draw it before init ([cf48eda](https://github.com/Millennium44/Toolasha/commit/cf48edab25d920134086c7cef847033552941579))
+- combat sim can open with only you instead of your party ([7a817a4](https://github.com/Millennium44/Toolasha/commit/7a817a4f9c5a06425bcb0145d297ce7414db30a4))
+- combat sim remembers the last zone and tier you picked ([3b809f8](https://github.com/Millennium44/Toolasha/commit/3b809f87713ef8cab620704b03c32d2ff5f479e3))
+- guard the gear of the signed-up trial loadouts ([1fb0173](https://github.com/Millennium44/Toolasha/commit/1fb0173cb8005ac78636de87818f8c2418118457))
+- guild shrine upgrade rows open the shrine planner's walk ([77a5d55](https://github.com/Millennium44/Toolasha/commit/77a5d5528f8072ef25bfb9b9596cc2b2c16098b5))
+- lab upgrade search covers combat talismans and belts ([447fcc3](https://github.com/Millennium44/Toolasha/commit/447fcc34b7c78a94f62b70f3d12107944dcd8c0f))
+- list the assigned TrialMaxxing abilities not yet learned, with book costs ([77826f8](https://github.com/Millennium44/Toolasha/commit/77826f811ae10dbf6be0143735fd84018be7badf))
+- list what a game update changed for this character ([252c7a1](https://github.com/Millennium44/Toolasha/commit/252c7a1481a14bb72ef158aaa256ddc86cee36ce))
+- name the best saved loadout in the skilling trial sign-up window ([cc367f6](https://github.com/Millennium44/Toolasha/commit/cc367f6d2d3cfaef011a231110397e26ed705162))
+- pin buttons that keep chosen listings at the top of My Listings ([f8854ac](https://github.com/Millennium44/Toolasha/commit/f8854ac578614047b4e7567cf3df6725aa09f735))
+- shrine plan Next step opens the Guild Shop when the exchange needs it ([c14ea69](https://github.com/Millennium44/Toolasha/commit/c14ea69515bd260fc5f3ec584af760c31bd561f6))
+- tell whether TrialMaxxing runs on the page ([9f9864a](https://github.com/Millennium44/Toolasha/commit/9f9864af725e5512749759fc2420236b43a6f295))
+- the patch panel lists alchemy changes and tells only what is new ([f933207](https://github.com/Millennium44/Toolasha/commit/f933207934a57224c556593330736ce02b9a5508))
+- warn when this character has not signed up for a guild trial ([fc32436](https://github.com/Millennium44/Toolasha/commit/fc32436ce7487523a6cc76fee613669ff97a31ea))
+
+### Bug Fixes
+
+- a bought item that never traded reads as a whole sentence ([3c11a64](https://github.com/Millennium44/Toolasha/commit/3c11a6475cfc4776818435e527b9525f7efe8edc))
+- a device that was away does not drop pins, and a pinned drag keeps collectable places ([c16245c](https://github.com/Millennium44/Toolasha/commit/c16245c1796de68da202b1ea20a3cc848cc26667))
+- a failed read or a tab left open does not misjudge the price ranges ([04ee96e](https://github.com/Millennium44/Toolasha/commit/04ee96ede2c3511ab9521415c025abfd951640bf))
+- a keyboard move on My Listings moves a row one place, not two ([0d54652](https://github.com/Millennium44/Toolasha/commit/0d54652c0321b0c8e95822ed21a8bf923bd61cc0))
+- a members table taken over by another guild script no longer hangs the page ([08b49c4](https://github.com/Millennium44/Toolasha/commit/08b49c432c382d31326cb3108e2fb6cad5f446e8))
+- a sell listing past a low ask never follows an absurdly high one ([cb3d7c0](https://github.com/Millennium44/Toolasha/commit/cb3d7c0e636eb0e2d778d6a94b0c883dee8aedfb))
+- a skill's XP per hour and time to level leave out time spent idle or on another skill ([15d0a3b](https://github.com/Millennium44/Toolasha/commit/15d0a3b1079a971d3a711df5cf0a79d28b7e6c45))
+- a stopped upgrade analysis of the current lab fight says it stopped ([e526bdb](https://github.com/Millennium44/Toolasha/commit/e526bdbaf9510a7067d6afe3a271bc0e8da45d01))
+- a time under ten seconds no longer reads "~a few seconds left" ([1bbc7f8](https://github.com/Millennium44/Toolasha/commit/1bbc7f8b7f2818490006c73a4c7c7e9546f8dfca))
+- a walk button waiting for the game no longer shows the text behind it ([c5214a3](https://github.com/Millennium44/Toolasha/commit/c5214a3607961845c45462c8137be49aa0496428))
+- action panel figures follow the loadout picked in the game's Loadout picker ([db096d6](https://github.com/Millennium44/Toolasha/commit/db096d655c313a67bf7c8ac09daaf06422d93b3f))
+- an action with no type no longer reads a panel setup that is not there ([16ccc64](https://github.com/Millennium44/Toolasha/commit/16ccc647435eca1d77e9fc4494a90255c3c57197))
+- an action without a type is not taken for the panel being drawn ([bb970dc](https://github.com/Millennium44/Toolasha/commit/bb970dcf2e9b67251433037cb4b1c7774ac7f335))
+- an Upgrade search that also optimizes food no longer reads a few seconds left through the food ([b5612c2](https://github.com/Millennium44/Toolasha/commit/b5612c27b107a77d5fe63791043986094cd0515f))
+- artisan tea warnings follow the loadout picked in the panel ([4ca8d67](https://github.com/Millennium44/Toolasha/commit/4ca8d6771ddc6e1ee28f8f13a8335af307c730a8))
+- bulk sell has the game take a new minimum price before it sells ([ea1aa37](https://github.com/Millennium44/Toolasha/commit/ea1aa3719c76b7f843cd101a35dbd8e278aa9c94))
+- chat history and tabs keep working beside another script's chat tab ([7e0cf54](https://github.com/Millennium44/Toolasha/commit/7e0cf54a77a816437918009212c309783715ed54))
+- combat sim loadouts keep the worn piece in slots the loadout leaves blank ([5c6c6fe](https://github.com/Millennium44/Toolasha/commit/5c6c6fe2a5956683551f5724d5c5a0dfb078befb))
+- comparing zones or analyzing every player shows the time all of them will take ([6ad8816](https://github.com/Millennium44/Toolasha/commit/6ad8816244012694e4fb7f9cafae7370cedfac25))
+- copying guild member rows leaves out the hidden sort values ([4883b12](https://github.com/Millennium44/Toolasha/commit/4883b1266a25e46a4362de3cd5fa331ac305d374))
+- count the days in a guild trial countdown ([ec3560f](https://github.com/Millennium44/Toolasha/commit/ec3560fd304910eadf06cab1a5705188cce00250))
+- count the trial loadout line to the tier the guild reaches and redraw after a pick ([1ace036](https://github.com/Millennium44/Toolasha/commit/1ace03679aa5615f975ff9caff38c5e3026496ef))
+- crafting plan's Artisan Tea warning reads the picked loadout ([ca2d941](https://github.com/Millennium44/Toolasha/commit/ca2d9410f8a0974b883859b2032a8a7cebb67ac6))
+- draw no ability cost without the XP table, and test the guild trials wiring ([dc4c530](https://github.com/Millennium44/Toolasha/commit/dc4c530c09347b64c36e9bd411f102e55efa3831))
+- dungeon runs timed from chat are no longer an hour out on the night the clock goes back ([d2cbb24](https://github.com/Millennium44/Toolasha/commit/d2cbb24ad8bc423c498df9f24f52fdfca0920a30))
+- enhance a bought item holds profit an hour to how many of the +from item trade ([d91512f](https://github.com/Millennium44/Toolasha/commit/d91512f00b372087a092c3d3beb67c0feba0360a))
+- every figure on a production or gathering panel reads the panel's picked loadout ([70a508f](https://github.com/Millennium44/Toolasha/commit/70a508f0cfe720f70d981747641062ee85178a62))
+- guild members table fits beside another script's own table layout ([ddf1a9e](https://github.com/Millennium44/Toolasha/commit/ddf1a9ebf5733bff2314121abfd7c27fff02224c))
+- guild pages work beside another guild userscript ([41be280](https://github.com/Millennium44/Toolasha/commit/41be2801b2951be0be38e45b277c82e627f5e6e7))
+- hold and warn about prices nothing backs up while the price ranges are off ([f7f99b1](https://github.com/Millennium44/Toolasha/commit/f7f99b1ce59f5767bf70b456427a0a5c10249970))
+- holding enter on a button that acts in the game is one press ([dfaa9d1](https://github.com/Millennium44/Toolasha/commit/dfaa9d10cd632b49e32cf04f57a9b8ceb6cd4948))
+- import the TrialMaxxing check once in the settings schema ([5c55c36](https://github.com/Millennium44/Toolasha/commit/5c55c36fc04eb18000dee2ea03bd7167db73bf2c))
+- lab talisman rows on smaller belts, configure fights and one progress count ([3d09508](https://github.com/Millennium44/Toolasha/commit/3d095083bc57425ebb72eddddb550821e4944a12))
+- lab upgrade rows for a bigger belt count the talisman the worn belt has no slot for ([435bd8d](https://github.com/Millennium44/Toolasha/commit/435bd8d32f2b04798a16b5093404682512b19510))
+- labyrinth EXP / Room and saved clear rates follow gear a loadout keeps on ([da8a64b](https://github.com/Millennium44/Toolasha/commit/da8a64b307262f7ea32221e2f02f952a281b2d7b))
+- labyrinth rooms keep worn gear in a loadout's blank slots ([c6effd5](https://github.com/Millennium44/Toolasha/commit/c6effd5c2d09a2127b2ba6f63ca898088ace3ea0))
+- loadouts to recheck for the same reason share one line ([38e5705](https://github.com/Millennium44/Toolasha/commit/38e5705c69cd0bc6e0855a978d253e31b1333075))
+- mark an ability book priced at a held bid when nobody sells it ([82cfb22](https://github.com/Millennium44/Toolasha/commit/82cfb225e7f7fca83a703467d8bae93fe37ce7c9))
+- metz loadout export includes the worn piece in slots a loadout leaves blank ([9c9c8c2](https://github.com/Millennium44/Toolasha/commit/9c9c8c280726da44d8a1155d6de945f690f24a6a))
+- next board on the leaderboard works beside TrialMaxxing's upload marks ([c4ad8cd](https://github.com/Millennium44/Toolasha/commit/c4ad8cd702c96f4eab2ed29e33ca7b0b64240570))
+- no doubled "trial" in the gear warning and no total of unpriced ability books ([5733e75](https://github.com/Millennium44/Toolasha/commit/5733e75fbe423db6946ab93d978294966f3139ec))
+- one Escape closes only TrialMaxxing's popup, not our panel behind it ([35c68b0](https://github.com/Millennium44/Toolasha/commit/35c68b0c71f7c8bf5836b8e94b6cd9188b011be9))
+- one press pins once, and synced pins merge per press ([0b80479](https://github.com/Millennium44/Toolasha/commit/0b804793eddddde80633898738e85a484c4001da))
+- our sign-up list shows again when another script's roster list is empty ([057c286](https://github.com/Millennium44/Toolasha/commit/057c286ad638fcbf8cb24f1efc504b032aaccb71))
+- our trial panels stay above TrialMaxxing's About trials bar ([74aefff](https://github.com/Millennium44/Toolasha/commit/74aefffe5fd5599e7b24333751b9e2c683f1cef8))
+- patch change lines say coins are made on success and use the script's name ([2787a13](https://github.com/Millennium44/Toolasha/commit/2787a13251047dbdef10049012966475ac8b17e0))
+- prices and orders stay right while the game's price ranges are switched off ([dd06576](https://github.com/Millennium44/Toolasha/commit/dd065764e83798521c84b46b13d4e8867eb1f5f3))
+- prices are right before any item is opened while the price ranges are off ([a93b2dc](https://github.com/Millennium44/Toolasha/commit/a93b2dc4b491703d551540e9826ae736984680be))
+- read a weekly trial schedule offset past the first day ([5ac2db4](https://github.com/Millennium44/Toolasha/commit/5ac2db44f61eeade9c1e381afc8b4bafdd11ced9))
+- read books and open loot follow the shown order and finish by themselves ([6bc412d](https://github.com/Millennium44/Toolasha/commit/6bc412da0d46f033406005946c19353dcdbb8a58))
+- read the sign-up window's trial and pick from its component state ([daf498c](https://github.com/Millennium44/Toolasha/commit/daf498cf9d06deb1ab4197d0caaa434c3f973aa7))
+- read the whole sign-up window when a part of it shares the class prefix ([49f7054](https://github.com/Millennium44/Toolasha/commit/49f70546a31202a7747d9e9008a7d7c4f3a113bd))
+- required and missing materials follow the loadout picked in the panel ([f7b6d0d](https://github.com/Millennium44/Toolasha/commit/f7b6d0d4939ad58be571fc7a8f68ee245dbc213d))
+- review findings on the trial alerts, gear guard and new-setting list ([b4acdfa](https://github.com/Millennium44/Toolasha/commit/b4acdfa5dcae7ff6528e47f2d0e361ba13adb5da))
+- right-clicking near an ability icon no longer opens its book ([d867776](https://github.com/Millennium44/Toolasha/commit/d867776c253d1dae598d7baf79b7ca47531b67ec))
+- saved loadout figures keep the worn piece in slots the loadout leaves blank ([2818806](https://github.com/Millennium44/Toolasha/commit/2818806aafce59bd74044a78ca3a9f1e8c31cabc))
+- sell listings pass over a lowest ask far below the usual price ([4206d79](https://github.com/Millennium44/Toolasha/commit/4206d79b608cb38cf2afe6b65046f5dfd9ea4537))
+- show the half-tier trial loadout case with a tier the two still differ at ([6de9598](https://github.com/Millennium44/Toolasha/commit/6de95982e5c00268f080aa1e23bfdb12ab6f474e))
+- shrine walk uncovers the guild shop when another tab hides it ([9e7f5ed](https://github.com/Millennium44/Toolasha/commit/9e7f5ed81f1b6137aec85e67bae7c936915c18c6))
+- start a pin's week when its listing is cancelled, not at an old last-seen time ([16328ae](https://github.com/Millennium44/Toolasha/commit/16328aef60b8a6aa4ecf97a632acc95fbcd7feac))
+- take the chat pane in again when the other script's tab closes ([942daf6](https://github.com/Millennium44/Toolasha/commit/942daf6bac56c6cd909d22c8c963240315dadf88))
+- talisman row details read one fight at a time on a phone ([ed2cdac](https://github.com/Millennium44/Toolasha/commit/ed2cdac98589997391fd6f105334061d142ffb67))
+- the goal planner no longer says prices are minutes old in a plan priced days ago ([5cb6d30](https://github.com/Millennium44/Toolasha/commit/5cb6d30e26aa5e9f04475f50b8934c3d765c705b))
+- the item finder's price age is that of the prices its routes were worked out from ([bc7611e](https://github.com/Millennium44/Toolasha/commit/bc7611edb6f65504675da091382b0b9cc373ed4f))
+- the lines under each trial no longer break mid-word on a phone ([014b668](https://github.com/Millennium44/Toolasha/commit/014b66832198ec18a66eb7c60a91507bb12ecbf9))
+- the listings table is found when the game inserts its container ([ffa80a7](https://github.com/Millennium44/Toolasha/commit/ffa80a7d1b811a1c7fd6f096bb2b03091a998e5a))
+- the palette's guild trials entry never opens TrialMaxxing's own tab ([5bce5d8](https://github.com/Millennium44/Toolasha/commit/5bce5d8b4e993d6765521d8fac401be110790cfc))
+- the patch panel names alchemy coins and its copy takes half the room ([4871dee](https://github.com/Millennium44/Toolasha/commit/4871dee45574037fd6cda8723b4caead7812b620))
+- the sign-up list keeps its left edge above the About trials bar ([0c6a1f4](https://github.com/Millennium44/Toolasha/commit/0c6a1f4088ed5635d464f879dcc04a7d01be8827))
+- the talisman line ranking's time left counts close-call rounds at their real length ([68f3c09](https://github.com/Millennium44/Toolasha/commit/68f3c09be74641c919c3c0b9af7d1d8f4867773f))
+- the time left until the boss is defeated runs down while a battle is fought ([7551960](https://github.com/Millennium44/Toolasha/commit/7551960db44071ec4db89bfb3def9e6205cf31de))
+- the time to level and experience/hr tiles no longer read high for the first minutes of a skill ([2f0601e](https://github.com/Millennium44/Toolasha/commit/2f0601e8ec69bcd58e913d8334ef02b86059a2e8))
+- the trial loadout line counts to the tier the trial history table shows ([9ef86d0](https://github.com/Millennium44/Toolasha/commit/9ef86d0306b34f4aa21e90ab9340c4610d3b4d77))
+- the trial loadout line names every loadout that wins a run of tiers ([f5b6425](https://github.com/Millennium44/Toolasha/commit/f5b64258e943483308e44283299d78f2b2a78236))
+- the trial loadout line no longer starts the loadout store for a player who turned it off ([96c2f82](https://github.com/Millennium44/Toolasha/commit/96c2f821bb81318eac47551b9ccaa4174fc5e7b3))
+- tighten the trial sign-up alert and gear guard ([0cec3c1](https://github.com/Millennium44/Toolasha/commit/0cec3c196b968221a76a106b9f50bf252c3c4154))
+- word the trial loadout hover line about other tiers as a sentence ([2c6c626](https://github.com/Millennium44/Toolasha/commit/2c6c626c0fda99498bc12a1e016b610fe266db7f))
+
+### Code Refactoring
+
+- a profit calculation can cost a recipe handed to it ([768aeb1](https://github.com/Millennium44/Toolasha/commit/768aeb16bda17ddb1c87cf390a0f9bd689df051a))
+- cheaper check for the other chat tab; note the chat sweep ([5de2ae1](https://github.com/Millennium44/Toolasha/commit/5de2ae184792aa08c6f3bd0789582b315659936d))
+- count the trial loadout line over the whole trial ([7767922](https://github.com/Millennium44/Toolasha/commit/7767922bd26843d9af09ede5d031b6baa5da8def))
+- retransmute figure takes a gold rate and a what-if setup from another caller ([29d7dfc](https://github.com/Millennium44/Toolasha/commit/29d7dfcc4289b78373bc2d2878c6131dbfca7027))
+
+### Documentation
+
+- changelog for loadouts with empty slots ([e4100d7](https://github.com/Millennium44/Toolasha/commit/e4100d70a2af98eeb12a1d24d967be8efa8c1642))
+- changelog for one press per action and the buy limit ([2bb0426](https://github.com/Millennium44/Toolasha/commit/2bb0426bf8b5f4577c26d1f38b292fa99463b28f))
+- changelog for opening the combat sim solo and its remembered zone ([bc63056](https://github.com/Millennium44/Toolasha/commit/bc630566d5bd903227ca03ca1e41e9e942ece223))
+- changelog for pins in my listings ([e9fbe75](https://github.com/Millennium44/Toolasha/commit/e9fbe758ba318d16b17aa5cdd5951b7e771514ac))
+- changelog for prices while the game has its price ranges off ([253da23](https://github.com/Millennium44/Toolasha/commit/253da239fb5080719862f665465862cdc69bed8c))
+- changelog for talisman upgrades in the lab simulator ([b7e4cc4](https://github.com/Millennium44/Toolasha/commit/b7e4cc41bafa061c4c2f01faafeb27dcf5a1c85a))
+- changelog for the leaderboard and escape fixes beside TrialMaxxing ([4250873](https://github.com/Millennium44/Toolasha/commit/4250873a071f884885ecbf2d96ce6bd0ad411cf4))
+- changelog for the shrine walk button on sim upgrade rows ([557785d](https://github.com/Millennium44/Toolasha/commit/557785d66a3fb0a09221ba42ade28034ad4861fc))
+- changelog for the shrine walk opening the guild shop ([63d4ea6](https://github.com/Millennium44/Toolasha/commit/63d4ea6a80d6b1bb030637474fefad2c7fd8564c))
+- changelog for the trial help shown beside TrialMaxxing ([56259d3](https://github.com/Millennium44/Toolasha/commit/56259d325a2eff56e10913ce85aee38a7953ccb3))
+- changelog for times and rates that match what happens ([209055d](https://github.com/Millennium44/Toolasha/commit/209055d59fa8e13c10d9f44ca8574343b5b432e7))
+- changelog for what the patch changed ([773a30b](https://github.com/Millennium44/Toolasha/commit/773a30b452f35a2c72f0b48435ba12f5f0f9f490))
+- changelog for working beside TrialMaxxing and the right-click fix ([72bd2fc](https://github.com/Millennium44/Toolasha/commit/72bd2fc4e1142023a8ca04c267bbecd37c8f74e1))
+- order what's new by impact ([582f9a8](https://github.com/Millennium44/Toolasha/commit/582f9a8d1d4a623f9960bdae680cfa71ba316ccb))
+- pins changelog names syncing and the arrow key fix ([5bb63d5](https://github.com/Millennium44/Toolasha/commit/5bb63d5d9d2af3ab2f043b240dd4b61fd36ce5c1))
+- pins changelog says how the week is counted ([3efe4d1](https://github.com/Millennium44/Toolasha/commit/3efe4d1af72053f5e5d93305badda9a9ebc1210a))
+
+### Tests
+
+- bulk sell lists at the usual price past a low and an absurdly high ask ([dbf1fcf](https://github.com/Millennium44/Toolasha/commit/dbf1fcf415100e2b39ea2a1d7e0364d934b3da26))
+- character switch and the sell strip while price ranges are off ([645431a](https://github.com/Millennium44/Toolasha/commit/645431a1cc5f7af09055e48a686bd09cc1cb9fd3))
+- check the cover watch is dropped on disable ([a6f4910](https://github.com/Millennium44/Toolasha/commit/a6f4910be452b6dc46434ee96923012f4b72390c))
+- lab talisman rows in a priced budget, the joint check and verify ([db24359](https://github.com/Millennium44/Toolasha/commit/db243590889b8c31223a01bb9bfb8a0927cfd0db))
+- let the first redraw pass before the pick in the trial loadout test ([0f0c71e](https://github.com/Millennium44/Toolasha/commit/0f0c71e1f5884b494043f6ce97f06f52877bf728))
+- material lines count with the picked loadout ([e57a29c](https://github.com/Millennium44/Toolasha/commit/e57a29cb2dcf1d6f7c2325ecc7146da878920874))
+- pick nothing in the half-tier trial loadout test ([cad90ba](https://github.com/Millennium44/Toolasha/commit/cad90ba28cb2788835aed438ef672345ff9d2e6f))
+- prettier on the pins test ([72f2d65](https://github.com/Millennium44/Toolasha/commit/72f2d659aa3be42743b23cf2811c99a056792417))
+- run the landing's early in-game check under the script's own strict mode ([9d90c8e](https://github.com/Millennium44/Toolasha/commit/9d90c8ecd7260ff3eca1cc794aec42797b974c16))
+- test runs share the machine and no longer fail on time alone ([0aa018f](https://github.com/Millennium44/Toolasha/commit/0aa018f5153e6ee604af690ff69c23b212a76224))
+- the patch change wording test follows the script's name ([0db440c](https://github.com/Millennium44/Toolasha/commit/0db440c3c799593a6805aef03fc8a1d23406c24d))
+
+### Miscellaneous Chores
+
+- land-stack keeps commits that were empty from the start ([ed85e8b](https://github.com/Millennium44/Toolasha/commit/ed85e8be4ce17dc890947519a1ca7061b91d98bf))
+- landing a merged branch keeps its edits to existing changelog entries ([0d10aa2](https://github.com/Millennium44/Toolasha/commit/0d10aa26a6acab5373daad0bb37028291556b33b))
+- merge main into the combat sim solo branch ([d71e7a9](https://github.com/Millennium44/Toolasha/commit/d71e7a978b54195dde894a685ef825eb02fa2dab))
+- record the audit of the durations, finish times and rates shown ([eb40012](https://github.com/Millennium44/Toolasha/commit/eb400124fb2e7fa2e9f2a91e41a9b625e7e39d84))
+- record the second half of the audit of durations and rates shown ([e2e76c1](https://github.com/Millennium44/Toolasha/commit/e2e76c15b42cb926577537539c460fdde7e1a67d))
+- run the full gates once, at landing, and land only what was checked in the game ([c010ec5](https://github.com/Millennium44/Toolasha/commit/c010ec5fdb90f618087cf8eb0efa4f9936515c67))
 
 ## [3.106.0](https://github.com/Millennium44/Toolasha/compare/v3.105.0...v3.106.0) (2026-12-27)
 
