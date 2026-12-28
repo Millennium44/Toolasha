@@ -77,10 +77,15 @@ vi.mock('../../utils/simple-panel.js', () => ({
             get panel() {
                 return panel;
             },
+            expand: () => {},
+            minimize: () => {},
         };
         state.panel = api;
         return api;
     },
+}));
+vi.mock('../../utils/marketplace-tabs.js', () => ({
+    navigateToMarketplace: Object.assign(() => true, { canOpen: () => true }),
 }));
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: vi.fn(() => true),
@@ -469,6 +474,16 @@ describe('what the market sells', () => {
         expect(figure('star', 'net').textContent).not.toContain('*');
         openRow('star');
         expect(details('star')).toContain('nothing is held to it: base.');
+    });
+});
+
+describe('the Craft & Enhance table’s Marketplace buttons', () => {
+    test('are not added to this table’s rows or cards', async () => {
+        await opened();
+        openRow('boots');
+        expect($('[data-ce-card]')).not.toBeNull();
+        expect($('[data-ce-market]')).toBeNull();
+        expect($('[data-ce-card-market]')).toBeNull();
     });
 });
 

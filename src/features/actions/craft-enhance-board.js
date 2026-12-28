@@ -37,6 +37,8 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createPanel } from '../../utils/simple-panel.js';
 import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js';
+import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
+import { showToast } from '../../utils/toast.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -375,6 +377,7 @@ class CraftEnhanceBoard {
         this.view = view;
         const known = this.rows || this.decompose.rows;
         this.panel?.show();
+        this.panel?.expand();
         if (known) void this.retryPrefs();
         // A window that was already open still shows the other table
         const drawn = this.panel?.panel?.querySelector('[data-ce-views]')?.getAttribute('data-ce-views');
@@ -1225,6 +1228,9 @@ class CraftEnhanceBoard {
             noteBad: !row.levelMet,
             levelText: `+${level}${best && unrated.length ? '*' : ''}`,
             levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
+            onLevel: navigateToMarketplace.canOpen(row.itemHrid)
+                ? (pressed) => this.openInMarketplace(row, pressed)
+                : null,
             columns: COLUMNS,
             figures,
             open,
@@ -1241,6 +1247,20 @@ class CraftEnhanceBoard {
                 : null,
             details: () => this.drawDetails(row, ticked, best?.level ?? null),
         });
+    }
+
+    /**
+     * Open one item at one level on the Marketplace. The window folds to its title bar so the market is in view; it
+     * keeps what was opened in it for when it is unfolded.
+     * @param {Object} row - A ranking row
+     * @param {number} level - The level
+     */
+    openInMarketplace(row, level) {
+        if (!navigateToMarketplace(row.itemHrid, level)) {
+            showToast(`Couldn't open ${row.itemName} +${level} on the Marketplace`, { kind: 'warn' });
+            return;
+        }
+        this.panel?.minimize();
     }
 
     /**
@@ -1278,7 +1298,10 @@ class CraftEnhanceBoard {
             const details = levelDetails(row, entry, this.volumes.get(`${row.itemHrid}:${level}`));
             const plain = level === bestLevel ? ' · best, not enhanced' : ' · not enhanced';
             const title = `+${level}${level === 0 ? plain : level === bestLevel ? ' · best ticked' : ''}`;
-            cards.appendChild(levelCard({ ...details, title }));
+            const onMarket = navigateToMarketplace.canOpen(row.itemHrid)
+                ? () => this.openInMarketplace(row, level)
+                : null;
+            cards.appendChild(levelCard({ ...details, title, onMarket }));
         }
         const go = controlButton('Open the recipe', () => {
             if (!navigateToAction(row.actionHrid)) navigateToItem(row.itemHrid);

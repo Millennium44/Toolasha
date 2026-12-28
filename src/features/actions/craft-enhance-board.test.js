@@ -32,6 +32,10 @@ const state = vi.hoisted(() => ({
     /** Stored records by key, and keys whose read fails */
     stored: {},
     unreadable: new Set(),
+    /** `itemHrid:level` of each Marketplace opening, and whether the game takes it */
+    marketCalls: [],
+    marketRefuses: false,
+    minimized: 0,
     tokenDungeons: { '/items/chimerical_token': 'Chimerical Den', '/items/pirate_token': 'Pirate Cove' },
 }));
 
@@ -88,6 +92,10 @@ vi.mock('../../utils/simple-panel.js', () => ({
             get panel() {
                 return panel;
             },
+            expand: () => {},
+            minimize: () => {
+                state.minimized++;
+            },
         };
         state.panel = api;
         return api;
@@ -97,6 +105,17 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: vi.fn(() => true),
     navigateToItem: vi.fn(() => true),
 }));
+vi.mock('../../utils/marketplace-tabs.js', () => ({
+    navigateToMarketplace: Object.assign(
+        (itemHrid, level) => {
+            if (state.marketRefuses) return false;
+            state.marketCalls.push(`${itemHrid}:${level}`);
+            return true;
+        },
+        { canOpen: (itemHrid) => !itemHrid.endsWith('/untradable') }
+    ),
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
     itemDailyVolume: async (itemHrid, level) => {
         state.volumeCalls.push(`${itemHrid}:${level}`);
@@ -273,6 +292,68 @@ async function opened() {
     await flush();
     await flush();
 }
+
+describe('the Marketplace button', () => {
+    const marketButton = (name) => rowOf(name).querySelector('button[data-ce-market]');
+
+    beforeEach(() => {
+        state.marketCalls = [];
+        state.marketRefuses = false;
+        state.minimized = 0;
+    });
+
+    test("the closed row's level opens the shown level, without opening the row, and folds the window", async () => {
+        openBoard();
+        await flush();
+        await flush();
+        expect(marketButton('sword').textContent).toBe('+5 \u2197');
+        marketButton('sword').click();
+        expect(state.marketCalls).toEqual(['/items/sword:5']);
+        expect(state.minimized).toBe(1);
+        expect(rowOf('sword').querySelector('[data-ce-details]')).toBeNull();
+    });
+
+    test('follows the level shown when pressed, after the volumes move the row to another', async () => {
+        const seven = level({ level: 7, profitPerHour: 100000, profitPerUnit: 90000, unitsPerHour: 100000 / 90000 });
+        state.rows = [row('sword', { others: [seven] })];
+        state.stored.craftEnhance_levels_c1 = { levels: [5, 7], target: 5 };
+        openBoard();
+        await flush();
+        await flush();
+        expect(marketButton('sword').getAttribute('data-ce-market')).toBe('5');
+        // +5 barely trades, so +7 takes the row
+        board.volumes.set('/items/sword:5', { known: true, unitsPerDay: 1 });
+        board.volumes.set('/items/sword:7', { known: true, unitsPerDay: 500 });
+        board.redraw();
+        marketButton('sword').click();
+        expect(state.marketCalls).toEqual(['/items/sword:7']);
+    });
+
+    test('each card of an opened row opens its own level, one press one item', async () => {
+        state.rows = [row('sword', { others: [level({ level: 7 })] })];
+        state.stored.craftEnhance_levels_c1 = { levels: [5, 7], target: 5 };
+        openBoard();
+        await flush();
+        await flush();
+        openRow('sword');
+        for (const lvl of [0, 5, 7]) rowOf('sword').querySelector(`[data-ce-card-market="${lvl}"]`).click();
+        expect(state.marketCalls).toEqual(['/items/sword:0', '/items/sword:5', '/items/sword:7']);
+    });
+
+    test('an item the Marketplace refuses gets no button, and a refused press leaves the window as it is', async () => {
+        state.rows = [row('untradable'), row('sword')];
+        openBoard();
+        await flush();
+        await flush();
+        expect(marketButton('untradable')).toBeNull();
+        openRow('untradable');
+        expect(rowOf('untradable').querySelector('[data-ce-card-market]')).toBeNull();
+        state.marketRefuses = true;
+        marketButton('sword').click();
+        expect(state.marketCalls).toEqual([]);
+        expect(state.minimized).toBe(0);
+    });
+});
 
 describe('the open button', () => {
     function titleWith(text) {
