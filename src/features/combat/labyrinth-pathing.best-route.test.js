@@ -498,6 +498,19 @@ describe('the labyrinth route is the best one', () => {
             expect(path.chests.size).toBe(3);
         });
 
+        test('the faster route gives up a reveal for a chest with torches to spare as well', () => {
+            const random = randomFrom(12);
+            const fewer = [];
+            for (let q = 0; q < 250; q++) {
+                const tiles = fullFloor(random, 3 + (q % 4));
+                const known = tiles.map((t) => ({ ...t, isUnknown: false }));
+                const [path, plain] = [tiles, known].map((t) => computeLabyrinthPath(t, 8, { tieBreak: 'time' }));
+                expect(path.shrouds).toBe(plain.shrouds);
+                if (path.chests.size !== plain.chests.size) fewer.push(q);
+            }
+            expect(fewer).toEqual([]);
+        });
+
         /** The hidden rooms a route uncovers */
         const uncovered = (tiles, { route }) => {
             const seen = new Set();

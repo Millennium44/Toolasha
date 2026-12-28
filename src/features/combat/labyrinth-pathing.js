@@ -968,7 +968,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // move to pass the chests, but only to one just as good: as many shrouds, as many torches, uncovering
     // no fewer rooms. Only when that leaves out a chest a longer way out would open is a longer one looked
     // at. A way out that already pays for a reveal, or was reshaped to fit the torches, stays as it is and
-    // only the branches are searched; under a torch cap that leaves a chest out, the reveal is given up for one.
+    // only the branches are searched. Under a torch cap or 'time' the reveal is given up where that opens a chest more.
     if (wanted.length && wanted.length <= CHEST_SEARCH_MAX) {
         const lineShrouds = shroudsOf(exitRoute);
         const lineReveals = uniqueReveals(exitRoute);
@@ -1060,8 +1060,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             }
         }
         // Torches that do not pay for every chest go on a chest before a reveal: the way out gives its reveal up
-        // where that opens one more. With every chest opened, or none gained, it keeps it
-        if (cap && !reshaped && (guardReveals || !lineFree) && (best?.size ?? 0) < wanted.length) {
+        // where that opens one more. With every chest opened, or none gained, it keeps it. Under 'time' a reveal
+        // only ranks above the time, so it is given up without a cap too, where its way out leads past fewer chests
+        if ((cap || timeFirst) && !reshaped && (guardReveals || !lineFree) && (best?.size ?? 0) < wanted.length) {
             if (nearOnly) allowed = setsNear(true, false);
             const plain = search(false, undefined, false);
             if (plain && plain.size > (best?.size ?? 0)) best = plain;
