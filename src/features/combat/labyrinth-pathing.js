@@ -967,7 +967,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // move to pass the chests, but only to one just as good: as many shrouds, as many torches, uncovering
     // no fewer rooms. Only when that leaves out a chest a longer way out would open is a longer one looked
     // at. A way out that already pays for a reveal, or was reshaped to fit the torches, stays as it is and
-    // only the branches are searched.
+    // only the branches are searched; under a torch cap that leaves a chest out, the reveal is given up for one.
     if (wanted.length && wanted.length <= CHEST_SEARCH_MAX) {
         const lineShrouds = shroudsOf(exitRoute);
         const lineReveals = uniqueReveals(exitRoute);
@@ -981,12 +981,18 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                 ground,
                 chests: wanted,
             });
-        // Both searches that may move the way out grow from the same ground
+        // Every search that may move the way out grows from the same ground, and is asked for by one of two steps
         let freeTrees = null;
-        const freeTours = (step) => chestTours((freeTrees ??= treesFrom(sources, new Set())), targetIdx, step);
+        const toured = new Map();
+        const freeTours = (step) => {
+            if (!toured.has(step)) {
+                toured.set(step, chestTours((freeTrees ??= treesFrom(sources, new Set())), targetIdx, step));
+            }
+            return toured.get(step);
+        };
         // The chest sets the player's choice allows, null for any
         let allowed = null;
-        const search = (lineFixed, step) => {
+        const search = (lineFixed, step, guarded = guardReveals) => {
             const tours = lineFixed
                 ? chestTours(treesFrom([...sources, ...exitRoute], exitRoute), sources[0], step)
                 : freeTours(step);
@@ -997,7 +1003,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                 const route = new Set([...way, ...rooms]);
                 if (shroudsOf(route) > lineShrouds) continue;
                 if (cap && entriesOf(route) > cap.torches) continue;
-                if (guardReveals && uniqueReveals(way) < lineReveals) continue;
+                if (guarded && uniqueReveals(way) < lineReveals) continue;
                 return { way, route, size: [...route].filter((i) => tiles[i].isTreasure).length };
             }
             return null;
@@ -1015,12 +1021,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         };
         const lineFree = !reshaped && torchesOf(exitRoute) === baseTorches;
         const asShort = (u, v) => whole(v) === whole(u) + wholeStep(v);
-        if (nearOnly) {
-            // From the way out as it is, and those as good that pass some set of chests for the least
-            const ways = (lineFree ? freeTours(asShort) : [])
+        // From the way out as it is, and those as good that pass some set of chests for the least
+        const setsNear = (free, guarded) => {
+            const ways = (free ? freeTours(asShort) : [])
                 .map((tour) => tour.trace().line)
-                .filter((way) => shroudsOf(way) <= lineShrouds && !(guardReveals && uniqueReveals(way) < lineReveals));
-            allowed = nearChestSets({
+                .filter((way) => shroudsOf(way) <= lineShrouds && !(guarded && uniqueReveals(way) < lineReveals));
+            return nearChestSets({
                 tiles,
                 neighbors,
                 chests: wanted,
@@ -1028,7 +1034,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                 isFree: (i) => isFreeGround(i) || paidFor(i),
                 ways: [exitRoute, ...ways],
             });
-        }
+        };
+        if (nearOnly) allowed = setsNear(lineFree, guardReveals);
         let best = lineFree ? search(false, asShort) : null;
         const branches = search(true);
         const cheaper = (a, b) =>
@@ -1050,6 +1057,13 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             ) {
                 best = longer;
             }
+        }
+        // Torches that do not pay for every chest go on a chest before a reveal: the way out gives its reveal up
+        // where that opens one more. With every chest opened, or none gained, it keeps it
+        if (cap && !reshaped && (guardReveals || !lineFree) && (best?.size ?? 0) < wanted.length) {
+            if (nearOnly) allowed = setsNear(true, false);
+            const plain = search(false, undefined, false);
+            if (plain && plain.size > (best?.size ?? 0)) best = plain;
         }
         if (best) {
             exitRoute = new Set(best.way);

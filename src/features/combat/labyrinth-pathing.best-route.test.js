@@ -182,8 +182,12 @@ describe('the labyrinth route is the best one', () => {
         }
         expect(routes.some((path) => path.chests.size >= 6)).toBe(true);
         expect(routes.some((path) => path.budget?.limited)).toBe(true);
+        // One was recorded with 3 chests for 15 torches: its way out kept a reveal the torches held had to pay for
+        const [chestsFirst] = routes.splice(5, 1);
+        expect(chestsFirst).toMatchObject({ torches: 14, shrouds: 0, budget: { limited: true, droppedChests: 1 } });
+        expect(chestsFirst.chests.size).toBe(4);
         const text = JSON.stringify(routes, (_, value) => (value instanceof Set ? [...value] : value));
-        expect(createHash('sha1').update(text).digest('hex')).toBe('d6f798ffdca3eea77be2bccfced98b2f26dc5b83');
+        expect(createHash('sha1').update(text).digest('hex')).toBe('09b104200e96bb4cadd70bc4dabc77df5d746918');
     });
 
     test('the way to every room is searched once, not again for each room that could reveal something', () => {
@@ -423,6 +427,85 @@ describe('the labyrinth route is the best one', () => {
                 expect(computeLabyrinthPath(tiles, 8)).toEqual(computeLabyrinthPath(tiles, 8, { tieBreak: 'reveals' }));
             }
         });
+    });
+
+    describe('torches that do not pay for every chest', () => {
+        /** The number is a room's seconds */
+        const FLOOR_12 = [
+            'S X X X T X X X',
+            'S 543 84 X X X X X',
+            'S T X X 704 X X X',
+            '182 T 704 72 U X X X',
+            'U U T X X X 122 X',
+            'U X X X X X X 122',
+            'U U X T X X X 85',
+            'U U U X X T X F',
+        ];
+        const floor12 = () => {
+            const words = FLOOR_12.join(' ').split(' ');
+            return words.map((word, i) => ({
+                ...floorOf([/\d/.test(word) ? '.' : word]).tiles[0],
+                isEntrance: i === 0,
+                seconds: Number(word) || undefined,
+            }));
+        };
+
+        test.each(['reveals', 'time'])(
+            'floor 12 with 8 torches: three chests, not two and a reveal (%s)',
+            (tieBreak) => {
+                const held = { known: true, torch: 8, shroud: 9 };
+                const path = computeLabyrinthPathWithin(floor12(), 8, held, { tieBreak });
+                expect(path).toMatchObject({ torches: 8, shrouds: 4 });
+                expect(path.chests.size).toBe(3);
+            }
+        );
+
+        test('floor 12 with torches to spare: more reveals still pays for its reveal', () => {
+            const held = { known: true, torch: 99, shroud: 9 };
+            const path = computeLabyrinthPathWithin(floor12(), 8, held, { tieBreak: 'reveals' });
+            expect(path).toMatchObject({ torches: 10, shrouds: 4 });
+            expect(path.chests.size).toBe(3);
+        });
+
+        /** The hidden rooms a route uncovers */
+        const uncovered = (tiles, { route }) => {
+            const seen = new Set();
+            for (const i of route) {
+                if (tiles[i].cleared) continue;
+                for (const j of [i, ...neighborsOf(i, 8, 64)]) if (tiles[j].isUnknown) seen.add(j);
+            }
+            return seen.size;
+        };
+
+        test.each([
+            ['reveals', 'all'],
+            ['time', 'all'],
+            ['reveals', 'near'],
+            ['time', 'near'],
+        ])(
+            'as many chests as with nothing left to uncover, and the reveals where they cost none (%s, %s)',
+            (...set) => {
+                const [tieBreak, chests] = set;
+                const random = randomFrom(12);
+                const seen = { fitted: 0, seeingMore: 0 };
+                for (let q = 0; q < 90; q++) {
+                    const tiles = fullFloor(random, 2 + (q % 4));
+                    const held = { known: true, torch: 11 + Math.floor(random() * 6), shroud: 4 };
+                    const path = computeLabyrinthPathWithin(tiles, 8, held, { tieBreak, chests });
+                    if (!path?.budget?.limited || path.budget.reshaped || path.budget.exitOutOfReach) continue;
+                    // The same costs with no room marked as hidden: no reveal is worth anything there
+                    const known = tiles.map((t) => ({ ...t, isUnknown: false }));
+                    const plain = computeLabyrinthPathWithin(known, 8, held, { tieBreak, chests });
+                    seen.fitted++;
+                    expect(path.torches).toBeLessThanOrEqual(held.torch);
+                    expect(path.shrouds).toBe(plain.shrouds);
+                    expect({ q, chests: path.chests.size }).toEqual({ q, chests: plain.chests.size });
+                    if (uncovered(tiles, path) > uncovered(tiles, plain)) seen.seeingMore++;
+                }
+                expect(seen.fitted).toBeGreaterThan(15);
+                expect(seen.seeingMore).toBeGreaterThan(0);
+            }
+        );
     });
 
     describe('the chests worth extra torches', () => {
