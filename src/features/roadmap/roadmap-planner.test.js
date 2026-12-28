@@ -669,7 +669,7 @@ describe('what is held back', () => {
             // 15% off 14.4M: below the price, and net worth still says 12.2M
             expect(cut).toMatchObject({ status: 'no-clear-gain', gain: { clear: false }, notPaidBack: [] });
             expect(cut.gain.netWorth.low).toBeGreaterThan(12 * M);
-            expect(cut.steps[0]).toMatchObject({ paysBack: false, group: 'later' });
+            expect(cut.steps[0]).toMatchObject({ paysBack: false, group: 'later', doubts: ['crosses-zero'] });
         });
 
         test('one out of reach, or with no price, is not among them', async () => {

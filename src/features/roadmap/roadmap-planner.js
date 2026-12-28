@@ -11,7 +11,8 @@
  * - `next`: one purchase, the first in the plan that nothing speaks against: it earns back what it costs in every walk,
  *   in the plan and bought alone, and comes first (or within 1% of first) under every set of prices. None when the
  *   whole plan is not ahead in every walk
- * - `then`: purchases whose order among themselves moves the gain by 1% at most, at the player's own prices
+ * - `then`: purchases that earn back what they cost in every walk, and whose order among themselves moves the gain by 1%
+ *   at most, at the player's own prices. One that depends on a purchase that may lose is not among them
  * - `later`: the rest, if prices hold
  *
  * An end is compared with an end under the same prices. Two bands that overlap on the chart can still be a clear gain,
@@ -238,9 +239,13 @@ function* ordersOf(rows) {
 
 /**
  * The steps, from the front of what is left, that can be bought in any order: at these prices no order of them costs
- * more than 1% of the gain.
+ * more than 1% of the gain. The ones not `sure` stay behind them.
+ * @param {Object} scene
+ * @param {Object[]} order
+ * @param {number} first - How many of `order` are bought before them
+ * @param {Set<string>} sure - Ids that may be among them
  */
-function* anyOrder(scene, order, first) {
+function* anyOrder(scene, order, first, sure) {
     const lead = order.slice(0, first);
     const rest = order.slice(first);
     const value = yield* orderValue(scene, order);
@@ -248,6 +253,7 @@ function* anyOrder(scene, order, first) {
     let group = [];
     for (const purchase of rest) {
         if (group.length === TIE_GROUP) break;
+        if (!sure.has(purchase.id)) continue;
         const tried = [...group, purchase];
         const others = rest.filter((row) => !tried.includes(row));
         let holds = true;
@@ -595,7 +601,8 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         const doubts = [];
         const [now, faded] = [rows.slice(0, lasting), rows.slice(lasting)];
         const unpriced = scenes.some(({ byId }) => !byId.has(purchase.id));
-        if (now.some((row) => row && !(row.worth > 0))) doubts.push('crosses-zero');
+        // In coins and gear: a room still adds to net worth where it brings back less than it costs
+        if (now.some((row) => row && !(row.sellable > 0))) doubts.push('crosses-zero');
         if (unpriced) doubts.push('not-priced');
         else if (!now.every(Boolean)) doubts.push('not-reached');
         // What only the end of a buff speaks against
@@ -643,7 +650,14 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     else if (!steps[0].paysBack) nextHeld = 'not-paid-back';
     else nextHeld = firstAlone ? 'prices-disagree' : 'not-alone';
     const lead = main.order.filter(({ id }) => id === next?.id);
-    const free = yield* anyOrder(main, [...lead, ...main.order.filter(({ id }) => id !== next?.id)], lead.length);
+    // Only what gains in every walk, and waits for nothing that may not
+    const sure = new Set();
+    for (const { id, purchase, paysBack } of steps) {
+        const waits = steps.some((step) => step.id === purchase.after);
+        if (paysBack && (!waits || sure.has(purchase.after))) sure.add(id);
+    }
+    const inOrder = [...lead, ...main.order.filter(({ id }) => id !== next?.id)];
+    const free = yield* anyOrder(main, inOrder, lead.length, sure);
     for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {

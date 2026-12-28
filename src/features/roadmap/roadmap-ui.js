@@ -48,7 +48,7 @@ const NEXT_HELD = {
 };
 
 const DOUBTS = {
-    'crosses-zero': 'under some prices or incomes it adds nothing',
+    'crosses-zero': 'under some prices or incomes it brings back less than it costs',
     'not-priced': 'one set of prices has no price for it',
     'not-reached': 'under some prices or incomes you never get to it',
     buffs: 'not worth it once a running buff has ended',
@@ -1019,7 +1019,7 @@ class RoadmapView {
         if (!rows.length) return;
         root.appendChild(heading(`Would not earn back its price in ${days} days`));
         for (const { id, purchase, price, short } of rows) {
-            const row = line(`${purchaseName(purchase)}: cost ${coins(price)}, short by ${coins(short)}.`, {
+            const row = line(`${purchaseName(purchase)}: cost ${coins(price)}, short by about ${coins(short)}.`, {
                 fontSize: '11px',
             });
             row.dataset.roadmapUnpaid = id;

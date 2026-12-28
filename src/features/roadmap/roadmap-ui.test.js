@@ -457,11 +457,86 @@ describe('a plan', () => {
         expect(text()).not.toContain('could not be drawn');
     });
 
+    describe('"Then" holds only what gains in every case tried', () => {
+        const piece = (slot, overrides) => gearPurchase(slot, slot, 3 * M, overrides);
+        // The ring gains 1.4M at today's prices less what a sale costs, and loses when sales bring 15% less
+        const ring = gearPurchase('ring', 'ring', 10 * M);
+        const boots = piece('boots', { after: 'gear:ring' });
+        const adds = { [NECK]: 0.2, earrings: 0.2, charm: 0.2, ring: 0.002, boots: 0.2 };
+        const sure = [neck(3 * M), piece('earrings'), piece('charm')];
+        const THEN = 'Then, in any order';
+        const LATER = 'Later, if prices hold';
+        /** The steps under each heading, in the order drawn */
+        const groups = () => {
+            const found = {};
+            let title = null;
+            for (const node of container.querySelectorAll('*')) {
+                if (!node.children.length && ['Buy next', THEN, LATER].includes(node.textContent)) {
+                    title = node.textContent;
+                    found[title] = [];
+                } else if (node.dataset.roadmapStep) found[title].push(node.dataset.roadmapStep);
+            }
+            return found;
+        };
+        const planOf = async (offers, game = {}) => {
+            world.pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+            world.state = account({ coins: 200 * M });
+            world.game = gameOf({ offers, adds, ...game });
+            await open();
+            await plan();
+            expect(text()).toMatch(/By day 30 the plan ends .* ahead of carrying on/);
+            expect(text()).not.toContain('could not be drawn');
+            return groups();
+        };
+        const note = 'their order changes the result by 1% at most';
+        const closeCall = 'Close call: under some prices or incomes it brings back less than it costs.';
+        const card = (id) => container.querySelector(`[data-roadmap-step="${id}"]`).textContent;
+
+        test('a close one stands under "Later" though its order is tied', async () => {
+            const found = await planOf([...sure, ring]);
+            expect(found[THEN]).toHaveLength(2);
+            expect(found[LATER]).toEqual(['gear:ring']);
+            expect(card('gear:ring')).toContain(closeCall);
+            expect(text().split(note)).toHaveLength(2);
+        });
+
+        test('a sure one that depends on it goes with it', async () => {
+            const found = await planOf([...sure, ring, boots]);
+            expect(found[THEN]).toHaveLength(2);
+            expect(found[LATER]).toEqual(['gear:ring', 'gear:boots']);
+            expect(card('gear:boots')).not.toContain('Close call');
+        });
+
+        test('with nothing left in it, its heading and its note go', async () => {
+            const found = await planOf([neck(3 * M), ring, boots]);
+            expect(found[THEN]).toBeUndefined();
+            expect(found[LATER]).toEqual(['gear:ring', 'gear:boots']);
+            expect(text()).not.toContain(note);
+        });
+
+        test('a room that ends with fewer coins in one case is a close call, though net worth grows', async () => {
+            const room = {
+                id: 'room:dairy_barn:2',
+                kind: 'room',
+                roomHrid: '/house_rooms/dairy_barn',
+                toLevel: 2,
+                requires: [],
+                after: null,
+                cost: { coins: 7 * M, known: true, lines: [{ itemHrid: '/items/coin', count: 7 * M, unitPrice: 1 }] },
+            };
+            // 7.2M earned at today's prices and 6.1M at the worse ones
+            const found = await planOf([...sure, room], { roomAdds: 0.01 });
+            expect(found[THEN]).toHaveLength(2);
+            expect(found[LATER]).toEqual([room.id]);
+            expect(card(room.id)).toContain(closeCall);
+        });
+    });
+
     test('a piece that loses money under one set of prices is a close call', async () => {
         world.pricings = [{ id: 'player' }, { id: 'dear', gearPrice: () => 300 * M }];
         await open();
         await plan();
-        expect(text()).toContain('under some prices or incomes it adds nothing');
+        expect(text()).toContain('under some prices or incomes it brings back less than it costs');
     });
 
     test('a step that brings in more than its price still says the price first', async () => {
@@ -671,7 +746,7 @@ describe('every ending has its words', () => {
         await plan();
         expect(text()).toContain('Nothing on offer earns back its price in 30 days. Carrying on is the plan.');
         expect(text()).toContain('Would not earn back its price in 30 days');
-        expect(unpaid()).toEqual(['Dairy barn level 2: cost 5.0M, short by 4.3M.']);
+        expect(unpaid()).toEqual(['Dairy barn level 2: cost 5.0M, short by about 4.3M.']);
         expect(text()).not.toContain('Buy next');
         expect(text()).toContain('Carrying on as now');
         expect(greens()).toHaveLength(0);
@@ -693,8 +768,8 @@ describe('every ending has its words', () => {
             room,
         ]);
         expect(unpaid()).toEqual([
-            'Dairy barn level 2: cost 100.0M, short by 99.3M.',
-            'Dairy barn level 3: cost 200.0M, short by 199.3M.',
+            'Dairy barn level 2: cost 100.0M, short by about 99.3M.',
+            'Dairy barn level 3: cost 200.0M, short by about 199.3M.',
         ]);
         for (const node of greens()) expect(node.closest('[data-roadmap-unpaid]')).toBeNull();
         // Nothing to list, no heading
