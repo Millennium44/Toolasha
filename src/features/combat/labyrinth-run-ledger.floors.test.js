@@ -139,7 +139,7 @@ describe('per-floor shrouds and beacons in the ledger record', () => {
         expect(floorOf(s, 1)).toMatchObject({ shrouds: 0, partial: false });
     });
 
-    test('a shop purchase of shrouds mid-run is not a shroud used, and only falls are spent', () => {
+    test('a shroud count that rises mid-run is not a shroud used, and only falls are spent', () => {
         let s = step({ phase: 'unknown', run: null }, {});
         s = step(s, { shroudCount: 10 });
         s = step(s, { shroudCount: 9 }, ['xx..', 'cc..', '....', '....']);
