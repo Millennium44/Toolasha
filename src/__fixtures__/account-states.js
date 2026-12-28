@@ -3,15 +3,16 @@
  *
  * Every account is invented: ids are 9000xx, and coins, levels and gear were chosen, not read off a character. What is
  * the game's own: item, room and buff details (checked against the game data of 2026-12-24, trimmed to the fields read
- * here; belts and talisman lines from `talisman-bonuses.js`), and the XP totals of the levels used. Two exceptions: an
- * equipment name is made from its hrid, and the cape lists one of its three level requirements.
+ * here; belts and talisman lines from `talisman-bonuses.js`), the room bills, and the XP totals of the levels used. Two
+ * exceptions: an equipment name is made from its hrid, and the cape lists one of its three level requirements. Every
+ * price is made up.
  *
  * `buildInitCharacterData` is CONSTRUCTED, not a capture: no whole `init_character_data` message is on file. Its rows
  * have the field names of the captures in `wire/` (items, skills, character actions), and of the fields `data-manager`
  * and its readers take off that message.
  */
 
-import { BELT_ITEMS, MODIFIER_DETAILS, TALISMAN_ENHANCEMENT_TABLE } from './talisman-bonuses.js';
+import { MODIFIER_DETAILS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from './talisman-bonuses.js';
 
 export const TAKEN_AT = Date.parse('2026-12-28T12:00:00Z');
 const HOUR_MS = 3_600_000;
@@ -60,6 +61,46 @@ const ROOMS = {
 /** `levelExperienceTable` at the levels used here: total XP on reaching the level */
 export const LEVEL_XP = { 1: 0, 2: 33, 25: 6805, 40: 33697, 55: 154009, 85: 2671127 };
 
+/** `upgradeCostsMap` of the rooms the tests build, by level reached */
+const ROOM_BILLS = {
+    dairy_barn: { 1: { coin: 500_000, lumber: 75, milk: 1500, cheese_brush: 6 } },
+    garden: {
+        1: { coin: 500_000, lumber: 75, egg: 500, wheat: 500, cotton: 750, cheese_shears: 6 },
+        2: {
+            coin: 2_000_000,
+            lumber: 150,
+            birch_lumber: 150,
+            egg: 1000,
+            blueberry: 1000,
+            wheat: 1000,
+            apple: 500,
+            cotton: 1500,
+            flax: 1500,
+            cheese_shears: 9,
+            verdant_shears: 9,
+        },
+    },
+    kitchen: { 1: { coin: 500_000, lumber: 75, sugar: 2000, egg: 500, wheat: 500, cheese_spatula: 6 } },
+};
+/** Invented unit prices of what those bills ask for */
+export const MATERIAL_PRICES = {
+    coin: 1,
+    lumber: 200,
+    birch_lumber: 300,
+    milk: 40,
+    egg: 50,
+    blueberry: 60,
+    wheat: 30,
+    apple: 45,
+    cotton: 40,
+    flax: 70,
+    sugar: 10,
+    cheese_brush: 1500,
+    cheese_shears: 1500,
+    cheese_spatula: 1500,
+    verdant_shears: 6000,
+};
+
 // --- Game data -----------------------------------------------------------------------------------------------------
 
 const equipment = (name, slot, extra = {}, isTradable = true) => ({
@@ -94,7 +135,18 @@ export const ACCOUNT_CLIENT_DATA = {
         '/actions/foraging/egg': { hrid: '/actions/foraging/egg', type: type('foraging') },
     },
     houseRoomDetailMap: Object.fromEntries(
-        Object.entries(ROOMS).map(([room, name]) => [`/house_rooms/${room}`, { skillHrid: skill(name) }])
+        Object.entries(ROOMS).map(([room, name]) => [
+            `/house_rooms/${room}`,
+            {
+                skillHrid: skill(name),
+                upgradeCostsMap: Object.fromEntries(
+                    Object.entries(ROOM_BILLS[room] || {}).map(([level, bill]) => [
+                        level,
+                        Object.entries(bill).map(([name_, count]) => ({ itemHrid: item(name_), count })),
+                    ])
+                ),
+            },
+        ])
     ),
     itemDetailMap: {
         [item('coin')]: { hrid: item('coin'), name: 'Coin' },
@@ -119,7 +171,11 @@ export const ACCOUNT_CLIENT_DATA = {
         ...equipment('gatherer_cape_refined', 'back', needs('milking', 100), false),
         ...equipment('arcane_bow', 'two_hand', needs('ranged', 80)),
         ...equipment('spiked_bulwark', 'two_hand', needs('defense', 85)),
-        ...BELT_ITEMS,
+        ...Object.fromEntries(
+            // Sold on the market since the rename; the talisman fixture leaves the field out
+            Object.entries(RENAMED_BELT_ITEMS).map(([hrid, belt]) => [hrid, { ...belt, isTradable: true }])
+        ),
+        ...equipment('cheese_brush', 'milking_tool', needs('milking', 1)),
     },
     personalBuffTypeDetailMap: {
         '/personal_buff_types/efficiency': {
@@ -177,6 +233,7 @@ function account({ characterId, levels = {}, items = [], worn = {}, kits = {}, r
                 },
             ])
         ),
+        loadoutPieces: [],
         houseRooms: Object.fromEntries(Object.keys(ROOMS).map((room) => [`/house_rooms/${room}`, rooms[room] ?? 0])),
         ambient: {
             communityBuffs: [],
@@ -300,16 +357,16 @@ export function buildHardAccounts() {
                 ],
             },
         }),
-        // Large belt +10: talisman power 0.2 + 14.5 x 0.004 = 0.258, over a grade 2 Milking Speed line (0.045)
+        // Orion's Belt +10: talisman power 0.2 + 14.5 x 0.004 = 0.258, over a grade 2 Milking Speed line (0.045)
         talismanBelt: account({
             characterId: 900_015,
             coins: 5_000_000,
             levels: { milking: 55 },
             items: [
                 { ...BRUSH, count: 1 },
-                { ...piece('large_talisman_belt', 10), count: 1, sellable: false },
+                { ...piece('orions_belt', 10), count: 1 },
             ],
-            worn: { milking_tool: BRUSH, belt: piece('large_talisman_belt', 10) },
+            worn: { milking_tool: BRUSH, belt: piece('orions_belt', 10) },
             ambient: {
                 talismanBonuses: Object.fromEntries(
                     KIT_TYPES.map((actionType) => [
@@ -378,7 +435,7 @@ const drinkSlot = (actionType, slotIndex, name, isActive = true) => ({
 });
 
 /**
- * A login. Worn: a +3 Burble Brush, +2 earrings, a +10 Large Talisman Belt with one skilling talisman, a bow. The
+ * A login. Worn: a +3 Burble Brush, +2 earrings, a +10 Orion's Belt with one skilling talisman, a bow. The
  * Milking loadout (id 12) names the +7 Crimson Brush (at the stale +0 a loadout hash carries) and Gathering Tea; the
  * All Skills one (id 3) a necklace; Foraging runs on All Skills. One scroll of Efficiency ends in an hour.
  * @param {Object} [overrides] - Fields replaced on the message
@@ -419,7 +476,7 @@ export function buildInitCharacterData(overrides = {}) {
             itemRow('crimson_brush', { enhancementLevel: 7 }),
             itemRow('earrings_of_gathering', { slot: 'earrings', enhancementLevel: 2 }),
             itemRow('necklace_of_efficiency'),
-            itemRow('large_talisman_belt', { slot: 'belt', enhancementLevel: 10 }),
+            itemRow('orions_belt', { slot: 'belt', enhancementLevel: 10 }),
             itemRow('arcane_bow', { slot: 'two_hand', enhancementLevel: 5 }),
             itemRow('gatherer_cape_refined'),
             itemRow('crimson_shears', { count: 0 }),
@@ -492,7 +549,7 @@ export function buildInitCharacterData(overrides = {}) {
 // --- Purchases -----------------------------------------------------------------------------------------------------
 
 /**
- * A gear purchase. `cost.coins` is the full price, with no resale taken off.
+ * A gear purchase, bought whole. `cost.coins` is the full price, with no resale taken off.
  * @param {string} name - Item name without its path
  * @param {string} slot
  * @param {number} coins
@@ -519,8 +576,21 @@ export function gearPurchase(name, slot, coins, overrides = {}) {
     };
 }
 
-/** A house room purchase, one level up to `toLevel` */
-export function roomPurchase(room, toLevel, coins, overrides = {}) {
+/**
+ * A house room purchase: the game's bill for that level at the made-up prices.
+ * @param {string} room
+ * @param {number} toLevel
+ * @param {Object} [overrides]
+ * @returns {Object}
+ */
+export function roomPurchase(room, toLevel, overrides = {}) {
+    const lines = Object.entries(ROOM_BILLS[room]?.[toLevel] ?? { coin: 1 }).map(([name, count]) => ({
+        itemHrid: item(name),
+        count,
+        unitPrice: MATERIAL_PRICES[name],
+        side: name === 'coin' ? undefined : 'ask',
+        thin: false,
+    }));
     return {
         id: `room:${room}:${toLevel}`,
         kind: 'room',
@@ -528,7 +598,7 @@ export function roomPurchase(room, toLevel, coins, overrides = {}) {
         toLevel,
         requires: [],
         after: null,
-        cost: { coins, known: true, lines: [{ itemHrid: item('coin'), count: coins, unitPrice: 1 }] },
+        cost: { coins: lines.reduce((sum, line) => sum + line.count * line.unitPrice, 0), known: true, lines },
         ...overrides,
     };
 }

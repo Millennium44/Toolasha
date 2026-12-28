@@ -11,7 +11,12 @@
  * too, frozen or not: it is neither written to nor frozen.
  *
  * What a plan may change: `coins`, `skills`, `items`, `kits`, `houseRooms`. `ambient` was read once and stays: the
- * calculators read those buffs from the live character. Keys this module does not know are carried along untouched.
+ * calculators read those buffs from the live character, on every call. {@link ambientKey} tells a long run that they
+ * moved under it. Keys this module does not know are carried along untouched.
+ *
+ * Fighting needs more than is here. Whoever adds the `combat` block captures in it the raw talisman records (`ambient`
+ * has their summed bonuses only), the slot each drink sits in (`drinks` is closed up), token upgrades and shrine levels,
+ * and checks the fighter built from it against the sim's own player DTO with the loadout applied, not the worn one.
  *
  * @typedef {{itemHrid: string, enhancementLevel: number}} Piece
  *
@@ -27,9 +32,13 @@
  *   owned, worn and held together, without the coins. `sellable: false` marks a piece the game will not sell
  *   (untradable, or locked by the player); the key is absent on every other row
  * @property {Object<string, {equipment: Object<string, Piece>, drinks: Array<string|null>, from: string,
- *   missing?: Array<{slot: string, itemHrid: string, enhancementLevel: number}>}>} kits - By action type. Each piece
- *   refers to a row of `items`. `missing`: pieces the loadout names that are not owned; what is worn in that slot
- *   stands in for them
+ *   missing?: Array<{slot: string, itemHrid: string, enhancementLevel: number}>, missingDrinks?: string[]}>} kits - By
+ *   action type. Each piece refers to a row of `items`. `missing`: pieces the loadout names that are not owned; what is
+ *   worn in that slot stands in for them. `missingDrinks`: teas named but out of stock, so not in `drinks`. A slot left
+ *   blank keeps the worn piece, so one skill's tool sits in every kit: it counts as worn in that skill's kit alone
+ * @property {Array<{itemHrid: string, enhancementLevel: number|null, from: string}>} loadoutPieces - What the saved
+ *   loadouts no kit came from put on, owned or not: a plan does not sell or use these up. Level null: the best copy
+ *   owned, which is what the game puts on
  * @property {Object<string, number>} houseRooms - Every room, 0 included
  * @property {Object} ambient
  * @property {Array<{what: string, endsAt: number|null, actionTypes: string[]|null, buffs: Array<Object>}>}
@@ -48,8 +57,10 @@
  * @property {string} [roomHrid]
  * @property {number} [toLevel]
  * @property {Array<{skillHrid: string, level: number}>} [requires]
- * @property {{coins: number, known: boolean, lines?: Array<Object>}} cost - `coins` is the GROSS price. It must not
- *   have the resale of the old piece taken off: that is credited here, and would count twice
+ * @property {{coins: number, known: boolean, lines: Array<{itemHrid: string, enhancementLevel?: number, count: number,
+ *   unitPrice: number, side?: string}>}} cost - The whole bill, as if nothing were held: `coins` is what the lines add up
+ *   to. What is held of a line is taken from `items` here and only the rest is paid, and the resale of the old piece is
+ *   credited here, so neither may be taken off already. A line without a level is +0, or the bought piece itself
  * @property {Array<{itemHrid: string, enhancementLevel: number, sellPrice: number|null}>} [replaces] - What one unit
  *   of each piece this could push out sells for, BEFORE tax. List every piece the slot may hold by then, other
  *   candidates included. A piece pushed out with no price here stays owned, and pays nothing
@@ -158,13 +169,14 @@ function pieceOf(item, itemDetailMap) {
 
 /**
  * The kit of one action type, holding only owned pieces.
- * @param {{equipment: Map<string, Object>, drinks: Array<Object>, from: string}} context
+ * @param {{equipment: Map<string, Object>, drinks: Array<Object>, named: Array<Object|null>, from: string}} context -
+ *   `named`: the drinks before those out of stock were left out
  * @param {Map<string, Object>} worn - The gear worn now, with its talisman bonuses
  * @param {Set<string>} owned - `pieceKey`s
  * @param {Object} itemDetailMap
  * @returns {{kit: Object, talismans: Object}}
  */
-function readKit({ equipment, drinks, from }, worn, owned, itemDetailMap) {
+function readKit({ equipment, drinks, named, from }, worn, owned, itemDetailMap) {
     const missing = [];
     const pieces = [];
     for (const [slot, item] of equipment) {
@@ -179,6 +191,7 @@ function readKit({ equipment, drinks, from }, worn, owned, itemDetailMap) {
     // The bonuses are scaled by the belt they were worked out with, so a belt that is not owned takes them with it
     const bonuses = talismanBonusesOf(missing.some(({ slot }) => slot === BELT_LOCATION) ? worn : equipment);
     const active = drinks.map((drink) => drink.itemHrid);
+    const missingDrinks = named.map((drink) => drink?.itemHrid).filter((hrid) => hrid && !active.includes(hrid));
     while (active.length < DRINK_SLOTS) active.push(null);
     return {
         kit: {
@@ -186,12 +199,48 @@ function readKit({ equipment, drinks, from }, worn, owned, itemDetailMap) {
             drinks: active,
             from,
             ...(missing.length ? { missing } : {}),
+            ...(missingDrinks.length ? { missingDrinks } : {}),
         },
         talismans: isEmptyTalismanBonuses(bonuses)
             ? {}
             : { noncombat: { ...bonuses.noncombat }, buffs: { ...bonuses.buffs }, combat: { ...bonuses.combat } },
     };
 }
+
+/** The one action type a tool slot does anything for; null for a slot that serves them all */
+const toolType = (slot) =>
+    slot.endsWith('_tool') ? slot.replace('/item_locations/', '/action_types/').slice(0, -'_tool'.length) : null;
+
+/** Whether a piece in this slot does anything in this action type's kit */
+const countsIn = (actionType, slot) => (toolType(slot) ?? actionType) === actionType;
+
+/**
+ * What the saved loadouts put on, less what a kit already stands for: replacing a piece in a kit replaces it in the
+ * loadout the kit came from.
+ * @param {Object<string, Object>|null|undefined} loadouts - A wire `characterLoadoutMap`
+ * @param {number} characterId
+ * @param {Object} kits
+ * @param {Object} itemDetailMap
+ * @returns {Array<Object>}
+ */
+function readLoadoutPieces(loadouts, characterId, kits, itemDetailMap) {
+    const out = [];
+    for (const [id, loadout] of Object.entries(loadouts || {})) {
+        if (!loadout || !ownedBy(loadout, characterId)) continue;
+        const from = `loadout:${id}`;
+        for (const [slot, hash] of Object.entries(loadout.wearableMap || {})) {
+            const named = parseWearable(slot, hash);
+            if (!named || Object.entries(kits).some(([type, kit]) => kit.from === from && countsIn(type, slot)))
+                continue;
+            const { itemHrid, enhancementLevel } = pieceOf(named, itemDetailMap);
+            out.push({ itemHrid, enhancementLevel: loadout.useExactEnhancement ? enhancementLevel : null, from });
+        }
+    }
+    return out;
+}
+
+/** Whether a wire loadout is this character's; one that does not say is */
+const ownedBy = (loadout, characterId) => !loadout.characterID || String(loadout.characterID) === String(characterId);
 
 /** A buff's kind and size */
 const buffSize = ({ typeHrid, flatBoost, ratioBoost }) => ({
@@ -337,6 +386,7 @@ function buildState(input, clientData) {
         ),
         items,
         kits,
+        loadoutPieces: readLoadoutPieces(input.loadouts, input.characterId, kits, itemDetailMap),
         houseRooms,
         ambient: { ...readAmbient(input, clientData), talismanBonuses },
         schedule: { hoursPerDay: 24, shares: {} },
@@ -377,10 +427,17 @@ export function captureAccountState() {
             worn: dataManager.getEquipment(),
             marks: data.characterItemMarks,
             houseRooms: [...dataManager.getHouseRooms().values()],
+            // The message's own, not the store's, which is empty while the loadout setting is off
+            loadouts: data.characterLoadoutMap,
             contextOf: (actionType) => {
-                const wearsLoadout = describeActionContextSource(actionType).key.startsWith('skill:');
-                const id = wearsLoadout ? store.findSnapshotForSkill(actionType)?.id : null;
-                return { ...resolveActionContext(actionType), from: id == null ? 'worn' : `loadout:${id}` };
+                const { key } = describeActionContextSource(actionType);
+                const id = key.startsWith('skill:') ? store.findSnapshotForSkill(actionType)?.id : null;
+                const saved = key.startsWith('running:') ? null : store.getSnapshotDrinksForSkill(actionType);
+                return {
+                    ...resolveActionContext(actionType),
+                    named: saved ?? dataManager.getActionDrinkSlots(actionType) ?? [],
+                    from: id == null ? 'worn' : `loadout:${id}`,
+                };
             },
             communityBuffs: data.communityBuffs,
             personalBuffs: dataManager.personalActionTypeBuffsMap,
@@ -441,7 +498,7 @@ export function stateFromWire(
     withTalismans(worn, null);
 
     const saved = Object.entries(loadouts || {}).filter(
-        ([, loadout]) => loadout?.name && (!loadout.characterID || String(loadout.characterID) === String(characterId))
+        ([, loadout]) => loadout?.name && ownedBy(loadout, characterId)
     );
     const highest = highestOwnedEnhancements(items);
     const running = runningAction(data.characterActions);
@@ -471,6 +528,7 @@ export function stateFromWire(
                     ((drink.isActive === true && drink.duration > 0) ||
                         items.some((item) => item.itemHrid === drink.itemHrid && item.count > 0))
             ),
+            named: drinks,
             from: pieces.length ? `loadout:${id}` : 'worn',
         };
     };
@@ -486,6 +544,7 @@ export function stateFromWire(
             worn,
             marks: data.characterItemMarks,
             houseRooms: Object.values(data.characterHouseRoomMap || {}),
+            loadouts,
             contextOf,
             communityBuffs: data.communityBuffs,
             personalBuffs: data.personalActionTypeBuffsMap,
@@ -504,30 +563,25 @@ export function stateFromWire(
 // Only what is new is frozen here, a level at a time: the rest is the caller's own state.
 
 /**
- * What a gear purchase does to the kits: each wearer's kit with the piece on, and every piece that pushed out.
+ * A piece put on in the kits of its wearers, and every piece that pushed out.
  * @param {AccountState} state
- * @param {Purchase} purchase
+ * @param {Piece} piece
+ * @param {string} slot
+ * @param {string[]} wearers
  * @returns {{kits: Object, displaced: Map<string, Piece>}} `displaced` holds a piece once however many kits wore it
  */
-function wearPurchase(state, purchase) {
+function putOn(state, { itemHrid, enhancementLevel }, slot, wearers) {
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
-    const bought = Object.freeze({
-        itemHrid: purchase.itemHrid,
-        enhancementLevel: purchase.enhancementLevel || 0,
-    });
+    const piece = Object.freeze({ itemHrid, enhancementLevel: enhancementLevel || 0 });
     const kits = { ...state.kits };
     const displaced = new Map();
-    for (const actionType of new Set(purchase.wearers)) {
+    for (const actionType of new Set(wearers)) {
         const before = Object.entries(kits[actionType].equipment);
-        const after = overlayLoadoutOnWorn(
-            new Map(before),
-            [{ ...bought, itemLocationHrid: purchase.slot }],
-            itemDetailMap
-        );
-        after.set(purchase.slot, bought);
-        for (const [slot, piece] of before) if (after.get(slot) !== piece) displaced.set(pieceKey(piece), piece);
+        const after = overlayLoadoutOnWorn(new Map(before), [{ ...piece, itemLocationHrid: slot }], itemDetailMap);
+        after.set(slot, piece);
+        for (const [held, old] of before) if (after.get(held) !== old) displaced.set(pieceKey(old), old);
         const { missing, ...kit } = kits[actionType];
-        const stillMissing = (missing || []).filter(({ slot }) => slot !== purchase.slot);
+        const stillMissing = (missing || []).filter((row) => row.slot !== slot);
         kits[actionType] = Object.freeze({
             ...kit,
             equipment: Object.freeze(Object.fromEntries(after)),
@@ -538,20 +592,80 @@ function wearPurchase(state, purchase) {
 }
 
 /**
- * Which displaced pieces are sold, and why the others are kept.
+ * The pieces one copy of which has to stay: those a kit gets something from, and those a saved loadout puts on.
+ * @param {AccountState} state
+ * @param {Object} kits - After the purchase
+ * @param {Piece|null} bought
+ * @returns {Map<string, 'worn'|'loadout'>}
+ */
+function piecesInUse(state, kits, bought) {
+    const best = new Map();
+    for (const { itemHrid, enhancementLevel } of [...state.items, ...(bought ? [bought] : [])]) {
+        best.set(itemHrid, Math.max(best.get(itemHrid) ?? 0, enhancementLevel || 0));
+    }
+    const inUse = new Map();
+    for (const { itemHrid, enhancementLevel } of state.loadoutPieces || []) {
+        inUse.set(pieceKey({ itemHrid, enhancementLevel: enhancementLevel ?? best.get(itemHrid) }), 'loadout');
+    }
+    for (const [actionType, kit] of Object.entries(kits)) {
+        for (const [slot, piece] of Object.entries(kit.equipment)) {
+            if (countsIn(actionType, slot)) inUse.set(pieceKey(piece), 'worn');
+        }
+    }
+    return inUse;
+}
+
+/**
+ * The bill, line by line: what is held of each goes from the stock, and the rest is paid. A locked piece is used like
+ * any other: a lock stops a sale, nothing else.
+ * @param {AccountState} state
+ * @param {Purchase} purchase
+ * @param {Map<string, string>} inUse
+ * @returns {{coins: number, used: Map<string, Piece & {count: number}>, market: boolean}} `market`: some of what is paid
+ *   for can only come from other players
+ */
+function payBill(state, purchase, inUse) {
+    const stock = new Map(
+        state.items.map((item) => [pieceKey(item), item.count - (inUse.has(pieceKey(item)) ? 1 : 0)])
+    );
+    const used = new Map();
+    let coins = 0;
+    let market = false;
+    for (const line of purchase.cost.lines) {
+        if (line.itemHrid === COIN) {
+            coins += line.count;
+            continue;
+        }
+        const itself = purchase.kind === 'gear' && line.itemHrid === purchase.itemHrid;
+        const enhancementLevel = line.enhancementLevel ?? (itself ? purchase.enhancementLevel || 0 : 0);
+        const piece = { itemHrid: line.itemHrid, enhancementLevel };
+        const key = pieceKey(piece);
+        const held = Math.min(line.count, Math.max(0, stock.get(key) ?? 0));
+        if (held > 0) {
+            stock.set(key, stock.get(key) - held);
+            used.set(key, { ...piece, count: held + (used.get(key)?.count ?? 0) });
+        }
+        coins += (line.count - held) * line.unitPrice;
+        if (line.count > held && line.side !== 'shop') market = true;
+    }
+    return { coins, used, market };
+}
+
+/**
+ * Which displaced pieces are sold, and why the others are kept. One the bill used up is neither.
  * @returns {{sold: Array<Piece & {coins: number}>, kept: Array<Piece & {why: string}>}}
  */
-function settleDisplaced(state, purchase, { kits, displaced }) {
-    const stillWorn = new Set(Object.values(kits).flatMap((kit) => Object.values(kit.equipment).map(pieceKey)));
+function settleDisplaced(state, purchase, displaced, inUse, used) {
     const prices = new Map([purchase.replaces ?? []].flat().map((row) => [pieceKey(row), row.sellPrice]));
     const sold = [];
     const kept = [];
     for (const [key, { itemHrid, enhancementLevel }] of displaced) {
+        if (used.has(key)) continue;
         const piece = { itemHrid, enhancementLevel: enhancementLevel || 0 };
         const row = state.items.find((item) => pieceKey(item) === key);
         const price = prices.get(key);
         let why = null;
-        if (stillWorn.has(key)) why = 'worn';
+        if (inUse.has(key)) why = inUse.get(key);
         else if (!row) why = 'not-owned';
         else if (isIronCow(state)) why = 'ironcow';
         else if (row.sellable === false) why = 'unsellable';
@@ -562,27 +676,53 @@ function settleDisplaced(state, purchase, { kits, displaced }) {
     return { sold, kept };
 }
 
+/** Whether the lines are a whole bill that adds up to its total, which a price with a resale taken off does not */
+function isWholeBill({ lines, coins }) {
+    if (!Array.isArray(lines) || !lines.length) return false;
+    const priceOf = (line) => (line?.itemHrid === COIN ? 1 : line?.unitPrice);
+    // Not just `>= 0`: null, a price nobody knows, would pass for free
+    const isAmount = (value) => Number.isFinite(value) && value >= 0;
+    if (lines.some((line) => !line?.itemHrid || !isAmount(line.count) || !isAmount(priceOf(line)))) return false;
+    return Math.abs(lines.reduce((sum, line) => sum + line.count * priceOf(line), 0) - coins) <= 0.5;
+}
+
+/** Why a piece cannot go in that slot of those kits; null when it can */
+function slotFault(state, itemHrid, slot, wearers) {
+    if (!itemHrid || !slot) return 'slot';
+    // The talisman bonuses in `ambient` are scaled by the belt worn at the start and would go on being so
+    if (slot === BELT_LOCATION) return 'belt';
+    return !wearers?.length || wearers.some((type) => !state.kits[type]) ? 'wearer' : null;
+}
+
 /** Why the purchase makes no sense for this state, whatever its coins and levels; null when it does */
 function purchaseFault(state, purchase) {
     const { cost } = purchase;
     if (purchase.kind !== 'gear' && purchase.kind !== 'room') return 'kind';
     if (cost?.known !== true || !Number.isFinite(cost.coins) || cost.coins < 0) return 'unpriced';
-    if (isIronCow(state)) {
-        const lines = cost.lines || [];
-        if (!lines.length || !lines.every((l) => l.itemHrid === COIN || l.side === 'shop')) return 'ironcow';
-    }
+    if (!isWholeBill(cost)) return 'cost';
     if (purchase.kind === 'room') {
         if (!purchase.roomHrid || !Number.isInteger(purchase.toLevel)) return 'room';
         const level = state.houseRooms[purchase.roomHrid] || 0;
         if (level >= purchase.toLevel) return 'owned';
         return level === purchase.toLevel - 1 ? null : 'room';
     }
-    if (!purchase.itemHrid || !purchase.slot) return 'slot';
-    // The talisman bonuses in `ambient` are scaled by the belt worn at the start and would go on being so
-    if (purchase.slot === BELT_LOCATION) return 'belt';
-    if (!purchase.wearers?.length || purchase.wearers.some((type) => !state.kits[type])) return 'wearer';
+    const fault = slotFault(state, purchase.itemHrid, purchase.slot, purchase.wearers);
+    if (fault) return fault;
     // One copy serves every kit, since one kit is worn at a time
-    return state.items.some((item) => pieceKey(item) === pieceKey(purchase)) ? 'owned' : null;
+    return holds(state, purchase) ? 'owned' : null;
+}
+
+const holds = (state, piece) => state.items.some((item) => pieceKey(item) === pieceKey(piece));
+
+/** Whether a skill is short of a requirement */
+const isLocked = (state, requires) =>
+    (requires || []).some((req) => (state.skills[req.skillHrid]?.level ?? 1) < req.level);
+
+/** The error a refused change throws */
+function refused(what, problem) {
+    const error = new Error(`[AccountState] ${what} refused: ${problem}`);
+    error.problem = problem;
+    return error;
 }
 
 /**
@@ -590,41 +730,78 @@ function purchaseFault(state, purchase) {
  *
  * `problem` is null when {@link applyPurchase} will take it. `'level'` and `'coins'` pass with time, and `netCost` is
  * then what to save up for. The rest do not:
- * - `'owned'`: that piece, or that room level, is already there (the same purchase applied twice ends here)
+ * - `'owned'`: that piece, or that room level, is already there (the same purchase applied twice ends here). To put on
+ *   a piece already owned, {@link wearOwned}
  * - `'unpriced'`: the cost is not known
- * - `'ironcow'`: an Iron Cow cannot buy it. Only coins, and lines marked `side: 'shop'`, pass
+ * - `'cost'`: the bill has no lines, or they do not add up to `coins`, as when a resale was taken off
+ * - `'ironcow'`: an Iron Cow cannot buy it. Coins, what it holds, and lines marked `side: 'shop'` pass
  * - `'room'`: a room level was skipped; `'belt'`: a belt would leave the talisman bonuses wrong
  * - `'kind'`, `'slot'`, `'wearer'`: the purchase is malformed, or names an action type with no kit
  *
  * @param {AccountState} state
  * @param {Purchase} purchase
- * @returns {{problem: string|null, netCost: number|null, sold: Array<Piece & {coins: number}>,
- *   kept: Array<Piece & {why: string}>}} `netCost`: the price less what the pushed-out pieces sell for; negative when
- *   they sell for more. `kept`: pushed-out pieces that stay owned, `why` one of 'worn', 'not-owned', 'ironcow',
- *   'unsellable', 'unpriced'
+ * @returns {{problem: string|null, netCost: number|null, used: Array<Piece & {count: number}>,
+ *   sold: Array<Piece & {coins: number}>, kept: Array<Piece & {why: string}>}} `netCost`: what is paid, less what the
+ *   pushed-out pieces sell for; negative when they sell for more. `used`: held pieces and materials the bill takes.
+ *   `kept`: pushed-out pieces that stay owned, `why` one of 'worn', 'loadout', 'not-owned', 'ironcow', 'unsellable',
+ *   'unpriced'
  */
 export function purchaseOutcome(state, purchase) {
-    const { kits: _kits, ...outcome } = workOut(state, purchase);
-    return outcome;
+    const { problem, netCost, used, sold, kept } = workOut(state, purchase);
+    return { problem, netCost, used, sold, kept };
 }
 
 function workOut(state, purchase) {
+    const none = { netCost: null, used: [], sold: [], kept: [], kits: state.kits };
     const fault = purchaseFault(state, purchase);
-    if (fault) return { problem: fault, netCost: null, sold: [], kept: [], kits: state.kits };
-    const change =
-        purchase.kind === 'gear' ? wearPurchase(state, purchase) : { kits: state.kits, displaced: new Map() };
-    const { sold, kept } = settleDisplaced(state, purchase, change);
-    const netCost = purchase.cost.coins - sold.reduce((sum, piece) => sum + piece.coins, 0);
-    const locked = (purchase.requires || []).some((req) => (state.skills[req.skillHrid]?.level ?? 1) < req.level);
+    if (fault) return { problem: fault, ...none };
+    const isGear = purchase.kind === 'gear';
+    const { kits, displaced } = isGear
+        ? putOn(state, purchase, purchase.slot, purchase.wearers)
+        : { kits: state.kits, displaced: new Map() };
+    const inUse = piecesInUse(state, kits, isGear ? purchase : null);
+    const { coins, used, market } = payBill(state, purchase, inUse);
+    if (market && isIronCow(state)) return { problem: 'ironcow', ...none };
+    const { sold, kept } = settleDisplaced(state, purchase, displaced, inUse, used);
+    const netCost = coins - sold.reduce((sum, piece) => sum + piece.coins, 0);
     let problem = null;
-    if (locked) problem = 'level';
+    if (isLocked(state, purchase.requires)) problem = 'level';
     else if (state.coins + COIN_DUST < netCost) problem = 'coins';
-    return { problem, netCost, sold, kept, kits: change.kits };
+    return { problem, netCost, used: [...used.values()], sold, kept, kits };
 }
 
 /**
- * The state after a purchase: its price taken once, the piece owned once and worn by every wearer (or the room a level
- * up), and one copy of each pushed-out piece sold, after tax, when no kit wears it any more and the game would sell it.
+ * The items and kits after some pieces are gone. The tool of one skill sits idle in the kits of the others; one that is
+ * gone leaves those too.
+ * @param {AccountState} state
+ * @param {Object} kits
+ * @param {Array<Piece & {count: number}>} gone
+ * @returns {{items: Array<Object>, kits: Object}} The given ones where nothing changed
+ */
+function takeAway(state, kits, gone) {
+    if (!gone.length) return { items: state.items, kits };
+    const taken = new Map(gone.map((piece) => [pieceKey(piece), piece.count]));
+    const finished = new Set();
+    const items = [];
+    for (const item of state.items) {
+        const key = pieceKey(item);
+        const count = item.count - (taken.get(key) ?? 0);
+        if (count > 0) items.push(taken.has(key) ? Object.freeze({ ...item, count }) : item);
+        else finished.add(key);
+    }
+    const left = Object.entries(kits).map(([actionType, kit]) => {
+        const worn = Object.entries(kit.equipment);
+        const still = worn.filter(([, piece]) => !finished.has(pieceKey(piece)));
+        if (still.length === worn.length) return [actionType, kit];
+        return [actionType, Object.freeze({ ...kit, equipment: Object.freeze(Object.fromEntries(still)) })];
+    });
+    return { items: Object.freeze(items), kits: Object.freeze(Object.fromEntries(left)) };
+}
+
+/**
+ * The state after a purchase: what is held of its bill used up and the rest paid once, the piece owned once and worn by
+ * every wearer (or the room a level up), and one copy of each pushed-out piece sold, after tax, when no kit gets
+ * anything from it any more, no other saved loadout puts it on and the game would sell it.
  *
  * Of the loaded game data this reads only which items are two-handed and which can be traded; without any, a slot
  * alone decides the first, and nothing marks a bought piece as unsellable.
@@ -636,21 +813,15 @@ function workOut(state, purchase) {
  *   happen must not pass for one that did
  */
 export function applyPurchase(state, purchase) {
-    const { problem, netCost, sold, kits } = workOut(state, purchase);
-    if (problem) {
-        const error = new Error(`[AccountState] Purchase ${purchase.id} refused: ${problem}`);
-        error.problem = problem;
-        throw error;
-    }
-    const coins = state.coins - netCost;
+    const outcome = workOut(state, purchase);
+    if (outcome.problem) throw refused(`Purchase ${purchase.id}`, outcome.problem);
+    const coins = state.coins - outcome.netCost;
+    const gone = [...outcome.used, ...outcome.sold.map((piece) => ({ ...piece, count: 1 }))];
+    const { items, kits } = takeAway(state, outcome.kits, gone);
     if (purchase.kind === 'room') {
         const houseRooms = Object.freeze({ ...state.houseRooms, [purchase.roomHrid]: purchase.toLevel });
-        return Object.freeze({ ...state, coins, houseRooms });
+        return Object.freeze({ ...state, coins, items, kits, houseRooms });
     }
-    const gone = new Set(sold.map(pieceKey));
-    const items = state.items
-        .map((item) => (gone.has(pieceKey(item)) ? Object.freeze({ ...item, count: item.count - 1 }) : item))
-        .filter((item) => item.count > 0);
     const detail = dataManager.getInitClientData?.()?.itemDetailMap?.[purchase.itemHrid];
     const bought = {
         itemHrid: purchase.itemHrid,
@@ -659,6 +830,35 @@ export function applyPurchase(state, purchase) {
         ...(detail && detail.isTradable !== true ? { sellable: false } : {}),
     };
     return Object.freeze({ ...state, coins, items: Object.freeze([...items, Object.freeze(bought)]), kits });
+}
+
+/**
+ * The state with a piece already owned put on, free. What it pushes out stays owned. For a plan's baseline: the best
+ * gear in the bag goes on before anything is bought. One copy serves every wearer.
+ *
+ * @param {AccountState} state - Not changed
+ * @param {Piece} piece
+ * @param {string} slot - `/item_locations/…`
+ * @param {string[]} wearers - Action types whose kit puts it on
+ * @returns {AccountState} The same state when every wearer has it on already
+ * @throws {Error} With `error.problem`: 'not-owned'; 'level' when a skill is short of what the game data asks;
+ *   'unknown' when the game data does not have the piece, so its level cannot be checked; 'slot' (also for a piece that
+ *   goes in another slot), 'belt' or 'wearer' as in {@link purchaseOutcome}
+ */
+export function wearOwned(state, piece, slot, wearers) {
+    const detail = getItemDetailResolved(dataManager.getInitClientData?.()?.itemDetailMap, piece?.itemHrid);
+    let problem = slotFault(state, piece?.itemHrid, slot, wearers);
+    if (!problem && !holds(state, piece)) problem = 'not-owned';
+    if (!problem && !detail) problem = 'unknown';
+    if (!problem && detail.equipmentDetail?.type?.replace('/equipment_types/', '/item_locations/') !== slot)
+        problem = 'slot';
+    if (!problem && isLocked(state, detail.equipmentDetail.levelRequirements)) problem = 'level';
+    if (problem) throw refused(`Wearing ${piece?.itemHrid}`, problem);
+
+    const key = pieceKey(piece);
+    const hasOn = (type) => state.kits[type].equipment[slot] && pieceKey(state.kits[type].equipment[slot]) === key;
+    if (wearers.every(hasOn)) return state;
+    return Object.freeze({ ...state, kits: putOn(state, piece, slot, wearers).kits });
 }
 
 /**
@@ -693,8 +893,9 @@ const plannedTypes = (state) =>
 
 /**
  * What a rate depends on that a plan can change, as text: two states with the same key earn the same. Holds the levels
- * and kits of the action types asked about, and every house room, since each one adds to every skill's XP. Coins and
- * the XP inside a level are not in it. The character and the time of reading are, because `ambient` is not.
+ * and kits of the action types asked about, every house room, since each one adds to every skill's XP, and the whole
+ * `combat` block, if there is one. Coins, the XP inside a level and a tool in another skill's kit are not in it. The
+ * character and the time of reading are, because `ambient` is not.
  *
  * @param {AccountState} state
  * @param {string[]} [actionTypes] - The scheduled ones when left out, or every one when nothing is scheduled
@@ -705,7 +906,9 @@ export function stateKey(state, actionTypes = plannedTypes(state)) {
     const parts = types.map((actionType) => {
         const skills = actionType === COMBAT ? COMBAT_SKILLS.map((name) => `/skills/${name}`) : [skillOf(actionType)];
         const { equipment = {}, drinks = [] } = state.kits[actionType] || {};
-        const gear = Object.entries(equipment).map(([slot, piece]) => `${slot}=${pieceKey(piece)}`);
+        const gear = Object.entries(equipment)
+            .filter(([slot]) => countsIn(actionType, slot))
+            .map(([slot, piece]) => `${slot}=${pieceKey(piece)}`);
         return [
             actionType,
             skills.map((hrid) => state.skills[hrid]?.level ?? 0).join('/'),
@@ -716,7 +919,49 @@ export function stateKey(state, actionTypes = plannedTypes(state)) {
     const rooms = Object.entries(state.houseRooms)
         .filter(([, level]) => level > 0)
         .map(([hrid, level]) => `${hrid}=${level}`);
-    return [`${state.characterId}@${state.takenAt}`, ...parts, rooms.sort().join(',')].join('\n');
+    const combat = state.combat === undefined ? '' : inKeyOrder(state.combat);
+    return [`${state.characterId}@${state.takenAt}`, ...parts, rooms.sort().join(','), combat].join('\n');
+}
+
+/** JSON that does not depend on the order an object's keys were written in */
+function inKeyOrder(value) {
+    return JSON.stringify(value, (_key, inner) =>
+        inner && typeof inner === 'object' && !Array.isArray(inner)
+            ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
+            : inner
+    );
+}
+
+/**
+ * What the calculators read off the live character whatever state they are given, as text: personal, community,
+ * achievement, guild and MooPass buffs, by kind and size, and the levels of the live rooms. A run that takes this in the
+ * same tick as {@link captureAccountState} and finds another one later has mixed two sets of buffs, and starts over. A
+ * buff renewed at the same size leaves it alone, and so do coins, items, levels and gear.
+ *
+ * @returns {string|null} Null while no character is loaded, or during a character switch
+ */
+export function ambientKey() {
+    const data = dataManager.characterData;
+    const characterId = dataManager.getCurrentCharacterId();
+    if (!data || characterId == null || dataManager.getIsCharacterSwitching()) return null;
+    const sizes = (buffs, actionType = '') =>
+        (Array.isArray(buffs) ? buffs : [])
+            .filter((buff) => buff?.typeHrid)
+            .map((buff) => [actionType, buff.typeHrid, buff.flatBoost || 0, buff.ratioBoost || 0].join('|'));
+    const byType = (map) => Object.entries(map || {}).flatMap(([type, buffs]) => sizes(buffs, type));
+    const levels = (rows, id) => rows.filter((row) => row?.level > 0).map((row) => `${row[id]}|${row.level}`);
+    return JSON.stringify([
+        characterId,
+        ...[
+            byType(dataManager.personalActionTypeBuffsMap),
+            levels(data.communityBuffs || [], 'hrid'),
+            byType(data.achievementActionTypeBuffsMap),
+            byType(data.guildActionTypeBuffsMap),
+            sizes(data.mooPassBuffs),
+            byType(data.mooPassActionTypeBuffsMap),
+            levels([...dataManager.getHouseRooms().values()], 'houseRoomHrid'),
+        ].map((rows) => rows.sort()),
+    ]);
 }
 
 /**

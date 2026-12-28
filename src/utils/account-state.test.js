@@ -41,12 +41,14 @@ import {
 } from '../__fixtures__/account-states.js';
 import { buildCharacterAction } from '../__fixtures__/wire/character-actions.js';
 import {
+    ambientKey,
     applyPurchase,
     captureAccountState,
     expiringWithin,
     purchaseOutcome,
     stateFromWire,
     stateKey,
+    wearOwned,
     withLevel,
 } from './account-state.js';
 
@@ -83,6 +85,13 @@ const refusal = (state, purchase) => {
     }
     return 'applied';
 };
+
+/** The cost of one item bought whole */
+const bill = (name, coins, line = {}) => ({
+    coins,
+    known: true,
+    lines: [{ itemHrid: `/items/${name}`, count: 1, unitPrice: coins, side: 'ask', ...line }],
+});
 
 /** Every piece a kit wears is a row of `items`, coins are not a row, and the state survives JSON */
 function expectSound(state) {
@@ -150,6 +159,7 @@ describe('stateFromWire', () => {
             'skills',
             'items',
             'kits',
+            'loadoutPieces',
             'houseRooms',
             'ambient',
             'schedule',
@@ -186,12 +196,8 @@ describe('stateFromWire', () => {
         const unsellable = fromWire()
             .items.filter((row) => row.sellable === false)
             .map((row) => row.itemHrid);
-        // Untradable cape and (in this fixture) belt; the bow is tradable and locked
-        expect(unsellable.sort()).toEqual([
-            '/items/arcane_bow',
-            '/items/gatherer_cape_refined',
-            '/items/large_talisman_belt',
-        ]);
+        // The cape cannot be traded; the bow can, and is locked
+        expect(unsellable.sort()).toEqual(['/items/arcane_bow', '/items/gatherer_cape_refined']);
     });
 
     test('a kit is the default loadout over what is worn, at the best level owned, and names its loadout', () => {
@@ -205,12 +211,14 @@ describe('stateFromWire', () => {
         });
         expect(kits[MILKING].drinks).toEqual(['/items/gathering_tea', null, null]);
         expect(kits[MILKING]).not.toHaveProperty('missing');
+        expect(kits[MILKING]).not.toHaveProperty('missingDrinks');
 
         // All Skills for the skills without their own, never for combat
         expect(kits[FORAGING].from).toBe('loadout:3');
         expect(kits[FORAGING].equipment['/item_locations/neck'].itemHrid).toBe('/items/necklace_of_efficiency');
         // The first slot's tea is out of stock
         expect(kits[FORAGING].drinks).toEqual(['/items/gathering_tea', null, null]);
+        expect(kits[FORAGING].missingDrinks).toEqual(['/items/wisdom_tea']);
         expect(kits[COMBAT].from).toBe('worn');
         expect(kits[COMBAT].equipment).not.toHaveProperty('/item_locations/neck');
     });
@@ -245,6 +253,38 @@ describe('stateFromWire', () => {
         expect(kit.missing.map((row) => row.itemHrid)).toEqual(['/items/rainbow_brush', '/items/spiked_bulwark']);
     });
 
+    test('a loadout tea out of stock is named, and is not in the kit', () => {
+        const teas = ['/items/wisdom_tea', '/items/gathering_tea', ''];
+        const kit = fromWire({
+            characterLoadoutMap: {
+                12: loadoutRow('Teas', MILKING, { milking_tool: ['crimson_brush'] }, { drinkItemHrids: teas }),
+            },
+        }).kits[MILKING];
+        expect(kit.drinks).toEqual(['/items/gathering_tea', null, null]);
+        expect(kit.missingDrinks).toEqual(['/items/wisdom_tea']);
+    });
+
+    test('names what the loadouts no kit came from put on, under the belt name in use', () => {
+        const pieces = (overrides) => fromWire(overrides).loadoutPieces;
+        // 12 and 3 are the Milking and Foraging kits; 15 is not a default
+        expect(pieces()).toEqual([{ itemHrid: '/items/burble_brush', enhancementLevel: null, from: 'loadout:15' }]);
+        const characterLoadoutMap = {
+            12: loadoutRow('Cows', MILKING, { milking_tool: ['crimson_brush'], neck: ['necklace_of_efficiency'] }),
+            // The default of every other skill, but a brush does nothing for them
+            3: loadoutRow('Everything', '', { milking_tool: ['burble_brush', 3], back: ['gatherer_cape_refined'] }),
+            16: loadoutRow('', COMBAT, { belt: ['large_talisman_belt', 7] }, { useExactEnhancement: true }),
+            17: loadoutRow('Theirs', MILKING, { milking_tool: ['rainbow_brush'] }, { characterID: 900_099 }),
+        };
+        expect(pieces({ characterLoadoutMap })).toEqual([
+            { itemHrid: '/items/burble_brush', enhancementLevel: null, from: 'loadout:3' },
+            { itemHrid: '/items/orions_belt', enhancementLevel: 7, from: 'loadout:16' },
+        ]);
+        // The running skill wears what is on now, so its own default loadout is not its kit
+        const characterActions = [buildCharacterAction({ characterLoadoutID: 12 })];
+        expect(pieces({ characterLoadoutMap, characterActions }).map((row) => row.from)).toContain('loadout:12');
+        expect(pieces({ characterLoadoutMap: {} })).toEqual([]);
+    });
+
     test('the running action is on worn gear, whatever its loadout; the others keep theirs', () => {
         const { kits } = fromWire({
             characterActions: [
@@ -269,7 +309,7 @@ describe('stateFromWire', () => {
 
     test('a belt’s skilling lines are scaled by the belt of the kit', () => {
         const { ambient } = fromWire();
-        // Grade 2 Milking Speed 0.045 at Large +10: 0.2 + 14.5 x 0.004 = 0.258
+        // Grade 2 Milking Speed 0.045 on Orion's Belt +10: 0.2 + 14.5 x 0.004 = 0.258
         expect(ambient.talismanBonuses[MILKING].noncombat.milkingSpeed).toBeCloseTo(0.045 * 1.258, 10);
         expect(fromWire({ characterTalismans: [] }).ambient.talismanBonuses[MILKING]).toEqual({});
     });
@@ -403,6 +443,15 @@ describe('captureAccountState', () => {
             'a loadout naming a sold piece',
             { characterLoadoutMap: { 12: loadoutRow('Sold', MILKING, { milking_tool: ['rainbow_brush'] }) } },
         ],
+        [
+            'a loadout naming a tea out of stock, and one that is no default',
+            {
+                characterLoadoutMap: {
+                    12: loadoutRow('Teas', MILKING, {}, { drinkItemHrids: ['/items/wisdom_tea', '', ''] }),
+                    14: loadoutRow('Spare', COMBAT, { back: ['gatherer_cape_refined'] }, { isDefault: false }),
+                },
+            },
+        ],
     ])('is what the login message says: %s', async (_name, overrides) => {
         await login(overrides);
         const live = captureAccountState();
@@ -436,7 +485,7 @@ describe('captureAccountState', () => {
                 replaces: [{ itemHrid: '/items/crimson_brush', enhancementLevel: 7, sellPrice: 400_000 }],
             })
         );
-        state = applyPurchase(state, roomPurchase('dairy_barn', 3, 100_000));
+        state = applyPurchase(state, roomPurchase('garden', 1));
 
         expect(state.kits[MILKING].equipment[TOOL].itemHrid).toBe('/items/rainbow_brush');
         expect(reads()).toEqual(before);
@@ -464,6 +513,41 @@ describe('captureAccountState', () => {
             expect(seen.has(value)).toBe(false);
             expect(Object.isFrozen(value)).toBe(true);
         });
+    });
+
+    test('the live buffs have a key that moves when a calculator would read another one', async () => {
+        const start = ambientKey();
+        expect(start).toBe(ambientKey());
+        // Renewed at the same size, and in another order
+        dataManager.characterData.characterBuffs = [];
+        dataManager.personalActionTypeBuffsMap = Object.fromEntries(
+            Object.entries(dataManager.personalActionTypeBuffsMap).reverse()
+        );
+        dataManager.characterData.communityBuffs[0].expireTime = '2027-01-01T00:00:00Z';
+        dataManager.characterItems = [];
+        expect(ambientKey()).toBe(start);
+
+        const community = dataManager.characterData.communityBuffs;
+        const keys = [start];
+        const change = (apply) => {
+            apply();
+            keys.push(ambientKey());
+        };
+        change(() => (dataManager.personalActionTypeBuffsMap = {}));
+        change(() => (dataManager.characterData.communityBuffs = [{ ...community[0], level: 19 }]));
+        change(() => (dataManager.characterData.achievementActionTypeBuffsMap = {}));
+        change(() => (dataManager.characterData.guildActionTypeBuffsMap[MILKING][0].flatBoost = 0.08));
+        change(() => (dataManager.characterData.mooPassBuffs = []));
+        const wisdom = { typeHrid: '/buff_types/wisdom', flatBoost: 0.05, ratioBoost: 0 };
+        change(() => (dataManager.characterData.mooPassActionTypeBuffsMap = { [MILKING]: [wisdom] }));
+        change(() => dataManager.characterHouseRooms.set('/house_rooms/garden', { houseRoomHrid: 'g', level: 1 }));
+        expect(new Set(keys).size).toBe(8);
+
+        dataManager.isCharacterSwitching = true;
+        expect(ambientKey()).toBeNull();
+        dataManager.isCharacterSwitching = false;
+        dataManager.characterData = null;
+        expect(ambientKey()).toBeNull();
     });
 
     test('null while switching, with no character, or with no game data', () => {
@@ -526,6 +610,7 @@ describe('applyPurchase: gear', () => {
         expect(purchaseOutcome(start, buy([MILKING], 5))).toEqual({
             problem: null,
             netCost: 1_000_000,
+            used: [],
             sold: [],
             kept: [{ itemHrid: old, enhancementLevel: 2, why: 'worn' }],
         });
@@ -583,11 +668,12 @@ describe('applyPurchase: gear', () => {
         const purchase = gearPurchase('rainbow_brush', slot, 1_000_000, {
             wearers: KIT_TYPES,
             replaces: [priced(itemHrid, level, why === 'unpriced' ? null : 9_000_000)],
-            cost: { coins: 1_000_000, known: true, lines: [{ itemHrid: '/items/rainbow_brush', side: 'shop' }] },
+            cost: bill('rainbow_brush', 1_000_000, { side: 'shop' }),
         });
         expect(purchaseOutcome(state, purchase)).toEqual({
             problem: null,
             netCost: 1_000_000,
+            used: [],
             sold: [],
             kept: [{ itemHrid, enhancementLevel: level, why }],
         });
@@ -624,7 +710,7 @@ describe('applyPurchase: gear', () => {
         const bow = { itemHrid: '/items/arcane_bow', enhancementLevel: 0 };
         state.items = [{ ...bow, count: 1 }];
         state.kits[COMBAT].equipment['/item_locations/two_hand'] = bow;
-        const free = { cost: { coins: 0, known: true }, wearers: [COMBAT] };
+        const free = { wearers: [COMBAT] };
         const shield = applyPurchase(deepFreeze(state), gearPurchase('buckler', 'off_hand', 0, free));
         expect(Object.keys(shield.kits[COMBAT].equipment)).toEqual(['/item_locations/off_hand']);
         const both = applyPurchase(shield, gearPurchase('spiked_bulwark', 'two_hand', 0, free));
@@ -636,8 +722,8 @@ describe('applyPurchase: gear', () => {
         const after = applyPurchase(state, rainbow({ wearers: KIT_TYPES }));
         expect(after.ambient.talismanBonuses[MILKING].noncombat.milkingSpeed).toBeCloseTo(0.045 * 1.258, 10);
         expect(after.kits[MILKING].equipment['/item_locations/belt'].enhancementLevel).toBe(10);
-        expect(countOf(after, '/items/large_talisman_belt', 10)).toBe(1);
-        expect(refusal(state, gearPurchase('large_talisman_belt', 'belt', 1, { enhancementLevel: 12 }))).toBe('belt');
+        expect(countOf(after, '/items/orions_belt', 10)).toBe(1);
+        expect(refusal(state, gearPurchase('orions_belt', 'belt', 1, { enhancementLevel: 12 }))).toBe('belt');
     });
 
     test('a chain of tools ends with one tool, and with every coin accounted for', () => {
@@ -677,7 +763,7 @@ describe('applyPurchase: gear', () => {
             characterLoadoutMap: { 12: loadoutRow('Sold', MILKING, { milking_tool: ['rainbow_brush'] }) },
         });
         expect(state.kits[MILKING].missing).toHaveLength(1);
-        const after = applyPurchase(state, rainbow({ cost: { coins: 1, known: true } }));
+        const after = applyPurchase(state, rainbow({ cost: bill('rainbow_brush', 1) }));
         expect(after.kits[MILKING]).not.toHaveProperty('missing');
     });
 
@@ -692,7 +778,25 @@ describe('applyPurchase: gear', () => {
         ['wearer', { wearers: [MILKING, '/action_types/labyrinth'] }],
         ['level', { requires: [{ skillHrid: '/skills/milking', level: 65 }] }],
         ['level', { requires: [{ skillHrid: '/skills/total_level', level: 1250 }] }],
-        ['coins', { cost: { coins: 5_096_002, known: true } }],
+        ['coins', { cost: bill('rainbow_brush', 5_096_002) }],
+        ['cost', { cost: { coins: 2_000_000, known: true } }],
+        ['cost', { cost: { coins: 2_000_000, known: true, lines: [] } }],
+        // The resale of the old piece already taken off
+        ['cost', { cost: { ...bill('rainbow_brush', 2_000_000), coins: 1_904_000 } }],
+        [
+            'cost',
+            {
+                cost: {
+                    coins: 1_904_000,
+                    known: true,
+                    lines: [
+                        { itemHrid: '/items/rainbow_brush', count: 1, unitPrice: 2_000_000 },
+                        { itemHrid: '/items/burble_brush', enhancementLevel: 3, count: 1, unitPrice: -96_000 },
+                    ],
+                },
+            },
+        ],
+        ['cost', { cost: { ...bill('rainbow_brush', null), coins: 0 } }],
     ])('refused as %s: %j', (problem, overrides) => {
         const state = hard('ownedTwice');
         const purchase = rainbow({ wearers: KIT_TYPES, ...overrides });
@@ -702,7 +806,7 @@ describe('applyPurchase: gear', () => {
 
     test('the sale of the old piece helps pay, to the last coin; a coin short is short', () => {
         const state = hard('ownedTwice');
-        const at = (coins) => rainbow({ wearers: KIT_TYPES, cost: { coins, known: true } });
+        const at = (coins) => rainbow({ wearers: KIT_TYPES, cost: bill('rainbow_brush', coins) });
         expect(applyPurchase(state, at(5_096_000)).coins).toBe(0);
         expect(purchaseOutcome(state, at(5_096_001))).toMatchObject({ problem: 'coins', netCost: 5_000_001 });
         // Floating-point dust from earning by the hour is not a coin short
@@ -710,10 +814,7 @@ describe('applyPurchase: gear', () => {
     });
 
     test('a free purchase is one; an untradable one is marked as such', () => {
-        const state = applyPurchase(
-            hard('empty'),
-            gearPurchase('gatherer_cape_refined', 'back', 0, { cost: { coins: 0, known: true } })
-        );
+        const state = applyPurchase(hard('empty'), gearPurchase('gatherer_cape_refined', 'back', 0));
         expect(state.coins).toBe(0);
         expect(state.items).toEqual([
             { itemHrid: '/items/gatherer_cape_refined', enhancementLevel: 0, count: 1, sellable: false },
@@ -723,31 +824,230 @@ describe('applyPurchase: gear', () => {
     test.each([['ironcow'], ['legacy_ironcow']])('%s buys nothing on the market', (gameMode) => {
         const state = { ...hard('ironCow'), gameMode };
         expect(refusal(state, rainbow())).toBe('ironcow');
-        // A cost that does not say where it is bought is not taken for a shop price
-        expect(refusal(state, rainbow({ cost: { coins: 5, known: true } }))).toBe('ironcow');
+        // A cost that does not say what it is made of is not taken for a shop price
+        expect(refusal(state, rainbow({ cost: { coins: 5, known: true } }))).toBe('cost');
         const lines = [{ itemHrid: '/items/rainbow_brush', count: 1, unitPrice: 5, side: 'shop' }];
         expect(refusal(state, rainbow({ cost: { coins: 5, known: true, lines } }))).toBe('applied');
-        expect(refusal(state, roomPurchase('garden', 1, 5))).toBe('applied');
+    });
+});
+
+describe('applyPurchase: what stays', () => {
+    const priced = (itemHrid, enhancementLevel, sellPrice) => ({ itemHrid, enhancementLevel, sellPrice });
+    const old = '/items/burble_brush';
+
+    test('a worn tool is sold when its own skill replaces it, though every blank slot keeps it', () => {
+        const state = fromWire({ characterLoadoutMap: {} });
+        // Three +3 brushes, and one worn in all eleven kits
+        expect(Object.values(state.kits).every((kit) => kit.equipment[TOOL].enhancementLevel === 3)).toBe(true);
+        const one = { ...state, items: state.items.map((row) => (row.itemHrid === old ? { ...row, count: 1 } : row)) };
+        const purchase = gearPurchase('rainbow_brush', 'milking_tool', 900_000, {
+            replaces: [priced(old, 3, 100_000)],
+        });
+        const after = applyPurchase(deepFreeze(one), purchase);
+        expect(after.coins).toBe(1_250_000 - 900_000 + 96_000);
+        expect(countOf(after, old, 3)).toBe(0);
+        // Gone from the kits it did nothing in, and the shared pieces are still in them
+        expect(after.kits[FORAGING].equipment).not.toHaveProperty(TOOL);
+        expect(after.kits[FORAGING].equipment[EARRINGS].enhancementLevel).toBe(2);
+        expectSound(after);
+        // With copies to spare it stays in them
+        expect(applyPurchase(state, purchase).kits[FORAGING].equipment[TOOL].itemHrid).toBe(old);
+        // Another skill's kit putting the new one on does not free it
+        expect(purchaseOutcome(state, { ...purchase, wearers: [FORAGING] }).kept[0].why).toBe('worn');
+    });
+
+    test.each([
+        ['no default', { isDefault: false }, []],
+        [
+            'the running skill’s own default',
+            { isDefault: true },
+            [buildCharacterAction({ characterID: WIRE_ID, characterLoadoutID: 15 })],
+        ],
+    ])('a piece a saved loadout puts on is not sold: %s', (_name, overrides, characterActions) => {
+        const read = (pieces, more) =>
+            fromWire({
+                characterActions,
+                characterLoadoutMap: { 15: loadoutRow('Saved', MILKING, pieces, { ...overrides, ...more }) },
+            });
+        const purchase = (enhancementLevel = 0, name = 'rainbow_brush') =>
+            gearPurchase(name, 'milking_tool', 900_000, { enhancementLevel, replaces: [priced(old, 3, 100_000)] });
+        const kept = read({ milking_tool: ['burble_brush'] });
+        expect(purchaseOutcome(kept, purchase()).kept).toEqual([
+            { itemHrid: old, enhancementLevel: 3, why: 'loadout' },
+        ]);
+        expect(applyPurchase(kept, purchase()).coins).toBe(350_000);
+        // It puts on the best copy owned: a better one of the same frees the old one, unless the level is pinned
+        expect(purchaseOutcome(kept, purchase(5, 'burble_brush')).sold).toHaveLength(1);
+        const pinned = read({ milking_tool: ['burble_brush', 3] }, { useExactEnhancement: true });
+        expect(purchaseOutcome(pinned, purchase(5, 'burble_brush')).kept[0].why).toBe('loadout');
+        const other = read({ milking_tool: ['burble_brush', 9] }, { useExactEnhancement: true });
+        expect(purchaseOutcome(other, purchase()).sold).toHaveLength(1);
+    });
+});
+
+describe('applyPurchase: what is held of the bill', () => {
+    const LUMBER = '/items/lumber';
+    const withItems = (account, ...rows) => {
+        const state = buildHardAccounts()[account];
+        state.items.push(...rows.map(([name, count]) => ({ itemHrid: `/items/${name}`, enhancementLevel: 0, count })));
+        return deepFreeze(state);
+    };
+
+    test('is used up and not paid for, once', () => {
+        const state = withItems('sharedEarrings', ['lumber', 100], ['egg', 200], ['cheese_shears', 6]);
+        const first = purchaseOutcome(state, roomPurchase('garden', 1));
+        expect(first.used).toEqual([
+            { itemHrid: LUMBER, enhancementLevel: 0, count: 75 },
+            { itemHrid: '/items/egg', enhancementLevel: 0, count: 200 },
+            { itemHrid: '/items/cheese_shears', enhancementLevel: 0, count: 6 },
+        ]);
+        expect(first.netCost).toBe(594_000 - 75 * 200 - 200 * 50 - 6 * 1500);
+        const one = applyPurchase(state, roomPurchase('garden', 1));
+        expect(one.coins).toBe(5_000_000 - first.netCost);
+        expect([countOf(one, LUMBER), countOf(one, '/items/egg'), countOf(one, '/items/cheese_shears')]).toEqual([
+            25, 0, 0,
+        ]);
+        // The next room finds what is left: 25 of its 75 lumber, no eggs
+        const second = purchaseOutcome(one, roomPurchase('kitchen', 1));
+        expect(second.used).toEqual([{ itemHrid: LUMBER, enhancementLevel: 0, count: 25 }]);
+        expectSound(applyPurchase(one, roomPurchase('kitchen', 1)));
+    });
+
+    test('two lines of the same thing share one stock', () => {
+        const line = { itemHrid: LUMBER, count: 60, unitPrice: 100, side: 'ask' };
+        const cost = { coins: 12_000, known: true, lines: [line, line] };
+        const outcome = purchaseOutcome(
+            withItems('sharedEarrings', ['lumber', 100]),
+            roomPurchase('garden', 1, { cost })
+        );
+        expect(outcome).toMatchObject({ netCost: 2_000, used: [{ itemHrid: LUMBER, count: 100 }] });
+    });
+
+    test('the copy a kit wears is not a material; a level that is not asked for is not one either', () => {
+        const state = buildHardAccounts().empty;
+        const brush = { itemHrid: '/items/cheese_brush', enhancementLevel: 0 };
+        state.coins = 5_000_000;
+        state.items = [
+            { ...brush, count: 3 },
+            { ...brush, enhancementLevel: 2, count: 5 },
+        ];
+        state.kits[MILKING].equipment[TOOL] = brush;
+        const after = applyPurchase(deepFreeze(state), roomPurchase('dairy_barn', 1));
+        expect(countOf(after, brush.itemHrid)).toBe(1);
+        expect(countOf(after, brush.itemHrid, 2)).toBe(5);
+        expect(after.coins).toBe(5_000_000 - 584_000 + 2 * 1500);
+        expectSound(after);
+    });
+
+    test('a tool made out of the one it replaces uses that one up, and does not sell it too', () => {
+        const state = hard('ownedTwice');
+        const made = (enhancementLevel) =>
+            gearPurchase('crimson_brush', 'milking_tool', 0, {
+                replaces: [{ itemHrid: '/items/burble_brush', enhancementLevel: 3, sellPrice: 100_000 }],
+                cost: {
+                    coins: 250_000,
+                    known: true,
+                    lines: [
+                        { itemHrid: '/items/burble_brush', enhancementLevel, count: 1, unitPrice: 200_000 },
+                        { itemHrid: '/items/cheese', count: 500, unitPrice: 100 },
+                    ],
+                },
+            });
+        expect(purchaseOutcome(state, made(3))).toMatchObject({ netCost: 50_000, sold: [], kept: [] });
+        expect(countOf(applyPurchase(state, made(3)), '/items/burble_brush', 3)).toBe(1);
+        // Out of a +0 one, the +3 is sold as ever
+        expect(purchaseOutcome(state, made(undefined))).toMatchObject({ netCost: 50_000 - 96_000 });
+    });
+
+    test('a better copy of what is held is bought, not paid for with the old one', () => {
+        const state = hard('ownedTwice');
+        const better = gearPurchase('burble_brush', 'milking_tool', 700_000, { enhancementLevel: 5 });
+        expect(purchaseOutcome(state, better)).toMatchObject({ netCost: 700_000, used: [] });
+    });
+
+    test('an Iron Cow builds a room out of what it holds, and only then', () => {
+        const all = [
+            ['lumber', 75],
+            ['egg', 500],
+            ['wheat', 500],
+            ['cotton', 750],
+            ['cheese_shears', 6],
+        ];
+        const after = applyPurchase(withItems('ironCow', ...all), roomPurchase('garden', 1));
+        expect(after.coins).toBe(4_500_000);
+        expect(after.items).toHaveLength(1);
+        const short = withItems('ironCow', ...all.slice(0, 4), ['cheese_shears', 5]);
+        expect(purchaseOutcome(short, roomPurchase('garden', 1))).toMatchObject({ problem: 'ironcow', netCost: null });
+        expect(refusal(hard('ironCow'), roomPurchase('garden', 1))).toBe('ironcow');
+    });
+});
+
+describe('wearOwned', () => {
+    const NECK = '/item_locations/neck';
+    const crimson = { itemHrid: '/items/crimson_brush', enhancementLevel: 7 };
+    const problemOf = (state, ...args) => {
+        try {
+            wearOwned(state, ...args);
+        } catch (error) {
+            return error.problem;
+        }
+        return 'worn';
+    };
+
+    test('puts a piece from the bag on, free, and keeps the old one', () => {
+        const state = fromWire({ characterLoadoutMap: {} });
+        const after = wearOwned(state, crimson, TOOL, [MILKING]);
+        expect(after.kits[MILKING].equipment[TOOL]).toEqual(crimson);
+        expect(after.kits[FORAGING]).toBe(state.kits[FORAGING]);
+        expect(after.items).toBe(state.items);
+        expect(after.coins).toBe(state.coins);
+        expect(stateKey(after, [MILKING])).not.toBe(stateKey(state, [MILKING]));
+        expectSound(after);
+        expect(wearOwned(after, crimson, TOOL, [MILKING])).toBe(after);
+        // One copy serves two kits
+        const neck = { itemHrid: '/items/necklace_of_efficiency', enhancementLevel: 0 };
+        const both = wearOwned(state, neck, NECK, [MILKING, FORAGING]);
+        expect([both.kits[MILKING].equipment[NECK], both.kits[FORAGING].equipment[NECK]]).toEqual([neck, neck]);
+    });
+
+    test.each([
+        ['not-owned', { ...crimson, enhancementLevel: 6 }, TOOL, [MILKING]],
+        ['level', { itemHrid: '/items/gatherer_cape_refined', enhancementLevel: 0 }, '/item_locations/back', [MILKING]],
+        ['slot', crimson, NECK, [MILKING]],
+        ['slot', crimson, undefined, [MILKING]],
+        ['slot', undefined, TOOL, [MILKING]],
+        ['belt', { itemHrid: '/items/orions_belt', enhancementLevel: 10 }, '/item_locations/belt', [MILKING]],
+        ['wearer', crimson, TOOL, []],
+        ['wearer', crimson, TOOL, ['/action_types/labyrinth']],
+    ])('refused as %s', (problem, ...args) => {
+        expect(problemOf(fromWire(), ...args)).toBe(problem);
+    });
+
+    test('refused without the game data that has its level requirement', () => {
+        const state = fromWire();
+        dataManager.initClientData = null;
+        expect(problemOf(state, crimson, TOOL, [MILKING])).toBe('unknown');
     });
 });
 
 describe('applyPurchase: rooms', () => {
     test('one level, one price, nothing else moved', () => {
         const before = hard('sharedEarrings');
-        const after = applyPurchase(before, roomPurchase('garden', 1, 500_000));
-        expect(after.coins).toBe(4_500_000);
+        const after = applyPurchase(before, roomPurchase('garden', 1));
+        // 500,000 coins and 94,000 of materials, none held
+        expect(after.coins).toBe(5_000_000 - 594_000);
         expect(after.houseRooms).toEqual({ ...before.houseRooms, '/house_rooms/garden': 1 });
         expect(after.items).toEqual(before.items);
         expect(after.kits).toEqual(before.kits);
     });
 
     test('the same level twice is refused, and so is skipping one', () => {
-        const state = applyPurchase(hard('sharedEarrings'), roomPurchase('garden', 1, 500_000));
-        expect(refusal(state, roomPurchase('garden', 1, 500_000))).toBe('owned');
-        expect(refusal(state, roomPurchase('garden', 3, 500_000))).toBe('room');
-        expect(refusal(state, roomPurchase('garden', undefined, 500_000))).toBe('room');
-        expect(refusal(state, roomPurchase('garden', 2, 500_000))).toBe('applied');
-        expect(refusal(state, roomPurchase('garden', 2, 9e9))).toBe('coins');
+        const state = applyPurchase(hard('sharedEarrings'), roomPurchase('garden', 1));
+        expect(refusal(state, roomPurchase('garden', 1))).toBe('owned');
+        expect(refusal(state, roomPurchase('garden', 3))).toBe('room');
+        expect(refusal(state, roomPurchase('garden', undefined))).toBe('room');
+        expect(refusal(state, roomPurchase('garden', 2))).toBe('applied');
+        expect(refusal({ ...state, coins: 2_000_000 }, roomPurchase('garden', 2))).toBe('coins');
     });
 });
 
@@ -761,7 +1061,7 @@ describe('states are values', () => {
         base.items[0].note = 'kept';
         const state = deepFreeze({ ...base, ...extra });
         const steps = [
-            applyPurchase(state, roomPurchase('garden', 1, 1)),
+            applyPurchase(state, roomPurchase('garden', 1)),
             applyPurchase(state, gearPurchase('rainbow_brush', 'milking_tool', 1)),
             withLevel(state, '/skills/milking', 56, 170_000),
         ];
@@ -778,7 +1078,7 @@ describe('states are values', () => {
         const state = { ...buildHardAccounts().sharedEarrings, ...structuredClone(extra) };
         const before = structuredClone(state);
         applyPurchase(state, gearPurchase('rainbow_brush', 'milking_tool', 1, { wearers: KIT_TYPES }));
-        applyPurchase(state, roomPurchase('garden', 1, 1));
+        applyPurchase(state, roomPurchase('garden', 1));
         withLevel(state, '/skills/milking', 56, 170_000);
         purchaseOutcome(state, gearPurchase('rainbow_brush', 'milking_tool', 1));
         stateKey(state);
@@ -835,9 +1135,9 @@ describe('stateKey', () => {
             withLevel(state, '/skills/milking', 56, 170_000),
             applyPurchase(state, gearPurchase('rainbow_brush', 'milking_tool', 1)),
             applyPurchase(state, gearPurchase('burble_brush', 'milking_tool', 1, { enhancementLevel: 4 })),
-            applyPurchase(state, roomPurchase('dairy_barn', 1, 1)),
+            applyPurchase(state, roomPurchase('dairy_barn', 1)),
             // Every room adds to every skill's XP
-            applyPurchase(state, roomPurchase('kitchen', 1, 1)),
+            applyPurchase(state, roomPurchase('kitchen', 1)),
             { ...state, takenAt: state.takenAt + 1 },
             { ...state, characterId: 900_099 },
         ].map((after) => stateKey(after));
@@ -852,6 +1152,24 @@ describe('stateKey', () => {
         const idle = hard('empty');
         expect(stateKey(withLevel(idle, '/skills/cooking', 2, 33))).not.toBe(stateKey(idle));
         expect(stateKey(withLevel(idle, '/skills/ranged', 2, 33), [COMBAT])).not.toBe(stateKey(idle, [COMBAT]));
+    });
+
+    test('holds the combat block, whatever order it was written in', () => {
+        const state = {
+            ...hard('sharedEarrings'),
+            combat: { food: ['a', 'b'], abilities: { x: 1, y: { p: 1, q: 2 } } },
+        };
+        const key = stateKey(state);
+        expect(key).not.toBe(stateKey(hard('sharedEarrings')));
+        expect(stateKey({ ...state, combat: { abilities: { y: { q: 2, p: 1 }, x: 1 }, food: ['a', 'b'] } })).toBe(key);
+        expect(stateKey({ ...state, combat: { ...state.combat, food: ['b', 'a'] } })).not.toBe(key);
+        expect(stateKey({ ...state, combat: { ...state.combat, abilities: { x: 2 } } })).not.toBe(key);
+    });
+
+    test('a tool idle in another skill’s kit is not in that skill’s key', () => {
+        const state = fromWire({ characterLoadoutMap: {} });
+        const after = wearOwned(state, { itemHrid: '/items/crimson_brush', enhancementLevel: 7 }, TOOL, [FORAGING]);
+        expect(stateKey(after, [FORAGING])).toBe(stateKey(state, [FORAGING]));
     });
 
     test('does not depend on the order things were written in', () => {
