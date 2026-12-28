@@ -803,6 +803,133 @@ describe('the filters button', () => {
     });
 });
 
+describe('cost limits', () => {
+    const costing = (name, craftCostPerUnit, enhanceCost = 0, over = {}) =>
+        row(name, { target: level({ craftCostPerUnit, enhanceCost, ...over }) });
+    const field = (which) => $(`[data-ce-cost-limit="${which}-cost"]`);
+    const type = (which, value) => {
+        field(which).focus();
+        field(which).value = value;
+        field(which).dispatchEvent(new Event('input'));
+    };
+    const hiddenLine = () => $('[data-ce-cost-hidden]')?.firstChild.textContent ?? '';
+    const error = () => $('[data-ce-cost-error]').textContent;
+
+    async function withFilters() {
+        await opened();
+        press('[data-ce-filters-toggle]');
+    }
+
+    beforeEach(() => {
+        state.rows = [
+            costing('cheap', 500_000, 100_000),
+            costing('mid', 40_000_000, 20_000_000, { profitPerHour: 1000 }),
+            costing('dear', 300_000_000, 200_000_000, { profitPerHour: 900 }),
+            row('unknown', { target: unpricedLevel(['enhance'], { enhanceCost: null }) }),
+        ];
+    });
+
+    test('hide by the Cost figure, say how many, keep an unpriced row, and clear', async () => {
+        await withFilters();
+        type('max', '100m');
+        expect(names()).toEqual(['cheap', 'mid', 'unknown']);
+        expect(hiddenLine()).toBe('1 over your max cost');
+        expect($('[data-ce-filters-toggle]').textContent).toContain('Filters (1 on)');
+        type('min', '1m');
+        expect(names()).toEqual(['mid', 'unknown']);
+        expect(hiddenLine()).toBe('1 over your max cost, 1 under your min cost');
+        expect($('[data-ce-filters-toggle]').textContent).toContain('Filters (1 on)');
+        press('[data-ce-cost-clear]');
+        expect(names()).toHaveLength(4);
+        expect($('[data-ce-cost-hidden]')).toBeNull();
+        expect(field('max').value).toBe('');
+        expect($('[data-ce-filters-toggle]').textContent).not.toContain('on)');
+    });
+
+    test('says so, with the way out, when every row is hidden', async () => {
+        state.rows = state.rows.slice(0, 3);
+        await withFilters();
+        type('max', '0');
+        expect(names()).toEqual([]);
+        expect(hiddenLine()).toBe('3 over your max cost');
+        expect($('[data-ce-table]').textContent).not.toContain('No recipes match');
+        press('[data-ce-cost-clear]');
+        expect(names()).toHaveLength(3);
+    });
+
+    test('keeps the field and its caret while typing and through a redraw', async () => {
+        await withFilters();
+        const box = field('max');
+        type('max', '1.5b');
+        box.setSelectionRange(2, 2);
+        board.redraw();
+        expect(document.activeElement).toBe(box);
+        expect([box.selectionStart, box.value]).toEqual([2, '1.5b']);
+        // What the panel shell keeps the field by through a full redraw
+        expect(box.getAttribute('data-panel-control')).toBe('craft-enhance-max-cost');
+        const after = field('max');
+        type('max', '250k');
+        expect(field('max')).toBe(after);
+        expect(document.activeElement).toBe(after);
+    });
+
+    test('an amount that cannot be read, or a minimum above the maximum, is said and not applied', async () => {
+        await withFilters();
+        type('max', 'lots');
+        expect(error()).toBe('Max cost: not an amount, so not applied. Try 100m, 1.5b or 250k.');
+        expect(names()).toHaveLength(4);
+        expect($('[data-ce-filters-toggle]').textContent).not.toContain('on)');
+        type('max', '1m');
+        type('min', '2m');
+        expect(error()).toBe('Min cost is above max cost, so neither is applied.');
+        expect(names()).toHaveLength(4);
+        type('min', '');
+        expect(error()).toBe('');
+        expect(names()).toEqual(['cheap', 'unknown']);
+    });
+
+    test('are judged on the level the row shows', async () => {
+        const seven = level({ level: 7, craftCostPerUnit: 200_000_000, profitPerHour: 9e9 });
+        state.rows = [row('sword', { others: [seven] })];
+        state.stored.craftEnhance_levels_c1 = { levels: [5, 7], target: 5 };
+        state.stored.craftEnhance_filters_c1 = { maxCost: '100m' };
+        await opened();
+        expect(names()).toEqual([]);
+        expect(hiddenLine()).toBe('1 over your max cost');
+    });
+
+    test('are kept per character, and do not reach the token tooltip', async () => {
+        await withFilters();
+        type('max', '100m');
+        expect(state.stored.craftEnhance_filters_c1).toEqual({ maxCost: '100m' });
+        expect(board.suggestionsFor('/items/chimerical_token').recipes).toBe(0);
+        state.rows = state.rows.map((entry) => ({ ...entry, dungeons: ['Chimerical Den'] }));
+        board.disable();
+        await opened();
+        expect(names()).toEqual(['cheap', 'mid', 'unknown']);
+        expect(board.suggestionsFor('/items/chimerical_token').recipes).toBe(4);
+        board.disable();
+        state.character = 'c2';
+        await opened();
+        expect(names()).toHaveLength(4);
+    });
+
+    test('are not written over while they could not be read', async () => {
+        state.unreadable.add('craftEnhance_filters_c1');
+        state.stored.craftEnhance_filters_c1 = { maxCost: '1m' };
+        await withFilters();
+        expect(field('max').disabled).toBe(true);
+        type('max', '5b');
+        expect(state.stored.craftEnhance_filters_c1).toEqual({ maxCost: '1m' });
+        state.unreadable.clear();
+        board.open();
+        await flush();
+        await flush();
+        expect(field('max').value).toBe('1m');
+        expect(names()).toEqual(['cheap', 'unknown']);
+    });
+});
+
 describe('profit per item', () => {
     const run = (attempts, over = {}) => ({ enhance: { attempts, selfCopyCrafts: 0, ...over } });
     const unit = (name) => figure(name, 'unit');

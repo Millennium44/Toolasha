@@ -15,7 +15,8 @@
  *
  * ## What the window does to the rows, and what it does not
  *
- * Ticks, hides and filters are the window's own. The dungeon-token tooltip reads the same ranking
+ * Ticks, hides and filters are the window's own. The cost limits are applied here, after a row's shown level is
+ * known, and a row whose cost is not known is never hidden by them. The dungeon-token tooltip reads the same ranking
  * ({@link CraftEnhanceBoard#suggestionsFor}) at the Target level setting, and none of them reach it.
  *
  * ## An unpriced figure is shown as one
@@ -40,6 +41,7 @@ import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { showToast } from '../../utils/toast.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
+import { parseKMB } from '../../utils/formatters.js';
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { PRODUCTION_SKILLS } from './production-arbitrage.js';
@@ -57,6 +59,7 @@ import {
     OWNED_MODES,
     arrangeCraftEnhanceRows,
     bestLevelByVolume,
+    costOf,
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
@@ -120,6 +123,27 @@ const VOLUME_ROWS = 40;
 const NOT_LOOKED_UP_NOTE =
     `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
     'held to what the market trades.';
+
+/** The two cost limits: the stored field, its label and what a hidden row is called */
+const COST_FIELDS = [
+    ['maxCost', 'Max cost', 'max-cost'],
+    ['minCost', 'Min cost', 'min-cost'],
+];
+
+/** Why the filters that are kept cannot be changed yet */
+const FILTERS_UNREAD = 'The saved filters have not been read, so they cannot be changed yet';
+
+/**
+ * A typed amount.
+ * @param {string} text - What is in the field
+ * @returns {{value: number|null, bad: boolean}} Null for an empty field (no limit) and for one that cannot be read
+ */
+function readAmount(text) {
+    const typed = text.trim();
+    if (!typed) return { value: null, bad: false };
+    const value = parseKMB(typed);
+    return Number.isFinite(value) ? { value, bad: false } : { value: null, bad: true };
+}
 
 /** The table's figure columns; the volume is not a sort key */
 const COLUMNS = [
@@ -396,7 +420,7 @@ class CraftEnhanceBoard {
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
     async retryPrefs() {
-        if (this.prefs.canHide() && this.prefs.canTick()) return;
+        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter()) return;
         const generation = this.generation;
         await this.prefs.load();
         // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
@@ -639,9 +663,15 @@ class CraftEnhanceBoard {
         root.querySelector('[data-ce-add-level]').disabled = !this.prefs.canTick();
         replace('[data-ce-table]', () => this.drawTable());
         replace('[data-ce-status]', () => this.drawStatus());
-        // A list being picked from closes when it is rebuilt; the next full draw catches up
-        if (!(active?.tagName === 'SELECT' && root.querySelector('[data-ce-filters]').contains(active))) {
-            replace('[data-ce-filters]', () => this.drawFilters());
+        replace('[data-ce-filters-toggle]', () => this.drawFiltersToggle());
+        // A list being picked from closes when it is rebuilt, and a field being typed in would lose its caret: what
+        // they are in stays, and only the line about the cost limits is brought up to date
+        const inUse =
+            ['SELECT', 'INPUT'].includes(active?.tagName) && root.querySelector('[data-ce-filters]').contains(active);
+        if (!inUse) replace('[data-ce-filters]', () => this.drawFilters());
+        else {
+            const error = root.querySelector('[data-ce-cost-error]');
+            if (error) error.textContent = this.costLimits().error;
         }
     }
 
@@ -762,6 +792,12 @@ class CraftEnhanceBoard {
         });
         controls.appendChild(search);
 
+        controls.appendChild(this.drawFiltersToggle());
+        return controls;
+    }
+
+    /** @returns {HTMLButtonElement} The button that opens Filters, saying how many are on */
+    drawFiltersToggle() {
         const on = this.filtersOn();
         const filters = controlButton(
             `Filters${on ? ` (${on} on)` : ''} ${this.showFilters ? '▴' : '▾'}`,
@@ -774,17 +810,44 @@ class CraftEnhanceBoard {
         filters.setAttribute('data-ce-filters-toggle', String(on));
         filters.setAttribute('data-panel-control', 'craft-enhance-filters');
         filters.setAttribute('aria-expanded', String(this.showFilters));
-        controls.appendChild(filters);
-        return controls;
+        filters.setAttribute('data-ce-focus', 'filters');
+        return filters;
+    }
+
+    /**
+     * The cost limits in force, and what has to be said about what is typed.
+     * @returns {{max: number|null, min: number|null, error: string}}
+     */
+    costLimits() {
+        const typed = this.prefs.filters();
+        const max = readAmount(typed.maxCost);
+        const min = readAmount(typed.minCost);
+        const unread = [max.bad && 'Max cost', min.bad && 'Min cost'].filter(Boolean);
+        if (unread.length) {
+            return {
+                max: max.value,
+                min: min.value,
+                error: `${unread.join(' and ')}: not an amount, so not applied. Try 100m, 1.5b or 250k.`,
+            };
+        }
+        if (max.value !== null && min.value !== null && min.value > max.value) {
+            return { max: null, min: null, error: 'Min cost is above max cost, so neither is applied.' };
+        }
+        return { max: max.value, min: min.value, error: '' };
     }
 
     /** @returns {number} How many of the choices inside Filters are changing what the table shows */
     filtersOn() {
         // The other choices are about crafting from dungeon drops, so they do not reach this table and are not offered
         if (this.view === 'decompose') return this.decompose.profitableOnly ? 1 : 0;
-        return [this.dungeon, this.ownedMode !== OWNED_MODES.MARKET, this.profitableOnly, this.craftableOnly].filter(
-            Boolean
-        ).length;
+        const { max, min } = this.costLimits();
+        return [
+            this.dungeon,
+            this.ownedMode !== OWNED_MODES.MARKET,
+            this.profitableOnly,
+            this.craftableOnly,
+            max !== null || min !== null,
+        ].filter(Boolean).length;
     }
 
     /**
@@ -866,12 +929,89 @@ class CraftEnhanceBoard {
         }
         box.append(
             picks,
+            ...this.drawCostFields(),
             owned,
             element('div', 'mwi-ce-note', OWNED_NOTES[this.ownedMode]),
             order,
             element('div', 'mwi-ce-note', 'Enhancing uses your own detected bench and counts its drinks.')
         );
         return box;
+    }
+
+    /** @returns {HTMLElement[]} The two cost limits and the line about what is typed in them */
+    drawCostFields() {
+        const bar = element('div', 'mwi-ce-bar');
+        const typed = this.prefs.filters();
+        for (const [field, label, name] of COST_FIELDS) {
+            const caption = element('label', '', `${label}: `);
+            caption.style.color = MUTED;
+            const input = styleField(document.createElement('input'));
+            input.type = 'text';
+            input.placeholder = 'no limit';
+            input.value = typed[field];
+            input.style.width = '100px';
+            input.disabled = !this.prefs.canFilter();
+            input.title = input.disabled
+                ? FILTERS_UNREAD
+                : 'The Cost column: crafting plus enhancing one item. A row whose cost is not known stays.';
+            input.setAttribute('data-ce-cost-limit', name);
+            input.setAttribute('data-panel-control', `craft-enhance-${name}`);
+            input.addEventListener('input', () => {
+                if (this.prefs.setFilters({ [field]: input.value })) this.redraw();
+            });
+            caption.appendChild(input);
+            bar.appendChild(caption);
+        }
+        const error = element('div', 'mwi-ce-note', this.costLimits().error);
+        error.setAttribute('data-ce-cost-error', 'true');
+        error.style.color = BAD;
+        return [bar, error];
+    }
+
+    /**
+     * Take out the rows outside the cost limits, counting them. A row whose cost is not known stays.
+     * @param {Array<Object>} rows - Rows from {@link rankedRow}
+     * @returns {{kept: Array<Object>, hidden: Array<Object>, said: string}} `said` counts what each limit hides
+     */
+    withinCostLimits(rows) {
+        const { max, min } = this.costLimits();
+        const kept = [];
+        const hidden = [];
+        let over = 0;
+        let under = 0;
+        for (const row of rows) {
+            const cost = costOf(row.target);
+            if (cost !== null && max !== null && cost > max) over++;
+            else if (cost !== null && min !== null && cost < min) under++;
+            else {
+                kept.push(row);
+                continue;
+            }
+            hidden.push(row);
+        }
+        const said = [over && `${over} over your max cost`, under && `${under} under your min cost`]
+            .filter(Boolean)
+            .join(', ');
+        return { kept, hidden, said };
+    }
+
+    /**
+     * @param {string} said - What the cost limits hide
+     * @returns {HTMLElement} That, with a way to clear them
+     */
+    drawCostHidden(said) {
+        const line = element('div', 'mwi-ce-bar');
+        line.setAttribute('data-ce-cost-hidden', 'true');
+        const text = element('span', '', said);
+        text.style.color = MUTED;
+        const clear = controlButton('Clear cost limits', () => {
+            // The whole panel, so a field that still has the keyboard is emptied too
+            if (this.prefs.setFilters({ maxCost: '', minCost: '' })) this.panel?.render();
+        });
+        clear.setAttribute('data-ce-cost-clear', 'true');
+        clear.setAttribute('data-ce-focus', 'cost-clear');
+        line.append(text, clear);
+        return line;
     }
 
     /** @returns {HTMLElement[]} The filters of the "Enhance & decompose" table */
@@ -1025,7 +1165,7 @@ class CraftEnhanceBoard {
 
         const ticked = this.ticked;
         const hidden = new Set(this.prefs.hiddenItems(HIDDEN_VIEW));
-        const arranged = arrangeCraftEnhanceRows(
+        const matching = arrangeCraftEnhanceRows(
             (this.rows || []).filter((row) => !hidden.has(row.itemHrid)).map((row) => this.rankedRow(row, ticked)),
             {
                 sort: this.sort,
@@ -1037,8 +1177,12 @@ class CraftEnhanceBoard {
                 query: this.query,
             }
         );
+        const { kept: arranged, hidden: outside, said } = this.withinCostLimits(matching);
+        if (said) wrap.appendChild(this.drawCostHidden(said));
+        // Their volume can move them to another level, and so to another cost: looked up as if they were shown
+        if (!this.computing) this.requestVolumes(outside);
 
-        if (!arranged.length) {
+        if (!arranged.length && !said) {
             const empty = element('div');
             empty.style.cssText = `color: ${MUTED}; padding: 16px; text-align: center;`;
             empty.textContent = this.computing
@@ -1047,7 +1191,7 @@ class CraftEnhanceBoard {
                   ? 'No recipes match'
                   : 'No recipe of yours takes a dungeon drop or token-shop item and makes gear that can be enhanced';
             wrap.appendChild(empty);
-        } else {
+        } else if (arranged.length) {
             const shown = arranged.slice(0, MAX_ROWS);
             if (!this.computing) this.requestVolumes(shown);
             wrap.appendChild(
@@ -1194,10 +1338,7 @@ class CraftEnhanceBoard {
         const asked = open || index < VOLUME_ROWS;
 
         const marks = figureMarks(row, shown);
-        const cost =
-            Number.isFinite(shown.craftCostPerUnit) && Number.isFinite(shown.enhanceCost)
-                ? shown.craftCostPerUnit + shown.enhanceCost
-                : null;
+        const cost = costOf(shown);
         const missing = [
             reasonText(shown),
             !best && sweepEntry(row, 0)?.status === 'ok'

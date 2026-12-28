@@ -136,3 +136,43 @@ test('a hide whose own write was replaced by the next one is saved with it', asy
     await flush();
     expect(state.stored[`${HIDDEN}c1`].craft.sort()).toEqual(['/items/a', '/items/b']);
 });
+
+describe('the kept filters', () => {
+    const FILTERS = 'craftEnhance_filters_';
+
+    test('are a record of their own that a tick does not touch, and a write keeps what another tab changed', async () => {
+        state.stored[`${FILTERS}c1`] = { maxCost: '1m', later: 'kept' };
+        await prefs.load();
+        expect(prefs.filters()).toEqual({ maxCost: '1m', minCost: '' });
+        state.stored[`${FILTERS}c1`] = { maxCost: '1m', minCost: '5k', later: 'kept' };
+        expect(prefs.setFilters({ maxCost: '2m' })).toBe(true);
+        expect(prefs.toggleLevel(7, 5)).toBe(true);
+        expect(state.stored[`${FILTERS}c1`]).toEqual({ maxCost: '2m', minCost: '5k', later: 'kept' });
+    });
+
+    test('a change whose write was replaced by the next one is saved with it', async () => {
+        await prefs.load();
+        const first = gate();
+        state.setGate = first.promise;
+        prefs.setFilters({ maxCost: '2m' });
+        prefs.setFilters({ minCost: '1k' });
+        first.open('replaced');
+        await flush();
+        expect(state.stored[`${FILTERS}c1`]).toEqual({ maxCost: '2m', minCost: '1k' });
+    });
+
+    test('are refused until read, read again after a failure, and are nobody else’s', async () => {
+        state.stored[`${FILTERS}c1`] = { maxCost: '1m' };
+        state.unreadable.add(`${FILTERS}c1`);
+        await prefs.load();
+        expect([prefs.canFilter(), prefs.canTick()]).toEqual([false, true]);
+        expect(prefs.setFilters({ maxCost: '9m' })).toBe(false);
+        expect(state.sets).toEqual([]);
+        state.unreadable.clear();
+        await prefs.load();
+        expect(prefs.filters().maxCost).toBe('1m');
+        state.character = 'c2';
+        expect(prefs.filters()).toEqual({ maxCost: '', minCost: '' });
+        expect(prefs.setFilters({ maxCost: '9m' })).toBe(false);
+    });
+});
