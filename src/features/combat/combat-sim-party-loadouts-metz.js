@@ -44,6 +44,7 @@ import {
 } from '../../utils/view-loadout.js';
 import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
 import { PROFILE_STALE_MS } from '../../utils/shared-profile-status.js';
+import { slottedCombatTalismansForSim } from '../../utils/talisman-bonuses.js';
 
 export const GM_PARTY_LOADOUTS_KEY = 'toolasha_metz_party_loadouts';
 
@@ -97,6 +98,7 @@ function trimLoadout(loadout) {
     const combatConsumables = (Array.isArray(loadout.combatConsumables) ? loadout.combatConsumables : [])
         .filter((row) => row?.itemHrid)
         .map((row) => ({ itemHrid: row.itemHrid }));
+    const slottedTalismans = slottedCombatTalismansForSim(loadout.slottedTalismans);
     return {
         actionTypeHrid: loadout.actionTypeHrid || COMBAT_ACTION_TYPE,
         wearableItemMap,
@@ -106,6 +108,7 @@ function trimLoadout(loadout) {
         consumableCombatTriggersMap: isObject(loadout.consumableCombatTriggersMap)
             ? loadout.consumableCombatTriggersMap
             : {},
+        ...(slottedTalismans && { slottedTalismans }),
     };
 }
 

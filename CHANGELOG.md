@@ -41,6 +41,10 @@ On a Marketplace item page the average, median and volume table now starts below
 - An opened row says when buying the item at +0 costs less than crafting it, with a button to work it out in Enhance Calc.
 - When a higher level is offered for less than the price a level is counted at, its figures carry a mark and the row says why.
 
+### The Metz export carries talismans
+
+Exports to the Metz simulator now include combat talismans: yours, those a party member's profile or viewed loadout shows, and each saved loadout's own. Metz used to rate those builds as if they wore none.
+
 <!-- shipped in 3.108.0 -->
 
 ### The sell form follows the real sell offers again

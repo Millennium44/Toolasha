@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     listeners: new Set(),
     characterListeners: new Set(),
     inputListeners: new Set(),
+    talismans: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -29,6 +30,8 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         getCurrentCharacterId: vi.fn(() => mocks.characterId),
         getEquipment: () => new Map((mocks.worn || []).map((item) => [item.itemLocationHrid, item])),
+        getCharacterTalismans: () => mocks.talismans,
+        getSlottedTalismans: () => mocks.talismans.filter((row) => row.slotIndex >= 1),
         on: vi.fn((event, fn) => {
             if (event === 'character_initialized') mocks.characterListeners.add(fn);
             else mocks.inputListeners.add(fn);
@@ -497,5 +500,48 @@ describe('blank slots', () => {
             worn('ring', '/items/ring', 3),
             worn('main_hand', '/items/sword', 5),
         ]);
+    });
+});
+
+describe('a loadout carries its talismans', () => {
+    const talisman = (id, slotIndex, grade) => ({
+        id,
+        talismanTypeHrid: '/talisman_types/combat',
+        modifiers: [{ hrid: '/talisman_modifiers/armor', grade }],
+        slotIndex,
+    });
+    const slotsOf = (talismanIdMap) => {
+        mocks.snapshots = [{ ...MELEE_SET, talismanIdMap }];
+        return collectMetzLoadouts()[0].talismans?.map((row) => [row.slotIndex, row.modifiers[0].grade]);
+    };
+
+    beforeEach(() => {
+        mocks.items = [];
+        // 11 and 12 are slotted, 13 sits in the bag
+        mocks.talismans = [talisman(11, 1, 1), talisman(12, 2, 2), talisman(13, 0, 3)];
+    });
+
+    afterEach(() => {
+        mocks.talismans = [];
+        mocks.snapshots = [];
+    });
+
+    test('its own map wins, a slot it leaves blank keeps the worn one', () => {
+        expect(slotsOf({ 1: 13, 2: 0, 3: 0 })).toEqual([
+            [1, 3],
+            [2, 2],
+        ]);
+    });
+
+    test('no map keeps the slotted ones, and an all-blank map wears none', () => {
+        expect(slotsOf(undefined)).toEqual([
+            [1, 1],
+            [2, 2],
+        ]);
+        expect(slotsOf({ 1: 0, 2: 0, 3: 0 })).toBeUndefined();
+    });
+
+    test('a talisman no longer owned is left out', () => {
+        expect(slotsOf({ 1: 99, 2: 12 })).toEqual([[2, 2]]);
     });
 });

@@ -184,21 +184,59 @@ describe('Metz combat export', () => {
         });
     });
 
-    test('the Shykai-only player.slottedTalismans is stripped from the Metz character', async () => {
-        mocks.characterData = baseCharacter();
+    test('worn talismans go in the block Metz reads, not in player.slottedTalismans', async () => {
         const { constructSelfPlayer } = await import('./combat-sim-export.js');
         const source = playerShape([], []);
-        source.player.slottedTalismans = [
-            { talismanTypeHrid: '/talisman_types/combat', modifiers: [{ hrid: '/a', grade: 1 }], slotIndex: 1 },
-        ];
+        const talismans = [1, 2, 3].map((slotIndex) => ({
+            talismanTypeHrid: '/talisman_types/combat',
+            modifiers: [{ hrid: '/talisman_modifiers/armor', grade: slotIndex }],
+            slotIndex,
+        }));
+        source.player.slottedTalismans = talismans;
         constructSelfPlayer.mockReturnValueOnce(source);
 
         const character = await constructMetzCharacterExport();
 
         expect(character.player.attackLevel).toBe(100);
-        expect(JSON.stringify(character)).not.toContain('slottedTalismans');
+        expect(character.testServer).toEqual({ profileTalismans: { slottedTalismans: talismans } });
+        expect(character.player).not.toHaveProperty('slottedTalismans');
         // The source is not mutated: the Shykai export built from it still carries the field
-        expect(source.player.slottedTalismans).toHaveLength(1);
+        expect(source.player.slottedTalismans).toHaveLength(3);
+    });
+
+    test.each([undefined, []])('a character with no talismans slotted (%j) gets no talisman block', async (list) => {
+        const { constructSelfPlayer } = await import('./combat-sim-export.js');
+        const source = playerShape([], []);
+        if (list) source.player.slottedTalismans = list;
+        constructSelfPlayer.mockReturnValueOnce(source);
+
+        expect(await constructMetzCharacterExport()).not.toHaveProperty('testServer');
+    });
+
+    test('a saved loadout replaces the worn talismans with its own, or with none', () => {
+        const row = (grade, slotIndex) => ({
+            talismanTypeHrid: '/talisman_types/combat',
+            modifiers: [{ hrid: '/talisman_modifiers/armor', grade }],
+            slotIndex,
+        });
+        const worn = {
+            name: 'Self',
+            player: { equipment: [] },
+            testServer: { profileTalismans: { slottedTalismans: [row(1, 1), row(2, 2)] } },
+        };
+        const wear = (talismans) =>
+            applyLoadoutOverrideToMetzCharacter(worn, {
+                equipment: [],
+                abilities: [],
+                food: [],
+                drinks: [],
+                talismans,
+            });
+
+        expect(wear([row(5, 1)]).testServer.profileTalismans.slottedTalismans).toEqual([row(5, 1)]);
+        expect(wear([])).not.toHaveProperty('testServer');
+        expect(wear(undefined)).not.toHaveProperty('testServer');
+        expect(worn.testServer.profileTalismans.slottedTalismans).toHaveLength(2);
     });
 
     test('every other skilling-tool slot is dropped from player.equipment', async () => {

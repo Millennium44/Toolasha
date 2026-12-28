@@ -36,7 +36,13 @@ const row = (location, itemHrid, enhancementLevel) => ({
     enhancementLevel,
 });
 
-function seed({ loadoutAgeMs }) {
+const talisman = (slotIndex, grade) => ({
+    talismanTypeHrid: '/talisman_types/combat',
+    modifiers: [{ hrid: '/talisman_modifiers/armor', grade }],
+    slotIndex,
+});
+
+function seed({ loadoutAgeMs, loadoutTalismans }) {
     const now = Date.now();
     const clientData = {
         itemDetailMap: {
@@ -74,6 +80,7 @@ function seed({ loadoutAgeMs }) {
             equippedAbilities: [{ abilityHrid: '/abilities/old_ability', level: 10 }],
             abilityCombatTriggersMap: { '/abilities/old_ability': [] },
             consumableCombatTriggersMap: { '/items/apple': [] },
+            slottedTalismans: [talisman(1, 1), talisman(2, 1)],
         },
     };
     const loadout = {
@@ -89,6 +96,7 @@ function seed({ loadoutAgeMs }) {
         combatConsumables: [{ itemHrid: '/items/spaceberry_cake' }, { itemHrid: '/items/super_stamina_coffee' }],
         abilityCombatTriggersMap: { '/abilities/aqua_arrow': [] },
         consumableCombatTriggersMap: { '/items/spaceberry_cake': [] },
+        ...(loadoutTalismans && { slottedTalismans: loadoutTalismans }),
     };
     // The live fight has Ann eating apples with the profile's triggers
     const battle = {
@@ -147,8 +155,21 @@ describe('a partymate exported in their View Loadout', () => {
         ]);
     });
 
+    test.each([
+        ['its own', [talisman(1, 5), talisman(3, 6)], [talisman(1, 5), talisman(3, 6)]],
+        ['none when it lists an empty set', [], undefined],
+        ['none when it says nothing about them', undefined, undefined],
+    ])("wears the loadout's talismans, never the profile's: %s", async (_label, loadoutTalismans, expected) => {
+        seed({ loadoutAgeMs: HOUR / 2, loadoutTalismans });
+
+        const team = await constructMetzTeamExport('100');
+        const ann = team.find((entry) => entry.name === 'Ann');
+
+        expect(ann.testServer?.profileTalismans.slottedTalismans).toEqual(expected);
+    });
+
     test('an older loadout leaves the profile and live battle build as before', async () => {
-        seed({ loadoutAgeMs: 3 * HOUR });
+        seed({ loadoutAgeMs: 3 * HOUR, loadoutTalismans: [talisman(1, 5)] });
 
         const team = await constructMetzTeamExport('100');
         const ann = team.find((entry) => entry.name === 'Ann');
@@ -158,5 +179,6 @@ describe('a partymate exported in their View Loadout', () => {
             '/items/profile_sword',
         ]);
         expect(ann.food['/action_types/combat']).toEqual([{ itemHrid: '/items/apple' }]);
+        expect(ann.testServer.profileTalismans.slottedTalismans).toEqual([talisman(1, 1), talisman(2, 1)]);
     });
 });

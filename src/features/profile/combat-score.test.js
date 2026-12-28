@@ -1254,6 +1254,18 @@ describe('loadout export talismans', async () => {
         expect('slottedTalismans' in result.player).toBe(false);
     });
 
+    test('the Metz override carries the loadout talismans in its own slots', () => {
+        const slots = (extra) => combatScore.buildMetzSnapshotOverride(loadout(extra)).talismans;
+
+        expect(slots({ talismanIdMap: { 1: 2804, 2: 0, 3: 2907 } })).toEqual([
+            { talismanTypeHrid: '/talisman_types/combat', modifiers: SLOTTED_TALISMANS[1].modifiers, slotIndex: 1 },
+            { talismanTypeHrid: '/talisman_types/combat', modifiers: SLOTTED_TALISMANS[0].modifiers, slotIndex: 3 },
+        ]);
+        expect(slots()).toEqual([]);
+        stub.ownedTalismans = null;
+        expect(slots({ talismanIdMap: { 1: 2804 } })).toEqual([]);
+    });
+
     test('the full-party path swaps only your own slot', async () => {
         const slot = (name) => JSON.stringify({ player: { slottedTalismans: liveSlotted }, name, triggerMap: {} });
         stub.shykaiParty = {

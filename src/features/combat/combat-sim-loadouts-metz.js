@@ -3,8 +3,8 @@
  *
  * Metz's importer reads an optional `loadouts` array on your own character and offers each loadout
  * in a picker. The per-loadout shape below is that external contract: `{id, name, equipment,
- * abilities, food, drinks, triggerMap}`. That the importer reads it is upstream's claim, not
- * something verified from this repo.
+ * abilities, food, drinks, triggerMap, talismans?}`. `talismans` (slot and modifier lines) was read off the
+ * site's import code on 2026-12-28; it needs a belt in `equipment`.
  *
  * The "Import from Toolasha" button runs on the Metz site, which never sees the game's WebSocket,
  * so the saved loadouts (Loadout Snapshots) are empty there. The game page therefore publishes the
@@ -19,14 +19,20 @@ import dataManager from '../../core/data-manager.js';
 import loadoutSnapshot from './loadout-snapshot.js';
 import { highestOwnedEnhancements, overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
+import {
+    resolveLoadoutTalismans,
+    slottedCombatTalismansForSim,
+    talismanIdsAfterLoadout,
+} from '../../utils/talisman-bonuses.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
 const COMBAT_ACTION_TYPE = '/action_types/combat';
 const TOOL_SLOT_PATTERN = /_tool$/;
 const GM_LOADOUTS_KEY = 'toolasha_metz_loadouts';
 const PUBLISH_DEBOUNCE_MS = 2000;
-// action_completed re-emits items_updated, so these two cover inventory and abilities
-const INPUT_EVENTS = ['items_updated', 'abilities_updated'];
+// action_completed re-emits items_updated, so the first two cover inventory and abilities; a reroll or a changed
+// slot alters a loadout's talismans with no snapshot update
+const INPUT_EVENTS = ['items_updated', 'abilities_updated', 'talismans_updated'];
 
 const timerRegistry = createTimerRegistry();
 let publishTimeout = null;
@@ -113,7 +119,8 @@ function triggersFor(map, hrid) {
  * Build the `loadouts` array Metz's importer accepts from loadout snapshots.
  * Combat loadouts only, ordered by `ordinal`; tool slots are left out; a loadout with no gear and
  * no abilities is left out. `triggerMap` holds exactly the hrids the loadout carries. Equipment
- * must already carry resolved enhancement levels (a null/absent level drops the piece).
+ * must already carry resolved enhancement levels (a null/absent level drops the piece), and `talismans` the
+ * records themselves, not the loadout's id map.
  * @param {Array<Object>} snapshots - Loadout Snapshots entries with resolved `equipment`
  * @param {Object<string, number>} [abilityLevels] - Learned ability levels by hrid
  * @returns {Array<Object>}
@@ -157,6 +164,7 @@ export function buildMetzLoadouts(snapshots, abilityLevels = {}) {
             food,
             drinks,
             triggerMap,
+            ...(snapshot.talismans?.length && { talismans: snapshot.talismans }),
         });
     }
     return loadouts;
@@ -167,7 +175,8 @@ export function buildMetzLoadouts(snapshots, abilityLevels = {}) {
  * through `resolveEquipment` (highest owned unless the loadout pins exact levels). A loadout that
  * needs a (non-tool) item the character no longer owns is skipped, since the sim would otherwise
  * rate a set the character cannot equip; with no inventory loaded yet nothing is judged unowned.
- * A slot a loadout leaves blank is exported with the piece worn there now, which the game keeps on.
+ * A slot a loadout leaves blank is exported with the piece worn there now, which the game keeps on; talisman
+ * slots follow the same rule.
  * @returns {Array<Object>}
  */
 export function collectMetzLoadouts() {
@@ -203,7 +212,17 @@ export function collectMetzLoadouts() {
                     ? equip
                     : { ...equip, enhancementLevel: owned.get(equip.itemHrid) }
             );
-            return { ...snapshot, equipment: [...overlayLoadoutOnWorn(worn, named, itemDetailMap).values()] };
+            const talismans = slottedCombatTalismansForSim(
+                resolveLoadoutTalismans(
+                    talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.()),
+                    dataManager.getCharacterTalismans?.()
+                )
+            );
+            return {
+                ...snapshot,
+                equipment: [...overlayLoadoutOnWorn(worn, named, itemDetailMap).values()],
+                talismans,
+            };
         });
 
     const abilityLevels = {};

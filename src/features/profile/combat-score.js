@@ -1763,7 +1763,7 @@ class CombatScore {
      * single-character loadout export and the full-party one so both wear a loadout identically.
      * @param {Object} snapshot - Loadout snapshot (see loadout-snapshot.js)
      * @returns {{equipment: Array<Object>, abilities: Array<Object|null>, triggerMap: Object,
-     *   food: Array<Object>, drinks: Array<Object>}}
+     *   food: Array<Object>, drinks: Array<Object>, talismans: Array<Object>}}
      */
     buildMetzSnapshotOverride(snapshot) {
         // Build the native five slots directly from the saved 1-based slot numbers. The
@@ -1793,6 +1793,11 @@ class CombatScore {
             },
             food: snapshot.food,
             drinks: snapshot.drinks,
+            // The loadout's own, as in applySnapshotToShykaiPlayer: one that names none wears none
+            talismans:
+                slottedCombatTalismansForSim(
+                    resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans())
+                ) || [],
         };
     }
 

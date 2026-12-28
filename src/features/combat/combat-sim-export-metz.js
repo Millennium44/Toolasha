@@ -225,14 +225,25 @@ function reconcileOwnedAbilities(character, equipped) {
     return [...pool.values()];
 }
 
+/**
+ * The block Metz's importer reads worn talismans from. It ignores `player.slottedTalismans`, reads this one on
+ * any server despite its name, and keeps the talismans only when `player.equipment` holds a belt (its own import
+ * code and a run of the site, 2026-12-28).
+ * @param {Array<Object>|null|undefined} talismans - `slottedCombatTalismansForSim` rows
+ * @returns {{testServer: Object}|{}}
+ */
+function metzTalismanBlock(talismans) {
+    return talismans?.length ? { testServer: { profileTalismans: { slottedTalismans: talismans } } } : {};
+}
+
 function toMetzCharacter(name, source, extra = {}) {
     const { hasMooPass, skills, speedGear, owned } = extra;
     const { equipment, skilling } = buildSkillingBlock({ skills, equipment: source.player.equipment, speedGear });
-    const { slottedTalismans: _slottedTalismans, ...playerWithoutTalismans } = source.player;
+    const { slottedTalismans, ...playerWithoutTalismans } = source.player;
     const character = {
         name,
-        // slottedTalismans is a Shykai-sim field; the Metz format has no place for it
         player: { ...playerWithoutTalismans, equipment },
+        ...metzTalismanBlock(slottedTalismans),
         abilities: dropBlankSlots(source.abilities, 'abilityHrid'),
         triggerMap: source.triggerMap,
         houseRooms: source.houseRooms,
@@ -408,7 +419,8 @@ export function describePartyProfiles(characterObj, profileList, now = Date.now(
  * The profile with a View Loadout's gear, abilities and triggers in place of its own, plus the battle
  * shape `constructPartyPlayer` reads consumables and triggers from first, so the whole build is the
  * loadout's and no live battle data mixes into it. Abilities go in slot order, since
- * `constructPartyPlayer` fills slots in array order.
+ * `constructPartyPlayer` fills slots in array order. Talismans are the loadout's own, or none when it lists
+ * none (the rule of `applySharedLoadoutToDTO`): the profile's belong to the belt worn when it was shared.
  * @param {Object} profile - A `profile_list` entry
  * @param {Object} loadout - A stored View Loadout (combat-sim-party-loadouts-metz.js)
  * @returns {{profile: Object, battle: Object}}
@@ -424,6 +436,7 @@ function wearLoadout(profile, loadout) {
                 equippedAbilities: [...(loadout.equippedAbilities || [])].sort((a, b) => slotOf(a) - slotOf(b)),
                 abilityCombatTriggersMap: loadout.abilityCombatTriggersMap || {},
                 consumableCombatTriggersMap: loadout.consumableCombatTriggersMap || {},
+                slottedTalismans: loadout.slottedTalismans,
             },
         },
         battle: {
@@ -522,13 +535,19 @@ export async function constructMetzCharacterExport(externalProfileId = null) {
     return buildSelfMetzCharacter(characterObj, clientObj);
 }
 
-/** Apply a saved combat loadout without overwriting tools learned from live equipment. */
-export function applyLoadoutOverrideToMetzCharacter(character, { equipment, abilities, triggerMap, food, drinks }) {
+/**
+ * Apply a saved combat loadout without overwriting tools learned from live equipment. `talismans` are the
+ * loadout's own: the ones worn now never stay on, since they belong to the belt worn now.
+ */
+export function applyLoadoutOverrideToMetzCharacter(
+    character,
+    { equipment, abilities, triggerMap, food, drinks, talismans }
+) {
     const { equipment: strippedEquipment } = extractToolsFromEquipment((equipment || []).map((item) => ({ ...item })));
     const filledAbilities = dropBlankSlots(abilities, 'abilityHrid');
     const ownedEquipment = reconcileOwnedEquipment(character, strippedEquipment);
     const ownedAbilities = reconcileOwnedAbilities(character, filledAbilities);
-    const { owned: previousOwned, ...characterWithoutOwned } = character;
+    const { owned: previousOwned, testServer: _wornTalismans, ...characterWithoutOwned } = character;
     const owned =
         ownedEquipment.length || ownedAbilities.length
             ? {
@@ -540,6 +559,7 @@ export function applyLoadoutOverrideToMetzCharacter(character, { equipment, abil
     return {
         ...characterWithoutOwned,
         player: { ...character.player, equipment: strippedEquipment },
+        ...metzTalismanBlock(talismans),
         abilities: filledAbilities,
         triggerMap: triggerMap || {},
         food: { '/action_types/combat': dropBlankSlots(food, 'itemHrid') },

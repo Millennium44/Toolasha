@@ -113,6 +113,27 @@ describe('recordPartyLoadouts', () => {
         );
     });
 
+    test('keeps the slotted combat talismans a loadout lists, and no field when it lists none', () => {
+        const row = (slotIndex, type = 'combat') => ({
+            id: 40 + slotIndex,
+            characterID: 7,
+            talismanTypeHrid: `/talisman_types/${type}`,
+            modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }],
+            slotIndex,
+        });
+        const slottedTalismans = [row(2), row(1), row(0), row(3, 'skilling')];
+        recordPartyLoadouts([capture(7, { loadout: { ...payload(7), slottedTalismans } }), capture(8)], NOW);
+
+        expect(getPartyLoadout(100, 7, NOW).loadout.slottedTalismans).toEqual(
+            [1, 2].map((slotIndex) => ({
+                talismanTypeHrid: '/talisman_types/combat',
+                modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }],
+                slotIndex,
+            }))
+        );
+        expect(getPartyLoadout(100, 8, NOW).loadout).not.toHaveProperty('slottedTalismans');
+    });
+
     test('refuses a capture filed under another character than its rows name', () => {
         // Filed as member 8, but every row says it is member 7's loadout
         recordPartyLoadouts([capture(8, { loadout: payload(7) })], NOW);
