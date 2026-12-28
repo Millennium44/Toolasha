@@ -1,7 +1,7 @@
 /**
  * Lab Sim UI
  * Floating panel for configuring and running labyrinth simulations.
- * Four tabs: Configure (editor + crate selectors), Single Sim, Upgrade, Skilling.
+ * Five tabs: Configure (editor + crate selectors), Single Sim, Upgrade, Skilling, Run (forecast of a whole run).
  */
 
 import config from '../../core/config.js';
@@ -42,6 +42,7 @@ import {
     withViewChoice,
 } from './lab-upgrade-cards.js';
 import { createPerformanceStrip } from './sim-performance-strip.js';
+import { LabRunForecast } from './lab-run-forecast.js';
 import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { addStyles } from '../../utils/dom.js';
 import {
@@ -1524,6 +1525,7 @@ class LabSimUI {
             <button id="mwi-labsim-tab-maxlevel" style="${tabStyle(false)}">Single Sim</button>
             <button id="mwi-labsim-tab-upgrade" style="${tabStyle(false)}">Upgrade</button>
             <button id="mwi-labsim-tab-skilling" style="${tabStyle(false)}">Skilling</button>
+            <button id="mwi-labsim-tab-forecast" style="${tabStyle(false)}">Run</button>
         `;
 
         const selectStyle =
@@ -2188,6 +2190,13 @@ class LabSimUI {
         this.panel.appendChild(maxLevelContent);
         this.panel.appendChild(upgradeContent);
         this.panel.appendChild(skillingContent);
+
+        // ── Run tab (a forecast of a whole run); its content is built the first time it is opened ──
+        const forecastContent = document.createElement('div');
+        forecastContent.id = 'mwi-labsim-forecast-content';
+        forecastContent.style.cssText =
+            'display:none; flex-direction:column; flex:1; overflow-y:auto; padding:10px 14px;';
+        this.panel.appendChild(forecastContent);
         this.panel.appendChild(status);
 
         // Both crate dropdown trios (combat + skilling) default to the character's
@@ -2241,7 +2250,16 @@ class LabSimUI {
         this.minimizeCtl = attachMinimize({
             panel: this.panel,
             header,
-            body: [tabBar, perfStrip, configureContent, maxLevelContent, upgradeContent, skillingContent, status],
+            body: [
+                tabBar,
+                perfStrip,
+                configureContent,
+                maxLevelContent,
+                upgradeContent,
+                skillingContent,
+                forecastContent,
+                status,
+            ],
             panelKey: GEOMETRY_KEY,
             beforeEl: header.querySelector('#mwi-labsim-close'),
             accent: '#aaa',
@@ -2263,6 +2281,9 @@ class LabSimUI {
         this.panel
             .querySelector('#mwi-labsim-tab-skilling')
             .addEventListener('click', () => this._switchTab('skilling'));
+        this.panel
+            .querySelector('#mwi-labsim-tab-forecast')
+            .addEventListener('click', () => this._switchTab('forecast'));
 
         // Configure listeners
         this.panel.querySelector('#mwi-labsim-monster').addEventListener('change', (e) => {
@@ -4042,6 +4063,8 @@ class LabSimUI {
         const tabMaxLevel = this.panel.querySelector('#mwi-labsim-tab-maxlevel');
         const tabUpgrade = this.panel.querySelector('#mwi-labsim-tab-upgrade');
         const tabSkilling = this.panel.querySelector('#mwi-labsim-tab-skilling');
+        const forecastContent = this.panel.querySelector('#mwi-labsim-forecast-content');
+        const tabForecast = this.panel.querySelector('#mwi-labsim-tab-forecast');
 
         const activeStyle = `flex:1; padding:7px 0; text-align:center; font-size:12px; font-weight:600; cursor:pointer; border:none; font-family:inherit; transition:all 0.1s; background:${ACCENT_BG}; color:${GAME_COLORS.text}; border-bottom:2px solid ${ACCENT};`;
         const inactiveStyle =
@@ -4053,6 +4076,8 @@ class LabSimUI {
         maxLevelContent.style.display = 'none';
         upgradeContent.style.display = 'none';
         skillingContent.style.display = 'none';
+        forecastContent.style.display = 'none';
+        tabForecast.style.cssText = inactiveStyle;
         tabConfigure.style.cssText = inactiveStyle;
         tabMaxLevel.style.cssText = inactiveStyle;
         tabUpgrade.style.cssText = inactiveStyle;
@@ -4080,7 +4105,42 @@ class LabSimUI {
             skillingContent.style.display = 'flex';
             tabSkilling.style.cssText = activeStyle;
             void this._showSkillingTab();
+        } else if (tab === 'forecast') {
+            forecastContent.style.display = 'flex';
+            tabForecast.style.cssText = activeStyle;
+            this._showForecastTab(forecastContent);
         }
+    }
+
+    /** @private */
+    _showForecastTab(content) {
+        try {
+            if (!this._forecast) {
+                this._forecast = new LabRunForecast(content, {
+                    busyElsewhere: () =>
+                        Boolean(
+                            this._upgradeRunning ||
+                            this._skillingRunning ||
+                            this._runStarting ||
+                            this.isRunning ||
+                            this._verify?.running
+                        ),
+                    // A redraw owed while the forecast ran is paid when it ends
+                    onBusyChange: () => this._flushViewRedraw(),
+                });
+            }
+            this._forecast.show();
+        } catch (error) {
+            console.error('[LabSimUI] Failed to show run tab:', error);
+            this._setStatus('Failed to load run tab: ' + error.message);
+        }
+    }
+
+    /** A run forecast is going: the other runs wait for it, as they do for each other @private */
+    _forecastBlocks() {
+        if (!this._forecast?.isBusy()) return false;
+        this._setStatus('The run forecast is going. Wait for it, or stop it on the Run tab.');
+        return true;
     }
 
     /** @private */
@@ -4107,6 +4167,8 @@ class LabSimUI {
     _minimizedSummary() {
         if (!this.panel) return null;
         const status = this.panel.querySelector('#mwi-labsim-status')?.textContent?.trim() || '';
+        const forecast = this._forecast?.progressText();
+        if (forecast) return `Running ${forecast}`;
         if (this.isRunning || this._upgradeRunning || this._skillingRunning || this._runStarting) {
             let progress = '';
             for (const id of ['progress', 'upgrade-progress', 'skilling-progress']) {
@@ -4137,7 +4199,7 @@ class LabSimUI {
             this._setStatus('Labyrinth simulation cancelled.');
             return;
         }
-        if (this._upgradeRunning || this._skillingRunning) return;
+        if (this._upgradeRunning || this._skillingRunning || this._forecastBlocks()) return;
 
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
@@ -5115,6 +5177,7 @@ class LabSimUI {
      */
     async _onTuneTriggers() {
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
         this._upgradeRunning = true;
         // A teardown (character switch) bumps the token, after which this run is stale
         const runToken = ++this._runStartToken;
@@ -5828,6 +5891,7 @@ class LabSimUI {
         // A queue that could not be read is read before it is called empty
         if (this._swapsUnread) await this._readSwapsForRun();
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
         const queue = this._checkedSwaps.combat.slice();
         if (this._swapsUnread) {
             this._setSwapNote('combat', SWAPS_UNREAD_RUN_NOTE, true);
@@ -6074,6 +6138,7 @@ class LabSimUI {
         // A queue that could not be read is read before it is called empty
         if (this._swapsUnread) await this._readSwapsForRun();
         if (this._skillingRunning || this._upgradeRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
         const queue = this._checkedSwaps.skilling.slice();
         if (this._swapsUnread) {
             this._setSwapNote('skilling', SWAPS_UNREAD_RUN_NOTE, true);
@@ -6172,6 +6237,7 @@ class LabSimUI {
         // start a concurrent run sharing this._upgradeAborted and clobbering
         // the first run's results.
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
         this._upgradeRunning = true;
         const startToken = ++this._runStartToken;
 
@@ -7468,6 +7534,7 @@ class LabSimUI {
      */
     async _runSkillingTask(task) {
         if (this._skillingRunning || this._upgradeRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
         const panel = this.panel;
         const progressEl = panel.querySelector('#mwi-labsim-skilling-progress');
         const hidden = ['calc', 'upgrade'].map((id) => panel.querySelector(`#mwi-labsim-skilling-${id}`));
@@ -8477,7 +8544,8 @@ class LabSimUI {
             this._skillingRunning ||
             this._runStarting ||
             this.isRunning ||
-            this._verify?.running
+            this._verify?.running ||
+            this._forecast?.isBusy()
         );
     }
 
@@ -9008,7 +9076,7 @@ class LabSimUI {
             this._setStatus('Wait for the current run to finish, then verify.');
             return;
         }
-        if (!this._stillSameCharacter(live.ownerId)) return;
+        if (!this._stillSameCharacter(live.ownerId) || this._forecastBlocks()) return;
         const frame = this._beginVerify(live.ownerId, auto);
         const state = this._verify;
         state.running = { scope, keys: new Set(items.map((item) => item.key)) };
@@ -9256,6 +9324,7 @@ class LabSimUI {
             this._setStatus('Wait for the current run to finish, then verify.');
             return;
         }
+        if (this._forecastBlocks()) return;
         if (!this._stillSameCharacter(live.ownerId)) return;
         const frame = this._beginVerify(live.ownerId, false);
         const state = this._verify;
@@ -12516,6 +12585,7 @@ class LabSimUI {
     /** @private */
     async _onSkillingUpgradeAnalyze() {
         if (this._skillingRunning || this._upgradeRunning || this._runStarting || this.isRunning) return;
+        if (this._forecastBlocks()) return;
 
         const roomLevel = this._getSkillingRoomLevels();
         const gameData = buildGameDataPayload();
@@ -13771,6 +13841,8 @@ class LabSimUI {
         this._stopIconRefresh ||= watchSimIconRefresh(this.panel);
         bringPanelToFront(this.panel);
         this._populateMonsters();
+        // The character may have changed while the panel was closed
+        if (this._activeTab === 'forecast') this._forecast?.show();
 
         if (!this._editor.isInitialized()) {
             this._editor.initEditor();
@@ -13787,6 +13859,15 @@ class LabSimUI {
                 if (selected) this._onMonsterChange(selected);
             });
         }
+    }
+
+    /** Open the panel on the Run tab (the command palette) */
+    showForecast() {
+        if (!this.panel) return;
+        if (this.panel.style.display === 'none') this.show();
+        else bringPanelToFront(this.panel);
+        this.minimizeCtl?.setCollapsed(false);
+        this._switchTab('forecast');
     }
 
     /** @param {Object} [options] - `remember: false` to close without forgetting it was open */
@@ -13912,6 +13993,8 @@ class LabSimUI {
             this.panel.remove();
             this.panel = null;
         }
+        this._forecast?.destroy();
+        this._forecast = null;
         this.isRunning = false;
         this._runStartToken++;
         this._runStarting = false;

@@ -9932,3 +9932,85 @@ describe('the Lab Sim panel reads what it remembers in one batch', () => {
         expect(singleTry.mock.calls.map((call) => call[0])).toContain('labSimUpgradeTargetFloor_me');
     });
 });
+
+describe('the Run tab on the real panel', () => {
+    beforeEach(() => {
+        game.characterId = 'me';
+    });
+
+    afterEach(() => {
+        ui.destroy();
+        game.characterId = 'me';
+    });
+
+    const content = () => ui.panel.querySelector('#mwi-labsim-forecast-content');
+
+    test('its tab button shows the form, and another tab hides it', () => {
+        ui.buildPanel();
+        ui.show();
+        ui.panel.querySelector('#mwi-labsim-tab-forecast').click();
+
+        expect(content().style.display).toBe('flex');
+        expect(content().querySelector('#mwi-labsim-forecast-go')).not.toBeNull();
+        expect(ui._isLabBusy()).toBe(false);
+
+        ui.panel.querySelector('#mwi-labsim-tab-configure').click();
+        expect(content().style.display).toBe('none');
+    });
+
+    test('keeps what it drew over a close and reopen, and drops it for another character', () => {
+        ui.buildPanel();
+        ui.showForecast();
+        const results = () => content().querySelector('#mwi-labsim-forecast-results');
+        results().textContent = 'Floors 3-4';
+
+        ui.hide();
+        ui.show();
+        expect(results().textContent).toBe('Floors 3-4');
+
+        ui.hide();
+        game.characterId = 'alt';
+        ui.show();
+        expect(results().textContent).toBe('');
+    });
+
+    test('another Lab run pressed during a forecast does not start, and says why', async () => {
+        ui.buildPanel();
+        ui.showForecast();
+        vi.spyOn(ui._forecast, 'isBusy').mockReturnValue(true);
+        const status = () => ui.panel.querySelector('#mwi-labsim-status').textContent;
+        const started = () => [ui.isRunning, ui._runStarting, ui._upgradeRunning, ui._skillingRunning];
+        for (const id of ['run', 'upgrade-run', 'trigger-run', 'skilling-upgrade']) {
+            const button = ui.panel.querySelector(`#mwi-labsim-${id}`);
+            expect(button, id).not.toBeNull();
+            const token = ui._runStartToken;
+            ui._setStatus('');
+            button.click();
+            await Promise.resolve();
+            expect(started(), id).toEqual([false, false, false, false]);
+            expect(ui._runStartToken, id).toBe(token);
+        }
+        await ui._onSimulate();
+        expect(status()).toContain('The run forecast is going');
+    });
+
+    test('pays a redraw owed to the forecast when it ends', () => {
+        ui.buildPanel();
+        ui.showForecast();
+        const flush = vi.spyOn(ui, '_flushViewRedraw');
+        ui._forecast._setRunning(true);
+        ui._forecast._setRunning(false);
+        expect(flush).toHaveBeenCalled();
+    });
+
+    test('is destroyed with the panel and built again with the next one', () => {
+        ui.buildPanel();
+        ui.showForecast();
+        ui.destroy();
+        expect(ui._forecast).toBeNull();
+
+        ui.buildPanel();
+        ui.showForecast();
+        expect(content().querySelector('#mwi-labsim-forecast-go')).not.toBeNull();
+    });
+});

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Forecast a whole labyrinth run
+
+The Lab Sim has a new Run tab that forecasts how deep a run on your current setup goes, what it earns and what it uses, and compares crates, rush floor and supply amounts. It says when it cannot be checked against your own runs.
+
 ### Less memory held after new game data arrives
 
 Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.

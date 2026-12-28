@@ -1049,6 +1049,12 @@ export const singletonOwnership = new Map([
         normalize(join(__dirname, 'src/features/combat/labyrinth-clear-rate.js')),
         { global: 'Toolasha.Combat.labyrinthClearRate' },
     ],
+    // The Lab Sim's Run tab (simui) reaches the run forecast and the labyrinth records through this one object,
+    // so none of them are compiled a second time into that library
+    [
+        normalize(join(__dirname, 'src/features/combat/labyrinth-run-engine.js')),
+        { global: 'Toolasha.Combat.labyrinthRunEngine' },
+    ],
     [
         normalize(join(__dirname, 'src/features/combat-stats/combat-stats-data-collector.js')),
         { global: 'Toolasha.Combat.combatStatsDataCollector' },
