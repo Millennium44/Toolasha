@@ -233,6 +233,11 @@ const fresh = () => {
     game.who = who;
     return text;
 };
+/** A step of a run costs this long on the run's clock */
+const stepTakes = (ms) => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += ms));
+};
 /** Run the waiting run to its end; returns how many tasks it took */
 const finish = () => {
     let tasks = 0;
@@ -250,9 +255,15 @@ beforeEach(async () => {
     savings.resetEquipmentSavings();
     emit('character_initialized');
     await new Promise((resolve) => setTimeout(resolve, 0));
+    // The saved list outlives a reset, so what an earlier test added is taken off
+    for (const { itemHrid, enhancementLevel } of savings.savingsTargets()) {
+        savings.unwatchTarget(itemHrid, enhancementLevel);
+    }
     for (const [name, level] of WATCHED) savings.watchTarget(`/items/${name}`, level);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    // Every step is slow enough to fill a task, so a run can be stopped between any two
+    stepTakes(10);
 });
 
 afterEach(() => {
@@ -343,6 +354,93 @@ describe('the tile', () => {
         }
         expect(tasks).toBeLessThan(10);
         expect(shown(container)).toBe(fresh());
+    });
+
+    test('a long list finishes in steps while events keep arriving', () => {
+        for (let i = 0; i < 12; i++) savings.watchTarget(`/items/${SKILLS[i % 2]}_${i * 2 + 3}`, 2);
+        for (const [name, level] of WATCHED) savings.unwatchTarget(`/items/${name}`, level);
+        const advisor = game.bridge.advisor;
+        let costed = 0;
+        game.bridge.advisor = {
+            ...advisor,
+            lowerStartRoutes: (...args) => {
+                costed++;
+                return advisor.lowerStartRoutes(...args);
+            },
+        };
+        try {
+            const container = draw();
+            expect(costed).toBe(12);
+            stepTakes(3);
+            let version = tile.version();
+            let mostAtOnce = 0;
+            let redrawn = 0;
+            let text = shown(container);
+            const count = (work) => {
+                const before = costed;
+                work();
+                mostAtOnce = Math.max(mostAtOnce, costed - before);
+            };
+            const start = Date.now();
+            let event = start;
+            let tick = start;
+            reprice(1.01);
+            // A busy page: 30 ms between tasks, an event every 200 ms, the overlay's tick every second
+            while (Date.now() - start < 10_000) {
+                vi.setSystemTime(Date.now() + 30);
+                if (Date.now() - event >= 200) {
+                    event = Date.now();
+                    emit('action_completed');
+                    reprice(1.01);
+                }
+                if (Date.now() - tick >= 1000) {
+                    tick = Date.now();
+                    const next = tile.version();
+                    if (next !== version) count(() => draw(container));
+                    version = next;
+                }
+                if (vi.getTimerCount()) count(() => vi.advanceTimersToNextTimer());
+                if (shown(container) !== text) redrawn++;
+                text = shown(container);
+            }
+            expect(mostAtOnce).toBeLessThanOrEqual(4);
+            expect(redrawn).toBeGreaterThanOrEqual(8);
+        } finally {
+            game.bridge.advisor = advisor;
+        }
+    });
+
+    test('a tile nothing has drawn costs at once, one drawn all along steps', () => {
+        const container = draw();
+        vi.setSystemTime(Date.now() + 3_600_000);
+        reprice(3);
+        draw(container);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(shown(container)).toBe(fresh());
+
+        // The overlay asks the version every second and draws only when it moves
+        let version = tile.version();
+        for (let second = 0; second < 3600; second++) {
+            vi.advanceTimersByTime(1000);
+            const next = tile.version();
+            if (next !== version) draw(container);
+            version = next;
+        }
+        finish();
+        draw(container);
+        const before = shown(container);
+        // Unchanged for the last half minute, so only `version()` has looked at it
+        vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 60_000);
+        draw(container);
+        finish();
+        for (let second = 0; second < 30; second++) {
+            vi.advanceTimersByTime(1000);
+            tile.version();
+        }
+        reprice(3);
+        draw(container);
+        expect(shown(container)).toBe(before);
+        expect(vi.getTimerCount()).toBe(1);
     });
 
     test('a run that has fallen behind is not waited for', () => {

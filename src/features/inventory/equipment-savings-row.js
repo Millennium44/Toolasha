@@ -3065,8 +3065,14 @@ function totalUp(targets) {
     };
 }
 
-/** A tile figure older than this behind its inputs is redone in one go rather than waited for */
+/** A tile figure not seen current for this long is redone in one go rather than waited for */
 const TILE_STALE_LIMIT_MS = 3000;
+
+/**
+ * A run's task takes steps until this much time is spent. One step per task left a long list in so many tasks that
+ * steady game events restarted it until it was costed in one go.
+ */
+const TILE_SLICE_MS = 8;
 
 /** How often a run may start over before it is finished in one go */
 const TILE_RESTART_LIMIT = 3;
@@ -3111,9 +3117,18 @@ function keepTilePlan(stamp, plan) {
         plan,
         list: listStamp(),
         who: dataManager.getCurrentCharacterId?.() ?? null,
-        staleSince: null,
+        currentAt: Date.now(),
     };
     return plan;
+}
+
+/**
+ * Note that the kept plan is still current. The overlay asks the tile's `version()` every tick and draws only
+ * when it moves, so this is how an unchanged plan is told from one nothing has looked at.
+ * @param {string} stamp - {@link planStamp} now
+ */
+function seeTilePlan(stamp) {
+    if (tileKept?.stamp === stamp) tileKept.currentAt = Date.now();
 }
 
 /**
@@ -3122,7 +3137,8 @@ function keepTilePlan(stamp, plan) {
  * Costing a long list in one go froze the page, and nearly every game event asks for it again. So when the game
  * has moved, the tile keeps showing its last finished plan and works the next one out a target per task
  * ({@link stepTileRun}), then draws it whole. It is costed here and now when there is nothing to show meanwhile:
- * the first draw, another character, a list or switch the player just changed, or a run that has fallen behind.
+ * the first draw, another character, a list or switch the player just changed, or a plan last seen current too
+ * long ago (a run that has fallen behind, or a tile nothing has been drawing).
  * `everything()` itself is unchanged for every other caller.
  *
  * @param {HTMLElement} container - The tile, redrawn when a run finishes
@@ -3135,15 +3151,12 @@ function tilePlanFor(container) {
 
     if (usable && kept.stamp === stamp) {
         cancelTileRun();
-        kept.staleSince = null;
+        seeTilePlan(stamp);
         return kept.plan;
     }
-    if (usable) {
-        kept.staleSince ??= Date.now();
-        if (Date.now() - kept.staleSince < TILE_STALE_LIMIT_MS) {
-            startTileRun(container);
-            return kept.plan;
-        }
+    if (usable && Date.now() - kept.currentAt < TILE_STALE_LIMIT_MS) {
+        startTileRun(container);
+        return kept.plan;
     }
     cancelTileRun();
     return keepTilePlan(stamp, everything());
@@ -3160,48 +3173,61 @@ function startTileRun(container) {
 }
 
 /**
- * One task's worth of a tile run: the income, then one target, then the totals. Anything the figures are read
- * from having moved since the run began throws its work away, so a plan never mixes two states.
+ * One task of a tile run: steps until {@link TILE_SLICE_MS} is spent or the plan is drawn.
  * @param {Object} run - The run this task belongs to
  */
 function stepTileRun(run) {
     if (tileRun !== run) return;
     try {
-        const stamp = planStamp();
-        if (stamp !== run.stamp) {
-            if (run.stamp !== null && ++run.restarts > TILE_RESTART_LIMIT) {
-                finishTileRun(run, stamp, everything());
-                return;
-            }
-            Object.assign(run, { stamp, entries: Object.entries(state.targets), costed: [], income: null });
-        }
-
-        // One income for every figure of the plan, as one pass has
-        const withIncome = (work) =>
-            inPass(() => {
-                passMemo.set('incomeEstimate', run.income);
-                return work();
-            });
-
-        if (!run.income) {
-            run.income = inPass(incomeEstimate);
-        } else if (run.costed.length < run.entries.length) {
-            const [key, target] = run.entries[run.costed.length];
-            run.costed.push(withIncome(() => costTarget(key, target, spendable(), incomePerDay())));
-        } else {
-            finishTileRun(
-                run,
-                stamp,
-                withIncome(() => totalUp(orderTargets(run.costed)))
-            );
-            return;
-        }
+        const began = performance.now();
+        do {
+            if (advanceTileRun(run)) return;
+        } while (performance.now() - began < TILE_SLICE_MS);
         run.timer = setTimeout(stepTileRun, 0, run);
     } catch (error) {
         console.error('[EquipmentSavings] Costing the watched list failed:', error);
         dropTilePlan();
         tileFailures++;
     }
+}
+
+/**
+ * One step of a tile run: the income, then one target, then the totals. Anything the figures are read from having
+ * moved since the run began throws its work away, so a plan never mixes two states.
+ * @param {Object} run - The run
+ * @returns {boolean} Whether the run is over
+ */
+function advanceTileRun(run) {
+    const stamp = planStamp();
+    if (stamp !== run.stamp) {
+        if (run.stamp !== null && ++run.restarts > TILE_RESTART_LIMIT) {
+            finishTileRun(run, stamp, everything());
+            return true;
+        }
+        Object.assign(run, { stamp, entries: Object.entries(state.targets), costed: [], income: null });
+    }
+
+    // One income for every figure of the plan, as one pass has
+    const withIncome = (work) =>
+        inPass(() => {
+            passMemo.set('incomeEstimate', run.income);
+            return work();
+        });
+
+    if (!run.income) {
+        run.income = inPass(incomeEstimate);
+    } else if (run.costed.length < run.entries.length) {
+        const [key, target] = run.entries[run.costed.length];
+        run.costed.push(withIncome(() => costTarget(key, target, spendable(), incomePerDay())));
+    } else {
+        finishTileRun(
+            run,
+            stamp,
+            withIncome(() => totalUp(orderTargets(run.costed)))
+        );
+        return true;
+    }
+    return false;
 }
 
 function finishTileRun(run, stamp, plan) {
@@ -5785,9 +5811,11 @@ registerRow({
      */
     version: () => {
         if (!savingForAnything()) return 'blank';
+        const stamp = planStamp();
+        seeTilePlan(stamp);
         // The sprite sheets too: an icon drawn before the game has loaded one is
         // a spacer, and the sheet turning up a second later changes nothing else
-        return [planStamp(), spriteUrl('items'), spriteUrl('skills'), tileFailures].join('|');
+        return [stamp, spriteUrl('items'), spriteUrl('skills'), tileFailures].join('|');
     },
     render: (container) => {
         // Asked before `everything()` rather than after it: an empty tile that
