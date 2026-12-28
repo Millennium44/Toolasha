@@ -7,9 +7,9 @@
  * can price at its level, in both the plan and what the plan is compared with.
  *
  * What a run is worth, as a change since the start (`netWorth`): coins, plus what the bought gear would sell for after
- * tax, plus house rooms at what they cost. `sellable` leaves the rooms out. Gear is counted at its sale price and not
- * at the ask, as the Net Worth panel can be set to: at the ask, buying the dearest piece on the market would cost
- * nothing, and any gain at all would make it worth buying.
+ * tax, plus house rooms at what they cost. `sellable` leaves the rooms out. Gear is counted at what a buyer pays now,
+ * not at the ask, as the Net Worth panel can be set to: at the ask, buying the dearest piece on the market would cost
+ * nothing, and any gain at all would make it worth buying. What nobody bids on counts at nothing, and is named.
  *
  * Once the coins are gone, a skill at a loss stops for want of them. What it would have gone on to lose is still taken
  * off (`unpaid`): otherwise spending the coins on anything would look like a gain, since it stops the loss sooner.
@@ -28,8 +28,8 @@
  *   each action the state can start makes: `{actionHrid, requiredLevel, goldPerHour, xpPerHour, known, unpriced,
  *   saleCapPerHour, countsUpgradeCrafts, salesPerHour?}`; see `skillingRates`. `salesPerHour`: the part of the gold
  *   that comes from sales, after tax
- * @property {(piece: {itemHrid: string, enhancementLevel: number}) => number|null} salePrice - What one sells for
- *   before tax; null when nothing says
+ * @property {(piece: {itemHrid: string, enhancementLevel: number}) => number|null} salePrice - What a
+ *   buyer pays for one now, before tax, whatever the player's pricing mode; null when nobody does
  * @property {number[]} levelXp - Total XP at each level, by level
  * @property {Array<{itemHrid: string, enhancementLevel: number, slot: string, requires: Array<{skillHrid: string,
  *   level: number}>, actionTypes: string[]}>} [ownedGear] - Pieces already owned that a planned skill could wear
@@ -559,7 +559,8 @@ export function buy(world, run, purchase) {
     } else {
         const piece = { itemHrid: purchase.itemHrid, enhancementLevel: purchase.enhancementLevel || 0 };
         const owned = run.account.items.find((item) => pieceKey(item) === pieceKey(piece));
-        resale = owned?.sellable === false ? null : saleValue(world, piece);
+        const unsellable = owned?.sellable === false || String(run.account.gameMode || '').includes('ironcow');
+        resale = unsellable ? null : saleValue(world, piece);
         run.counted.set(pieceKey(piece), resale ?? 0);
         run.gear += resale ?? 0;
     }

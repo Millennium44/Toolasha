@@ -6,9 +6,9 @@
  * are few enough choices. It is then walked again under other prices, other incomes and with the running buffs gone,
  * and what is told about it is the range over those walks:
  *
- * - `next`: one purchase, and only when nothing speaks against it: it comes first (or within 1% of first) under every
- *   set of prices, leaving it out costs net worth under every one, it earns back in coins and sale value what it costs,
- *   and it still would without the buffs that end on the way
+ * - `next`: one purchase, the first in the plan that nothing speaks against: it comes first (or within 1% of first)
+ *   under every set of prices, leaving it out costs net worth under every one, it earns back in coins and sale value
+ *   what it costs, and it still would without the buffs that end on the way. None when the whole plan has no clear gain
  * - `then`: purchases whose order among themselves moves the gain by 1% at most
  * - `later`: the rest, if prices hold
  *
@@ -37,7 +37,8 @@
  * @property {string[]} doubts - Why it is a close call: 'crosses-zero', 'not-priced', 'not-reached', 'buffs' (not worth
  *   it once a counted buff has ended), 'buff-unknown' (one ends whose size cannot be taken off). Empty when it is not
  *   one
- * @property {boolean} resaleUnknown - Gear nothing says the sale price of: counted at nothing, so worth more than shown
+ * @property {boolean} resaleUnknown - Gear that cannot be sold, or that nobody bids on under some prices: counted at
+ *   nothing there, so it may be worth more than shown
  * @property {boolean} thin - Something on its bill barely trades
  * @property {Array<Object>} sold - Pieces it replaces that are sold, `kept` those that are not and why, `used` what it
  *   takes from the bag
@@ -125,14 +126,17 @@ function endingBuffs(state, rows) {
     return { cuts, unknown };
 }
 
-/** A purchase at this set of prices: gear can be made dearer, and what is sold brings less */
-function atPricing(purchase, pricing) {
+/**
+ * A purchase at this set of prices: gear can be made dearer, and what it pushes out brings what `salePrice` says. The
+ * offer's own figure follows the player's pricing mode, and a piece bought at one figure and sold at a higher one would
+ * make a profit out of being replaced.
+ */
+function atPricing(purchase, pricing, world) {
     let { cost, replaces } = purchase;
-    if (pricing.saleCut && replaces) {
-        replaces = replaces.map((row) =>
-            Number.isFinite(row.sellPrice) ? { ...row, sellPrice: row.sellPrice * (1 - pricing.saleCut) } : row
-        );
-    }
+    replaces = replaces?.map((row) => {
+        const price = Number.isFinite(row.sellPrice) ? world.run(() => world.adapters.salePrice(row)) : null;
+        return { ...row, sellPrice: Number.isFinite(price) ? price * (1 - world.saleCut) : null };
+    });
     if (pricing.gearPrice && purchase.kind === 'gear' && cost.known) {
         const lines = cost.lines.map((line) => ({ ...line, unitPrice: pricing.gearPrice(line) }));
         const coins = lines.reduce((sum, line) => sum + line.count * line.unitPrice, 0);
@@ -253,7 +257,7 @@ function openScene(state, adapters, pricing, { horizonHours, actionTypes, filter
     });
     const start = startRun(world, state);
     const offered = filter(world.run(() => adapters.purchases(start.account, horizonHours))).map((purchase) =>
-        atPricing(purchase, pricing)
+        atPricing(purchase, pricing, world)
     );
     return { pricing, world, start, offered, byId: new Map(offered.map((purchase) => [purchase.id, purchase])) };
 }
@@ -386,7 +390,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
             if (scene.byId.get(id)?.cost.known) continue;
             // Another piece beats it here, or it has no price
             const again = scene.world.run(() => owned.reprice?.(main.byId.get(id)));
-            if (again?.cost.known) scene.byId.set(id, atPricing(again, pricing));
+            if (again?.cost.known) scene.byId.set(id, atPricing(again, pricing, scene.world));
             else scene.byId.delete(id);
         }
         scenes.push(scene);
@@ -440,7 +444,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
         else if (!reached) doubts.push('not-reached');
         if (!(faded.steps[i]?.worth > 0)) doubts.push('buffs');
         if (unknown.length) doubts.push('buff-unknown');
-        const { resale, sold, kept, used } = rows[0];
+        const { sold, kept, used } = rows[0];
         return {
             id: purchase.id,
             purchase,
@@ -451,7 +455,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
             sellable,
             paysBack: sellable.low > 0,
             doubts,
-            resaleUnknown: purchase.kind === 'gear' && resale === null,
+            resaleUnknown: purchase.kind === 'gear' && rows.some((row) => row?.resale === null),
             thin: purchase.cost.lines.some((line) => line.thin === true),
             sold,
             kept,
@@ -459,16 +463,23 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
         };
     });
 
-    const [first] = steps;
-    let nextHeld = null;
-    if (!gain.clear) nextHeld = 'no-clear-gain';
-    else if (first.doubts.length) nextHeld = 'close-call';
-    else if (!first.paysBack) nextHeld = 'not-paid-back';
-    else {
-        for (const scene of scenes) if (!(yield* comesFirst(scene, first.id))) nextHeld = 'prices-disagree';
+    // The first step that nothing speaks against, wherever it stands: a close call ahead of it does not hide it
+    let next = null;
+    for (const step of gain.clear ? steps : []) {
+        if (step.doubts.length || !step.paysBack) continue;
+        let leads = true;
+        for (const scene of scenes) leads &&= yield* comesFirst(scene, step.id);
+        if (!leads) continue;
+        next = step;
+        break;
     }
-    if (!nextHeld) first.group = 'next';
-    const free = yield* anyOrder(main, main.order, nextHeld ? 0 : 1);
+    let nextHeld = null;
+    if (next) next.group = 'next';
+    else if (!gain.clear) nextHeld = 'no-clear-gain';
+    else if (steps[0].doubts.length) nextHeld = 'close-call';
+    else nextHeld = steps[0].paysBack ? 'prices-disagree' : 'not-paid-back';
+    const lead = main.order.filter(({ id }) => id === next?.id);
+    const free = yield* anyOrder(main, [...lead, ...main.order.filter(({ id }) => id !== next?.id)], lead.length);
     for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {
@@ -521,7 +532,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
  * @param {({done: number, of: number}) => void} [options.onProgress] - After each set of prices
  * @param {number} [options.sliceMs]
  * @returns {Promise<Object>} `status`, and what goes with it:
- *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (why nothing is "next", or null)
+ *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (what speaks against the first step when nothing is "next", or null)
  *   - 'no-clear-gain': the same, and under some prices the plan ends no better than carrying on
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
@@ -576,10 +587,15 @@ export async function planRoadmap(
 
 const slotOf = (detail) => detail?.equipmentDetail?.type?.replace('/equipment_types/', '/item_locations/') ?? null;
 
-/** What one piece sells for before tax, on a real quote; null for an estimate or what cannot be traded */
+/**
+ * What a buyer pays for one piece now, before tax: the bid, also for a player whose pricing mode sells at the ask.
+ * Null without a bid, for an estimate and for what cannot be traded.
+ */
 function salePrice({ itemHrid, enhancementLevel = 0 }) {
     if (dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.isTradable !== true) return null;
-    const sell = resolveItemPrice(itemHrid, { context: 'profit', side: 'sell', enhancementLevel });
+    const sell = withProfitPricingMode('conservative', () =>
+        resolveItemPrice(itemHrid, { context: 'profit', side: 'sell', enhancementLevel })
+    );
     if (sell.missing || sell.partial || sell.production || sell.estimated) return null;
     return typeof sell.price === 'number' ? sell.price : null;
 }

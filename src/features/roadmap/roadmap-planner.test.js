@@ -3,6 +3,7 @@
  * 1,000,000 an hour, no level ever comes, and each piece adds a share to that.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import {
@@ -170,7 +171,10 @@ describe('a plan', () => {
         const offers = [gearPurchase('rainbow_brush', 'milking_tool', 10 * M)];
         offers[0].cost.lines[0].thin = true;
         offers[0].replaces = [{ itemHrid: item('crimson_brush'), enhancementLevel: 0, sellPrice: 1 * M }];
-        const result = await plan({ offers, adds: { rainbow_brush: 0.5 }, sells: { rainbow_brush: null } });
+        // The offer's own figure for the old one follows the player's mode; what a buyer pays is what counts
+        offers[0].replaces[0].sellPrice = 5 * M;
+        const sells = { rainbow_brush: null, crimson_brush: M };
+        const result = await plan({ offers, adds: { rainbow_brush: 0.5 }, sells });
         const [step] = result.steps;
         expect(step.sold).toEqual([
             { itemHrid: item('crimson_brush'), enhancementLevel: 0, coins: floorPriceAfterTax(M) },
@@ -325,6 +329,10 @@ describe('every way it can end', () => {
         const offers = [neck(5 * M), shop, barn(5 * M)];
         const result = await plan({ offers, adds: { [NECK]: 1, [EARS]: 0.1 } }, { state });
         expect(idsOf(result.steps).sort()).toEqual([`gear:${EARS}`, 'room:dairy_barn:2']);
+        // It cannot sell the earrings again: 5M paid, and only what they earn counts
+        const ring = result.steps.find(({ id }) => id === `gear:${EARS}`);
+        expect(ring.resaleUnknown).toBe(true);
+        expect(ring.worth.mid).toBeLessThan(0.1 * INCOME * HOURS * 1.02 - 5 * M + 1);
         expect((await plan({ offers: [] }, { state })).status).toBe('nothing-to-buy');
     });
 
@@ -395,6 +403,30 @@ describe('what is held back', () => {
         expect(step.sellable.mid).toBeCloseTo(0.02 * INCOME * HOURS - 15 * M, 0);
         expect(step).toMatchObject({ paysBack: false, group: 'later' });
         expect(result).toMatchObject({ status: 'plan', nextHeld: 'not-paid-back' });
+    });
+
+    test('a close call that comes first does not hide a sound step behind it', async () => {
+        const offers = [ears(M), neck(5 * M)];
+        const sells = { [EARS]: 0.9 * M, [NECK]: 4.5 * M };
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const result = await plan({ offers, sells, adds: { [EARS]: 0.0002, [NECK]: 0.1 } }, { pricings });
+        expect(result.steps.map(({ id, group, doubts }) => [id, group, doubts])).toEqual([
+            [`gear:${EARS}`, 'later', ['crosses-zero']],
+            [`gear:${NECK}`, 'next', []],
+        ]);
+        expect(result.nextHeld).toBeNull();
+    });
+
+    test('a sound step of a plan with no clear gain is not "next"', async () => {
+        const offers = [ears(M), neck(100 * M)];
+        const sells = { [EARS]: M, [NECK]: 100 * M };
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const game = { offers, sells, adds: { [EARS]: 0.0015, [NECK]: 0.02 } };
+        const result = await plan(game, { pricings, state: account({ coins: 101 * M }) });
+        const sound = result.steps.find(({ id }) => id === `gear:${EARS}`);
+        expect(sound).toMatchObject({ doubts: [], paysBack: true });
+        expect(result).toMatchObject({ status: 'no-clear-gain', nextHeld: 'no-clear-gain' });
+        expect(result.steps.some(({ group }) => group === 'next')).toBe(false);
     });
 
     test('worse prices turn the plan into a loss: no clear gain, a close call, nothing "next"', async () => {
@@ -567,6 +599,20 @@ describe('the live adapters', () => {
             [item(EARS), 3, at('earrings'), [MILKING]],
         ]);
         expect(rows[0].requires).toEqual([{ skillHrid: '/skills/milking', level: 35 }]);
+    });
+
+    test('gear is counted at the bid when the player sells at the ask, and at nothing without one', () => {
+        vi.spyOn(config, 'getSettingValue').mockImplementation((id, fallback) =>
+            id === 'profitCalc_pricingMode' ? 'hybrid' : fallback
+        );
+        const book = vi.spyOn(marketAPI, 'getPrice').mockReturnValue({ ask: 312 * M, bid: 162 * M });
+        const piece = { itemHrid: item(NECK), enhancementLevel: 5 };
+        const { salePrice } = liveAdapters();
+        expect(livePricings().map(({ run = (fn) => fn() }) => run(() => salePrice(piece)))).toEqual(
+            Array(3).fill(162 * M)
+        );
+        book.mockReturnValue({ ask: 153 * M, bid: null });
+        expect(salePrice(piece)).toBeNull();
     });
 
     test('a piece that cannot be traded has no sale price', () => {
