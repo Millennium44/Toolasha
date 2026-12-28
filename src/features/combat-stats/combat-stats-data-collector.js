@@ -1563,7 +1563,8 @@ class CombatStatsDataCollector {
      */
     stampDungeonClock(combatData, durationSeconds) {
         const previous = this.latestCombatData;
-        const sameRun = Boolean(previous) && sessionKey(previous) === sessionKey(combatData);
+        const key = sessionKey(combatData);
+        const sameRun = Boolean(key && previous && sessionKey(previous) === key);
         const held = sameRun ? previous.players.find((player) => player?.dungeonClock)?.dungeonClock : null;
         const chests = combatData.players.map((player) => countDungeonChests(player.loot));
         const clock = advanceDungeonClock(held, {

@@ -270,7 +270,8 @@ export function buildKeyRows({
         held: 0,
         keyBreakdown: selfStats?.keyBreakdown,
         lootMap: self?.loot,
-        durationSeconds: duration,
+        // The key clear rate is rated as the daily key cost is: without the dungeon run in progress
+        durationSeconds: selfStats?.lootDuration ?? duration,
         fallbackPrice: pricesFor(keyHrid)?.ask,
     });
     const entryRoute = keyRoute(keyCost, craftBasis, pricesFor(keyHrid));
@@ -296,7 +297,7 @@ export function buildKeyRows({
                     held: heldInInventory(inventory, chestKeyHrid),
                     keyBreakdown: selfStats?.keyBreakdown,
                     lootMap: player.loot,
-                    durationSeconds: duration,
+                    durationSeconds: selfStats?.lootDuration ?? duration,
                     fallbackPrice: pricesFor(chestKeyHrid)?.ask,
                     lootKeyTable: DUNGEON_CHEST_CHEST_KEYS,
                 });

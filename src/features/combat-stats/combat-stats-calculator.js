@@ -747,6 +747,8 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         isDungeonRun: incomeBreakdownData.isDungeonRun,
         chestLuckAdjustments,
         duration,
+        // What chests and keys were rated over, for the key countdowns to use the same clear rate
+        lootDuration,
     };
 }
 
