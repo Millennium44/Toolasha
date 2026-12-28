@@ -142,10 +142,10 @@ describe('party list states', () => {
 
         expect(lines(element)).toEqual([
             'Me: you, as worn now',
-            'Ann: 2 h old · not viewed yet',
-            'Bob: 2 h old · no loadout selected',
+            'Ann: not viewed yet · 2 h old',
+            'Bob: no loadout selected · 2 h old',
             'Cid: missing, left out',
-            'Dee: View Loadout, 2 min old · changed since you viewed it',
+            'Dee: changed since you viewed it · View Loadout, 2 min old',
         ]);
     });
 
@@ -160,7 +160,7 @@ describe('party list states', () => {
         game.profiles = [];
         const element = await mounted(geared(7, 'Ann', 0));
 
-        expect(lines(element)[1]).toBe('Ann: 1 min old · not viewed yet');
+        expect(lines(element)[1]).toBe('Ann: not viewed yet · 1 min old');
     });
 
     test('is not drawn while the chosen export reads no loadouts', async () => {
@@ -177,7 +177,7 @@ describe('party list redraws and teardown', () => {
         game.partyInfo = party({ id: 7, name: 'Ann', loadoutId: 0 });
         emit(type);
         await settle();
-        expect(lines(element)[1]).toBe('Ann: 2 h old · no loadout selected');
+        expect(lines(element)[1]).toBe('Ann: no loadout selected · 2 h old');
 
         game.partyInfo = null;
         emit(type);

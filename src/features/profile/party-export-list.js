@@ -192,7 +192,8 @@ class PartyExportList {
                 const attention =
                     (member.warning && member.warning.level !== 'loadout') ||
                     (note !== null && note !== 'no loadout selected');
-                element.appendChild(this.line(member.name, note ? `${label} · ${note}` : label, attention));
+                // The loadout state first: a narrow panel cuts the end of the line, and touch has no hover
+                element.appendChild(this.line(member.name, note ? `${note} · ${label}` : label, attention));
             }
         } catch (error) {
             console.error('[PartyExportList] Drawing the party list failed:', error);
