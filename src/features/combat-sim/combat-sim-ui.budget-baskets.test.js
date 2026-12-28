@@ -562,6 +562,7 @@ vi.mock('./combat-sim-runner.js', () => ({
     },
     runLabyrinthSimulation: async () => ({}),
     cancelSimulation: () => {},
+    isSimulationInFlight: () => false,
     cancelActiveSimulations: () => {
         mocks.cancelActiveCalls++;
     },

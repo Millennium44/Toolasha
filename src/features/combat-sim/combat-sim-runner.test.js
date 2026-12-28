@@ -44,6 +44,7 @@ const {
     terminateIdleWorkers,
     splitTaskRemaining,
     runWorkerChunk,
+    isSimulationInFlight,
     buildExtraBuffs,
     testOnlyHridsMissing,
 } = await import('./combat-sim-runner.js');
@@ -203,6 +204,44 @@ describe('how wide one simulation spreads itself', () => {
             await expect(combat).rejects.toThrow('Cancelled');
             expect(workers[0].terminate).toHaveBeenCalled();
         });
+    });
+
+    test('a split run beside a batch cancels none of it, and is seen in flight until its last chunk', async () => {
+        const workers = [];
+        vi.stubGlobal(
+            'Worker',
+            class {
+                constructor() {
+                    this.terminate = vi.fn();
+                    workers.push(this);
+                }
+                postMessage(message) {
+                    this.message = message;
+                }
+            }
+        );
+        vi.stubGlobal('URL', { createObjectURL: () => 'blob:sim', revokeObjectURL: () => {} });
+        const answer = (worker) =>
+            worker.onmessage({
+                data: { taskId: worker.message.taskId, type: 'result', simResult: structuredClone(EMPTY_SIM_RESULT) },
+            });
+        expect(isSimulationInFlight()).toBe(false);
+        const batch = runWorkerChunk({ taskId: 'batch', gameData: {} });
+        const queued = runSimulation(
+            { gameData: {}, playerDTOs: [{ hrid: 'player1' }], zoneHrid: '/a', difficultyTier: 0, hours: 100 },
+            null,
+            { preempt: false }
+        );
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        answer(workers[0]);
+        await expect(batch).resolves.toEqual(EMPTY_SIM_RESULT);
+        const chunks = workers.filter((worker) => worker.message.taskId !== 'batch');
+        expect(chunks.length).toBeGreaterThan(1);
+        for (const worker of chunks.slice(1)) answer(worker);
+        expect(isSimulationInFlight()).toBe(true);
+        answer(chunks[0]);
+        await queued;
+        expect(isSimulationInFlight()).toBe(false);
     });
 
     test('a short run stays in one worker', () => {

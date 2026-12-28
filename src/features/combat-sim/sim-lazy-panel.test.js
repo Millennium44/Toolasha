@@ -33,7 +33,7 @@ vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getS
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, onReady: () => () => {} } }));
 vi.mock('./combat-sim-ui.js', () => ({ default: ui.combat }));
 vi.mock('./lab-sim-ui.js', () => ({ default: ui.lab }));
-vi.mock('./combat-sim-runner.js', () => ({ cancelSimulation: () => {} }));
+vi.mock('./combat-sim-runner.js', () => ({ cancelSimulation: () => {}, isSimulationInFlight: () => false }));
 vi.mock('./all-zones-runner.js', () => ({ cancelAllZonesSimulation: () => {} }));
 vi.mock('./labyrinth-sim-cache.js', () => ({ cancelSimulation: () => {} }));
 vi.mock('./loadout-sim-button.js', () => ({ watchLoadoutModals: () => () => {} }));

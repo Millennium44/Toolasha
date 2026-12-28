@@ -569,6 +569,7 @@ vi.mock('./combat-sim-runner.js', () => ({
         mocks.simRunArgs = params;
         return mocks.simResult || {};
     },
+    isSimulationInFlight: () => false,
     runLabyrinthSimulation: async () => ({}),
     cancelSimulation: () => {},
     cancelActiveSimulations: () => {
@@ -1634,5 +1635,224 @@ describe('loadouts by planets grid', () => {
         ui.destroy();
         expect(ui._gridRun).toBeNull();
         expect(ui._gridTicks.size).toBe(0);
+    });
+});
+
+/** A queued single-zone run and the grid share one Results view; the worst failure is one drawn as the other */
+describe('loadouts grid beside the run queue', () => {
+    const $ = (selector) => ui.panel.querySelector(selector);
+    const settle = async () => {
+        for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const click = async (selector) => {
+        $(selector).click();
+        await settle();
+    };
+    const tickBox = (selector, on = true) => {
+        const box = $(selector);
+        box.checked = on;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const allZones = (on) => tickBox('#mwi-csim-allzones-group', on);
+    const tickLoadouts = () => [1, 3].forEach((id) => tickBox(`[data-grid-loadout="id:${id}"]`));
+    const statusOf = (number) => $(`[data-queue-entry="${number}"] [data-queue-status]`)?.textContent || '';
+    const run = (xp) => ({
+        simulatedTime: 10 * 3600 * 1e9,
+        experienceGained: { player1: { attack: xp * 10 } },
+        deaths: {},
+        encounters: 100,
+        numberOfPlayers: 1,
+    });
+    /** Held work: each call waits in `held` until the test lets it go */
+    let held;
+    const hold = (value) => new Promise((resolve, reject) => held.push({ resolve: () => resolve(value), reject }));
+    const release = async () => {
+        held.shift().resolve();
+        await settle();
+    };
+    const addToQueue = async () => {
+        allZones(false);
+        $('#mwi-csim-zone').value = '/actions/combat/eyes';
+        await click('#mwi-csim-queue-add');
+        allZones(true);
+    };
+
+    beforeEach(async () => {
+        held = [];
+        mocks.characterId = 'char1';
+        mocks.zones = [{ hrid: '/actions/combat/eyes', name: 'Eyes', maxSpawnCount: 3, maxDifficulty: 0 }];
+        mocks.editedDTOs = { player1: { hrid: 'player1', equipment: {} } };
+        mocks.editorSelfHrid = 'player1';
+        mocks.playerNames = { player1: 'Ann' };
+        mocks.characterData = { characterItems: [] };
+        mocks.loadoutStore = { getAllSnapshots: () => [loadout(1, 'Stab'), loadout(3, 'Mage')] };
+        mocks.loadoutUpdateListeners = [];
+        mocks.loadoutApplications = [];
+        mocks.allZonesArgsLog.length = 0;
+        mocks.allZonesResultFor = (params) => params.zones.map(() => run(1000));
+        mocks.revenueFor = () => ({ netPerHour: 0, costPerHour: 0, revenuePerHour: 0 });
+        mocks.onCancelZones = null;
+        mocks.simRuns = 0;
+        mocks.simResult = run(7000);
+        // The panel is one object: boxes the tests above left ticked outlive `destroy`
+        ui._allZonesMode = null;
+        ui.buildPanel();
+        await settle();
+        allZones(true);
+        $('#mwi-csim-zone').innerHTML = '<option value="/actions/combat/eyes">Eyes</option>';
+    });
+
+    afterEach(() => {
+        allZones(false);
+        ui.destroy?.();
+        vi.useRealTimers();
+        mocks.simResult = null;
+        mocks.editedDTOs = null;
+        mocks.editorSelfHrid = null;
+        mocks.characterData = null;
+        mocks.loadoutStore = null;
+        mocks.allZonesResultFor = null;
+        mocks.revenueFor = null;
+        mocks.onCancelZones = null;
+    });
+
+    test('a queued run finishing under the grid leaves the grid as drawn', async () => {
+        await addToQueue();
+        tickLoadouts();
+        await click('#mwi-csim-run');
+        const table = $('[data-grid-wrap]');
+        const grid = ui._gridRun;
+        await click('[data-queue-action="run"]');
+        expect(statusOf(1)).toContain('done');
+        expect($('[data-grid-wrap]')).toBe(table);
+        expect(ui._gridRun).toBe(grid);
+        expect(ui._minimizedSummary()).toBe('Last: loadout grid, 2 loadouts');
+    });
+
+    test('a queued run finishing under an open cell leaves the cell open', async () => {
+        await addToQueue();
+        tickLoadouts();
+        await click('#mwi-csim-run');
+        mocks.simResult = hold(run(7000));
+        await click('[data-queue-action="run"]');
+        await click('[data-grid-wrap] tbody td:not(:first-child) button');
+        const back = $('#mwi-csim-grid-back');
+        const title = $('[data-grid-title]').textContent;
+        await release();
+        expect(statusOf(1)).toContain('done');
+        expect($('#mwi-csim-grid-back')).toBe(back);
+        expect($('[data-grid-title]').textContent).toBe(title);
+        await click('#mwi-csim-grid-back');
+        expect($('[data-grid-wrap]')).not.toBeNull();
+    });
+
+    test('a queued run opened over the grid leads back to it, repriced, and the footer follows', async () => {
+        await addToQueue();
+        tickLoadouts();
+        await click('#mwi-csim-run');
+        await click('[data-queue-action="run"]');
+        const grid = ui._gridRun;
+        await click('[data-queue-action="open"]');
+        expect(ui._activeResultKind).toBe('single');
+        expect($('[data-grid-wrap]')).toBeNull();
+        expect($('[data-grid-title]')).toBeNull();
+        expect($('#mwi-csim-status').textContent).toMatch(/^Queue run 1 · Eyes/);
+        // Prices move while the run is read: only the run is repriced then
+        mocks.revenueFor = () => ({ netPerHour: 5000, costPerHour: 0, revenuePerHour: 5000 });
+        ui._redisplayLastResults();
+        await click('#mwi-csim-grid-back');
+        expect(ui._gridRun).toBe(grid);
+        expect(ui._activeResultKind).toBe('grid');
+        expect($('#mwi-csim-status').textContent).toBe('Last: loadout grid, 2 loadouts');
+        const show = $('#mwi-csim-grid-show');
+        show.value = 'profit';
+        show.dispatchEvent(new Event('change', { bubbles: true }));
+        expect($('[data-grid-open]').textContent).toContain('120');
+    });
+
+    test('a run pressed with Simulate drops the grid, so nothing leads back to it', async () => {
+        tickLoadouts();
+        await click('#mwi-csim-run');
+        allZones(false);
+        $('#mwi-csim-zone').value = '/actions/combat/eyes';
+        await click('#mwi-csim-run');
+        expect(ui._activeResultKind).toBe('single');
+        expect($('#mwi-csim-grid-back')).toBeNull();
+    });
+
+    test('Open on a queued run replaces an open grid cell with that run', async () => {
+        await addToQueue();
+        await click('[data-queue-action="run"]');
+        tickLoadouts();
+        await click('#mwi-csim-run');
+        await click('[data-grid-wrap] tbody td:not(:first-child) button');
+        expect($('#mwi-csim-grid-back')).not.toBeNull();
+        await click('[data-queue-action="open"]');
+        expect($('[data-grid-title]')).toBeNull();
+        expect($('[data-grid-wrap]')).toBeNull();
+        expect(ui._activeResultKind).toBe('single');
+        expect(ui._gridDetailEntry).toBeNull();
+    });
+
+    test('Simulate is off during a queued run, so no sweep starts beside it', async () => {
+        await addToQueue();
+        tickLoadouts();
+        mocks.simResult = hold(run(7000));
+        await click('[data-queue-action="run"]');
+        mocks.onCancelZones = () => held.shift().reject(new Error('Cancelled'));
+        expect($('#mwi-csim-run').disabled).toBe(true);
+        await click('#mwi-csim-run');
+        expect(mocks.allZonesArgsLog).toHaveLength(0);
+        await click('#mwi-csim-stop');
+        expect(statusOf(1)).toBe('waiting');
+    });
+
+    test('a queued start waits through every loadout sweep, and Open waits too', async () => {
+        await addToQueue();
+        await click('[data-queue-action="run"]');
+        await addToQueue();
+        tickLoadouts();
+        const reasons = [];
+        mocks.allZonesResultFor = (params) => {
+            reasons.push(ui._simStartBlock()?.reason);
+            return hold(params.zones.map(() => run(1000)));
+        };
+        await click('#mwi-csim-run');
+        vi.useFakeTimers();
+        const tick = (ms) => vi.advanceTimersByTimeAsync(ms);
+        const waiting = () => {
+            expect(mocks.simRuns).toBe(1);
+            expect(statusOf(2)).toBe('waiting');
+            expect($('#mwi-csim-queue').textContent).toContain('A simulation is already running.');
+        };
+        $('[data-queue-action="run"]').click();
+        await tick(0);
+        waiting();
+        $('[data-queue-action="open"]').click();
+        await tick(0);
+        expect(ui.panel.textContent).toContain('Open it once the running simulation ends.');
+        held.shift().resolve();
+        await tick(2000);
+        waiting();
+        // The second sweep was started by the first one's end, with the panel still marked running
+        expect(reasons).toEqual(['A simulation is already running.', 'A simulation is already running.']);
+        held.shift().resolve();
+        await tick(0);
+        const table = $('[data-grid-wrap]');
+        await tick(2000);
+        expect(mocks.simRuns).toBe(2);
+        expect(statusOf(2)).toContain('done');
+        expect($('[data-grid-wrap]')).toBe(table);
+    });
+
+    test('a grid stopped with nothing finished does not hide the next queued run', async () => {
+        await addToQueue();
+        tickLoadouts();
+        mocks.allZonesResultFor = () => Promise.reject(new Error('Cancelled'));
+        await click('#mwi-csim-run');
+        expect(ui._gridRun).toBeNull();
+        await click('[data-queue-action="run"]');
+        expect($('#mwi-csim-results').style.display).toBe('block');
+        expect(ui._activeResultKind).toBe('single');
     });
 });
