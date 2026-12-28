@@ -12,7 +12,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { calculateSkillPerformance, getDrinkSlotCount } from '../../utils/tea-optimizer.js';
+import { skillActionReader, getDrinkSlotCount } from '../../utils/tea-optimizer.js';
 import { calculateSlotUpgradeCost, helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
 import { cachedDailyVolume } from '../planner/market-liquidity.js';
 import { purchaseOutcome } from '../../utils/account-state.js';
@@ -103,17 +103,54 @@ function unquoted(itemHrid, side) {
     return info.price === null || info.estimated === true;
 }
 
-/** The items of an action with no real price, as far as its own tables name them */
-function unpricedOf(action, teas) {
-    const bought = [...teas, ...(action.inputItems || []).map((row) => row.itemHrid), action.upgradeItemHrid];
+/** The items of an action with no real price, as far as its own tables name them; its drinks are not among them */
+function unpricedOf(action) {
+    const bought = [...(action.inputItems || []).map((row) => row.itemHrid), action.upgradeItemHrid];
     const sold = [...(action.dropTable || []), ...(action.outputItems || [])].map((row) => row.itemHrid);
     const bonus = [...(action.essenceDropTable || []), ...(action.rareDropTable || [])].map((row) => row.itemHrid);
     return [
-        ...new Set([
-            ...bought.filter((hrid) => hrid && unquoted(hrid, 'buy')),
-            ...[...sold, ...bonus].filter((hrid) => hrid && unquoted(hrid, 'sell')),
-        ]),
+        ...bought.filter((hrid) => hrid && unquoted(hrid, 'buy')),
+        ...[...sold, ...bonus].filter((hrid) => hrid && unquoted(hrid, 'sell')),
     ];
+}
+
+/** Everything of a state that skill's figures depend on but the level, as one string */
+function setupKey(state, actionType) {
+    const { equipment, drinks } = state.kits[actionType];
+    let key = '';
+    for (const slot in equipment) key += `${slot}=${pieceKey(equipment[slot])};`;
+    for (const itemHrid of drinks || []) key += `${itemHrid || ''},`;
+    for (const room in state.houseRooms) key += `${room}=${state.houseRooms[room]};`;
+    return key + JSON.stringify(state.ambient?.talismanBonuses?.[actionType] ?? null);
+}
+
+/**
+ * The calculator set up for one skill of a state. A run asks for one gear set at many levels in a row, so the last one
+ * of each skill is kept, in the run's own object.
+ * @param {AccountState} state
+ * @param {string} actionType - One the state has a kit for
+ * @param {Object} sharedPrices
+ * @returns {{key: string, reader: Object|null, unpricedTeas: string[]}}
+ */
+function setupReader(state, actionType, sharedPrices) {
+    const readers = (sharedPrices.readers ??= new Map());
+    const key = setupKey(state, actionType);
+    let setup = readers.get(actionType);
+    if (setup?.key !== key) {
+        const equipment = kitEquipment(state, actionType);
+        const slots = getDrinkSlotCount(equipment, dataManager.getInitClientData().itemDetailMap);
+        const teas = (state.kits[actionType].drinks || []).filter(Boolean).slice(0, slots);
+        setup = {
+            key,
+            unpricedTeas: teas.filter((hrid) => unquoted(hrid, 'buy')),
+            reader: skillActionReader(plannedSkillOf(actionType), equipment, teas, {
+                houseRoomLevels: state.houseRooms,
+                sharedPrices,
+            }),
+        };
+        readers.set(actionType, setup);
+    }
+    return setup;
 }
 
 /**
@@ -128,50 +165,77 @@ function unpricedOf(action, teas) {
  * @param {string} actionTypeHrid
  * @param {Object} [options]
  * @param {Object} [options.sharedPrices] - An empty object shared by the calls of one run; see
- *   `calculateSkillPerformance`. Never keep one across a price change
+ *   `skillActionReader`. Never keep one across a change of prices, settings, buffs, or the character or its gear
  * @returns {Array<{actionHrid: string, skillHrid: string, requiredLevel: number, goldPerHour: number|null,
  *   xpPerHour: number, known: boolean, unpriced: string[], saleCapPerHour: null, countsUpgradeCrafts: boolean}>}
  *   Empty for a skill the roadmap does not plan
  * @throws {Error} With `problem: 'character'` for a state of another character
  */
-export function skillingRates(state, actionTypeHrid, { sharedPrices = {} } = {}) {
+export function skillingRates(state, actionTypeHrid, options) {
+    const { labels, numbers } = skillingRateTable(state, actionTypeHrid, options);
+    return labels.rows.map((label, i) => ({
+        ...label,
+        goldPerHour: label.known ? numbers[i * 2] : null,
+        xpPerHour: numbers[i * 2 + 1],
+        saleCapPerHour: null,
+    }));
+}
+
+const NO_ROWS = Object.freeze({ labels: { rows: [], places: new Map() }, numbers: new Float64Array(0) });
+
+/**
+ * {@link skillingRates} for a caller that asks for tens of thousands of readings: the figures as one list of numbers,
+ * beside what they are of, which is one object for every reading of the run it is the same for.
+ * @param {AccountState} state
+ * @param {string} actionTypeHrid
+ * @param {Object} [options] - As {@link skillingRates} takes them
+ * @returns {{labels: {rows: Array<Object>, places: Map<string, number>}, numbers: Float64Array}} The gold and the XP of
+ *   each row in turn, NaN for gold with no price; `places` by `actionHrid`
+ * @throws {Error} With `problem: 'character'` for a state of another character
+ */
+export function skillingRateTable(state, actionTypeHrid, { sharedPrices = {} } = {}) {
     assertLiveCharacter(state);
     const skill = plannedSkillOf(actionTypeHrid);
     const gameData = dataManager.getInitClientData();
     const kit = state.kits[actionTypeHrid];
-    if (!skill || !kit || !gameData?.actionDetailMap) return [];
+    if (!skill || !kit || !gameData?.actionDetailMap) return NO_ROWS;
 
     const skillHrid = skillHridOf(skill);
     const level = state.skills[skillHrid]?.level ?? 1;
-    const equipment = kitEquipment(state, actionTypeHrid);
-    const slots = getDrinkSlotCount(equipment, gameData.itemDetailMap);
-    const teas = (kit.drinks || []).filter(Boolean).slice(0, slots);
-    const teaUnpriced = teas.some((hrid) => unquoted(hrid, 'buy'));
+    const { reader, unpricedTeas } = setupReader(state, actionTypeHrid, sharedPrices);
+    if (!reader) return NO_ROWS;
+    // An action locked by level, or by the drinks' Action Level, is not in the list: not a rate of 0
+    const { actions, figures } = reader.at(level);
+    const labels = labelsOf(actions, skillHrid, unpricedTeas, sharedPrices);
+    labels.rows.forEach(({ known }, i) => {
+        if (!known) figures[i * 2] = NaN;
+    });
+    return { labels, numbers: figures };
+}
 
-    const rows = [];
-    for (const [actionHrid, action] of Object.entries(gameData.actionDetailMap)) {
-        if (action.type !== actionTypeHrid) continue;
-        const result = calculateSkillPerformance(skill, equipment, teas, level, new Set([actionHrid]), {
-            houseRoomLevels: state.houseRooms,
-            sharedPrices,
-            goldOfAll: true,
+/** What is said of these actions beside their figures: once a run for every list and set of teas with no price */
+function labelsOf(actions, skillHrid, unpricedTeas, sharedPrices) {
+    const byList = (sharedPrices.labels ??= new Map());
+    if (!byList.has(actions)) byList.set(actions, new Map());
+    const byTeas = byList.get(actions);
+    const teas = unpricedTeas.join();
+    let labels = byTeas.get(teas);
+    if (!labels) {
+        const rows = actions.map(({ action, unpriced, countsUpgradeCrafts }) => {
+            const known = !unpriced && !unpricedTeas.length;
+            return {
+                actionHrid: action.hrid,
+                skillHrid,
+                requiredLevel: action.levelRequirement?.level || 1,
+                known,
+                unpriced: known ? [] : [...new Set([...unpricedTeas, ...unpricedOf(action)])],
+                countsUpgradeCrafts,
+            };
         });
-        // Locked by level, or by the drinks' Action Level: not a rate of 0
-        if (!result.actionsOffered || result.blockedActionCount) continue;
-        const known = !result.hasMissingPrices && !teaUnpriced;
-        rows.push({
-            actionHrid,
-            skillHrid,
-            requiredLevel: action.levelRequirement?.level || 1,
-            goldPerHour: known ? result.goldPerHour : null,
-            xpPerHour: result.xpPerHour,
-            known,
-            unpriced: known ? [] : unpricedOf(action, teas),
-            saleCapPerHour: null,
-            countsUpgradeCrafts: result.countsUpgradeCrafts === true,
-        });
+        labels = { rows, places: new Map(rows.map(({ actionHrid }, i) => [actionHrid, i])) };
+        byTeas.set(teas, labels);
     }
-    return rows;
+    return labels;
 }
 
 /**
