@@ -2,9 +2,13 @@
  * The Iron Bell cycle on the action bar.
  *
  * While a leg of the Iron Bell loop is the running action (the Star Fruit forage, its decompose,
- * or the essence's coinify), a few lines under the game's action bar say what the panel would:
+ * or the essence's coinify), a line under the game's action bar says what the panel would:
  * how many bells the coins on hand buy without starving the queue, what is left of the queued
  * cycle and when it ends, what it earns by then, and where the gold runs out if it does.
+ *
+ * One line shows. The rest is its hover text (a tap shows and hides it where nothing hovers), marked
+ * with ⓘ. A warning, a line in the warning color that the player has to act on, is never folded away.
+ * At phone width the first line is a short form, and a tap shows the whole sentence before the rest.
  *
  * Shown only to an Iron Cow character, only while Iron Bell Farming is on (this is started and
  * stopped by the panel's own feature lifetime), and only while a loop leg is running. Every number
@@ -17,6 +21,8 @@ import domObserver from '../../core/dom-observer.js';
 import { formatDateTime, formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
+import { lacksHover } from '../../utils/mobile.js';
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { isIronCowMode, readCharacterState } from './ironcow-plan.js';
 import { resolveLoopItems } from './loop-items.js';
 import { cowbellPricing } from './starfruit-loop.js';
@@ -49,6 +55,21 @@ const coins = (value) => (Number.isFinite(value) ? formatKMB(Math.round(value)) 
 const plural = (n, word) => `${word}${n === 1 ? '' : 's'}`;
 
 /**
+ * A bell count in short form, cut rather than rounded so it never names more bells than can be bought.
+ * @param {number} count - Whole bells
+ * @returns {string} e.g. "38.8M" for 38,881,550
+ */
+function shortCount(count) {
+    let unit = 1;
+    while (count >= unit * 1000) unit *= 1000;
+    const step = Math.max(1, unit / 10);
+    return formatKMB(Math.floor(count / step) * step);
+}
+
+/** @returns {MediaQueryList|null} The phone-width query, where the environment has one */
+const phoneQuery = () => (typeof window.matchMedia === 'function' ? window.matchMedia(MARKET_MOBILE_QUERY) : null);
+
+/**
  * A clock time `seconds` from now, with the date when it is not today.
  * @param {number} seconds - From now
  * @returns {string} e.g. "11-04 3:05 PM"
@@ -60,7 +81,8 @@ function clockAfter(seconds) {
 }
 
 /**
- * What the strip says, as plain data: lines of `{text, color, title}`.
+ * What the strip says, as plain data: lines of `{text, color, title}`. A first line too long for a
+ * phone also carries `short`.
  *
  * Kept apart from the DOM so every ending can be tested by what it says.
  *
@@ -88,7 +110,14 @@ export function stripLines() {
     if (!engine) return [];
     const walked = walkQueueCoins(engine);
     if (!walked) {
-        return [{ text: 'Iron Bell: the queue could not be read in full', color: COLORS.dim, title: UNREADABLE_NOTE }];
+        return [
+            {
+                text: 'Iron Bell: the queue could not be read in full',
+                short: 'Iron Bell: queue not fully read',
+                color: COLORS.dim,
+                title: UNREADABLE_NOTE,
+            },
+        ];
     }
 
     const pricing = cowbellPricing({ buyNow: true });
@@ -132,6 +161,7 @@ export function stripLines() {
                 `(${formatWithSeparator(can.bags)} ${plural(can.bags, 'bag')}) · keeps ${approx}${coins(reserve)} for the queue` +
                 (keepsNextSet ? ' and the next set' : '') +
                 (nextSetUnknown ? ' (next set not counted: open Iron Bell Farming)' : ''),
+            short: `Iron Bell: ${approx}${shortCount(can.bells)} bells now`,
             color: can.bells > 0 ? COLORS.good : COLORS.dim,
             title:
                 `Out of your ${coins(state.coins)}. ${kept}${estimated ? ESTIMATE_NOTE : ''}` +
@@ -141,6 +171,7 @@ export function stripLines() {
     } else {
         lines.push({
             text: 'Iron Bell: no cowbell price to buy at',
+            short: 'Iron Bell: no cowbell price',
             color: COLORS.dim,
             title: budget.status === 'unquoted' ? UNQUOTED_NOTE : 'The bag of ten cowbells has no price.',
         });
@@ -204,10 +235,27 @@ export function stripLines() {
     return lines;
 }
 
+/**
+ * Which lines of the strip show and which fold under the one that does.
+ * @param {Array<{text: string, color: string, title: string}>} lines - From stripLines
+ * @returns {{shown: Array<Object>, lead: Object|null, folded: Array<Object>}} `lead` is the shown line
+ *     that carries the folded ones: the first that is not a warning
+ */
+export function foldLines(lines) {
+    const lead = lines.find((line) => line.color !== COLORS.warn) || null;
+    return {
+        shown: lines.filter((line) => line === lead || line.color === COLORS.warn),
+        lead,
+        folded: lines.filter((line) => line !== lead && line.color !== COLORS.warn),
+    };
+}
+
 class IronBellStrip {
     constructor() {
         this.node = null;
         this.active = false;
+        /** Whether a tap has opened the folded lines */
+        this.expanded = false;
         this._timer = null;
         this._tick = null;
         this._schedule = () => {
@@ -226,6 +274,12 @@ class IronBellStrip {
         // The game remounts the header's action name; put the strip back under it
         const offDom = domObserver.onClass?.('IronBellStrip', 'Header_actionName', this._schedule, { debounce: true });
         if (offDom) this._offs.push(offDom);
+        // Rotating the phone swaps the short first line and the full one
+        const width = phoneQuery();
+        if (width?.addEventListener) {
+            width.addEventListener('change', this._schedule);
+            this._offs.push(() => width.removeEventListener('change', this._schedule));
+        }
         this._tick = setInterval(() => this.render(), TICK_MS);
         this.render();
     }
@@ -244,6 +298,7 @@ class IronBellStrip {
         clearInterval(this._tick);
         this._timer = null;
         this._tick = null;
+        this.expanded = false;
         this._removeNode();
     }
 
@@ -268,6 +323,8 @@ class IronBellStrip {
             document.querySelector('[data-mwi-action-bar-widget="run"]') ||
             document.querySelector('div[class*="Header_actionName"]');
         if (!lines.length || !anchor?.parentNode) {
+            // Gone because it no longer applies: it comes back closed. A missing bar is the game remounting it
+            if (!lines.length) this.expanded = false;
             this._removeNode();
             return;
         }
@@ -278,15 +335,76 @@ class IronBellStrip {
             this.node.style.cssText = 'font-size: 0.85em; line-height: 1.4; text-align: left; white-space: pre-wrap;';
         }
         if (anchor.nextSibling !== this.node) anchor.parentNode.insertBefore(this.node, anchor.nextSibling);
-        this.node.replaceChildren(
-            ...lines.map(({ text, color, title }) => {
-                const row = document.createElement('div');
-                row.textContent = text;
+        const { shown, lead, folded } = foldLines(lines);
+        const touch = lacksHover();
+        const phone = Boolean(phoneQuery()?.matches);
+        const wanted = [];
+        for (const line of shown) {
+            const short = phone && line === lead ? line.short : undefined;
+            if (line !== lead || (!folded.length && !short)) {
+                wanted.push(line);
+                continue;
+            }
+            // The short form stands for its own sentence too, which then leads what a tap opens
+            const behind = short ? [line, ...folded] : folded;
+            const own = short ? [] : [line.title];
+            const tap = touch || Boolean(short);
+            wanted.push({
+                text: `${short || line.text} ⓘ`,
+                color: line.color,
+                title: [...own, ...behind.map((each) => `${each.text}\n${each.title}`)].filter(Boolean).join('\n\n'),
+                cursor: tap ? 'pointer' : 'help',
+                tap,
+            });
+            if (tap && this.expanded) wanted.push(...behind);
+        }
+        this._paint(wanted);
+    }
+
+    /**
+     * Bring the rows up to date in place: replacing one would close the tooltip open on it, and the
+     * folded lines can only be read there.
+     * @param {Array<{text: string, color: string, title: string, cursor?: string, tap?: boolean}>} wanted
+     */
+    _paint(wanted) {
+        wanted.forEach(({ text, color, title, cursor = '', tap = false }, index) => {
+            const row = this.node.children[index] || this.node.appendChild(this._row());
+            if (row.textContent !== text) row.textContent = text;
+            if (row.dataset.color !== color) {
+                row.dataset.color = color;
                 row.style.color = color;
+            }
+            if ((row.getAttribute('title') || '') !== (title || '')) {
                 if (title) row.title = title;
-                return row;
-            })
-        );
+                else row.removeAttribute('title');
+            }
+            if (row.style.cursor !== cursor) row.style.cursor = cursor;
+            if (!tap) {
+                if (row.hasAttribute('role')) {
+                    row.removeAttribute('role');
+                    row.removeAttribute('aria-expanded');
+                }
+                return;
+            }
+            const expanded = String(this.expanded);
+            if (row.getAttribute('role') !== 'button') row.setAttribute('role', 'button');
+            if (row.getAttribute('aria-expanded') !== expanded) row.setAttribute('aria-expanded', expanded);
+        });
+        while (this.node.children.length > wanted.length) this.node.lastElementChild.remove();
+    }
+
+    /**
+     * An empty row. Its tap handler is attached here, once, and acts only while the row is the one that opens.
+     * @returns {HTMLDivElement}
+     */
+    _row() {
+        const row = document.createElement('div');
+        row.addEventListener('click', () => {
+            if (row.getAttribute('role') !== 'button') return;
+            this.expanded = !this.expanded;
+            this.render();
+        });
+        return row;
     }
 }
 

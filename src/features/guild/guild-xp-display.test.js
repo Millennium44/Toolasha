@@ -407,6 +407,16 @@ describe('the trial sign-up block', () => {
         expect(block().textContent).not.toContain('Ada');
     });
 
+    test('the box has the fill of the game’s tiles', () => {
+        unsignedMember('Ada');
+        guildXPDisplay.initialize();
+        buildTab();
+        game.observers['GuildPanel_tileSummary']();
+
+        expect(block().style.background).toContain('--color-midnight-500');
+        expect(block().style.borderRadius).toContain('--radius-sm');
+    });
+
     test('drawing twice leaves one block, not two', () => {
         unsignedMember('Ada');
         guildXPDisplay.initialize();

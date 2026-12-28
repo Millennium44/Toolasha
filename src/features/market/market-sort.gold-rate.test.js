@@ -75,12 +75,29 @@ vi.mock('../../utils/retransmute-value.js', async (importOriginal) => {
     const original = await importOriginal();
     return {
         ...original,
+        retransmuteClockPlan: (plain) => {
+            const goldRate = original.retransmuteGoldRate();
+            if (!(goldRate > 0)) return { status: 'noGoldRate' };
+            return {
+                status: 'ok',
+                adjustedPerHour: 99_000_000,
+                clockPerHour: plain.profitPerHour + goldRate,
+                differs: true,
+                partial: false,
+                partialItems: [],
+                policy: [{ itemHrid: '/items/other_book', action: 'retransmute' }],
+                goldRate,
+                converged: true,
+                nodeCapHit: false,
+            };
+        },
         retransmuteValue: (plain) => {
             const goldRate = original.retransmuteGoldRate();
             if (!(goldRate > 0)) return { status: 'noGoldRate' };
             return {
                 status: 'ok',
-                adjustedPerHour: plain.profitPerHour + goldRate,
+                adjustedPerHour: 99_000_000,
+                clockPerHour: plain.profitPerHour + goldRate,
                 differs: true,
                 partial: false,
                 partialItems: [],

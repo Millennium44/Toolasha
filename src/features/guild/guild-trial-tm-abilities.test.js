@@ -175,6 +175,8 @@ describe('what it lists', () => {
         expect(lines()).toEqual(['Fireballnot learned1.2K', 'Sweepnot learned5.0K', 'Total: 6.2K']);
         expect(list().previousElementSibling.id).toBe('tm-combat-assignment-panel');
         expect(list().closest('#tm-combat-assignment-panel')).toBeNull();
+        // In the look of the game's own tiles
+        expect(list().style.background).toContain('--color-midnight-500');
     });
 
     test('an icon that carries only xlink:href is read', () => {

@@ -62,7 +62,7 @@ export function openShrinePlannerPopout({ onClose }, existing = null) {
         padding: '6px 8px 6px 11px',
         borderBottom: `1px solid ${GAME_COLORS.border}`,
         userSelect: 'none',
-        color: '#c4b5fd',
+        color: GAME_COLORS.heading,
         fontWeight: 'bold',
     });
     const title = document.createElement('span');
