@@ -434,6 +434,7 @@ class DungeonTrackerUIInteractions {
         if (filterTeamSelect) {
             filterTeamSelect.addEventListener('change', (e) => {
                 this.state.filterTeam = e.target.value;
+                this.state.isTeamFilterManual = true;
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();

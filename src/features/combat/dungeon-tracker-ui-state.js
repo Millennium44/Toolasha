@@ -48,12 +48,17 @@ class DungeonTrackerUIState {
         this.filterTier = 'all'; // 'all' or a specific tier number (as a string)
         this.filterTeam = 'all'; // 'all' or specific team key
 
-        // Whether filterDungeon/filterTier were chosen by hand from the dropdown
-        // (true) or are still eligible to be pointed at the run in progress by
-        // `autoScopeToRun` (false). A fresh 'all' default and an auto-scoped value
-        // both read false here; only a dropdown `change` sets it true.
+        // Whether each filter was chosen by hand from its dropdown (true) or is
+        // still eligible to be pointed at the run in progress by `autoScopeToRun`
+        // (false). A fresh 'all' default and an auto-scoped value both read false
+        // here; only a dropdown `change` sets it true.
         this.isDungeonFilterManual = false;
         this.isTierFilterManual = false;
+        this.isTeamFilterManual = false;
+
+        // The run the filters last followed, `{ dungeon, tier, team }` with tier
+        // and team null while unknown. Saved, so a reload is not a new run.
+        this.scopedRun = null;
 
         // Whose runs to show. The run store is deliberately shared across
         // characters — a team run recorded by two of your own characters is one
@@ -89,6 +94,8 @@ class DungeonTrackerUIState {
         this.filterTeam = 'all';
         this.isDungeonFilterManual = false;
         this.isTierFilterManual = false;
+        this.isTeamFilterManual = false;
+        this.scopedRun = null;
         this.filterCharacter = CHARACTER_FILTER_MINE;
         this.expandedGroups.clear();
     }
@@ -148,6 +155,16 @@ class DungeonTrackerUIState {
                 savedState.isTierFilterManual === undefined
                     ? this.filterTier !== 'all'
                     : savedState.isTierFilterManual === true;
+            // Team was only ever set by hand before this flag existed
+            this.isTeamFilterManual =
+                savedState.isTeamFilterManual === undefined
+                    ? this.filterTeam !== 'all'
+                    : savedState.isTeamFilterManual === true;
+            // Absent (an older record) reads as no run followed, so the next run is a new one
+            const scoped = savedState.scopedRun;
+            this.scopedRun = scoped?.dungeon
+                ? { dungeon: scoped.dungeon, tier: scoped.tier ?? null, team: scoped.team ?? null }
+                : null;
             this.filterCharacter =
                 savedState.filterCharacter === CHARACTER_FILTER_ALL ? CHARACTER_FILTER_ALL : CHARACTER_FILTER_MINE;
         }
@@ -181,6 +198,8 @@ class DungeonTrackerUIState {
                 filterTeam: this.filterTeam,
                 isDungeonFilterManual: this.isDungeonFilterManual,
                 isTierFilterManual: this.isTierFilterManual,
+                isTeamFilterManual: this.isTeamFilterManual,
+                scopedRun: this.scopedRun,
                 filterCharacter: this.filterCharacter,
             },
             'settings',
@@ -192,29 +211,27 @@ class DungeonTrackerUIState {
      * Whether a run-history filter is currently narrowing the run list in a way
      * the "Filtered" chip should call out. The filter controls live in a
      * collapsed section, so a session that starts with a filter still set from
-     * last time would otherwise show "No runs match filters" with nothing on
-     * screen explaining why.
+     * last time would otherwise show an empty list with nothing on screen
+     * explaining why.
      *
-     * A dungeon/tier value that `autoScopeToRun` set is not "filtered" for this
-     * purpose — scoping the header to the run in progress is the default now,
-     * not a narrowing the player chose. Only a value picked from the dropdown
-     * (isDungeonFilterManual / isTierFilterManual) lights the chip, same as the
-     * team filter, which auto-scope never touches.
+     * A value that `autoScopeToRun` set is not "filtered" for this purpose —
+     * scoping to the run in progress is the default, not a narrowing the player
+     * chose. Only a value picked from a dropdown lights the chip.
      * @returns {boolean} True if a manually-chosen filter is narrowing the list
      */
     hasActiveFilters() {
         return (
             (this.filterDungeon !== 'all' && this.isDungeonFilterManual) ||
             (this.filterTier !== 'all' && this.isTierFilterManual) ||
-            this.filterTeam !== 'all'
+            (this.filterTeam !== 'all' && this.isTeamFilterManual)
         );
     }
 
     /**
-     * Clear all run-history filters back to 'all', and hand Dungeon/Tier back to
-     * auto-scope: the next run start (or the run already in progress, on the
-     * caller's next redraw) re-points them at it. Caller is responsible for
-     * persisting (save()) and refreshing any dependent UI.
+     * Clear all run-history filters back to 'all', and hand Dungeon, Tier and Team
+     * back to auto-scope: the next draw of the run in progress re-points them at
+     * it. The remembered run is kept, so that draw is not a new run. Caller is
+     * responsible for persisting (save()) and refreshing any dependent UI.
      */
     clearFilters() {
         this.filterDungeon = 'all';
@@ -222,28 +239,50 @@ class DungeonTrackerUIState {
         this.filterTeam = 'all';
         this.isDungeonFilterManual = false;
         this.isTierFilterManual = false;
+        this.isTeamFilterManual = false;
     }
 
     /**
-     * Point the Dungeon/Tier history filters at the run in progress, unless the
-     * player chose one of them by hand from the dropdown. Team and Character are
-     * never touched here — the decision is only that "how am I doing" defaults
-     * to this dungeon and tier instead of every dungeon ever run.
+     * Point the Dungeon, Tier and Team history filters at the run in progress.
+     * Character is never touched.
+     *
+     * A run in another dungeon, tier or team than the one last followed replaces
+     * all three, hand picks included. An unknown tier or team is never a
+     * difference; on a new run it reads 'all' until known. Within the same run a
+     * hand pick stays, except that a hand-picked 'All' dungeon or tier is
+     * re-scoped (it mixes every dungeon together); All Teams stays.
      *
      * Idempotent: called on every 1 Hz tick of a live run, it only reports a
-     * change (and only writes) the first time it sets a value.
+     * change the first time it sets a value.
      * @param {string|null|undefined} dungeonName - The run's dungeon name
      * @param {number|string|null|undefined} tier - The run's tier
-     * @returns {boolean} True if a filter changed and the caller must re-sync the DOM
+     * @param {string|null|undefined} [teamKey] - The run's team key, as its saved record will carry it
+     * @returns {boolean} True if a filter or the remembered run changed and the caller must sync and save
      */
-    autoScopeToRun(dungeonName, tier) {
+    autoScopeToRun(dungeonName, tier, teamKey) {
         if (!dungeonName) return false;
-        let changed = false;
+        const tierStr = tier === null || tier === undefined ? null : String(tier);
+        const team = teamKey || null;
+        const last = this.scopedRun;
+        const differs = (before, now) => before !== null && now !== null && before !== now;
 
-        // A hand pick of 'All' is not a scope worth protecting: it is the one
-        // value that mixes every dungeon into the header, and it used to stick
-        // forever. A live run re-scopes it (and hands the control back to auto
-        // mode, so the next dungeon is followed too). A specific pick stays.
+        if (!last || last.dungeon !== dungeonName || differs(last.tier, tierStr) || differs(last.team, team)) {
+            this.scopedRun = { dungeon: dungeonName, tier: tierStr, team };
+            this.filterDungeon = dungeonName;
+            this.filterTier = tierStr ?? 'all';
+            this.filterTeam = team ?? 'all';
+            this.isDungeonFilterManual = false;
+            this.isTierFilterManual = false;
+            this.isTeamFilterManual = false;
+            return true;
+        }
+
+        let changed = false;
+        if ((last.tier === null && tierStr !== null) || (last.team === null && team !== null)) {
+            this.scopedRun = { dungeon: dungeonName, tier: last.tier ?? tierStr, team: last.team ?? team };
+            changed = true;
+        }
+
         if ((!this.isDungeonFilterManual || this.filterDungeon === 'all') && this.filterDungeon !== dungeonName) {
             this.filterDungeon = dungeonName;
             this.isDungeonFilterManual = false;
@@ -251,13 +290,18 @@ class DungeonTrackerUIState {
         }
 
         // An untiered run scopes the dungeon alone
-        if (tier !== null && tier !== undefined) {
-            const tierStr = String(tier);
+        if (tierStr !== null) {
             if ((!this.isTierFilterManual || this.filterTier === 'all') && this.filterTier !== tierStr) {
                 this.filterTier = tierStr;
                 this.isTierFilterManual = false;
                 changed = true;
             }
+        }
+
+        const knownTeam = this.scopedRun.team;
+        if (!this.isTeamFilterManual && knownTeam !== null && this.filterTeam !== knownTeam) {
+            this.filterTeam = knownTeam;
+            changed = true;
         }
 
         return changed;

@@ -823,8 +823,8 @@ class DungeonTrackerUI {
     }
 
     /**
-     * Point the Dungeon/Tier history filters at this run, unless the player
-     * chose one by hand (`state.autoScopeToRun` makes that call), and sync the
+     * Point the Dungeon/Tier/Team history filters at this run
+     * (`state.autoScopeToRun` decides what a hand pick keeps), and sync the
      * change into the dropdowns, the "Filtered" chip and storage. Called from a
      * live run's 1 Hz tick, from the page-load "waiting for next wave" card and
      * from the gap between two runs of a repeating dungeon — everywhere the
@@ -834,12 +834,13 @@ class DungeonTrackerUI {
      * a value, so repeat calls for the same run do nothing.
      * @param {string|null|undefined} dungeonName - The run's dungeon name
      * @param {number|string|null|undefined} tier - The run's tier
+     * @param {string|null} [teamKey] - The run's team; omitted by the pending and between-runs cards
      */
-    syncFilterScope(dungeonName, tier) {
+    syncFilterScope(dungeonName, tier, teamKey = null) {
         // 'Unknown' is the placeholder used before the dungeon is resolved — not
         // a dungeon to scope to
         if (!this.container || !dungeonName || dungeonName === 'Unknown') return;
-        if (!this.state.autoScopeToRun(dungeonName, tier)) return;
+        if (!this.state.autoScopeToRun(dungeonName, tier, teamKey)) return;
 
         const ensureOptionAndSelect = (selectEl, value, label) => {
             if (!selectEl) return;
@@ -860,6 +861,11 @@ class DungeonTrackerUI {
             this.container.querySelector('#mwi-dt-filter-tier'),
             this.state.filterTier,
             `T${this.state.filterTier}`
+        );
+        ensureOptionAndSelect(
+            this.container.querySelector('#mwi-dt-filter-team'),
+            this.state.filterTeam,
+            this.state.filterTeam
         );
 
         this.state.save();
@@ -889,9 +895,8 @@ class DungeonTrackerUI {
         const ticket = captureOwner(this);
         const character = currentCharacter();
 
-        // Default the history filters to this run's dungeon+tier before drawing
-        // anything below, unless the player picked one by hand
-        this.syncFilterScope(run.dungeonName, run.tier);
+        // Point the history filters at this run before drawing anything below
+        this.syncFilterScope(run.dungeonName, run.tier, run.teamKey);
 
         // Update dungeon name and tier
         const dungeonName = this.container.querySelector('#mwi-dt-dungeon-name');

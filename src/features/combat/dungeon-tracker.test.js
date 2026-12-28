@@ -2002,6 +2002,47 @@ describe('what the panel is shown', () => {
     });
 });
 
+describe('the team key the panel scopes to', () => {
+    const PARTY = ['Alice', 'Marketcow'];
+    const savedKey = () => dungeonTrackerStorage.saveTeamRun.mock.calls[0][0];
+
+    test('a party run reports the key its clear is saved under', async () => {
+        beTracking({ partyNames: PARTY, keyCountsMap: { Marketcow: 3, Alice: 5 }, anchoredAt: '2026-08-04T10:00:00Z' });
+        const scoped = tracker.getCurrentRun().teamKey;
+        tracker.lastKeyCountTimestamp = tracker.firstKeyCountTimestamp + 600_000;
+
+        await tracker.completeDungeon({ fromKeyCountMessage: true });
+
+        expect(scoped).toBe('Alice,Marketcow');
+        expect(savedKey()).toBe(scoped);
+    });
+
+    test('a solo run reports the key its clear is saved under', async () => {
+        beTracking({ partyNames: ['Marketcow'], wavesCompleted: 10, maxWaves: 10 });
+        const scoped = tracker.getCurrentRun().teamKey;
+
+        await tracker.completeDungeon();
+
+        expect(scoped).toBe('Marketcow');
+        expect(savedKey()).toBe(scoped);
+    });
+
+    test('a party with no key counts yet is unknown', () => {
+        beTracking({ partyNames: PARTY });
+        expect(tracker.getCurrentRun().teamKey).toBeNull();
+    });
+
+    test('key counts naming a previous party are not this run’s team', () => {
+        beTracking({ partyNames: PARTY, keyCountsMap: { Marketcow: 3, Departed: 5 } });
+        expect(tracker.getCurrentRun().teamKey).toBeNull();
+    });
+
+    test('a run with no roster takes the key counts', () => {
+        beTracking({ partyNames: null, keyCountsMap: { Marketcow: 3, Alice: 5 } });
+        expect(tracker.getCurrentRun().teamKey).toBe('Alice,Marketcow');
+    });
+});
+
 describe('a run the fight says was solo', () => {
     /**
      * A solo run posts no "Key counts" party messages, so anything in the party

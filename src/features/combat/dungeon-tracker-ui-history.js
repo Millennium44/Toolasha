@@ -408,8 +408,13 @@ class DungeonTrackerUIHistory {
             }
 
             if (filteredRuns.length === 0) {
-                runList.innerHTML =
-                    '<div style="color: #888; font-style: italic; text-align: center; padding: 8px;">No runs match filters</div>';
+                // With nothing picked by hand, the empty list is the run being followed having no history yet
+                let message = 'No runs match filters';
+                if (!this.state.hasActiveFilters()) {
+                    const subject = this.state.filterTeam !== 'all' ? 'with this team' : 'of this dungeon';
+                    message = `No finished runs ${subject} yet`;
+                }
+                runList.innerHTML = `<div style="color: #888; font-style: italic; text-align: center; padding: 8px;">${message}</div>`;
                 runList.prepend(this.historyBackupBar());
                 return;
             }
@@ -537,17 +542,21 @@ class DungeonTrackerUIHistory {
             // From state, like the dungeon and tier above: the select is rebuilt to
             // "All Teams" on every render, so its own value lost a saved team on reload
             const desired = this.state.filterTeam;
+            // An auto-set team with no saved runs yet is offered, like the dungeon and tier above
+            const isAutoScoped = desired !== 'all' && !this.state.isTeamFilterManual;
+            const options = isAutoScoped && !teams.includes(desired) ? [...teams, desired].sort() : teams;
             teamFilter.innerHTML =
                 '<option value="all">All Teams</option>' +
-                teams
+                options
                     .map((team) => `<option value="${this.escapeHtml(team)}">${this.escapeHtml(team)}</option>`)
                     .join('');
             // Restore selection if still valid
-            if (desired === 'all' || teams.includes(desired)) {
+            if (desired === 'all' || options.includes(desired)) {
                 teamFilter.value = desired;
             } else {
                 this.state.filterTeam = 'all';
                 reset = true;
+                this.state.isTeamFilterManual = false;
                 teamFilter.value = 'all';
             }
         }
