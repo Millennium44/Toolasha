@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Switch between your Combat Sim runs
+
+With two or more runs saved, the top of Results has a "Showing" list and ‹ › arrows to move between them. The "Other runs" rows under Comparison open too, and your baseline stays where it is.
+
 ### The action bar slides at a third of the work in Firefox
 
 The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
