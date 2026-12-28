@@ -4544,9 +4544,12 @@ class LabyrinthClearRate {
         const size = labyrinthGridSize(this.currentFloor);
         const far = (a, b) => Math.abs((a % cols) - (b % cols)) + Math.abs(Math.floor(a / cols) - Math.floor(b / cols));
         const hidden = [];
+        // The entrance and the exit are known from where they are: lighting them is worth nothing to a beacon
+        const known = (idx) => idx === LABYRINTH_ENTRANCE || idx === size * cols - 1;
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size; x++) {
-                if (!isRoomRevealed(lab?.roomData?.[y]?.[x])) hidden.push(y * cols + x);
+                const idx = y * cols + x;
+                if (!known(idx) && !isRoomRevealed(lab?.roomData?.[y]?.[x])) hidden.push(idx);
             }
         }
         const shroudRooms = new Set(this._shroudStepPlan.targets.map((t) => t.idx));
@@ -5058,7 +5061,9 @@ class LabyrinthClearRate {
         const plan = this._shroudStepPlan;
         // A run that has ended keeps its panel with an empty grid: nothing to judge, nothing to latch
         if (!lab?.roomData?.length || !plan || !Number.isInteger(r.idx)) return null;
-        const hidden = !isRoomRevealed(lab.roomData[r.y]?.[r.x]);
+        // The exit is known without being seen, so there is nothing to wait for and nothing a beacon could tell:
+        // whether it can be queued is the game's own answer, as it is without the option
+        const hidden = r.idx !== plan.exit && !isRoomRevealed(lab.roomData[r.y]?.[r.x]);
         const named = at(r);
         if (r.code === 'shroud-first') {
             if (hidden) {
@@ -6477,11 +6482,14 @@ class LabyrinthClearRate {
                 isEntrance: i === 0 || /\/(entrance|start)$/.test(type),
                 isTreasure: type.endsWith('/treasure'),
                 isExit: i === flat.length - 1 || /\/(descend|exit|finish|flag|victory)$/.test(type),
-                isUnknown: !room || (!type && !room.skillHrid && !room.monsterHrid && !room.isCleared),
+                isUnknown: !isRoomRevealed(room),
                 unjudged: false,
                 clearChance: 1,
                 needsShroud: false,
             };
+            // The game sends nothing for the exit until it is reached, but the last room is always the flag:
+            // it is no more a guess than the entrance is
+            if (tile.isEntrance || tile.isExit) tile.isUnknown = false;
             tiles[i] = tile;
             if (tile.cleared || tile.isEntrance || tile.isTreasure || tile.isExit || tile.isUnknown) continue;
 
@@ -6826,11 +6834,11 @@ class LabyrinthClearRate {
                 } else {
                     color = '#57d08a';
                 }
-                if (tile.isUnknown && !tile.isExit) unknownCount++;
+                if (tile.isUnknown) unknownCount++;
                 // An unrevealed room's mark is a guess; onLabyrinthUpdated redraws it once the room is shown
                 this.appendPathOverlay(cell, color, label, {
                     index: idx,
-                    pending: tile.isUnknown && !tile.isExit && !tile.isTreasure,
+                    pending: tile.isUnknown && !tile.isTreasure,
                 });
             }
 
@@ -6850,7 +6858,7 @@ class LabyrinthClearRate {
                 // before a new drawing has judged it
                 this._shroudStepPlan.drawnForSkip = skipOverride;
                 this._shroudStepPlan.unknownIdx = new Set(
-                    walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared && !tiles[idx].isExit)
+                    walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared)
                 );
             }
 
@@ -7894,7 +7902,8 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Revealed rooms and the run's beacon stock, for spotting a beacon reveal.
+     * Revealed rooms and the run's beacon stock, for spotting a beacon reveal. The exit is not counted: what it
+     * is was known before, so seeing it changes no route.
      * @param {Array} roomData - roomData rows
      * @param {Object|null} labyrinth - The labyrinth state the rows came with
      * @returns {{ revealed: number, beacons: number|null }}
@@ -7906,7 +7915,7 @@ class LabyrinthClearRate {
             resolveSupplyHrids(dataManager.getInitClientData()?.itemDetailMap)
         );
         return {
-            revealed: flat.filter((room) => isRoomRevealed(room)).length,
+            revealed: flat.filter((room, i) => i !== flat.length - 1 && isRoomRevealed(room)).length,
             beacons: stock.known ? stock.beacon : null,
         };
     }

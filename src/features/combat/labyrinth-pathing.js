@@ -302,7 +302,8 @@ function chestTours(trees, target, step = () => true) {
  * Pure function so the routing logic is testable without DOM or sims.
  * @param {Array<Object|null>} tiles - Flat grid, null = wall; entries carry
  *   { cleared, isEntrance, needsShroud, isTreasure, isExit, isUnknown, seconds? }; `seconds` is a
- *   room's expected clear time, the last tie-break (see `timeCost`)
+ *   room's expected clear time, the last tie-break (see `timeCost`). The entrance and the exit are never
+ *   hidden, whatever `isUnknown` says: what they are is known from where they are
  * @param {number} cols - Grid width
  * @returns {Object|null} { route: Set<number>, chests: Set<number>,
  *   exitRoute: Set<number> (the rooms on the way out, before the chest branches were added),
@@ -383,10 +384,12 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // count an unknown adjacent to two route tiles more than once — harmless
     // for a tie-break.
     const revealEpsilon = 1 / (5 * tiles.length + 1);
+    // Rooms a beacon or a step beside them would still tell something about: never the entrance or the exit
+    const unseen = tiles.map((t) => !!t?.isUnknown && !t.isExit && !t.isEntrance);
     const revealScore = (idx) => {
-        let score = tiles[idx]?.isUnknown ? 1 : 0;
+        let score = unseen[idx] ? 1 : 0;
         for (const nb of neighbors(idx)) {
-            if (tiles[nb]?.isUnknown) score++;
+            if (unseen[nb]) score++;
         }
         return score;
     };
@@ -616,8 +619,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const uniqueReveals = (set) => {
         const seen = new Set();
         for (const idx of routeTiles(set)) {
-            if (tiles[idx].isUnknown) seen.add(idx);
-            for (const nb of neighbors(idx)) if (tiles[nb]?.isUnknown) seen.add(nb);
+            if (unseen[idx]) seen.add(idx);
+            for (const nb of neighbors(idx)) if (unseen[nb]) seen.add(nb);
         }
         return seen.size;
     };
@@ -716,9 +719,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // and its hidden neighbours.
     const hiddenAt = (r) => {
         const hidden = new Set();
-        if (tiles[r]?.isUnknown) hidden.add(r);
+        if (unseen[r]) hidden.add(r);
         for (const nb of neighbors(r)) {
-            if (tiles[nb]?.isUnknown) hidden.add(nb);
+            if (unseen[nb]) hidden.add(nb);
         }
         return hidden;
     };
@@ -758,7 +761,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         const t = tiles[r];
         if (!t || t.cleared || t.isEntrance || sourceSet.has(r)) continue;
         // Only rooms that would actually uncover something are worth a detour.
-        if (!t.isUnknown && !neighbors(r).some((nb) => tiles[nb]?.isUnknown)) continue;
+        if (!unseen[r] && !neighbors(r).some((nb) => unseen[nb])) continue;
         const cand = routeThrough(r);
         if (!cand || shroudsOf(cand) !== minShrouds) continue; // never an extra shroud
         if (cap && entriesOf(cand) > cap.torches) continue; // a reveal the torches held cannot pay for

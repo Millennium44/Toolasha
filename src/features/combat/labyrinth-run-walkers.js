@@ -269,7 +269,7 @@ export function tilesFor(state, settings, unjudgedMode = settings?.unknownMode ?
             isEntrance: index === LABYRINTH_ENTRANCE,
             isTreasure: shown[index] && cell.kind === 'treasure',
             isExit: index === exit,
-            isUnknown: !shown[index],
+            isUnknown: !shown[index] && index !== exit,
             unjudged: false,
             clearChance: 1,
             needsShroud: false,
@@ -354,7 +354,8 @@ function refreshRoute(ctx, notes, skipping) {
     const { state, board, opts } = ctx;
     // Skipping beacons counts rooms nobody has seen as clearable, only where the player's own choice is Shroud
     const forSkip = skipping && opts.unknownMode === 'shroud';
-    const sights = board.shown.filter(Boolean).length;
+    // The exit coming into sight tells the route nothing, so it does not draw it again
+    const sights = board.shown.filter((seen, idx) => seen && idx !== board.exit).length;
     const { route } = notes;
     if (route && route.sights === sights && route.forSkip === forSkip && !supplyChangeMatters(notes, board)) return;
 
@@ -536,7 +537,8 @@ function dueBeacon(ctx, notes) {
         if (near > BEACON_RADIUS) continue;
         let score = 0;
         for (let idx = 0; idx < count; idx++) {
-            if (!shown[idx] && steps(idx, center, cols) <= BEACON_RADIUS) score += shrouds.includes(idx) ? 2 : 1;
+            if (idx === board.exit || shown[idx]) continue;
+            if (steps(idx, center, cols) <= BEACON_RADIUS) score += shrouds.includes(idx) ? 2 : 1;
         }
         if (!best || score > best.score || (score === best.score && near < best.near)) best = { center, score, near };
     }
@@ -588,7 +590,7 @@ function skipVerdict({ board, opts }, notes) {
 /** Skip mode's checks on the route's next room (`skipRouteStep`): why Next goes back to beacons, or null */
 function skipFallback({ board, opts }, next) {
     if (next.idx === undefined) return null;
-    const hidden = !board.shown[next.idx];
+    const hidden = next.idx !== board.exit && !board.shown[next.idx];
     if (next.code === 'shroud-first') {
         if (hidden) return 'hidden';
         const max = Number.isFinite(opts.skip.max) ? whole(opts.skip.max, 0, 10) : SKIP_BEACONS_MAX_DEFAULT;
@@ -624,7 +626,7 @@ function decideNext(ctx, notes) {
         }
     }
     const { idx } = next;
-    const hidden = idx !== undefined && !board.shown[idx];
+    const hidden = idx !== undefined && idx !== board.exit && !board.shown[idx];
     switch (next.code) {
         case 'ready':
             // A hidden room is queued ahead only while skipping beacons is off; skipping waits for it to be seen

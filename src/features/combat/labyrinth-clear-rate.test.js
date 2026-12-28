@@ -2245,6 +2245,50 @@ describe('planning against the supplies actually held', () => {
             expect(routeCells()).toEqual([2, 3]);
         });
 
+        test('a hidden exit is neither a "?" nor an unrevealed room, whatever the ? mode', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9), supplyItem('/items/expert_shroud', 9)];
+            for (const mode of ['shroud', 'clearable', 'avoid']) {
+                const status = buildGrid(2);
+                settings.map.set('labyrinthPathUnknownMode', mode);
+                labyrinthClearRate.roomData = [
+                    [{ isCleared: true }, { ...OPEN }],
+                    [{ ...OPEN }, null],
+                ];
+
+                await labyrinthClearRate.runPathCalculation();
+
+                const exit = document.querySelector('.mwi-labyrinth-path-overlay[data-tile-index="3"]');
+                expect(exit.textContent).toBe('⚑');
+                expect(exit.dataset.pending).toBeUndefined();
+                expect(status.textContent).not.toContain('unrevealed');
+                expect(labyrinthClearRate._shroudStepPlan.unknownIdx.size).toBe(0);
+                expect(labyrinthClearRate._shroudStepPlan.targets).toEqual([]);
+            }
+        });
+
+        test('only the rooms before the exit can be hidden: neither end of the floor is ever a guess', () => {
+            const { tiles } = labyrinthClearRate.buildPathTiles([null, null, null, null], {
+                threshold: 0.7,
+                unknownMode: 'shroud',
+                chanceOf: () => null,
+            });
+            expect(tiles.map((t) => t.isUnknown)).toEqual([false, true, true, false]);
+            expect(tiles.map((t) => t.needsShroud)).toEqual([false, true, true, false]);
+        });
+
+        test('the exit coming into sight is no reveal: it changes nothing a route is drawn from', () => {
+            const seen = (exit, before = { ...OPEN }) =>
+                labyrinthClearRate.revealSnapshot(
+                    [
+                        [{ isCleared: true }, null],
+                        [before, exit],
+                    ],
+                    null
+                ).revealed;
+            expect(seen({ roomType: '/labyrinth_room_types/descend' })).toBe(seen(null));
+            expect(seen(null)).toBe(seen(null, null) + 1);
+        });
+
         test('an unreadable bag plans as today, whatever it would have read', async () => {
             bag.items = null;
             const status = buildFloor();
@@ -10123,6 +10167,16 @@ describe('labyrinth toolbar layout', () => {
                 expect(target.idx).toBe(6);
                 expect(target.forShroud).toBe(2);
                 expect(target.watch.sort((a, b) => a - b)).toEqual([2, 3, 6, 7, 10, 11, 14]);
+            });
+
+            test('the hidden exit earns a beacon nothing and is not one of the rooms it waits for', () => {
+                // Hidden: 9, which the route waits on, and the exit, 15. A beacon on 10 would light both
+                lab.roomData[0] = lab.roomData[0].map(() => shown({ isCleared: true }));
+                lab.roomData[1] = lab.roomData[1].map(() => shown({ isCleared: true }));
+                lab.roomData[2] = [shown(), null, shown(), shown()];
+                lab.roomData[3] = [shown(), shown(), shown(), null];
+                labyrinthClearRate.storeShroudStepPlan(SIDE, [9], [9, 10, 11, 15], 15);
+                expect(plan().targets).toEqual([expect.objectContaining({ idx: 9, forShroud: 9, watch: [9] })]);
             });
 
             test('with no drawn beacon plan, one beacon on the hidden room itself, the same plan every time', () => {

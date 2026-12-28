@@ -597,6 +597,31 @@ describe('nextStep beacons', () => {
         expect(step.notes.beacons.placed).toEqual([now.idx, target.idx]);
     });
 
+    test('a beacon made up for a hidden shroud room gets nothing for the exit', () => {
+        // Hidden: 9, which the route waits on, and the exit. A beacon on 10 would light both
+        const state = draw(`x x x x
+                            x x x x
+                            f . f f
+                            f f f .`);
+        const route = { order: [9, 10, 11, 15], shrouds: [9], sights: 14, forSkip: false, mark: null };
+        const waiting = { floor: 3, route, beaconsTried: true };
+        expect(bare(nextStep({ ...state, notes: waiting }, NEXT))).toEqual({ action: 'beacon', idx: 9 });
+    });
+
+    test('skipping beacons, the exit is entered unseen instead of falling back to a beacon for it', () => {
+        const state = draw(`x x x
+                            f f x
+                            f f .`);
+        const runs = [1, 2, 3].map((n) => ({
+            key: String(n),
+            endedAt: n,
+            floors: { 3: { shrouds: 0, beacons: 0, spent: { shroud: 0, beacon: 0 }, partial: false } },
+        }));
+        const step = nextStep(state, { ...NEXT, skipBeacons: { max: 2, runs } });
+        expect(bare(step)).toEqual({ action: 'enter', idx: 8 });
+        expect(step.notes.skip).toBeNull();
+    });
+
     test('works the plan out again when fewer beacons are held than it still has to place', () => {
         const state = draw(DARK, { held: { beacon: 9 } });
         const settings = { ...NEXT, beaconCount: 4 };

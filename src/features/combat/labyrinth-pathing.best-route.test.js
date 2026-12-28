@@ -9,16 +9,17 @@ import { describe, test, expect } from 'vitest';
 
 import { computeLabyrinthPath, computeLabyrinthPathWithin } from './labyrinth-pathing.js';
 
-// S = cleared, . = clearable, X = needs a shroud, T = treasure, F = floor exit; the first room is the entrance
+// S = cleared, . = clearable, X = needs a shroud, T = treasure, F = floor exit; the first room is the entrance.
+// U = not revealed and counted as needing a shroud, ? = not revealed and counted as clearable
 function floorOf(rows) {
     const cols = rows[0].length;
     const tiles = [...rows.join('')].map((ch, i) => ({
         cleared: ch === 'S',
         isEntrance: i === 0,
-        needsShroud: ch === 'X',
+        needsShroud: ch === 'X' || ch === 'U',
         isTreasure: ch === 'T',
         isExit: ch === 'F',
-        isUnknown: false,
+        isUnknown: ch === 'U' || ch === '?',
     }));
     return { tiles, cols };
 }
@@ -193,6 +194,25 @@ describe('the labyrinth route is the best one', () => {
         computeLabyrinthPath(tiles, 8);
         expect(reads).toBeGreaterThan(0);
         expect(reads).toBeLessThan(50_000);
+    });
+
+    test('a hidden exit is the exit: it never counts as a room to uncover', () => {
+        const random = randomFrom(9);
+        // The first floor is one where it did: the room beside the exit was entered for "uncovering" the flag
+        const floors = [['SX.S', 'US.S', 'T.X.', '.T.F']];
+        while (floors.length < 150) {
+            const rooms = Array.from({ length: 14 }, () => {
+                const r = random();
+                return r < 0.1 ? 'S' : r < 0.3 ? 'U' : r < 0.45 ? 'T' : r < 0.6 ? 'X' : '.';
+            });
+            floors.push(`S${rooms.join('')}F`.match(/.{4}/g));
+        }
+        for (const rows of floors) {
+            const { tiles, cols } = floorOf(rows);
+            const path = computeLabyrinthPath(tiles, cols);
+            tiles[tiles.length - 1].isUnknown = true;
+            expect({ rows, path: computeLabyrinthPath(tiles, cols) }).toEqual({ rows, path });
+        }
     });
 
     test('more treasure rooms than the exact search takes are still all opened', () => {

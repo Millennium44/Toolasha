@@ -538,6 +538,30 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         expect(pressed).toEqual([]);
     });
 
+    test('the exit is queued unseen: the last room is always the flag, so no wait and no beacon for it', async () => {
+        await history(SKIP_HISTORY());
+        const toExit = () => {
+            labyrinthClearRate.storeShroudStepPlan(SIDE, [], [1, 2, 3, 7, 11, 15], 15);
+            Object.assign(labyrinthClearRate._shroudStepPlan, { drawnForSkip: true, unknownIdx: new Set() });
+        };
+        clear(2, 3, 7, 11);
+        lab.roomData[3][3] = null;
+        toExit();
+        expect(next()).toMatchObject({ kind: 'route', action: 'path', idx: 15, label: 'Next ▸ queue 4,4' });
+        expect(labyrinthClearRate._skipLatch).toBeNull();
+        // The same with the room before it still queued
+        lab.roomData[2][3] = shown();
+        lab.pathData = '[{"x":3,"y":2}]';
+        toExit();
+        expect(next()).toMatchObject({ kind: 'route', idx: 15 });
+        // Any other room nobody has seen still falls back to beacons
+        lab.pathData = '[]';
+        lab.roomData[2][3] = null;
+        toExit();
+        next();
+        expect(labyrinthClearRate._skipLatch?.verdict.code).toBe('stuck');
+    });
+
     test('a route drawn for the other posture is drawn again: when skipping starts, and after a fallback', async () => {
         await history(SKIP_HISTORY());
         reveal(2);
