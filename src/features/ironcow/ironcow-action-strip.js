@@ -290,6 +290,8 @@ class IronBellStrip {
             document.querySelector('[data-mwi-action-bar-widget="run"]') ||
             document.querySelector('div[class*="Header_actionName"]');
         if (!lines.length || !anchor?.parentNode) {
+            // Gone because it no longer applies: it comes back closed. A missing bar is the game remounting it
+            if (!lines.length) this.expanded = false;
             this._removeNode();
             return;
         }
@@ -302,38 +304,70 @@ class IronBellStrip {
         if (anchor.nextSibling !== this.node) anchor.parentNode.insertBefore(this.node, anchor.nextSibling);
         const { shown, lead, folded } = foldLines(lines);
         const touch = lacksHover();
-        const rows = [];
+        const wanted = [];
         for (const line of shown) {
-            const row = this._row(line);
-            rows.push(row);
-            if (line !== lead || !folded.length) continue;
-            row.textContent = `${line.text} ⓘ`;
-            row.title = [line, ...folded]
-                .map((each) => (each === line ? each.title : `${each.text}\n${each.title}`))
-                .filter(Boolean)
-                .join('\n\n');
-            row.style.cursor = touch ? 'pointer' : 'help';
-            if (!touch) continue;
-            row.setAttribute('role', 'button');
-            row.setAttribute('aria-expanded', String(this.expanded));
-            row.addEventListener('click', () => {
-                this.expanded = !this.expanded;
-                this.render();
+            if (line !== lead || !folded.length) {
+                wanted.push(line);
+                continue;
+            }
+            wanted.push({
+                text: `${line.text} ⓘ`,
+                color: line.color,
+                title: [line, ...folded]
+                    .map((each) => (each === line ? each.title : `${each.text}\n${each.title}`))
+                    .filter(Boolean)
+                    .join('\n\n'),
+                cursor: touch ? 'pointer' : 'help',
+                tap: touch,
             });
-            if (this.expanded) rows.push(...folded.map((each) => this._row(each)));
+            if (touch && this.expanded) wanted.push(...folded);
         }
-        this.node.replaceChildren(...rows);
+        this._paint(wanted);
     }
 
     /**
-     * @param {{text: string, color: string, title: string}} line - One line of the strip
+     * Bring the rows up to date in place: replacing one would close the tooltip open on it, and the
+     * folded lines can only be read there.
+     * @param {Array<{text: string, color: string, title: string, cursor?: string, tap?: boolean}>} wanted
+     */
+    _paint(wanted) {
+        wanted.forEach(({ text, color, title, cursor = '', tap = false }, index) => {
+            const row = this.node.children[index] || this.node.appendChild(this._row());
+            if (row.textContent !== text) row.textContent = text;
+            if (row.dataset.color !== color) {
+                row.dataset.color = color;
+                row.style.color = color;
+            }
+            if ((row.getAttribute('title') || '') !== (title || '')) {
+                if (title) row.title = title;
+                else row.removeAttribute('title');
+            }
+            if (row.style.cursor !== cursor) row.style.cursor = cursor;
+            if (!tap) {
+                if (row.hasAttribute('role')) {
+                    row.removeAttribute('role');
+                    row.removeAttribute('aria-expanded');
+                }
+                return;
+            }
+            const expanded = String(this.expanded);
+            if (row.getAttribute('role') !== 'button') row.setAttribute('role', 'button');
+            if (row.getAttribute('aria-expanded') !== expanded) row.setAttribute('aria-expanded', expanded);
+        });
+        while (this.node.children.length > wanted.length) this.node.lastElementChild.remove();
+    }
+
+    /**
+     * An empty row. Its tap handler is attached here, once, and acts only while the row is the one that opens.
      * @returns {HTMLDivElement}
      */
-    _row({ text, color, title }) {
+    _row() {
         const row = document.createElement('div');
-        row.textContent = text;
-        row.style.color = color;
-        if (title) row.title = title;
+        row.addEventListener('click', () => {
+            if (row.getAttribute('role') !== 'button') return;
+            this.expanded = !this.expanded;
+            this.render();
+        });
         return row;
     }
 }

@@ -31,7 +31,14 @@ const PLACEMENTS = [false, true].flatMap((compact) =>
 );
 
 /** Elements that count as occupied space in the left header even though they have children */
-const LEFT_HEADER_BLOCKS = '[class*="Header_communityBuffs"], [class*="QueuedActions_queuedActions"]';
+const LEFT_HEADER_BLOCKS =
+    '[class*="Header_communityBuffs"], [class*="QueuedActions_queuedActions"], #toolasha-equipment-mismatch';
+
+/**
+ * Classes whose arrival can take space the block reaches into: the game's two, and the "not equipped" pill
+ * (by its text span; the pill itself carries only an id), which is the one thing of ours that can sit there
+ */
+const SPACE_TAKERS = ['Header_communityBuffs', 'QueuedActions_queuedActions', 'toolasha-equipment-mismatch-text'];
 
 /**
  * The right edge of whatever the game (or anything else) draws in the left header.
@@ -117,7 +124,7 @@ class MarketOrderTotals {
         });
 
         // Something new in the left header can take the space the block reaches into
-        this.unregisterObstacles = ['Header_communityBuffs', 'QueuedActions_queuedActions'].map((className) =>
+        this.unregisterObstacles = SPACE_TAKERS.map((className) =>
             domObserver.onClass('MarketOrderTotalsSpace', className, () => this.schedulePlacement())
         );
 
@@ -495,6 +502,12 @@ class MarketOrderTotals {
         const header = this.displayElement.closest('[class*="Header_header"]');
         if (!info) return;
         this.headerObserver ||= new ResizeObserver(() => this.schedulePlacement());
+        // The game replaces these (the queued actions box above all); let the old ones go
+        for (const target of this.observed) {
+            if (target.isConnected) continue;
+            this.headerObserver.unobserve(target);
+            this.observed.delete(target);
+        }
         const targets = [
             info,
             info.parentElement,

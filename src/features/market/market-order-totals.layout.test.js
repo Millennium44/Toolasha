@@ -7,14 +7,15 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ listings: [], observed: 0, unobserved: 0 }));
+const game = vi.hoisted(() => ({ listings: [], observed: 0, unobserved: 0, onClass: new Map() }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { on: () => {}, off: () => {}, getMarketListings: () => game.listings },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
-        onClass: () => {
+        onClass: (_name, className, callback) => {
+            game.onClass.set(className, callback);
             game.observed++;
             return () => game.unobserved++;
         },
@@ -71,6 +72,7 @@ function stubRect() {
     if (has('Header_name')) return rect(infoRight - layout.name, 0, layout.name, 19);
     if (has('Header_totalLevel')) return rect(infoRight - layout.lowRow, 23, layout.lowRow, 17);
     if (has('mwi-networth-header')) return rect(infoRight - layout.lowRow, 44, layout.lowRow, 24);
+    if (this.id === 'toolasha-equipment-mismatch') return rect(LEFT + layout.pillRight - 100, 60, 100, 22);
     if (has('Header_communityBuffs')) return rect(LEFT + layout.buffsRight - 80, 30, 80, 32);
     return rect(0, 0, 0, 0);
 }
@@ -110,7 +112,7 @@ async function show() {
 }
 
 beforeEach(() => {
-    layout = { width: 250, name: 140, lowRow: 102, buffsRight: -4, blockTop: 84 };
+    layout = { width: 250, name: 140, lowRow: 102, buffsRight: -4, blockTop: 84, pillRight: 0 };
     observers = [];
     frames = [];
     game.listings = orders(220_000_000, 367_600_000);
@@ -128,6 +130,9 @@ beforeEach(() => {
             }
             observe(target) {
                 this.targets.add(target);
+            }
+            unobserve(target) {
+                this.targets.delete(target);
             }
             disconnect() {
                 this.targets.clear();
@@ -385,6 +390,70 @@ describe('market order totals - under the avatar', () => {
         expect(block().style.position).toBe('absolute');
         expect(block().style.marginRight).toBe('');
         expect(block().style.alignSelf).toBe('');
+    });
+});
+
+describe('market order totals - changes around it', () => {
+    const run = () => frames.splice(0).forEach((frame) => frame());
+
+    test.each(['Header_communityBuffs', 'QueuedActions_queuedActions', 'toolasha-equipment-mismatch-text'])(
+        'something arriving (%s) places the block again',
+        async (className) => {
+            layout.buffsRight = -60;
+            await show();
+            expect(block().style.top).toBe('0px');
+
+            layout.buffsRight = -4;
+            game.onClass.get(className)();
+            run();
+            expect(block().style.top).toBe('23px');
+        }
+    );
+
+    test('the not-equipped pill takes up the space it covers', async () => {
+        layout.buffsRight = -60;
+        await show();
+        document
+            .querySelector('[class*="Header_leftHeader"]')
+            .insertAdjacentHTML(
+                'beforeend',
+                '<div id="toolasha-equipment-mismatch"><span class="toolasha-equipment-mismatch-text">x</span></div>'
+            );
+        layout.pillRight = -4;
+        game.onClass.get('toolasha-equipment-mismatch-text')();
+        run();
+
+        expect(block().style.top).toBe('23px');
+        expect(observers[0].targets.has(document.getElementById('toolasha-equipment-mismatch'))).toBe(true);
+    });
+
+    test('a node the game replaced is no longer watched', async () => {
+        const buffs = () => document.querySelector('[class*="Header_communityBuffs"]');
+        await show();
+        const old = buffs();
+        old.replaceWith(old.cloneNode(true));
+        resized();
+
+        expect(observers[0].targets.has(old)).toBe(false);
+        expect(observers[0].targets.has(buffs())).toBe(true);
+    });
+
+    test('desktop to phone and back gives the game column its position back each time', async () => {
+        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false });
+        await show();
+        expect(info().style.position).toBe('relative');
+
+        media.mockReturnValue({ matches: true });
+        window.dispatchEvent(new Event('resize'));
+        run();
+        expect(info().style.position).toBe('');
+        expect(block().style.position).toBe('');
+
+        media.mockReturnValue({ matches: false });
+        window.dispatchEvent(new Event('resize'));
+        run();
+        expect(info().style.position).toBe('relative');
+        expect(block().style.position).toBe('absolute');
     });
 });
 

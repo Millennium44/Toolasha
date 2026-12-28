@@ -432,4 +432,45 @@ describe('one line, the rest on hover', () => {
         expect(foldLines([cycle, warning])).toEqual({ shown: [cycle, warning], lead: cycle, folded: [] });
         expect(foldLines([warning])).toEqual({ shown: [warning], lead: null, folded: [] });
     });
+
+    test('a redraw keeps the row nodes, so an open tooltip stays, and one tap still toggles once', () => {
+        game.cap = 2;
+        touch(true);
+        strip.start();
+        const [row] = rows();
+        const title = row.title;
+
+        game.state.coins = 5_000_000;
+        strip.render();
+        strip.render();
+        expect(rows()[0]).toBe(row);
+        expect(row.textContent).toContain('1,550 bells');
+        expect(row.title).not.toBe(title);
+
+        row.click();
+        expect(rows()).toHaveLength(3);
+        expect(rows()[0]).toBe(row);
+        row.click();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('opened lines close when the strip stops applying, but not across a remount of the bar', () => {
+        game.cap = 2;
+        touch(true);
+        strip.start();
+        rows()[0].click();
+
+        document.body.innerHTML = '<div></div>';
+        strip.render();
+        document.body.innerHTML = '<div><div class="Header_actionName_x1">Star Fruit</div></div>';
+        strip.render();
+        expect(rows()).toHaveLength(3);
+
+        const running = game.actions;
+        game.actions = [action(1, '/actions/cheesesmithing/cheese')];
+        strip.render();
+        game.actions = running;
+        strip.render();
+        expect(rows()).toHaveLength(1);
+    });
 });
