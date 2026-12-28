@@ -178,14 +178,14 @@ describe('every way it ends', () => {
             talismanRow(1, [line('melee_evasion', 1), line('melee_accuracy', 1)], { pendingModifiers: pending })
         );
         pick(0, M('ability_damage'), 3);
-        expect(moveText()).toBe('Use New Roll: it meets the target.');
+        expect(moveText()).toBe('Take New Roll: it meets the target.');
 
         feature.disable();
         const current = [line('ability_damage', 2), line('melee_accuracy', 6)];
         const worse = [line('melee_evasion', 1), line('melee_accuracy', 1)];
         openWindow(talismanRow(2, current, { pendingModifiers: worse }));
         pick(0, M('ability_damage'), 3);
-        expect(moveText()).toBe('Keep Current: the new roll is not better.');
+        expect(moveText()).toBe('Discard New Roll: the new roll is not better.');
     });
 
     test('one type twice counts once, so it is a target, not an impossible one', () => {

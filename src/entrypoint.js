@@ -2296,6 +2296,14 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'talismanRollButtonNames',
+            name: 'Talisman Roll Button Names',
+            category: 'UI',
+            module: UI.talismanRollButtons,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'talismanRerollAdvisor',
             name: 'Talisman Reroll Advisor',
             category: 'UI',

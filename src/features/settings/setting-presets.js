@@ -469,6 +469,7 @@ export const LEFT_OUT = {
     skillingOptimizer_talismans: 'needs talismans the player may not have; a preset leaves it as it is',
     combatSim_talismanLineRanking: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanWindowValues: 'needs talismans the player may not have; a preset leaves it as it is',
+    talismanRollButtonNames: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanRerollAdvisor: 'needs talismans the player may not have; a preset leaves it as it is',
     loadoutTalismanCheck: 'needs talismans the player may not have; a preset leaves it as it is',
     guildTrialTmAbilities: 'needs TrialMaxxing, which the player may not have; a preset leaves it as it is',

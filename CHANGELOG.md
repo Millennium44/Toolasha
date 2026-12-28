@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Clearer names on the talisman reroll buttons
+
+With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
+
 ### Combat Sim says Current Gear after Reset to Me
 
 After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
