@@ -73,6 +73,7 @@ vi.mock('../market/estimated-listing-age.js', () => ({
     default: { cachedBookSide: (hrid, level) => world.books[`${hrid}:${level}`] ?? null },
 }));
 vi.mock('../market/alchemy-instead-of-buying.js', () => ({
+    sourceSupply: () => null,
     GOLD_RATE_SETTING: 'actionPanel_craftingPlanGoldPerHour',
     pricingSignature: () => world.mode,
     itemAlchemyActions: (hrid) => (world.alchemy[hrid] ? ['transmute'] : []),

@@ -119,6 +119,7 @@ vi.mock('./profit-calculator.js', () => ({
     },
 }));
 vi.mock('./alchemy-instead-of-buying.js', () => ({
+    sourceSupply: () => null,
     GOLD_RATE_SETTING: 'actionPanel_craftingPlanGoldPerHour',
     pricingSignature: () => 'pricing',
 }));
