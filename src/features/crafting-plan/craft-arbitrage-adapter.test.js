@@ -52,7 +52,11 @@ vi.mock('../../utils/action-context.js', () => {
     const mod = {
         resolveActionContext: () => ({ equipment: SKILL_GEAR, drinks: [] }),
     };
-    return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
+    return {
+        ...mod,
+        withSharedActionContexts: (fn) => fn(),
+        resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid),
+    };
 });
 
 vi.mock('../../utils/action-calculator.js', () => ({

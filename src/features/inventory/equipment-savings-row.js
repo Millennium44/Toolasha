@@ -74,6 +74,7 @@ import { patientTickPrice } from '../../utils/patient-tick.js';
 import { itemRequirementHtml } from '../../utils/item-requirements.js';
 import { getItemHridFromName } from '../../utils/game-lookups.js';
 import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
+import { withSharedActionContexts } from '../../utils/action-context.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
@@ -226,6 +227,15 @@ const editing = {
 /** Whether `state` holds the list as last read back; false while a read is under way and after a reset */
 let targetsLoaded = false;
 
+/**
+ * The tile's last finished costing, and the run working out the next one. See {@link tilePlanFor}. Declared up
+ * here because the module's own first `reload()` drops them.
+ */
+let tileKept = null;
+let tileRun = null;
+/** Bumped when a run fails, so the tile's `version()` moves and the error is met again by a draw */
+let tileFailures = 0;
+
 // Kept asking until the database opens: it is opened after the libraries are
 // evaluated, so a read at module scope always returns the default and the list
 // looks like it forgot everything. It waits for a character too: gear targets
@@ -236,6 +246,7 @@ let targetsLoaded = false;
 // key lose each other's edits, so there is only the one.
 async function reload() {
     targetsLoaded = false;
+    dropTilePlan();
     try {
         const saved = await loadSavingsRecord();
         // `undefined` means a later reload() — for a character switched to
@@ -358,7 +369,8 @@ function inPass(pass) {
     passDepth++;
     if (passDepth === 1) passMemo = new Map();
     try {
-        return pass();
+        // The gear and teas of each skill cannot move inside the pass either, and the planner asks thousands of times
+        return withSharedActionContexts(pass);
     } finally {
         passDepth--;
         if (!passDepth) passMemo = null;
@@ -904,6 +916,7 @@ export function selectTarget(key) {
  */
 export function resetEquipmentSavings() {
     targetsLoaded = false;
+    dropTilePlan();
     editing.itemHrid = '';
     editing.itemSearch = '';
     editing.enhancementLevel = 0;
@@ -2879,121 +2892,131 @@ function costEveryTarget() {
     const coins = spendable();
     const perDay = incomePerDay();
 
-    const targets = Object.entries(state.targets).map(([key, target]) => {
-        const itemHrid = target.itemHrid || key;
-        const enhancementLevel = target.enhancementLevel || 0;
-        const {
-            cost: routeCost,
-            realCost: routeRealCost,
-            route,
-            mirrorBuild,
-            routes,
-            pin,
-            pinNote,
-            ask,
-            fromShop,
-            crafted,
-            recipe,
-            enhancing,
-            fromLevel,
-            ownsBase: holdsBase,
-            ladder,
-            direct,
-            mode,
-            enhanceSource,
-            upgradeBaseLevel,
-            upgradeBaseAcquisition,
-            wornConsumed,
-            start,
-            passedOver,
-        } = costOf(itemHrid, enhancementLevel, {
-            pin: routePinOf(target),
-            ladder: target.mode === 'ladder',
-            preference: routePreference(),
-        });
-
-        const worn = wornRivalOf(itemHrid);
-        const wornBid = wornTradeIn(worn);
-
-        // Got it, bought, crafted or enhanced to at least the level wanted: nothing is left to save for,
-        // whatever the route would cost now (a listed copy is not held; a worn one is)
-        const heldLevel = highestOwnedLevel(itemHrid);
-        const done = heldLevel !== null && heldLevel >= enhancementLevel;
-        const cost = done ? 0 : routeCost;
-        const realCost = done ? 0 : routeRealCost;
-
-        // An advisor's figure is only a reference: it was frozen when Watch was pressed, and it
-        // ignored the route chip. Every card is costed here, live, along its route
-        const quoted = Number.isFinite(target.quotedCost) ? target.quotedCost : null;
-        const progress = savingsProgress(cost, coins);
-
-        return {
-            key,
-            itemHrid,
-            name: nameOf(itemHrid),
-            enhancementLevel,
-            ask,
-            // The price is a shop line's, not the book's
-            fromShop: Boolean(fromShop),
-            crafted,
-            enhancing: Boolean(enhancing),
-            // Whose enhancing stats the derived figure was run on, for the card
-            // to name beside it — null on a target that runs no sweep
-            enhanceSource: enhanceSource || null,
-            ownsBase: Boolean(holdsBase),
-            fromLevel: fromLevel || 0,
-            ladder: ladder || null,
-            direct: direct ?? null,
-            // Which of the two paths every figure below is counted along
-            mode: mode || 'direct',
-            recipe,
-            // Which listing the craft's base was costed at, so the Missing Mats
-            // button opens that one rather than always the +0
-            upgradeBaseLevel: upgradeBaseLevel || 0,
-            upgradeBaseAcquisition,
-            wornConsumed: Boolean(wornConsumed),
-            // The copy the chosen route starts from, on a route that starts from another copy
-            start: start || null,
-            // A cheaper way left to the player, or null
-            passedOver: passedOver || null,
-            // The item is already in hand at this level or better
-            done,
-            noSell: targetNoSell(itemHrid, enhancementLevel),
-            ownNoSell: target.noSell !== undefined,
-            worn: worn
-                ? {
-                      ...worn,
-                      name: nameOf(worn.itemHrid),
-                      bid: wornBid,
-                      offHandName: worn.alsoDisplaced ? nameOf(worn.alsoDisplaced.itemHrid) : null,
-                  }
-                : null,
-            // Coins to find: what the bar, the countdown, the sort and the totals fill against
-            cost,
-            // The cost with the sale value of any owned copy a route consumes counted in. Only
-            // choosing between routes reads it
-            realCost,
-            // The route the figure is counted along, one of ROUTE_IDS
-            // (null when unpriced)
-            route,
-            // Every route that applies, each with its cash and real cost and the chosen one marked
-            routes,
-            // The route the card is pinned to (null = Auto), and why a pin is not in force
-            pin: pin || null,
-            pinNote,
-            // The priced build whether or not it won, for the card to name or offer
-            mirrorBuild: mirrorBuild || null,
-            // The advisor's figure from when the card was added, shown beside the live one
-            quotedCost: quoted,
-            quotedFrom: quoted === null ? '' : target.quotedFrom || '',
-            ...progress,
-            seconds: timeToAffordSeconds(progress.needed, perDay),
-        };
-    });
+    const targets = Object.entries(state.targets).map(([key, target]) => costTarget(key, target, coins, perDay));
 
     // Nearest to done first: that is the next thing that happens, and the only
     // entry you might act on today
     return orderTargets(targets);
+}
+
+/**
+ * One watched target, costed along its route and measured against your coins.
+ * @param {string} key - Its key on the list
+ * @param {Object} target - As stored
+ * @param {number} coins - {@link spendable}
+ * @param {number|null} perDay - {@link incomePerDay}
+ * @returns {Object} One entry of `watchedTargets`
+ */
+function costTarget(key, target, coins, perDay) {
+    const itemHrid = target.itemHrid || key;
+    const enhancementLevel = target.enhancementLevel || 0;
+    const {
+        cost: routeCost,
+        realCost: routeRealCost,
+        route,
+        mirrorBuild,
+        routes,
+        pin,
+        pinNote,
+        ask,
+        fromShop,
+        crafted,
+        recipe,
+        enhancing,
+        fromLevel,
+        ownsBase: holdsBase,
+        ladder,
+        direct,
+        mode,
+        enhanceSource,
+        upgradeBaseLevel,
+        upgradeBaseAcquisition,
+        wornConsumed,
+        start,
+        passedOver,
+    } = costOf(itemHrid, enhancementLevel, {
+        pin: routePinOf(target),
+        ladder: target.mode === 'ladder',
+        preference: routePreference(),
+    });
+
+    const worn = wornRivalOf(itemHrid);
+    const wornBid = wornTradeIn(worn);
+
+    // Got it, bought, crafted or enhanced to at least the level wanted: nothing is left to save for,
+    // whatever the route would cost now (a listed copy is not held; a worn one is)
+    const heldLevel = highestOwnedLevel(itemHrid);
+    const done = heldLevel !== null && heldLevel >= enhancementLevel;
+    const cost = done ? 0 : routeCost;
+    const realCost = done ? 0 : routeRealCost;
+
+    // An advisor's figure is only a reference: it was frozen when Watch was pressed, and it
+    // ignored the route chip. Every card is costed here, live, along its route
+    const quoted = Number.isFinite(target.quotedCost) ? target.quotedCost : null;
+    const progress = savingsProgress(cost, coins);
+
+    return {
+        key,
+        itemHrid,
+        name: nameOf(itemHrid),
+        enhancementLevel,
+        ask,
+        // The price is a shop line's, not the book's
+        fromShop: Boolean(fromShop),
+        crafted,
+        enhancing: Boolean(enhancing),
+        // Whose enhancing stats the derived figure was run on, for the card
+        // to name beside it — null on a target that runs no sweep
+        enhanceSource: enhanceSource || null,
+        ownsBase: Boolean(holdsBase),
+        fromLevel: fromLevel || 0,
+        ladder: ladder || null,
+        direct: direct ?? null,
+        // Which of the two paths every figure below is counted along
+        mode: mode || 'direct',
+        recipe,
+        // Which listing the craft's base was costed at, so the Missing Mats
+        // button opens that one rather than always the +0
+        upgradeBaseLevel: upgradeBaseLevel || 0,
+        upgradeBaseAcquisition,
+        wornConsumed: Boolean(wornConsumed),
+        // The copy the chosen route starts from, on a route that starts from another copy
+        start: start || null,
+        // A cheaper way left to the player, or null
+        passedOver: passedOver || null,
+        // The item is already in hand at this level or better
+        done,
+        noSell: targetNoSell(itemHrid, enhancementLevel),
+        ownNoSell: target.noSell !== undefined,
+        worn: worn
+            ? {
+                  ...worn,
+                  name: nameOf(worn.itemHrid),
+                  bid: wornBid,
+                  offHandName: worn.alsoDisplaced ? nameOf(worn.alsoDisplaced.itemHrid) : null,
+              }
+            : null,
+        // Coins to find: what the bar, the countdown, the sort and the totals fill against
+        cost,
+        // The cost with the sale value of any owned copy a route consumes counted in. Only
+        // choosing between routes reads it
+        realCost,
+        // The route the figure is counted along, one of ROUTE_IDS
+        // (null when unpriced)
+        route,
+        // Every route that applies, each with its cash and real cost and the chosen one marked
+        routes,
+        // The route the card is pinned to (null = Auto), and why a pin is not in force
+        pin: pin || null,
+        pinNote,
+        // The priced build whether or not it won, for the card to name or offer
+        mirrorBuild: mirrorBuild || null,
+        // The advisor's figure from when the card was added, shown beside the live one
+        quotedCost: quoted,
+        quotedFrom: quoted === null ? '' : target.quotedFrom || '',
+        ...progress,
+        seconds: timeToAffordSeconds(progress.needed, perDay),
+    };
 }
 
 /** @returns {Object} The whole list against your coins */
@@ -3007,7 +3030,15 @@ export function everything() {
  * @returns {Object} Same shape as `everything`
  */
 function costEverything() {
-    const targets = watchedTargets();
+    return totalUp(watchedTargets());
+}
+
+/**
+ * The goals beside the gear, and the totals over all of it.
+ * @param {Array<Object>} targets - As `watchedTargets` returns them
+ * @returns {Object} Same shape as `everything`
+ */
+function totalUp(targets) {
     const abilities = watchedAbilityGoals();
     const houses = watchedHouseGoals();
     // A level already reached is not part of what is left to save for, and
@@ -3032,6 +3063,177 @@ function costEverything() {
         ...progress,
         seconds: timeToAffordSeconds(progress.needed, incomePerDay()),
     };
+}
+
+/** A tile figure not seen current for this long is redone in one go rather than waited for */
+const TILE_STALE_LIMIT_MS = 3000;
+
+/**
+ * A run's task takes steps until this much time is spent. One step per task left a long list in so many tasks that
+ * steady game events restarted it until it was costed in one go.
+ */
+const TILE_SLICE_MS = 8;
+
+/** How often a run may start over before it is finished in one go */
+const TILE_RESTART_LIMIT = 3;
+
+/**
+ * Everything the tile's figures are read from, summarised. The counter covers the game, the market and the
+ * settings; the buff version the gear, teas and loadouts; the minute the income trend's drift and whatever
+ * none of those report.
+ * @returns {string}
+ */
+function planStamp() {
+    return [
+        dataManager.getCurrentCharacterId?.() ?? '',
+        gameRevision,
+        dataManager.getBuffStateVersion?.() ?? '',
+        Math.floor(Date.now() / 60_000),
+        listStamp(),
+        // The profit mode, the base-crafting setting and the custom prices all move the run's cost
+        pricingStamp(),
+    ].join('|');
+}
+
+/** Forget the tile's costing and stop any run: a character switch, a disable, a reset */
+function dropTilePlan() {
+    cancelTileRun();
+    tileKept = null;
+}
+
+function cancelTileRun() {
+    if (tileRun) clearTimeout(tileRun.timer);
+    tileRun = null;
+}
+
+/**
+ * @param {string} stamp - The {@link planStamp} the plan was worked out under
+ * @param {Object} plan - As `everything` returns it
+ * @returns {Object} The plan
+ */
+function keepTilePlan(stamp, plan) {
+    tileKept = {
+        stamp,
+        plan,
+        list: listStamp(),
+        who: dataManager.getCurrentCharacterId?.() ?? null,
+        currentAt: Date.now(),
+    };
+    return plan;
+}
+
+/**
+ * Note that the kept plan is still current. The overlay asks the tile's `version()` every tick and draws only
+ * when it moves, so this is how an unchanged plan is told from one nothing has looked at.
+ * @param {string} stamp - {@link planStamp} now
+ */
+function seeTilePlan(stamp) {
+    if (tileKept?.stamp === stamp) tileKept.currentAt = Date.now();
+}
+
+/**
+ * The plan the tile draws now.
+ *
+ * Costing a long list in one go froze the page, and nearly every game event asks for it again. So when the game
+ * has moved, the tile keeps showing its last finished plan and works the next one out a target per task
+ * ({@link stepTileRun}), then draws it whole. It is costed here and now when there is nothing to show meanwhile:
+ * the first draw, another character, a list or switch the player just changed, or a plan last seen current too
+ * long ago (a run that has fallen behind, or a tile nothing has been drawing).
+ * `everything()` itself is unchanged for every other caller.
+ *
+ * @param {HTMLElement} container - The tile, redrawn when a run finishes
+ * @returns {Object} As `everything` returns it
+ */
+function tilePlanFor(container) {
+    const stamp = planStamp();
+    const kept = tileKept;
+    const usable = kept && kept.who === (dataManager.getCurrentCharacterId?.() ?? null) && kept.list === listStamp();
+
+    if (usable && kept.stamp === stamp) {
+        cancelTileRun();
+        seeTilePlan(stamp);
+        return kept.plan;
+    }
+    if (usable && Date.now() - kept.currentAt < TILE_STALE_LIMIT_MS) {
+        startTileRun(container);
+        return kept.plan;
+    }
+    cancelTileRun();
+    return keepTilePlan(stamp, everything());
+}
+
+/** @param {HTMLElement} container - The tile to draw the finished plan into */
+function startTileRun(container) {
+    if (tileRun) {
+        tileRun.container = container;
+        return;
+    }
+    tileRun = { container, restarts: 0, stamp: null, timer: null };
+    tileRun.timer = setTimeout(stepTileRun, 0, tileRun);
+}
+
+/**
+ * One task of a tile run: steps until {@link TILE_SLICE_MS} is spent or the plan is drawn.
+ * @param {Object} run - The run this task belongs to
+ */
+function stepTileRun(run) {
+    if (tileRun !== run) return;
+    try {
+        const began = performance.now();
+        do {
+            if (advanceTileRun(run)) return;
+        } while (performance.now() - began < TILE_SLICE_MS);
+        run.timer = setTimeout(stepTileRun, 0, run);
+    } catch (error) {
+        console.error('[EquipmentSavings] Costing the watched list failed:', error);
+        dropTilePlan();
+        tileFailures++;
+    }
+}
+
+/**
+ * One step of a tile run: the income, then one target, then the totals. Anything the figures are read from having
+ * moved since the run began throws its work away, so a plan never mixes two states.
+ * @param {Object} run - The run
+ * @returns {boolean} Whether the run is over
+ */
+function advanceTileRun(run) {
+    const stamp = planStamp();
+    if (stamp !== run.stamp) {
+        if (run.stamp !== null && ++run.restarts > TILE_RESTART_LIMIT) {
+            finishTileRun(run, stamp, everything());
+            return true;
+        }
+        Object.assign(run, { stamp, entries: Object.entries(state.targets), costed: [], income: null });
+    }
+
+    // One income for every figure of the plan, as one pass has
+    const withIncome = (work) =>
+        inPass(() => {
+            passMemo.set('incomeEstimate', run.income);
+            return work();
+        });
+
+    if (!run.income) {
+        run.income = inPass(incomeEstimate);
+    } else if (run.costed.length < run.entries.length) {
+        const [key, target] = run.entries[run.costed.length];
+        run.costed.push(withIncome(() => costTarget(key, target, spendable(), incomePerDay())));
+    } else {
+        finishTileRun(
+            run,
+            stamp,
+            withIncome(() => totalUp(orderTargets(run.costed)))
+        );
+        return true;
+    }
+    return false;
+}
+
+function finishTileRun(run, stamp, plan) {
+    tileRun = null;
+    keepTilePlan(stamp, plan);
+    drawTile(run.container, plan);
 }
 
 /**
@@ -5598,144 +5800,144 @@ registerRow({
     name: 'Equipment Watch',
     defaultSize: { width: 240, height: 46 },
     /**
-     * What this tile would draw from, in three cheap reads.
+     * What this tile would draw from, in a few cheap reads: {@link planStamp} and the sprite sheets.
      *
-     * The list itself, the game's own revision counter, and a minute bucket.
-     * The bucket is the honest way to cover the one input the other two cannot:
-     * the arrival estimate divides the shortfall by an income, and the net worth
-     * trend that stands in for combat income is measured over a rolling window,
-     * so its slope drifts with the clock rather than with any event. Bucketing
-     * to the minute bounds that drift at a minute on a figure drawn as "3d" or
-     * "5h" — and leaves an idle tile drawing once a minute instead of sixty
-     * times. Everything that can move faster than that (a price, a coin, a piece
-     * of gear, a level, an edit to the list) moves the other two immediately.
+     * The minute bucket in the stamp is the honest way to cover the one input the
+     * rest cannot: the arrival estimate divides the shortfall by an income, and
+     * the net worth trend that stands in for combat income is measured over a
+     * rolling window, so its slope drifts with the clock rather than with any
+     * event. Bucketing to the minute bounds that drift at a minute on a figure
+     * drawn as "3d" or "5h", and leaves an idle tile drawing once a minute.
      */
     version: () => {
         if (!savingForAnything()) return 'blank';
+        const stamp = planStamp();
+        seeTilePlan(stamp);
         // The sprite sheets too: an icon drawn before the game has loaded one is
         // a spacer, and the sheet turning up a second later changes nothing else
-        return [
-            gameRevision,
-            Math.floor(Date.now() / 60_000),
-            listStamp(),
-            spriteUrl('items'),
-            spriteUrl('skills'),
-            // The profit mode, the base-crafting setting and the custom prices all move the run's cost
-            pricingStamp(),
-        ].join('|');
+        return [stamp, spriteUrl('items'), spriteUrl('skills'), tileFailures].join('|');
     },
     render: (container) => {
         // Asked before `everything()` rather than after it: an empty tile that
         // resolves a loadout to find out it is empty is the expensive case for
         // the player who has never opened this feature at all
-        if (!savingForAnything()) return blank(container);
-
-        const plan = everything();
-        if (!plan.targets.length && !plan.abilities.length && !plan.houses.length) return blank(container);
-
-        // Gear and levels together: the tile answers "what is next", and a level
-        // you are three days from is the answer as readily as a sword is
-        const entries = [...plan.targets, ...plan.abilities, ...plan.houses];
-
-        // The pinned one if the eye has picked one, and otherwise the nearest,
-        // because that is the next thing that happens. The pin matters: the
-        // thing somebody is saving for is often not the cheapest, and a tile
-        // that always shows the cheapest cannot be told otherwise.
-        const pinned = entries.find((target) => target.key === state.selected && target.cost !== null);
-        const next =
-            pinned ||
-            entries
-                .filter((target) => target.cost !== null && !target.affordable)
-                .sort((a, b) => a.needed - b.needed)[0];
-        const shown = next || plan;
-        // With nothing left to name but unpriced entries, the sum of the rest is not the list: neither
-        // "All affordable" nor a full bar can be said of a list holding something nobody has priced
-        const unpriced = !next && plan.unpriced > 0;
-
-        // Two lines: the piece and the figures, then a bar under them. The bar is
-        // what a savings tile is for — a figure says where you are and a bar says
-        // it at a glance, which is all a tile has time for.
-        container.replaceChildren();
-        Object.assign(container.style, {
-            display: 'flex',
-            flexDirection: 'column',
-            // From the top, level with the first line of the tile beside it
-            justifyContent: 'flex-start',
-            gap: '3px',
-            lineHeight: '1.3',
-            overflow: 'hidden',
-        });
-
-        const top = document.createElement('div');
-        drawLine(top, [
-            shown.house
-                ? { icon: shown.skill, sheet: 'skills', size: 18 }
-                : shown.itemHrid
-                  ? { icon: shown.itemHrid, size: 18 }
-                  : { text: '\u{1F3AF}', color: ROW_COLORS.dim },
-            {
-                // With the enhancement, because a Plate Body and a Plate Body +10
-                // are different purchases at very different prices, and the tile
-                // naming only the first is naming the wrong one
-                text: next
-                    ? `${next.name}${next.enhancementLevel ? ` +${next.enhancementLevel}` : ''}`
-                    : unpriced
-                      ? `${plan.unpriced} unpriced`
-                      : 'All affordable',
-                color: next ? ROW_COLORS.gold : unpriced ? ROW_COLORS.dim : ROW_COLORS.good,
-                bold: true,
-                ellipsis: true,
-            },
-            // A pinned target you can already afford shows "0" and "0s" if it is
-            // treated like one you are still saving for, which reads as broken
-            // rather than as done
-            next?.affordable
-                ? { text: 'Affordable', color: ROW_COLORS.good, push: true }
-                : next
-                  ? { text: formatKMB(next.needed), color: ROW_COLORS.neutral, push: true }
-                  : unpriced
-                    ? null
-                    : { text: formatKMB(plan.cost), color: ROW_COLORS.good, push: true },
-            next && !next.affordable && next.seconds !== null
-                ? { text: shortDuration(next.seconds), color: ROW_COLORS.gold }
-                : null,
-        ]);
-        container.appendChild(top);
-
-        const fraction = next ? next.fraction : unpriced ? null : plan.fraction;
-        if (fraction !== null && fraction !== undefined) {
-            const line = document.createElement('div');
-            Object.assign(line.style, { display: 'flex', alignItems: 'center', gap: '6px' });
-            line.appendChild(progressBar(fraction));
-
-            const percent = document.createElement('span');
-            percent.textContent = `${(fraction * 100).toFixed(1)}%`;
-            Object.assign(percent.style, {
-                color: fraction >= 1 ? ROW_COLORS.good : ROW_COLORS.dim,
-                flex: '0 0 auto',
-                fontSize: '90%',
-            });
-            line.appendChild(percent);
-            container.appendChild(line);
+        if (!savingForAnything()) {
+            dropTilePlan();
+            return blank(container);
         }
 
-        container.title =
-            (next
-                ? `${next.name}${next.enhancementLevel ? ` +${next.enhancementLevel}` : ''} ` +
-                  `${pinned ? 'is pinned' : 'is the nearest'}: ` +
-                  (next.affordable
-                      ? `affordable now at ${formatWithSeparator(Math.round(next.cost))}.`
-                      : `${formatWithSeparator(Math.round(next.needed))} to go of ` +
-                        `${formatWithSeparator(Math.round(next.cost))}.`)
-                : unpriced
-                  ? 'Nothing priced on the list is still to be saved for; the rest has no price to compare.'
-                  : 'Everything on the list is affordable now.') +
-            `\n${plan.targets.length} pieces` +
-            (plan.abilities.length ? `, ${plan.abilities.length} ability levels` : '') +
-            (plan.houses.length ? `, ${plan.houses.length} house levels` : '') +
-            `, ${formatKMB(plan.cost)} altogether.` +
-            (plan.unpriced ? `\n${plan.unpriced} of them have no market price.` : '') +
-            '\nDouble-click for the whole list.';
+        return drawTile(container, tilePlanFor(container));
     },
     onOpen: () => equipmentSavingsPanel.toggle(),
 });
+
+/**
+ * Draw the tile from a finished plan.
+ * @param {HTMLElement} container - The tile
+ * @param {Object} plan - As `everything` returns it
+ */
+function drawTile(container, plan) {
+    if (!plan.targets.length && !plan.abilities.length && !plan.houses.length) return blank(container);
+
+    // Gear and levels together: the tile answers "what is next", and a level
+    // you are three days from is the answer as readily as a sword is
+    const entries = [...plan.targets, ...plan.abilities, ...plan.houses];
+
+    // The pinned one if the eye has picked one, and otherwise the nearest,
+    // because that is the next thing that happens. The pin matters: the
+    // thing somebody is saving for is often not the cheapest, and a tile
+    // that always shows the cheapest cannot be told otherwise.
+    const pinned = entries.find((target) => target.key === state.selected && target.cost !== null);
+    const next =
+        pinned ||
+        entries.filter((target) => target.cost !== null && !target.affordable).sort((a, b) => a.needed - b.needed)[0];
+    const shown = next || plan;
+    // With nothing left to name but unpriced entries, the sum of the rest is not the list: neither
+    // "All affordable" nor a full bar can be said of a list holding something nobody has priced
+    const unpriced = !next && plan.unpriced > 0;
+
+    // Two lines: the piece and the figures, then a bar under them. The bar is
+    // what a savings tile is for — a figure says where you are and a bar says
+    // it at a glance, which is all a tile has time for.
+    container.replaceChildren();
+    Object.assign(container.style, {
+        display: 'flex',
+        flexDirection: 'column',
+        // From the top, level with the first line of the tile beside it
+        justifyContent: 'flex-start',
+        gap: '3px',
+        lineHeight: '1.3',
+        overflow: 'hidden',
+    });
+
+    const top = document.createElement('div');
+    drawLine(top, [
+        shown.house
+            ? { icon: shown.skill, sheet: 'skills', size: 18 }
+            : shown.itemHrid
+              ? { icon: shown.itemHrid, size: 18 }
+              : { text: '\u{1F3AF}', color: ROW_COLORS.dim },
+        {
+            // With the enhancement, because a Plate Body and a Plate Body +10
+            // are different purchases at very different prices, and the tile
+            // naming only the first is naming the wrong one
+            text: next
+                ? `${next.name}${next.enhancementLevel ? ` +${next.enhancementLevel}` : ''}`
+                : unpriced
+                  ? `${plan.unpriced} unpriced`
+                  : 'All affordable',
+            color: next ? ROW_COLORS.gold : unpriced ? ROW_COLORS.dim : ROW_COLORS.good,
+            bold: true,
+            ellipsis: true,
+        },
+        // A pinned target you can already afford shows "0" and "0s" if it is
+        // treated like one you are still saving for, which reads as broken
+        // rather than as done
+        next?.affordable
+            ? { text: 'Affordable', color: ROW_COLORS.good, push: true }
+            : next
+              ? { text: formatKMB(next.needed), color: ROW_COLORS.neutral, push: true }
+              : unpriced
+                ? null
+                : { text: formatKMB(plan.cost), color: ROW_COLORS.good, push: true },
+        next && !next.affordable && next.seconds !== null
+            ? { text: shortDuration(next.seconds), color: ROW_COLORS.gold }
+            : null,
+    ]);
+    container.appendChild(top);
+
+    const fraction = next ? next.fraction : unpriced ? null : plan.fraction;
+    if (fraction !== null && fraction !== undefined) {
+        const line = document.createElement('div');
+        Object.assign(line.style, { display: 'flex', alignItems: 'center', gap: '6px' });
+        line.appendChild(progressBar(fraction));
+
+        const percent = document.createElement('span');
+        percent.textContent = `${(fraction * 100).toFixed(1)}%`;
+        Object.assign(percent.style, {
+            color: fraction >= 1 ? ROW_COLORS.good : ROW_COLORS.dim,
+            flex: '0 0 auto',
+            fontSize: '90%',
+        });
+        line.appendChild(percent);
+        container.appendChild(line);
+    }
+
+    container.title =
+        (next
+            ? `${next.name}${next.enhancementLevel ? ` +${next.enhancementLevel}` : ''} ` +
+              `${pinned ? 'is pinned' : 'is the nearest'}: ` +
+              (next.affordable
+                  ? `affordable now at ${formatWithSeparator(Math.round(next.cost))}.`
+                  : `${formatWithSeparator(Math.round(next.needed))} to go of ` +
+                    `${formatWithSeparator(Math.round(next.cost))}.`)
+            : unpriced
+              ? 'Nothing priced on the list is still to be saved for; the rest has no price to compare.'
+              : 'Everything on the list is affordable now.') +
+        `\n${plan.targets.length} pieces` +
+        (plan.abilities.length ? `, ${plan.abilities.length} ability levels` : '') +
+        (plan.houses.length ? `, ${plan.houses.length} house levels` : '') +
+        `, ${formatKMB(plan.cost)} altogether.` +
+        (plan.unpriced ? `\n${plan.unpriced} of them have no market price.` : '') +
+        '\nDouble-click for the whole list.';
+}
