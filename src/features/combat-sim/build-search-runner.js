@@ -23,6 +23,7 @@ import {
     confirmUpgradeBudgetPlan,
     newlyEstimatedCosts,
 } from './upgrade-advisor.js';
+import { settleTalismans } from './build-moves-talismans.js';
 import { BUILD_SEARCH_LIMITS, EXTRAS_SHARE, provenBetter, searchBuild, searchExtras } from './build-search.js';
 import { pairedDiff } from './trigger-tuning.js';
 import { classifyVerdict } from './verify-runner.js';
@@ -495,8 +496,10 @@ export async function runBuildSearch(params) {
         if (answer.extras.stopped || !more.path.length) return { ...answer };
 
         onProgress?.({ stage: 'confirm' });
+        // Checked as it will be shown: which empty slot a talisman was found in changes nothing
+        const chosen = settleTalismans(more.build, base, params.gameData);
         answer.verifyHours += seeds * hours;
-        const [next] = await verifyBuilds({ builds: [more.build], metricsOf, objective, seeds, hours, firstSeed });
+        const [next] = await verifyBuilds({ builds: [chosen], metricsOf, objective, seeds, hours, firstSeed });
         if (signal.aborted) {
             answer.extras.stopped = true;
             return { ...answer };
@@ -505,13 +508,13 @@ export async function runBuildSearch(params) {
         if (!next || ![result, result === worn ? rival : result].every((other) => confirmedOver(next, other))) {
             return { ...answer };
         }
-        const found2 = figure(next, more.build, extraCostOf);
+        const found2 = figure(next, chosen, extraCostOf);
         judged(next);
         answer.path = [...(answer.shown === 'search' ? answer.path : []), ...more.path];
         answer.shown = 'search';
         answer.ending = 'better';
-        answer.build = structuredClone(more.build);
-        answer.candidate = structuredClone(more.build);
+        answer.build = structuredClone(chosen);
+        answer.candidate = structuredClone(chosen);
         answer.figures = { ...answer.figures, search: found2 };
     } catch (error) {
         console.error('[BuildSearch] Trying talismans and belts failed:', error);

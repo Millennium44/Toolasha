@@ -447,3 +447,39 @@ describe('the changes tried after the search', () => {
         expect(run.extras).toBeNull();
     });
 });
+
+describe('where a found talisman is said to go', () => {
+    const BELT = '/equipment_types/belt';
+    const gameData = {
+        itemDetailMap: { '/items/made_up_belt': { equipmentDetail: { combatStats: { talismanSlots: 3 } } } },
+    };
+    const slotted = (slotIndex, name) => ({ slotIndex, modifiers: [{ hrid: name, grade: 1 }] });
+    const wearing = (id, ...talismans) => ({
+        ...build(id),
+        equipment: { [BELT]: { hrid: '/items/made_up_belt' } },
+        talismans,
+    });
+    const at = (dto) => dto.talismans.map((t) => `${t.slotIndex}:${t.modifiers[0].hrid}`).join(' ');
+
+    test.each([
+        ['nothing worn, the find in slot 3', [], [slotted(3, 'new')], '1:new'],
+        ['finds in slots 1 and 3', [], [slotted(1, 'new'), slotted(3, 'other')], '1:new 2:other'],
+        ['slot 1 worn, the find in slot 3', [slotted(1, 'own')], [slotted(1, 'own'), slotted(3, 'new')], '1:own 2:new'],
+        ['the own one stays in slot 2', [slotted(2, 'own')], [slotted(2, 'own'), slotted(3, 'new')], '1:new 2:own'],
+        ['one put in place of another stays', [slotted(2, 'own')], [slotted(2, 'new')], '2:new'],
+    ])('%s', async (_what, worn, found, expected) => {
+        table({ worn: { xp: 100 }, more: { xp: 300 } });
+        const extraSearch = vi.fn(async () => ({
+            build: wearing('more', ...found),
+            path: ['talisman'],
+            leftOut: 0,
+            simHours: 0,
+        }));
+        const run = await runBuildSearch(
+            params({ base: wearing('worn', ...worn), gameData, extraMoves: [to('more')], extraSearch })
+        );
+        expect(run.shown).toBe('search');
+        expect(at(run.build)).toBe(expected);
+        expect(run.candidate).toEqual(run.build);
+    });
+});

@@ -139,6 +139,30 @@ export function tidyTalismans(build, start, gameData) {
 }
 
 /**
+ * A found build with what was put into slots empty before moved down to the lowest of those slots. A pair move fills
+ * the first slot its belt adds, which would read as if that slot mattered; the engine asks only how many slots the
+ * belt opens and what is in them (`engine/talisman-combat.js`). A record the starting build had where it is stays, and
+ * so do those past the belt's slots.
+ * @param {Object} build - Left as it is
+ * @param {Object} start - The build searched from
+ * @param {Object} gameData
+ * @returns {Object} A copy, or `build` when nothing moves
+ */
+export function settleTalismans(build, start, gameData) {
+    const slots = beltSlotsOf(build, gameData);
+    const held = new Set(lined(start.talismans).map((t) => t.slotIndex));
+    const free = Array.from({ length: slots }, (_, i) => i + 1).filter((slot) => !held.has(slot));
+    const put = lined(build.talismans)
+        .filter((t) => free.includes(t.slotIndex))
+        .sort((a, b) => a.slotIndex - b.slotIndex);
+    if (put.every((t, i) => t.slotIndex === free[i])) return build;
+    const settled = put.map((t, i) => ({ ...t, slotIndex: free[i] }));
+    const taken = new Set(settled.map((t) => t.slotIndex));
+    const rest = build.talismans.filter((t) => !put.includes(t) && !taken.has(t?.slotIndex));
+    return { ...build, talismans: [...rest, ...settled].sort((a, b) => a.slotIndex - b.slotIndex) };
+}
+
+/**
  * The list with a record put into a slot: a spare as it is, else the piece taken out of a slot past `slots`.
  * @returns {Array<Object>|null} Null when no owned talisman is free for it
  */
