@@ -5001,6 +5001,10 @@ class GuildTrials {
                 }
                 this._badgeTile(tile, analysis);
 
+                // Before the cycle starts the block could only repeat the panel's own Scheduled line, under every
+                // card. While one kind runs, the other kind's cards still say they are waiting
+                if (tilePhase === 'scheduled' && status?.phase === 'scheduled') continue;
+
                 const key = `tile:${tileKey(tile)}`;
                 drawn.add(key);
                 // In the live fight the block is a grid item beside the bosses,
@@ -5951,27 +5955,32 @@ class GuildTrials {
 
         const bankedRow = !anyTierKnown
             ? pair(
-                  'Guild Points banked',
-                  'not known yet',
+                  'Banked',
+                  '–',
                   DIM,
-                  'Banked points are counted from the tier on screen, and no card seen so far carries one — ' +
+                  'Guild Points banked: not known yet. Banked points are counted from the tier on screen, and no card seen so far carries one — ' +
                       'the In Progress tab does not show a tier. Open the Trials tab once and this fills in. ' +
                       'It is unknown rather than zero.'
               )
             : !anyBanked
               ? pair(
-                    'Guild Points banked',
-                    'nothing banked yet',
+                    'Banked',
+                    'nothing yet',
                     DIM,
-                    'A trial pays for tiers it has finished. This appears after the first tier completes.'
+                    'Guild Points banked. A trial pays for tiers it has finished. This appears after the first tier completes.'
                 )
-              : pair('Guild Points banked', exact(banked.guildPoints), GOOD, this._pointsProvenance(trials));
+              : pair(
+                    'Banked',
+                    exact(banked.guildPoints),
+                    GOOD,
+                    `Guild Points banked. ${this._pointsProvenance(trials)}`
+                );
 
         // Folded, the block is the heading alone: no summary, no buttons
         const collapsed = this._foldsFor().payout === true;
         const payoutHeading = foldHeading(
             'payout',
-            'Payout &amp; tools',
+            'Payout',
             'The week’s Guild Points banked and on pace, and the tokens that pays. ' +
                 (collapsed ? 'Open it for the figures and the buttons.' : 'Fold it to one short line.'),
             collapsed,
@@ -5982,14 +5991,19 @@ class GuildTrials {
             bankedRow,
             spread
                 ? pair(
-                      'Guild Points on pace',
+                      'On pace',
                       `~${exact(lowEnd.guildPoints)}–${exact(highEnd.guildPoints)}`,
                       ACCENT,
-                      `What the pace would add to what is banked, at each end of its range of tiers.${rangeNote}`
+                      `Guild Points on pace. What the pace would add to what is banked, at each end of its range of tiers.${rangeNote}`
                   )
-                : pair('Guild Points on pace', exact(projected.guildPoints), ACCENT),
-            pair('Tokens, every eligible member', eligible.value, ACCENT, eligible.title),
-            pair('Tokens, if you took part', participant.value, GOOD, participant.title),
+                : pair(
+                      'On pace',
+                      exact(projected.guildPoints),
+                      ACCENT,
+                      'Guild Points this cycle pays if every trial finishes at its current pace.'
+                  ),
+            pair('Tokens', eligible.value, ACCENT, eligible.title),
+            pair('If you joined', participant.value, GOOD, participant.title),
         ];
         const rows = [];
 

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guild Trials boxes match the game
+
+The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
+
 ### Queue Combat Sim runs
 
 Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
@@ -17,10 +21,6 @@ With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts
 ### Clearer names on the talisman reroll buttons
 
 With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
-
-### Guild Trials boxes match the game
-
-The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green.
 
 ### Combat Sim says Current Gear after Reset to Me
 
