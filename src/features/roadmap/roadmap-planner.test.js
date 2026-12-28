@@ -15,7 +15,7 @@ import {
 } from '../../__fixtures__/account-states.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { applyExclusions } from './roadmap-inputs.js';
-import { liveAdapters, livePricings, planRoadmap, SALE_CUT } from './roadmap-planner.js';
+import { liveAdapters, livePricings, planBasis, planRoadmap, SALE_CUT } from './roadmap-planner.js';
 
 const item = (name) => `/items/${name}`;
 const type = (name) => `/action_types/${name}`;
@@ -393,54 +393,103 @@ describe('every way it can end', () => {
         await expect(plan({ ...game, purchases: fail('slot') })).rejects.toThrow('no');
     });
 
+    test('a new price file with the same prices is no change, however often one comes', async () => {
+        const game = gameOf({ offers: [neck()], adds: { [NECK]: 0.1 } });
+        const still = await planRoadmap(account(), { ...game, inputs: () => 'one' }, { horizonHours: HOURS });
+        let looks = 0;
+        const told = [];
+        const result = await planRoadmap(
+            account(),
+            { ...game, inputs: () => String(Math.floor(++looks / 5)) },
+            { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
+        );
+        expect(looks).toBeGreaterThan(15);
+        expect(result).toEqual(still);
+        expect(result.status).toBe('plan');
+        expect(told).toEqual([1]);
+        expect(await planBasis(account(), game, { horizonHours: HOURS })).toBe(result.basis);
+    });
+
+    test('the basis moves with a price, a bill, a resale and the gear worn, and with nothing else', async () => {
+        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const basisOf = (changed = {}, options = {}) =>
+            planBasis(account(), gameOf({ ...game, ...changed }), { horizonHours: HOURS, pricings, ...options });
+        const basis = await basisOf();
+        expect(await basisOf()).toBe(basis);
+        for (const changed of [
+            { base: { [MILKING]: INCOME + 1 } },
+            { rate: { salesPerHour: 2 * M } },
+            { offers: [neck(10 * M + 1)] },
+            { offers: [neck(), ears()] },
+            { sells: { [NECK]: 9 * M - 1 } },
+            { account: () => 'other gear' },
+        ]) {
+            expect(await basisOf(changed), JSON.stringify(changed)).not.toBe(basis);
+        }
+    });
+
     test('prices that moved once, on the way or at the end, are planned again from nothing', async () => {
-        const at = (version) => ({ offers: [neck()], adds: { [NECK]: version ? 0.2 : 0.1 } });
-        const fresh = await plan(at(1));
-        for (const moveAt of [6, 8]) {
-            let looks = 0;
-            const version = () => (++looks >= moveAt ? 1 : 0);
-            let now = 0;
-            const game = gameOf(at(0));
-            const later = gameOf(at(1));
+        const at = (version) => ({ offers: [neck()], adds: { [NECK]: 0.1 }, base: { [MILKING]: (1 + version) * M } });
+        const inputs = () => 'one';
+        const fresh = await plan({ ...at(1), inputs });
+        // Once the plan has read its first rates, and once it has an order
+        const moments = [(seen) => seen.size === 2, (seen, told) => told.includes(1)];
+        for (const moves of moments) {
+            const [before, later] = [gameOf(at(0)), gameOf(at(1))];
+            let now = before;
             const seen = new Set();
-            const rates = (state, actionType, options) => {
-                seen.add(options.sharedPrices);
-                return (now ? later : game).rates(state, actionType, options);
-            };
             const told = [];
             const result = await planRoadmap(
                 account(),
-                { ...game, rates, inputs: () => String((now = version())), account: () => 'the same' },
-                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: (row) => told.push(row) }
+                {
+                    ...before,
+                    rates: (state, actionType, options) => {
+                        seen.add(options.sharedPrices);
+                        return now.rates(state, actionType, options);
+                    },
+                    inputs: () => {
+                        if (moves(seen, told)) now = later;
+                        return now === later ? 'later' : 'before';
+                    },
+                    account: () => null,
+                },
+                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
             );
             expect(result).toEqual(fresh);
             expect(result.gain.netWorth.mid).not.toBe((await plan(at(0))).gain.netWorth.mid);
-            // Neither the rates nor what the calculators keep for a run is carried over
-            expect(seen.size).toBe(2);
-            expect(told).toEqual([
-                { done: 0, of: 1 },
-                { done: 1, of: 1 },
-            ]);
+            // The figures of both tries were read afresh, and so was each plan: nothing kept for a run is carried over
+            expect(seen.size).toBe(4);
+            expect(told.at(-1)).toBe(1);
+            expect(told.filter((done) => done === 0)).toHaveLength(1);
         }
     });
 
     test('changed: prices that move again, or with the levels or gear the state was read from', async () => {
-        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
-        const run = async (inputs, accountNow) => {
-            const adapters = { ...gameOf(game), inputs, account: accountNow };
-            const purchases = adapters.purchases;
-            const result = await planRoadmap(account(), adapters, { horizonHours: HOURS, sliceMs: 0, lookMs: 0 });
-            return [result, purchases.mock.calls.length];
+        const run = async (versionOf, accountNow = () => 'mine') => {
+            let looks = 0;
+            let version = 0;
+            const game = gameOf({ offers: [neck()], adds: { [NECK]: 0.1 } });
+            const told = [];
+            const result = await planRoadmap(
+                account(),
+                {
+                    ...game,
+                    rates: (...args) => game.rates(...args).map((row) => ({ ...row, goldPerHour: INCOME + version })),
+                    inputs: () => String((version = versionOf(++looks))),
+                    account: accountNow,
+                },
+                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
+            );
+            return [result, told.filter((done) => done === 0).length];
         };
-        let looks = 0;
-        expect(await run(() => String(Math.floor(++looks / 6)))).toEqual([{ status: 'changed' }, 2]);
-        looks = 0;
+        expect(await run((looks) => Math.floor(looks / 6))).toEqual([{ status: 'changed' }, 1]);
         let reads = 0;
-        const levelled = () => String(++reads > 1);
-        expect(await run(() => String(++looks > 3), levelled)).toEqual([{ status: 'changed' }, 1]);
+        const levelled = () => String(++reads > 2);
+        expect(await run((looks) => (looks > 3 ? 1 : 0), levelled)).toEqual([{ status: 'changed' }, 0]);
         // Levels alone, found at the end
         reads = 0;
-        expect((await run(() => 'still', levelled))[0]).toEqual({ status: 'changed' });
+        expect(await run(() => 0, levelled)).toEqual([{ status: 'changed' }, 0]);
     });
 
     test('stopped in the second try', async () => {
@@ -448,7 +497,11 @@ describe('every way it can end', () => {
         const told = [];
         const result = await planRoadmap(
             account(),
-            { ...gameOf({ offers: [neck()] }), inputs: () => String(++looks > 2) },
+            {
+                ...gameOf({ offers: [neck()] }),
+                salePrice: () => (looks > 2 ? 1 : 2),
+                inputs: () => String(++looks > 2),
+            },
             {
                 horizonHours: HOURS,
                 sliceMs: 0,

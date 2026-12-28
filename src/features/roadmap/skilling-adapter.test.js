@@ -16,7 +16,7 @@ import {
     MATERIAL_PRICES,
 } from '../../__fixtures__/account-states.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { liveAdapters, livePricings, planRoadmap } from './roadmap-planner.js';
+import { liveAdapters, livePricings, planBasis, planRoadmap } from './roadmap-planner.js';
 import { plannedSkillOf, skillingNotCounted, skillingPurchases, skillingRates } from './skilling-adapter.js';
 
 vi.spyOn(config, 'getSetting').mockImplementation((key) => key === 'profitCalc_craftUpgradeItems');
@@ -569,6 +569,56 @@ describe('which skills are planned', () => {
         expect(alone).toMatchObject({ status: 'skills-not-planned', steps: [] });
         expect(alone.notCounted).toContainEqual(refused);
         expect(skillingPurchases(state, HORIZON)).toEqual([]);
+    });
+});
+
+describe('what a plan on the real modules rests on', () => {
+    const OPTIONS = { horizonHours: 240, pricings: livePricings() };
+    const basisOf = (state, options) => planBasis(state, liveAdapters(), { ...OPTIONS, ...options });
+
+    test('a new price file with the same prices changes nothing; a price the plan uses does', async () => {
+        const state = play(buildBenchAccounts()[0]);
+        const basis = await basisOf(state);
+        listAt(PRICES);
+        marketAPI.lastFetchTimestamp += 3_600_000;
+        expect(await basisOf(state)).toBe(basis);
+        // Nothing milking makes, wears or builds with
+        listAt({ ...PRICES, log: 71, crimson_shears: 1 });
+        expect(await basisOf(state)).toBe(basis);
+        for (const changed of [{ milk: 81 }, { dairyhand_top: 600_001 }, { verdant_milk: 121 }]) {
+            listAt({ ...PRICES, ...changed });
+            expect(await basisOf(state), JSON.stringify(changed)).not.toBe(basis);
+        }
+        listAt(PRICES);
+        expect(await basisOf(state)).toBe(basis);
+        dataManager.characterSkills = dataManager.characterSkills.map((row) => ({ ...row, level: row.level + 1 }));
+        expect(await basisOf(state)).not.toBe(basis);
+    });
+
+    test('a run goes on through new price files, and starts over when one moves a price', async () => {
+        const run = async (onFile) => {
+            listAt(PRICES);
+            const state = play(buildBenchAccounts()[0]);
+            const told = [];
+            let files = 0;
+            const result = await planRoadmap(state, liveAdapters(), {
+                ...OPTIONS,
+                lookMs: 0,
+                sliceMs: 0,
+                stopped: () => {
+                    if (files < 2) onFile(files++);
+                    return false;
+                },
+                onProgress: ({ done }) => told.push(done),
+            });
+            return [result, told];
+        };
+        const [still, once] = [await run(() => {}), await run(() => listAt(PRICES))];
+        expect(once).toEqual(still);
+        expect(still[0].status).not.toBe('changed');
+        const [moved, told] = await run((file) => file === 1 && listAt({ ...PRICES, milk: 90 }));
+        expect(told[0]).toBe(0);
+        expect(moved.basis).not.toBe(still[0].basis);
     });
 });
 
