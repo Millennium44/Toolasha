@@ -153,11 +153,24 @@ function testRulesUnpriced(gameData, hrid) {
  * @param {Object} gameData - Game data payload
  * @returns {number|null}
  */
-function listedPrice(hrid, level, gameData) {
+export function listedPrice(hrid, level, gameData) {
     if (isSelfEnhancedItem(hrid, gameData.itemDetailMap) || testRulesUnpriced(gameData, hrid)) return null;
     const prices = getItemPrices(hrid, level);
     if (!(prices?.ask > 0) || prices.askEstimated) return null;
     return getCustomPrice(hrid, level, 'buy') ?? prices.ask;
+}
+
+/**
+ * Coins for the books that bring an ability to a level, by the advisor's own ability cost.
+ * @param {string} hrid - Ability
+ * @param {number} level - Level wanted
+ * @param {Object} gameData - Game data payload
+ * @param {boolean} [isSelf=true] - Whether the live character's own books and level count
+ * @returns {number|null} Null when unknown
+ */
+export function booksPrice(hrid, level, gameData, isSelf = true) {
+    const row = { type: 'ability_swap', slot: 'ability_1', upgradeHrid: hrid, upgradeLevel: level };
+    return calculateUpgradeCost(row, gameData, isSelf) ?? null;
 }
 
 /**
@@ -280,8 +293,7 @@ export function buildMoves({
     const abilityCost = (hrid, level) => {
         if (startAbilityLevel(hrid) >= level || ownedAbilityLevel(hrid, isSelf) >= level) return 0;
         if (!canBuy) return null;
-        const row = { type: 'ability_swap', slot: 'ability_1', upgradeHrid: hrid, upgradeLevel: level };
-        return calculateUpgradeCost(row, gameData, isSelf) ?? null;
+        return booksPrice(hrid, level, gameData, isSelf);
     };
 
     const restOf = (build) => {

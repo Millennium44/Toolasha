@@ -343,6 +343,7 @@ import {
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
+import { getCustomPriceOverrides, getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
 /** The reroll answer for a build with no belt: there is no worn talisman to reroll */
@@ -851,6 +852,38 @@ export function triggerPricingStamp() {
         tickBuy: config.getSettingValue?.('profitCalc_patientTickBuy') ?? null,
         tickSell: config.getSettingValue?.('profitCalc_patientTickSell') ?? null,
     };
+}
+
+/**
+ * What the best build search's figures rest on beside the build: the trigger stamp, and the player's own prices. The
+ * prices go in as a short fingerprint of what they are, so a kept answer can be told apart after a reload, which the
+ * version counter cannot; null while they have not been read yet.
+ * @returns {Object}
+ */
+function bestBuildPricingStamp() {
+    let custom = null;
+    if (getCustomPriceVersion() > 0) {
+        custom = 0x811c9dc5;
+        for (const char of stableStringify(getCustomPriceOverrides())) {
+            custom = Math.imul(custom ^ char.codePointAt(0), 0x01000193) >>> 0;
+        }
+    }
+    return { ...triggerPricingStamp(), custom };
+}
+
+/** Everything a row of Analyze was priced under, in this session: the version also catches a price set and set back */
+const rowPricesKey = () => JSON.stringify({ ...triggerPricingStamp(), custom: getCustomPriceVersion() });
+
+/**
+ * A build's fingerprint for the best build search. The task monsters are left out: a new combat task is not a change
+ * of the build, and the search runs without task damage.
+ * @param {Object|null|undefined} dto - Player DTO
+ * @returns {string}
+ */
+function bestBuildSignature(dto) {
+    if (!dto) return '';
+    const { taskMonsterHrids: _tasks, ...build } = dto;
+    return buildDtoSignature(build);
 }
 
 const TRIGGER_CHOICE_IDS = {
@@ -5639,8 +5672,8 @@ class CombatSimUI {
         upgradeContent.appendChild(upgradeResults);
         // Its own child: the results above are redrawn whole on every sort click
         this._bestBuild = new BestBuildSection(this, {
-            signatureOf: buildDtoSignature,
-            pricingStamp: triggerPricingStamp,
+            signatureOf: bestBuildSignature,
+            pricingStamp: bestBuildPricingStamp,
         });
         this._bestBuild.mount(upgradeContent);
 
@@ -9594,7 +9627,8 @@ class CombatSimUI {
      * @private
      */
     async _onSimulate() {
-        if (this._runStarting || this._routeTab?.refuses() || this._bestBuild?.refuses()) return;
+        if (this._runStarting || this._routeTab?.refuses()) return;
+        if (this._bestBuild?.refuses()) return;
         // A party search marks the panel running too, but this button is not its Stop: it has its own
         if (this._partyFinder?.isBusy()) {
             this._setStatus('A party search is running. Stop it on the Party tab first.');
@@ -15111,7 +15145,7 @@ class CombatSimUI {
      * @param {boolean} [params.ownRoster=true] - Whether the roster it ran for held the live character, as the run
      *   started (read before its first await)
      * @param {string|null} [params.pricedUnder] - The prices and rules a one-player, one-zone run started under
-     *   (`triggerPricingStamp`), for the best build search to tell whether its rows are on today's
+     *   (`rowPricesKey`), for the best build search to tell whether its rows are on today's
      * @private
      */
     _stampUpgradeResults(
@@ -17369,7 +17403,7 @@ class CombatSimUI {
             this._runOwnRoster = ownRoster;
             this._runHrid = playerDTOs[playerIndex]?.hrid ?? null;
             // A resumed run is valued at the prices of when it first started, not today's
-            const pricedUnder = resumeRecord ? null : JSON.stringify(triggerPricingStamp());
+            const pricedUnder = resumeRecord ? null : rowPricesKey();
             const results = await runUpgradeAnalysis(
                 params,
                 ({ current, total, description, remainingMs, round = null }) => {
@@ -22365,9 +22399,10 @@ class CombatSimUI {
      * What the best build search is to search, as the panel stands: the fight, the players loaded, the budget and
      * axis of the Budget section, and the analysis on screen when its rows are on that same basis. No side effects.
      * @returns {{zoneHrid: string, difficultyTier: number, isDungeon: boolean, comparingZones: boolean,
-     *   players: Array<Object>|null, selfHrid: string|null, loadout: {id: string, name: string}, edited: boolean,
+     *   players: Array<Object>|null, selfHrid: string|null, loadout: {id: string, name: string}, edited: boolean, notWorn: boolean,
      *   budget: number|null, metric: Object, communityBuffs: Object, analysis: {results: Object|null, why: string}}}
-     *   `budget` is null when none is set; `edited` when the build is not the one the game reports
+     *   `budget` is null when none is set; `edited` when the build is not the loadout picked, or with none picked not the one worn; `notWorn`
+     *   when it is not the one worn
      */
     _bestBuildSetup() {
         const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value || '';
@@ -22377,7 +22412,8 @@ class CombatSimUI {
         const budgetSet = this._upgradeBudget > 0 || Number.isFinite(parseKMB(this._upgradeBudgetText));
         const metricKey = this._upgradePlanMetric || UPGRADE_PLAN_METRICS[0].key;
         const communityBuffs = getCommunityBuffs();
-        const original = this._editor?.getOriginalDTO?.(selfHrid);
+        const signature = bestBuildSignature(dtos?.[selfHrid]);
+        const differs = (dto) => Boolean(dto) && bestBuildSignature(dto) !== signature;
         return {
             zoneHrid,
             difficultyTier,
@@ -22389,7 +22425,8 @@ class CombatSimUI {
                 id: this._editor?.getLoadoutIdFor?.(selfHrid) || '',
                 name: this._editor?.getLoadoutNameFor?.(selfHrid) || '',
             },
-            edited: Boolean(original && buildDtoSignature(original) !== buildDtoSignature(dtos?.[selfHrid])),
+            edited: differs(this._editor?.getReferenceDTO?.(selfHrid)),
+            notWorn: differs(this._editor?.getOriginalDTO?.(selfHrid)),
             budget: budgetSet ? Math.max(0, this._upgradeBudget || 0) : null,
             metric: UPGRADE_PLAN_METRICS.find((metric) => metric.key === metricKey) || UPGRADE_PLAN_METRICS[0],
             communityBuffs,
@@ -22423,7 +22460,7 @@ class CombatSimUI {
         if (this._buildChangedSinceAnalysis(results) || results._buildSigs.size !== 1) {
             return no(`the Analyze above was for another build. ${again}`);
         }
-        if (results._pricedUnder !== JSON.stringify(triggerPricingStamp())) {
+        if (results._pricedUnder !== rowPricesKey()) {
             return no(`prices changed since the Analyze above. ${again}`);
         }
         if (stableStringify(context.communityBuffs ?? null) !== stableStringify(communityBuffs ?? null)) {

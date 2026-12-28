@@ -100,7 +100,7 @@ function readLimits(limits) {
  * @param {number} minGain - As a fraction of the reference's size
  * @returns {boolean} False whenever either could not be measured in full
  */
-function provenBetter(candidate, reference, minGain) {
+export function provenBetter(candidate, reference, minGain) {
     if (!candidate || !reference) return false;
     const diff = pairedDiff(candidate, reference);
     if (!(diff.mean > 0) || diff.mean < minGain * Math.abs(mean(reference))) return false;

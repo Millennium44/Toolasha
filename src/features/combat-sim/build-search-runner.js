@@ -23,7 +23,7 @@ import {
     confirmUpgradeBudgetPlan,
     newlyEstimatedCosts,
 } from './upgrade-advisor.js';
-import { searchBuild } from './build-search.js';
+import { BUILD_SEARCH_LIMITS, provenBetter, searchBuild } from './build-search.js';
 import { pairedDiff } from './trigger-tuning.js';
 import { classifyVerdict } from './verify-runner.js';
 import { concurrency, createLimiter } from './trigger-optimizer.js';
@@ -428,8 +428,12 @@ export async function runBuildSearch(params) {
         answer.shown = 'search';
         answer.ending = 'better';
         answer.build = structuredClone(reached);
-    } else if (planned && confirmedOver(planned, worn)) {
-        // Today's plan only where it, too, is confirmed over what is worn
+    } else if (
+        planned &&
+        provenBetter(planned.figures, worn.figures, searchLimits.minGain ?? BUILD_SEARCH_LIMITS.minGain)
+    ) {
+        // Today's plan only where it, too, is proven over what is worn. This is the one test it has had: a plan the
+        // search dropped, or never started from, was not put through the core's verdict, so it meets the same bound
         result = planned;
         answer.shown = 'plan';
         answer.ending = 'plan';

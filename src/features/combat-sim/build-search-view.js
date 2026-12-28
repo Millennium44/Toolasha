@@ -25,12 +25,21 @@ import { formatRelativeTime } from '../../utils/formatters.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { isMobileMode } from '../../utils/mobile.js';
+import { toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
+import { getCustomPriceOverridesAsync } from '../settings/custom-price-overrides.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
-import { buildMoves } from './build-moves.js';
+import { booksPrice, buildMoves, listedPrice } from './build-moves.js';
 import { BUILD_SEARCH_SIZES, bestSingleRow, runBuildSearch, todaysPlanStart } from './build-search-runner.js';
-import { buildGameDataPayload } from './combat-sim-adapter.js';
+import {
+    buildGameDataPayload,
+    calculateSimRevenue,
+    dropUnitValue,
+    readGuildShrineLevels,
+    seedSimPriceCache,
+} from './combat-sim-adapter.js';
 import { runSimulation } from './combat-sim-runner.js';
+import { describeTriggerRows } from './lab-condition-search.js';
 import {
     NOT_COINS,
     coinsText,
@@ -44,16 +53,25 @@ import {
     titled,
 } from './leveling-route-combat-ui.js';
 import { heldCopies } from './self-enhance-ladder.js';
-import { applyCandidateToDTO, basketAsBuild, ownedAbilityLevel } from './upgrade-advisor.js';
+import {
+    applyCandidateToDTO,
+    basketAsBuild,
+    explainUpgradeCost,
+    ownedAbilityLevel,
+    sellValue,
+} from './upgrade-advisor.js';
 
 const ROOT = 'mwi-csim-best-build';
 const COMBAT = '/action_types/combat';
 /** `toolasha_local_` keys stay on this device: see `sync-payload.js` */
 export const BEST_BUILD_KEY = 'toolasha_local_combatBestBuild';
 export const BEST_BUILD_INPUTS_KEY = 'toolasha_local_combatBestBuildInputs';
-const VERSION = 1;
+/** 1 kept today's plan at its cost less what selling the old gear brings, and never left the test server */
+const VERSION = 2;
 /** Fights whose last answer is kept */
 const KEPT_FIGHTS = 12;
+/** A figure of a kept answer that today's prices would move by more than this share makes it out of date */
+const PRICE_MOVE = 0.05;
 /** Longest the page is held while the rows are read, in ms */
 const SLICE_MS = 12;
 const SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
@@ -81,8 +99,12 @@ function tellApart(values, words) {
 
 const deathWords = (value, more) => String(Number(value.toFixed(1 + more)));
 
-const costText = (cost) =>
-    !Number.isFinite(cost) ? 'cost unknown' : cost > 0 ? `cost ${coinsText(cost)}` : 'nothing to buy';
+/** What it takes to buy, and beside it what the gear it replaces would bring */
+function costText(cost, sale = 0) {
+    if (!Number.isFinite(cost)) return 'cost unknown';
+    if (!(cost > 0)) return 'nothing to buy';
+    return `cost ${coinsText(cost)}${sale > 0 ? ` (about ${coinsText(sale)} back if you sell what comes off)` : ''}`;
+}
 
 /** Food and coffee an hour. Never 0 for unknown */
 function runningText({ running, runningUnpriced = [] }) {
@@ -91,13 +113,32 @@ function runningText({ running, runningUnpriced = [] }) {
     return `food and coffee ${missing ? 'at least ' : ''}${coinsText(running || 0)}/h${missing ? ` (${missing})` : ''}`;
 }
 
-const triggerValues = (entry) => (entry?.triggers || []).map((trigger) => Number(trigger.value) || 0).join(', ');
+/** Trigger rows as the trigger tuner words them, less its opening */
+const conditionText = (rows) => describeTriggerRows(rows, gameData()).replace(/^Activate when: /, '');
+const rowsKey = (rows) =>
+    JSON.stringify([rows.map((t) => [t.dependencyHrid, t.conditionHrid, t.comparatorHrid]), conditionText(rows)]);
 
-/** How a slot's trigger moved when what is in it did not */
-function triggerText(from, to) {
-    if (!to.triggers) return "trigger back to the game's own";
-    const [was, now] = [triggerValues(from), triggerValues(to)];
-    return was && now && was !== now ? `trigger ${was} → ${now}` : `trigger set to ${now}`;
+/** The conditions a slot fights with: null means the game's own for that item or ability */
+function conditionsOf(hrid, triggers) {
+    if (Array.isArray(triggers)) return triggers;
+    const data = gameData();
+    const own =
+        data.abilityDetailMap?.[hrid]?.defaultCombatTriggers ??
+        data.itemDetailMap?.[hrid]?.consumableDetail?.defaultCombatTriggers;
+    return own || [];
+}
+
+/**
+ * The whole condition to set for a slot, when it is not what it is set to already: in the build searched from, or for
+ * something not on it, in the game.
+ */
+function triggerText(entry, before) {
+    const { abilityCombatTriggersMap, consumableCombatTriggersMap } = dataManager.characterData || {};
+    const set = before
+        ? before.triggers
+        : (abilityCombatTriggersMap?.[entry.hrid] ?? consumableCombatTriggersMap?.[entry.hrid]);
+    const [was, now] = [conditionsOf(entry.hrid, set), conditionsOf(entry.hrid, entry.triggers)];
+    return rowsKey(was) === rowsKey(now) ? '' : `, activate when: ${conditionText(now)} (was: ${conditionText(was)})`;
 }
 
 /**
@@ -105,9 +146,10 @@ function triggerText(from, to) {
  * @param {Object} from - The build searched from
  * @param {Object} to - The build shown
  * @param {Array<Object>} [bought] - `explainCost(to).lines`
+ * @param {Array<{hrid: string, level: number, names: string[]}>} [sharedWith] - The other combat loadouts a piece is in
  * @returns {Array<{hrid: string|null, text: string}>}
  */
-export function buildChanges(from, to, bought = []) {
+export function buildChanges(from, to, bought = [], sharedWith = []) {
     const changes = [];
     const price = (hrid, level) => bought.find((line) => line.hrid === hrid && line.level === level);
     const say = (hrid, text) => changes.push({ hrid, text });
@@ -127,7 +169,10 @@ export function buildChanges(from, to, bought = []) {
         const line = price(now.hrid, level);
         const buys = line && toBuy.get(line) > 0;
         if (buys) toBuy.set(line, toBuy.get(line) - 1);
-        const source = buys ? `buy for ${coinsText(line.coins / (line.count || 1))}` : 'you have it';
+        const shared = sharedWith.find((piece) => piece.hrid === now.hrid && piece.level === level);
+        const source = buys
+            ? `buy for ${coinsText(line.coins / (line.count || 1))}`
+            : `you have it${shared ? `, also worn by ${names(shared.names)}` : ''}`;
         say(now.hrid, `${label}: ${pieceText(was)} → ${pieceText(now)} (${source})`);
     }
 
@@ -141,13 +186,14 @@ export function buildChanges(from, to, bought = []) {
             const [was, now] = [from[field]?.[i], to[field]?.[i]];
             const [wasName, nowName] = [was, now].map((entry) => (entry?.hrid ? nameOf(entry.hrid) : 'empty'));
             if (!was?.hrid && !now?.hrid) continue;
+            const before = now?.hrid && (from[field] || []).find((entry) => entry?.hrid === now.hrid);
+            const trigger = now?.hrid ? triggerText(now, before) : '';
             if (was?.hrid !== now?.hrid) {
                 const line = now?.hrid && price(now.hrid, now.level);
                 const books = line ? ` (books for ${coinsText(line.coins)})` : '';
-                const trigger = now?.triggers?.length ? `, trigger ${triggerValues(now)}` : '';
                 say(now?.hrid || was.hrid, `${labelOf(i)}: ${wasName} → ${nowName}${books}${trigger}`);
-            } else if (JSON.stringify(was.triggers ?? null) !== JSON.stringify(now.triggers ?? null)) {
-                say(now.hrid, `${labelOf(i)}: ${nowName}, ${triggerText(was, now)}`);
+            } else if (trigger) {
+                say(now.hrid, `${labelOf(i)}: ${nowName}${trigger}`);
             }
         }
     }
@@ -159,7 +205,8 @@ function verdictText(record) {
     const more = record.stoppedBy === 'hours' && record.size !== 'thorough' ? ' A longer search may find more.' : '';
     switch (record.ending) {
         case 'better': {
-            const than = record.figures.plan ? "what you have now and today's plan" : 'what you have now';
+            const from = record.notWorn ? record.baseName : 'what you have now';
+            const than = record.figures.plan ? `${from} and today's plan` : from;
             return `Better than ${than}: checked on fights the search had not used.${more}`;
         }
         case 'plan':
@@ -169,7 +216,9 @@ function verdictText(record) {
                 ? 'Nothing to try: you have no other gear, ability, food or coffee for this fight.'
                 : 'Nothing to try: nothing else for this fight is on the market within your budget.';
         default:
-            return `Keep what you have: nothing clearly better was found.${more}`;
+            return record.notWorn
+                ? `Nothing clearly better than ${record.baseName} was found.${more}`
+                : `Keep what you have: nothing clearly better was found.${more}`;
     }
 }
 
@@ -211,11 +260,11 @@ export function answerLines(record, stale = []) {
             continue;
         }
         const i = at(role);
-        const cost = role === 'plan' ? record.plan.cost : figure.cost;
+        const [cost, sale] = role === 'plan' ? [record.plan.cost, record.plan.sale] : [figure.cost, record.sale];
         const parts = [
             `${figureTexts[i]} ${unit}`,
             `${deathTexts[i]} deaths/h`,
-            ...(role === 'worn' ? [] : [costText(cost)]),
+            ...(role === 'worn' ? [] : [costText(cost, sale)]),
             runningText(figure),
         ];
         add(role, `${label}: ${parts.join(' · ')}`);
@@ -226,12 +275,15 @@ export function answerLines(record, stale = []) {
     if (shown !== 'worn') {
         const mine = at(shown === 'search' ? 'best' : 'plan');
         if (record.diesMore) {
-            add('deaths', `Dies more: ${deathTexts[mine]} deaths an hour, against ${deathTexts[at('worn')]} now.`);
+            add(
+                'deaths',
+                `Dies more: ${deathTexts[mine]} deaths an hour, against ${deathTexts[at('worn')]} ${record.notWorn ? `for ${record.baseName}` : 'now'}.`
+            );
         }
         const changes =
-            shown === 'plan'
+            shown === 'plan' && !record.plan.priced
                 ? record.plan.picks.map(({ hrid, text, cost }) => ({ hrid, text: `${text} (${costText(cost)})` }))
-                : buildChanges(record.base, record.build, record.bought);
+                : buildChanges(record.base, record.build, record.bought, record.sharedWith);
         add('heading', changes.length === 1 ? 'What changes (1 slot)' : `What changes (${changes.length} slots)`);
         for (const change of changes) add('change', change.text, change.hrid);
     }
@@ -249,7 +301,6 @@ export function answerLines(record, stale = []) {
         add('note', 'Bought gear is priced at levels listed on the market. Enhancing a piece yourself is not priced.');
     }
     add('note', 'Your belt, talismans, house rooms and shrines are taken as they are.');
-    if (record.leftToLoadouts) add('note', 'Spare gear your other combat loadouts wear is left to them.');
     return lines;
 }
 
@@ -270,16 +321,41 @@ function isFigure(value) {
     );
 }
 
-/** A build whose every piece, ability, food and coffee the game knows */
+const isTrigger = (row) =>
+    isText(row?.dependencyHrid) &&
+    isText(row.conditionHrid) &&
+    isText(row.comparatorHrid) &&
+    (row.value == null || Number.isFinite(row.value));
+
+/** A build whose every piece, ability, food and coffee the game knows, with levels and triggers that can be read */
 function isBuild(build, data) {
-    if (!build || typeof build !== 'object' || !build.equipment || typeof build.equipment !== 'object') return false;
+    const plain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    if (!plain(build) || !plain(build.equipment)) return false;
     const known = (entry, map) => entry == null || (isText(entry.hrid) && Boolean(map?.[entry.hrid]));
+    const level = (value) => value == null || (Number.isInteger(value) && value >= 0);
+    const armed = (entry) => entry?.triggers == null || isList(entry.triggers, isTrigger);
     return (
-        Object.values(build.equipment).every((piece) => known(piece, data.itemDetailMap)) &&
-        isList(build.abilities ?? [], (entry) => known(entry, data.abilityDetailMap)) &&
-        isList([...(build.food ?? []), ...(build.drinks ?? [])], (entry) => known(entry, data.itemDetailMap))
+        Object.values(build.equipment).every(
+            (piece) => known(piece, data.itemDetailMap) && level(piece?.enhancementLevel)
+        ) &&
+        isList(
+            build.abilities ?? [],
+            (entry) => known(entry, data.abilityDetailMap) && level(entry?.level) && armed(entry)
+        ) &&
+        [build.food, build.drinks].every((bar) =>
+            isList(bar ?? [], (entry) => known(entry, data.itemDetailMap) && armed(entry))
+        )
     );
 }
+
+/** What a build uses up and drops in an hour, each `[item, how many, price it was counted at]` */
+const isHourly = (value) =>
+    [value?.used, value?.drops].every((rows) =>
+        isList(
+            rows,
+            (row) => Array.isArray(row) && isText(row[0]) && Number.isFinite(row[1]) && Number.isFinite(row[2])
+        )
+    );
 
 /**
  * Whether a stored answer can be shown. Anything damaged, of another shape or naming what the game does not know is
@@ -293,7 +369,9 @@ export function isKeptAnswer(record, data) {
         const { figures, shown, plan } = record;
         const needed = { better: 'search', plan: 'plan', worn: 'worn', 'no-moves': 'worn' }[record.ending];
         return (
+            // A clock set back can make an answer a little young, not days
             Number.isFinite(record.at) &&
+            record.at < Date.now() + 86_400_000 &&
             Boolean(data.actionDetailMap?.[record.fight.zoneHrid]) &&
             Number.isInteger(record.fight.difficultyTier) &&
             needed === shown &&
@@ -302,6 +380,11 @@ export function isKeptAnswer(record, data) {
             ['owned', 'budget'].includes(record.mode) &&
             Number.isFinite(record.budget) &&
             isText(record.baseLabel) &&
+            isText(record.baseName) &&
+            isCost(record.sale) &&
+            isCost(plan.sale) &&
+            isList(record.hourly, isHourly) &&
+            isList(record.sharedWith, (piece) => isText(piece?.hrid) && isList(piece.names)) &&
             isFigure(figures.worn) &&
             (figures.plan === null || isFigure(figures.plan)) &&
             isFigure(figures[shown]) &&
@@ -312,6 +395,7 @@ export function isKeptAnswer(record, data) {
             isList(record.unpricedDrops) &&
             isList(record.estimatedCosts) &&
             Boolean(record.stamp) &&
+            typeof record.stamp === 'object' &&
             isBuild(record.base, data) &&
             isBuild(record.build, data)
         );
@@ -332,7 +416,8 @@ function keptAnswers(stored, data) {
 
 /**
  * What of a build is not the player's: worn pieces they hold no copy of at that level, abilities not learned that
- * far, and skill levels they do not have. A search counts all of it as free, so it is not searched from.
+ * far, and skill, house room and shrine levels above theirs, and talismans they do not own. A search counts all of it
+ * as free, so it is not searched from.
  * @param {Object} base - Player DTO
  * @returns {string[]} In words
  */
@@ -353,7 +438,43 @@ export function notYours(base) {
         const live = skills.find((row) => row.skillHrid === `/skills/${name}`)?.level;
         if (live && base[`${name}Level`] > live) missing.push(`${titled(name)} level ${base[`${name}Level`]}`);
     }
+    const data = gameData();
+    const rooms = dataManager.getHouseRooms?.();
+    for (const [hrid, level] of Object.entries(base.houseRooms || {})) {
+        if (level > (Number(rooms?.get?.(hrid)?.level) || 0)) {
+            missing.push(`${data.houseRoomDetailMap?.[hrid]?.name || titled(tail(hrid))} level ${level}`);
+        }
+    }
+    const shrines = readGuildShrineLevels() || {};
+    for (const [hrid, level] of Object.entries(base.guildShrineLevels || {})) {
+        if (level > (shrines[hrid] || 0)) {
+            missing.push(`${data.guildBuffDetailMap?.[hrid]?.name || titled(tail(hrid))} shrine level ${level}`);
+        }
+    }
+    missing.push(...talismansNotYours(base.talismans));
     return missing;
+}
+
+/** Talismans of a build no owned one covers line for line, each owned one used once */
+function talismansNotYours(talismans) {
+    const wanted = toSimTalismans(talismans).filter((talisman) => talisman.modifiers.length);
+    const owned = toSimTalismans(dataManager.getCharacterTalismans?.()).map(({ modifiers }) => modifiers);
+    const covers = (lines, { modifiers }) =>
+        modifiers.every(({ hrid, grade }) => lines.some((line) => line.hrid === hrid && line.grade >= grade));
+    // A belt holds three at most, so every way to hand them out can be tried
+    const place = ([first, ...rest], left) =>
+        !first ||
+        left.some(
+            (lines, i) =>
+                covers(lines, first) &&
+                place(
+                    rest,
+                    left.filter((_, at) => at !== i)
+                )
+        );
+    if (place(wanted, owned)) return [];
+    const lone = wanted.filter((talisman) => !owned.some((lines) => covers(lines, talisman)));
+    return (lone.length ? lone : wanted).map(({ slotIndex }) => `the talisman in slot ${slotIndex}`);
 }
 
 /**
@@ -394,19 +515,123 @@ function goneFromBar(base, build, held) {
         .map((hrid) => itemName(hrid));
 }
 
-/** The other combat loadouts as the move list wants them: a spare copy one of them wears is not free */
-function otherCombatLoadouts(store, { id, name }, data) {
+/** The other combat loadouts. The game lets one copy serve them all, so what they wear is free, and only named */
+function otherCombatLoadouts(store, { id, name }) {
     const wornNow = (saved) => (id ? String(saved.id) === String(id) : Boolean(name) && saved.name === name);
     return (store.getAllSnapshots?.() || [])
         .filter((saved) => saved.actionTypeHrid === COMBAT && !wornNow(saved))
-        .map((saved) => {
-            const equipment = {};
-            for (const piece of store.resolveEquipment(saved)) {
-                const slot = data.itemDetailMap?.[piece.itemHrid]?.equipmentDetail?.type;
-                if (slot) equipment[slot] = { hrid: piece.itemHrid, enhancementLevel: piece.enhancementLevel || 0 };
-            }
-            return { dto: { equipment }, loadoutName: saved.name, loadoutId: saved.id };
-        });
+        .map((saved) => ({
+            name: String(saved.name || 'a loadout with no name'),
+            pieces: new Set(
+                store
+                    .resolveEquipment(saved)
+                    .map((piece) => pieceKey({ hrid: piece.itemHrid, enhancementLevel: piece.enhancementLevel }))
+            ),
+        }));
+}
+
+const pieceKey = (piece) => `${piece.hrid}@${piece.enhancementLevel || 0}`;
+
+/** Pieces of `build` that `from` does not have on, copy by copy */
+function newPieces(from, build) {
+    const on = Object.values(from.equipment || {})
+        .filter((piece) => piece?.hrid)
+        .map(pieceKey);
+    return Object.values(build.equipment || {}).filter((piece) => {
+        if (!piece?.hrid) return false;
+        const at = on.indexOf(pieceKey(piece));
+        if (at >= 0) on.splice(at, 1);
+        return at < 0;
+    });
+}
+
+/** What the gear a build takes off would sell for, less what another loadout still wears */
+function saleOf(base, build, others) {
+    return newPieces(build, base)
+        .filter((piece) => !others.some(({ pieces }) => pieces.has(pieceKey(piece))))
+        .reduce((sum, piece) => sum + sellValue(piece.hrid, piece.enhancementLevel || 0), 0);
+}
+
+/**
+ * What a plan takes to buy, and what the gear it replaces would bring. On the search's own prices, like the other
+ * builds; a plan it cannot price in full (a piece enhanced yourself, a house room) by the rows' own bills.
+ * @returns {{priced: boolean, cost: number|null, sale: number, costs: Array<number|null>}} `costs` a pick, bills only
+ */
+function planMoney(plan, { base, ledger, others, data }) {
+    const { known, coins } = ledger.explainCost(plan.build);
+    if (known) return { priced: true, cost: coins, sale: coins > 0 ? saleOf(base, plan.build, others) : 0, costs: [] };
+    const bills = plan.picks.map(({ candidate }) => explainUpgradeCost(candidate, data, true));
+    const costs = bills.map((bill) => (Number.isFinite(bill?.net) && Number.isFinite(bill.gross) ? bill.gross : null));
+    const cost = costs.includes(null) ? null : costs.reduce((sum, gross) => sum + gross, 0);
+    return {
+        priced: false,
+        cost,
+        sale: cost > 0 ? bills.reduce((sum, bill) => sum + (bill.credit || 0), 0) : 0,
+        costs,
+    };
+}
+
+// --- Prices since --------------------------------------------------------------------------------------------------
+
+/** What one simulated build uses up and drops in an hour, at the prices the search held */
+function hourlyOf(result, { data, hrid, priceCache, objective }) {
+    const hours = result.simulatedTime / 3600e9;
+    const { dropEntries } = calculateSimRevenue(result, data, hrid, hours, { priceCache });
+    return {
+        used: Object.entries(result.consumablesUsed?.[hrid] || {}).map(([item, count]) => [
+            item,
+            count / hours,
+            priceCache.get(`buy|${item}`)?.unitCost || 0,
+        ]),
+        // On EXP no figure shown counts what drops
+        drops:
+            objective === 'profit'
+                ? dropEntries.map(({ itemHrid, countPerHour, unitValue }) => [itemHrid, countPerHour, unitValue])
+                : [],
+    };
+}
+
+/**
+ * Whether today's prices tell another story than a kept answer: something to buy is no longer listed, or what it all
+ * costs to buy, the food and coffee an hour or the profit an hour of a build shown would move by more than 5%.
+ * @param {Object} record - A kept answer
+ * @param {Object} data - Game data payload
+ * @returns {string|null} In words
+ */
+function priceMove(record, data) {
+    const moved = (was, now) => Math.abs(now - was) > PRICE_MOVE * Math.abs(was);
+    let [was, now] = [0, 0];
+    for (const { hrid, level, count = 1, coins } of record.bought) {
+        const isAbility = Boolean(data.abilityDetailMap?.[hrid]);
+        const price = isAbility ? booksPrice(hrid, level, data) : listedPrice(hrid, level, data);
+        if (price == null) {
+            const what = isAbility ? `books for ${abilityName(hrid)}` : pieceText({ hrid, enhancementLevel: level });
+            return `There is no market price for ${what} now. Search again.`;
+        }
+        was += coins;
+        now += price * count;
+    }
+    if (moved(was, now)) {
+        return `Prices moved since this search: what to buy now costs ${coinsText(now)}, not ${coinsText(was)}. Search again.`;
+    }
+    const items = record.hourly.flatMap(({ used }) => used.map(([hrid]) => hrid));
+    const prices = seedSimPriceCache(new Map(), data, { zoneHrid: null, consumableHrids: items });
+    for (const { used, drops } of record.hourly) {
+        const sum = (rows, priceOf) => rows.reduce((total, [hrid, count, at]) => total + count * priceOf(hrid, at), 0);
+        const [spent, spend] = [
+            sum(used, (_hrid, at) => at),
+            sum(used, (hrid) => prices.get(`buy|${hrid}`)?.unitCost || 0),
+        ];
+        const profit = record.objective === 'profit';
+        const [made, make] = [
+            sum(drops, (_hrid, at) => at) - spent,
+            sum(drops, (hrid) => dropUnitValue(hrid).unitValue) - spend,
+        ];
+        if (moved(spent, spend) || (profit && moved(made, make))) {
+            return `Prices moved since this search: ${profit ? 'profit or ' : ''}food and coffee an hour would change by more than ${PRICE_MOVE * 100}%. Search again.`;
+        }
+    }
+    return null;
 }
 
 /**
@@ -547,6 +772,8 @@ export class BestBuildSection {
             const [inputs, stored] = await Promise.all([
                 storage.getJSON(`${BEST_BUILD_INPUTS_KEY}_${characterId}`, 'settings', null),
                 storage.getJSON(`${BEST_BUILD_KEY}_${characterId}`, 'settings', null),
+                // Whether the player's own prices changed since can only be told once they are read
+                getCustomPriceOverridesAsync(),
             ]);
             // A search begun since moved the token; what was kept is still this character's
             if (!this.root || dataManager.getCurrentCharacterId?.() !== characterId) return;
@@ -731,7 +958,18 @@ export class BestBuildSection {
             }
         }
         if (!current()) return;
-        if (record) {
+        const earlier = record && this._answers.get(fightKey(record.fight));
+        // Searching again from the build found earlier and finding nothing more is no reason to lose it. Once it is
+        // worn in the game, though, it is what the player has, and the new answer says to keep it
+        if (
+            earlier &&
+            earlier.shown !== 'worn' &&
+            record.shown === 'worn' &&
+            record.notWorn &&
+            this._signatureOf(record.base) === this._signatureOf(earlier.build)
+        ) {
+            this._message = `Searched on from the build below, for ${OBJECTIVES[record.objective]}: nothing clearly better was found, so it stays. To measure it against your own build again, press Reset to Me on Configure, then Search.`;
+        } else if (record) {
             this._answers.set(fightKey(record.fight), record);
             this._keep(characterId, record);
         }
@@ -758,19 +996,34 @@ export class BestBuildSection {
         };
         const STOPPED = 'Stopped. A build is only shown once it has been checked, so there is none from this search.';
 
+        // Taken before anything is priced: a price set while it runs makes the answer out of date, not current
+        const stamp = this._stamp(setup.communityBuffs);
         const store = loadoutSnapshot() || bundledLoadoutSnapshot;
         await store.whenReady?.();
         await yieldToBrowser();
         if (stopped()) return say(STOPPED);
 
-        const otherLoadouts = otherCombatLoadouts(store, setup.loadout, data);
-        const ledger = buildMoves({ base, gameData: data, mode, budget, otherLoadouts });
+        const others = otherCombatLoadouts(store, setup.loadout);
+        const ledger = buildMoves({ base, gameData: data, mode, budget });
         await yieldToBrowser();
         if (stopped()) return say(STOPPED);
 
         const starts = await this._starts({ setup, base, ledger, owned, budget, objective, data, stopped });
         if (stopped()) return say(STOPPED);
 
+        // One set of prices for every run, Analyze's included, held from the start
+        const priceCache = seedSimPriceCache(new Map(starts.priceCache), data, {
+            zoneHrid: setup.zoneHrid,
+            consumableHrids: Object.values(data.itemDetailMap)
+                .filter((item) => item?.consumableDetail?.usableInActionTypeMap?.[COMBAT])
+                .map((item) => item.hrid),
+        });
+        const plan = starts.plan
+            ? planMoney({ build: starts.plan, picks: starts.picks }, { base, ledger, others, data })
+            : null;
+
+        /** One simulation of the final check for each build, to tell later what its figures were priced at */
+        const checked = new Map();
         const most = BUILD_SEARCH_SIZES[size].hours;
         let stage = 'search';
         let hours = 0;
@@ -797,11 +1050,13 @@ export class BestBuildSection {
             zoneHrid: setup.zoneHrid,
             difficultyTier: setup.difficultyTier,
             communityBuffs: setup.communityBuffs,
-            ...(starts.priceCache ? { priceCache: starts.priceCache } : {}),
+            priceCache,
             signal,
             simulate: async (params, onProgress, options) => {
                 const result = await runSimulation(params, onProgress, options);
                 hours += params.hours;
+                const id = this._signatureOf(params.playerDTOs[0]);
+                if (stage === 'verify' && !checked.has(id)) checked.set(id, result);
                 progress();
                 return result;
             },
@@ -818,11 +1073,17 @@ export class BestBuildSection {
         }
         if (run.ending === 'unpriced-cost') {
             return say(
-                `Profit cannot be compared: there is no price for ${names(run.unpricedCosts)}, which you use now. Set a price for it or pick EXP/hr.`
+                `Profit cannot be compared: there is no price for ${names(run.unpricedCosts)}, which this build uses. Set a price for it or pick EXP/hr.`
             );
         }
 
-        const stamp = this._stamp();
+        const { name } = setup.loadout;
+        const [baseLabel, baseName] = !setup.notWorn
+            ? [name ? `Now (loadout ${name})` : 'Worn now', '']
+            : setup.edited || !name
+              ? ['Set on Configure', 'the build on Configure']
+              : [`Loadout ${name}`, `loadout ${name}`];
+        const bought = ledger.explainCost(run.build).lines;
         return {
             at: Date.now(),
             fight: { zoneHrid: setup.zoneHrid, difficultyTier: setup.difficultyTier },
@@ -831,11 +1092,9 @@ export class BestBuildSection {
             objective,
             budget,
             ironCow: isIronCowCharacter(),
-            baseLabel: setup.loadout.name
-                ? `Now (loadout ${setup.loadout.name})`
-                : setup.edited
-                  ? 'Set on Configure'
-                  : 'Worn now',
+            baseLabel,
+            baseName,
+            notWorn: setup.notWorn,
             ending: run.ending,
             shown: run.shown,
             stoppedBy: run.stoppedBy,
@@ -845,11 +1104,27 @@ export class BestBuildSection {
             diesMore: run.diesMore,
             unpricedDrops: run.unpricedDrops,
             estimatedCosts: run.estimatedCosts,
-            bought: ledger.explainCost(run.build).lines,
-            leftToLoadouts: otherLoadouts.length > 0,
+            bought,
+            sale: bought.length ? saleOf(base, run.build, others) : 0,
+            sharedWith: newPieces(base, run.build)
+                .map((piece) => ({
+                    hrid: piece.hrid,
+                    level: piece.enhancementLevel || 0,
+                    names: [...new Set(others.filter((o) => o.pieces.has(pieceKey(piece))).map((o) => o.name))],
+                }))
+                .filter((piece) => piece.names.length),
+            hourly: [...new Set([base, run.build].map((build) => this._signatureOf(build)))]
+                .filter((id) => checked.has(id))
+                .map((id) => hourlyOf(checked.get(id), { data, hrid: base.hrid, priceCache, objective })),
             plan: {
-                cost: starts.planCost,
-                picks: starts.picks,
+                cost: plan?.cost ?? null,
+                sale: plan?.sale ?? 0,
+                priced: plan?.priced ?? false,
+                picks: starts.picks.map(({ candidate }, i) => ({
+                    text: String(candidate.description || itemName(candidate.upgradeHrid)),
+                    hrid: isText(candidate.upgradeHrid) ? candidate.upgradeHrid : null,
+                    cost: plan?.costs[i] ?? null,
+                })),
                 note: starts.plan
                     ? run.figures.plan
                         ? run.planUnaffordable
@@ -867,7 +1142,7 @@ export class BestBuildSection {
      * when it was measured on exactly what this search is; otherwise none, and why.
      */
     async _starts({ setup, base, ledger, owned, budget, objective, data, stopped }) {
-        const none = (note) => ({ single: null, plan: null, planCost: null, picks: [], note });
+        const none = (note) => ({ single: null, plan: null, picks: [], note });
         const { analysis } = setup;
         if (!analysis.results) return none(analysis.why);
         const { results: rows, baseline, context } = analysis.results;
@@ -900,20 +1175,14 @@ export class BestBuildSection {
             confirm: async (picks, where) => {
                 const basket = basketAsBuild(picks, where);
                 if (!basket.ok) return basket;
-                return { ok: true, totalCost: picks.reduce((sum, pick) => sum + (pick.cost > 0 ? pick.cost : 0), 0) };
+                // What it costs is worked out once it is known to fit: `planMoney`
+                return { ok: true, totalCost: 0 };
             },
         });
         return {
             single: single?.build ?? null,
             plan: plan.build,
-            planCost: plan.build ? plan.cost : null,
-            picks: plan.build
-                ? plan.picks.map(({ candidate, cost }) => ({
-                      text: String(candidate.description || itemName(candidate.upgradeHrid)),
-                      hrid: isText(candidate.upgradeHrid) ? candidate.upgradeHrid : null,
-                      cost: Number.isFinite(cost) ? Math.max(0, cost) : null,
-                  }))
-                : [],
+            picks: plan.build ? plan.picks : [],
             note: plan.build
                 ? ''
                 : plan.picks.length
@@ -924,9 +1193,16 @@ export class BestBuildSection {
     }
 
     /** What the figures of an answer rest on beside the build */
-    _stamp() {
-        const { scriptVersion, gameVersion, mode, fetchedAt } = this._pricingStamp();
-        return { script: scriptVersion, game: gameVersion, pricing: mode, day: dayOf(fetchedAt) };
+    _stamp(communityBuffs) {
+        const { scriptVersion, gameVersion, mode, tickBuy, tickSell, fetchedAt, custom } = this._pricingStamp();
+        return {
+            script: scriptVersion,
+            game: gameVersion,
+            pricing: JSON.stringify([mode, Boolean(tickBuy), Boolean(tickSell)]),
+            custom: custom ?? null,
+            buffs: JSON.stringify(communityBuffs ?? null),
+            day: dayOf(fetchedAt),
+        };
     }
 
     /** Keep an answer on this device, beside the other fights' */
@@ -959,8 +1235,10 @@ export class BestBuildSection {
         const now = setup.players?.length === 1 ? this._signatureOf(setup.players[0]) : null;
         const loaded = record.shown !== 'worn' && now === this._signatureOf(record.build);
         const same = now === null || now === this._signatureOf(record.base);
-        const stamp = this._stamp();
+        const stamp = this._stamp(setup.communityBuffs);
         const stale = [];
+        const picked = this._pickedNow(record, setup);
+        if (picked) stale.push(picked);
         if (!same && !loaded) {
             stale.push('Your gear, levels, food or abilities on Configure changed since this search. Search again.');
         }
@@ -972,12 +1250,33 @@ export class BestBuildSection {
         if (gone.length) stale.push(`You no longer have ${names(gone)}. Search again.`);
         if (stamp.day !== record.stamp.day) stale.push('Prices are from another day than this search. Search again.');
         else if (stamp.pricing !== record.stamp.pricing) {
-            stale.push('Your pricing mode changed since this search. Search again.');
+            stale.push('Your pricing mode or patient tick changed since this search. Search again.');
+        } else if (stamp.custom !== null && stamp.custom !== record.stamp.custom) {
+            stale.push('Prices you set yourself changed since this search. Search again.');
+        } else {
+            const move = marketAPI.isLoaded?.() ? priceMove(record, buildGameDataPayload()) : null;
+            if (move) stale.push(move);
+        }
+        if (stamp.buffs !== record.stamp.buffs) {
+            stale.push('Community buffs changed since this search. Search again.');
         }
         if (stamp.script !== record.stamp.script || stamp.game !== record.stamp.game) {
             stale.push('Toolasha or the game was updated since this search. Search again.');
         }
         return { record, loaded, stale, canLoad: now !== null && same };
+    }
+
+    /** What the pickers and the Budget section ask for now, when the answer on screen is for something else */
+    _pickedNow(record, setup) {
+        const words = (key, mode, budget) =>
+            `${OBJECTIVES[key] || setup.metric.label}, ${mode === 'owned' ? 'what I own' : budget === null ? 'no budget set' : `up to ${coinsText(budget)}`}`;
+        const mode = this._field('mode').value;
+        const same =
+            setup.metric.key === record.objective &&
+            mode === record.mode &&
+            (mode === 'owned' || setup.budget === record.budget);
+        if (same) return '';
+        return `This answer is for ${words(record.objective, record.mode, record.budget)}. You now have ${words(setup.metric.key, mode, setup.budget)} picked: press Search for that.`;
     }
 
     _render() {

@@ -63,6 +63,7 @@ vi.mock('../../api/marketplace.js', () => ({
         },
         on: () => {},
         off: () => {},
+        scheduleNotify: () => {},
     },
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
@@ -87,7 +88,19 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
 import dataManager from '../../core/data-manager.js';
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
-import { BEST_BUILD_INPUTS_KEY, BEST_BUILD_KEY, answerLines, buildChanges, isKeptAnswer } from './build-search-view.js';
+import {
+    BEST_BUILD_INPUTS_KEY,
+    BEST_BUILD_KEY,
+    answerLines,
+    buildChanges,
+    isKeptAnswer,
+    notYours,
+} from './build-search-view.js';
+import {
+    getCustomPriceOverridesAsync,
+    resetCustomPriceOverridesCache,
+    setCustomPriceOverride,
+} from '../settings/custom-price-overrides.js';
 import combatSimUI from './combat-sim-ui.js';
 
 const COMBAT = '/action_types/combat';
@@ -165,7 +178,15 @@ const CLIENT = {
     levelExperienceTable: Array.from({ length: 201 }, (_, level) => (level < 2 ? 0 : 1000 * (level - 1) ** 2)),
     enhancementLevelTotalBonusMultiplierTable: ENHANCEMENT_TABLE,
     abilitySlotsLevelRequirementList: [0, 1, 1, 20, 50, 90],
-    houseRoomDetailMap: {},
+    houseRoomDetailMap: {
+        '/house_rooms/gym': {
+            name: 'Gym',
+            upgradeCostsMap: {
+                1: [{ itemHrid: item('coin'), count: 100 }],
+                2: [{ itemHrid: item('coin'), count: 200 }],
+            },
+        },
+    },
     openableLootDropMap: {},
     shopItemDetailMap: {},
     actionDetailMap: Object.fromEntries(
@@ -390,6 +411,18 @@ const list = (name, level, ask) => (io.prices[`${item(name)}|${level}`] = { ask,
 const last = (seedFrom) => fought.filter((params) => params.seed >= seedFrom).map((params) => params.playerDTOs[0]);
 const CHECK_SEEDS = 1_000_000;
 
+/** The Analyze button above, to its end */
+const analyze = async (modes = ['equipment']) => {
+    document.querySelectorAll('[data-upgrade-mode]').forEach((box) => {
+        box.checked = modes.includes(box.getAttribute('data-upgrade-mode'));
+    });
+    document.querySelector('#mwi-csim-upgrade-run').click();
+    await vi.waitFor(() => expect(combatSimUI._upgradeResultsData?.results?.length).toBeGreaterThan(0), {
+        timeout: 20_000,
+    });
+    await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false), { timeout: 20_000 });
+};
+
 describe('an answer', () => {
     test('what I own: a better build with whole-build figures and what changes, never a summed gain', async () => {
         // Two copies of one ring, at one level and at another
@@ -454,24 +487,35 @@ describe('an answer', () => {
         expect(lines('change')).toEqual(['Hands: nothing worn → Gloves (you have it)']);
     });
 
-    test('a spare another combat loadout wears is left to it; a second copy is not', async () => {
-        const boss = {
-            id: 3,
-            name: 'Boss',
+    test('gear other combat loadouts wear may be used, and is marked with their names; one copy is still one', async () => {
+        const worn = (name, ring, id) => ({
+            id,
+            name,
             actionTypeHrid: COMBAT,
-            equipment: [{ itemHrid: item('ring_b'), enhancementLevel: 0 }],
-        };
-        io.loadouts = [boss, { ...boss, id: 4, name: 'Milking', actionTypeHrid: '/action_types/milking' }];
-        become({ bag: [row('ring_b')] });
-        world.xp = { ring_b: 5000 };
+            equipment: [{ itemHrid: item(ring), enhancementLevel: 0 }],
+        });
+        io.loadouts = [
+            worn('Boss', 'ring_b', 3),
+            worn('Farm', 'ring_b', 4),
+            worn('Farm', 'ring_b', 6),
+            { ...worn('Milking', 'ring_b', 5), actionTypeHrid: '/action_types/milking' },
+        ];
+        become({ bag: [row('ring_b'), row('gloves')] });
+        world.xp = { ring_b: 5000, gloves: 900 };
         await openPanel();
         setBudget('', 'xp');
         await search();
-        expect(fought.some((params) => partsOf(params.playerDTOs[0]).includes('ring_b'))).toBe(false);
-        expect(root().textContent).toContain('Spare gear your other combat loadouts wear is left to them.');
-        become({ bag: [row('ring_b', 0, 2)] });
-        await search();
-        expect(lines('change')).toContain('Ring: Ring A → Ring B (you have it)');
+        expect(lines('change')).toEqual(
+            expect.arrayContaining([
+                'Ring: Ring A → Ring B (you have it, also worn by Boss, Farm)',
+                'Hands: nothing worn → Gloves (you have it)',
+            ])
+        );
+        expect(root().textContent).not.toContain('left to them');
+        const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+        press('copy');
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(writeText.mock.calls[0][0]).toContain('also worn by Boss, Farm');
     });
 
     test('a loss an hour is shown as the loss it is, and food that costs more than it earns is dropped', async () => {
@@ -684,7 +728,7 @@ describe('every way it can end', () => {
         setBudget('', 'profit');
         await search();
         expect(message()).toBe(
-            'Profit cannot be compared: there is no price for Power Coffee, which you use now. Set a price for it or pick EXP/hr.'
+            'Profit cannot be compared: there is no price for Power Coffee, which this build uses. Set a price for it or pick EXP/hr.'
         );
         expect(line('verdict')).toBeNull();
     });
@@ -901,9 +945,20 @@ function keptRecord(over = {}) {
         unpricedDrops: [],
         estimatedCosts: [],
         bought: [],
-        leftToLoadouts: false,
-        plan: { cost: null, picks: [], note: 'not known yet.' },
-        stamp: { script: null, game: 'made-up', pricing: null, day: '2026-01-05' },
+        baseName: '',
+        notWorn: false,
+        sale: 0,
+        sharedWith: [],
+        hourly: [],
+        plan: { cost: null, sale: 0, priced: false, picks: [], note: 'not known yet.' },
+        stamp: {
+            script: null,
+            game: 'made-up',
+            pricing: '[null,false,false]',
+            custom: null,
+            buffs: '{"mooPass":false,"comExp":0,"comDrop":0}',
+            day: '2026-01-05',
+        },
         ...over,
     };
 }
@@ -946,7 +1001,11 @@ describe('the kept answer', () => {
         ['gear', () => become({ bag: [row('gloves')], worn: { ring: ['ring_c', 0] } }), 'Your gear, levels, food'],
         ['a level', () => become({ bag: [row('gloves')], level: 61 }), 'Your gear, levels, food'],
         ['the day of the prices', () => (io.fetchedAt += 86400e3), 'Prices are from another day'],
-        ['the pricing mode', () => (io.settings.profitCalc_pricingMode = 'hybrid'), 'Your pricing mode changed'],
+        [
+            'the pricing mode',
+            () => (io.settings.profitCalc_pricingMode = 'hybrid'),
+            'Your pricing mode or patient tick changed',
+        ],
         [
             'the game version',
             () => (dataManager.initClientData = { ...CLIENT, gameVersion: 'next' }),
@@ -959,7 +1018,7 @@ describe('the kept answer', () => {
         combatSimUI.destroy();
         dataManager.initClientData = client;
         await openPanel();
-        await vi.waitFor(() => expect(line('stale')).toContain(said));
+        await vi.waitFor(() => expect(lines('stale').join()).toContain(said));
     });
 
     test('says so when a piece it counted as owned, or its food, is gone; what is to be bought is not missing', async () => {
@@ -1020,10 +1079,10 @@ describe('the kept answer', () => {
             expect(isKeptAnswer(bad, CLIENT)).toBe(false);
         }
         io.store.set(`${BEST_BUILD_KEY}_7`, {
-            v: 1,
+            v: 2,
             fights: { [`${zone('alpha')}|0`]: good, [`${zone('beta')}|0`]: { at: 'x' } },
         });
-        io.store.set(`${BEST_BUILD_INPUTS_KEY}_7`, { v: 1, mode: 'steal', size: 'quick' });
+        io.store.set(`${BEST_BUILD_INPUTS_KEY}_7`, { v: 2, mode: 'steal', size: 'quick' });
         await openPanel();
         await vi.waitFor(() => expect(line('best')).toContain('200 EXP/h'));
         expect(q('[data-field="mode"]').value).toBe('owned');
@@ -1031,7 +1090,12 @@ describe('the kept answer', () => {
         chooseZone('beta');
         openTab('upgrade');
         expect(line('best')).toBeNull();
-        for (const stored of ['junk', { v: 1, fights: 'junk' }, { v: 1 }]) {
+        for (const stored of [
+            'junk',
+            { v: 2, fights: 'junk' },
+            { v: 2 },
+            { v: 1, fights: { [`${zone('alpha')}|0`]: good } },
+        ]) {
             io.store.set(`${BEST_BUILD_KEY}_7`, stored);
             await reopen();
             expect(line('best')).toBeNull();
@@ -1048,23 +1112,13 @@ describe('the kept answer', () => {
         await search();
         expect(line('best')).toContain('14.0K');
         io.failWrites = false;
-        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 2, later: true });
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 3, later: true });
         await search();
-        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 2, later: true });
+        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 3, later: true });
     });
 });
 
 describe('beside the Analyze above', () => {
-    const analyze = async (modes = ['equipment']) => {
-        document.querySelectorAll('[data-upgrade-mode]').forEach((box) => {
-            box.checked = modes.includes(box.getAttribute('data-upgrade-mode'));
-        });
-        document.querySelector('#mwi-csim-upgrade-run').click();
-        await vi.waitFor(() => expect(combatSimUI._upgradeResultsData?.results?.length).toBeGreaterThan(0), {
-            timeout: 20_000,
-        });
-        await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false), { timeout: 20_000 });
-    };
     const ready = async () => {
         list('big_mace', 3, 300);
         world.xp = { 'big_mace+3': 5000, gloves: 2000 };
@@ -1080,7 +1134,7 @@ describe('beside the Analyze above', () => {
         expect(line('verdict')).toContain("Today's plan is the best found: the search found nothing clearly better.");
         expect(line('plan')).toMatch(/^Today's plan: 15\.0K EXP\/h · 0\.1 deaths\/h · cost \d+ · food/);
         expect(line('worn')).toContain('10.0K');
-        expect(lines('change')).toEqual([expect.stringMatching(/^Mace \+3 → Big Mace \+3 \(cost \d+\)$/)]);
+        expect(lines('change')).toEqual(['Main Hand: Mace +3 → Big Mace +3 (buy for 300)']);
         // The search beats the plan only with something the plan has not
         const gloves = row('gloves');
         dataManager.characterItems = [...dataManager.characterItems, gloves];
@@ -1112,10 +1166,10 @@ describe('beside the Analyze above', () => {
                     type: 'house',
                     roomHrid: room,
                     upgradeHrid: room,
-                    upgradeLevel: 3,
+                    upgradeLevel: 1,
                     currentLevel: 0,
                     slot: room,
-                    description: 'Gym 0 → 3',
+                    description: 'Gym 0 → 1',
                     cost: 100,
                 },
                 metrics: { ...results.baseline, xpPerHour: 20_000 },
@@ -1132,12 +1186,12 @@ describe('beside the Analyze above', () => {
         await search();
         expect(line('verdict')).toContain("Today's plan is the best found");
         expect(line('plan')).toMatch(/20\.0K EXP\/h .* cost 100 /);
-        expect(lines('change')).toEqual(['Gym 0 → 3 (cost 100)']);
+        expect(lines('change')).toEqual(['Gym 0 → 1 (cost 100)']);
         expect(root().textContent).toContain('so it was compared but not built on');
         const built = fought.filter((params) => params.seed < CHECK_SEEDS && params.playerDTOs[0].houseRooms[room]);
         expect(built).toEqual([]);
         press('load');
-        expect(combatSimUI._editor.getEditedDTOs().player1.houseRooms[room]).toBe(3);
+        expect(combatSimUI._editor.getEditedDTOs().player1.houseRooms[room]).toBe(1);
     });
 
     test.each([
@@ -1191,8 +1245,8 @@ describe('what changes', () => {
             'Main Hand: take off Mace +3',
             'Ring: nothing worn → Ring B (buy for 1.5K)',
             'Ability 1: Thump → Bonk (books for 2.0M)',
-            'Ability 2: empty → Thump',
-            'Food 1: Donut, trigger 100 → 160',
+            'Ability 2: empty → Thump, activate when: always (no conditions) (was: My Missing Hp >= 10)',
+            'Food 1: Donut, activate when: My Missing Hp >= 160 (was: My Missing Hp >= 100)',
             'Coffee 1: Power Coffee → empty',
         ]);
         expect(buildChanges(from, structuredClone(from))).toEqual([]);
@@ -1216,5 +1270,339 @@ describe('what changes', () => {
 
     test('one slot is one slot', () => {
         expect(answerLines(keptRecord()).find((each) => each.role === 'heading').text).toBe('What changes (1 slot)');
+    });
+});
+
+describe('a condition to set, whole', () => {
+    const change = (from, to) =>
+        buildChanges({ equipment: {}, ...from }, { equipment: {}, ...to }).map((each) => each.text);
+    const donut = (triggers) => ({ food: [{ hrid: item('donut'), triggers }] });
+    const mana = (value) => missing('mp', value);
+
+    test('a condition that changes and not its number is said, and so is one that joins', () => {
+        expect(change(donut(missing('hp', 300)), donut(mana(300)))).toEqual([
+            'Food 1: Donut, activate when: My Missing Mp >= 300 (was: My Missing Hp >= 300)',
+        ]);
+        expect(change(donut(missing('hp', 300)), donut([...missing('hp', 300), ...mana(5)]))).toEqual([
+            'Food 1: Donut, activate when: My Missing Hp >= 300 AND My Missing Mp >= 5 (was: My Missing Hp >= 300)',
+        ]);
+    });
+
+    test('only when it changes: the game’s own written out is the same condition', () => {
+        expect(change(donut(null), donut(missing('hp', 100)))).toEqual([]);
+        expect(change({ food: [null] }, donut(missing('hp', 100)))).toEqual(['Food 1: empty → Donut']);
+    });
+
+    test('back to the game’s own, and an item the player set otherwise in the game', () => {
+        expect(change(donut(missing('hp', 350)), donut(null))).toEqual([
+            'Food 1: Donut, activate when: My Missing Hp >= 100 (was: My Missing Hp >= 350)',
+        ]);
+        become();
+        dataManager.characterData.consumableCombatTriggersMap = { [item('donut')]: missing('hp', 896) };
+        expect(change({ food: [null] }, donut(null))).toEqual([
+            'Food 1: empty → Donut, activate when: My Missing Hp >= 100 (was: My Missing Hp >= 896)',
+        ]);
+    });
+});
+
+describe('a build that is not the one worn', () => {
+    const boss = { id: 3, name: 'Boss', actionTypeHrid: COMBAT };
+    const applyBoss = (over) =>
+        combatSimUI._editor.applyLoadoutByName({
+            ...boss,
+            equipment: [
+                { itemHrid: item('mace'), itemLocationHrid: place('main_hand'), enhancementLevel: 3 },
+                { itemHrid: item('ring_a'), itemLocationHrid: place('ring'), enhancementLevel: 0 },
+            ],
+            abilities: [],
+            food: [],
+            drinks: [],
+            ...over,
+        });
+
+    test('Load, then Search again: the good answer stays, and it is said why', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        press('load');
+        await search();
+        expect(message()).toBe(
+            'Searched on from the build below, for EXP/hr: nothing clearly better was found, so it stays. To measure it against your own build again, press Reset to Me on Configure, then Search.'
+        );
+        expect(line('verdict')).toMatch(/^Better than what you have now/);
+        expect(line('worn')).toContain('Worn now: 10.0K');
+        expect(lines('change')).toEqual(['Hands: nothing worn → Gloves (you have it)']);
+        await vi.waitFor(() =>
+            expect(io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`].shown).toBe('search')
+        );
+        // Something better than it does take its place
+        dataManager.characterItems = [...dataManager.characterItems, row('ring_b')];
+        world.xp = { gloves: 4000, ring_b: 3000 };
+        await search();
+        expect(line('verdict')).toMatch(/^Better than the build on Configure: /);
+        expect(line('worn')).toContain('Set on Configure: 14.0K');
+    });
+
+    test('the build found, once really worn, is what the player has', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        press('load');
+        const editor = combatSimUI._editor;
+        editor._originalDTOs.player1 = structuredClone(editor.getEditedDTOs().player1);
+        await search();
+        expect(line('verdict')).toBe('Keep what you have: nothing clearly better was found.');
+        expect(line('worn')).toContain('Worn now: 14.0K');
+        expect(message()).toBeNull();
+    });
+
+    test('a loadout as picked is named, one edited since is what is set on Configure, and neither is worn', async () => {
+        become({ bag: [row('gloves')] });
+        await openPanel();
+        setBudget('', 'xp');
+        expect(applyBoss()).toBe(true);
+        await search();
+        expect(line('worn')).toMatch(/^Loadout Boss: /);
+        expect(line('verdict')).toBe('Nothing clearly better than loadout Boss was found.');
+        combatSimUI._editor.getEditedDTOs().player1.food[1] = { hrid: item('cake'), triggers: null };
+        await search();
+        expect(line('worn')).toMatch(/^Set on Configure: /);
+        expect(line('verdict')).toBe('Nothing clearly better than the build on Configure was found.');
+    });
+
+    test('dies more than a build that is not worn', () => {
+        const record = keptRecord({ notWorn: true, baseName: 'loadout Boss', diesMore: true });
+        record.figures.search = { ...record.figures.search, deaths: 0.8 };
+        expect(answerLines(record).find((each) => each.role === 'deaths').text).toBe(
+            'Dies more: 0.8 deaths an hour, against 0.1 for loadout Boss.'
+        );
+    });
+
+    test.each([
+        ['a house room', (dto) => (dto.houseRooms['/house_rooms/gym'] = 2), 'Gym level 2'],
+        ['a shrine', (dto) => (dto.guildShrineLevels = { '/guild_buffs/force': 3 }), 'Force shrine level 3'],
+        [
+            'a talisman',
+            (dto) =>
+                (dto.talismans = [{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/made_up', grade: 4 }] }]),
+            'the talisman in slot 1',
+        ],
+    ])('%s set above the player’s own is refused', async (_what, edit, named) => {
+        become();
+        dataManager.characterHouseRooms = new Map([['/house_rooms/gym', { level: 1 }]]);
+        await openPanel();
+        setBudget('', 'xp');
+        const dto = combatSimUI._editor.getEditedDTOs().player1;
+        edit(dto);
+        press('search');
+        expect(message()).toBe(
+            `The build on Configure has things you do not have: ${named}. Press Reset to Me there first.`
+        );
+        expect(fought).toEqual([]);
+        dataManager.characterHouseRooms = new Map();
+    });
+
+    test('talismans the player owns are theirs, each once and up to its own grades', () => {
+        become();
+        const line = (name, grade) => ({ hrid: `/talisman_modifiers/${name}`, grade });
+        dataManager.characterData.characterTalismans = [
+            { id: 1, slotIndex: 0, modifiers: [line('a', 3), line('b', 2)] },
+            { id: 2, slotIndex: 2, modifiers: [line('a', 5)] },
+        ];
+        const base = (...talismans) => ({
+            talismans: talismans.map((modifiers, i) => ({ slotIndex: i + 1, modifiers })),
+        });
+        expect(notYours(base([line('a', 3)], [line('a', 5)]))).toEqual([]);
+        expect(notYours(base([line('a', 5)], [line('a', 5)]))).toHaveLength(2);
+        expect(notYours(base([line('b', 3)], []))).toEqual(['the talisman in slot 1']);
+    });
+});
+
+describe('prices and what else an answer rests on', () => {
+    beforeEach(async () => {
+        resetCustomPriceOverridesCache();
+        await getCustomPriceOverridesAsync();
+    });
+    afterEach(() => resetCustomPriceOverridesCache());
+
+    test('a price set after Analyze is used: its rows and prices are not', async () => {
+        list('big_mace', 3, 300);
+        world.xp = { 'big_mace+3': 5000 };
+        become({ drinks: ['power_coffee'] });
+        await openPanel();
+        await analyze();
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await setCustomPriceOverride(item('power_coffee'), 0, 90, null);
+        await search();
+        expect(line('plan')).toContain('prices changed since the Analyze above.');
+        // 10 donuts at 10 and 10 coffees at 90
+        expect(line('worn')).toContain('food and coffee 1.0K/h');
+    });
+
+    test('a price set after the search, or while it ran, makes the answer out of date', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        const hold = holdSimulations();
+        press('search');
+        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await setCustomPriceOverride(item('cake'), 0, 90, null);
+        hold.release();
+        await finished();
+        expect(line('stale')).toBe('Prices you set yourself changed since this search. Search again.');
+        await search();
+        expect(line('stale')).toBeNull();
+    });
+
+    test.each([
+        ['patient tick', () => (io.settings.profitCalc_patientTickBuy = true), 'patient tick changed'],
+        [
+            'community buff',
+            () => vi.spyOn(dataManager, 'getCommunityBuffLevel').mockReturnValue(5),
+            'Community buffs changed since this search.',
+        ],
+    ])('a changed %s makes it out of date', async (_what, change, said) => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        change();
+        section().onShow();
+        expect(lines('stale').join()).toContain(said);
+    });
+
+    test('a price that moves the same day: past 5% of a figure shown, or no longer listed', async () => {
+        list('ring_b', 0, 300);
+        world.xp = { ring_b: 3000 };
+        await openPanel();
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await search();
+        const now = () => {
+            section().onShow();
+            return line('stale');
+        };
+        list('ring_b', 0, 310);
+        io.prices[`${item('hide')}|0`] = { ask: 1100, bid: 1000 };
+        expect(now()).toBeNull();
+        list('ring_b', 0, 900);
+        expect(now()).toBe('Prices moved since this search: what to buy now costs 900, not 300. Search again.');
+        delete io.prices[`${item('ring_b')}|0`];
+        expect(now()).toBe('There is no market price for Ring B now. Search again.');
+        list('ring_b', 0, 300);
+        io.prices[`${item('donut')}|0`] = { ask: 12, bid: 11 };
+        expect(now()).toContain('food and coffee an hour would change by more than 5%');
+    });
+
+    test('what drops is worth counts for profit', async () => {
+        become({ bag: [row('gloves')] });
+        world.hides = { gloves: 500 };
+        await openPanel();
+        setBudget('', 'profit');
+        await search();
+        expect(line('stale')).toBeNull();
+        io.prices[`${item('hide')}|0`] = { ask: 80, bid: 70 };
+        section().onShow();
+        expect(line('stale')).toContain('profit or food and coffee an hour would change by more than 5%');
+    });
+
+    test('an answer for another objective, budget or mode than is picked now says so', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await search();
+        expect(line('stale')).toBeNull();
+        setBudget('1M', 'profit');
+        section().onShow();
+        expect(line('stale')).toBe(
+            'This answer is for EXP/hr, up to 500. You now have Profit/hr, up to 1.0M picked: press Search for that.'
+        );
+        setBudget('500', 'xp');
+        pick('mode', 'owned');
+        expect(line('stale')).toContain('You now have EXP/hr, what I own picked');
+        pick('mode', 'budget');
+        expect(line('stale')).toBeNull();
+    });
+
+    test('a new combat task is not a change of the build', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        combatSimUI._editor.getEditedDTOs().player1.taskMonsterHrids = ['/monsters/rat'];
+        section().onShow();
+        expect(line('stale')).toBeNull();
+        press('load');
+        expect(footer()).toContain('Loaded on the Configure tab.');
+        expect(combatSimUI._editor.getEditedDTOs().player1.taskMonsterHrids).toEqual(['/monsters/rat']);
+    });
+
+    test('a plan that sells the old piece says what it costs to buy, and what comes back beside it', async () => {
+        list('big_mace', 3, 300);
+        list('mace', 3, 1000);
+        world.xp = { 'big_mace+3': 5000, gloves: 2000 };
+        await openPanel();
+        await analyze();
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await search();
+        // Sold at the ask of 1,000, as this pricing mode has it, less the 4% tax
+        const money = 'cost 300 (about 960 back if you sell what comes off)';
+        expect(line('plan')).toContain(`deaths/h · ${money} · `);
+        dataManager.characterItems = [...dataManager.characterItems, row('gloves')];
+        await search();
+        expect(line('best')).toContain(`deaths/h · ${money} · `);
+        expect(line('plan')).toContain(`deaths/h · ${money} · `);
+        // What another loadout still wears is not for sale
+        io.loadouts = [
+            {
+                id: 9,
+                name: 'Boss',
+                actionTypeHrid: COMBAT,
+                equipment: [{ itemHrid: item('mace'), enhancementLevel: 3 }],
+            },
+        ];
+        await search();
+        expect(line('best')).toContain('deaths/h · cost 300 · ');
+    });
+});
+
+describe('a kept answer with a damaged part', () => {
+    test.each([
+        ['triggers that are text', (record) => (record.build.food = [{ hrid: item('donut'), triggers: 'x' }])],
+        [
+            'triggers that are no list',
+            (record) => (record.base.abilities = [{ hrid: '/abilities/thump', level: 1, triggers: {} }]),
+        ],
+        [
+            'a trigger that is no row',
+            (record) => (record.build.drinks = [{ hrid: item('power_coffee'), triggers: [null] }]),
+        ],
+        ['abilities that are no list', (record) => (record.build.abilities = {})],
+        ['food that is no list', (record) => (record.build.food = {})],
+        ['a level that is text', (record) => (record.build.equipment[slot('hands')].enhancementLevel = 'a')],
+        ['a time to come', (record) => (record.at = 9e15)],
+        ['hourly figures that are no list', (record) => (record.hourly = [{ used: 'x', drops: [] }])],
+    ])('%s is ignored, and the section still draws', async (_what, damage) => {
+        const record = keptRecord();
+        expect(isKeptAnswer(record, CLIENT)).toBe(true);
+        damage(record);
+        expect(isKeptAnswer(record, CLIENT)).toBe(false);
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 2, fights: { [`${zone('alpha')}|0`]: record } });
+        await openPanel();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        section().onShow();
+        expect(line('verdict')).toBeNull();
+        expect(q('[data-basis]').textContent).toContain('Searches your whole build');
     });
 });

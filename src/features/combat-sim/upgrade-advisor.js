@@ -4662,7 +4662,7 @@ function keepValue(hrid, level) {
  * @param {number} level - Enhancement level
  * @returns {number} After-tax sale value, 0 when unpriced
  */
-function sellValue(hrid, level) {
+export function sellValue(hrid, level) {
     return saleProceeds(resolveSale(hrid, level));
 }
 

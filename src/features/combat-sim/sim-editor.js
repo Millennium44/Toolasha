@@ -650,6 +650,16 @@ export class SimEditor {
     }
 
     /**
+     * The build a player's edits are measured from: the loadout picked for them as it was applied, else the build as
+     * loaded. A build equal to it has not been edited.
+     * @param {string} playerHrid
+     * @returns {Object|null}
+     */
+    getReferenceDTO(playerHrid) {
+        return this._talismanReference(playerHrid);
+    }
+
+    /**
      * Bring the self player's house rooms up to what the game says now.
      *
      * The DTO is built once, when the editor opens, and a room upgraded in

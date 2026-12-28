@@ -236,6 +236,17 @@ describe('runBuildSearch', () => {
         expect(run.build.id).toBe('plan');
     });
 
+    test('a plan passes on the core’s bound, not on one 95% test', async () => {
+        // Eight paired gains averaging 4 with an error of 1.35: past 95%, short of the one in a thousand of a verdict
+        const gains = [0, 10, 0, 8, 2, 9, 1, 2];
+        world.figures = (dto, seed) => ({ xp: dto.id === 'plan' ? 100 + gains[seed % 8] : 100 });
+        const close = await runBuildSearch(params({ plan: build('plan'), search: answering(base) }));
+        expect(close).toMatchObject({ ending: 'worn', shown: 'worn' });
+        world.figures = (dto, seed) => (dto.id === 'plan' ? { xp: 104 + gains[seed % 8] / 10 } : { xp: 100 });
+        const clear = await runBuildSearch(params({ plan: build('plan'), search: answering(base) }));
+        expect(clear).toMatchObject({ ending: 'plan', shown: 'plan' });
+    });
+
     test('the search reaching the plan is the plan, not something better', async () => {
         table({ worn: { xp: 100 }, plan: { xp: 120 } });
         const run = await runBuildSearch(params({ plan: build('plan'), search: answering(build('plan')) }));
