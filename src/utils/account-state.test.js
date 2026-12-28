@@ -164,6 +164,7 @@ describe('stateFromWire', () => {
             'ambient',
             'schedule',
             'otherIncomePerDay',
+            'combat',
         ]);
         expect(state).toMatchObject({
             v: 1,
