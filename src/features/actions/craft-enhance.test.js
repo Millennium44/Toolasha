@@ -877,6 +877,14 @@ describe('enhancing the base before refining', () => {
         expect(toTarget().map((call) => call.itemHrid)).toEqual(['/items/ring_refined']);
     });
 
+    test('the row says whether its recipe is a refinement, by the action data and not the name', async () => {
+        starFixture({ retain: false });
+        expect((await run()).refined).toBe(true);
+        clearCraftEnhanceCache();
+        delete game.refinements['/items/ring_refined'];
+        expect((await run()).refined).toBe(false);
+    });
+
     test('another recipe that makes the same star item is not this recipe', async () => {
         const action = starFixture();
         game.refinements['/items/ring_refined'] = { ...action, hrid: '/actions/cheesesmithing/other_ring_refined' };

@@ -1,6 +1,6 @@
 /**
  * What the Craft & Enhance window remembers per character: the enhancement levels ticked, the items hidden and the
- * filters that are kept (the cost limits).
+ * filters that are kept (the cost limits and whether refined items show).
  *
  * Per character, like the Alchemy Best Items hides it borrows its record from: what is worth making depends on the
  * character's levels and gear, so one character's list is not another's.
@@ -12,7 +12,7 @@
  * - `craftEnhance_levels_<characterId>`: `{levels: [5, 7], target: 5}`. Separate, because every array in a hidden
  *   record is read as a list of hidden items. `target` is the Target level setting the ticks were made under: when
  *   the setting has moved since, its level is the ticked one again, so the setting keeps working.
- * - `craftEnhance_filters_<characterId>`: `{maxCost: '100m', minCost: ''}`, the amounts as typed. Its own record,
+ * - `craftEnhance_filters_<characterId>`: `{maxCost: '100m', minCost: '', refined: true}`, the amounts as typed. Its own record,
  *   since a tick rewrites the whole levels record and would drop a field added to it. A build that does not know
  *   the record ignores it. Each write folds only the fields changed here onto what is stored.
  *
@@ -55,11 +55,12 @@ function cleanLevels(value) {
 
 /**
  * @param {*} value - A stored filters record, or anything
- * @returns {{maxCost: string, minCost: string}} The filters in it, each at its default where it holds none
+ * @returns {{maxCost: string, minCost: string, refined: boolean}} The filters in it, each at its default where it
+ *   holds none; refined items show unless a stored `false` says otherwise
  */
 function cleanFilters(value) {
     const text = (entry) => (typeof entry === 'string' ? entry : '');
-    return { maxCost: text(value?.maxCost), minCost: text(value?.minCost) };
+    return { maxCost: text(value?.maxCost), minCost: text(value?.minCost), refined: value?.refined !== false };
 }
 
 /**
@@ -161,14 +162,14 @@ export function createCraftEnhancePrefs({ onChange }) {
         return true;
     }
 
-    /** @returns {{maxCost: string, minCost: string}} The kept filters; the defaults until they are read */
+    /** @returns {{maxCost: string, minCost: string, refined: boolean}} The kept filters; defaults until read */
     function filters() {
         return isMine() && kept ? { ...kept } : cleanFilters(null);
     }
 
     /**
      * Change filters and save. Refused until the saved ones are read.
-     * @param {{maxCost?: string, minCost?: string}} change - The fields to change
+     * @param {{maxCost?: string, minCost?: string, refined?: boolean}} change - The fields to change
      * @returns {boolean} Whether they were taken
      */
     function setFilters(change) {

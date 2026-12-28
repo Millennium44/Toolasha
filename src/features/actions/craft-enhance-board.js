@@ -847,6 +847,7 @@ class CraftEnhanceBoard {
             this.profitableOnly,
             this.craftableOnly,
             max !== null || min !== null,
+            !this.prefs.filters().refined,
         ].filter(Boolean).length;
     }
 
@@ -895,7 +896,14 @@ class CraftEnhanceBoard {
             render();
         });
         craftable.setAttribute('data-ce-craftable', 'true');
-        picks.append(dungeon, profitable, craftable);
+        const showRefined = this.prefs.filters().refined;
+        const refined = toggleButton('Refined items', showRefined, () => {
+            if (this.prefs.setFilters({ refined: !showRefined })) render();
+        });
+        refined.setAttribute('data-ce-refined', 'true');
+        refined.disabled = !this.prefs.canFilter();
+        refined.title = refined.disabled ? FILTERS_UNREAD : 'Show rows made by refining another item';
+        picks.append(dungeon, profitable, craftable, refined);
 
         const owned = element('div', 'mwi-ce-bar');
         owned.appendChild(caption('Owned drops:'));
@@ -923,7 +931,7 @@ class CraftEnhanceBoard {
         recompute.title = 'Throw the ranking away and cost everything again';
         order.append(caption('Sort by:'), sort, recompute);
 
-        for (const button of [profitable, craftable, ...owned.querySelectorAll('button'), recompute]) {
+        for (const button of [profitable, craftable, refined, ...owned.querySelectorAll('button'), recompute]) {
             button.setAttribute('data-ce-focus', `filter:${button.textContent.replace('✓ ', '')}`);
             button.setAttribute('data-panel-control', button.getAttribute('data-ce-focus'));
         }
@@ -1011,6 +1019,24 @@ class CraftEnhanceBoard {
         clear.setAttribute('data-ce-cost-clear', 'true');
         clear.setAttribute('data-ce-focus', 'cost-clear');
         line.append(text, clear);
+        return line;
+    }
+
+    /**
+     * @param {number} count - Rows the Refined items filter takes out
+     * @returns {HTMLElement} That many, with a way to show them
+     */
+    drawRefinedHidden(count) {
+        const line = element('div', 'mwi-ce-bar');
+        line.setAttribute('data-ce-refined-hidden', String(count));
+        const text = element('span', '', `${count} refined ${count === 1 ? 'item' : 'items'} hidden`);
+        text.style.color = MUTED;
+        const show = controlButton('Show refined items', () => {
+            if (this.prefs.setFilters({ refined: true })) this.panel?.render();
+        });
+        show.setAttribute('data-ce-refined-show', 'true');
+        show.setAttribute('data-ce-focus', 'refined-show');
+        line.append(text, show);
         return line;
     }
 
@@ -1177,12 +1203,16 @@ class CraftEnhanceBoard {
                 query: this.query,
             }
         );
-        const { kept: arranged, hidden: outside, said } = this.withinCostLimits(matching);
+        const showRefined = this.prefs.filters().refined;
+        const offered = showRefined ? matching : matching.filter((row) => !row.refined);
+        const refinedOut = matching.length - offered.length;
+        if (refinedOut) wrap.appendChild(this.drawRefinedHidden(refinedOut));
+        const { kept: arranged, hidden: outside, said } = this.withinCostLimits(offered);
         if (said) wrap.appendChild(this.drawCostHidden(said));
         // Their volume can move them to another level, and so to another cost: looked up as if they were shown
         if (!this.computing) this.requestVolumes(outside);
 
-        if (!arranged.length && !said) {
+        if (!arranged.length && !said && !refinedOut) {
             const empty = element('div');
             empty.style.cssText = `color: ${MUTED}; padding: 16px; text-align: center;`;
             empty.textContent = this.computing

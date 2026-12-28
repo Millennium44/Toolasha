@@ -1057,7 +1057,11 @@ export function rankCraftEnhance({
                 notes,
                 caveats,
             });
-            return { ...row, craftsPerItem };
+            // Whether this very recipe is a refinement, by the game's action data, for the window's filter
+            const refinement = findRefinementAction(recipe.itemHrid);
+            const refined =
+                Boolean(refinement) && (refinement === recipe.action || refinement.hrid === recipe.actionHrid);
+            return { ...row, craftsPerItem, refined };
         }
     })();
 

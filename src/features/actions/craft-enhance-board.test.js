@@ -930,6 +930,58 @@ describe('cost limits', () => {
     });
 });
 
+describe('the Refined items box', () => {
+    const box = () => $('[data-ce-refined]');
+    const note = () => $('[data-ce-refined-hidden]')?.firstChild.textContent ?? '';
+
+    beforeEach(() => {
+        // A name with a star that is no refinement, and a refinement without one: the data decides
+        state.rows = [row('plain ★'), row('star', { refined: true }), row('other', { refined: true })];
+    });
+
+    test('is on, and shows every row without counting as a filter', async () => {
+        await opened();
+        press('[data-ce-filters-toggle]');
+        expect(box().getAttribute('aria-pressed')).toBe('true');
+        expect(names()).toHaveLength(3);
+        expect($('[data-ce-filters-toggle]').textContent).not.toContain('on)');
+    });
+
+    test('off hides the refinement rows, says how many, and is remembered', async () => {
+        await opened();
+        press('[data-ce-filters-toggle]');
+        box().click();
+        expect(names()).toEqual(['plain ★']);
+        expect(note()).toBe('2 refined items hidden');
+        expect($('[data-ce-filters-toggle]').textContent).toContain('Filters (1 on)');
+        expect(state.stored.craftEnhance_filters_c1).toEqual({ refined: false });
+        board.disable();
+        await opened();
+        expect(names()).toEqual(['plain ★']);
+        press('[data-ce-refined-show]');
+        expect(names()).toHaveLength(3);
+        expect($('[data-ce-refined-hidden]')).toBeNull();
+    });
+
+    test('says so with a way back when it hides every row', async () => {
+        state.rows = [row('star', { refined: true })];
+        state.stored.craftEnhance_filters_c1 = { refined: false };
+        await opened();
+        expect(note()).toBe('1 refined item hidden');
+        expect($('[data-ce-table]').textContent).not.toContain('No recipes match');
+        press('[data-ce-refined-show]');
+        expect(names()).toEqual(['star']);
+    });
+
+    test('cannot be changed while the saved filters are unread', async () => {
+        state.unreadable.add('craftEnhance_filters_c1');
+        await opened();
+        press('[data-ce-filters-toggle]');
+        expect(box().disabled).toBe(true);
+        expect(names()).toHaveLength(3);
+    });
+});
+
 describe('profit per item', () => {
     const run = (attempts, over = {}) => ({ enhance: { attempts, selfCopyCrafts: 0, ...over } });
     const unit = (name) => figure(name, 'unit');

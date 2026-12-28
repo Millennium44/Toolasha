@@ -143,7 +143,7 @@ describe('the kept filters', () => {
     test('are a record of their own that a tick does not touch, and a write keeps what another tab changed', async () => {
         state.stored[`${FILTERS}c1`] = { maxCost: '1m', later: 'kept' };
         await prefs.load();
-        expect(prefs.filters()).toEqual({ maxCost: '1m', minCost: '' });
+        expect(prefs.filters()).toEqual({ maxCost: '1m', minCost: '', refined: true });
         state.stored[`${FILTERS}c1`] = { maxCost: '1m', minCost: '5k', later: 'kept' };
         expect(prefs.setFilters({ maxCost: '2m' })).toBe(true);
         expect(prefs.toggleLevel(7, 5)).toBe(true);
@@ -172,7 +172,7 @@ describe('the kept filters', () => {
         await prefs.load();
         expect(prefs.filters().maxCost).toBe('1m');
         state.character = 'c2';
-        expect(prefs.filters()).toEqual({ maxCost: '', minCost: '' });
+        expect(prefs.filters()).toEqual({ maxCost: '', minCost: '', refined: true });
         expect(prefs.setFilters({ maxCost: '9m' })).toBe(false);
     });
 });
