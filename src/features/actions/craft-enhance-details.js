@@ -196,6 +196,25 @@ export function perActionNote(row, entry) {
 }
 
 /**
+ * That a level's sale price is above what a higher level is offered for, in words.
+ *
+ * @param {Object} row - A ranking row, with `outpriced`
+ * @param {number} level - The level
+ * @param {number} [now] - The time: a price that has grown old since the ranking says nothing
+ * @returns {string} Empty when there is nothing to say
+ */
+export function outpricedNote(row, level, now = Date.now()) {
+    const found = row.outpriced?.[level];
+    const old = (at) => at > 0 && now - at > STALE_PRICE_MS;
+    if (!found || old(found.at) || old(found.higherAt)) return '';
+    const higher = `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}`;
+    return found.basis === 'bid' && !found.custom
+        ? `${higher}, less than the ${goldText(found.price)} buy order this +${level} price rests on: that order ` +
+              'is unlikely to last.'
+        : `${higher}, less than this +${level} price of ${goldText(found.price)}: it is unlikely to sell at that.`;
+}
+
+/**
  * Whether buying the +0 item ready-made costs less than crafting it, in words.
  *
  * Only a real, current price is read as cheaper, and only against a crafting cost that is itself certain: a missing,
@@ -302,6 +321,7 @@ export function levelDetails(row, entry, volume) {
         notes.push('Traded volume could not be measured (not a measured 0), so the hourly figure is not held to it.');
     }
     if (shown.winner === false) notes.push('Shown for the route that earns most once the market volume is counted.');
+    notes.push(outpricedNote(row, entry.level));
     if (enhanced)
         notes.push(routeNote(route, entry.level), planNote(route?.enhance), selfCopyNote(route, row.itemName));
     return { level: entry.level, pairs, notes };

@@ -1061,6 +1061,60 @@ describe('buying it at +0 instead', () => {
     });
 });
 
+describe('a sale price a higher level undercuts', () => {
+    const found = (over = {}) => ({
+        price: 700e6,
+        basis: 'ask',
+        custom: false,
+        at: Date.now(),
+        higherLevel: 7,
+        higherPrice: 550e6,
+        higherAt: Date.now(),
+        ...over,
+    });
+    const said = 'A +7 is offered for 550.0M, less than this +5 price of 700.0M: it is unlikely to sell at that.';
+    const marked = (key) => figure('axe', key).textContent.endsWith('*');
+    const drawn = async (over) => {
+        state.rows = [row('axe', { outpriced: { 5: found(over) } })];
+        await opened();
+    };
+
+    test('marks the sale and profit figures with the reason, says it on the card, and changes no figure', async () => {
+        await drawn();
+        expect(figure('axe', 'sale').textContent).toBe('8.6K*');
+        for (const key of ['sale', 'hour', 'unit']) {
+            expect(marked(key)).toBe(true);
+            expect(figure('axe', key).title).toContain(said);
+        }
+        expect(marked('cost')).toBe(false);
+        openRow('axe');
+        expect(card('axe', 5)).toContain(said);
+        expect(card('axe', 0)).not.toContain('is offered for');
+    });
+
+    test('says a buy order when the sale rests on one', async () => {
+        await drawn({ basis: 'bid' });
+        expect(figure('axe', 'sale').title).toBe(
+            'A +7 is offered for 550.0M, less than the 700.0M buy order this +5 price rests on: ' +
+                'that order is unlikely to last.'
+        );
+    });
+
+    test('a missing profit per item stays a bare dash', async () => {
+        const gone = unpricedLevel(['input'], { saleAfterTax: 8600 });
+        state.rows = [row('axe', { target: gone, sweep: [gone], outpriced: { 5: found() } })];
+        await opened();
+        expect(figure('axe', 'unit').textContent).toBe('—');
+    });
+
+    test('a price that has grown old since says nothing', async () => {
+        await drawn({ higherAt: 1 });
+        expect(figure('axe', 'sale').textContent).toBe('8.6K');
+        openRow('axe');
+        expect(card('axe', 5)).not.toContain('is offered for');
+    });
+});
+
 describe('the Refined items box', () => {
     const box = () => $('[data-ce-refined]');
     const note = () => $('[data-ce-refined-hidden]')?.firstChild.textContent ?? '';

@@ -70,6 +70,7 @@ import {
     cappedNote,
     figureMarks,
     levelDetails,
+    outpricedNote,
     perActionNote,
     reasonText,
     rowNotes,
@@ -1397,16 +1398,25 @@ class CraftEnhanceBoard {
                     : ''
                 : missing,
         });
+        // A sale price a higher level undercuts marks what rests on it; no figure changes
+        const undercut = outpricedNote(row, level);
+        if (undercut && !unitFigure.missing) {
+            unitFigure.why = [unitFigure.why, undercut].filter(Boolean).join('\n');
+            unitFigure.marked = true;
+        }
         const perAction = best ? perActionNote(row, shown) : '';
         if (perAction) unitFigure.why = [unitFigure.why, perAction].filter(Boolean).join('\n');
         const figures = [
             goldFigure('cost', cost, { marked: marks.cost, why: missing }),
-            goldFigure('sale', shown.saleAfterTax, { why: missing }),
+            goldFigure('sale', shown.saleAfterTax, {
+                marked: Boolean(undercut),
+                why: [missing, undercut].filter(Boolean).join('\n'),
+            }),
             goldFigure('hour', best ? best.profitPerHour : null, {
                 signed: true,
-                marked: held || marks.profit,
+                marked: held || marks.profit || Boolean(undercut),
                 muted: held,
-                why: best ? why : missing,
+                why: [best ? why : missing, undercut].filter(Boolean).join('\n'),
             }),
             unitFigure,
             volumeFigure('volume', volume, asked),

@@ -12,6 +12,9 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 const game = vi.hoisted(() => ({
     priceVersion: 0,
     buyMode: 'ask',
+    sellMode: 'ask',
+    /** `${hrid}:${level}` -> what getItemPrices answers */
+    books: {},
     /** When each item's price was read */
     priceAt: {},
     gameData: null,
@@ -103,7 +106,8 @@ vi.mock('../../utils/experience-calculator.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getPricingMode: () => game.buyMode,
+    getPricingMode: (context, side) => (side === 'sell' ? game.sellMode : game.buyMode),
+    getItemPrices: (hrid, level) => game.books[`${hrid}:${level}`] ?? null,
     getItemPriceInfo: (hrid, { enhancementLevel = 0, side } = {}) =>
         game.quotes[`${hrid}:${enhancementLevel}`] ??
         (side === 'buy' && hrid in game.drinkPrices
@@ -142,6 +146,7 @@ vi.mock('../../utils/refined-item-cost.js', () => ({
 }));
 vi.mock('../../utils/background-work.js', () => ({ yieldToEventLoop: async () => {} }));
 vi.mock('./production-arbitrage.js', () => ({
+    STALE_PRICE_MS: 60 * 60 * 1000,
     productionRecipes: () => game.recipes,
     stateFingerprint: (stamp, priceVersion) => `fp${stamp}${game.fpExtra}:${priceVersion ?? game.priceVersion}`,
 }));
@@ -760,6 +765,70 @@ describe('crafting XP when the upgrade chain is crafted', () => {
         expect(row.boughtCraftCost).toBeGreaterThan(0);
         game.buyMode = 'ask';
         game.priceAt = {};
+    });
+
+    describe('a level priced above a higher level’s offer', () => {
+        const book = (ask, over = {}) => ({ ask, bid: null, askEstimated: false, bidEstimated: true, ...over });
+        const quote = (price, over = {}) => ({ price, source: 'book', estimated: false, ...over });
+        const rank = async () => (await rankCraftEnhance({ targetLevel: 5, levels: [5, 7], ownedMode: 'market' }))[0];
+
+        beforeEach(() => {
+            clearCraftEnhanceCache();
+            game.priceAt = {};
+            // Celestial Hatchet as seen live: one dear +5 offer, a +7 below it, a +8 back up
+            game.books = {
+                '/items/sword:5': book(700e6),
+                '/items/sword:7': book(550e6),
+                '/items/sword:8': book(700e6),
+            };
+            game.quotes['/items/sword:5'] = quote(700e6);
+            game.quotes['/items/sword:7'] = quote(550e6);
+        });
+
+        test('is found with the cheapest higher offer, and changes no figure', async () => {
+            const row = await rank();
+            expect(row.outpriced).toEqual({
+                5: {
+                    price: 700e6,
+                    basis: 'ask',
+                    custom: false,
+                    at: null,
+                    higherLevel: 7,
+                    higherPrice: 550e6,
+                    higherAt: null,
+                },
+            });
+            expect(row.target.saleAfterTax).toBeGreaterThan(550e6);
+        });
+
+        test('a bid below the higher offer says nothing', async () => {
+            game.sellMode = 'bid';
+            game.quotes['/items/sword:5'] = quote(432e6);
+            game.quotes['/items/sword:7'] = quote(464e6);
+            expect((await rank()).outpriced).toEqual({});
+            game.sellMode = 'ask';
+        });
+
+        test.each([
+            ['missing', () => delete game.books['/items/sword:7']],
+            ['estimated', () => (game.books['/items/sword:7'] = book(550e6, { askEstimated: true }))],
+            ['old', () => (game.priceAt['/items/sword:7'] = 1)],
+            ['old on the priced level', () => (game.priceAt['/items/sword:5'] = 1)],
+            [
+                'estimated on the priced level',
+                () => (game.quotes['/items/sword:5'] = quote(900e6, { estimated: true })),
+            ],
+        ])('a price that is %s never triggers it', async (_name, change) => {
+            change();
+            expect((await rank()).outpriced[5]).toBeUndefined();
+        });
+
+        test('is costed again when a price moves', async () => {
+            expect((await rank()).outpriced[5]).toBeDefined();
+            game.books['/items/sword:7'] = book(800e6);
+            game.priceVersion++;
+            expect((await rank()).outpriced[5]).toBeUndefined();
+        });
     });
 
     test('no chain charged, no chain XP', async () => {
