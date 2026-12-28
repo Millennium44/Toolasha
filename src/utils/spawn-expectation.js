@@ -127,6 +127,9 @@ export function expectedSpawnsOverWaves(randomSpawnInfo, waveCount) {
  */
 const LOWER_TABLE_RATE = 1 / 8;
 
+/** Dungeons that never draw a lower table: a copy of `HIGHEST_TABLE_ONLY` in the same file, held to it the same way */
+const HIGHEST_TABLE_ONLY = new Set(['/actions/combat/constellation_temple']);
+
 /**
  * How many of each monster one whole clear of a dungeon spawns, which on a clear
  * is how many of them die: a wave only ends when all of it is down.
@@ -134,7 +137,8 @@ const LOWER_TABLE_RATE = 1 / 8;
  * Solved exactly, wave by wave, the way `Zone.getNextWave` draws them: a wave on
  * `fixedSpawnsMap` is that roster and nothing else; any other wave comes whole
  * from one table of `randomSpawnInfoMap`, each eligible lower table with
- * {@link LOWER_TABLE_RATE} and the highest eligible with the rest.
+ * {@link LOWER_TABLE_RATE} and the highest eligible with the rest, or always the
+ * highest in a dungeon of {@link HIGHEST_TABLE_ONLY}.
  *
  * A dungeon tier does not change these tables. A spawn's own `difficultyTier`
  * is kept apart in the answer because the game adds it to the dungeon's tier,
@@ -142,10 +146,11 @@ const LOWER_TABLE_RATE = 1 / 8;
  *
  * @param {Object} dungeonInfo - `combatZoneInfo.dungeonInfo`:
  *   `{ maxWaves, fixedSpawnsMap, randomSpawnInfoMap }`
+ * @param {string|null} dungeonHrid - The dungeon's action, null for one the game data does not name
  * @returns {Object<string, Object<number, number>>} Monster hrid → the spawn's own
  *   tier → expected count per clear. Empty when the data cannot answer.
  */
-export function expectedSpawnsPerClear(dungeonInfo) {
+export function expectedSpawnsPerClear(dungeonInfo, dungeonHrid) {
     const out = {};
     const maxWaves = Math.floor(Number(dungeonInfo?.maxWaves)) || 0;
     if (maxWaves <= 0) return out;
@@ -207,7 +212,7 @@ export function expectedSpawnsPerClear(dungeonInfo) {
             addTable(waveKeys[0], 1);
             continue;
         }
-        const rate = Math.min(LOWER_TABLE_RATE, 1 / eligible.length);
+        const rate = HIGHEST_TABLE_ONLY.has(dungeonHrid) ? 0 : Math.min(LOWER_TABLE_RATE, 1 / eligible.length);
         const lowerCount = eligible.length - 1;
         eligible.slice(0, lowerCount).forEach((key) => addTable(key, rate));
         addTable(eligible[lowerCount], 1 - rate * lowerCount);

@@ -20,6 +20,8 @@ import Player from './player.js';
 import { clearSimRng, seedSimRng } from './rng.js';
 import { getSimWarnings, resetSimWarnings } from './sim-warnings.js';
 import Zone from './zone.js';
+import { dungeonRatesFromRuns } from '../../../utils/bestiary-plan.js';
+import { creditsPerKill } from '../../../utils/bestiary.js';
 import { expectedSpawnsPerClear } from '../../../utils/spawn-expectation.js';
 import { DRAGON, digest, gameData, tank } from './dragon-planet.fixture.js';
 
@@ -131,10 +133,14 @@ describe('Constellation Temple waves', () => {
                 for (const monster of monsters) {
                     expect(monster.difficultyTier, monster.hrid).toBe(monster.hrid === ELDER ? 1 : 3);
                 }
-                // The roster fits the caps of a table eligible at this wave
-                const eligible = Object.keys(info.randomSpawnInfoMap)
-                    .map(Number)
-                    .filter((key) => wave >= key);
+                // The roster fits the caps of the highest table reached at this wave
+                const eligible = [
+                    Math.max(
+                        ...Object.keys(info.randomSpawnInfoMap)
+                            .map(Number)
+                            .filter((key) => wave >= key)
+                    ),
+                ];
                 const strength = (hrid) =>
                     info.randomSpawnInfoMap[30].spawns.find((spawn) => spawn.combatMonsterHrid === hrid).strength;
                 const total = hrids.reduce((sum, hrid) => sum + strength(hrid), 0);
@@ -163,6 +169,40 @@ describe('Constellation Temple waves', () => {
         expect(bandSpecies[0].size).toBe(5);
     });
 
+    test('a wave never comes from an earlier table', () => {
+        // Each table given a species of its own, so a wave names the table it came from
+        const info = dungeonInfo();
+        info.randomSpawnInfoMap[0].spawns = [row(ZONE_BOSS_A, 2, 1, 60)];
+        info.randomSpawnInfoMap[15].spawns = [row(ZONE_BOSS_B, 2, 1, 60)];
+        info.randomSpawnInfoMap[30].spawns = [row(ELDER, 0, 1, 60)];
+        install();
+        const zone = new Zone(HRID, 2);
+        zone.dungeonSpawnInfo = info;
+        seedSimRng(30);
+        for (let clear = 0; clear < 40; clear++) {
+            for (let wave = 1; wave <= 50; wave++) {
+                const species = new Set(zone.getNextWave().map((monster) => monster.hrid));
+                if (FIXED[wave]) continue;
+                expect([...species], `wave ${wave}`).toEqual([
+                    wave < 15 ? ZONE_BOSS_A : wave < 30 ? ZONE_BOSS_B : ELDER,
+                ]);
+            }
+        }
+        // And so does the exact count the Bestiary uses: 12, 12 and 16 random waves of four, four and five
+        const exact = expectedSpawnsPerClear(info, HRID);
+        expect(exact[ZONE_BOSS_A][2]).toBeCloseTo(12 * 4, 9);
+        expect(exact[ZONE_BOSS_B][2]).toBeCloseTo(12 * 4, 9);
+        expect(exact[ELDER][0]).toBeCloseTo(16 * 5, 9);
+        const rates = dungeonRatesFromRuns({
+            runs: [{ tier: 2, duration: 3600 * 1000 }],
+            tier: 2,
+            actionHrid: HRID,
+            dungeonInfo: info,
+        });
+        const perElder = creditsPerKill({ difficultyTier: 2, partySize: 1 });
+        expect(rates.creditsPerHour[ELDER]).toBeCloseTo(16 * 5 * perElder, 6);
+    });
+
     test('a whole clear matches the exact spawn expectation, by monster and by tier', () => {
         install();
         seedSimRng(7);
@@ -175,7 +215,7 @@ describe('Constellation Temple waves', () => {
                 tally[key] = (tally[key] || 0) + 1;
             }
         }
-        const exact = expectedSpawnsPerClear(dungeonInfo());
+        const exact = expectedSpawnsPerClear(dungeonInfo(), HRID);
         const flat = {};
         for (const [hrid, byTier] of Object.entries(exact)) {
             for (const [tier, count] of Object.entries(byTier)) flat[`${hrid}|${Number(tier) + 2}`] = count;
