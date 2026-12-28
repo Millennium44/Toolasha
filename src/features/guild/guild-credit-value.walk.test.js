@@ -439,25 +439,25 @@ describe('shrine planner walker and pop-out', () => {
         expect(popout().querySelector(`.mwi-shrine-planner input[data-buff-hrid="${FORCE}"]`).value).toBe('3');
     });
 
-    test('the pop-out walker needs an exchange window open to exchange', () => {
+    test('with its exchange window gone, the pop-out walker offers the way through the Guild Shop', () => {
         game.inventory = [{ itemHrid: IRON, itemLocationHrid: '/item_locations/inventory', count: 250 }];
         const modal = openModal();
         setTarget(modal, FORCE, 3);
         modal.querySelector('.mwi-shrine-popout-btn').click();
         expect(walkOf(popout()).querySelector('[data-state="next"]').textContent).toContain('exchange 250 Iron Bar');
 
-        // The window closes (as it does after every exchange); the next redraw says to open it again
+        // The window closes (as it does after every exchange); the next redraw offers to open the shop
         modal.remove();
         for (const handler of game.listeners.items_updated || []) handler();
         vi.advanceTimersByTime(100);
         const bar = barOf(popout());
-        expect(bar.querySelector('.mwi-shrine-walk-next').disabled).toBe(true);
+        expect(bar.querySelector('.mwi-shrine-walk-next').disabled).toBe(false);
         expect(bar.querySelector('.mwi-shrine-walk-status').textContent).toContain(
-            'open Guild → Shop for the Trade exchange'
+            'open the Guild Shop, then exchange 250 Iron Bar'
         );
     });
 
-    test('back on Guild → Shop after the marketplace, the blocked walker comes back to life', () => {
+    test('back on Guild → Shop after the marketplace, the walker redraws for the tile on screen', () => {
         game.inventory = [{ itemHrid: IRON, itemLocationHrid: '/item_locations/inventory', count: 250 }];
         const modal = openModal();
         setTarget(modal, FORCE, 3);
@@ -466,7 +466,7 @@ describe('shrine planner walker and pop-out', () => {
         for (const handler of game.listeners.items_updated || []) handler();
         vi.advanceTimersByTime(100);
         const next = () => barOf(popout()).querySelector('.mwi-shrine-walk-next');
-        expect(next().disabled).toBe(true);
+        expect(barOf(popout()).textContent).toContain('open the Guild Shop, then');
 
         // The shop tab renders, then its credits grid (the game's tile keyed by the credit hrid)
         const root = document.createElement('div');

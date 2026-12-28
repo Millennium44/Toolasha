@@ -14,6 +14,7 @@ const game = vi.hoisted(() => ({
     charId: 'char1',
     listeners: {},
     clientData: null,
+    characterData: undefined,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -21,6 +22,9 @@ vi.mock('../../core/data-manager.js', () => ({
         getInventory: () => game.inventory,
         getCurrentCharacterId: () => game.charId,
         getInitClientData: () => game.clientData,
+        get characterData() {
+            return game.characterData;
+        },
         on: (event, handler) => {
             (game.listeners[event] ||= []).push(handler);
         },
@@ -524,7 +528,7 @@ describe('ShrineWalker', () => {
         walker.mount('modal', el, plan({ missingMats: [], steps: [plan().steps[1]], shoppingOwed: { [PURPLE]: 5 } }));
         expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Exchanged 200 Cheese → 20 Blue');
         expect(win.confirms.length).toBe(1);
-        expect(statusOf(el)).toContain('open Guild → Shop for the Purple exchange');
+        expect(statusOf(el)).toContain('Next: open the Guild Shop, then exchange');
     });
 
     test('the done line says what went through, and a part-filled exchange says so', async () => {
@@ -644,13 +648,13 @@ describe('ShrineWalker', () => {
         expect(game.listeners.items_updated || []).toEqual([]);
     });
 
-    test('another color open, or no window at all: the exchange step says which to open and nothing presses', async () => {
+    test('no window at all offers the Guild Shop; another color with no way to close it says which to open', async () => {
         const el = host();
         game.inventory = [stack(CHEESE, 300)];
         const onlyBlue = plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
         walker.mount('popout', el, onlyBlue);
-        expect(nextButton(el).disabled).toBe(true);
-        expect(statusOf(el)).toBe('Blocked: exchange 200 Cheese → 20 Blue (open Guild → Shop for the Blue exchange)');
+        expect(nextButton(el).disabled).toBe(false);
+        expect(statusOf(el)).toBe('Next: open the Guild Shop, then exchange 200 Cheese → 20 Blue');
 
         const win = openWindow(PURPLE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
         document.body.appendChild(el);
@@ -1270,11 +1274,12 @@ describe('ShrineWalker shrine levels', () => {
         expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
     });
 
-    test('no shop on screen: says where to go', () => {
+    test('no shop on screen: offers to open it', () => {
         document.body.innerHTML = '';
         const el = hostAfter();
         walker.mount('popout', el, forcePlan());
-        expect(statusOf(el)).toContain('open Guild → Shop for the Force Combat shrine');
+        expect(nextButton(el).disabled).toBe(false);
+        expect(statusOf(el)).toBe('Next: open the Guild Shop, then upgrade Force Combat to level 15 (target 16)');
     });
 
     test('a confirmed level is dropped once the stored map catches up, and kept while it lags', () => {
@@ -1283,5 +1288,329 @@ describe('ShrineWalker shrine levels', () => {
         expect(walker.levelOf(FORCE_C, 14)).toBe(15);
         walker.forgetConfirmedLevels(() => 15);
         expect(walker.confirmedLevels.size).toBe(0);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Getting to the Guild Shop first: the game's root component (handleGoToNavTarget), the guild panel component
+// (tabChanged by key, selectedTabKey) and what each renders, a beat after it is asked, as the game does
+
+const BEAT = 20;
+
+describe('ShrineWalker going to the Guild Shop', () => {
+    const FORCE_C = '/guild_buffs/force_combat';
+    const BUFFS = { [FORCE_C]: { levelCosts: { 1: { guildTokenCost: 10, creditCosts: [] } } } };
+    let walker;
+    let world;
+    let timers;
+
+    const exchangePlan = () => plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
+    const shrinePlan = () =>
+        plan({
+            missingMats: [],
+            steps: [],
+            shoppingOwed: {},
+            levels: [{ buffHrid: FORCE_C, fromLevel: 0, toLevel: 1, builtLevel: 20, label: 'Force Combat' }],
+            guildBuffDetailMap: BUFFS,
+        });
+
+    function openWorld({ page = 'marketplace', tab = 'overview', tiles = [BLUE, PURPLE, FORCE_C] } = {}) {
+        document.body.innerHTML = '<div id="root"></div>';
+        const characterItemMap = itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]);
+        const made = { nav: [], tabs: [], tileClicks: [], confirms: 0, upgrades: 0, stuck: {}, tiles };
+        let navTarget = page;
+        let tilesDrawn = true;
+        const later = (fn) => timers.push(setTimeout(fn, BEAT));
+        const panel = {
+            props: { characterItemMap, characterGuildBuffDict: {} },
+            state: { selectedTabKey: tab, exchangeCreditTypeHrid: null, selectedGuildBuffHrid: null },
+        };
+        panel.tabChanged = (key) => {
+            made.tabs.push(key);
+            if (made.stuck.tab) return;
+            later(() => {
+                panel.state = { ...panel.state, selectedTabKey: key };
+                tilesDrawn = false;
+                render();
+                later(() => {
+                    tilesDrawn = true;
+                    render();
+                });
+            });
+        };
+        panel.creditTileClicked = (hrid) => {
+            panel.state = { ...panel.state, exchangeCreditTypeHrid: hrid };
+            render();
+        };
+        panel.guildBuffTileClicked = (hrid) => {
+            panel.state = { ...panel.state, selectedGuildBuffHrid: hrid };
+            render();
+        };
+        panel.exchangeItemSelected = (hash) => {
+            panel.state = { ...panel.state, exchangeItemHash: hash };
+        };
+        panel.exchangeItemsInputChanged = () => {};
+        panel.confirmExchangeClicked = () => {
+            made.confirms += 1;
+        };
+        panel.buyGuildBuffClicked = () => {
+            made.upgrades += 1;
+        };
+        const gameRoot = {
+            handleGoToMarketplace: () => {},
+            handleGoToNavTarget: (target) => {
+                made.nav.push(target);
+                if (made.stuck.page) return;
+                later(() => {
+                    navTarget = target;
+                    render();
+                });
+            },
+        };
+        made.panel = panel;
+        made.gameRoot = gameRoot;
+
+        const div = (className, parent) => {
+            const node = document.createElement('div');
+            node.className = className;
+            parent.appendChild(node);
+            return node;
+        };
+        function render() {
+            const root = document.getElementById('root');
+            root.innerHTML = '';
+            const children = [];
+            if (navTarget === 'guild') {
+                children.push(fiber(div('GuildPanel_tabsComponentContainer__x', root)));
+                if (panel.state.selectedTabKey === 'shop') {
+                    const shopEl = div('GuildPanel_shopTab__x', root);
+                    const tileFibers = (tilesDrawn ? made.tiles : []).map((hrid) => {
+                        const tile = div('GuildPanel_guildTile__x', shopEl);
+                        const onClick = () => {
+                            made.tileClicks.push(hrid);
+                            if (hrid.startsWith('/guild_buffs/')) panel.guildBuffTileClicked(hrid);
+                            else panel.creditTileClicked(hrid);
+                        };
+                        return { ...fiber(tile, { onClick }), key: hrid };
+                    });
+                    children.push(link(fiber(shopEl), tileFibers));
+                }
+                const credit = panel.state.exchangeCreditTypeHrid;
+                if (credit) {
+                    const modal = div('GuildPanel_exchangeModalContent__x', root);
+                    div('GuildPanel_header__x', modal).textContent = ITEMS[credit].name;
+                    children.push(fiber(modal));
+                }
+                if (panel.state.selectedGuildBuffHrid) {
+                    children.push(fiber(div('GuildPanel_guildModalContent__x', root)));
+                }
+            }
+            const panelFiber = link(fiber(made.stuck.panel ? {} : panel), children);
+            root._reactRootContainer = { current: link(fiber(gameRoot), [panelFiber]) };
+        }
+        made.render = render;
+        render();
+        return made;
+    }
+
+    beforeEach(() => {
+        timers = [];
+        game.inventory = [stack(CHEESE, 300), stack(TOKEN, 100)];
+        game.charId = 'char1';
+        game.listeners = {};
+        game.clientData = { itemDetailMap: ITEMS };
+        game.characterData = { guild: { id: 7, name: 'Guild' } };
+        walker = new ShrineWalker();
+        walker.shopWaitMs = 200;
+    });
+    afterEach(() => {
+        walker.reset();
+        timers.forEach(clearTimeout);
+        game.characterData = undefined;
+    });
+
+    const mounted = (walkPlan) => {
+        const el = host();
+        walker.mount('popout', el, walkPlan);
+        return el;
+    };
+    const settled = () => vi.waitFor(() => expect(walker.busy).toBe(false), { timeout: 3000 });
+
+    test('an exchange: one real press goes to the Guild page, its Shop tab and the Blue exchange', async () => {
+        world = openWorld();
+        const el = mounted(exchangePlan());
+        expect(nextButton(el).disabled).toBe(false);
+        expect(statusOf(el)).toBe('Next: open the Guild Shop, then exchange 200 Cheese → 20 Blue');
+
+        nextButton(el).click();
+        await settled();
+        expect(world.nav).toEqual(['guild']);
+        expect(world.tabs).toEqual(['shop']);
+        expect(world.tileClicks).toEqual([BLUE]);
+        expect(world.panel.state.exchangeCreditTypeHrid).toBe(BLUE);
+        expect(world.confirms).toBe(0);
+        expect(statusOf(el)).toBe('Opened the Blue exchange: press Next step to exchange.');
+    });
+
+    test('a shrine level: one press goes there and opens the shrine, and buys nothing', async () => {
+        world = openWorld();
+        const el = mounted(shrinePlan());
+        expect(nextButton(el).disabled).toBe(false);
+        expect(statusOf(el)).toBe('Next: open the Guild Shop, then upgrade Force Combat to level 1 (target 1)');
+
+        nextButton(el).click();
+        await settled();
+        expect(world.nav).toEqual(['guild']);
+        expect(world.tileClicks).toEqual([FORCE_C]);
+        expect(world.upgrades).toBe(0);
+        expect(statusOf(el)).toBe('Opened the Force Combat shrine: press Next step to upgrade it to level 1.');
+    });
+
+    test('on the Guild page with another tab picked: only the tab and the tile', async () => {
+        world = openWorld({ page: 'guild' });
+        mounted(exchangePlan());
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(world.nav).toEqual([]);
+        expect(world.tabs).toEqual(['shop']);
+        expect(world.tileClicks).toEqual([BLUE]);
+    });
+
+    test('already on the Shop tab: the tile is clicked, nothing is navigated', async () => {
+        world = openWorld({ page: 'guild', tab: 'shop' });
+        const el = mounted(exchangePlan());
+        expect(statusOf(el)).toBe('Next: open the Blue exchange, then exchange 200 Cheese → 20 Blue');
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(world.nav).toEqual([]);
+        expect(world.tabs).toEqual([]);
+    });
+
+    test.each([[null], [{}]])('no guild (%j): says so instead of offering the press', async (guild) => {
+        world = openWorld();
+        game.characterData = { guild };
+        for (const walkPlan of [exchangePlan(), shrinePlan()]) {
+            const el = mounted(walkPlan);
+            expect(nextButton(el).disabled).toBe(true);
+            expect(statusOf(el)).toContain('(you are not in a guild, so there is no Guild Shop)');
+        }
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(world.nav).toEqual([]);
+    });
+
+    test('leaving the guild while the page is coming up: nothing fails silently', async () => {
+        world = openWorld();
+        world.gameRoot.handleGoToNavTarget = () => {
+            game.characterData = { guild: null };
+        };
+        const el = mounted(exchangePlan());
+        expect(await walker.pressNext('popout')).toBe('failed');
+        expect(statusOf(el)).toBe('The Guild page did not open; open Guild → Shop yourself.');
+    });
+
+    test.each([
+        ['page', 'The Guild page did not open; open Guild → Shop yourself.'],
+        ['panel', 'The Shop tab could not be picked; open Guild → Shop yourself.'],
+        ['tab', 'The Guild Shop did not open; open Guild → Shop yourself.'],
+    ])('a %s that does not come: says what to do, and the next press carries on', async (part, message) => {
+        world = openWorld();
+        world.stuck[part] = true;
+        world.render();
+        const el = mounted(exchangePlan());
+        expect(await walker.pressNext('popout')).toBe('failed');
+        expect(statusOf(el)).toBe(message);
+        expect(world.tileClicks).toEqual([]);
+
+        world.stuck[part] = false;
+        world.render();
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(world.tileClicks).toEqual([BLUE]);
+    });
+
+    test('no game navigation to call: says to open it', async () => {
+        world = openWorld();
+        delete world.gameRoot.handleGoToNavTarget;
+        const el = mounted(exchangePlan());
+        expect(await walker.pressNext('popout')).toBe('failed');
+        expect(statusOf(el)).toBe('The Guild page could not be opened; open Guild → Shop yourself.');
+    });
+
+    test.each([
+        ['exchange', exchangePlan, 'Open Guild → Shop: the Blue credit tile is not on screen.'],
+        ['level', shrinePlan, 'Open Guild → Shop: the Force Combat shrine tile is not on screen.'],
+    ])('a tile the shop does not show (%s): named, nothing else clicked', async (_kind, walkPlan, message) => {
+        world = openWorld({ tiles: [] });
+        const el = mounted(walkPlan());
+        expect(await walker.pressNext('popout')).toBe('failed');
+        expect(statusOf(el)).toBe(message);
+        expect(world.tileClicks).toEqual([]);
+    });
+
+    test.each([
+        ['character', () => (game.charId = 'char2')],
+        ['setting', () => (walker.isAllowed = () => false)],
+    ])('a %s change while the page is coming up stands the press down', async (_what, change) => {
+        world = openWorld();
+        mounted(exchangePlan());
+        const go = world.gameRoot.handleGoToNavTarget;
+        world.gameRoot.handleGoToNavTarget = (target) => {
+            go(target);
+            change();
+        };
+        expect(await walker.pressNext('popout')).toBe('aborted');
+        expect(world.nav).toEqual(['guild']);
+        await new Promise((resolve) => setTimeout(resolve, BEAT * 4));
+        expect(world.tabs).toEqual([]);
+        expect(world.tileClicks).toEqual([]);
+    });
+
+    test('a character switch while the tiles are coming: nothing is clicked', async () => {
+        world = openWorld({ page: 'guild' });
+        mounted(exchangePlan());
+        const pick = world.panel.tabChanged;
+        world.panel.tabChanged = (key) => {
+            pick(key);
+            game.charId = 'char2';
+        };
+        expect(await walker.pressNext('popout')).toBe('aborted');
+        expect(world.tabs).toEqual(['shop']);
+        expect(world.tileClicks).toEqual([]);
+    });
+
+    test('pressed twice: one trip, one tile', async () => {
+        world = openWorld();
+        const el = mounted(exchangePlan());
+        nextButton(el).click();
+        expect(nextButton(el).disabled).toBe(true);
+        expect(await walker.pressNext('popout')).toBe('busy');
+        await settled();
+        expect(world.nav).toEqual(['guild']);
+        expect(world.tileClicks).toEqual([BLUE]);
+    });
+
+    test('the copy it was pressed in redrawn somewhere else mid-way: the press still finishes', async () => {
+        world = openWorld();
+        const el = mounted(exchangePlan());
+        const pressed = walker.pressNext('popout');
+        el.remove();
+        const redrawn = mounted(exchangePlan());
+        expect(await pressed).toBe('opened');
+        expect(statusOf(redrawn)).toBe('Opened the Blue exchange: press Next step to exchange.');
+    });
+
+    test('with the shop on screen and one tile missing, the step whose tile is there goes first', () => {
+        world = openWorld({ page: 'guild', tab: 'shop', tiles: [PURPLE] });
+        const el = mounted(plan({ missingMats: [] }));
+        const next = el.querySelector('[data-state="next"]');
+        expect(next.dataset.stepId).toBe(`exchange:${PURPLE}:${CHEESE}`);
+        expect(el.querySelector('[data-state="blocked"]').textContent).toContain(
+            'open Guild → Shop for the Blue exchange'
+        );
+    });
+
+    test('a window to close on this page goes before leaving for the shop', () => {
+        world = openWorld({ page: 'guild' });
+        world.panel.state.selectedGuildBuffHrid = '/guild_buffs/tempo_skilling';
+        world.render();
+        const el = mounted({ ...exchangePlan(), levels: shrinePlan().levels, guildBuffDetailMap: BUFFS });
+        expect(statusOf(el)).toContain('Next: close the other shrine window, then upgrade Force Combat');
     });
 });

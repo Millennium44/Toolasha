@@ -20,6 +20,10 @@
  *  - only the +0 stack is selected (the game asks to confirm a +2 or above);
  *  - the window closing after a press is expected, not a failure;
  *  - a refused exchange is silent, so success is the credit count rising in the inventory, with a time-out.
+ *
+ * With no window open and the Guild Shop not on screen, the press before an exchange or upgrade goes there first: the
+ * game's `handleGoToNavTarget('guild')`, then the guild panel's `tabChanged('shop')` (tabs are named by key, so no
+ * label or position is read), then the tile. All client state; the exchange or upgrade still takes its own press.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -27,6 +31,7 @@ import { clickThroughReact, fiberFor } from '../../utils/react-click.js';
 import { blockHeldKey } from '../../utils/action-press.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
+import { getGameObject } from '../../utils/item-navigation.js';
 import {
     MODAL_SELECTOR,
     isButtonDisabled,
@@ -40,6 +45,8 @@ import { buyStrategy, ownBuyOrders } from '../../utils/consumable-forecast.js';
 export const EXCHANGE_MODAL_SELECTOR = '[class*="GuildPanel_exchangeModalContent"]';
 const INVENTORY = '/item_locations/inventory';
 
+/** How long each part of the way to the Guild Shop (the page, the tab, the tile) has to appear */
+export const SHOP_WAIT_MS = 5000;
 /** How long to wait for the game to re-render after a selection or a typed count */
 export const WAIT_MAX_MS = 2000;
 const WAIT_STEP_MS = 40;
@@ -436,6 +443,44 @@ function findShopTiles(match) {
     return tiles;
 }
 
+/** The guild page's own tab bar, whose owner is the guild panel component */
+const GUILD_TABS_SELECTOR = '[class*="GuildPanel_tabsComponentContainer"]';
+
+/**
+ * The guild panel component, found from its tab bar by its own fields: `tabChanged(key)` picks a tab,
+ * `state.selectedTabKey` holds it, and `creditTileClicked` tells it from the other panels with tabs.
+ * @returns {Object|null}
+ */
+export function findGuildPanel() {
+    if (typeof document === 'undefined') return null;
+    const bar = document.querySelector(GUILD_TABS_SELECTOR);
+    for (let fiber = bar ? fiberFor(bar) : null; fiber; fiber = fiber.return) {
+        const node = fiber.stateNode;
+        if (typeof node?.tabChanged === 'function' && typeof node.creditTileClicked === 'function') return node;
+    }
+    return null;
+}
+
+/** Whether the character is known to have no guild (`null` or `{}`; not loaded yet is not "none") */
+function isGuildless() {
+    const guild = dataManager.characterData?.guild;
+    return guild === null || (typeof guild === 'object' && Object.keys(guild).length === 0);
+}
+
+/**
+ * What a step whose window is closed and whose tile is not on screen gets: an opener that goes to the Guild Shop, or
+ * why there is none. With the shop on screen (a tile missing from it) the step keeps the block it had.
+ * @param {string} opener - 'shop' or 'shopBuff'
+ * @param {{code: string, text: string}} blocked - The block to keep
+ * @returns {{opener: string}|{blocked: {code: string, text: string}}}
+ */
+function viaShop(opener, blocked) {
+    if (typeof document !== 'undefined' && document.querySelector(SHOP_TAB_SELECTOR)) return { blocked };
+    if (isGuildless())
+        return { blocked: { code: 'noGuild', text: 'you are not in a guild, so there is no Guild Shop' } };
+    return { opener };
+}
+
 /**
  * Why an exchange step cannot be pressed from here, given which exchange window is open.
  * @param {Object} step
@@ -671,6 +716,8 @@ export class ShrineWalker {
         this.characterId = null;
         this._itemsHandler = null;
         this._timeout = null;
+        /** How long each part of the way to the Guild Shop has to appear */
+        this.shopWaitMs = SHOP_WAIT_MS;
         /** How long a sent exchange has to show up in the inventory */
         this.confirmTimeoutMs = CONFIRM_TIMEOUT_MS;
     }
@@ -763,13 +810,19 @@ export class ShrineWalker {
             if (block.code === 'closed') {
                 tiles ??= findCreditTiles();
                 if (tiles.has(step.creditHrid)) return { ...step, opener: 'open' };
+                return { ...step, ...viaShop('shop', block) };
             }
             if (block.code === 'color' && context.closable) return { ...step, opener: 'close' };
             return { ...step, blocked: block };
         });
         steps.push(...this._levelSteps(plan, inventory, context));
-        // A step the open window can take now goes before one that needs another window
-        const next = steps.find((step) => !step.blocked && !step.opener) || steps.find((step) => !step.blocked) || null;
+        // A step the open window can take now goes before one that needs another window, and one that stays on this
+        // page before one that leaves for the Guild Shop
+        const next =
+            steps.find((step) => !step.blocked && !step.opener) ||
+            steps.find((step) => !step.blocked && !step.opener.startsWith('shop')) ||
+            steps.find((step) => !step.blocked) ||
+            null;
         return { steps, next, plan };
     }
 
@@ -830,7 +883,10 @@ export class ShrineWalker {
                 } else if (!buffWindow.modal) {
                     tiles ??= findBuffTiles();
                     if (tiles.has(step.buffHrid)) step.opener = 'openBuff';
-                    else step.blocked = { code: 'closed', text: `open Guild → Shop for the ${step.label} shrine` };
+                    else {
+                        const text = `open Guild → Shop for the ${step.label} shrine`;
+                        Object.assign(step, viaShop('shopBuff', { code: 'closed', text }));
+                    }
                 }
             }
             out.push(step);
@@ -1087,9 +1143,51 @@ export class ShrineWalker {
     }
 
     /**
+     * The tile a press is about to click, going to the Guild Shop first when it is not on screen. Each part is
+     * skipped when the game is already there, so a press after a failed one carries on. Sends no spend: a page and
+     * a tab are picked.
+     * @param {Function} findTiles - findCreditTiles or findBuffTiles
+     * @param {string} hrid - The tile's credit or shrine
+     * @param {string} missing - What to say when the shop is up without that tile
+     * @param {Function} still - Whether the press may still act
+     * @returns {Promise<{tile?: Element, failure?: string}|null>} Null when the press was stood down
+     */
+    async _reachTile(findTiles, hrid, missing, still) {
+        const shown = () => findTiles().get(hrid);
+        const arrives = async (condition) => {
+            const met = await waitFor(() => !still() || condition(), this.shopWaitMs);
+            return still() ? met : null;
+        };
+        const stop = (met, failure) => (met === null ? null : { failure });
+        if (shown()) return { tile: shown() };
+        const onScreen = () => document.querySelector(SHOP_TAB_SELECTOR);
+        if (!onScreen()) {
+            if (isGuildless()) return { failure: 'You are not in a guild, so there is no Guild Shop.' };
+            if (!document.querySelector(GUILD_TABS_SELECTOR)) {
+                const game = getGameObject();
+                if (typeof game?.handleGoToNavTarget !== 'function') {
+                    return { failure: 'The Guild page could not be opened; open Guild → Shop yourself.' };
+                }
+                game.handleGoToNavTarget('guild');
+                const there = await arrives(() => document.querySelector(GUILD_TABS_SELECTOR));
+                if (!there) return stop(there, 'The Guild page did not open; open Guild → Shop yourself.');
+            }
+            const panel = findGuildPanel();
+            if (!panel) return { failure: 'The Shop tab could not be picked; open Guild → Shop yourself.' };
+            panel.tabChanged('shop');
+            const open = await arrives(onScreen);
+            if (!open) return stop(open, 'The Guild Shop did not open; open Guild → Shop yourself.');
+        }
+        // The tiles can render after the tab
+        const found = await arrives(shown);
+        return found ? { tile: shown() } : stop(found, missing);
+    }
+
+    /**
      * The press before an exchange whose window is not open: close another color's window, or click this color's
-     * tile in the Guild Shop. Client state only (no message to the server), and still one press for one action.
-     * @param {Object} step - The exchange step, with `opener` 'open' or 'close'
+     * tile in the Guild Shop, going there first when needed. Client state only (nothing is spent), and the exchange
+     * itself takes the next press.
+     * @param {Object} step - The exchange step, with `opener` 'open', 'shop' or 'close'
      * @returns {Promise<string>} 'opened', 'closed', 'aborted' or 'failed'
      */
     async _pressOpen(step) {
@@ -1123,8 +1221,15 @@ export class ShrineWalker {
                 this._setMessage(`Closed the ${was} exchange: press Next step to open the ${color} one.`);
                 return 'closed';
             }
-            const tile = findCreditTiles().get(step.creditHrid);
-            if (!tile) return fail(`Open Guild → Shop: the ${color} credit tile is not on screen.`);
+            const reached = await this._reachTile(
+                findCreditTiles,
+                step.creditHrid,
+                `Open Guild → Shop: the ${color} credit tile is not on screen.`,
+                () => this._stillOurs(gen, characterId)
+            );
+            if (!reached) return 'aborted';
+            if (reached.failure) return fail(reached.failure);
+            const { tile } = reached;
             const how = clickThroughReact(tile, { reactFirst: true });
             if (how === 'none') return fail(`Could not click the ${color} credit tile; click it yourself.`);
             const opened = await waitFor(
@@ -1280,8 +1385,15 @@ export class ShrineWalker {
                 this._setMessage(`Closed the other shrine window: press Next step to open the ${step.label} one.`);
                 return 'closed';
             }
-            const tile = findBuffTiles().get(step.buffHrid);
-            if (!tile) return fail(`Open Guild → Shop: the ${step.label} shrine tile is not on screen.`);
+            const reached = await this._reachTile(
+                findBuffTiles,
+                step.buffHrid,
+                `Open Guild → Shop: the ${step.label} shrine tile is not on screen.`,
+                still
+            );
+            if (!reached) return 'aborted';
+            if (reached.failure) return fail(reached.failure);
+            const { tile } = reached;
             if (clickThroughReact(tile, { reactFirst: true }) === 'none') {
                 return fail(`Could not click the ${step.label} shrine tile; click it yourself.`);
             }
@@ -1848,6 +1960,7 @@ export function levelShortfall(cost, inventory, tokenHrid, itemDetailMap) {
 function openerText(step) {
     if (step.opener === 'open') return `open the ${shortName(step.creditName)} exchange, then `;
     if (step.opener === 'close') return `close the open exchange window, then `;
+    if (step.opener === 'shop' || step.opener === 'shopBuff') return 'open the Guild Shop, then ';
     if (step.opener === 'openBuff') return `open the ${step.label} shrine, then `;
     if (step.opener === 'closeBuff') return `close the other shrine window, then `;
     return '';
