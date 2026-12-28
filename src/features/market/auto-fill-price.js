@@ -8,8 +8,8 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { modalEnhancementLevel } from '../../utils/market-modal.js';
-import { usualPriceBounds } from '../../utils/market-values.js';
-import { modalItemHrid } from '../../utils/marketplace-autofill.js';
+import { listingPastLowAsk, ordersAreOwn, usualPriceBounds } from '../../utils/market-values.js';
+import { isPlayerPriceEdit, modalItemHrid, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { GAME } from '../../utils/selectors.js';
@@ -68,9 +68,6 @@ function priceRowControls(row) {
 /** The line in a sell form that says its price may not be what the item is worth */
 const SELL_NOTE_CLASS = 'mwi-sell-price-note';
 
-/** The most rows the game sends per side of a book */
-const BOOK_ROWS = 20;
-
 /**
  * The level the form is set to. An unenhanceable item's form has no level field; the page's badge (none, so +0) is
  * the fallback.
@@ -101,9 +98,8 @@ function formBook(modal) {
 
 /**
  * Whether every order at the best price on the form's side of the book is the player's own active listing, so
- * stepping past it would only outbid or undercut themselves. Decided by listing id, never by price. False whenever
- * that cannot be told: no book for this item and level, or a full window of rows at the best price (more, unseen
- * orders may share it).
+ * stepping past it would only outbid or undercut themselves. False whenever that cannot be told, a missing book for
+ * this item and level included.
  * @param {HTMLElement} modal - Modal container element
  * @param {boolean} isSell - Sell form (asks) rather than buy form (bids)
  * @returns {boolean}
@@ -111,22 +107,18 @@ function formBook(modal) {
 function bestOrderIsOwn(modal, isSell) {
     const book = formBook(modal)?.book;
     const rows = (isSell ? book?.asks : book?.bids) || [];
-    const best = rows[0]?.price;
-    if (!(best > 0)) return false;
-    if (rows.length >= BOOK_ROWS && rows[BOOK_ROWS - 1]?.price === best) return false;
+    return ordersAreOwn(rows, rows[0]?.price, isSell);
+}
 
-    // Filled and cancelled listings stay in the list while they hold something to claim
-    const own = new Set(
-        (dataManager.getMarketListings?.() || [])
-            .filter(
-                (listing) =>
-                    listing.status === '/market_listing_status/active' &&
-                    Boolean(listing.isSell) === isSell &&
-                    listing.orderQuantity > (listing.filledQuantity || 0)
-            )
-            .map((listing) => listing.id)
-    );
-    return rows.filter((row) => row.price === best).every((row) => own.has(row.listingId));
+/**
+ * The price a sell form goes in at instead of following a lowest sell offer far below the usual price.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {ReturnType<typeof listingPastLowAsk>} Null when that offer is followed as it is
+ */
+function pastLowAsk(modal) {
+    const form = formBook(modal);
+    if (!form) return null;
+    return listingPastLowAsk(form.book, form.itemHrid, form.level, listingAutoFillStrategy('sell') === 'undercut');
 }
 
 class AutoFillPrice {
@@ -146,6 +138,9 @@ class AutoFillPrice {
         // so a price the player chose is theirs, and the clamp only ever pulls
         // back a price Toolasha filled.
         this.playerPricedModals = new WeakSet();
+        // Per-modal: the last price written past a sell offer too low to follow, with its level, so a form that
+        // comes back to that offer (the player clicked the best price) is not written over again
+        this.pastLowAskFills = new WeakMap();
     }
 
     /**
@@ -298,6 +293,7 @@ class AutoFillPrice {
     watchPriceBand(modal, isSellOrder = false) {
         this.watchPlayerPriceEdits(modal);
         if (isSellOrder) this.refreshSellNote(modal);
+        // The first fill belongs to `adjustPrice`; from then on a late book or a new level is caught here
         const interval = setInterval(() => {
             if (!modal.isConnected) {
                 clearInterval(interval);
@@ -305,7 +301,10 @@ class AutoFillPrice {
                 return;
             }
             this.clampPriceToTradableRange(modal);
-            if (isSellOrder) this.refreshSellNote(modal);
+            if (isSellOrder) {
+                this.fillPastLowAsk(modal);
+                this.refreshSellNote(modal);
+            }
         }, 300);
         this.timerRegistry.registerInterval(interval);
     }
@@ -313,16 +312,19 @@ class AutoFillPrice {
     /**
      * Say in a sell form when the offer its price follows cannot be trusted, in the words Bulk Sell uses. Only
      * while the game has its price ranges off, when nothing else stops a listing at a sliver of its worth. A note
-     * only: the price stays as filled and nothing is blocked.
+     * only: nothing is blocked. It says an offer was skipped only while the form's price is not down at that offer.
      * @param {HTMLElement} modal - Modal container element
      */
     refreshSellNote(modal) {
         const existing = modal.querySelector(`.${SELL_NOTE_CLASS}`);
         const form = formBook(modal);
         const best = (rows) => rows?.[0]?.price ?? null;
-        const warning = form
-            ? usualPriceBounds(best(form.book?.asks), best(form.book?.bids), form.itemHrid, form.level)?.warning
-            : null;
+        const past = pastLowAsk(modal);
+        const warning =
+            past && shownFormPrice(modal) >= past.floor
+                ? past.warning
+                : form &&
+                  usualPriceBounds(best(form.book?.asks), best(form.book?.bids), form.itemHrid, form.level)?.warning;
         if (!warning) {
             existing?.remove();
             return;
@@ -342,19 +344,34 @@ class AutoFillPrice {
     /**
      * Note when the player edits the price themselves: typing in the price
      * field, or pressing one of the row's own buttons (+/-, Min, Max, ÷2/×2).
-     * Clicks Toolasha sends through `.click()` are untrusted and do not count,
+     * What Toolasha presses or writes does not count (see `isPlayerPriceEdit`),
      * so the strategy step and the bound press stay Toolasha's fill.
      * @param {HTMLElement} modal - Modal container element
      */
     watchPlayerPriceEdits(modal) {
-        const inPriceRow = (target) =>
-            Boolean(target?.closest?.('div[class*="MarketplacePanel_priceInputs"]')) && modal.contains(target);
         const mark = (event) => {
-            if (!inPriceRow(event.target)) return;
-            if (event.type === 'click' && (!event.isTrusted || !event.target.closest('button'))) return;
-            this.playerPricedModals.add(modal);
+            if (isPlayerPriceEdit(event, modal)) this.playerPricedModals.add(modal);
         };
         for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
+    }
+
+    /**
+     * Set a sell form's price past a lowest sell offer too far below the usual price to follow: beside the next offer
+     * that is not, or at the usual price (see `listingPastLowAsk`). Not for a player whose fill setting asks for
+     * exactly the lowest offer, who keeps it with the note, and never over a price the player set.
+     * @param {HTMLElement} modal - Modal container element
+     * @returns {boolean} Whether the lowest offer is one to pass over, so nothing is to step from it
+     */
+    fillPastLowAsk(modal) {
+        if (listingAutoFillStrategy('sell') === 'match') return false;
+        const past = pastLowAsk(modal);
+        if (!past) return false;
+        const fill = `${formEnhancementLevel(modal)}:${past.price}`;
+        const stillLow = () => !this.playerPricedModals.has(modal) && !(shownFormPrice(modal) >= past.floor);
+        if (this.pastLowAskFills.get(modal) === fill || !stillLow()) return true;
+        this.pastLowAskFills.set(modal, fill);
+        setFormPrice(modal, past.price, () => this.pastLowAskFills.get(modal) === fill && stillLow());
+        return true;
     }
 
     /**
@@ -375,6 +392,8 @@ class AutoFillPrice {
         if (!controls) {
             return;
         }
+
+        if (isSellOrder && this.fillPastLowAsk(modal)) return;
 
         // Already first in line with your own listing: the filled price stays
         if (bestOrderIsOwn(modal, isSellOrder)) return;
@@ -472,6 +491,7 @@ class AutoFillPrice {
             this.timerRegistry.clearAll();
             this.clampState = new WeakMap();
             this.playerPricedModals = new WeakSet();
+            this.pastLowAskFills = new WeakMap();
             document.querySelectorAll(`.${SELL_NOTE_CLASS}`).forEach((note) => note.remove());
             this.isActive = false;
             this.isInitialized = false;

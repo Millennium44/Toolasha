@@ -37,7 +37,9 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { clampToBand, usualPriceBounds } from '../../utils/market-values.js';
+import { clampToBand, listingPastLowAsk, usualPriceBounds } from '../../utils/market-values.js';
+import { isPlayerPriceEdit, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
+import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
 import {
@@ -521,6 +523,8 @@ class BulkSellAssistant {
         this._readyListeners = new Set();
         /** Set while `_start()` builds its queue: a run under way before `state` says so. Its own object per run */
         this._building = null;
+        /** Listing forms whose price the player set themselves: never written over, never refused */
+        this._playerPricedForms = new WeakSet();
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
@@ -1864,6 +1868,14 @@ class BulkSellAssistant {
         if (quantity !== this.current.count) {
             return { why: `the modal says ${quantity}, not the queued ${this.current.count}` };
         }
+        // A form still at the offer this step passed over would sell the stack for next to nothing
+        const asked = shownFormPrice(modal);
+        if (this._listingPriceIsOurs(modal) && asked < this.decision.listFloor) {
+            return {
+                why: `the form still says ${formatKMB(asked)}, not ${formatKMB(this.decision.price)}; press again, or type a price in it`,
+                unpriced: modal,
+            };
+        }
 
         const button = this._findModalConfirmButton(modal);
         if (!button) return { why: "the modal's own confirm button was not found" };
@@ -2174,6 +2186,31 @@ class BulkSellAssistant {
         return parseInt(shown.replace(/[^0-9]/g, ''), 10) === price;
     }
 
+    /**
+     * Whether an open form's price is still this step's to set: a listing that passes over the lowest offer, in a form
+     * the player has not priced themselves.
+     * @param {HTMLElement} modal - The open sell modal
+     * @returns {boolean}
+     */
+    _listingPriceIsOurs(modal) {
+        return Boolean(this.decision?.listFloor) && !this._playerPricedForms.has(modal);
+    }
+
+    /**
+     * Put the decided price into the listing form of a step that passes over the lowest offer. Left alone, the form
+     * opens at that offer, or the price auto-fill sets it there.
+     * @param {HTMLElement} modal - The open sell modal
+     */
+    _writeListingPrice(modal) {
+        const opSeq = this._opSeq;
+        const mayWrite = () =>
+            opSeq === this._opSeq &&
+            this._listingPriceIsOurs(modal) &&
+            !this._modalIdentityProblem(modal) &&
+            shownFormPrice(modal) !== this.decision.price;
+        if (mayWrite()) setFormPrice(modal, this.decision.price, mayWrite);
+    }
+
     _onConfirmClick() {
         // A press while the vendor button is mid-arming would find it already
         // armed and sell, then the waiting press would sell again
@@ -2202,6 +2239,7 @@ class BulkSellAssistant {
             // nothing and explains nothing is one you press again harder
             this.confirmNote = target.why;
             this._render();
+            if (target.unpriced) this._writeListingPrice(target.unpriced);
             return;
         }
         // The vendor button is two-step: the first click only arms it (no game
@@ -3055,7 +3093,7 @@ class BulkSellAssistant {
      * Vendor beats the market when its flat price matches or exceeds what the market path this step would
      * take pays net of the market tax (e.g. ask 100 → 96 net at the 4% tax, so a vendor paying 96 wins; a bag
      * of cowbells is taxed 18%, so 100 → 82). Runs once the order book is in, so the market side is the live
-     * bid (when the rules insta-sell) or the banded ask (when they list), not a cached price.
+     * bid (when the rules insta-sell) or the listing price (when they list), not a cached price.
      * @param {{insta: boolean, askPrice: number, bidPrice: number}} result - `_evaluateBook` result
      * @returns {boolean} True when the vendor flow was opened
      */
@@ -3128,7 +3166,7 @@ class BulkSellAssistant {
         // Kept so a stack that grows before the press can be walked down the same book again
         this._book = book;
         this.decision = result.decision;
-        const { insta, askPrice, bidPrice } = result;
+        const { insta } = result;
 
         const opSeq = this._opSeq;
         const isStale = () => opSeq !== this._opSeq;
@@ -3149,13 +3187,7 @@ class BulkSellAssistant {
                 return;
             }
             // The insta Sell button wasn't there (the bid moved, or went out of range): list instead
-            this.decision = {
-                insta: false,
-                price: askPrice || bidPrice || 0,
-                avgPrice: null,
-                reason: 'no sellable bid',
-                ...(result.usualWarning ? { warning: result.usualWarning } : {}),
-            };
+            this.decision = { insta: false, ...result.listing, avgPrice: null, reason: 'no sellable bid' };
             marketplaceShortcuts
                 .clickListingButton('+ New Sell Listing', 'Button_sell', 3000, isStale)
                 .then(() => {
@@ -3191,7 +3223,9 @@ class BulkSellAssistant {
      * reads `this.current` and settings and changes nothing, so the press can run it again for a new count.
      * @param {Object|null} book - The item's order book
      * @returns {{insta: boolean, askPrice: number, askWorth: number, bidPrice: number, usualWarning: string|null,
-     *   decision: Object}|null} Null with no orders. `askWorth` is the ask as far as it is believed
+     *   listing: {price: number, warning?: string, listFloor?: number}, decision: Object}|null} Null with no orders.
+     *   `askPrice` is what a listing goes in at beside the asks, `askWorth` that price as far as it is believed, and
+     *   `listing` what the decision says when the step lists; `listFloor` is there when the lowest ask is passed over
      */
     _evaluateBook(book) {
         const asks = book?.asks || [];
@@ -3225,8 +3259,17 @@ class BulkSellAssistant {
         const maxSpreadPct = readNumberSetting('market_bulkSellMaxSpreadPct', 0);
         const minPatientPremium = readNumberSetting('market_bulkSellMinPatientPremium', 0);
 
+        // An ask far below the usual price is not one to list beside: one Confirm would then sell for next to
+        // nothing. The listing goes in past it, with the undercut the player's own listings are filled with
+        const past = listingPastLowAsk(
+            book,
+            this.current.itemHrid,
+            this.current.enhancementLevel || 0,
+            config.getSetting('fillMarketOrderPrice') && listingAutoFillStrategy('sell') === 'undercut'
+        );
+
         let frontAskDays = 0;
-        const created = asks[0]?.createdTimestamp;
+        const created = (past ? past.beside : asks[0])?.createdTimestamp;
         if (created) {
             frontAskDays = Math.max(0, (serverNow() - new Date(created).getTime()) / MS_PER_DAY);
         }
@@ -3237,12 +3280,11 @@ class BulkSellAssistant {
         // choose listing. The bid stays raw on purpose — insta fills against
         // the real resting bid, wherever it happens to sit.
         const askRaw = asks[0]?.price ?? null;
-        const askPrice = clampToBand(askRaw, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
+        const askPrice = past?.price ?? clampToBand(askRaw, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
         const bidPrice = bids[0]?.price ?? 0;
-        // A listing follows the ask wherever it is, but what waiting is worth is judged at a price someone may
-        // pay: one ask at a hundred times the price would make every stack look worth listing, and one at a
-        // hundredth of it would make the vendor look like the better deal
-        const askWorth = usual && askPrice > 0 ? Math.min(Math.max(askPrice, usual.floor), usual.ceiling) : askPrice;
+        // A listing follows an ask however high, but what waiting is worth is judged at a price someone may pay:
+        // one ask at a hundred times the price would make every stack look worth listing
+        const askWorth = usual ? Math.min(askPrice, usual.ceiling) : askPrice;
         const usualWarning = usual?.warning ?? null;
 
         // Value the stack at the (banded) ask — what a listing would target
@@ -3305,7 +3347,12 @@ class BulkSellAssistant {
             instaAvg = covered > 0 ? proceeds / covered : instaPrice;
             instaNetAvg = covered > 0 ? netProceeds / covered : null;
         }
-        const price = insta ? instaPrice : askPrice || bidPrice || 0;
+        const listWarning = past?.warning ?? usualWarning;
+        const listing = {
+            price: askPrice || bidPrice || 0,
+            ...(listWarning ? { warning: listWarning } : {}),
+            ...(past ? { listFloor: past.floor } : {}),
+        };
 
         const ratioLabel = supplyRatio === 1 ? '' : ` ×${supplyRatio}`;
         const reason = insta
@@ -3335,14 +3382,16 @@ class BulkSellAssistant {
             askWorth,
             bidPrice,
             usualWarning,
+            listing,
             decision: {
                 insta,
-                price,
+                price: instaPrice,
                 avgPrice: insta ? instaAvg : null,
                 netAvgPrice: insta ? instaNetAvg : null,
                 reason: reason + depthNote,
                 ...(aboveBand ? { warning: ABOVE_BAND_WARNING } : {}),
                 ...(usualWarning ? { warning: usualWarning } : {}),
+                ...(insta ? {} : listing),
             },
         };
     }
@@ -3455,6 +3504,18 @@ class BulkSellAssistant {
             nativeInputValueSetter.call(input, String(count));
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }, 120);
+
+        // The price auto-fill has had its turn by now, so this is the last word unless the player types one. The
+        // decision is read when the time comes: an insta sell that fell back to a listing has a new one
+        if (text.includes('Sell Listing')) {
+            const mark = (event) => {
+                if (isPlayerPriceEdit(event, modal)) this._playerPricedForms.add(modal);
+            };
+            for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
+            setTimeout(() => {
+                if (opSeq === this._opSeq) this._writeListingPrice(modal);
+            }, 200);
+        }
 
         // An insta sell's price must be the depth-walked one, not the game's
         // best-bid default: Sell Now fills every bid at or above the price the

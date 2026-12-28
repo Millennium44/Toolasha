@@ -92,6 +92,7 @@ vi.mock('../../utils/market-values.js', () => ({
     },
     // The game's ranges are on in this suite; bulk-sell-assistant.no-ranges.test.js covers them off
     usualPriceBounds: () => null,
+    listingPastLowAsk: () => null,
 }));
 vi.mock('./marketplace-shortcuts.js', () => ({
     default: {

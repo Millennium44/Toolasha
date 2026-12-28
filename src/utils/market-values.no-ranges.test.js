@@ -335,3 +335,31 @@ describe('usualPriceBounds', () => {
         expect(bounds(2, null, SPEAR)).toEqual([1, Infinity, unknown]);
     });
 });
+
+describe('listingPastLowAsk', () => {
+    const past = (asks, level = 0, undercut = false, hrid = CHEESE) =>
+        marketValues.listingPastLowAsk(
+            { asks: asks.map((price) => ({ price, quantity: 1 })), bids: [] },
+            hrid,
+            level,
+            undercut
+        );
+
+    test('nothing to pass over: ranges on, no offers, a believable one, or no usual price', () => {
+        expect(past([3, 990])).toBeNull();
+        goOff();
+        expect(past([])).toBeNull();
+        expect(marketValues.listingPastLowAsk(null, CHEESE)).toBeNull();
+        expect(past([556, 990])).toBeNull();
+        expect(past([3, 990], 0, true, '/items/unknown_thing')).toBeNull();
+    });
+
+    test('the first offer at or above the floor decides, else the usual price', () => {
+        goOff();
+        expect(past([3, 555, 556, 990])).toMatchObject({ price: 556 });
+        expect(past([3, 990], 0, true).price).toBe(marketValues.nextPriceDown(990));
+        // One step under it would be under the floor
+        expect(past([3, 556], 0, true).price).toBe(556);
+        expect(past([3, 4])).toMatchObject({ price: 1000, beside: null });
+    });
+});

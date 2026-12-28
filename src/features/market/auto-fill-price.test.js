@@ -894,7 +894,7 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
         }));
         game.books = { marketItemOrderBooks: { itemHrid, orderBooks } };
     };
-    const openForm = (side = 'Sell', level = 0) => {
+    const openForm = (side = 'Sell', level = 0, prepare = () => {}) => {
         const { modal, clicks } = orderModalWithPriceRow({ header: `${side} Listing`, price: '3' });
         modal.insertAdjacentHTML(
             'afterbegin',
@@ -902,6 +902,7 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
             <div><div>Enhancement Level</div><div><input type="text" value="${level}"></div></div>
             <div>Best ${side} Offer: <span class="MarketplacePanel_bestPrice__1qP2x">3</span></div>`
         );
+        prepare(modal);
         autoFillPrice.handleOrderModal(modal);
         vi.advanceTimersByTime(200);
         return { modal, clicks };
@@ -918,6 +919,108 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
         expect(modal.querySelectorAll('button:disabled')).toHaveLength(0);
         vi.advanceTimersByTime(3000);
         expect(modal.querySelectorAll(NOTE)).toHaveLength(1);
+    });
+
+    describe('set to undercut', () => {
+        beforeEach(() => {
+            autoFillPrice.pastLowAskFills = new WeakMap();
+            autoFillPrice.playerPricedModals = new WeakSet();
+            config.getSettingValue.mockImplementation((key, fallback) =>
+                key === 'market_autoFillSellStrategy' ? 'undercut' : fallback
+            );
+        });
+        afterEach(() => {
+            config.getSettingValue.mockImplementation((_key, fallback) => fallback);
+            game.listings = [];
+        });
+
+        const SKIPPED = '⚠ A far lower sell offer was skipped: check the price before you sell.';
+        const asksBook = (...sides) => {
+            const orderBooks = sides.map((asks) => ({
+                asks: asks.map((price, i) => ({ listingId: 10 + i, price, quantity: 5 })),
+                bids: [],
+            }));
+            game.books = { marketItemOrderBooks: { itemHrid: ITEM, orderBooks } };
+        };
+        /** Give the form the game's price control: text until clicked, and a draft becomes the price on Enter */
+        const openLive = () => {
+            const center = (modal) => modal.querySelector('.MarketplacePanel_input__ctr');
+            const draw = (modal, price) => {
+                center(modal).innerHTML = `<div class="MarketplacePanel_priceDisplay__ctr">${price}</div>`;
+                center(modal).firstChild.addEventListener('click', () => {
+                    center(modal).innerHTML = `<input value="${price}">`;
+                });
+            };
+            const { modal, clicks } = openForm('Sell', 0, (form) => {
+                draw(form, 3);
+                center(form).addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') draw(form, center(form).querySelector('input').value);
+                });
+            });
+            vi.advanceTimersByTime(300);
+            const priced = () => center(modal).querySelector('.MarketplacePanel_priceDisplay__ctr')?.textContent;
+            return { modal, clicks, priced, draw: (price) => draw(modal, price) };
+        };
+        const mine = (id) => ({
+            id,
+            status: '/market_listing_status/active',
+            isSell: true,
+            orderQuantity: 5,
+            filledQuantity: 0,
+        });
+
+        test.each([
+            ['3 then 990', [3, 990], [], '988'],
+            ['3, 4, 5 then 990', [3, 4, 5, 990], [], '988'],
+            ['only 3', [3], [], '1000'],
+            ['my own at 3', [3, 990], [10], '988'],
+            ['my own at 3 and at 990', [3, 990], [10, 11], '990'],
+        ])('asks %s: the form goes in past the low ones, and says so', (_label, asks, own, price) => {
+            asksBook(asks);
+            game.listings = own.map(mine);
+            const { modal, clicks, priced } = openLive();
+            expect(priced()).toBe(price);
+            expect(clicks).toEqual([]);
+            expect(modal.querySelector(NOTE).textContent).toBe(SKIPPED);
+        });
+
+        test('a price the player typed stays, and so does one they went back to the best offer for', () => {
+            asksBook([3, 990]);
+            const { modal, priced, draw } = openLive();
+            draw(3);
+            vi.advanceTimersByTime(3000);
+            expect(priced()).toBe('3');
+            expect(modal.querySelector(NOTE).textContent).toMatch(/lowest sell offer is far below/);
+
+            const typed = openLive();
+            typed.modal
+                .querySelector('.MarketplacePanel_priceDisplay__ctr')
+                .dispatchEvent(new KeyboardEvent('keydown', { key: '7', bubbles: true }));
+            typed.draw(7);
+            // Another level, so the fill would have its turn again
+            asksBook([3, 990], [], [], [3, 5100]);
+            typed.modal.querySelector('input').value = '3';
+            vi.advanceTimersByTime(3000);
+            expect(typed.priced()).toBe('7');
+        });
+
+        test('a level whose lowest offer is far too low is filled past it when the form changes to it', () => {
+            asksBook([1000], [], [], [3, 5100]);
+            const { modal, priced, draw } = openLive();
+            modal.querySelector('input').value = '3';
+            draw(3);
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('5000');
+        });
+
+        test('with the ranges on, the lowest offer is undercut by one press as ever', () => {
+            adoptStoredRangeState(false, Date.now());
+            asksBook([3, 990]);
+            const { modal, clicks, priced } = openLive();
+            expect(clicks).toEqual(['-']);
+            expect(priced()).toBe('3');
+            expect(modal.querySelector(NOTE)).toBeNull();
+        });
     });
 
     test('follows the level and the book while the form is open, and goes when they agree', () => {

@@ -558,6 +558,9 @@ const SALE_WARNINGS = {
     highBid: 'the best buy offer is far above the usual price: check the price before you sell',
     sides: 'the buy and sell offers are far apart, and nothing else says what is usual: check the price before you sell',
     unknown: 'nothing says what this usually sells for: check the price before you sell',
+    skipped: 'a far lower sell offer was skipped: check the price before you sell',
+    skippedToHigh:
+        'a far lower sell offer was skipped, and the next is far above the usual price: check the price before you sell',
 };
 
 /**
@@ -594,9 +597,10 @@ function saleDoubt(ask, bid, known) {
  * @param {number|null} bid - Best bid
  * @param {string} itemHrid - Item HRID
  * @param {number} [enhancementLevel=0] - Enhancement level
- * @returns {{floor: number, ceiling: number, warning: string|null}|null} The lowest bid and the highest ask that
- *   are still usual, and what to tell the player when the average, the value and the book do not agree or nothing
- *   says what is usual; null while the ranges are on or unknown
+ * @returns {{usual: number|null, floor: number, ceiling: number, warning: string|null}|null} The usual price (null
+ *   when only the book speaks), the lowest bid and the highest ask that are still usual, and what to tell the player
+ *   when the average, the value and the book do not agree or nothing says what is usual; null while the ranges are
+ *   on or unknown
  */
 export function usualPriceBounds(ask, bid, itemHrid, enhancementLevel = 0) {
     if (rangesOff !== true) return null;
@@ -607,12 +611,79 @@ export function usualPriceBounds(ask, bid, itemHrid, enhancementLevel = 0) {
     const warning = SALE_WARNINGS[saleDoubt(ask, bid, known)] ?? null;
     if (known.length > 0) {
         const usual = Math.max(...known);
-        return { floor: usual / WIDE_BAND_FACTOR, ceiling: usual * WIDE_BAND_FACTOR, warning };
+        return { usual, floor: usual / WIDE_BAND_FACTOR, ceiling: usual * WIDE_BAND_FACTOR, warning };
     }
     return {
+        usual: null,
         floor: ask > 0 ? ask / WIDE_BAND_FACTOR : 0,
         ceiling: bid > 0 ? bid * WIDE_BAND_FACTOR : Infinity,
         warning,
+    };
+}
+
+/** The most rows the game sends per side of a book */
+const BOOK_ROWS = 20;
+
+/**
+ * Whether every order at one price of a book side is the player's own active listing, so stepping past it would only
+ * outbid or undercut themselves. Decided by listing id, never by price. False whenever that cannot be told: no order
+ * there, or a full window of rows ending at that price (more, unseen orders may share it).
+ * @param {Array<{listingId: number, price: number}>} rows - One side of a book, best first
+ * @param {number} price - The price to look at
+ * @param {boolean} isSell - Asks rather than bids
+ * @returns {boolean}
+ */
+export function ordersAreOwn(rows, price, isSell) {
+    const there = (rows || []).filter((row) => row.price === price);
+    if (!(price > 0) || there.length === 0) return false;
+    if (rows.length >= BOOK_ROWS && rows[BOOK_ROWS - 1]?.price === price) return false;
+
+    // Filled and cancelled listings stay in the list while they hold something to claim
+    const own = new Set(
+        (dataManager.getMarketListings?.() || [])
+            .filter(
+                (listing) =>
+                    listing.status === '/market_listing_status/active' &&
+                    Boolean(listing.isSell) === isSell &&
+                    listing.orderQuantity > (listing.filledQuantity || 0)
+            )
+            .map((listing) => listing.id)
+    );
+    return there.every((row) => own.has(row.listingId));
+}
+
+/**
+ * What a new sell listing goes in at when the lowest sell offer is too far below the usual price to follow, which only
+ * happens while the game has its ranges off. Such offers are passed over, the player's own included: the listing
+ * goes in beside the first one that is not, or at the usual price when there is none.
+ * @param {Object|null|undefined} book - The order book at the item's level
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @param {boolean} [undercut=false] - Whether the player undercuts the offer they list beside
+ * @returns {{price: number, floor: number, beside: Object|null, warning: string}|null} The price, the lowest price
+ *   still followed, the offer it was taken from, and what to tell the player; null when the lowest offer is followed
+ *   as it is: ranges on, a believable offer, no offers, or nothing but the book to judge it by
+ */
+export function listingPastLowAsk(book, itemHrid, enhancementLevel = 0, undercut = false) {
+    const asks = book?.asks || [];
+    const lowest = asks[0]?.price;
+    if (!(lowest > 0)) return null;
+    const bounds = usualPriceBounds(lowest, book.bids?.[0]?.price ?? null, itemHrid, enhancementLevel);
+    if (!bounds?.usual || lowest >= bounds.floor) return null;
+    const { usual, floor, ceiling } = bounds;
+    const beside = asks.find((row) => row.price >= floor) ?? null;
+    if (!beside) {
+        // The highest price an order can carry that is not above the usual one
+        const price = nextPriceDown(Math.floor(usual) + 1, enhancementLevel);
+        return { price, floor, beside, warning: SALE_WARNINGS.skipped };
+    }
+    const below = nextPriceDown(beside.price, enhancementLevel);
+    const steps = undercut && below >= floor && !ordersAreOwn(asks, beside.price, true);
+    return {
+        price: steps ? below : beside.price,
+        floor,
+        beside,
+        warning: beside.price > ceiling ? SALE_WARNINGS.skippedToHigh : SALE_WARNINGS.skipped,
     };
 }
 

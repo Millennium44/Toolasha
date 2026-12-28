@@ -358,6 +358,54 @@ export function commitPriceInput(input) {
 }
 
 /**
+ * The price an order form shows, for judging whether it is far off: a sleeping price control abbreviates it.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {number} NaN when it cannot be read
+ */
+export function shownFormPrice(modal) {
+    const row = priceRow(modal);
+    const input = row?.querySelector('input');
+    const text = input ? input.value : row?.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent;
+    return parseItemCount(text, NaN);
+}
+
+/**
+ * Whether an event on an order form is the player setting the price: typing in the price field, or pressing one of the
+ * row's own buttons. What {@link setFormPrice} writes, and clicks Toolasha sends through `.click()`, are not.
+ * @param {Event} event - An `input`, `keydown` or `click` caught on the form
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {boolean}
+ */
+export function isPlayerPriceEdit(event, modal) {
+    if (event.simulated || event.mwiPriceCommit) return false;
+    const row = event.target?.closest?.('div[class*="MarketplacePanel_priceInputs"]');
+    if (!row || !modal.contains(row)) return false;
+    return event.type !== 'click' || (event.isTrusted && Boolean(event.target.closest('button')));
+}
+
+/**
+ * Set an order form's price and have the game take it as the order's price. Presses nothing.
+ * @param {HTMLElement} modal - Modal container element
+ * @param {number} price - The price to set
+ * @param {Function} mayWrite - Asked right before writing, since waking the price control takes a moment
+ */
+export function setFormPrice(modal, price, mayWrite) {
+    withPriceInput(modal, (input) => {
+        if (!modal.isConnected || !mayWrite()) return;
+        // Only the game's own quantity row: the finder's guess for a form without one can be the price field
+        const quantityInput = () => modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input');
+        const quantity = quantityInput()?.value;
+        setReactInputValue(input, String(price), { focus: false, dispatchChange: true });
+        commitPriceInput(input);
+        // A price change can make the game re-derive the quantity, so it is put back once the price is taken
+        setTimeout(() => {
+            const after = quantityInput();
+            if (quantity && after && after.value !== quantity) setReactInputValue(after, quantity, { focus: false });
+        }, 0);
+    });
+}
+
+/**
  * Write one price, then check the modal's own figures and step again if the
  * order is still short.
  *
