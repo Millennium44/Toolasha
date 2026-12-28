@@ -726,6 +726,29 @@ describe('the sidebar', () => {
         expect(badges()).toHaveLength(1);
     });
 
+    test('has a dot on the icon for a collapsed sidebar, gone with the number', async () => {
+        const dot = () => document.querySelector('.mwi-loot-unsaved-dot');
+        expect(dot().previousElementSibling.tagName.toLowerCase()).toBe('svg');
+        expect(dot().parentElement.className).toContain('NavigationBar_nav__');
+        expect(dot().classList.contains('mwi-loot-unsaved-warn')).toBe(false);
+        for (let i = 2; i <= 15; i += 1) await run(100 + i);
+        expect(document.querySelectorAll('.mwi-loot-unsaved-dot')).toHaveLength(1);
+        expect(dot().classList.contains('mwi-loot-unsaved-warn')).toBe(true);
+
+        // Which of the two shows is the stylesheet's: the game's own collapsed class, on a phone only
+        const css = document.getElementById('mwi-loot-unsaved-style').textContent.replace(/\s+/g, ' ');
+        expect(css).toContain('[class*="NavigationBar_collapsed"] .mwi-loot-unsaved { display: none; }');
+        expect(css).toContain('[class*="NavigationBar_collapsed"] .mwi-loot-unsaved-dot { display: inline-block; }');
+        expect(css).toMatch(/\.mwi-loot-unsaved-dot \{ display: none;[^}]*pointer-events: none;/);
+
+        openLog([]);
+        await flush();
+        expect(dot()).toBeNull();
+        await run(200);
+        lootLogUnsaved.disable();
+        expect(dot()).toBeNull();
+    });
+
     test('marks both the desktop and the phone bar', async () => {
         document.body.insertAdjacentHTML('beforeend', sidebar());
         await flush();

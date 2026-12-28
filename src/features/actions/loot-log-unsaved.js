@@ -48,6 +48,7 @@ const KEEP_ALWAYS = ['/actions/combat/', '/actions/labyrinth/'];
 const KEY_PREFIX = 'toolasha_local_lootLogUnsaved_';
 const HISTORY_STORE = 'lootLogHistory';
 const BADGE_CLASS = 'mwi-loot-unsaved';
+const DOT_CLASS = 'mwi-loot-unsaved-dot';
 const STYLE_ID = 'mwi-loot-unsaved-style';
 const LINK_SELECTOR = '[class*="NavigationBar_navigationLink__"]';
 /** A saved row's `endTime` can trail the start we watched for it by the message's delay */
@@ -83,8 +84,30 @@ const CSS = `
             line-height: 14px;
         }
     }
-    .${BADGE_CLASS}.mwi-loot-unsaved-warn {
+    .${DOT_CLASS} {
+        display: none;
+        flex: none;
+        align-self: flex-start;
+        vertical-align: top;
+        width: 5.6px;
+        height: 5.6px;
+        margin-left: -5.6px;
+        border-radius: 50%;
+        background: #5a6178;
+        pointer-events: none;
+    }
+    .${BADGE_CLASS}.mwi-loot-unsaved-warn,
+    .${DOT_CLASS}.mwi-loot-unsaved-warn {
         background: #d97d0d;
+    }
+    /* The game hides contentContainer, and our number in it, on a collapsed phone sidebar: a dot takes its place */
+    @media only screen and (max-width: 48rem) {
+        [class*="NavigationBar_collapsed"] .${BADGE_CLASS} {
+            display: none;
+        }
+        [class*="NavigationBar_collapsed"] .${DOT_CLASS} {
+            display: inline-block;
+        }
     }
 `;
 
@@ -577,7 +600,11 @@ const lootLogUnsaved = {
         for (const link of document.querySelectorAll(LINK_SELECTOR)) {
             const isLootLog = Boolean(getIconHref(link, '#loot_tracker'));
             let badge = link.querySelector(`.${BADGE_CLASS}`);
-            if (!isLootLog || count === 0) badge?.remove();
+            let dot = link.querySelector(`.${DOT_CLASS}`);
+            if (!isLootLog || count === 0) {
+                badge?.remove();
+                dot?.remove();
+            }
             if (!isLootLog) continue;
             // React can drop our node while keeping the row, which adds nothing for the observer above to see
             if (!session.watched.has(link)) {
@@ -602,6 +629,15 @@ const lootLogUnsaved = {
             const title = hoverText(Math.min(count, GAME_LOG_ROWS), session.record.opened, estimated);
             if (badge.title !== title) badge.title = title;
             badge.classList.toggle('mwi-loot-unsaved-warn', count >= WARN_AT);
+
+            // Right after the icon, so it sits on the icon's top corner whatever the row's layout
+            const icon = link.querySelector('svg');
+            if (!dot && icon) {
+                dot = document.createElement('div');
+                dot.className = DOT_CLASS;
+                icon.after(dot);
+            }
+            dot?.classList.toggle('mwi-loot-unsaved-warn', count >= WARN_AT);
         }
     },
 
@@ -613,7 +649,7 @@ const lootLogUnsaved = {
         session.unregister.forEach((fn) => fn());
         session.watched.forEach((unwatch) => unwatch());
         session.watched.clear();
-        document.querySelectorAll(`.${BADGE_CLASS}`).forEach((el) => el.remove());
+        document.querySelectorAll(`.${BADGE_CLASS}, .${DOT_CLASS}`).forEach((el) => el.remove());
         removeStyles(STYLE_ID);
     },
 };
