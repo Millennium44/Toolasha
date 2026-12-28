@@ -606,6 +606,27 @@ export function buildMoves({
         addWorn('abilities', 'ability', slot, (other) => other.hrid === worn.hrid);
     });
 
+    // A trigger set by hand can be given up for the game's default. The other way is `ability_N=worn`, and null to
+    // the default written out would be the same fight. Every slot: casting order carries a trigger with its ability
+    const handSet = (ability) => {
+        if (!ability?.triggers) return false;
+        const byDefault = gameData.abilityDetailMap?.[ability.hrid]?.defaultCombatTriggers || [];
+        const read = (triggers) =>
+            JSON.stringify(
+                triggers.map((t) => [t.dependencyHrid, t.conditionHrid, t.comparatorHrid, Number(t.value) || 0])
+            );
+        return read(ability.triggers) !== read(byDefault);
+    };
+    if (startAbilities.some(handSet)) {
+        for (let slot = 0; slot < ABILITY_SLOT_COUNT; slot++) {
+            add(`ability_${slot}_triggers=default`, `ability_trigger_${slot}`, (build) => {
+                if (!handSet(build.abilities?.[slot])) return false;
+                build.abilities[slot] = { ...build.abilities[slot], triggers: null };
+                return true;
+            });
+        }
+    }
+
     // Casting order, one neighboring pair at a time
     const zeroCooldown = zeroCooldownAbilities(gameData);
     const orderAllowed = (order) =>

@@ -734,3 +734,53 @@ describe('back to what the start has', () => {
         expect(applied(built, 'food_2=worn', small)).toEqual(base);
     });
 });
+
+describe('ability triggers', () => {
+    const row = (value) => ({
+        dependencyHrid: '/combat_trigger_dependencies/self',
+        conditionHrid: '/combat_trigger_conditions/missing_hp',
+        comparatorHrid: '/combat_trigger_comparators/greater_than_equal',
+        value,
+    });
+    const withBar = (...abilities) => makeBase({ abilities: [null, ...abilities, null, null].slice(0, 5) });
+    const triggerMoves = (built) => names(built).filter((n) => n.includes('_triggers='));
+
+    test('a hand-set trigger can be given up for the default, and taken back', () => {
+        const base = withBar(abilityDTO('thump', 5, [row(30)]));
+        const built = run({ base });
+        const given = applied(built, 'ability_1_triggers=default', base);
+        expect(given.abilities[1]).toEqual(abilityDTO('thump', 5, null));
+        expect(built.costOf(given)).toBe(0);
+        expect(applied(built, 'ability_1=worn', given).abilities[1].triggers).toEqual([row(30)]);
+        // Nothing left to give up
+        expect(applied(built, 'ability_1_triggers=default', given)).toBeNull();
+    });
+
+    test('no condition at all counts as hand-set when the default has one', () => {
+        const [hrid, detail] = ability('bonk');
+        const data = {
+            ...gameData,
+            abilityDetailMap: {
+                ...gameData.abilityDetailMap,
+                [hrid]: { ...detail, defaultCombatTriggers: [row(100)] },
+            },
+        };
+        const base = withBar(abilityDTO('bonk', 5, []));
+        const built = buildMoves({ base, gameData: data });
+        expect(applied(built, 'ability_1_triggers=default', base).abilities[1].triggers).toBeNull();
+    });
+
+    test('no move when every trigger is already the default, written out or not', () => {
+        expect(triggerMoves(run({ base: withBar(abilityDTO('thump', 5, null)) }))).toEqual([]);
+        expect(triggerMoves(run({ base: withBar(abilityDTO('thump', 5, [])) }))).toEqual([]);
+    });
+
+    test('the trigger follows its ability through a change of casting order', () => {
+        const base = withBar(abilityDTO('thump', 5, [row(30)]), abilityDTO('bonk', 5, null));
+        const built = run({ base });
+        const swapped = structuredClone(base);
+        swapped.abilities = [null, base.abilities[2], base.abilities[1], null, null];
+        expect(applied(built, 'ability_2_triggers=default', swapped).abilities[2].triggers).toBeNull();
+        expect(applied(built, 'ability_1_triggers=default', swapped)).toBeNull();
+    });
+});
