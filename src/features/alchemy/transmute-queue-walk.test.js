@@ -170,6 +170,7 @@ const {
     ACCEPT_TIMEOUT_MS,
     PROTECT_CONFIRM_MS,
     planCatalystBuys,
+    catalystSafeOrder,
 } = await import('./transmute-queue-walk.js');
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
 const { clickThroughReact } = await import('../../utils/react-click.js');
@@ -1537,6 +1538,31 @@ describe('the walk', () => {
             expect(clickThroughReact).not.toHaveBeenCalled();
         });
 
+        test('a handler that throws is reported and nothing waits', async () => {
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            removeCatalystItem = vi.fn(() => {
+                throw new Error('gone');
+            });
+            document.getElementById('root').remove();
+            mountFibers();
+            await startWithCatalystIn();
+            press('queue');
+            expect(text()).toContain('Could not take Prime Catalyst out — remove it yourself.');
+            expect(mainButton().disabled).toBe(false);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            error.mockRestore();
+        });
+
+        test('the React tree is searched once for the slotted catalyst, not every tick', async () => {
+            await startWithCatalystIn();
+            const rootEl = document.getElementById('root');
+            const container = rootEl._reactRootContainer;
+            const read = vi.fn(() => container);
+            Object.defineProperty(rootEl, '_reactRootContainer', { get: read, configurable: true });
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(read).not.toHaveBeenCalled();
+        });
+
         test('no handler (a game update): the old message, and Queue it presses nothing', async () => {
             document.getElementById('root').remove();
             await startWithCatalystIn();
@@ -1606,6 +1632,7 @@ describe('the walk', () => {
             press('queue');
             press(role);
             await vi.advanceTimersByTimeAsync(2000);
+            expect(removeCatalystItem).toHaveBeenCalledTimes(1);
             expect(text()).not.toContain('did not empty');
             if (role === 'stop') {
                 expect(walk.queueIt()).toBe(false);
@@ -1924,6 +1951,248 @@ describe('the order of the walk', () => {
 /** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
 const heldEnterStopped = (el) =>
     !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+
+describe('a catalyst one step uses up and another needs', () => {
+    const DECOMP = '/items/catalyst_of_decomposition';
+    const COINCAT = '/items/catalyst_of_coinification';
+    const EYE = '/items/eye_of_the_watcher';
+    const PRECISION = '/items/precision';
+    const boost = (catalyst) => ({
+        options: [
+            { key: 'none', hrid: null, profitPerHour: 1 },
+            { key: 'typeSpecific', hrid: catalyst, profitPerHour: 2 },
+        ],
+        skipped: [],
+        missingOutput: false,
+        missingTea: false,
+    });
+    const noCatalyst = () => priced(100, 100, 100);
+    const needed = () => walkPanel().querySelector('[data-role="needed"]')?.textContent ?? null;
+    const movedLine = () => walkPanel().querySelector('[data-role="moved"]')?.textContent ?? null;
+    const order = () => walk.steps.map((step) => step.hrid);
+
+    /** The player's six rows, ranked in the order given by their profit */
+    const SIX = [EYE, PRECISION, DECOMP, TYPE, COINCAT, CHARM];
+
+    beforeEach(() => {
+        const plain = (name) => ({
+            name,
+            itemLevel: 5,
+            alchemyDetail: { bulkMultiplier: 1, transmuteSuccessRate: 0.5, transmuteDropTable: table([GEM, 1]) },
+        });
+        state.details[EYE] = plain('Eye Of The Watcher');
+        state.details[PRECISION] = plain('Precision');
+        state.details[DECOMP] = plain('Catalyst Of Decomposition');
+        state.details[TYPE] = plain('Catalyst Of Transmutation');
+        state.details[COINCAT] = plain('Catalyst Of Coinification');
+        state.details[PRIME] = plain('Prime Catalyst');
+        state.inventory = [...SIX, GEM, CRYSTAL, PRIME].map((hrid) => stack(hrid, 9));
+        state.answers = {
+            [EYE]: boost(TYPE),
+            [PRECISION]: boost(TYPE),
+            [DECOMP]: noCatalyst(),
+            [TYPE]: noCatalyst(),
+            [COINCAT]: noCatalyst(),
+            [CHARM]: boost(COINCAT),
+            [GEM]: noCatalyst(),
+            [CRYSTAL]: noCatalyst(),
+            [PRIME]: noCatalyst(),
+        };
+        state.settings.inventoryTabs_alchemyQueueOrder = 'tab';
+        // A charm's Coinify is the action its catalyst belongs to
+        state.profits = { [CHARM]: { coinify: profit('coinify', 500), transmute: profit('transmute', 10) } };
+        holdInSlot('');
+    });
+
+    test('the pure order: only the consuming step moves back, and a good order is left alone', () => {
+        const roles = {
+            eye: { input: 'eye', catalyst: 't' },
+            prec: { input: 'prec', catalyst: 't' },
+            d: { input: 'd' },
+            t: { input: 't' },
+            c: { input: 'c' },
+            charm: { input: 'charm', catalyst: 'c' },
+        };
+        const sort = (list) => catalystSafeOrder(list, (step) => roles[step]);
+        const bad = sort(['eye', 'prec', 'd', 't', 'c', 'charm']);
+        expect(bad.steps).toEqual(['eye', 'prec', 'd', 't', 'charm', 'c']);
+        expect([...bad.movedAfter]).toEqual([['c', ['charm']]]);
+        const good = sort(bad.steps);
+        expect(good.steps).toEqual(bad.steps);
+        expect(good.movedAfter.size).toBe(0);
+    });
+
+    test('the pure order: a chain unwinds, and a cycle keeps its order without breaking what follows it', () => {
+        const roles = {
+            a: { input: 'a', catalyst: 'b' },
+            b: { input: 'b', catalyst: 'a' },
+            c: { input: 'c', catalyst: 'd' },
+            d: { input: 'd', catalyst: 'e' },
+            e: { input: 'e' },
+            z: { input: 'z' },
+            y: { input: 'y', catalyst: 'z' },
+            self: { input: 'self', catalyst: 'self' },
+        };
+        const sort = (list) => catalystSafeOrder(list, (step) => roles[step]).steps;
+        expect(sort(['e', 'd', 'c'])).toEqual(['c', 'd', 'e']);
+        expect(sort(['a', 'b'])).toEqual(['a', 'b']);
+        // y needs what z uses up: z still follows y with a cycle between them
+        expect(sort(['z', 'a', 'b', 'y'])).toEqual(['a', 'b', 'y', 'z']);
+        expect(sort(['self', 'z'])).toEqual(['self', 'z']);
+    });
+
+    test('the six rows: the step that uses up a needed catalyst moves behind the step needing it, and says so', async () => {
+        await startWalk(SIX);
+        expect(order()).toEqual([EYE, PRECISION, DECOMP, TYPE, CHARM, COINCAT]);
+        expect(walk.steps.map((step) => step.movedAfter ?? null)).toEqual([
+            null,
+            null,
+            null,
+            null,
+            null,
+            ['Basic Ranged Charm'],
+        ]);
+        // Step 4 uses up the Transmutation catalyst only after both steps needing it are queued: no warning
+        for (let i = 0; i < 5; i++) press('skip');
+        expect(text()).toContain('Step 6 of 6: Catalyst Of Coinification');
+        expect(movedLine()).toBe('Moved after Basic Ranged Charm, which needs this catalyst.');
+        expect(needed()).toBeNull();
+    });
+
+    test('the six rows already in a good order: nothing moves and no step says it did', async () => {
+        const good = [EYE, PRECISION, DECOMP, TYPE, CHARM, COINCAT];
+        await startWalk(good);
+        expect(order()).toEqual(good);
+        expect(walk.steps.every((step) => !step.movedAfter)).toBe(true);
+    });
+
+    test('a walk with no shared catalyst keeps its order and says nothing', async () => {
+        await startWalk([DECOMP, CRYSTAL, GEM]);
+        expect(order()).toEqual([DECOMP, CRYSTAL, GEM]);
+        expect(needed()).toBeNull();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a step that uses its own catalyst neither moves nor warns about itself', async () => {
+        state.answers[TYPE] = boost(TYPE);
+        holdInSlot('catalyst_of_transmutation');
+        await startWalk([TYPE, CRYSTAL]);
+        expect(order()).toEqual([TYPE, CRYSTAL]);
+        expect(needed()).toBeNull();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a cycle cannot be ordered: the first step names the step and the count, and takes two presses', async () => {
+        // The Transmutation catalyst is transmuted with a Prime, and the Prime with a Transmutation catalyst
+        state.answers[TYPE] = boost(PRIME);
+        state.answers[PRIME] = boost(TYPE);
+        holdInSlot('prime_catalyst');
+        await startWalk([TYPE, PRIME]);
+        expect(needed()).toBe('Catalyst for Prime Catalyst (step 2); you hold 9, and this step uses them up.');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        expect(text()).toContain('This uses up a catalyst a later step needs. Press Queue it again to confirm.');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a best catalyst that changes after the steps are set warns, also with a protected category', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        state.answers[CHARM] = noCatalyst();
+        await startWalk([COINCAT, CHARM]);
+        expect(needed()).toBeNull();
+        state.answers[CHARM] = boost(COINCAT);
+        press('queue');
+        expect(text()).toContain(
+            'Protected category (Resource), and this uses up a needed catalyst! Press Queue it again to confirm.'
+        );
+        expect(needed()).toContain('Basic Ranged Charm (step 2)');
+        expect(order()).toEqual([COINCAT, CHARM]);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a new reason after the first press arms again instead of passing', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        state.answers[CHARM] = noCatalyst();
+        await startWalk([COINCAT, CHARM]);
+        press('queue');
+        expect(text()).toContain('Protected category (Resource)!');
+        state.answers[CHARM] = boost(COINCAT);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        expect(text()).toContain('this uses up a needed catalyst');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a later step already queued or skipped is not warned about', async () => {
+        state.answers[TYPE] = boost(PRIME);
+        state.answers[PRIME] = boost(TYPE);
+        holdInSlot('prime_catalyst');
+        state.actions = [row(1, PRIME, TYPE)];
+        await startWalk([TYPE, PRIME]);
+        expect(needed()).toBeNull();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('a step this walk already queued is ahead in the queue, so the consuming step is not warned', async () => {
+        holdInSlot('catalyst_of_coinification');
+        state.tabs = ['coinify'];
+        await startWalk([COINCAT, CHARM]);
+        expect(order()).toEqual([CHARM, COINCAT]);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        state.actions = [row(5, CHARM, COINCAT, COINIFY)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        press('queue');
+        state.tabs = ['transmute'];
+        holdInSlot('');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(text()).toContain('Step 2 of 2: Catalyst Of Coinification');
+        expect(needed()).toBeNull();
+        clickThroughReact.mockClear();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('changing the order keeps the current step and orders the rest safely again', async () => {
+        const at = (perHour) => ({ transmute: profit('transmute', perHour) });
+        state.profits = { [CRYSTAL]: at(900), [COINCAT]: at(500), [CHARM]: at(100) };
+        state.settings.inventoryTabs_alchemyQueueOrder = 'profit';
+        await startWalk([CRYSTAL, COINCAT, CHARM]);
+        expect(order()).toEqual([CRYSTAL, CHARM, COINCAT]);
+        const select = walkPanel().querySelector('[data-role="order"]');
+        select.value = 'tab';
+        select.dispatchEvent(new Event('change'));
+        expect(order()).toEqual([CRYSTAL, CHARM, COINCAT]);
+        expect(walk.currentStep().hrid).toBe(CRYSTAL);
+    });
+
+    test('the buy step offers the catalysts for the steps in their safe order', async () => {
+        state.inventory = [COINCAT, CHARM].map((hrid) => stack(hrid, 9));
+        state.answers[CHARM] = priced(1, 2, 3);
+        state.asks = { [PRIME]: 10 };
+        await startWalk([COINCAT, CHARM]);
+        expect(text()).toContain('buy catalysts for this walk');
+        state.inventory = [...state.inventory, stack(PRIME, 90)];
+        state.answers[CHARM] = boost(COINCAT);
+        emitDm('items_updated', {});
+        expect(order()).toEqual([CHARM, COINCAT]);
+    });
+});
 
 describe('one press, one game action', () => {
     test('a held Enter queues nothing more, and Skip still repeats', async () => {

@@ -20,6 +20,11 @@
  * and the best one they do hold goes in the slot meanwhile. When no catalyst is the best choice (on complete figures)
  * and the slot holds one, the button is "Take catalyst out", a press of its own like "Put catalyst in".
  *
+ * A catalyst can be one step's input and another step's catalyst. Rows run in order and every one is ∞, so a step
+ * that needs a catalyst goes before the step that uses it up (`catalystSafeOrder`); the moved step says so. Where
+ * order cannot do that (a cycle, or a best catalyst that changed once the steps were set), Queue it on the consuming
+ * step takes a second press.
+ *
  * The order is worked out when the walk starts, once more if the expected-value calculator finishes after that, and
  * when the player changes the panel's control (a change from Settings or sync applies to the next walk). Later price, stack or catalyst changes refresh the step's figures but move
  * nothing. A reorder never moves the step on screen.
@@ -39,6 +44,8 @@ import {
     ownedCatalystCount,
     catalystName,
     requestExpectedValue,
+    PRIME_CATALYST,
+    TYPE_CATALYSTS,
 } from './alchemy-catalyst-mark.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import {
@@ -98,6 +105,8 @@ const REOPEN_EVERY_MS = 2000;
 /** How long Queue it waits for the game to show a catalyst the walk just put in the slot */
 const CATALYST_WAIT_MS = 1500;
 const CATALYST_POLL_MS = 100;
+/** Items that can be another step's catalyst */
+const CATALYST_HRIDS = new Set([...Object.values(TYPE_CATALYSTS), PRIME_CATALYST]);
 /** What the panel says when a new queue row cannot be told from another tab's */
 const UNSURE_TEXT = (step) =>
     `The queue has a new ${actionLabel(step.action)} row for ${step.name} that this walk cannot tell from another ` +
@@ -296,6 +305,60 @@ export function orderWalkSteps(steps, order, all = steps) {
     return [...promoted, ...complete, ...rest, ...unknown].map((row) => row.step);
 }
 
+/**
+ * Put every step that needs a catalyst ahead of the step that uses that catalyst up as its input, moving as little as
+ * possible: the steps keep their order, and only a consuming step is held back until the last step needing it has
+ * gone. In a cycle no order works, so the first step of the cycle goes as it is.
+ *
+ * @template T
+ * @param {Array<T>} steps - In the chosen order
+ * @param {(step: T) => {input?: string|null, catalyst?: string|null}} rolesOf - The item the step uses up and the
+ *   catalyst it uses; both absent for a step that will not be queued
+ * @returns {{steps: Array<T>, movedAfter: Map<T, Array<T>>}} `movedAfter`: each held-back step, with the steps it
+ *   now follows and did not before
+ */
+export function catalystSafeOrder(steps, rolesOf) {
+    const roles = new Map(steps.map((step) => [step, rolesOf(step)]));
+    const needers = new Map(
+        steps.map((step) => {
+            const input = roles.get(step).input;
+            const list = input ? steps.filter((other) => other !== step && roles.get(other).catalyst === input) : [];
+            return [step, list];
+        })
+    );
+    const remaining = [...steps];
+    const waitingOn = (step) => needers.get(step).filter((other) => remaining.includes(other));
+    // Whether `to` has to wait, directly or through others, for `from`
+    const mustFollow = (to, from, seen = new Set()) =>
+        waitingOn(to).some((other) => {
+            if (other === from) return true;
+            if (seen.has(other)) return false;
+            seen.add(other);
+            return mustFollow(other, from, seen);
+        });
+    const ordered = [];
+    while (remaining.length) {
+        // The first step that waits for nothing, or only for steps that wait for it in turn (a cycle)
+        const next = remaining.find((step) => waitingOn(step).every((other) => mustFollow(other, step)));
+        ordered.push(next);
+        remaining.splice(remaining.indexOf(next), 1);
+    }
+    const movedAfter = new Map();
+    for (const step of steps) {
+        const after = needers
+            .get(step)
+            .filter(
+                (other) => steps.indexOf(other) > steps.indexOf(step) && ordered.indexOf(other) < ordered.indexOf(step)
+            );
+        if (after.length) movedAfter.set(step, after);
+    }
+    return { steps: ordered, movedAfter };
+}
+
+/** "A (step 2), B (step 4) and 2 more" @param {Array<string>} names @returns {string} */
+const shortList = (names) =>
+    names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+
 /** The order the player chose @returns {'profit'|'tab'} */
 const chosenOrder = () => (config.getSettingValue(ORDER_SETTING, 'profit') === 'tab' ? 'tab' : 'profit');
 
@@ -431,7 +494,80 @@ class TransmuteQueueWalk {
      * @private
      */
     _orderFrom(from) {
-        this.steps = [...this.steps.slice(0, from), ...orderWalkSteps(this.steps.slice(from), this.order, this.steps)];
+        const sorted = orderWalkSteps(this.steps.slice(from), this.order, this.steps);
+        sorted.forEach((step, index) => (step.sortIndex = index));
+        this._placeSafely(from, sorted);
+    }
+
+    /**
+     * Apply the catalyst rule again to the order already chosen, without ranking anything again: which steps need
+     * which catalyst changes as catalysts are bought.
+     * @private
+     */
+    _resafe() {
+        this._placeSafely(
+            0,
+            [...this.steps].sort((a, b) => a.sortIndex - b.sortIndex)
+        );
+    }
+
+    /**
+     * Put `sorted` after the first `from` steps, holding back any step that uses up what another of them needs.
+     * @param {number} from
+     * @param {Array<Object>} sorted
+     * @private
+     */
+    _placeSafely(from, sorted) {
+        let rest = sorted;
+        for (const step of rest) delete step.movedAfter;
+        // Only a walk holding a catalyst item can have one step use up what another needs
+        if (rest.some((step) => CATALYST_HRIDS.has(step.hrid))) {
+            const roles = new Map(
+                rest.map((step) => [
+                    step,
+                    this._willQueue(step) ? { input: step.hrid, catalyst: step.catalyst?.pick ?? null } : {},
+                ])
+            );
+            const safe = catalystSafeOrder(rest, (step) => roles.get(step));
+            for (const [step, after] of safe.movedAfter) step.movedAfter = after.map((other) => other.name);
+            rest = safe.steps;
+        }
+        this.steps = [...this.steps.slice(0, from), ...rest];
+    }
+
+    /**
+     * Whether a step not yet opened would be queued as things stand, working out its action and catalyst on the way.
+     * The same skips as `_beginStep`.
+     * @param {Object} step
+     * @returns {boolean}
+     * @private
+     */
+    _willQueue(step) {
+        const held = heldCounts(step.hrid).plain;
+        if (held <= 0) return false;
+        step.held = held;
+        if (this._belowBulk(step)) return false;
+        this._chooseCatalyst(step);
+        return !this._alreadyQueued(step);
+    }
+
+    /**
+     * The later steps of this walk whose catalyst is the item this step uses up. Steps already queued are ahead of
+     * it in the queue and run first, as does every row already there (Add Queue appends), so only later ones count.
+     * @param {Object} step - The current step
+     * @returns {Array<{hrid: string, label: string}>}
+     * @private
+     */
+    _laterNeeders(step) {
+        if (!CATALYST_HRIDS.has(step.hrid)) return [];
+        const needers = [];
+        this.steps.forEach((other, index) => {
+            if (index <= this.index || other.status !== 'pending') return;
+            if (this._willQueue(other) && other.catalyst?.pick === step.hrid) {
+                needers.push({ hrid: other.hrid, label: `${other.name} (step ${index + 1})` });
+            }
+        });
+        return needers;
     }
 
     /**
@@ -449,6 +585,8 @@ class TransmuteQueueWalk {
             return;
         }
         this._orderFrom(this.index + 1);
+        const step = this.currentStep();
+        if (step) step.needers = this._laterNeeders(step);
         this._render();
     }
 
@@ -495,6 +633,7 @@ class TransmuteQueueWalk {
     /** What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. @private */
     _replanBuy() {
         if (!this.buy) return;
+        this._resafe();
         const next = this._planBuy();
         if (!next) {
             this._leaveBuy();
@@ -507,6 +646,8 @@ class TransmuteQueueWalk {
     /** Leave the buy step for step 1. Not a skipped item. @private */
     _leaveBuy() {
         this.buy = null;
+        // Catalysts bought change which steps need which
+        this._resafe();
         this._beginStep(0);
     }
 
@@ -657,6 +798,7 @@ class TransmuteQueueWalk {
             return;
         }
         this.queuedBefore = this._alchemyIds();
+        step.needers = this._laterNeeders(step);
         this._openStep(step);
         this._render();
         this.timers.scheduleTimeout(() => this._tick(step), SETUP_TICK_MS);
@@ -738,11 +880,20 @@ class TransmuteQueueWalk {
         const step = this.currentStep();
         if (!step || this.waiting) return;
         const snapshot = () =>
-            JSON.stringify([step.action, step.perHour, step.partial, step.loses, step.catalyst, step.buyCount]);
+            JSON.stringify([
+                step.action,
+                step.perHour,
+                step.partial,
+                step.loses,
+                step.catalyst,
+                step.buyCount,
+                step.needers,
+            ]);
         const before = snapshot();
         const pickBefore = step.catalyst?.pick ?? null;
         const actionBefore = step.action;
         this._chooseCatalyst(step);
+        step.needers = this._laterNeeders(step);
         if (snapshot() === before) return;
         if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
             step.openedAt = Date.now();
@@ -859,7 +1010,7 @@ class TransmuteQueueWalk {
             if (pick) return `${holds}; press Put catalyst in for ${catalystName({ hrid: pick })}.`;
             const unsure = step.catalyst?.noneUnsure;
             if (unsure) return `${holds}. Not taking it out: ${unsure}. Remove it to queue without one, or Skip.`;
-            return canRemoveCatalyst(setup.panel)
+            return this._canRemove(step, setup)
                 ? `${holds}; press Take catalyst out.`
                 : `${holds}; remove it for no catalyst.`;
         }
@@ -939,7 +1090,8 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Protection check failed:', error);
         }
-        if (category && !this._confirmedProtected(step, category, event)) return false;
+        step.needers = this._laterNeeders(step);
+        if ((category || step.needers.length) && !this._confirmed(step, category, event)) return false;
         this.armed = null;
 
         // A row of this action and item that nobody here asked for (another tab, or the player's own hand) is in the
@@ -972,7 +1124,7 @@ class TransmuteQueueWalk {
         this._render();
         // After the player's own click has finished, on the live button as it is then. The press calls the button's
         // React handler directly and dispatches no DOM click, so the action protection's capture-phase guard never
-        // sees it: a protected item's confirmation is the walk's own two presses (`_confirmedProtected`), once.
+        // sees it: a protected item's confirmation is the walk's own two presses (`_confirmed`), once.
         this.timers.scheduleTimeout(() => {
             if (this.currentStep() !== step || !this.waiting) return;
             const live = findAddQueueButton(document.querySelector(ALCHEMY_PANEL_SELECTOR)).button;
@@ -1029,8 +1181,25 @@ class TransmuteQueueWalk {
             setup.itemHrid === step.hrid &&
             (setup.tab === null || setup.tab === step.action) &&
             setup.catalyst &&
-            canRemoveCatalyst(setup.panel)
+            this._canRemove(step, setup)
         );
+    }
+
+    /**
+     * `canRemoveCatalyst`, asked once for each catalyst seen in a panel's slot: it searches the whole React tree, and
+     * the step is read every tick.
+     * @param {Object} step
+     * @param {Object} setup - From readTransmuteSetup
+     * @returns {boolean}
+     * @private
+     */
+    _canRemove(step, setup) {
+        const seen = step.removable;
+        if (seen?.panel !== setup.panel || seen.hrid !== setup.catalyst) {
+            const ok = canRemoveCatalyst(setup.panel);
+            step.removable = { panel: setup.panel, hrid: setup.catalyst, ok };
+        }
+        return step.removable.ok;
     }
 
     /**
@@ -1103,26 +1272,37 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * The protected-category gate on Queue it: the first press arms, and a press in the confirm window that follows
-     * passes. Never a skip.
-     * @param {Object} step
-     * @param {string} categoryHrid
+     * The gate on Queue it for a protected category, a catalyst later steps need, or both: the first press arms and
+     * says why, and a press in the confirm window that follows passes. A reason not said yet arms again. Never a skip.
+     * @param {Object} step - With `needers` worked out for this press
+     * @param {string|null} categoryHrid - The protected category, if the item is in one
      * @param {MouseEvent} [event] - The press, to tell a held Enter key from a second press
      * @returns {boolean} True when this press is the confirming one
      * @private
      */
-    _confirmedProtected(step, categoryHrid, event) {
+    _confirmed(step, categoryHrid, event) {
+        const reasons = step.needers.map((needer) => `needs:${needer.hrid}`);
+        if (categoryHrid) reasons.push(`protected:${categoryHrid}`);
         const armed = this.armed;
-        if (armed && armed.hrid === step.hrid) return !isHeldKey(armed, event);
+        if (armed && armed.hrid === step.hrid && reasons.every((reason) => armed.reasons.has(reason))) {
+            return !isHeldKey(armed, event);
+        }
         const name =
-            dataManager.getItemDetails?.(categoryHrid)?.name ||
-            String(categoryHrid)
-                .replace('/item_categories/', '')
-                .replace(/_/g, ' ')
-                .replace(/^./, (c) => c.toUpperCase());
-        const token = { hrid: step.hrid, lastHeldAt: Date.now() };
+            categoryHrid &&
+            (dataManager.getItemDetails?.(categoryHrid)?.name ||
+                String(categoryHrid)
+                    .replace('/item_categories/', '')
+                    .replace(/_/g, ' ')
+                    .replace(/^./, (c) => c.toUpperCase()));
+        let why = `Protected category (${name})!`;
+        if (step.needers.length) {
+            why = categoryHrid
+                ? `Protected category (${name}), and this uses up a needed catalyst!`
+                : 'This uses up a catalyst a later step needs.';
+        }
+        const token = { hrid: step.hrid, reasons: new Set(reasons), lastHeldAt: Date.now() };
         this.armed = token;
-        this._say(`Protected category (${name})! Press Queue it again to confirm.`);
+        this._say(`${why} Press Queue it again to confirm.`);
         this.timers.scheduleTimeout(() => {
             if (this.armed === token) this._disarm('Confirm window passed — press Queue it again');
         }, PROTECT_CONFIRM_MS);
@@ -1371,6 +1551,16 @@ class TransmuteQueueWalk {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            if (step.movedAfter?.length) {
+                const verb = step.movedAfter.length > 1 ? 'need' : 'needs';
+                const who = shortList(step.movedAfter);
+                line(`Moved after ${who}, which ${verb} this catalyst.`, 'moved', GAME_COLORS.textDim);
+            }
+            if (step.needers?.length) {
+                const who = shortList(step.needers.map((needer) => needer.label));
+                const have = `you hold ${formatWithSeparator(step.held)}`;
+                line(`Catalyst for ${who}; ${have}, and this step uses them up.`, 'needed', WARN_COLOR);
+            }
             if (step.perHour === null && this.order === 'profit') {
                 line('No profit figure, so it is listed last', 'unknown', GAME_COLORS.textDim);
             }
