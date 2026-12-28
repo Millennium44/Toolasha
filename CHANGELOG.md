@@ -14,6 +14,10 @@ A live fight showed that buffs still running when you die are still there after 
 
 When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
 
+### Best build for this fight
+
+At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
+
 ### Route tab in the Combat Sim
 
 Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
