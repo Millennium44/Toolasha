@@ -570,3 +570,88 @@ describe('teardown', () => {
         expect(document.querySelector(PILL)).toBeNull();
     });
 });
+
+describe('a narrow window stacks the community buffs above the action name', () => {
+    const rect = (left, top, right, bottom) => () => ({
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+    });
+
+    /** The header as measured at 412 px: buffs at y 3-43, the action name from y 45 */
+    function draw({ buffs = [176, 217], info = rect(3, 3, 283, 104), row = rect(3, 3, 283, 43), name } = {}) {
+        const host = document.querySelector('[class*="Header_actionInfo"]');
+        const anchorNode = host.querySelector('[class*="Header_communityBuffs"]');
+        const nameNode = document.createElement('div');
+        nameNode.className = 'Header_actionName_ghi';
+        host.appendChild(nameNode);
+        host.getBoundingClientRect = info;
+        anchorNode.getBoundingClientRect = row;
+        nameNode.getBoundingClientRect = name || rect(3, 45, 283, 59);
+        for (const right of buffs) {
+            const buff = anchorNode.appendChild(document.createElement('div'));
+            buff.getBoundingClientRect = rect(right - 40, 3, right, 43);
+        }
+        game.actions = [{ actionHrid: '/actions/cooking/cheese', ordinal: 1 }];
+        stock('/items/red_culinary_hat');
+        warning.render();
+        const { left, top } = document.querySelector(PILL).style;
+        return { left: parseFloat(left), top: parseFloat(top) };
+    }
+
+    test('the pill goes after the last buff, inside the row, off the name', () => {
+        // x 221 and y 12-34 on screen, the host starting at (3, 3)
+        expect(draw()).toEqual({ left: 218, top: 9 });
+    });
+
+    test('a row too full for it takes the pill over its end rather than past the header', () => {
+        expect(draw({ buffs: [346, 389], info: rect(3, 3, 389, 104), row: rect(3, 3, 389, 43) }).left).toBe(358);
+    });
+
+    test('a row running past the screen keeps the pill on it', () => {
+        const width = window.innerWidth;
+        Object.assign(window, { innerWidth: 375 });
+        try {
+            expect(draw({ buffs: [389], info: rect(3, 3, 389, 104), row: rect(3, 3, 389, 43) }).left).toBe(344);
+        } finally {
+            Object.assign(window, { innerWidth: width });
+        }
+    });
+
+    test('with no buffs it goes above the name, as far as the screen allows', () => {
+        const placed = draw({
+            buffs: [],
+            info: rect(3, 18, 269, 79),
+            row: rect(3, 18, 269, 18),
+            name: rect(3, 20, 269, 34),
+        });
+
+        // y 0 on screen: the host starts at 18
+        expect(placed).toEqual({ left: 0, top: -18 });
+    });
+
+    test('a row beside the action name, as on a wide screen, keeps the pill under it', () => {
+        const placed = draw({
+            buffs: [1059],
+            info: rect(7, 30, 1059, 102),
+            row: rect(800, 30, 1059, 81),
+            name: rect(7, 29, 754, 47),
+        });
+
+        expect(placed).toEqual({ left: 793, top: 55 });
+    });
+
+    test('an empty row to the right of the action name leaves the pill under it', () => {
+        const placed = draw({
+            buffs: [],
+            info: rect(7, 30, 1059, 102),
+            row: rect(1059, 30, 1059, 30),
+            name: rect(7, 29, 1023, 47),
+        });
+
+        expect(placed).toEqual({ left: 1052, top: 4 });
+    });
+});
