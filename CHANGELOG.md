@@ -10,6 +10,19 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
+### Notices, Build Score and popups
+
+- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
+- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
+- The tea popup stays on screen, and the task training chooser opens above other panels.
+- No false "failed feature" warning when every skill on screen is at the level cap.
+
+### Panels fit a phone screen
+
+- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
+- The Watchlist shows item names, whole values and its close button.
+- Queue Monitor shows both Yes and No when it asks whether to hide a character.
+
 ### Abundance in luck figures
 
 When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
