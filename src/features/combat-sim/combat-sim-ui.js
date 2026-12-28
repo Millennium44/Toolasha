@@ -195,6 +195,7 @@ import {
 import { runSimulation, cancelActiveSimulations } from './combat-sim-runner.js';
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
 import { PartyFinderTab } from './party-finder-ui.js';
+import { CombatRouteTab } from './leveling-route-combat-ui.js';
 import { TalismanLineRankingSection, talismanRankingAvailable } from './talisman-line-ranking-ui.js';
 import { startingTriedBelt, triedBeltForRows, triedCostText } from '../talismans/try-belt.js';
 import {
@@ -4962,6 +4963,8 @@ class CombatSimUI {
         // Party tab (`party-finder-ui.js`): built while `combatSim_partyFinder` is on
         this._partyFinder = null;
         this._unsubscribePartyFinderSetting = null;
+        // Route tab (`leveling-route-combat-ui.js`)
+        this._routeTab = null;
         // Upgrade tab's Talisman lines section (`talisman-line-ranking-ui.js`), behind its setting
         this._talismanRanking = null;
         this._unsubscribeTalismanRankingSetting = null;
@@ -5065,6 +5068,7 @@ class CombatSimUI {
             <button id="mwi-csim-tab-seek" style="${tabStyle(false)}">Seek</button>
             <button id="mwi-csim-tab-upgrade" style="${tabStyle(false)}">Upgrade</button>
             <button id="mwi-csim-tab-party" style="${tabStyle(false)}" title="Find the best party from your saved teammates">Party</button>
+            <button id="mwi-csim-tab-route" style="${tabStyle(false)}" title="Which zone and charm, level by level, to a combat goal">Route</button>
         `;
 
         // Configure tab content
@@ -5636,6 +5640,12 @@ class CombatSimUI {
         partyContent.id = 'mwi-csim-party-content';
         partyContent.style.cssText = 'display:none; flex-direction:column; flex:1; overflow-y:auto; overflow-x:hidden;';
 
+        const routeContent = document.createElement('div');
+        routeContent.id = 'mwi-csim-route-content';
+        routeContent.style.cssText = 'display:none; flex-direction:column; flex:1; overflow-y:auto; overflow-x:hidden;';
+        this._routeTab = new CombatRouteTab(this);
+        this._routeTab.mount(routeContent);
+
         // Status bar
         const status = document.createElement('div');
         status.id = 'mwi-csim-status';
@@ -5654,6 +5664,7 @@ class CombatSimUI {
         this.panel.appendChild(seekContent);
         this.panel.appendChild(upgradeContent);
         this.panel.appendChild(partyContent);
+        this.panel.appendChild(routeContent);
         this.panel.appendChild(progressContainer);
         this.panel.appendChild(status);
 
@@ -5699,6 +5710,7 @@ class CombatSimUI {
                 seekContent,
                 upgradeContent,
                 partyContent,
+                routeContent,
                 progressContainer,
                 status,
             ],
@@ -5727,6 +5739,7 @@ class CombatSimUI {
         this.panel.querySelector('#mwi-csim-tab-seek').addEventListener('click', () => this._switchTab('seek'));
         this.panel.querySelector('#mwi-csim-tab-upgrade').addEventListener('click', () => this._switchTab('upgrade'));
         this.panel.querySelector('#mwi-csim-tab-party').addEventListener('click', () => this._switchTab('party'));
+        this.panel.querySelector('#mwi-csim-tab-route').addEventListener('click', () => this._switchTab('route'));
         this._syncPartyFinderTab();
         this._unsubscribePartyFinderSetting?.();
         this._unsubscribePartyFinderSetting = config.onSettingChange('combatSim_partyFinder', () =>
@@ -8868,7 +8881,7 @@ class CombatSimUI {
      * @private
      */
     async _onSeek() {
-        if (this._runStarting || this._upgradeRunning) return;
+        if (this._runStarting || this._upgradeRunning || this._routeTab?.refuses()) return;
         if (this._talismanRanking?.isBusy()) {
             this._setStatus('A talisman ranking is running. Stop it in the Upgrade tab first.');
             return;
@@ -9260,6 +9273,8 @@ class CombatSimUI {
         const tabUpgrade = this.panel.querySelector('#mwi-csim-tab-upgrade');
         const partyContent = this.panel.querySelector('#mwi-csim-party-content');
         const tabParty = this.panel.querySelector('#mwi-csim-tab-party');
+        const routeContent = this.panel.querySelector('#mwi-csim-route-content');
+        const tabRoute = this.panel.querySelector('#mwi-csim-tab-route');
 
         const activeStyle = `flex:1; padding:7px 0; text-align:center; font-size:12px; font-weight:600; cursor:pointer; border:none; font-family:inherit; transition:all 0.1s; background:${ACCENT_BG}; color:${GAME_COLORS.text}; border-bottom:2px solid ${ACCENT};`;
         const inactiveStyle =
@@ -9272,6 +9287,8 @@ class CombatSimUI {
         if (seekContent) seekContent.style.display = 'none';
         if (upgradeContent) upgradeContent.style.display = 'none';
         if (partyContent) partyContent.style.display = 'none';
+        if (routeContent) routeContent.style.display = 'none';
+        if (tabRoute) tabRoute.style.cssText = inactiveStyle;
         tabConfigure.style.cssText = inactiveStyle;
         tabResults.style.cssText = inactiveStyle;
         if (tabSeek) tabSeek.style.cssText = inactiveStyle;
@@ -9310,6 +9327,11 @@ class CombatSimUI {
             if (partyContent) partyContent.style.display = 'flex';
             if (tabParty) tabParty.style.cssText = activeStyle;
             this._partyFinder.onShow();
+        } else if (tab === 'route') {
+            routeContent.style.display = 'flex';
+            tabRoute.style.cssText = activeStyle;
+            if (idle) this._setStatus('Set a goal and click Find route.');
+            this._routeTab.onShow();
         } else {
             resultsContent.style.display = 'flex';
             tabResults.style.cssText = activeStyle;
@@ -9360,6 +9382,7 @@ class CombatSimUI {
             this.isRunning ||
             this._upgradeRunning ||
             this._partyFinder?.isBusy() ||
+            this._routeTab?.isBusy() ||
             this._talismanRanking?.isBusy()
         );
     }
@@ -9559,7 +9582,7 @@ class CombatSimUI {
      * @private
      */
     async _onSimulate() {
-        if (this._runStarting) return;
+        if (this._runStarting || this._routeTab?.refuses()) return;
         // A party search marks the panel running too, but this button is not its Stop: it has its own
         if (this._partyFinder?.isBusy()) {
             this._setStatus('A party search is running. Stop it on the Party tab first.');
@@ -9972,7 +9995,7 @@ class CombatSimUI {
             this._setStatus('A talisman ranking is running. Stop it in the Upgrade tab first.');
             return;
         }
-        if (this._runStarting || this.isRunning || this._upgradeRunning) return;
+        if (this._runStarting || this.isRunning || this._upgradeRunning || this._routeTab?.refuses()) return;
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
         const selectedZones = this._getSelectedAllZones();
@@ -13355,6 +13378,7 @@ class CombatSimUI {
      */
     _minimizedSummary() {
         if (!this.panel) return null;
+        if (this._routeTab?.isBusy()) return `Running · ${this._routeTab.progressText()}`;
         if (this.isRunning || this._upgradeRunning || this._runStarting) {
             // The active bar carries the run's progress: "42%", "42% · 3m left" or "3 / 8". Folding hides the
             // main bar's own container (it is one of the folded bodies), so it cannot be told by its display:
@@ -13603,6 +13627,7 @@ class CombatSimUI {
         if (!this.panel) return;
         if (remember) saveOpenState(GEOMETRY_KEY, false);
         this.panel.style.display = 'none';
+        this._routeTab?.stop();
         this._stopIconRefresh?.();
         this._stopIconRefresh = null;
         this._unwatchNarrowWindow();
@@ -13694,6 +13719,8 @@ class CombatSimUI {
         this._unsubscribePartyFinderSetting = null;
         this._partyFinder?.detach();
         this._partyFinder = null;
+        this._routeTab?.detach();
+        this._routeTab = null;
         this._unsubscribeTalismanRankingSetting?.();
         this._unsubscribeTalismanRankingSetting = null;
         this._unsubscribeResumeSettings?.forEach((unsubscribe) => unsubscribe?.());
@@ -16923,6 +16950,7 @@ class CombatSimUI {
      */
     async _onUpgradeAnalyze({ resume = false } = {}) {
         if (this._isBusy()) {
+            this._routeTab?.refuses();
             if (this._triggerRunning) this._setStatus('Trigger tuning is running. Press Stop or wait, then Analyze.');
             else if (this._talismanRanking?.isBusy()) this._setStatus('A talisman ranking is running. Stop it first.');
             return;
