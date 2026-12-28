@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Clearer names on the talisman reroll buttons
+
+With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
+
 ### Prices are the real offers, with price checks as a switch
 
 While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
@@ -16,10 +20,6 @@ While the game's price ranges are off, a few cheap sales could make Toollennium 
 ### The own use line says what an hour of crafting saves
 
 When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
-
-### Clearer names on the talisman reroll buttons
-
-"Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
 
 ### Coffees last through a death in the Combat Sim
 
