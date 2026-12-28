@@ -11,6 +11,9 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     priceVersion: 0,
+    buyMode: 'ask',
+    /** When each item's price was read */
+    priceAt: {},
     gameData: null,
     recipes: [],
     profits: {},
@@ -62,6 +65,7 @@ vi.mock('../../api/marketplace.js', () => ({
         get priceVersion() {
             return game.priceVersion;
         },
+        getPriceTimestamp: (hrid, level = 0) => game.priceAt[`${hrid}:${level}`] ?? null,
     },
 }));
 vi.mock('../market/profit-calculator.js', () => ({
@@ -99,6 +103,7 @@ vi.mock('../../utils/experience-calculator.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    getPricingMode: () => game.buyMode,
     getItemPriceInfo: (hrid, { enhancementLevel = 0, side } = {}) =>
         game.quotes[`${hrid}:${enhancementLevel}`] ??
         (side === 'buy' && hrid in game.drinkPrices
@@ -744,6 +749,17 @@ describe('crafting XP when the upgrade chain is crafted', () => {
         ];
         [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
         expect(row.craftsPerItem).toBe(2.5);
+    });
+
+    test('the row carries what buying it at +0 costs, on the buy side, and the all-bought craft cost', async () => {
+        game.quotes['/items/sword:0'] = { price: 700, source: 'book', estimated: false };
+        game.priceAt['/items/sword:0'] = 123;
+        game.buyMode = 'bid';
+        const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.baseQuote).toEqual({ price: 700, source: 'book', estimated: false, basis: 'bid', at: 123 });
+        expect(row.boughtCraftCost).toBeGreaterThan(0);
+        game.buyMode = 'ask';
+        game.priceAt = {};
     });
 
     test('no chain charged, no chain XP', async () => {

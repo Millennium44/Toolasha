@@ -29,7 +29,7 @@ import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
-import { getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import {
@@ -193,6 +193,25 @@ export function saleAfterTaxAt(itemHrid, level) {
     const info = getItemPriceInfo(itemHrid, { enhancementLevel: level, context: 'profit', side: 'sell' });
     if (!(info.price > 0) || info.estimated || !info.source) return null;
     return calculatePriceAfterTax(info.price);
+}
+
+/**
+ * What buying the unenhanced item ready-made costs, on the buy side the window prices every input at. Kept whole,
+ * with what kind of price it is: an estimate or an old one is shown as such, never read as a saving.
+ *
+ * @param {string} itemHrid - The item
+ * @returns {{price: number|null, source: string|null, estimated: boolean, basis: string, at: number|null}} `basis`
+ *   is the book side, 'ask' or 'bid'; `at` is when the market data behind the price was read
+ */
+function baseBuyQuote(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    return {
+        price: info.price > 0 ? info.price : null,
+        source: info.source ?? null,
+        estimated: Boolean(info.estimated),
+        basis: getPricingMode('profit', 'buy'),
+        at: marketAPI.getPriceTimestamp?.(itemHrid, 0) ?? null,
+    };
 }
 
 /**
@@ -1061,7 +1080,14 @@ export function rankCraftEnhance({
             const refinement = findRefinementAction(recipe.itemHrid);
             const refined =
                 Boolean(refinement) && (refinement === recipe.action || refinement.hrid === recipe.actionHrid);
-            return { ...row, craftsPerItem, refined };
+            return {
+                ...row,
+                craftsPerItem,
+                refined,
+                baseQuote: baseBuyQuote(recipe.itemHrid),
+                // Crafting with every input bought, which the sunk mode's own figure is below
+                boughtCraftCost: boughtFigures?.craftCostPerUnit ?? null,
+            };
         }
     })();
 

@@ -98,6 +98,7 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
     },
 }));
 vi.mock('./production-arbitrage.js', () => ({
+    STALE_PRICE_MS: 60 * 60 * 1000,
     PRODUCTION_SKILLS: [
         { skillHrid: '/skills/cheesesmithing', label: 'Cheesesmithing' },
         { skillHrid: '/skills/crafting', label: 'Crafting' },

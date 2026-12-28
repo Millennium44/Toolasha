@@ -123,6 +123,7 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
     },
 }));
 vi.mock('./production-arbitrage.js', () => ({
+    STALE_PRICE_MS: 60 * 60 * 1000,
     PRODUCTION_SKILLS: [
         { skillHrid: '/skills/cheesesmithing', label: 'Cheesesmithing' },
         { skillHrid: '/skills/crafting', label: 'Crafting' },
@@ -927,6 +928,136 @@ describe('cost limits', () => {
         await flush();
         expect(field('max').value).toBe('1m');
         expect(names()).toEqual(['cheap', 'unknown']);
+    });
+});
+
+describe('buying it at +0 instead', () => {
+    const quote = (price, over = {}) => ({
+        price,
+        source: 'book',
+        estimated: false,
+        basis: 'ask',
+        at: Date.now(),
+        ...over,
+    });
+    /** The row crafts at 1970 */
+    const buying = (baseQuote, over = {}) => row('hood', { baseQuote, boughtCraftCost: 1970, ...over });
+    const hint = () => rowOf('hood').querySelector('[data-ce-buy-instead]');
+    const button = () => rowOf('hood').querySelector('[data-ce-enhance-calc]');
+    let calculator;
+
+    async function openedHood(baseQuote, over) {
+        state.rows = [buying(baseQuote, over)];
+        await opened();
+        openRow('hood');
+    }
+
+    beforeEach(() => {
+        calculator = { isAvailable: () => true, openForItem: vi.fn(() => 'opened') };
+        window.Toolasha = { UI: { xphCalculator: calculator } };
+        state.volume['/items/hood'] = { known: true, unitsPerDay: 40 };
+    });
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    test('a cheaper offer is said with both figures, and opens the calculator on that item alone', async () => {
+        await openedHood(quote(1500));
+        expect(hint().textContent).toContain(
+            'Cheaper to buy than to craft: buying it at +0 costs 1.5K (the lowest sell offer), crafting it 2.0K.'
+        );
+        button().click();
+        expect(calculator.openForItem).toHaveBeenCalledTimes(1);
+        expect(calculator.openForItem).toHaveBeenCalledWith('/items/hood');
+    });
+
+    test('nothing is said when crafting is as cheap, and nothing is on the closed row', async () => {
+        await openedHood(quote(1970));
+        expect(hint()).toBeNull();
+        openRow('hood');
+        state.rows = [buying(quote(1500))];
+        state.panel.render();
+        expect(rowOf('hood').textContent).not.toContain('Cheaper');
+    });
+
+    test('names a buy order under a mode that buys with orders, and a custom price', async () => {
+        await openedHood(quote(1500, { basis: 'bid' }));
+        expect(hint().textContent).toContain('(the top buy order)');
+        state.rows[0].baseQuote = quote(1500, { source: 'custom', at: 1 });
+        state.panel.render();
+        expect(hint().textContent).toContain('(your custom price)');
+    });
+
+    test.each([
+        ['missing', quote(null, { source: null }), {}, 'no sell offer to compare with'],
+        ['estimated', quote(100, { source: 'value', estimated: true }), {}, 'only an estimate'],
+        ['old', quote(100, { at: 1 }), {}, 'over an hour old'],
+        [
+            'against an unknown cost',
+            quote(100),
+            { base: unpricedLevel(['input'], { level: 0, craftCostPerUnit: null }) },
+            'crafting cost is not known',
+        ],
+        ['against an estimated cost', quote(100), { estimatedInputs: ['/items/x'] }, 'is not certain'],
+        ['against a flagged cost', quote(100), { caveats: { cost: true } }, 'is not certain'],
+    ])('a price that is %s is said and not read as cheaper', async (_name, baseQuote, over, said) => {
+        await openedHood(baseQuote, over);
+        expect(hint().textContent).toContain(said);
+        expect(hint().textContent).not.toContain('Cheaper to buy');
+        expect(button()).toBeNull();
+    });
+
+    test('a barely traded item is not counted as cheaper', async () => {
+        state.volume['/items/hood'] = { known: true, unitsPerDay: 0.2 };
+        await openedHood(quote(100));
+        expect(hint().textContent).toContain('less than one a day trades');
+        expect(button()).toBeNull();
+    });
+
+    test('is not called cheaper while the trade volume is being looked up, or when it cannot be measured', async () => {
+        state.volume['/items/hood'] = new Promise(() => {});
+        await openedHood(quote(100));
+        expect(hint().textContent).toContain('Looking up how many trade a day');
+        expect(button()).toBeNull();
+        board.disable();
+        state.volume['/items/hood'] = { known: false, unitsPerDay: 0 };
+        await openedHood(quote(100));
+        expect(hint().textContent).toContain('how many trade a day is not known');
+        expect(hint().textContent).not.toContain('Cheaper to buy');
+        expect(button()).toBeNull();
+    });
+
+    test('sunk: below the cost counted at 0 it is cheaper; between that and every input bought, both are said', async () => {
+        const sunk = { sunkInputs: ['/items/x'], boughtCraftCost: 5000 };
+        await openedHood(quote(1500), sunk);
+        expect(hint().textContent).toContain('Cheaper to buy than to craft');
+        state.rows[0].baseQuote = quote(3000);
+        state.panel.render();
+        expect(hint().textContent).toContain(
+            'less than the 5.0K of crafting it with every input bought, but not less than 2.0K with the drops'
+        );
+        expect(button()).not.toBeNull();
+        state.rows[0].baseQuote = quote(6000);
+        state.panel.render();
+        expect(hint()).toBeNull();
+    });
+
+    test('with the calculator off or absent there is no button, and it says why', async () => {
+        calculator.isAvailable = () => false;
+        await openedHood(quote(100));
+        expect(button()).toBeNull();
+        expect(hint().textContent).toContain('Turn on "Enhancement: Enhancing Calculator" in settings');
+        delete window.Toolasha;
+        state.panel.render();
+        expect(button()).toBeNull();
+    });
+
+    test('a calculator that cannot open it says so', async () => {
+        const { showToast } = await import('../../utils/toast.js');
+        calculator.openForItem = () => 'not-listed';
+        await openedHood(quote(100));
+        button().click();
+        expect(showToast).toHaveBeenCalledWith("hood is not in the Enhancing Calculator's list", { kind: 'warn' });
     });
 });
 

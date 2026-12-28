@@ -44,6 +44,7 @@ import { itemDailyVolume } from '../../utils/liquidity-cap.js';
 import { parseKMB } from '../../utils/formatters.js';
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { xphCalculator } from '../../utils/bundle-bridge.js';
 import { PRODUCTION_SKILLS } from './production-arbitrage.js';
 import {
     CRAFT_ENHANCE_SETTING,
@@ -65,6 +66,7 @@ import {
 } from './craft-enhance-rank.js';
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import {
+    buyInsteadHint,
     cappedNote,
     figureMarks,
     levelDetails,
@@ -1444,6 +1446,51 @@ class CraftEnhanceBoard {
     }
 
     /**
+     * @param {Object} row - A ranking row
+     * @returns {HTMLElement|null} That buying the +0 item is cheaper (or why that is not said), with the way to the
+     *   Enhancing Calculator for enhancing a bought one
+     */
+    drawBuyInstead(row) {
+        const hint = buyInsteadHint(row, this.volumes.get(`${row.itemHrid}:0`));
+        if (!hint) return null;
+        const box = element('div');
+        box.setAttribute('data-ce-buy-instead', String(hint.offer));
+        box.style.cssText = 'display: flex; flex-direction: column; gap: 6px; align-items: flex-start;';
+        box.appendChild(element('div', hint.offer ? '' : 'mwi-ce-note', hint.text));
+        if (!hint.offer) return box;
+        if (!xphCalculator()?.isAvailable?.()) {
+            box.appendChild(
+                element(
+                    'div',
+                    'mwi-ce-note',
+                    'Turn on "Enhancement: Enhancing Calculator" in settings to work out enhancing it.'
+                )
+            );
+            return box;
+        }
+        const open = controlButton('Open in Enhance Calc', () => this.openInCalculator(row));
+        open.setAttribute('data-ce-enhance-calc', row.itemHrid);
+        open.setAttribute('data-ce-focus', `calc:${row.actionHrid}`);
+        box.appendChild(open);
+        return box;
+    }
+
+    /**
+     * Open the Enhancing Calculator's "Enhance any item" section on this item. Read at press time: the calculator can
+     * have been switched off since the row was drawn.
+     * @param {Object} row - A ranking row
+     */
+    openInCalculator(row) {
+        const result = xphCalculator()?.openForItem?.(row.itemHrid) ?? 'off';
+        if (result === 'opened') return;
+        const why =
+            result === 'not-listed'
+                ? `${row.itemName} is not in the Enhancing Calculator's list`
+                : 'The Enhancing Calculator is off';
+        showToast(why, { kind: 'warn' });
+    }
+
+    /**
      * Open one item at one level on the Marketplace. The window folds to its title bar so the market is in view; it
      * keeps what was opened in it for when it is unfolded.
      * @param {Object} row - A ranking row
@@ -1501,8 +1548,10 @@ class CraftEnhanceBoard {
         });
         go.setAttribute('data-ce-open-recipe', row.actionHrid);
         go.style.alignSelf = 'flex-start';
+        const hint = this.drawBuyInstead(row);
         box.append(
             cards,
+            ...(hint ? [hint] : []),
             ...noteLines([
                 ...rowNotes(row),
                 `An hourly profit counts on selling at most ${shareText()} of what trades. An hourly loss is not held to ` +

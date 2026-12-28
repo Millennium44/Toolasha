@@ -6,6 +6,7 @@
 
 import { formatKMB } from '../../utils/formatters.js';
 import { liquidityShare } from '../planner/market-liquidity.js';
+import { STALE_PRICE_MS } from './production-arbitrage.js';
 import { capBestVariant } from './craft-enhance-rank.js';
 import { goldText } from './craft-enhance-ui.js';
 
@@ -192,6 +193,68 @@ export function perActionNote(row, entry) {
     }
     const each = goldText(entry.profitPerUnit / actions);
     return `Profit per action: ${each} (an item takes ${parts.join(', ')}).`;
+}
+
+/**
+ * Whether buying the +0 item ready-made costs less than crafting it, in words.
+ *
+ * Only a real, current price is read as cheaper, and only against a crafting cost that is itself certain: a missing,
+ * estimated, old or barely traded price, and an unknown or estimated crafting cost, are said and not compared. With
+ * owned drops counted at 0 (Sunk), the shown cost is a floor: below it, buying is cheaper however they are counted;
+ * above it but below the cost with every input bought, both figures are said.
+ *
+ * @param {Object} row - A ranking row, with `baseQuote` and `boughtCraftCost`
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The +0 traded volume
+ * @param {number} [now] - The time, for the price's age
+ * @returns {{text: string, offer: boolean}|null} `offer` is whether buying it is worth working out; null when there is
+ *   nothing to say (crafting is as cheap or cheaper)
+ */
+export function buyInsteadHint(row, volume, now = Date.now()) {
+    const quote = row.baseQuote;
+    if (!quote) return null;
+    const say = (text, offer = false) => ({ text, offer });
+    const order = quote.basis === 'bid';
+    if (!(quote.price > 0)) return say(`Buying it at +0: no ${order ? 'buy order' : 'sell offer'} to compare with.`);
+    if (quote.estimated) return say('Buying it at +0: its price is only an estimate, so it is not compared.');
+
+    const custom = quote.source === 'custom';
+    const what = custom ? 'your custom price' : order ? 'the top buy order' : 'the lowest sell offer';
+    const price = `${goldText(quote.price)} (${what})`;
+    if (!custom && quote.at > 0 && now - quote.at > STALE_PRICE_MS) {
+        return say(`Buying it at +0: the price, ${price}, is over an hour old, so it is not compared.`);
+    }
+    const craft = row.base?.craftCostPerUnit;
+    if (!Number.isFinite(craft)) {
+        return say(`Buying it at +0 costs ${price}. The crafting cost is not known, so they are not compared.`);
+    }
+    if (row.estimatedInputs?.length || row.caveats?.cost) {
+        return say(`Buying it at +0 costs ${price}. The crafting cost is not certain, so they are not compared.`);
+    }
+
+    const sunk = row.sunkInputs?.length > 0;
+    const bought = row.boughtCraftCost;
+    let text = '';
+    if (quote.price < craft) {
+        text = `Cheaper to buy than to craft: buying it at +0 costs ${price}, crafting it ${goldText(craft)}.`;
+    } else if (sunk && Number.isFinite(bought) && quote.price < bought) {
+        text =
+            `Buying it at +0 costs ${price}: less than the ${goldText(bought)} of crafting it with every input ` +
+            `bought, but not less than ${goldText(craft)} with the drops you hold counted at 0.`;
+    } else {
+        return null;
+    }
+    // Cheaper is only said once the +0 is known to trade: a price nobody can buy at is no saving
+    if (!volume) {
+        return say(`Buying it at +0 costs ${price}. Looking up how many trade a day before comparing.`);
+    }
+    if (!volume.known || volume.unitsPerDay < 1) {
+        const traded = volume.known ? 'less than one a day trades' : 'how many trade a day is not known';
+        return say(
+            `Buying it at +0 costs ${price}, but ${traded}, so it is not counted as cheaper than crafting it ` +
+                `(${goldText(craft)}).`
+        );
+    }
+    return say(text, true);
 }
 
 /**
