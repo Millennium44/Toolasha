@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Retransmute profit counts the extra time
+
+Retransmute profit per hour now includes the time the extra attempts take, in item tooltips, Best Items, the Lookup, the market sort and the alchemy panel. It used to read too high on items that already pay well, and it no longer shows where a plain Transmute earns as much or more.
+
 ### Queue Combat Sim runs
 
 Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
