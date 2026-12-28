@@ -8,6 +8,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { labyrinthClearRate } from '../../utils/bundle-bridge.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import engine from '../combat/labyrinth-run-engine.js';
 import {
@@ -33,8 +34,7 @@ const BLOCKED = 'Changes are not compared.';
 
 const clearRateOf = () => labyrinthClearRate() || bundledLabyrinthClearRate;
 
-const FIELD =
-    'width:52px; background:#1e1e2e; color:#e0e0e0; border:1px solid #444; border-radius:4px; padding:3px 4px;';
+const FIELD = `width:52px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 4px;`;
 const BUTTON =
     'padding:4px 12px; cursor:pointer; border-radius:4px; border:1px solid rgba(74,158,255,0.4); background:rgba(74,158,255,0.2); color:#e0e0e0;';
 
@@ -245,12 +245,12 @@ export class LabRunForecast {
                 <button id="mwi-labsim-forecast-go" style="${BUTTON}">Forecast</button>
                 <button id="mwi-labsim-forecast-stop" style="${BUTTON} display:none;">Stop</button>
             </div>
-            <div id="mwi-labsim-forecast-progress" style="font-size:11px; color:#9aa0b4;"></div>
+            <div id="mwi-labsim-forecast-progress" style="font-size:11px; color:${GAME_COLORS.textDim};"></div>
             <div id="mwi-labsim-forecast-stale" style="display:none; font-size:12px; margin-top:6px; color:#e0a84a;">
                 The settings above have changed since this forecast.
             </div>
             <div id="mwi-labsim-forecast-results" style="font-size:12px; margin-top:6px;"></div>
-            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; margin-top:10px; border-top:1px solid #444; padding-top:8px;">
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; margin-top:10px; border-top:1px solid ${GAME_COLORS.border}; padding-top:8px;">
                 <b>Compare</b>
                 ${check('mwi-labsim-forecast-crates', 'Crates')}
                 ${check('mwi-labsim-forecast-rushrow', 'Rush floor to')}

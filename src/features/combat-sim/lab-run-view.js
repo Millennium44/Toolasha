@@ -4,8 +4,9 @@
 
 import engine from '../combat/labyrinth-run-engine.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 
-const DIM = '#9aa0b4';
+const DIM = GAME_COLORS.textDim;
 const WARN = '#e0a84a';
 
 export const escapeHtml = (value) =>
