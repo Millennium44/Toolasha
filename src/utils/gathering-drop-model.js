@@ -80,9 +80,9 @@ const UNLUCKY_PERCENTILE = 0.25;
  * @param {Function} input.priceOf - `(itemHrid) => number|null`
  * @param {number} [input.gatheringQuantity=0] - The character's gathering quantity, as a
  *   decimal (0.35 for +35%)
- * @param {number} [input.abundance=0] - The character's talisman Abundance chance, as a decimal: with it a
- *   whole gathered count is tripled. It belongs in the model (the expectation the recorded drops are measured
- *   against), never added to the recorded counts, which already include every triple that happened
+ * @param {number} [input.abundance=0] - The character's talisman Abundance chance, as a decimal: the chance
+ *   of three separate gathers in place of one. It belongs in the model (the expectation the recorded drops are measured
+ *   against), never added to the recorded counts, which already include every strike that happened
  * @param {Object<string, {rawHrid: string, ratio: number}>} [input.processedFrom] - Processing
  *   conversions, processed item hrid → the raw item and how many of it one takes
  * @returns {{drops: Array<Object>, actionCount: number, processedFrom: Object}|null} A session,
@@ -136,6 +136,9 @@ export function buildGatheringSession({
  * The whole counts one drop can pay and how likely each is, the way the game
  * rolls them: a whole count uniform over `minCount..maxCount`, times
  * `1 + quantity`, rounded up with probability equal to the fraction left over.
+ * With the Abundance chance it instead gathers three times over, each gather
+ * drawn and rounded by itself (measured 2026-12-28), so the average is
+ * `1 + 2 * abundance` times the plain one.
  * Null when the range is not whole, which no gathering table has.
  * @param {Object} drop - A session drop
  * @returns {Map<number, number>|null} Count → probability, the miss included
@@ -147,29 +150,36 @@ export function gatheringCountOutcomes(drop) {
     const multiplier = 1 + (drop.quantity || 0);
     const abundance = Math.min(1, Math.max(0, drop.abundance || 0));
     const each = dropRate / (maxCount - minCount + 1);
-    const outcomes = new Map([[0, 1 - dropRate]]);
-    const add = (count, probability) => {
-        if (probability > 0) outcomes.set(count, (outcomes.get(count) || 0) + probability);
-    };
-    // Abundance triples the count the gathering quantity gave, with its chance: a second set of outcomes at
-    // three times the multiplier, weighted by that chance
-    const variants =
-        abundance > 0
-            ? [
-                  [multiplier, 1 - abundance],
-                  [3 * multiplier, abundance],
-              ]
-            : [[multiplier, 1]];
-    for (const [variantMultiplier, weight] of variants) {
-        for (let count = minCount; count <= maxCount; count++) {
-            const boosted = count * variantMultiplier;
-            const whole = Math.floor(boosted);
-            const fraction = boosted - whole;
-            add(whole, each * weight * (1 - fraction));
-            add(whole + 1, each * weight * fraction);
-        }
+    const plain = new Map([[0, 1 - dropRate]]);
+    for (let count = minCount; count <= maxCount; count++) {
+        const boosted = count * multiplier;
+        const whole = Math.floor(boosted);
+        const fraction = boosted - whole;
+        addOutcome(plain, whole, each * (1 - fraction));
+        addOutcome(plain, whole + 1, each * fraction);
     }
+    if (!(abundance > 0)) return plain;
+
+    // An Abundance strike is three separate gathers added together, each drawn and rounded by itself
+    const strike = sumOfOutcomes(sumOfOutcomes(plain, plain), plain);
+    const outcomes = new Map();
+    for (const [count, probability] of plain) addOutcome(outcomes, count, (1 - abundance) * probability);
+    for (const [count, probability] of strike) addOutcome(outcomes, count, abundance * probability);
     return outcomes;
+}
+
+/** Add `probability` to a count's entry; an impossible count gets no entry of its own */
+function addOutcome(outcomes, count, probability) {
+    if (probability > 0) outcomes.set(count, (outcomes.get(count) || 0) + probability);
+}
+
+/** The counts two independent draws add up to */
+function sumOfOutcomes(first, second) {
+    const sum = new Map();
+    for (const [a, p] of first) {
+        for (const [b, q] of second) addOutcome(sum, a + b, p * q);
+    }
+    return sum;
 }
 
 /**
@@ -181,8 +191,22 @@ export function gatheringCountOutcomes(drop) {
 function gatheringDropCF(drop) {
     const outcomes = gatheringCountOutcomes(drop);
     if (!outcomes) {
-        const multiplier = (1 + (drop.quantity || 0)) * (1 + 2 * Math.min(1, Math.max(0, drop.abundance || 0)));
-        return dropCF({ ...drop, minCount: drop.minCount * multiplier, maxCount: drop.maxCount * multiplier });
+        const multiplier = 1 + (drop.quantity || 0);
+        const plain = dropCF({ ...drop, minCount: drop.minCount * multiplier, maxCount: drop.maxCount * multiplier });
+        const abundance = Math.min(1, Math.max(0, drop.abundance || 0));
+        if (!(abundance > 0)) return plain;
+        // Three separate gathers are the plain function cubed
+        return (samples, scale) => {
+            const values = plain(samples, scale);
+            const { re, im } = values;
+            for (let i = 0; i < samples; i++) {
+                const a = re[i];
+                const b = im[i];
+                re[i] = (1 - abundance) * a + abundance * (a * a * a - 3 * a * b * b);
+                im[i] = (1 - abundance) * b + abundance * (3 * a * a * b - b * b * b);
+            }
+            return values;
+        };
     }
 
     return (samples, scale) => {
@@ -289,7 +313,7 @@ export function gatheringSessionLuck(session, income, options = {}) {
         session.actionCount *
         session.drops.reduce(
             (sum, drop) =>
-                sum + Math.ceil(drop.maxCount * (1 + (drop.quantity || 0)) * (drop.abundance > 0 ? 3 : 1)) * drop.price,
+                sum + Math.ceil(drop.maxCount * (1 + (drop.quantity || 0))) * (drop.abundance > 0 ? 3 : 1) * drop.price,
             0
         );
     const startingLimit = Math.max(1e8, 2e5 * Math.max(session.actionCount, 1), maxPossible * 1.5, (income || 0) * 1.5);

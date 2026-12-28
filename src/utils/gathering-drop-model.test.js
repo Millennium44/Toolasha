@@ -316,20 +316,57 @@ describe('talisman Abundance (a chance to triple the gathered count)', () => {
         expect([...gatheringCountOutcomes({ ...drop, abundance: 0 })]).toEqual([...gatheringCountOutcomes(drop)]);
     });
 
-    test('triples the count the gathering quantity gave, with its chance, and stays a distribution', () => {
-        // 1-3 at +50% and 4% Abundance: the mean is (1 + 2 x 0.04) x the buffed mean
-        const outcomes = gatheringCountOutcomes({
-            minCount: 1,
-            maxCount: 3,
-            dropRate: 0.9,
-            quantity: 0.5,
-            abundance: 0.04,
+    test('a strike is three separate gathers: the average is (1 + 2 x chance) times the buffed one', () => {
+        // 1-3 at +50% and 4% Abundance, with and without a miss chance
+        for (const dropRate of [1, 0.9]) {
+            const drop = { minCount: 1, maxCount: 3, dropRate, quantity: 0.5, abundance: 0.04 };
+            const outcomes = gatheringCountOutcomes(drop);
+            expect([...outcomes.values()].reduce((sum, p) => sum + p, 0)).toBeCloseTo(1, 12);
+            expect(mean(outcomes)).toBeCloseTo(dropRate * 2 * 1.5 * 1.08, 12);
+            // Three tries, so a strike pays nothing only when all three miss
+            expect(outcomes.get(0) || 0).toBeCloseTo(0.96 * (1 - dropRate) + 0.04 * (1 - dropRate) ** 3, 12);
+            // Three times the largest plain count of 5
+            expect(Math.max(...outcomes.keys())).toBe(15);
+        }
+    });
+
+    test('each gather is drawn and rounded by itself, so a strike can pay any sum of three plain counts', () => {
+        const drop = { minCount: 1, maxCount: 3, dropRate: 1, quantity: 0.295 };
+        const outcomes = gatheringCountOutcomes({ ...drop, abundance: 0.017 });
+        // Strikes measured on the test server; a plain action pays 1 to 4
+        for (const count of [5, 7, 8, 9, 10, 11]) expect(outcomes.get(count)).toBeGreaterThan(0);
+        expect(Math.min(...outcomes.keys())).toBe(1);
+        expect(Math.max(...outcomes.keys())).toBe(12);
+        // 12 is the top plain count three times over
+        const top = gatheringCountOutcomes(drop).get(4);
+        expect(outcomes.get(12)).toBeCloseTo(0.017 * top ** 3, 15);
+    });
+
+    test('the luck window covers three times the largest rounded count', () => {
+        // 3 at +50% rounds up to 5, so a strike can pay 15, more than 3 x 4.5 rounded up
+        const session = buildGatheringSession({
+            actionDetail: { dropTable: [{ itemHrid: '/items/big', dropRate: 1, minCount: 3, maxCount: 3 }] },
+            actionCount: 1,
+            priceOf: pricedAt({ '/items/big': 5e8 }),
+            gatheringQuantity: 0.5,
+            abundance: 0.9,
         });
-        expect([...outcomes.values()].reduce((sum, p) => sum + p, 0)).toBeCloseTo(1, 12);
-        expect(mean(outcomes)).toBeCloseTo(0.9 * 2 * 1.5 * 1.08, 12);
-        // a tripled 3 x 1.5 = 4.5 can land on 13 or 14; the plain table tops out at 5
-        expect(outcomes.get(13)).toBeCloseTo((0.9 / 3 / 2) * 0.04, 12);
-        expect(outcomes.get(9)).toBeCloseTo((0.9 / 3) * 0.04, 12);
+        const { limit, cdf } = gatheringSessionLuck(session, 0);
+        expect(limit).toBeGreaterThanOrEqual(15 * 5e8);
+        expect(cdf(15.5 * 5e8)).toBeCloseTo(1, 3);
+    });
+
+    test('a table that is not whole takes three separate gathers in the luck figure too', () => {
+        // 1.5 pays 1 or 2, so three gathers pay 3 to 6, with one chance in eight at each end
+        const session = buildGatheringSession({
+            actionDetail: { dropTable: [{ itemHrid: '/items/big', dropRate: 1, minCount: 1.5, maxCount: 1.5 }] },
+            actionCount: 1,
+            priceOf: pricedAt({ '/items/big': 5e8 }),
+            abundance: 1,
+        });
+        const { cdf } = gatheringSessionLuck(session, 0);
+        expect(cdf(3.5 * 5e8)).toBeCloseTo(1 / 8, 3);
+        expect(cdf(5.5 * 5e8)).toBeCloseTo(7 / 8, 3);
     });
 
     test('a G6-sized quantity composes with it: (1 + quantity) x (1 + 2 x chance)', () => {
