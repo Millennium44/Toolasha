@@ -370,6 +370,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getItemDetails: (hrid) => mocks.itemDetailsByHrid?.[hrid] ?? null,
         getSkills: () => [],
+        getCurrentActions: () => mocks.actions ?? [],
         get characterData() {
             return mocks.characterData ?? null;
         },
@@ -523,7 +524,7 @@ vi.mock('./combat-sim-adapter.js', async () => {
                 ? mocks.buildPlayerDTOs()
                 : { players: mocks.playerDTOs, playerInfo: [], selfHrid: 'player1', missingMembers: [] },
         getCombatZones: () => mocks.zones,
-        getCurrentCombatZone: () => null,
+        getCurrentCombatZone: () => mocks.loginZone ?? null,
         getCommunityBuffs: () => ({}),
         calculateExpectedDrops: () => mocks.drops,
         calculateDungeonKeyCosts: () => [],
@@ -1569,5 +1570,147 @@ describe('open with only you, wired into the panel', () => {
             await new Promise((resolve) => setTimeout(resolve, 20));
             ui.destroy();
         }
+    });
+});
+
+describe('the last picked zone and tier', () => {
+    const KEY = 'settings:combatSimLastZone_char1';
+    const ZONES = [
+        { hrid: '/actions/combat/fly', name: 'Smelly Planet', maxSpawnCount: 3 },
+        { hrid: '/actions/combat/swamp', name: 'Swamp Planet', maxSpawnCount: 3 },
+        { hrid: '/actions/combat/den', name: 'Den', isDungeon: true, maxSpawnCount: 1 },
+    ];
+    const select = (id) => ui.panel.querySelector(id);
+    const shown = () => `${select('#mwi-csim-zone').value}|${select('#mwi-csim-tier').value}`;
+    const pick = (id, value) => {
+        select(id).value = value;
+        select(id).dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const open = async () => {
+        ui.buildPanel();
+        await settle();
+        ui.show();
+    };
+
+    beforeEach(() => {
+        mocks.zones = ZONES;
+        mocks.actions = [];
+        mocks.loginZone = null;
+        mocks.characterId = 'char1';
+        mocks.editedDTOs = null;
+        mocks.store.clear();
+        ui._lastZonePick = null;
+    });
+
+    afterEach(async () => {
+        await settle();
+        vi.restoreAllMocks();
+        ui.destroy();
+        mocks.zones = [];
+        mocks.actions = [];
+        mocks.loginZone = null;
+        mocks.characterId = 'char1';
+    });
+
+    test('a pick is kept for this character, and a new panel opens on it', async () => {
+        await open();
+        pick('#mwi-csim-zone', '/actions/combat/swamp');
+        pick('#mwi-csim-tier', '3');
+        expect(mocks.store.get(KEY)).toEqual({ zoneHrid: '/actions/combat/swamp', tier: 3 });
+
+        ui.destroy();
+        ui._lastZonePick = null;
+        await open();
+
+        expect(shown()).toBe('/actions/combat/swamp|3');
+    });
+
+    test('with nothing saved it opens as before, and opening saves nothing', async () => {
+        await open();
+
+        expect(shown()).toBe('/actions/combat/fly|0');
+        expect(mocks.store.has(KEY)).toBe(false);
+    });
+
+    test('a fight running now beats the pick and does not replace it', async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/swamp', tier: 3 });
+        mocks.actions = [{ actionHrid: '/actions/combat/den', difficultyTier: 1, ordinal: 1 }];
+
+        await open();
+
+        expect(shown()).toBe('/actions/combat/den|1');
+        expect(mocks.store.get(KEY)).toEqual({ zoneHrid: '/actions/combat/swamp', tier: 3 });
+    });
+
+    test('a zone only the login snapshot still names loses to the pick', async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/swamp', tier: 2 });
+        mocks.loginZone = { zoneHrid: '/actions/combat/den', difficultyTier: 1 };
+        mocks.actions = [{ actionHrid: '/actions/milking/cow', ordinal: 1 }];
+
+        await open();
+
+        expect(shown()).toBe('/actions/combat/swamp|2');
+    });
+
+    test('a saved zone no longer offered is ignored', async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/gone', tier: 3 });
+
+        await open();
+
+        expect(shown()).toBe('/actions/combat/fly|0');
+    });
+
+    test("a saved tier above the zone's top is clamped", async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/den', tier: 5 });
+
+        await open();
+
+        expect(shown()).toBe('/actions/combat/den|2');
+    });
+
+    test('a read that lands after a pick does not overwrite it', async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/den', tier: 1 });
+        ui.buildPanel();
+        pick('#mwi-csim-zone', '/actions/combat/swamp');
+        await settle();
+
+        expect(shown()).toBe('/actions/combat/swamp|0');
+        expect(mocks.store.get(KEY)).toEqual({ zoneHrid: '/actions/combat/swamp', tier: 0 });
+    });
+
+    test("a read that lands after a character switch is dropped, and the other character's pick applies", async () => {
+        mocks.store.set(KEY, { zoneHrid: '/actions/combat/den', tier: 1 });
+        mocks.store.set('settings:combatSimLastZone_char2', { zoneHrid: '/actions/combat/swamp', tier: 4 });
+        ui.buildPanel();
+        mocks.characterId = 'char2';
+        await settle();
+        expect(shown()).toBe('/actions/combat/fly|0');
+
+        ui.destroy();
+        await open();
+
+        expect(shown()).toBe('/actions/combat/swamp|4');
+    });
+
+    test('a pick made as one character is not shown to another', async () => {
+        await open();
+        pick('#mwi-csim-zone', '/actions/combat/swamp');
+        ui.destroy();
+        mocks.characterId = 'char2';
+
+        await open();
+
+        expect(shown()).toBe('/actions/combat/fly|0');
+    });
+
+    test("Reset to Party's zone and a result row's zone are picks", async () => {
+        await open();
+
+        mocks.editorOptions.onResetToParty({ zoneHrid: '/actions/combat/swamp', tier: 2 });
+        expect(mocks.store.get(KEY)).toEqual({ zoneHrid: '/actions/combat/swamp', tier: 2 });
+
+        ui._targetZoneFromResults('/actions/combat/den', 1);
+        expect(mocks.store.get(KEY)).toEqual({ zoneHrid: '/actions/combat/den', tier: 1 });
     });
 });
