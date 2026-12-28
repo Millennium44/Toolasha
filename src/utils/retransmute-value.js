@@ -20,6 +20,11 @@
  * rate, because their time is not in that rate. They pay for tea, but their bonus drops are not counted.
  *
  * A book with no real sell order is left out of every sum, and the result is then partial (a lower bound).
+ *
+ * Two hours. {@link retransmuteValue} states its figure per hour of FIRST attempts, with the extra attempts' time
+ * charged at the rate it is given. That is no hourly rate to set beside another action's: an hour of first attempts
+ * takes `1 + extraHours` hours. {@link retransmuteClockPlan} is the plan and the figure for an hour of the clock, and
+ * is what anything that shows, sorts or compares a retransmute per hour reads.
  */
 
 import config from '../core/config.js';
@@ -39,8 +44,12 @@ export const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 export const MAX_NODES = 200;
 /** Most rounds of the value iteration */
 export const MAX_ITERATIONS = 100;
+/** Most times {@link retransmuteClockPlan} works a plan out again at a better rate for its time */
+export const MAX_RATE_ROUNDS = 20;
 /** Largest relative change of any value that counts as settled */
 const TOLERANCE = 1e-9;
+/** Relative rise of a plan's hourly rate too small to work the plan out again for */
+const RATE_TOLERANCE = 1e-6;
 /** How long a figure lives even when no price signal clears it (gear, skills and the bag move) */
 const CACHE_BUCKET_MS = 60 * 1000;
 
@@ -49,6 +58,7 @@ let cacheSignature = null;
 const resultCache = new Map();
 const termsCache = new Map();
 const bookCache = new Map();
+const clockCache = new Map();
 
 /**
  * Forget every memoised figure and per-book term.
@@ -59,6 +69,7 @@ export function clearRetransmuteCaches() {
     resultCache.clear();
     termsCache.clear();
     bookCache.clear();
+    clockCache.clear();
 }
 
 /**
@@ -134,7 +145,8 @@ export function hasRetransmutableOutput(itemHrid) {
 
 /**
  * What a retransmute figure says on hover: which books are retransmuted, which are sold, which are left out.
- * @param {Object} result - An ok result of {@link retransmuteValue}
+ * @param {Object} result - An ok result of {@link retransmuteClockPlan}, or of {@link retransmuteValue} (whose figure is
+ *   not per hour of the clock, so that line is left out)
  * @param {{volumeChecked?: boolean}} [options] - `volumeChecked` when the caller bounds the figure by market volume
  * @returns {string} Lines joined by newlines
  */
@@ -152,10 +164,16 @@ export function describeRetransmutePolicy(result, { volumeChecked = false } = {}
     if (again) lines.push(`Retransmuted: ${again}`);
     if (sold) lines.push(`Sold: ${sold}`);
     if (left) lines.push(`Left out, no real sell order: ${left}`);
+    // The plan charges its time at the larger of the player's gold rate and what the plan itself earns
+    const ownRate = result.goldRate > result.playerGoldRate;
     lines.push(
-        `A book is retransmuted when that beats selling it, with each extra attempt's time charged at your gold rate ` +
-            `(${Math.round(result.goldRate).toLocaleString('en-US')}/hr). The first attempt's time is in the rate.`
+        `A book is retransmuted when that beats selling it, with each extra attempt's time charged at ` +
+            `${ownRate ? 'what this transmute itself earns, more than your gold rate' : 'your gold rate'} ` +
+            `(${Math.round(result.goldRate).toLocaleString('en-US')}/hr).`
     );
+    if (Number.isFinite(result.clockPerHour)) {
+        lines.push("Per hour of the clock: the extra attempts' own time is part of the hour.");
+    }
     lines.push(
         'Extra attempts pay for tea but their bonus drops are not counted.' +
             (volumeChecked ? '' : ' Not capped by market volume.')
@@ -253,7 +271,9 @@ function termsOf(hrid, setup, setupKey, cache = termsCache) {
  *   (`{equipment, drinks, skills?, fixedTeaSelection?}`, as the calculators take it) is the what-if setup `plain` was
  *   worked out under, so the later attempts run in it too; such a call reads and fills no shared cache
  * @returns {Object} `{status}` is `'ok'`, `'noGoldRate'` or `'noFigure'` (with `reason`). An ok result carries
- *   `adjustedPerHour`, `plainPerHour`, `differs` (some output is worth retransmuting and the figure rose),
+ *   `adjustedPerHour`, which is per hour of FIRST attempts, the extra attempts' time charged at `goldRate` and not
+ *   added to the hour: never set it beside another action's hourly figure (that is `clockPerHour` of
+ *   {@link retransmuteClockPlan}), `plainPerHour`, `differs` (some output is worth retransmuting and the figure rose),
  *   `partial` and `partialItems`, `converged`, `nodeCapHit`, `goldRate` (the rate used), `actionContextApplied`
  *   (true, and only present, when `options.actionContext` was given) and `policy`, one
  *   `{itemHrid, action: 'sell'|'retransmute'|'unpriced', sellValue, retransmuteValue}` per book reached, plus
@@ -263,18 +283,114 @@ function termsOf(hrid, setup, setupKey, cache = termsCache) {
  *   (returned copies of the input go round as books instead of being used as input again)
  */
 export function retransmuteValue(plain, setup = {}, options = {}) {
-    const goldRate = goldRateFor(options.goldRate);
-    if (goldRate <= 0) return { status: 'noGoldRate' };
-    if (!plain || plain.actionType !== 'transmute') {
-        return { status: 'noFigure', reason: 'no transmute' };
+    const run = prepareRun(plain, setup, options);
+    if (run.answer) return run.answer;
+    if (run.key !== null && resultCache.has(run.key)) return resultCache.get(run.key);
+    const result = run.solveAt(run.goldRate);
+    if (run.key !== null) resultCache.set(run.key, result);
+    return result;
+}
+
+/**
+ * The retransmuting plan that earns the most per hour of the clock, and what it earns.
+ *
+ * What goes back in depends on what the extra attempts' time is worth. At the gold rate alone it is too eager where the
+ * transmute itself pays more: an hour spent retransmuting is then an hour not spent on first attempts. So the time is
+ * charged at the larger of the gold rate and the plan's own clock rate, found by working the plan out again at the rate
+ * the last one earned. It cannot swing back and forth: the plan solved at a rate has the largest
+ * `clock earnings - rate x hours` of all, so while any plan earns more than the rate, this one does too, and the rate
+ * only rises. There are finitely many plans, so it settles in a few rounds; starting at the plain figure it is never
+ * below it. Not settled within {@link MAX_RATE_ROUNDS}, the best plan met stands. A gold rate above what any plan earns
+ * stays the charge.
+ *
+ * The figure is a rate only while another first attempt can always be started. Where the input runs out, the time is
+ * worth less and a little more would be worth retransmuting: the plan then understates, never overstates.
+ *
+ * Every field comes from one plan, so its sales, its extra attempts and its figure always agree.
+ *
+ * @param {Object} plain - As {@link retransmuteValue} takes it
+ * @param {Object} [setup]
+ * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null}} [options]
+ * @returns {Object} The statuses of {@link retransmuteValue}. An ok result has all of its fields, worked out at the rate
+ *   the time was charged at (so `goldRate` is that rate and `adjustedPerHour` belongs to it), plus:
+ *   - `clockPerHour`: coins per hour of the clock, `(adjustedPerHour + goldRate x extraHours) / (1 + extraHours)`
+ *   - `clockPerAction`: the same per transmute, the extra attempts counted as transmutes too
+ *   - `playerGoldRate`: the gold rate given or set
+ *   `differs` is true only when `clockPerHour` is above `plainPerHour`: otherwise the plain transmute is the answer
+ */
+export function retransmuteClockPlan(plain, setup = {}, options = {}) {
+    const run = prepareRun(plain, setup, options);
+    if (run.answer) return run.answer;
+    if (run.key !== null && clockCache.has(run.key)) return clockCache.get(run.key);
+    const result = solveClockPlan(plain, run);
+    if (run.key !== null) clockCache.set(run.key, result);
+    return result;
+}
+
+/**
+ * The rounds of {@link retransmuteClockPlan}, uncached.
+ * @param {Object} plain
+ * @param {{goldRate: number, solveAt: (rate: number) => Object}} run - From {@link prepareRun}
+ * @returns {Object}
+ */
+function solveClockPlan(plain, { goldRate, solveAt }) {
+    const clockOf = (plan) => (plan.adjustedPerHour + plan.goldRate * plan.extraHours) / (1 + plan.extraHours);
+    // Selling every output already earns the plain figure, so the time is never worth less than that
+    let rate = Number.isFinite(plain.profitPerHour) ? Math.max(goldRate, plain.profitPerHour) : goldRate;
+    let best = null;
+    let bestPerHour = -Infinity;
+    for (let round = 0; round < MAX_RATE_ROUNDS; round += 1) {
+        const plan = solveAt(rate);
+        if (plan.status !== 'ok') {
+            // The first round's answer is the answer; a later one that has none leaves the plan before it
+            if (!best) return plan;
+            break;
+        }
+        const perHour = clockOf(plan);
+        const slack = Math.abs(perHour) * RATE_TOLERANCE;
+        // The same plan met again at the rate it earns is the one to describe
+        if (!best || perHour >= bestPerHour - slack) {
+            best = plan;
+            bestPerHour = perHour;
+        }
+        const next = Math.max(goldRate, perHour);
+        if (!(next > rate + slack)) break;
+        rate = next;
     }
-    if (plain.enhancementLevel > 0) return { status: 'noFigure', reason: 'enhanced input' };
+    const attempts = best.extraAttempts.reduce((sum, extra) => sum + extra.attemptsPerHour, plain.actionsPerHour);
+    const margin = Math.max(Math.abs(best.plainPerHour), 1) * RATE_TOLERANCE;
+    return {
+        ...best,
+        differs: best.differs && bestPerHour > best.plainPerHour + margin,
+        clockPerHour: bestPerHour,
+        clockPerAction: (bestPerHour * (1 + best.extraHours)) / attempts,
+        playerGoldRate: goldRate,
+    };
+}
+
+/**
+ * What {@link retransmuteValue} and {@link retransmuteClockPlan} both need: the checks, the setup, the key the answer is
+ * cached on, and the plan at a given rate for the extra attempts' time.
+ * @param {Object} plain
+ * @param {Object} setup
+ * @param {Object} options
+ * @returns {{answer: Object}|{goldRate: number, key: string|null, solveAt: (rate: number) => Object}} `answer` when there
+ *   is no figure; `key` is null for a call no cache may hold
+ */
+function prepareRun(plain, setup, options) {
+    const noFigure = (reason) => ({ answer: { status: 'noFigure', reason } });
+    const goldRate = goldRateFor(options.goldRate);
+    if (goldRate <= 0) return { answer: { status: 'noGoldRate' } };
+    if (!plain || plain.actionType !== 'transmute') {
+        return noFigure('no transmute');
+    }
+    if (plain.enhancementLevel > 0) return noFigure('enhanced input');
     const rootHrid = plain.itemHrid;
     const rootTable = tableOf(rootHrid);
     const buyPrice = plain.requirementCosts?.[0]?.price;
     const bulk = plain.requirementCosts?.[0]?.count || 1;
     if (!rootTable || !(buyPrice >= 0) || !(plain.actionsPerHour > 0)) {
-        return { status: 'noFigure', reason: 'no transmute table or price' };
+        return noFigure('no transmute table or price');
     }
 
     const signature = pricingSignature();
@@ -302,8 +418,12 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
         // A context holds Maps and talisman bonuses that no key here stands for, so its terms live for this call only.
         // Added to the setup after `setupKey` is built, which would stringify those Maps as empty
         const whatIf = { ...calcSetup, actionContext };
-        const answer = work(plain, whatIf, setupKey, goldRate, { ...root, cache: new Map() });
-        return answer.status === 'ok' ? { ...answer, actionContextApplied: true } : answer;
+        const cache = new Map();
+        const solveAt = (rate) => {
+            const answer = work(plain, whatIf, setupKey, rate, { ...root, cache });
+            return answer.status === 'ok' ? { ...answer, actionContextApplied: true } : answer;
+        };
+        return { goldRate, key: null, solveAt };
     }
     const key = [
         rootHrid,
@@ -319,11 +439,7 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
         maxNodes,
         Math.floor(Date.now() / CACHE_BUCKET_MS),
     ].join('|');
-    if (resultCache.has(key)) return resultCache.get(key);
-
-    const result = work(plain, calcSetup, setupKey, goldRate, root);
-    resultCache.set(key, result);
-    return result;
+    return { goldRate, key, solveAt: (rate) => work(plain, calcSetup, setupKey, rate, root) };
 }
 
 /** The parts of a run's efficiency that do not depend on the level of the item it was run on */
@@ -453,9 +569,10 @@ export async function warmBookTerms(hrids, result, options) {
  * @param {Object} result - The calculator result the book was an output of; only its winning catalyst and tea matter
  *   (the setup the book would be retransmuted under)
  * @param {{goldRate: number, maxNodes?: number}} options
- * @returns {{sell: number, retransmute: number, value: number, partial: boolean, partialItems: string[],
- *   nodeCapHit: boolean}|null} Null when there is no figure: gold rate 0, no table, no real sell order for the book,
- *   terms that cannot be priced, a self-drop that never ends, or values that did not settle. `partial` marks a
+ * @returns {{sell: number, retransmute: number, value: number, hours: number, partial: boolean,
+ *   partialItems: string[], nodeCapHit: boolean}|null} `hours` is the time that attempt and every one after it take per
+ *   copy, which `retransmute` is charged for at the gold rate. Null when there is no figure: gold rate 0, no table, no
+ *   real sell order for the book, terms that cannot be priced, a self-drop that never ends, or values that did not settle. `partial` marks a
  *   lower bound (some book of the chain has no real sell order, or the walk hit the node cap)
  */
 export function retransmuteBookValue(hrid, result, options = {}) {
@@ -513,6 +630,9 @@ export function retransmuteBookValue(hrid, result, options = {}) {
             sell: node.sell,
             retransmute: successRate * returned - cost,
             value: node.value,
+            hours:
+                (actionsPerHour > 0 ? 1 / actionsPerHour / (bulkMultiplier || 1) : 0) +
+                salesFlow(solved.nodes, hrid, node.table, true, successRate).extraHours,
             partial: solved.partialItems.size > 0 || solved.nodeCapHit,
             partialItems: [...solved.partialItems],
             nodeCapHit: solved.nodeCapHit,
@@ -775,10 +895,11 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
 /**
  * What a whole retransmuting plan sells per clock hour: the hour of first attempts and the extra attempts' own time.
  * @param {Object} profitData - The plain transmute result the plan was worked out from
- * @param {Object|null} plan - An ok result of {@link retransmuteValue}
+ * @param {Object|null} plan - An ok result of {@link retransmuteValue} or {@link retransmuteClockPlan}
  * @returns {Array<{itemHrid: string, name: string|null, unitsPerHour: number, revenuePerHour: number}>|null} Null
  *   without a plan: what then sells is the plain result's own list (`sellsFromProfitData`, liquidity-cap.js).
- *   `unitsPerHour` is per clock hour; `revenuePerHour` is per hour of first attempts, the hour Profit/hr is stated for
+ *   `unitsPerHour` is per clock hour; `revenuePerHour` is per hour of first attempts, the hour `adjustedPerHour` is
+ *   stated for, so a caller setting it beside `clockPerHour` divides it by `1 + extraHours`
  */
 export function retransmutePlanSells(profitData, plan) {
     if (!plan?.sells) return null;

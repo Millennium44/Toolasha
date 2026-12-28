@@ -87,7 +87,7 @@ vi.mock('./coin-reserve.js', async (importOriginal) => ({
     walkQueueCoins: () => game.walked,
 }));
 
-const { default: strip, stripLines } = await import('./ironcow-action-strip.js');
+const { default: strip, stripLines, foldLines } = await import('./ironcow-action-strip.js');
 const { default: ironCowRuntime } = await import('./ironcow-runtime.js');
 
 const hash = (item) => `42::/item_locations/inventory::${item}::0`;
@@ -352,5 +352,216 @@ describe('lifetime', () => {
         for (const fn of game.listeners.get('actions_updated')) fn();
         vi.advanceTimersByTime(400);
         expect(page()).toBeNull();
+    });
+});
+
+describe('one line, the rest on hover', () => {
+    const rows = () => [...document.querySelector('[data-mwi-ironbell-strip]').children];
+    const shown = () => rows().map((row) => row.textContent);
+    const touch = (matches) =>
+        vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ matches: matches && query.includes('hover') }));
+
+    afterEach(() => vi.restoreAllMocks());
+
+    test('only the spend line shows; the cycle and the offline cap are in its hover text', () => {
+        game.cap = 2;
+        touch(false);
+        strip.start();
+
+        expect(shown()).toEqual(['Iron Bell: spend now 550 bells (55 bags) · keeps 3.5M for the queue ⓘ']);
+        const { title } = rows()[0];
+        expect(title).toContain('Keeps 3.5M back');
+        expect(title).toContain('Cycle: 100 forage');
+        expect(title).toContain('The whole queue as it stands');
+        expect(title).toContain('Offline cap 2h');
+        expect(title).toContain('log in before it');
+        rows()[0].click();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('a shortfall warning stays on its own line', () => {
+        game.state.coins = 200_000;
+        touch(false);
+        strip.start();
+
+        expect(shown()).toHaveLength(2);
+        expect(shown()[1]).toContain('⚠ Gold runs out on Decompose');
+        expect(rows()[0].title).not.toContain('⚠');
+    });
+
+    test('a line with nothing folded under it has no mark', () => {
+        game.walked = null;
+        touch(false);
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: the queue could not be read in full']);
+    });
+
+    test('no cowbell price: that line carries the cycle', () => {
+        game.pricing = { price: null, quoted: false };
+        touch(false);
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: no cowbell price to buy at ⓘ']);
+        expect(rows()[0].title).toContain('Cycle:');
+    });
+
+    test('without a hover a tap shows and hides the folded lines, and a redraw keeps them open', () => {
+        game.cap = 2;
+        touch(true);
+        strip.start();
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0].getAttribute('aria-expanded')).toBe('false');
+
+        rows()[0].click();
+        expect(rows()).toHaveLength(3);
+        expect(shown()[1]).toContain('Cycle:');
+        expect(shown()[2]).toContain('Offline cap 2h');
+        strip.render();
+        expect(rows()).toHaveLength(3);
+
+        rows()[0].click();
+        expect(rows()).toHaveLength(1);
+
+        rows()[0].click();
+        strip.stop();
+        strip.start();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('with no first line the next ordinary one takes its place, and warnings never fold', () => {
+        const cycle = { text: 'Cycle: x', color: '#9aa3b5', title: '' };
+        const warning = { text: '⚠ y', color: '#ffb020', title: '' };
+        expect(foldLines([cycle, warning])).toEqual({ shown: [cycle, warning], lead: cycle, folded: [] });
+        expect(foldLines([warning])).toEqual({ shown: [warning], lead: null, folded: [] });
+    });
+
+    test('a redraw keeps the row nodes, so an open tooltip stays, and one tap still toggles once', () => {
+        game.cap = 2;
+        touch(true);
+        strip.start();
+        const [row] = rows();
+        const title = row.title;
+
+        game.state.coins = 5_000_000;
+        strip.render();
+        strip.render();
+        expect(rows()[0]).toBe(row);
+        expect(row.textContent).toContain('1,550 bells');
+        expect(row.title).not.toBe(title);
+
+        row.click();
+        expect(rows()).toHaveLength(3);
+        expect(rows()[0]).toBe(row);
+        row.click();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('opened lines close when the strip stops applying, but not across a remount of the bar', () => {
+        game.cap = 2;
+        touch(true);
+        strip.start();
+        rows()[0].click();
+
+        document.body.innerHTML = '<div></div>';
+        strip.render();
+        document.body.innerHTML = '<div><div class="Header_actionName_x1">Star Fruit</div></div>';
+        strip.render();
+        expect(rows()).toHaveLength(3);
+
+        const running = game.actions;
+        game.actions = [action(1, '/actions/cheesesmithing/cheese')];
+        strip.render();
+        game.actions = running;
+        strip.render();
+        expect(rows()).toHaveLength(1);
+    });
+});
+
+describe('the short first line at phone width', () => {
+    const rows = () => [...document.querySelector('[data-mwi-ironbell-strip]').children];
+    const shown = () => rows().map((row) => row.textContent);
+    let media;
+
+    beforeEach(() => {
+        media = { phone: true, listeners: new Set() };
+        vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+            get matches() {
+                return query.includes('max-width') ? media.phone : media.phone && query.includes('hover');
+            },
+            addEventListener: (_type, fn) => media.listeners.add(fn),
+            removeEventListener: (_type, fn) => media.listeners.delete(fn),
+        }));
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    const full = 'Iron Bell: spend now 550 bells (55 bags) · keeps 3.5M for the queue';
+
+    test('says the bells alone, and a tap shows the whole sentence first', () => {
+        game.cap = 2;
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: 550 bells now ⓘ']);
+
+        rows()[0].click();
+        expect(shown()[1]).toBe(full);
+        expect(shown()[2]).toContain('Cycle:');
+        expect(shown()[3]).toContain('Offline cap 2h');
+        rows()[0].click();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('cuts the count and never rounds it up, keeping the estimate mark', () => {
+        game.state.coins = 38_881_550_000 + 3_450_000;
+        strip.start();
+        const [spend] = stripLines();
+        expect(spend.text).toContain('38,881,550 bells');
+        expect(shown()[0]).toBe('Iron Bell: 38.8M bells now ⓘ');
+        expect(spend.short).toBe('Iron Bell: 38.8M bells now');
+    });
+
+    test('nothing to spend says so', () => {
+        game.state.coins = 1_000_000;
+        strip.start();
+        expect(shown()[0]).toBe('Iron Bell: 0 bells now ⓘ');
+    });
+
+    test('the other first lines are short too, and each opens to its sentence with nothing else folded', () => {
+        game.walked = null;
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: queue not fully read ⓘ']);
+        rows()[0].click();
+        expect(shown()[1]).toBe('Iron Bell: the queue could not be read in full');
+    });
+
+    test('no cowbell price', () => {
+        game.pricing = { price: null, quoted: false };
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: no cowbell price ⓘ']);
+    });
+
+    test('the shortfall warning stays whole on its own line', () => {
+        game.state.coins = 200_000;
+        strip.start();
+        expect(shown()).toHaveLength(2);
+        expect(shown()[1]).toBe(text().find((line) => line.startsWith('⚠')));
+    });
+
+    test('crossing the width redraws, desktop reads as before, and stop() drops the listener', () => {
+        vi.useFakeTimers();
+        media.phone = false;
+        strip.start();
+        expect(shown()).toEqual([`${full} ⓘ`]);
+
+        media.phone = true;
+        for (const fn of media.listeners) fn();
+        vi.advanceTimersByTime(400);
+        expect(shown()).toEqual(['Iron Bell: 550 bells now ⓘ']);
+
+        media.phone = false;
+        for (const fn of media.listeners) fn();
+        vi.advanceTimersByTime(400);
+        expect(shown()).toEqual([`${full} ⓘ`]);
+
+        strip.stop();
+        expect(media.listeners.size).toBe(0);
     });
 });
