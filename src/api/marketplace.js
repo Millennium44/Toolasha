@@ -36,6 +36,14 @@ export const LIVE_PRICES_MIRROR_KEY = 'Toolasha_marketAPI_livePrices';
 const RANGE_STATE_KEY = 'Toolasha_marketAPI_priceRanges';
 /** A book that says what the stored record already says rewrites it only once the record is this old */
 const RANGE_STATE_REWRITE_MS = 10 * 60 * 1000;
+/** How long a stored "the ranges are on" is taken at its word: the game switches them off without telling anyone */
+const RANGES_ON_TRUST_MS = 24 * 60 * 60 * 1000;
+/**
+ * What a page starts from when nothing recent says the ranges are on. A price held loosely around the usual one is
+ * at worst an order nobody can post; one cut to a range that no longer exists is a cost the player cannot buy at,
+ * and it stands until an item is opened. At time 0, so any book and any stored record overrules it.
+ */
+const RANGES_ASSUMED_OFF = Object.freeze({ off: true, at: 0 });
 
 /** Appended to every cache key while the data comes from the live server, so the two never mix */
 const LIVE_KEY_SUFFIX = '_live';
@@ -296,22 +304,30 @@ class MarketAPI {
      * Read what this server's price ranges last were. Awaited ahead of a snapshot being installed, so the first
      * prices of a session already follow it, and read again with every fetch, so a tab in which no item is opened
      * learns what another one saw.
+     *
+     * With no record, or one too old to vouch for ranges that were on, they are taken to be off until a book
+     * answers ({@link RANGES_ASSUMED_OFF}). An assumption is never stored.
      * @returns {Promise<void>}
      * @private
      */
     async _loadRangeState() {
         // Whatever storage says: from here on a book that changes the state is heard and kept
         this._joinBands(marketValues());
+        let state = RANGES_ASSUMED_OFF;
         try {
             const read = await storage.tryGet?.(this._rangeStateKey(), 'settings');
             const record = read?.found ? read.value : null;
-            if (typeof record?.off !== 'boolean' || !Number.isFinite(record.at)) return;
-            this._storedRangeState = { off: record.off, at: record.at };
-            // Read again: the module may have loaded meanwhile. One not here yet is handed the state when it joins
-            if (!this._joinBands(marketValues())) this._joinedBands?.adoptStoredRangeState?.(record.off, record.at);
+            if (typeof record?.off === 'boolean' && Number.isFinite(record.at)) {
+                const age = Date.now() - record.at;
+                // A stamp ahead of the clock says nothing about how old it is
+                if (record.off || (age >= 0 && age < RANGES_ON_TRUST_MS)) state = { off: record.off, at: record.at };
+            }
         } catch (error) {
             this.logError('Reading the price range state failed', error);
         }
+        this._storedRangeState = state;
+        // Read again: the module may have loaded meanwhile. One not here yet is handed the state when it joins
+        if (!this._joinBands(marketValues())) this._joinedBands?.adoptStoredRangeState?.(state.off, state.at);
     }
 
     /**

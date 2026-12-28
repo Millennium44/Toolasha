@@ -8,6 +8,8 @@ import { buildOrderBooksNoRanges, buildOrderBooksUpdated } from '../__fixtures__
 const CHEESE = '/items/cheese';
 const MILK = '/items/milk';
 const HAT = '/items/hat';
+/** Live, 2026-12-27: listed at 480M with the game's last value at 400M, whose old range ended at 443.2M */
+const BRUSH = '/items/celestial_brush';
 const LIVE = 'https://www.milkywayidle.com';
 const TEST = 'https://test.milkywayidle.com';
 const KEY = 'Toolasha_marketAPI_priceRanges';
@@ -30,7 +32,12 @@ async function loadPage(origin = LIVE) {
         default: {
             getMarketItemValues: () => ({
                 marketValuesVersion: 1,
-                marketItemValues: { [CHEESE]: { 0: 1000 }, [MILK]: { 0: 50 }, [HAT]: { 0: 1000 } },
+                marketItemValues: {
+                    [CHEESE]: { 0: 1000 },
+                    [MILK]: { 0: 50 },
+                    [HAT]: { 0: 1000 },
+                    [BRUSH]: { 0: 400_000_000 },
+                },
             }),
             on: (event, handler) => handlers.set(event, handler),
             getItemDetails: () => null,
@@ -60,6 +67,8 @@ async function loadPage(origin = LIVE) {
 }
 
 const book = (message) => handlers.get('market_item_order_books_updated')(message);
+/** The record a book with ranges leaves behind */
+const rangesOn = (server = 'live') => store.set(`${KEY}_${server}`, { off: false, at: Date.now() - 1000 });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -76,6 +85,7 @@ beforeEach(() => {
                     [MILK]: { 0: { a: 84, b: 72, p: 80, v: 100000 } },
                     // The same, with nobody having bought one
                     [HAT]: { 0: { a: 1_000_000_000, b: 5, p: 0, v: 0 } },
+                    [BRUSH]: { 0: { a: 480_000_000, b: 400_000_000 } },
                 },
                 timestamp: Math.floor(Date.now() / 1000) - 1,
             }),
@@ -94,6 +104,7 @@ afterEach(() => {
 
 describe('getPrice while the ranges are off', () => {
     test('a value is held to the trades, a quote is the order on the board', async () => {
+        rangesOn();
         const marketAPI = await loadPage();
         await marketAPI.fetch(true);
         expect(marketAPI.getPrice(CHEESE).ask).toBe(1104);
@@ -123,6 +134,7 @@ describe('getPrice while the ranges are off', () => {
     });
 
     test('while they are on both ask the same question', async () => {
+        rangesOn();
         const marketAPI = await loadPage();
         await marketAPI.fetch(true);
         expect(marketAPI.getPrice(CHEESE, 0, { quote: true })).toEqual(marketAPI.getPrice(CHEESE));
@@ -141,6 +153,7 @@ describe('getPrice while the ranges are off', () => {
 
 describe('a flip', () => {
     test('moves the price version and tells every listener, as a change that names no item', async () => {
+        rangesOn();
         const marketAPI = await loadPage();
         await marketAPI.fetch(true);
         marketAPI.getPrice(CHEESE);
@@ -192,6 +205,7 @@ describe('across a reload', () => {
 
     test('each server keeps its own', async () => {
         store.set(`${KEY}_live`, { off: true, at: Date.now() - 1000 });
+        rangesOn('test');
         const marketAPI = await loadPage(TEST);
         await marketAPI.fetch(true);
         expect(bands.areTradableRangesOff()).toBe(false);
@@ -227,17 +241,68 @@ describe('across a reload', () => {
         expect(store.get(`${KEY}_live`).off).toBe(false);
     });
 
-    test("nothing stored, a broken record or no storage: today's range", async () => {
+    test('with nothing stored a price is never cut to a range nobody confirmed, before any item is opened', async () => {
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH)).toEqual({ ask: 480_000_000, bid: 400_000_000 });
+        expect(marketAPI.getPrice(MILK)).toEqual({ ask: 84, bid: 72 });
+        // An absurd order is still held to the usual price
+        expect(marketAPI.getPrice(CHEESE).ask).toBe(1808);
+        // An assumption is not something this server said
+        await settle();
+        expect(store.has(`${KEY}_live`)).toBe(false);
+    });
+
+    test('a price read before the first fetch is corrected by it', async () => {
+        const marketAPI = await loadPage();
+        marketAPI.updatePrice(BRUSH, 0, 480_000_000, 400_000_000);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+        const version = marketAPI.priceVersion;
+        await marketAPI.fetch(true);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(marketAPI.priceVersion).toBeGreaterThan(version);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
+    });
+
+    test('one book with ranges is enough to use them, and later fetches do not undo it', async () => {
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        book(buildOrderBooksUpdated());
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+        store.delete(`${KEY}_live`);
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+    });
+
+    test.each([
+        ['an hour old', -60 * 60 * 1000, 443_200_000],
+        ['two days old', -48 * 60 * 60 * 1000, 480_000_000],
+        ['stamped ahead of the clock', 60 * 60 * 1000, 480_000_000],
+    ])('a stored "on" that is %s', async (_name, offset, ask) => {
+        store.set(`${KEY}_live`, { off: false, at: Date.now() + offset });
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(ask);
+    });
+
+    test('a stored "off" stands however old it is', async () => {
+        store.set(`${KEY}_live`, { off: true, at: Date.now() - 90 * 24 * 60 * 60 * 1000 });
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
+    });
+
+    test('a broken record or no storage is the same as nothing stored', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         store.set(`${KEY}_live`, { off: 'maybe' });
         let marketAPI = await loadPage();
         await marketAPI.fetch(true);
-        expect(marketAPI.getPrice(CHEESE).ask).toBe(1104);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
         failStorage = true;
         marketAPI = await loadPage();
         await marketAPI._loadRangeState();
         await marketAPI._saveRangeState(true, Date.now());
-        expect(bands.areTradableRangesOff()).toBe(false);
+        expect(bands.areTradableRangesOff()).toBe(true);
         error.mockRestore();
     });
 });

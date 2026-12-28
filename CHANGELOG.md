@@ -10,10 +10,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The game can switch its tradable price ranges off, and then anyone can post an order at any price.
 
+- Tooltips, crafting and enhancing costs use the prices really on offer. A brush sold at 480M no longer reads 443M.
 - One absurd order no longer sets an item's price, your net worth or a filled form. The usual price stands in, marked as an estimate.
-- Bulk Sell and New Sell Listing skip a far too low sell offer and list near the usual price, with a warning.
-- Bulk Sell never sells into a far too low buy offer.
-- When the ranges come back, everything works as before by itself.
+- Bulk Sell and New Sell Listing skip a far too low sell offer and list near the usual price, with a warning. Bulk Sell never sells into a far too low buy offer.
 
 ### What the patch changed
 
