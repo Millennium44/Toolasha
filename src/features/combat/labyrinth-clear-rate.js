@@ -236,8 +236,8 @@ const PATH_CHOICES = [
         suffix: 'path-tie-break',
         settingId: 'labyrinthPathTieBreak',
         title:
-            'Which way Path takes when two routes use the same torches and shrouds and open the same chests: the one ' +
-            'with less expected fighting, or the one that uncovers more hidden rooms',
+            'What Path prefers between routes with the same shrouds and chests: fewer torches and then less ' +
+            'expected fighting, or more hidden rooms uncovered, which can cost extra torches',
         choices: [
             ['time', 'Equal routes: Faster'],
             ['reveals', 'Equal routes: More reveals'],
@@ -260,7 +260,8 @@ const PATH_CHOICES = [
         settingId: 'labyrinthPathOrder',
         title:
             'What Next takes first on the drawn route: the way to the exit and then the chests, or the nearest chests ' +
-            'and then the rest of the way out. The route itself stays the same',
+            'and then the rest of the way out. The route itself stays the same. Short of shrouds, the way out goes ' +
+            'first when the torches may run out',
         choices: [
             ['exit', 'Order: Way out first'],
             ['chests', 'Order: Chests first'],
@@ -3878,7 +3879,7 @@ class LabyrinthClearRate {
         pathButton.textContent = 'Path';
         pathButton.title =
             'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches. ' +
-            'Which treasure rooms count and which of two equal routes is taken are set in the ⚙ menu';
+            'Which treasure rooms count, and whether uncovering rooms goes before saving torches, are set in the ⚙ menu';
         pathButton.style.cssText =
             // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
             `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
@@ -4056,7 +4057,8 @@ class LabyrinthClearRate {
         settingsButton.type = 'button';
         settingsButton.className = `${TILE_CONTROLS_CLASS}-settings-button`;
         settingsButton.textContent = '⚙';
-        settingsButton.title = 'Labyrinth settings: precision, grid size, auto-calc, auto-path, spread';
+        settingsButton.title =
+            'Labyrinth settings: Path choices (route, chests, order), precision, grid size, auto-calc, auto-path, spread';
         settingsButton.setAttribute('aria-label', 'Labyrinth settings');
         settingsButton.setAttribute('aria-haspopup', 'dialog');
         settingsButton.setAttribute('aria-expanded', 'false');

@@ -3762,7 +3762,7 @@ export const settingsGroups = {
                     { value: 'time', label: 'Faster' },
                     { value: 'reveals', label: 'More reveals' },
                 ],
-                help: 'Which way Path takes when two routes use the same torches and shrouds and open the same chests: the one with less expected fighting, or the one that uncovers more hidden rooms. A reveal that could still save a shroud or torch is kept either way. Also in the labyrinth toolbar gear panel',
+                help: 'What Path prefers between routes with the same shrouds and chests. Faster: fewer torches, then less expected fighting. More reveals: more hidden rooms uncovered, which can cost extra torches. Both may step aside for a reveal that could save a shroud or torch. Also in the labyrinth toolbar gear panel',
                 requires: 'labyrinthClearRate',
             },
             labyrinthPathChests: {
@@ -3787,7 +3787,7 @@ export const settingsGroups = {
                     { value: 'exit', label: 'Way out first' },
                     { value: 'chests', label: 'Chests first' },
                 ],
-                help: 'What Next takes first on the drawn path: the way to the exit and then the chests, or the nearest chests and then the rest of the way out, the exit last. The path itself stays the same. Also in the labyrinth toolbar gear panel',
+                help: 'What Next takes first on the drawn path: the way to the exit and then the chests, or the nearest chests and then the way out. The path itself stays the same. Short of shrouds, the way out goes first when the torches may run out. Also in the labyrinth toolbar gear panel',
                 requires: 'labyrinthClearRate',
             },
             labyrinthBeaconCount: {
