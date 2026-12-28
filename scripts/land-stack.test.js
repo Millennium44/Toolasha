@@ -205,6 +205,42 @@ check_live 7 base head; echo landed`,
     });
 });
 
+describe('land-stack check_live_early', () => {
+    // Under the script's own `set -euo pipefail`, so an unset name fails here and not at the next landing
+    const early = ({ info, fetch = 0 }) =>
+        spawnSync(
+            'bash',
+            [
+                '-c',
+                `set -euo pipefail
+PUSH=1
+REPO=Own/Repo
+die() { echo "FAIL: $*" >&2; exit 1; }
+gh() { echo "gh $*" >&2; ${info}; }
+git() { echo "git $*" >&2; return ${fetch}; }
+live_check_require() { echo "require $*"; }
+${extractFunction('check_live')}
+${extractFunction('check_live_early')}
+check_live_early 7; echo passed`,
+            ],
+            { encoding: 'utf8' }
+        );
+
+    it('reads the PR from our repository and checks its head against its own base', () => {
+        const r = early({ info: `printf 'pr/below\\tabc123\\n'` });
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stderr).toContain('gh pr view 7 --repo Own/Repo ');
+        expect(r.stderr).toContain('+refs/heads/pr/below:refs/remotes/origin/pr/below pull/7/head');
+        expect(r.stdout).toContain('require PR #7 origin/pr/below abc123');
+        expect(r.stdout).toContain('passed');
+    });
+
+    it('stops when the PR cannot be read or fetched', () => {
+        expect(early({ info: 'return 1' }).stderr).toContain('could not read the head of PR #7');
+        expect(early({ info: `printf 'main\\tabc\\n'`, fetch: 1 }).stderr).toContain('could not fetch PR #7');
+    });
+});
+
 describe('land-stack.sh wiring', () => {
     it('asks for the in-game check before taking the lock, and again on the heads it lands', () => {
         const early = SCRIPT.indexOf('do check_live_early "$n"; done');
