@@ -161,6 +161,40 @@ export function figureMarks(row, entry) {
 }
 
 /**
+ * Profit per action for the level shown, saying what was counted. An action here is one craft, or one expected
+ * enhancing attempt, so at +0 it is the item's own figure unless its upgrade item is crafted on the way.
+ *
+ * Empty when the count cannot be told: the row does not know its crafts, the run does not know its attempts, or
+ * protection copies are crafted beside a crafted upgrade item (their own chain is not counted anywhere).
+ *
+ * @param {Object} row - A ranking row, with `craftsPerItem`
+ * @param {Object} entry - The level's shown run
+ * @returns {string}
+ */
+export function perActionNote(row, entry) {
+    const chain = Number(row.craftsPerItem);
+    if (!(chain > 0) || !Number.isFinite(entry?.profitPerUnit)) return '';
+    const round = (value) => Math.round(value * 10) / 10;
+    // A held base has no chain to craft: that share of the items takes one craft
+    const held = entry.routeInfo?.heldBase;
+    const share = held ? Math.min(1, Math.max(0, Number(held.coverage ?? 1))) : 0;
+    const crafts = share + (1 - share) * chain;
+    const parts = [`${round(crafts)} ${round(crafts) === 1 ? 'craft' : 'crafts'}`];
+    let actions = crafts;
+    if (entry.level > 0) {
+        const run = entry.routeInfo?.enhance;
+        const attempts = run?.attempts;
+        const copies = Number(run?.selfCopyCrafts) || 0;
+        if (!(attempts >= 0) || (copies > 0 && chain > 1)) return '';
+        actions += attempts + copies;
+        parts.push(`${round(attempts)} enhancing attempts on average`);
+        if (copies > 0) parts.push(`${round(copies)} crafted protection copies`);
+    }
+    const each = goldText(entry.profitPerUnit / actions);
+    return `Profit per action: ${each} (an item takes ${parts.join(', ')}).`;
+}
+
+/**
  * One level of an opened row.
  * @param {Object} row - A ranking row
  * @param {Object} entry - Its sweep entry

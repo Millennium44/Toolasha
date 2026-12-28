@@ -790,6 +790,7 @@ export function buildCraftEnhanceRow({
                     cost: mix(Number(candidate.enhance.cost), Number(fresh?.cost), share),
                     seconds: mix(Number(candidate.enhance.seconds), Number(fresh?.seconds), share),
                     xp: mix(Number(candidate.enhance.xp), Number(fresh?.xp), share),
+                    attempts: mix(candidate.enhance.attempts, fresh?.attempts, share) ?? undefined,
                     xpKnown: enhanceXpKnown,
                     // The crafted protection copies of the blended hour (an unknown XP stays unknown)
                     selfCopyCrafts: mix(

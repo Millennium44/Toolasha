@@ -606,10 +606,10 @@ describe('ticked levels', () => {
         await flush();
         expect(shownLevel('sword')).toBe('+5');
         expect(figure('sword', 'hour').textContent).toBe('193.9K');
-        // A figure no column shows is that level's too
+        // The per item column is that level's too
         board.sort = 'unit';
         state.panel.render();
-        expect(rowOf('sword').querySelector('[data-ce-item-note]').textContent).toBe(' Profit per item 5.2K');
+        expect(figure('sword', 'unit').textContent).toBe('5.2K');
     });
 
     test('an unpriced ticked level is never chosen, and marks the level that was', async () => {
@@ -803,6 +803,84 @@ describe('the filters button', () => {
     });
 });
 
+describe('profit per item', () => {
+    const run = (attempts, over = {}) => ({ enhance: { attempts, selfCopyCrafts: 0, ...over } });
+    const unit = (name) => figure(name, 'unit');
+
+    test('is a column after Profit/h, signed, and sortable both ways, with nothing repeated beside the name', async () => {
+        state.rows = [
+            row('lose', { target: level({ profitPerUnit: -40, profitPerHour: 900 }) }),
+            row('gain', { target: level({ profitPerUnit: 5170, profitPerHour: 500 }) }),
+        ];
+        await opened();
+        expect([...rowOf('lose').querySelectorAll('[data-ce-figure]')].map((c) => c.dataset.ceFigure)).toEqual([
+            'cost',
+            'sale',
+            'hour',
+            'unit',
+            'volume',
+        ]);
+        expect(unit('gain').textContent).toBe('5.2K');
+        expect(unit('lose').textContent).toBe('-40');
+        expect(unit('lose').style.color).not.toBe(unit('gain').style.color);
+        press('[data-ce-sort="unit"]');
+        expect(names()).toEqual(['gain', 'lose']);
+        press('[data-ce-sort="unit"]');
+        expect(names()).toEqual(['lose', 'gain']);
+        expect(rowOf('gain').querySelector('[data-ce-item-note]')).toBeNull();
+    });
+
+    test('missing reads "—" with the reason, and an estimated one is marked', async () => {
+        state.rows = [
+            row('robe', { target: unpricedLevel(['sale']), base: unpricedLevel(['sale'], { level: 0 }) }),
+            row('sword', { estimatedInputs: ['/items/x'] }),
+        ];
+        await opened();
+        expect(unit('robe').textContent).toBe('—');
+        expect(unit('robe').title).toContain('no sale quote');
+        expect(unit('sword').textContent).toBe('5.2K*');
+    });
+
+    test('hover says the profit per action and what was counted', async () => {
+        state.rows = [
+            row('sword', { craftsPerItem: 1, route: run(9) }),
+            row('chain', { craftsPerItem: 2, route: run(8) }),
+            row('copies', { craftsPerItem: 1, route: run(9, { selfCopyCrafts: 2.34 }) }),
+        ];
+        await opened();
+        expect(unit('sword').title).toBe(
+            'Profit per action: 517 (an item takes 1 craft, 9 enhancing attempts on average).'
+        );
+        expect(unit('chain').title).toBe(
+            'Profit per action: 517 (an item takes 2 crafts, 8 enhancing attempts on average).'
+        );
+        expect(unit('copies').title).toContain('2.3 crafted protection copies');
+    });
+
+    test('says nothing per action when the count cannot be told', async () => {
+        state.rows = [
+            row('noattempts', { craftsPerItem: 1, route: { enhance: {} } }),
+            row('chaincopies', { craftsPerItem: 2, route: run(9, { selfCopyCrafts: 1 }) }),
+            row('nocrafts', { route: run(9) }),
+        ];
+        await opened();
+        for (const name of ['noattempts', 'chaincopies', 'nocrafts']) expect(unit(name).title).toBe('');
+    });
+
+    test('at +0 an action is a craft', async () => {
+        state.rows = [
+            row('plain', {
+                craftsPerItem: 2,
+                base: level({ level: 0, enhanceCost: 0, profitPerUnit: 9000, profitPerHour: 900000 }),
+            }),
+        ];
+        state.volume['/items/plain'] = { known: true, unitsPerDay: 1e9 };
+        await opened();
+        expect(shownLevel('plain')).toBe('+0');
+        expect(unit('plain').title).toBe('Profit per action: 4.5K (an item takes 2 crafts).');
+    });
+});
+
 describe('typing in the search box', () => {
     test('keeps the box itself through filtering, a run and volumes landing', async () => {
         openBoard();
@@ -867,7 +945,7 @@ describe('the header', () => {
         await opened();
         const head = $('.mwi-ce-head');
         const labels = [...head.querySelectorAll('.mwi-ce-figure')].map((label) => label.textContent);
-        expect(labels).toEqual(['Cost', 'Sells for', 'Profit/h ▼', 'Sells/day']);
+        expect(labels).toEqual(['Cost', 'Sells for', 'Profit/h ▼', 'Profit/item', 'Sells/day']);
         const cells = [...rowOf('sword').querySelectorAll('.mwi-ce-figure')];
         expect(cells).toHaveLength(labels.length);
         for (const cell of cells) expect(cell.textContent).toBe(cell.querySelector('.mwi-ce-value').textContent);
@@ -1357,7 +1435,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(details('sword')).not.toContain('No ticked level has a full figure');
         board.sort = 'unit';
         state.panel.render();
-        expect(rowOf('sword').querySelector('[data-ce-item-note]').textContent).toContain('Profit per item 9.0K');
+        expect(figure('sword', 'unit').textContent).toBe('9.0K');
     });
 
     test('Profitable only goes by the +0 a row shows: kept for a gain, dropped for a measured 0', async () => {

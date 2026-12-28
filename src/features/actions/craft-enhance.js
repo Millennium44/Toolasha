@@ -791,6 +791,10 @@ export function rankCraftEnhance({
                 if (tea.missingPrice) priced.unpriced.push({ itemHrid: tea.itemHrid, reason: 'tea' });
             }
 
+            // Crafts behind one item: the recipe's own and its upgrade item's, when that is made on the way
+            const craftsPerItem =
+                (profit.upgradeChainActions || []).reduce((sum, step) => sum + (Number(step.crafts) || 0), 1) /
+                ((Number(profit.outputAmount) || 1) * (1 + (Number(profit.gourmetBonus) || 0)));
             const craftXpPerUnit = craftXpPerUnitOf(recipe.action, recipe.actionHrid, profit);
             const xpKnown = craftXpPerUnit !== null;
             // One more copy of the item itself costs this to craft: a complete figure only, so an unpriced input or
@@ -1017,7 +1021,7 @@ export function rankCraftEnhance({
                 caveats.profit = true;
             }
 
-            return buildCraftEnhanceRow({
+            const row = buildCraftEnhanceRow({
                 recipe: {
                     itemHrid: recipe.itemHrid,
                     itemName: profit.itemName || gameData.itemDetailMap?.[recipe.itemHrid]?.name || recipe.itemHrid,
@@ -1053,6 +1057,7 @@ export function rankCraftEnhance({
                 notes,
                 caveats,
             });
+            return { ...row, craftsPerItem };
         }
     })();
 

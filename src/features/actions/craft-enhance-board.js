@@ -61,7 +61,15 @@ import {
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
-import { cappedNote, figureMarks, levelDetails, reasonText, rowNotes, shareText } from './craft-enhance-details.js';
+import {
+    cappedNote,
+    figureMarks,
+    levelDetails,
+    perActionNote,
+    reasonText,
+    rowNotes,
+    shareText,
+} from './craft-enhance-details.js';
 import {
     DECOMPOSE_HIDDEN_VIEW,
     DECOMPOSE_ORDERS,
@@ -118,6 +126,7 @@ const COLUMNS = [
     { key: 'cost', label: 'Cost' },
     { key: 'sale', label: 'Sells for' },
     { key: 'hour', label: 'Profit/h' },
+    { key: 'unit', label: 'Profit/item' },
     { key: 'volume', label: 'Sells/day', sort: false },
 ];
 
@@ -1204,6 +1213,19 @@ class CraftEnhanceBoard {
         ]
             .filter(Boolean)
             .join('\n');
+        // The cap changes no per-item figure, but it can switch the run shown to another one
+        const switched = held && sweepEntry(row, level)?.profitPerUnit !== shown.profitPerUnit;
+        const unitFigure = goldFigure('unit', best ? shown.profitPerUnit : null, {
+            signed: true,
+            marked: marks.profit || switched,
+            why: best
+                ? marks.profit || switched
+                    ? 'Rests on an estimated, partial, sunk or volume-held figure: open the row.'
+                    : ''
+                : missing,
+        });
+        const perAction = best ? perActionNote(row, shown) : '';
+        if (perAction) unitFigure.why = [unitFigure.why, perAction].filter(Boolean).join('\n');
         const figures = [
             goldFigure('cost', cost, { marked: marks.cost, why: missing }),
             goldFigure('sale', shown.saleAfterTax, { why: missing }),
@@ -1213,6 +1235,7 @@ class CraftEnhanceBoard {
                 muted: held,
                 why: best ? why : missing,
             }),
+            unitFigure,
             volumeFigure('volume', volume, asked),
         ];
 
@@ -1271,7 +1294,6 @@ class CraftEnhanceBoard {
      */
     sortNote(row, [key, label]) {
         const value = {
-            unit: row.target.profitPerUnit,
             craft: row.target.craftCostPerUnit,
             craftXp: row.target.craftXpPerHour,
             enhanceXp: row.target.enhanceXpPerHour,

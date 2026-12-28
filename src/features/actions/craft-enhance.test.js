@@ -734,6 +734,18 @@ describe('crafting XP when the upgrade chain is crafted', () => {
         expect(row.base.craftXpPerHour).toBeCloseTo(145 * 100, 6);
     });
 
+    test('the crafts behind one item are the recipe and the chain, for the profit per action', async () => {
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.craftsPerItem).toBe(1);
+        clearCraftEnhanceCache();
+        game.profits[SWORD_ACTION].upgradeChainActions = [
+            { actionHrid: '/actions/cheesesmithing/blade', crafts: 1 },
+            { actionHrid: '/actions/cheesesmithing/ingot', crafts: 0.5 },
+        ];
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.craftsPerItem).toBe(2.5);
+    });
+
     test('no chain charged, no chain XP', async () => {
         game.xp = { '/actions/cheesesmithing/blade': { modifiedXP: 40 } };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
