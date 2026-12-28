@@ -271,6 +271,10 @@ vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
         retState.calls.push({ plain, setup });
         return retState.result;
     },
+    retransmuteValue: (plain, setup) => {
+        retState.calls.push({ plain, setup });
+        return retState.result;
+    },
     describeRetransmutePolicy: () => 'policy hover',
 }));
 vi.mock('./expected-value-calculator.js', () => ({

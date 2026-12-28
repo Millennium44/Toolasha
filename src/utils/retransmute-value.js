@@ -145,7 +145,8 @@ export function hasRetransmutableOutput(itemHrid) {
 
 /**
  * What a retransmute figure says on hover: which books are retransmuted, which are sold, which are left out.
- * @param {Object} result - An ok result of {@link retransmuteClockPlan}
+ * @param {Object} result - An ok result of {@link retransmuteClockPlan}, or of {@link retransmuteValue} (whose figure is
+ *   not per hour of the clock, so that line is left out)
  * @param {{volumeChecked?: boolean}} [options] - `volumeChecked` when the caller bounds the figure by market volume
  * @returns {string} Lines joined by newlines
  */
@@ -170,7 +171,9 @@ export function describeRetransmutePolicy(result, { volumeChecked = false } = {}
             `${ownRate ? 'what this transmute itself earns, more than your gold rate' : 'your gold rate'} ` +
             `(${Math.round(result.goldRate).toLocaleString('en-US')}/hr).`
     );
-    lines.push("Per hour of the clock: the extra attempts' own time is part of the hour.");
+    if (Number.isFinite(result.clockPerHour)) {
+        lines.push("Per hour of the clock: the extra attempts' own time is part of the hour.");
+    }
     lines.push(
         'Extra attempts pay for tea but their bonus drops are not counted.' +
             (volumeChecked ? '' : ' Not capped by market volume.')

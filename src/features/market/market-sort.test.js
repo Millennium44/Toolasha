@@ -155,6 +155,12 @@ vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
         if (result instanceof Error) throw result;
         return result ?? { status: 'noFigure' };
     },
+    retransmuteValue: (plain) => {
+        engine.retransmuteCalls += 1;
+        const result = engine.retransmutes[plain.itemHrid];
+        if (result instanceof Error) throw result;
+        return result ?? { status: 'noFigure' };
+    },
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({ getCustomPriceVersion: () => engine.customVersion }));
 vi.mock('../../utils/profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price * 0.96 }));

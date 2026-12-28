@@ -59,6 +59,10 @@ vi.mock('../../utils/retransmute-value.js', () => ({
         retransmute.calls.push(plain);
         return { status: 'noFigure' };
     },
+    retransmuteValue: (plain) => {
+        retransmute.calls.push(plain);
+        return { status: 'noFigure' };
+    },
     hasRetransmutableOutput: () => false,
     canRetransmuteItem: () => false,
     describeRetransmutePolicy: () => '',

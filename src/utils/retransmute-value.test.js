@@ -842,6 +842,9 @@ describe('the plan and the figure for an hour of the clock', () => {
             'what this transmute itself earns, more than your gold rate (12,307,692/hr)'
         );
         expect(describeRetransmutePolicy(own)).toContain('Per hour of the clock');
+        // The figure per hour of first attempts never claims to be one
+        const first = retransmuteValue(rootOf([{ name: 'a', rate: 0.3, gain: 20_000 }], 10_000_000));
+        expect(describeRetransmutePolicy(first)).not.toContain('Per hour of the clock');
         clearRetransmuteCaches();
         const gold = retransmuteClockPlan(rootOf([{ name: 'a', rate: 0.5, gain: 5_000 }], 1_000_000));
         expect(describeRetransmutePolicy(gold)).toContain('charged at your gold rate (3,300,000/hr)');
