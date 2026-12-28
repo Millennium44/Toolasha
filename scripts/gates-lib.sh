@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers sourced by scripts/gates.sh and scripts/gate-branch.sh (and tested by gates-lib.test.js).
+# Helpers sourced by gates.sh, gate-branch.sh, land-stack.sh, open-pr.sh and live-check.sh (see gates-lib.test.js).
 
 # gates_crashed <exit-status> <log-file>
 # True when a test run died instead of finishing: non-zero exit, no Vitest summary line, and a crash signature
@@ -26,23 +26,82 @@ gates_only_timeouts() {
     ' "$1"
 }
 
-# gates_write_stamp
-# Records that the gates passed on this checkout's HEAD: a file named after the sha in the git common dir's
-# gates-passed/ (shared by every worktree), so guard-bash can refuse a PR or a push to main on a head that never
-# passed. Only a clean tracked tree is stamped; stamps older than 14 days are pruned.
+# gates_write_stamp [gates|quick]
+# Records that checks passed on this checkout's HEAD: a file named after the sha in the git common dir (shared by
+# every worktree). gates-passed/ is the full gates: guard-bash asks for it on a push to main. quick-passed/ is
+# open-pr.sh's quick checks: enough to open a PR, never enough for main. Only a clean tracked tree is stamped; stamps
+# older than 14 days are pruned.
 gates_write_stamp() {
-    local sha common dir
+    local sha common dir kind="${1:-gates}"
     if ! git diff --quiet HEAD || ! git diff --cached --quiet; then
         echo "Tracked tree is dirty: no pass stamp written."
         return 0
     fi
     sha="$(git rev-parse HEAD)" || return 0
     common="$(git rev-parse --git-common-dir)" || return 0
-    dir="$common/gates-passed"
+    dir="$common/$kind-passed"
     mkdir -p "$dir" || return 0
     date -u +%Y-%m-%dT%H:%M:%SZ >"$dir/$sha"
     find "$dir" -type f -mtime +14 -delete 2>/dev/null || true
-    echo "Pass stamp written for $sha."
+    if [ "$kind" = gates ]; then echo "Pass stamp written for $sha."; else echo "Quick pass stamp written for $sha."; fi
+}
+
+# origin_repo
+# "owner/name" of origin, for `gh --repo`: in a fork's checkout gh may resolve to the upstream project instead, and a
+# PR must never be opened there.
+origin_repo() {
+    local url
+    url="$(git remote get-url origin)" || return 1
+    url="${url%/}"
+    url="${url%.git}"
+    [[ "$url" =~ ([^/:]+/[^/:]+)$ ]] || return 1
+    echo "${BASH_REMATCH[1]}"
+}
+
+# live_check_key <base> <head>
+# Names the player-visible part of a branch: a patch id over the source, header and bundle files it changes, without
+# tests and CHANGELOG.md. Merging or rebasing main leaves it unchanged, so a check made in the game before that still
+# counts; editing the code changes it, so the new code needs its own check. Prints nothing when nothing in the game
+# can change. Returns 1 when git cannot say (never read as "nothing changes").
+live_check_key() {
+    local mb diff key
+    mb="$(git merge-base "$1" "$2")" || return 1
+    diff="$(git diff --no-color --no-ext-diff --no-renames -U0 "$mb" "$2" -- \
+        src userscript-header.txt library-headers ':(glob)rollup.config*.js' \
+        ':(exclude,glob)**/*.test.js' ':(exclude)src/__fixtures__')" || return 1
+    [ -n "$diff" ] || return 0
+    key="$(printf '%s\n' "$diff" | git patch-id --stable | cut -d' ' -f1)"
+    [ -n "$key" ] || return 1
+    echo "$key"
+}
+
+# live_check_file <key>: where the record for that key is kept (shared by every worktree).
+live_check_file() {
+    local common
+    common="$(cd "$(git rev-parse --git-common-dir)" && pwd)" || return 1
+    echo "$common/live-checked/$1"
+}
+
+# live_check_require <label> <base> <head>
+# Prints the in-game check recorded for the branch and returns 0, or says how to record one and returns 1. A branch
+# that changes nothing a player loads needs none.
+live_check_require() {
+    local label="$1" key file
+    key="$(live_check_key "$2" "$3")" || {
+        echo "$label: could not work out what it changes in the game"
+        return 1
+    }
+    if [ -z "$key" ]; then
+        echo "$label: changes nothing in the game; no in-game check needed"
+        return 0
+    fi
+    file="$(live_check_file "$key")" || return 1
+    if [ ! -s "$file" ]; then
+        echo "$label: no in-game check is recorded for this code. Check it on the test server, then run:" \
+            "bash scripts/live-check.sh <pr> \"<what was checked>\" (or --none \"<why it cannot be checked>\")"
+        return 1
+    fi
+    echo "$label: $(tail -n +2 "$file" | tr '\n' ' ' | sed 's/ *$//')"
 }
 
 # integ_lock_acquire <who> [wait-seconds]

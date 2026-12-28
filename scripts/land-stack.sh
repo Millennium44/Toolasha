@@ -34,6 +34,10 @@
 # A run whose PRs hold both a commit and the commit that reverts it stops before CI is read (check_revert_pairs):
 # release-please lists the first in the public notes although the change is gone. --allow-reverts lands it anyway.
 #
+# With --push, every PR that changes what a player loads needs an in-game check on record (scripts/live-check.sh), or
+# the run stops before it waits for the lock. On 2026-12-27 two landings were queued with a check still to do. The
+# record follows the code, not the commit: merging main into the branch keeps it, editing the code needs a new one.
+#
 # Worst failure to avoid: pushing something that did not pass the gates, or overwriting a PR branch
 # someone else moved. Refusing too often is the mild failure; every check below errs toward refusing.
 set -euo pipefail
@@ -344,6 +348,30 @@ check_ci() { # <pr>
         8) die "PR #$n: CI checks still pending" ;;
         *) die "PR #$n: CI checks failing (or none reported); see 'gh pr checks $n'" ;;
     esac
+}
+
+# --- In-game check ----------------------------------------------------------------------------------
+# The in-game check on record for a PR, printed; without one the run stops (only a --push needs it).
+check_live() { # <pr> <base> <head>
+    local out
+    if out="$(live_check_require "PR #$1" "$2" "$3")"; then
+        echo "$out"
+    elif [ "$PUSH" -eq 1 ]; then
+        die "$out"
+    else
+        echo "$out"
+        echo "  (a --push of this PR will be refused until then)"
+    fi
+}
+
+# Before the lock, so a landing never waits in line only to be refused. Run in the main repo.
+check_live_early() { # <pr>
+    local n="$1" info base oid
+    info="$(gh pr view "$n" --repo "$REPO" --json baseRefName,headRefOid --jq '[.baseRefName,.headRefOid]|@tsv')" ||
+        die "could not read the head of PR #$n"
+    IFS=$'\t' read -r base oid <<<"$info"
+    git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" "pull/$n/head" || die "could not fetch PR #$n"
+    check_live "$n" "origin/$base" "$oid"
 }
 
 # --- c. Codex review --------------------------------------------------------------------------------
@@ -778,6 +806,7 @@ for n in "${PRS[@]}"; do
         die "PR #$n is already being landed by another run: $claim"
     fi
 done
+for n in "${PRS[@]}"; do check_live_early "$n"; done
 integ_lock_acquire "land-stack ${PRS[*]}" || die "the integration worktree stayed busy; run again once it is free"
 trap 'leave_integ_clean; integ_lock_release' EXIT
 setup_worktree
@@ -788,6 +817,8 @@ for n in "${PRS[@]}"; do check_pr_state "$n"; done
 cd "$INTEG"
 for n in "${PRS[@]}"; do [ -z "${PARENT[$n]:-}" ] || parent_heads "${PARENT[$n]}" >/dev/null; done
 check_revert_pairs
+# Again on the heads this run lands: one may have moved while the run waited for the lock
+for n in "${PRS[@]}"; do check_live "$n" "$(range_base "$n")" "refs/pr/$n"; done
 cd "$ROOT"
 if [ "$SKIP_CI" -eq 1 ]; then
     note "SKIPPING the GitHub CI check (--skip-ci); the full gates below stand in for it"

@@ -180,6 +180,15 @@ push to `main` or merge.
 - **Codex reviews only when asked** (maintainer, 2026-12-24: a smaller plan, so its reviews run out). Comment
   `@codex review` on a PR where a second reviewer would help: saved data, sync, core modules, a large risky diff.
   Every other PR lands without one, on green CI and our own pre-PR review.
+- **Opening one** (the maintainer's session): `bash scripts/open-pr.sh <branch> --title "<title>" --body-file <file>`
+  brings the branch up to date with `main` first (a rebase if it was never pushed, a merge of `main` if it was), runs
+  the quick checks and the tests that reach the change, pushes, then opens the PR. The full gates do not run here:
+  they run once, at landing (maintainer, 2026-12-27).
+- **The in-game check comes before the landing** (maintainer, 2026-12-27). Finish every live check you planned, then
+  record it: `bash scripts/live-check.sh <pr> "<what was checked>" [--not-checked "<what was not>"]`, or
+  `--none "<why it cannot be checked>"`. `land-stack.sh --push` refuses a PR that changes the script without one. The
+  record follows the code: merging `main` keeps it, editing `src/` needs a new one. Never queue a landing with a
+  check still to do: that happened twice on 2026-12-27.
 - **Merging** (the maintainer's session): CI green and every review thread resolved, plus the reviewer's 👍 dated
   after the head commit when a review was asked for. **`--merge` or `--rebase`, never `--squash`** — squash replaces the
   `fix:`/`feat:` subjects with the PR title, and release-please drops a non-conventional one. Several
@@ -187,7 +196,7 @@ push to `main` or merge.
   merge them all locally in one pass, resolve the changelog once, run gates, and push. **When two or more PRs
   are ready at once, land them in one `land-stack.sh` call**, not one by one: on 2026-11-28 four PRs merged
   singly needed three changelog re-syncs and three extra CI waits.
-  `bash scripts/land-stack.sh [--push] <pr> ...` does this in `../Toolasha-integ`: it checks each PR (open, CI,
+  `bash scripts/land-stack.sh [--push] <pr> ...` does this in `../Toolasha-integ`: it checks each PR (open, an in-game check on record, CI,
   a Codex review or carry-over if one was asked for or ran, no unresolved threads), cherry-picks them in order with `HUSKY=0` (restacking a PR cut from an older head of the PR below it), verifies each
   stacked patch equals its PR head's, runs the full gates, and with `--push` pushes the PR branches atomically, then main (one push for both makes GitHub close the PRs instead of merging them).
   It refuses a run that holds both a commit and its revert (release-please would list the reverted change): drop both
@@ -368,30 +377,30 @@ plus ESLint and Prettier on the touched files, and hand off. The integrating ses
 **once** for everything it is about to push. Several full runs at once (agents in parallel, then again at
 integration) load the machine enough that the test server's tabs lose their storage connection.
 
-Before a push, run `bash scripts/gates.sh` and see `All gates passed.` It mirrors CI step for step: ESLint, Prettier
+Before a direct push to `main`, run `bash scripts/gates.sh` and see `All gates passed.` It mirrors CI step for step: ESLint, Prettier
 with CI's globs (`CHANGELOG.md` included), the suite, both builds, the bundle-sharing check, the 2 MiB
 `@require` ceiling, and the `@require` classic-script check. A branch that passes it will not learn
 anything new from CI. Never report a gate result from a run you did not do.
 
-To gate a PR branch before opening it, run `bash scripts/gate-branch.sh <branch>`. It runs the gates in
+To run the full gates on a branch without landing it (a large or risky change, a direct push to `main`), run
+`bash scripts/gate-branch.sh <branch>`. It runs them in
 `../Toolasha-integ`, so the main checkout and its dev build are untouched, and it exits with the gates'
 own code. It first runs `scripts/fast-check.sh` (Prettier and ESLint on the changed files, in seconds) and
 stops there on a failure; `land-stack.sh` does the same. Never pipe `gates.sh` into `tail`: the pipe's exit code hides a failure. An agent worktree may
 also lack files `../Toolasha-integ` has (a `chart.js` UMD file once failed a test there only).
-`gate-branch.sh` and `land-stack.sh` take one lock on `../Toolasha-integ` (`.git/integ-lock`, naming the job). Other
+`gate-branch.sh`, `open-pr.sh` and `land-stack.sh` take one lock on `../Toolasha-integ` (`.git/integ-lock`, naming the job). Other
 runs queue first come, first served (`.git/integ-queue`), printing the holder and their place in line, and wait as
 long as it takes (`INTEG_LOCK_WAIT=<seconds>` caps it). A holder or ticket whose process is gone is dropped. A
 branch cut before 2026-12-09 runs its own older copy of the lock, without the queue.
 
-**Which pushes need it** (maintainer, 2026-11-11): a push to `main`, and opening a PR, run the full gates.
-A review fix pushed to an already-open PR branch runs only the suites it reaches plus ESLint and Prettier on
-the touched files: the PR's CI checks it, and `land-stack.sh` runs the full gates on the whole stack before
-anything reaches `main`. One chat ran the full gates about seven times for a two-PR stack.
+**Which pushes need it** (maintainer, 2026-12-27): only what reaches `main`, once. `land-stack.sh` runs the full gates
+on the whole stack; a direct push to `main` runs them itself. Opening a PR (`open-pr.sh`) and a review fix pushed to an
+open PR run only the suites they reach plus ESLint and Prettier on the touched files, and the PR's CI checks the rest.
 
 **The pass stamp**: when the gates print `All gates passed.` on a clean tracked tree, `gates.sh` (and
 `gate-branch.sh`) write a file named after the head sha in `<git common dir>/gates-passed/`. Claude's `guard-bash`
-hook refuses `gh pr create` and a `git push` to main from the main session unless the head has a stamp; the
-maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
+hook refuses a `git push` to main from the main session unless the head has one. `open-pr.sh` writes a quick stamp in
+`quick-passed/`, and the hook refuses a hand-typed `gh pr create` on a head with neither; the maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
 line is retried once by the script; a run that printed a summary keeps its result.
 
 **Test runs share the machine**: `scripts/share-machine.mjs` gives each Vitest run fewer workers while others are going

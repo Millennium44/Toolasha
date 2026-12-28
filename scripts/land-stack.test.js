@@ -180,7 +180,42 @@ describe('land-stack check_revert_pairs', { timeout: 60_000 }, () => {
     });
 });
 
+describe('land-stack check_live', () => {
+    const live = ({ push, recorded }) =>
+        spawnSync(
+            'bash',
+            [
+                '-c',
+                `PUSH=${push}
+die() { echo "FAIL: $*" >&2; exit 1; }
+live_check_require() { echo "$1: note"; return ${recorded ? 0 : 1}; }
+${extractFunction('check_live')}
+check_live 7 base head; echo landed`,
+            ],
+            { encoding: 'utf8' }
+        );
+
+    it('stops a push without an in-game check on record, and only warns a dry run', () => {
+        const refused = live({ push: 1, recorded: false });
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('PR #7: note');
+        expect(refused.stdout).not.toContain('landed');
+        expect(live({ push: 0, recorded: false }).stdout).toContain('landed');
+        expect(live({ push: 1, recorded: true }).stdout).toContain('landed');
+    });
+});
+
 describe('land-stack.sh wiring', () => {
+    it('asks for the in-game check before taking the lock, and again on the heads it lands', () => {
+        const early = SCRIPT.indexOf('do check_live_early "$n"; done');
+        const lock = SCRIPT.indexOf('\ninteg_lock_acquire ');
+        const again = SCRIPT.indexOf('do check_live "$n" "$(range_base "$n")" "refs/pr/$n"; done');
+        expect(early).toBeGreaterThan(-1);
+        expect(lock).toBeGreaterThan(early);
+        expect(again).toBeGreaterThan(lock);
+        expect(SCRIPT.indexOf('\nstack_prs\n')).toBeGreaterThan(again);
+    });
+
     it('looks for a commit and its revert before CI is read and anything is stacked', () => {
         const flow = SCRIPT.slice(SCRIPT.indexOf('integ_lock_acquire "land-stack'));
         expect(flow.indexOf('\ncheck_revert_pairs\n')).toBeGreaterThan(flow.indexOf('check_pr_state "$n"'));

@@ -17,6 +17,9 @@
  *
  * Without `--write` it only prints what it would add. `--write` (alias `--into-worktree`) writes CHANGELOG.md in
  * the current directory. Each added entry is printed as `added: <title>`, which land-stack.sh counts.
+ *
+ * `--with-edits` (open-pr.sh) also carries over what the PR changed in an entry main already has (a fix folded into an
+ * existing entry) or removed. Main having changed the same entry too is an error: both texts need a person.
  */
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -112,6 +115,48 @@ export function addedEntries(headText, mergeBaseText, baseText) {
 }
 
 /**
+ * What a PR changed in, or removed from, entries its merge-base already had.
+ * @param {string} headText - CHANGELOG.md at the PR head
+ * @param {string} mergeBaseText - CHANGELOG.md at the merge-base of the PR and the base
+ * @param {string} baseText - CHANGELOG.md at the base
+ * @returns {Array<{title: string, key: string, from: string, to: string|null}>} Edits; `to` is null for a removal
+ * @throws {Error} When the base changed one of those entries too
+ */
+export function editedEntries(headText, mergeBaseText, baseText) {
+    const byKey = (text) => new Map(parseUnreleasedEntries(text).map((e) => [e.key, e]));
+    const head = byKey(headText);
+    const base = byKey(baseText);
+    const out = [];
+    for (const old of parseUnreleasedEntries(mergeBaseText)) {
+        const to = head.get(old.key)?.block ?? null;
+        if (to === old.block) continue;
+        const now = base.get(old.key)?.block ?? null;
+        if (now === to) continue; // the base already says the same
+        if (now !== old.block) throw new Error(`both sides changed the entry "${old.title}"; merge it by hand`);
+        out.push({ title: old.title, key: old.key, from: old.block, to });
+    }
+    return out;
+}
+
+/**
+ * Apply edits to the base's Unreleased entries.
+ * @param {string} baseText - The base's CHANGELOG.md
+ * @param {Array<{title: string, from: string, to: string|null}>} edits - From editedEntries
+ * @returns {string} The new file
+ */
+export function applyEdits(baseText, edits) {
+    let text = baseText;
+    for (const { title, from, to } of edits) {
+        // Whole lines only, and the first match: the current release's entries come before every older one
+        const at = `\n${text}`.indexOf(`\n${from}\n`);
+        if (at === -1) throw new Error(`could not find the entry "${title}" in the base`);
+        const rest = text.slice(at + from.length);
+        text = text.slice(0, at) + (to === null ? rest.replace(/^\n+/, '') : to + rest);
+    }
+    return text;
+}
+
+/**
  * Put entries at the top of the base's Unreleased section, one blank line apart.
  * @param {string} baseText - The base's CHANGELOG.md
  * @param {Array<{block: string}>} entries - Entries to add, in order
@@ -143,25 +188,30 @@ function git(args) {
  * Compute the new file for a PR ref against a base ref, from the current directory's repository.
  * @param {string} pr - PR branch or ref
  * @param {string} base - Base ref
- * @returns {{text: string, added: Array<{title: string}>}} The base's file plus the PR's entries
+ * @param {{withEdits?: boolean}} [options] - withEdits: also carry over the PR's edits to entries the base has
+ * @returns {{text: string, added: Array<{title: string}>, edits: Array<{title: string, to: string|null}>}} The
+ *     base's file plus the PR's entries
  */
-export function buildChangelog(pr, base) {
+export function buildChangelog(pr, base, { withEdits = false } = {}) {
     const mergeBase = git(['merge-base', base, pr]).trim();
     const head = git(['show', `${pr}:CHANGELOG.md`]);
     const old = git(['show', `${mergeBase}:CHANGELOG.md`]);
     const baseText = git(['show', `${base}:CHANGELOG.md`]);
     const added = addedEntries(head, old, baseText);
-    return { text: insertEntries(baseText, added), added };
+    const edits = withEdits ? editedEntries(head, old, baseText) : [];
+    return { text: insertEntries(applyEdits(baseText, edits), added), added, edits };
 }
 
 function main(argv) {
     let pr = null;
     let base = 'origin/main';
     let write = false;
+    let withEdits = false;
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--pr') pr = argv[++i];
         else if (arg === '--base') base = argv[++i];
+        else if (arg === '--with-edits') withEdits = true;
         else if (arg === '--write' || arg === '--into-worktree') write = true;
         else {
             console.error(`Unknown argument: ${arg}`);
@@ -170,18 +220,19 @@ function main(argv) {
     }
     if (!pr || !base) {
         console.error(
-            'Usage: node scripts/changelog-pr-entries.mjs --pr <ref> [--base origin/main] [--write|--into-worktree]'
+            'Usage: node scripts/changelog-pr-entries.mjs --pr <ref> [--base origin/main] [--with-edits] [--write|--into-worktree]'
         );
         return 2;
     }
     let result;
     try {
-        result = buildChangelog(pr, base);
+        result = buildChangelog(pr, base, { withEdits });
     } catch (error) {
         console.error(`[changelog-pr-entries] ${error.message}`);
         return 1;
     }
     for (const entry of result.added) console.log(`added: ${entry.title}`);
+    for (const { title, to } of result.edits) console.log(`${to === null ? 'removed' : 'edited'}: ${title}`);
     if (result.added.length === 0) console.log('no new entries');
     if (write) {
         writeFileSync('CHANGELOG.md', result.text);

@@ -4,7 +4,13 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseUnreleasedEntries, addedEntries, insertEntries } from './changelog-pr-entries.mjs';
+import {
+    parseUnreleasedEntries,
+    addedEntries,
+    applyEdits,
+    editedEntries,
+    insertEntries,
+} from './changelog-pr-entries.mjs';
 import { checkChangelogFormat, GRANDFATHERED_FROM_RELEASE } from './changelog-format.js';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'changelog-pr-entries.mjs');
@@ -109,6 +115,47 @@ describe('parsing and inserting', () => {
         ]);
         const added = addedEntries(head, changelog([]), base);
         expect(added.map((e) => e.title)).toEqual(['New']);
+    });
+});
+
+describe('edits to entries the base has', () => {
+    const before = changelog([
+        ['One', 'Body one.'],
+        ['Two', 'Body two.'],
+        ['Three', 'Body three.'],
+    ]);
+
+    it('carries over a changed and a removed entry, and leaves the rest as the base has it', () => {
+        const head = changelog([
+            ['One', 'Body one, costs $1 less.'],
+            ['Three', 'Body three.'],
+        ]);
+        const base = changelog([
+            ['New on main', 'Main.'],
+            ['One', 'Body one.'],
+            ['Two', 'Body two.'],
+            ['Three', 'Body three, changed on main.'],
+        ]);
+        const edits = editedEntries(head, before, base);
+        expect(edits.map((e) => [e.title, e.to === null])).toEqual([
+            ['One', false],
+            ['Two', true],
+        ]);
+        expect(applyEdits(base, edits)).toBe(
+            changelog([
+                ['New on main', 'Main.'],
+                ['One', 'Body one, costs $1 less.'],
+                ['Three', 'Body three, changed on main.'],
+            ])
+        );
+    });
+
+    it('refuses an entry both sides changed, unless they changed it alike', () => {
+        const mine = changelog([['One', 'Mine.']]);
+        const old = changelog([['One', 'Body one.']]);
+        expect(() => editedEntries(mine, old, changelog([['One', 'Theirs.']]))).toThrow(/both sides changed/);
+        expect(() => editedEntries(mine, old, changelog([['Other', 'x']]))).toThrow(/both sides changed/);
+        expect(editedEntries(mine, old, mine)).toEqual([]);
     });
 });
 

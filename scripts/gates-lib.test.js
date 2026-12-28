@@ -119,6 +119,18 @@ describe('gates_write_stamp', { timeout: 60_000 }, () => {
         }
     });
 
+    it('keeps a quick pass apart from a full one', () => {
+        const { dir, run } = repo();
+        try {
+            const sha = run('git rev-parse HEAD').stdout.trim();
+            run(`. "${LIB}"; gates_write_stamp quick`);
+            expect(existsSync(join(dir, '.git', 'quick-passed', sha))).toBe(true);
+            expect(existsSync(join(dir, '.git', 'gates-passed'))).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('writes none when a tracked file is modified, and says so', () => {
         const { dir, run } = repo();
         try {
@@ -126,6 +138,29 @@ describe('gates_write_stamp', { timeout: 60_000 }, () => {
             const result = run(`. "${LIB}"; gates_write_stamp`);
             expect(result.stdout).toContain('no pass stamp written');
             expect(existsSync(join(dir, '.git', 'gates-passed'))).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('origin_repo', { timeout: 60_000 }, () => {
+    it('reads owner/name from every spelling of the origin address', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'origin-repo-')).replace(/\\/g, '/');
+        try {
+            sh(
+                'git init -q && git remote add origin x && git remote add upstream https://github.com/Up/stream.git',
+                dir
+            );
+            for (const url of [
+                'https://github.com/Own/Repo.git',
+                'https://github.com/Own/Repo',
+                'https://github.com/Own/Repo/',
+                'git@github.com:Own/Repo.git',
+            ]) {
+                const r = sh(`git remote set-url origin ${url}; . "${LIB}"; origin_repo`, dir);
+                expect(r.stdout.trim(), url).toBe('Own/Repo');
+            }
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
