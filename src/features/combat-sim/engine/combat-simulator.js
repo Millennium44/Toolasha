@@ -308,14 +308,6 @@ class CombatSimulator {
          * @type {number}
          */
         this.playerRespawnInterval = PLAYER_RESPAWN_INTERVAL;
-        /**
-         * Whether a respawning player keeps the buffs it died with, each running out on its own timer. The game
-         * developer's rule for the test server's 15 s respawn (2026-12-06 list, point 19); a live probe on
-         * 2026-12-07 confirmed full HP/MP and carried-over cooldowns there but could not see buffs. Off by
-         * default: the live server's 150 s wait outlasts every buff but a coffee, and its rule is unknown.
-         * @type {boolean}
-         */
-        this.keepBuffsOnRespawn = false;
         this.onProgress = onProgress;
         this.eventQueue = new EventQueue();
         this.simResult = new SimResult(zone, players.length);
@@ -936,25 +928,23 @@ class CombatSimulator {
         // and the only order that can be right. A player who died carrying a
         // transient stamina or intelligence buff (a coffee, a shrine tick, an
         // ally's aura) has a max raised by it; filling the pools before
-        // `clearBuffs` recomputes that max left them holding the BUFFED number
+        // the expired buffs are pruned left them holding the BUFFED number
         // against the unbuffed cap. Nothing clamps a pool downwards — `addHitpoints`
         // only ever tops up — so the surplus stayed until damage ate through it,
         // and a respawn quietly handed the build hitpoints and manapoints it does
         // not have. A debuff that lowered the max inverted it: the player came
         // back short of full.
         this._beginLife(respawningPlayer);
-        // Kept buffs still lapse on schedule: those that ran out while the player was down go now,
-        // and the rest get their expiry checks back, which the death swept off the queue
-        if (this.keepBuffsOnRespawn) {
-            respawningPlayer.removeExpiredBuffs(this.simulationTime);
-            this._rescheduleBuffExpirations(respawningPlayer);
-            // Statuses only: `clearCCs` would also reset `damageTaken` to the talisman share and
-            // drop a kept damage-taken debuff's share until some other buff change recomputed it
-            respawningPlayer.clearCCStatuses();
-        } else {
-            respawningPlayer.clearBuffs();
-            respawningPlayer.clearCCs();
-        }
+        // A respawn keeps the buffs the player died with, each on its own timer, on both servers. Live,
+        // 2026-12-28: three coffees drunk 48 s before a death were still running, with their first start time,
+        // after the 150 s wait. The test server's 15 s respawn follows the developer's rule of 2026-12-06.
+        // Those that ran out while the player was down go now, and the rest get their expiry checks back,
+        // which the death swept off the queue.
+        respawningPlayer.removeExpiredBuffs(this.simulationTime);
+        this._rescheduleBuffExpirations(respawningPlayer);
+        // Statuses only: `clearCCs` would also reset `damageTaken` to the talisman share and
+        // drop a kept damage-taken debuff's share until some other buff change recomputed it
+        respawningPlayer.clearCCStatuses();
         respawningPlayer.combatDetails.currentHitpoints = respawningPlayer.combatDetails.maxHitpoints;
         respawningPlayer.combatDetails.currentManapoints = respawningPlayer.combatDetails.maxManapoints;
         if (this.allPlayersDead) {

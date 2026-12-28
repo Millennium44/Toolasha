@@ -455,7 +455,6 @@ describe('a solo run, where every buff is the player own', () => {
         hero.extraBuffs = [];
         const sim = new CombatSimulator([hero], zone);
         if (testServer) {
-            sim.keepBuffsOnRespawn = true;
             sim.playerRespawnInterval = 15 * ONE_SECOND;
         }
         const result = sim.simulate(600 * ONE_SECOND);

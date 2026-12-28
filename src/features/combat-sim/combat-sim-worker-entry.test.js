@@ -20,7 +20,6 @@ const harness = vi.hoisted(() => ({
     trialCalls: [],
     players: [],
     respawnIntervals: [],
-    keepBuffs: [],
     credits: [],
 }));
 
@@ -58,7 +57,6 @@ vi.mock('./engine/combat-simulator.js', () => ({
     default: class {
         simulate() {
             harness.respawnIntervals.push(this.playerRespawnInterval);
-            harness.keepBuffs.push(this.keepBuffsOnRespawn);
             harness.credits.push(this.creditsDamage);
             if (harness.simulateThrows) throw new Error('a monster the engine could not build');
             return { encounters: 0 };
@@ -116,7 +114,6 @@ beforeEach(async () => {
     harness.trialCalls = [];
     harness.players = [];
     harness.respawnIntervals = [];
-    harness.keepBuffs = [];
     harness.credits = [];
     vi.stubGlobal('postMessage', (message) => harness.posted.push(message));
     vi.stubGlobal('onmessage', null);
@@ -163,14 +160,12 @@ describe('the player respawn a run asks for', () => {
         globalThis.onmessage(message);
         expect(harness.respawnIntervals).toEqual([15e9]);
         // The test server's respawn keeps the player's buffs too
-        expect(harness.keepBuffs).toEqual([true]);
     });
 
     test("is left to the engine's own when the message carries none", () => {
         globalThis.onmessage(startMessage(null));
         // The mock has no default of its own, so an untouched simulator reads undefined here
         expect(harness.respawnIntervals).toEqual([undefined]);
-        expect(harness.keepBuffs).toEqual([undefined]);
     });
 });
 

@@ -2798,11 +2798,11 @@ describe('a respawn fills the pools the build actually has', () => {
         return { sim, player };
     }
 
-    test('a stamina buff that dies with the player does not come back as spare hitpoints', () => {
+    test('a stamina buff that ran out during the wait does not come back as spare hitpoints', () => {
         // Stamina level is what maxHitpoints is computed from, so a stamina
-        // coffee is the everyday version of this: die with one running and the
-        // old order handed the respawn the coffee's hitpoints without the coffee.
-        const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
+        // coffee is the everyday version of this: die with one that lapses during the
+        // wait and the old order handed the respawn its hitpoints without the coffee.
+        const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 100 * ONE_SECOND);
         const buffedMax = player.combatDetails.maxHitpoints;
 
         sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
@@ -2811,8 +2811,8 @@ describe('a respawn fills the pools the build actually has', () => {
         expect(player.combatDetails.currentHitpoints).toBe(player.combatDetails.maxHitpoints);
     });
 
-    test('an intelligence buff does not come back as spare manapoints', () => {
-        const { sim, player } = downedWithBuff('/buff_types/intelligence_level', 0.5);
+    test('an intelligence buff that ran out during the wait does not come back as spare manapoints', () => {
+        const { sim, player } = downedWithBuff('/buff_types/intelligence_level', 0.5, 100 * ONE_SECOND);
         const buffedMax = player.combatDetails.maxManapoints;
 
         sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
@@ -2821,11 +2821,11 @@ describe('a respawn fills the pools the build actually has', () => {
         expect(player.combatDetails.currentManapoints).toBe(player.combatDetails.maxManapoints);
     });
 
-    test('a debuff that dies with the player does not leave the respawn short', () => {
+    test('a debuff that ran out during the wait does not leave the respawn short', () => {
         // The same ordering, the other way round: clearing a stamina DEBUFF
         // raises the maximum, and filling first left the player standing up at
         // less than full.
-        const { sim, player } = downedWithBuff('/buff_types/stamina_level', -0.3);
+        const { sim, player } = downedWithBuff('/buff_types/stamina_level', -0.3, 100 * ONE_SECOND);
         const debuffedMax = player.combatDetails.maxHitpoints;
 
         sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
@@ -2834,11 +2834,10 @@ describe('a respawn fills the pools the build actually has', () => {
         expect(player.combatDetails.currentHitpoints).toBe(player.combatDetails.maxHitpoints);
     });
 
-    describe("the test server's respawn keeps buffs (keepBuffsOnRespawn)", () => {
+    describe('a respawn keeps the buffs still running', () => {
         test('a buff still running comes back with the player, and the pool fills to the buffed max', () => {
             const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
             const buffedMax = player.combatDetails.maxHitpoints;
-            sim.keepBuffsOnRespawn = true;
 
             sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
 
@@ -2850,7 +2849,6 @@ describe('a respawn fills the pools the build actually has', () => {
         test('a buff that ran out while the player was down is gone at the respawn', () => {
             const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 100 * ONE_SECOND);
             const buffedMax = player.combatDetails.maxHitpoints;
-            sim.keepBuffsOnRespawn = true;
 
             sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
 
@@ -2861,7 +2859,6 @@ describe('a respawn fills the pools the build actually has', () => {
 
         test('a kept buff still lapses on time: dying swept its expiry check, the respawn re-arms it', () => {
             const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 200 * ONE_SECOND);
-            sim.keepBuffsOnRespawn = true;
             // What the death did: every queued event of the player's is gone
             sim.eventQueue.clearEventsForUnit(player);
 
@@ -2894,7 +2891,6 @@ describe('a respawn fills the pools the build actually has', () => {
                 },
                 0
             );
-            sim.keepBuffsOnRespawn = true;
 
             sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
 
@@ -2902,34 +2898,20 @@ describe('a respawn fills the pools the build actually has', () => {
             expect(player.combatDetails.combatStats.damageTaken).toBeCloseTo(player.talismanDamageTaken + 0.1, 10);
         });
 
-        test('without keepBuffsOnRespawn the damage-taken debuff goes with the death', () => {
-            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0);
-            player.addBuff(
-                {
-                    uniqueHrid: '/buff_uniques/fixture_damage_taken',
-                    typeHrid: '/buff_types/damage_taken',
-                    ratioBoost: 0,
-                    ratioBoostLevelBonus: 0,
-                    flatBoost: 0.1,
-                    flatBoostLevelBonus: 0,
-                    startTime: 0,
-                    duration: 600 * ONE_SECOND,
-                },
-                0
-            );
-            expect(player.combatDetails.combatStats.damageTaken).toBeCloseTo(player.talismanDamageTaken + 0.1, 10);
+        test('Fury stacks that ran out during the wait do not come back, and a new streak expires again', () => {
+            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5, 200 * ONE_SECOND);
+            player.furyAmount = 5;
+            player.furyExpireTime = 15 * ONE_SECOND;
+            player.updateFuryBuffs(5, 0.03, 0, 15 * ONE_SECOND);
+            sim.eventQueue.clearEventsForUnit(player);
 
             sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
 
-            expect(player.combatBuffs['/buff_uniques/fixture_damage_taken']).toBeUndefined();
-            expect(player.combatDetails.combatStats.damageTaken).toBe(player.talismanDamageTaken);
-        });
-
-        test("off by default: the live server's respawn clears the buff", () => {
-            const { sim, player } = downedWithBuff('/buff_types/stamina_level', 0.5);
-            expect(sim.keepBuffsOnRespawn).toBe(false);
-            sim.processPlayerRespawnEvent(new PlayerRespawnEvent(sim.simulationTime, player.hrid));
-            expect(player.combatBuffs['/buff_uniques/fixture_respawn']).toBeUndefined();
+            expect(player.furyAmount).toBe(0);
+            expect(player.combatBuffs['/buff_uniques/fury_damage']).toBeUndefined();
+            sim._processFuryUpdate(player, true);
+            expect(player.furyAmount).toBe(1);
+            expect(player.furyExpirationEvent._heapIndex).toBeGreaterThanOrEqual(0);
         });
     });
 });
