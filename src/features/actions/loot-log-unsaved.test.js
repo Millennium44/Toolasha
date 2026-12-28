@@ -20,7 +20,6 @@ const game = vi.hoisted(() => ({
     failWrites: false,
     gate: null,
     updates: 0,
-    history: [],
     fromInitialized: true,
 }));
 
@@ -48,6 +47,14 @@ vi.mock('../../core/websocket.js', () => ({
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        get: async (key, _store, fallback) => (game.store.has(key) ? structuredClone(game.store.get(key)) : fallback),
+        set: async (key, value) => {
+            game.store.set(key, structuredClone(value));
+            return true;
+        },
+        delete: async (key) => game.store.delete(key),
+        getMany: async (keys) => new Map(keys.map((key) => [key, structuredClone(game.store.get(key) ?? null)])),
+        tryGetAllKeys: async () => [...game.store.keys()],
         isQuotaExceeded: () => game.quota,
         onWrite: (fn) => {
             game.writeListeners.add(fn);
@@ -65,14 +72,17 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
-vi.mock('./loot-log-history.js', () => ({
-    default: { getHistoricalEntries: vi.fn(async () => game.history) },
-}));
-
 import domObserver from '../../core/dom-observer.js';
 import lootLogUnsaved, { hoverText } from './loot-log-unsaved.js';
+import lootLogHistory from './loot-log-history.js';
 
 const KEY = 'toolasha_local_lootLogUnsaved_c1';
+const HOUR_KEY = 'lootLogRec_c1_2026-12-27T10';
+/** What a sync pull does: the rows are on disk, then the commit is announced */
+function pull(rows, key = HOUR_KEY) {
+    game.store.set(key, rows);
+    storageWrite({ storeName: 'lootLogHistory', keys: [key], origin: 'commit' });
+}
 const START = Date.parse('2026-12-27T10:00:00.000Z');
 
 /** An action as the queue carries it */
@@ -104,9 +114,13 @@ const row = (id, start, end = start) => ({
 
 const navLink = (icon, label, extra = '') => `
     <div class="NavigationBar_navigationLink__3eAHA ${extra}">
-        <div class="NavigationBar_contentContainer__1x6WS">
+        <div class="NavigationBar_nav__3uuUl">
             <svg><use href="/static/media/misc_sprite.svg#${icon}"></use></svg>
-            <div class="NavigationBar_textContainer__7TdaI"><span class="NavigationBar_label__1uH-y">${label}</span></div>
+            <div class="NavigationBar_contentContainer__1x6WS">
+                <div class="NavigationBar_textContainer__7TdaI">
+                    <span class="NavigationBar_label__1uH-y">${label}</span>
+                </div>
+            </div>
         </div>
     </div>`;
 
@@ -153,7 +167,6 @@ beforeEach(() => {
         failWrites: false,
         gate: null,
         updates: 0,
-        history: [],
         fromInitialized: true,
     });
     game.store.clear();
@@ -178,7 +191,7 @@ describe('counting runs', () => {
         expect(badge().title).toBe('At least 1 run since counting started.');
         // Found by icon, under a Chinese label, after the label
         expect(badge().parentElement.className).toContain('NavigationBar_textContainer');
-        expect(badge().parentElement.textContent).toBe('掉落与经验记录1');
+        expect(badge().previousElementSibling.textContent).toBe('掉落与经验记录');
         expect(badges()).toHaveLength(1);
     });
 
@@ -243,12 +256,12 @@ describe('counting runs', () => {
         expect(badge().classList.contains('mwi-loot-unsaved-warn')).toBe(false);
         await run(115);
         expect(badge().classList.contains('mwi-loot-unsaved-warn')).toBe(true);
-        expect(badge().title).not.toContain('already lost');
+        expect(badge().title).not.toContain('be lost');
         for (let i = 16; i <= 25; i += 1) await run(100 + i);
         expect(badge().textContent).toBe('20+');
         expect(badge().title).toBe(
-            'At least 20 runs since counting started. The game keeps only the last 20, so older ones are ' +
-                'already lost. Open this to save the rest.'
+            'At least 20 runs since counting started. The game keeps only the last 20, so older ones may ' +
+                'already be lost. Open this to save the rest.'
         );
         expect(game.store.get(KEY).starts).toHaveLength(20);
     });
@@ -263,6 +276,58 @@ describe('counting runs', () => {
         await run(103);
         expect(badge().textContent).toBe('3');
         expect(game.store.get(KEY).starts).toHaveLength(3);
+    });
+});
+
+describe('a record that cannot be read at login', () => {
+    const stored = () => ({
+        runId: '100',
+        runAt: START - 5000,
+        queue: ['100'],
+        starts: Array.from({ length: 18 }, (_, i) => START - 20_000 + i),
+        savedThrough: START - 30_000,
+        opened: true,
+    });
+
+    test('loses nothing, and the queue is still compared once it can be', async () => {
+        game.store.set(KEY, stored());
+        game.failWrites = true;
+        game.actions = [action(101, 1)];
+        await start();
+        await run(102);
+        expect(game.store.get(KEY).starts).toHaveLength(18);
+        game.failWrites = false;
+        await run(103);
+        expect(game.store.get(KEY).starts).toHaveLength(20);
+        expect(game.store.get(KEY)).toMatchObject({ runId: '103', queue: ['103'] });
+        expect(badge().textContent).toBe('20+');
+    });
+
+    test('tries again by itself', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        game.store.set(KEY, stored());
+        game.failWrites = true;
+        await lootLogUnsaved.initialize();
+        expect(badge()).toBeNull();
+        game.failWrites = false;
+        await vi.advanceTimersByTimeAsync(2000);
+        await lootLogUnsaved.session.chain;
+        expect(badge().textContent).toBe('18');
+    });
+});
+
+describe('a requeued action', () => {
+    test('that hands the front over with only a completed message is counted, both ways', async () => {
+        await start();
+        const tick = async (id, ordinal) => {
+            game.actions = [action(100, id === 100 ? ordinal : 1), action(200, id === 200 ? ordinal : 2)];
+            emit('action_completed', { endCharacterAction: action(id, ordinal) });
+            await flush();
+        };
+        await tick(100, 3);
+        expect(badge().textContent).toBe('1');
+        await tick(200, 4);
+        expect(badge().textContent).toBe('2');
     });
 });
 
@@ -333,6 +398,7 @@ describe('reloads, characters, other tabs and devices', () => {
         vi.setSystemTime(Date.now() + 3_600_000);
         await start();
         expect(badge().textContent).toBe('4');
+        expect(badge().title).toBe('About 4 runs since counting started.');
         game.listeners.get('character_initialized').forEach((fn) => fn({}));
         await flush();
         expect(badge().textContent).toBe('4');
@@ -345,8 +411,7 @@ describe('reloads, characters, other tabs and devices', () => {
         await flush();
         vi.setSystemTime(Date.now() - 55_000);
         await run(101);
-        game.history = [serverAhead];
-        storageWrite({ storeName: 'lootLogHistory', keys: ['lootLogRec_c1_2026-12-27T10'], origin: 'commit' });
+        pull([serverAhead]);
         await flush();
         expect(badge().textContent).toBe('1');
     });
@@ -402,26 +467,22 @@ describe('reloads, characters, other tabs and devices', () => {
         for (let i = 3; i <= 14; i += 1) await run(100 + i);
         expect(badge().textContent).toBe('14');
 
-        game.history = [row(102, openedElsewhere - 90_000, openedElsewhere)];
-        storageWrite({
-            storeName: 'lootLogHistory',
-            keys: ['lootLogRec_c1_2026-12-27T10'],
-            origin: 'commit',
-        });
+        // The history store has its own copy in memory, read before the pull
+        await lootLogHistory.getHistoricalEntries(new Set());
+        pull([row(102, openedElsewhere - 90_000, openedElsewhere)]);
         await flush();
         expect(badge().textContent).toBe('12');
         expect(badge().title).toBe('At least 12 runs since you last opened this.');
     });
 
     test('old history, or a pull for another character, clears nothing', async () => {
-        game.history = [row(1, START - 86_400_000)];
+        game.store.set('lootLogRec_c1_2026-12-26T10', [row(1, START - 86_400_000)]);
         await start();
         await run(101);
         expect(badge().textContent).toBe('1');
         expect(badge().title).toContain('since counting started');
 
-        game.history = [row(5, Date.now() + 1000)];
-        storageWrite({ storeName: 'lootLogHistory', keys: ['lootLogRec_c2_2026-12-27T10'], origin: 'remote' });
+        pull([row(5, Date.now() + 1000)], 'lootLogRec_c2_2026-12-27T10');
         await flush();
         expect(badge().textContent).toBe('1');
     });
@@ -430,7 +491,7 @@ describe('reloads, characters, other tabs and devices', () => {
         await start();
         await run(101);
         lootLogUnsaved.disable();
-        game.history = [row(101, Date.now() + 5000)];
+        game.store.set(HOUR_KEY, [row(101, Date.now() + 5000)]);
         vi.setSystemTime(Date.now() + 60_000);
         await start();
         expect(badge()).toBeNull();

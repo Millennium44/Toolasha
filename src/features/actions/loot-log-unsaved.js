@@ -40,6 +40,8 @@ const STYLE_ID = 'mwi-loot-unsaved-style';
 const LINK_SELECTOR = '[class*="NavigationBar_navigationLink__"]';
 /** A saved row's `endTime` can trail the start we watched for it by the message's delay */
 const EVIDENCE_TOLERANCE_MS = 2000;
+/** Waits before trying a change again when the record has never been read; the last one repeats */
+const RETRY_DELAYS_MS = [2000, 10000, 60000];
 
 const CSS = `
     .${BADGE_CLASS} {
@@ -70,6 +72,7 @@ function readRecord(value) {
         runAt: Number(value.runAt) || 0,
         queue: Array.isArray(value.queue) ? value.queue.map(String) : [],
         starts: value.starts.filter(Number.isFinite),
+        guessed: Array.isArray(value.guessed) ? value.guessed.filter(Number.isFinite) : [],
         savedThrough: Number(value.savedThrough) || 0,
         opened: Boolean(value.opened),
     };
@@ -86,14 +89,16 @@ function mergeRecords(stored, held) {
     if (!stored || !held) return stored || held;
     const savedThrough = Math.max(stored.savedThrough, held.savedThrough);
     const latest = held.runAt > stored.runAt ? held : stored;
+    const starts = [...new Set([...stored.starts, ...held.starts])]
+        .filter((t) => t > savedThrough)
+        .sort((a, b) => a - b)
+        .slice(-GAME_LOG_ROWS);
     return {
         runId: latest.runId,
         runAt: latest.runAt,
         queue: latest.queue,
-        starts: [...new Set([...stored.starts, ...held.starts])]
-            .filter((t) => t > savedThrough)
-            .sort((a, b) => a - b)
-            .slice(-GAME_LOG_ROWS),
+        starts,
+        guessed: [...new Set([...stored.guessed, ...held.guessed])].filter((t) => starts.includes(t)),
         savedThrough,
         opened: stored.opened || held.opened,
     };
@@ -114,16 +119,21 @@ function noteQueue({ id, queue }, at, unwatched) {
         if (!switched && queue.join() === record.queue.join()) return record;
 
         const starts = [...record.starts];
+        const guessed = [...record.guessed];
         for (let i = 0; i < gone + (switched ? 1 : 0); i += 1) {
             // Strictly later than everything already there, so a clock that stepped back cannot lose a start
             starts.push(Math.max(at, record.savedThrough + 1, (starts.at(-1) ?? 0) + 1));
+            // Only that the id left the queue, not that anyone saw it run: the hover says "about"
+            if (i < gone) guessed.push(starts.at(-1));
         }
+        const kept = starts.slice(-GAME_LOG_ROWS);
         return {
             ...record,
             runId: switched ? id : record.runId,
             runAt: at,
             queue,
-            starts: starts.slice(-GAME_LOG_ROWS),
+            starts: kept,
+            guessed: guessed.filter((t) => kept.includes(t)),
         };
     };
 }
@@ -139,20 +149,22 @@ function savedUpTo(through, record) {
         savedThrough: Math.max(record.savedThrough, through),
         opened: true,
         starts: record.starts.filter((t) => t > through),
+        guessed: record.guessed.filter((t) => t > through),
     };
 }
 
 /**
  * @param {number} count - Runs started since the log was last saved
  * @param {boolean} opened - Whether it has been opened while counting
+ * @param {boolean} [estimated] - Whether any of them is inferred from an id having left the queue
  * @returns {string} The badge's hover text
  */
-export function hoverText(count, opened) {
+export function hoverText(count, opened, estimated = false) {
     const since = opened ? 'since you last opened this' : 'since counting started';
-    const text = `At least ${count} ${count === 1 ? 'run' : 'runs'} ${since}.`;
+    const text = `${estimated ? 'About' : 'At least'} ${count} ${count === 1 ? 'run' : 'runs'} ${since}.`;
     if (count < GAME_LOG_ROWS) return text;
     return (
-        `${text} The game keeps only the last ${GAME_LOG_ROWS}, so older ones are already lost. ` +
+        `${text} The game keeps only the last ${GAME_LOG_ROWS}, so older ones may already be lost. ` +
         'Open this to save the rest.'
     );
 }
@@ -201,6 +213,10 @@ const lootLogUnsaved = {
             record: null,
             seenId: null,
             seenQueue: '',
+            seenOrdinal: undefined,
+            pending: [],
+            retry: null,
+            failures: 0,
             chain: Promise.resolve(),
             checkQueued: false,
             unregister: [],
@@ -224,10 +240,14 @@ const lootLogUnsaved = {
             session.unregister.push(() => dataManager.off(event, handler));
         };
         onData('actions_updated', () => this._noteRunningNow(session));
-        // Every second in a fight, so the running action's own tick ends at one comparison
+        // Every second in a fight, so the running action's own tick ends at two comparisons. A moved ordinal means
+        // it was requeued, which can hand the front to another action with no other message
         onData('action_completed', (data) => {
-            const id = data?.endCharacterAction?.id;
-            if (id != null && String(id) === session.seenId) return;
+            const action = data?.endCharacterAction;
+            if (action?.id != null && String(action.id) === session.seenId && action.ordinal === session.seenOrdinal) {
+                return;
+            }
+            session.seenOrdinal = action?.ordinal;
             this._noteRunningNow(session);
         });
         // A reconnect: the queue may have moved while the socket was away, and another tab may have written
@@ -339,9 +359,9 @@ const lootLogUnsaved = {
         session.checkQueued = true;
         this._queue(session, async () => {
             session.checkQueued = false;
-            // Nothing to drop, so the stored history (up to 2,000 entries) is not read for it
+            // Nothing to drop, so the stored history is not read for it
             if (!this._isCurrent(session) || !session.record?.starts.length) return;
-            const entries = await lootLogHistory.getHistoricalEntries(new Set());
+            const entries = await lootLogHistory.newestStoredEntries(session.charId);
             if (!this._isCurrent(session)) return;
             const newest = newestStamp(entries);
             if (!(newest > session.record.savedThrough)) return;
@@ -371,12 +391,18 @@ const lootLogUnsaved = {
 
     /**
      * One change in one transaction, so two tabs cannot count one start twice or lose an opening. A write that fails
-     * still moves this tab's copy, which is merged back in next time.
+     * still moves this tab's copy, which is merged back in next time. Until the record has been read there is no
+     * copy to move: the change waits and is applied to the stored record, never to an empty one in its place.
      * @private
      */
     async _write(session, change, first = { runId: null, runAt: 0, queue: [] }) {
         const fresh = { ...first, starts: [], savedThrough: first.runAt, opened: false };
-        const next = (stored) => change(mergeRecords(readRecord(stored), session.record) ?? fresh);
+        const batch = [...session.pending, { change, fresh }];
+        const next = (stored) =>
+            batch.reduce(
+                (record, waiting) => waiting.change(record),
+                mergeRecords(readRecord(stored), session.record) ?? batch[0].fresh
+            );
         const result = await storage.update(
             session.key,
             (stored) => {
@@ -385,8 +411,32 @@ const lootLogUnsaved = {
             },
             'settings'
         );
-        session.record = (result && readRecord(result.value)) || next(undefined);
+        if (result) {
+            const waited = session.pending.length > 0;
+            session.record = readRecord(result.value) || next(undefined);
+            session.pending = [];
+            session.failures = 0;
+            clearTimeout(session.retry);
+            session.retry = null;
+            if (waited) this._checkHistory(session);
+        } else if (session.record) {
+            session.record = next(undefined);
+        } else {
+            session.pending = batch;
+            this._retryLater(session);
+        }
         this._draw(session);
+    },
+
+    /** @private */
+    _retryLater(session) {
+        if (session.retry || this.session !== session) return;
+        const delay = RETRY_DELAYS_MS[Math.min(session.failures, RETRY_DELAYS_MS.length - 1)];
+        session.failures += 1;
+        session.retry = setTimeout(() => {
+            session.retry = null;
+            if (this._isCurrent(session)) this._apply(session, (record) => record, readQueue());
+        }, delay);
     },
 
     /**
@@ -403,6 +453,7 @@ const lootLogUnsaved = {
         }
 
         const count = session.record?.starts.length ?? 0;
+        const estimated = Boolean(session.record?.guessed.length);
         for (const link of document.querySelectorAll(LINK_SELECTOR)) {
             const isLootLog = Boolean(getIconHref(link, '#loot_tracker'));
             let badge = link.querySelector(`.${BADGE_CLASS}`);
@@ -428,7 +479,7 @@ const lootLogUnsaved = {
             }
             const text = count >= GAME_LOG_ROWS ? `${GAME_LOG_ROWS}+` : String(count);
             if (badge.textContent !== text) badge.textContent = text;
-            const title = hoverText(count, session.record.opened);
+            const title = hoverText(count, session.record.opened, estimated);
             if (badge.title !== title) badge.title = title;
             badge.classList.toggle('mwi-loot-unsaved-warn', count >= WARN_AT);
         }
@@ -438,6 +489,7 @@ const lootLogUnsaved = {
         const session = this.session;
         if (!session) return;
         this.session = null;
+        clearTimeout(session.retry);
         session.unregister.forEach((fn) => fn());
         session.watched.forEach((unwatch) => unwatch());
         session.watched.clear();

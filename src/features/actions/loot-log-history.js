@@ -501,6 +501,20 @@ class LootLogHistory {
     }
 
     /**
+     * The entries of the newest stored hour, read from storage and not from memory: a sync pull (in this tab or
+     * another) writes disk first, and only the newest hour is needed to know how far the saved log reaches.
+     * @param {string} charId - Whose history
+     * @returns {Promise<Array>} Those entries; empty when there are none or they cannot be read
+     */
+    async newestStoredEntries(charId) {
+        const keys = await storage.tryGetAllKeys(STORE_NAME);
+        const newest = recordKeysFor(keys || [], RECORD_PREFIX, charId).at(-1);
+        // A history not yet split into hour records is still the one legacy array
+        const stored = await storage.get(newest ?? `lootLog_${charId}`, STORE_NAME, []);
+        return Array.isArray(stored) ? stored : [];
+    }
+
+    /**
      * Delete this character's stored loot log.
      * @returns {Promise<boolean>} Whether the history is gone; false when the
      *   store could not be listed and the records are therefore still on disk,
