@@ -418,10 +418,38 @@ describe('runs that complete nothing', () => {
         expect(badge().textContent).toBe('2');
     });
 
-    test('a resumed run with no new completion stays', async () => {
+    test('a resumed run with no new completion is taken back: cancelling twice leaves the one running', async () => {
         await queue(milk(101, 4));
+        openLog([row(101, Date.now())]);
+        await flush();
+        for (const other of [102, 103]) {
+            await queue(milk(other, 0, { ordinal: 0 }), milk(101, 4));
+            await queue(milk(101, 4));
+        }
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a resumed run with one completion stays', async () => {
+        await queue(milk(101, 4));
+        emit('action_completed', { endCharacterAction: milk(101, 5) });
         await queue();
         expect(badge().textContent).toBe('1');
+    });
+
+    test('a resumed run whose count could not be read stays', async () => {
+        await queue(milk(101, null));
+        await queue();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a run first seen through its own completion stays', async () => {
+        await queue(milk(101, 4));
+        emit('action_completed', { endCharacterAction: milk(101, 5) });
+        game.actions = [milk(102, 1)];
+        emit('action_completed', { endCharacterAction: milk(102, 1) });
+        await flush();
+        await queue();
+        expect(badge().textContent).toBe('2');
     });
 
     test.each(['/actions/combat/fly', '/actions/labyrinth/explore'])('a %s run with none seen stays', async (hrid) => {

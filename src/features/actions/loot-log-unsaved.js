@@ -11,9 +11,10 @@
  * hover says "at least". The queued ids are kept too: one that left the queue while nothing was listening is counted,
  * since a queue that drained with the page closed would otherwise count as one run or none.
  *
- * A run that ends with no completed action leaves no row. So a skilling run this tab watched from a count of 0 is
- * counted when it starts and taken back if it stops running without a completion. Combat, dungeon and labyrinth
- * completions were not measured, and a resumed or unwatched run's are unknown: those stay counted.
+ * A run that ends with no completed action leaves no row. So a skilling run this tab watched start or resume is
+ * counted then, and taken back if it stops running with its count where it was and no completion seen. Combat,
+ * dungeon and labyrinth completions were not measured, and an unwatched run's or an unreadable count is unknown:
+ * those stay counted.
  *
  * The record keeps the start times rather than a number, because another device can prove an opening that happened
  * hours ago (its saved rows arrive by sync): only the starts that log had seen are dropped. It is device-local
@@ -306,7 +307,7 @@ const lootLogUnsaved = {
                 return;
             }
             session.seenOrdinal = action?.ordinal;
-            this._noteRunningNow(session);
+            this._noteRunningNow(session, false, String(action?.id));
         });
         // A reconnect: the queue may have moved while the socket was away, and another tab may have written
         onData('character_initialized', () => {
@@ -343,9 +344,10 @@ const lootLogUnsaved = {
      * @param {Object} session - The session
      * @param {boolean} [unwatched] - At start-up and on a reconnect: compare with the stored record whatever this
      *   tab has seen, and count what left the queue
+     * @param {string} [completedId] - The action whose completion brought us here
      * @private
      */
-    _noteRunningNow(session, unwatched = false) {
+    _noteRunningNow(session, unwatched = false, completedId = undefined) {
         if (!this._isCurrent(session)) return;
         const now = readQueue();
         const seen = (now.id === null || now.id === session.seenId) && now.queue.join() === session.seenQueue;
@@ -358,13 +360,17 @@ const lootLogUnsaved = {
         if (session.tentative && session.tentative.id !== now.id) {
             // One still queued says itself whether it completed anything
             const queued = find(session.tentative.id);
-            if (!queued || queued.currentCount === 0) ended = session.tentative;
+            if (!queued || queued.currentCount === session.tentative.count) ended = session.tentative;
             session.tentative = null;
         }
         const running = !unwatched && now.id !== null ? find(now.id) : null;
+        // Seen first through its own completion, it has a row already: its count includes that one
         const watched =
-            running?.currentCount === 0 && !KEEP_ALWAYS.some((prefix) => String(running.actionHrid).startsWith(prefix));
-        const started = watched && session.tentative?.id !== now.id ? { id: now.id, t: null } : null;
+            Number.isFinite(running?.currentCount) &&
+            now.id !== completedId &&
+            !KEEP_ALWAYS.some((prefix) => String(running.actionHrid).startsWith(prefix));
+        const started =
+            watched && session.tentative?.id !== now.id ? { id: now.id, count: running.currentCount, t: null } : null;
         if (started) session.tentative = started;
 
         const note = noteQueue(now, serverNow(), unwatched);
