@@ -1,5 +1,5 @@
 /**
- * "Best build for this fight", at the foot of the Combat Sim's Upgrades tab: a search over the whole build for the
+ * "Best build for this fight", at the foot of the Combat Sim's Upgrade tab: a search over the whole build for the
  * fight, objective and budget of that tab.
  *
  * The search is `build-search-runner.js` on the moves of `build-moves.js`. This module reads the character, hands it
@@ -29,8 +29,16 @@ import { toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { getCustomPriceOverridesAsync } from '../settings/custom-price-overrides.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
+import { createTalismanOwnership, talismanChanges, talismanSharedWith } from './build-moves-talismans.js';
 import { bookOf, booksPrice, buildMoves, listedPrice } from './build-moves.js';
-import { BUILD_SEARCH_SIZES, bestSingleRow, runBuildSearch, todaysPlanStart } from './build-search-runner.js';
+import {
+    BUILD_SEARCH_SIZES,
+    BUILD_VERIFY,
+    bestSingleRow,
+    runBuildSearch,
+    todaysPlanStart,
+} from './build-search-runner.js';
+import { EXTRAS_SHARE } from './build-search.js';
 import {
     buildGameDataPayload,
     buildPlayerDTO,
@@ -54,6 +62,8 @@ import {
     titled,
 } from './leveling-route-combat-ui.js';
 import { heldCopies } from './self-enhance-ladder.js';
+import { talismanListSignature } from './sim-talisman-edit.js';
+import { linesText } from './talisman-upgrade-candidates.js';
 import {
     applyCandidateToDTO,
     basketAsBuild,
@@ -68,8 +78,32 @@ const COMBAT = '/action_types/combat';
 /** `toolasha_local_` keys stay on this device: see `sync-payload.js` */
 export const BEST_BUILD_KEY = 'toolasha_local_combatBestBuild';
 export const BEST_BUILD_INPUTS_KEY = 'toolasha_local_combatBestBuildInputs';
-/** 1 kept today's plan at its cost less what selling the old gear brings, and never left the test server */
+/** Of the two pickers' record */
 const VERSION = 2;
+/**
+ * Of the kept answers. The store is 3 while any of them changes a talisman or the belt, which a build reading 2 would
+ * load without
+ * listing (it then ignores them all, and does not write over them), else 2. 1 kept today's plan at its cost less the
+ * resale, and never left the test server.
+ */
+const ANSWER_VERSION = 3;
+const READABLE_ANSWERS = [2, ANSWER_VERSION];
+/** Why not one talisman or belt change was simulated, for the card */
+const UNTRIED = Object.freeze({
+    none: 'there was no change to make',
+    cost: 'every change to the answer above is over the budget or has a part with no price',
+    time: 'there was no time',
+    sims: 'none of the changes could be simulated',
+    failed: 'that part of the search failed',
+});
+/** What the answer shows, in the objective's unit */
+const shownFigure = (record) => record.figures?.[record.shown]?.figure;
+const beltOf = (build) => {
+    const belt = build.equipment?.['/equipment_types/belt'];
+    return belt?.hrid ? `${belt.hrid}+${belt.enhancementLevel || 0}` : '';
+};
+const changesTalismans = ({ base, build }) =>
+    talismanListSignature(base.talismans) !== talismanListSignature(build.talismans) || beltOf(base) !== beltOf(build);
 /** Fights whose last answer is kept */
 const KEPT_FIGHTS = 12;
 /** A figure of a kept answer that today's prices would move by more than this share makes it out of date */
@@ -151,9 +185,10 @@ function triggerText(entry, before) {
  * @param {Object} to - The build shown
  * @param {Array<Object>} [bought] - `explainCost(to).lines`
  * @param {Array<{hrid: string, level: number, names: string[]}>} [sharedWith] - The other combat loadouts a piece is in
+ * @param {Array<{sig: string, names: string[]}>} [talismanShared] - The same for talismans
  * @returns {Array<{hrid: string|null, text: string}>}
  */
-export function buildChanges(from, to, bought = [], sharedWith = []) {
+export function buildChanges(from, to, bought = [], sharedWith = [], talismanShared = []) {
     const changes = [];
     const price = (hrid, level) => bought.find((line) => line.hrid === hrid && line.level === level);
     const say = (hrid, text) => changes.push({ hrid, text });
@@ -179,6 +214,7 @@ export function buildChanges(from, to, bought = [], sharedWith = []) {
             : `you have it${shared ? `, also worn by ${names(shared.names)}` : ''}`;
         say(now.hrid, `${label}: ${pieceText(was)} → ${pieceText(now)} (${source})`);
     }
+    for (const text of talismanChanges(from, to, gameData(), talismanShared)) say(null, text);
 
     for (const [field, nameOf, labelOf] of [
         ['abilities', abilityName, (i) => ABILITY_LABELS[i] || `Ability ${i}`],
@@ -222,9 +258,12 @@ function verdictText(record) {
             }
             return `Today's plan is the best found: the search found nothing clearly better.${more}`;
         case 'no-moves':
-            return record.mode === 'owned'
-                ? 'Nothing to try: you have no other gear, ability, food or coffee for this fight.'
-                : 'Nothing to try: nothing else for this fight is on the market within your budget.';
+            // Where talismans were tried there was something to try after all: the line below
+            if (!record.talismansSearched)
+                return record.mode === 'owned'
+                    ? 'Nothing to try: you have no other gear, ability, food or coffee for this fight.'
+                    : 'Nothing to try: nothing else for this fight is on the market within your budget.';
+        // falls through
         default:
             return record.notWorn
                 ? `Nothing clearly better than ${record.baseName} was found.${more}`
@@ -293,7 +332,7 @@ export function answerLines(record, stale = []) {
         const changes =
             shown === 'plan' && !record.plan.priced
                 ? record.plan.picks.map(({ hrid, text, cost }) => ({ hrid, text: `${text} (${costText(cost)})` }))
-                : buildChanges(record.base, record.build, record.bought, record.sharedWith);
+                : buildChanges(record.base, record.build, record.bought, record.sharedWith, record.talismanSharedWith);
         add('heading', changes.length === 1 ? 'What changes (1 slot)' : `What changes (${changes.length} slots)`);
         for (const change of changes) add('change', change.text, change.hrid);
     }
@@ -310,7 +349,22 @@ export function answerLines(record, stale = []) {
     if (record.mode === 'budget' && !record.ironCow) {
         add('note', 'Bought gear is priced at levels listed on the market. Enhancing a piece yourself is not priced.');
     }
-    add('note', 'Your belt, talismans, house rooms and shrines are taken as they are.');
+    if (record.talismansSearched) {
+        const belts = record.mode === 'budget' ? 'belts you have or the market lists' : 'belts you have';
+        add('note', `Tried: ${belts}, and the talismans you have. No talisman is rerolled or bought.`);
+        if (record.leftOut > 0) {
+            const many = record.leftOut === 1 ? 'change was' : 'changes were';
+            add('note', `${record.leftOut.toLocaleString()} talisman and belt ${many} left out: there was no time.`);
+        }
+        add('note', 'Your house rooms and shrines are taken as they are.');
+    } else {
+        if (record.extrasStopped) {
+            add('note', 'Stopped before your talismans and belts were tried. The answer above was already checked.');
+        } else if (Object.hasOwn(UNTRIED, record.untried || '')) {
+            add('note', `Your talismans and belts were not tried: ${UNTRIED[record.untried]}.`);
+        }
+        add('note', 'Your belt, talismans, house rooms and shrines are taken as they are.');
+    }
     return lines;
 }
 
@@ -337,6 +391,14 @@ const isTrigger = (row) =>
     isText(row.comparatorHrid) &&
     (row.value == null || Number.isFinite(row.value));
 
+/** Talismans a build may carry: none, or records with a slot and readable lines */
+const isTalismans = (list) =>
+    list === undefined ||
+    isList(
+        list,
+        (t) => Number.isInteger(t?.slotIndex) && isList(t.modifiers, (m) => isText(m?.hrid) && Number.isFinite(m.grade))
+    );
+
 /** A build whose every piece, ability, food and coffee the game knows, with levels and triggers that can be read */
 function isBuild(build, data) {
     const plain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -345,6 +407,7 @@ function isBuild(build, data) {
     const level = (value) => value == null || (Number.isInteger(value) && value >= 0);
     const armed = (entry) => entry?.triggers == null || isList(entry.triggers, isTrigger);
     return (
+        isTalismans(build.talismans) &&
         Object.values(build.equipment).every(
             (piece) => known(piece, data.itemDetailMap) && level(piece?.enhancementLevel)
         ) &&
@@ -395,6 +458,8 @@ export function isKeptAnswer(record, data) {
             isCost(plan.sale) &&
             isList(record.hourly, isHourly) &&
             isList(record.sharedWith, (piece) => isText(piece?.hrid) && isList(piece.names)) &&
+            (record.talismanSharedWith === undefined ||
+                isList(record.talismanSharedWith, (piece) => isText(piece?.sig) && isList(piece.names))) &&
             isFigure(figures.worn) &&
             (figures.plan === null || isFigure(figures.plan)) &&
             isFigure(figures[shown]) &&
@@ -404,6 +469,9 @@ export function isKeptAnswer(record, data) {
             isList(record.bought, (line) => isText(line?.hrid) && Number.isFinite(line.coins)) &&
             isList(record.unpricedDrops) &&
             isList(record.estimatedCosts) &&
+            // Absent from an answer kept before these were told apart
+            (record.leftOut === undefined || Number.isFinite(record.leftOut)) &&
+            (record.untried === undefined || typeof record.untried === 'string') &&
             Boolean(record.stamp) &&
             typeof record.stamp === 'object' &&
             isBuild(record.base, data) &&
@@ -416,7 +484,8 @@ export function isKeptAnswer(record, data) {
 
 /** The answers of a stored map that can be shown, by fight */
 function keptAnswers(stored, data) {
-    const fights = stored?.v === VERSION && stored.fights && typeof stored.fights === 'object' ? stored.fights : {};
+    const readable = READABLE_ANSWERS.includes(stored?.v) && stored.fights && typeof stored.fights === 'object';
+    const fights = readable ? stored.fights : {};
     return Object.entries(fights).filter(
         ([key, record]) => isKeptAnswer(record, data) && fightKey(record.fight) === key
     );
@@ -512,6 +581,13 @@ export function noLongerHeld({ mode, base, build, bought }) {
             .reduce((sum, copy) => sum + copy.weight, 0);
         if (copies < count - buys) missing.push(pieceText(piece));
     }
+    // A talisman the character rerolled or lost since. An unread list says nothing
+    if (dataManager.hasTalismansLoaded?.()) {
+        const ownership = createTalismanOwnership(base.talismans, dataManager.getCharacterTalismans());
+        for (const { modifiers } of ownership.missing(build.talismans)) {
+            missing.push(`Talisman (${linesText(modifiers, gameData().talismanModifierDetailMap)})`);
+        }
+    }
     // Up to budget, food and coffee may be bought as they are used, and are priced so
     return mode === 'owned' ? missing.concat(goneFromBar(base, build, held)) : missing;
 }
@@ -533,6 +609,11 @@ function otherLoadouts(store, { id, name }) {
         .map((saved) => ({
             name: String(saved.name || 'a loadout with no name'),
             isCombat: saved.actionTypeHrid === COMBAT,
+            talismanIds: new Set(
+                Object.values(saved.talismanIdMap || {})
+                    .filter(Boolean)
+                    .map(String)
+            ),
             pieces: new Set(
                 store
                     .resolveEquipment(saved)
@@ -710,6 +791,15 @@ function priceMove(record, data) {
     return null;
 }
 
+/** Whether the character's levels allow the belt a row would put on; a row that does not apply is left to fail later */
+function wearsAllowedBelt(base, candidate, ledger, data) {
+    try {
+        return ledger.mayWear(applyCandidateToDTO(base, candidate, data));
+    } catch {
+        return true;
+    }
+}
+
 /**
  * The analysis rows as builds this search could reach, at the ledger's own cost.
  * @returns {Promise<Array<Object>>} Rows within the budget, `cost` as the ledger has it
@@ -783,7 +873,7 @@ export class BestBuildSection {
      */
     refuses() {
         if (!this._running) return false;
-        this.host?._setStatus?.('A best build search is running. Stop it at the foot of the Upgrades tab first.');
+        this.host?._setStatus?.('A best build search is running. Stop it at the foot of the Upgrade tab first.');
         return true;
     }
 
@@ -1044,7 +1134,23 @@ export class BestBuildSection {
             record.notWorn &&
             this._signatureOf(record.base) === this._signatureOf(earlier.build)
         ) {
-            this._message = `Searched on from the build below, for ${OBJECTIVES[record.objective]}: nothing clearly better was found, so it stays. To measure it against your own build again, press Reset to Me on Configure, then Search.`;
+            // The answer it came from stays on screen, so this is the only place to say the talismans went untried
+            const cut = record.extrasStopped
+                ? ' You stopped it before your talismans and belts were all tried.'
+                : record.untried === 'failed' || record.untried === 'sims'
+                  ? ' Trying your talismans and belts failed.'
+                  : '';
+            this._message = `Searched on from the build below, for ${OBJECTIVES[record.objective]}: nothing clearly better was found, so it stays.${cut} To measure it against your own build again, press Reset to Me on Configure, then Search.`;
+        } else if (
+            earlier?.talismansSearched &&
+            // This one never got through its talismans, so it says nothing against one that did
+            (record.extrasStopped || record.untried === 'failed' || record.untried === 'sims') &&
+            earlier.objective === record.objective &&
+            this._signatureOf(earlier.base) === this._signatureOf(record.base) &&
+            shownFigure(earlier) > shownFigure(record)
+        ) {
+            const why = record.extrasStopped ? 'Stopped' : 'Trying talismans and belts failed';
+            this._message = `${why}. The answer from your earlier search, which tried them, is better, so it stays.`;
         } else if (record) {
             this._answers.set(fightKey(record.fight), record);
             this._keep(characterId, record);
@@ -1082,10 +1188,31 @@ export class BestBuildSection {
 
         const others = otherLoadouts(store, setup.loadout);
         const ledger = buildMoves({ base, gameData: data, mode, budget });
+        // For the search before the talismans are tried, a build that changes one has no price, so a row of the
+        // Analyze above that does is no start for it
+        const wornTalismans = JSON.stringify(base.talismans);
+        const moved = (build) => JSON.stringify(build.talismans) !== wornTalismans;
+        const startLedger = {
+            ...ledger,
+            costOf: (build) => (moved(build) ? Infinity : ledger.costOf(build)),
+            explainCost: (build) => {
+                const bill = ledger.explainCost(build);
+                return moved(build) ? { ...bill, known: false } : bill;
+            },
+        };
         await yieldToBrowser();
         if (stopped()) return say(STOPPED);
 
-        const starts = await this._starts({ setup, base, ledger, owned, budget, objective, data, stopped });
+        const starts = await this._starts({
+            setup,
+            base,
+            ledger: startLedger,
+            owned,
+            budget,
+            objective,
+            data,
+            stopped,
+        });
         if (stopped()) return say(STOPPED);
 
         // One set of prices for every run, Analyze's included, held from the start
@@ -1096,27 +1223,37 @@ export class BestBuildSection {
                 .map((item) => item.hrid),
         });
         const plan = starts.plan
-            ? planMoney({ build: starts.plan, picks: starts.picks }, { base, ledger, others, data })
+            ? planMoney({ build: starts.plan, picks: starts.picks }, { base, ledger: startLedger, others, data })
             : null;
 
         /** One simulation of the final check for each build, to tell later what its figures were priced at */
         const checked = new Map();
         const most = BUILD_SEARCH_SIZES[size].hours;
+        const extra = ledger.extraMoves.length ? Math.floor(most * EXTRAS_SHARE) : 0;
+        // What they find is then checked, on hours of its own
+        const all = extra ? extra + BUILD_VERIFY.seeds * BUILD_VERIFY.hours : 0;
         let stage = 'search';
         let hours = 0;
         const progress = () => {
             if (!current()) return;
             const done = Math.round(hours).toLocaleString();
-            this._showProgress(
-                stage === 'search'
-                    ? `Searching: ${done} of up to ${most.toLocaleString()} h simulated`
-                    : `Checking the result: ${done} h simulated`
-            );
+            const then = extra ? `, then up to ${all.toLocaleString()} h on talismans and belts` : '';
+            const tried = `${done} of up to ${all.toLocaleString()} h simulated`;
+            const texts = {
+                search: `Searching: ${done} of up to ${most.toLocaleString()} h simulated${then}`,
+                verify: `Checking the result: ${done} h simulated`,
+                extras: `Trying talismans and belts: ${tried}`,
+                confirm: `Checking talismans and belts: ${tried}`,
+            };
+            this._showProgress(texts[stage]);
         };
         const run = await runBuildSearch({
             base,
             moves: ledger.moves,
-            costOf: ledger.costOf,
+            extraMoves: ledger.extraMoves,
+            guess: ledger.guess,
+            costOf: startLedger.costOf,
+            extraCostOf: ledger.costOf,
             budget,
             single: starts.single,
             plan: starts.plan,
@@ -1133,13 +1270,14 @@ export class BestBuildSection {
                 const result = await runSimulation(params, onProgress, options);
                 hours += params.hours;
                 const id = this._signatureOf(params.playerDTOs[0]);
-                if (stage === 'verify' && !checked.has(id)) checked.set(id, result);
+                if ((stage === 'verify' || stage === 'confirm') && !checked.has(id)) checked.set(id, result);
                 progress();
                 return result;
             },
             onProgress: (at) => {
                 stage = at.stage;
-                hours = 0;
+                // The check of the talismans counts on from their search
+                if (stage !== 'confirm') hours = 0;
                 progress();
             },
         });
@@ -1182,6 +1320,16 @@ export class BestBuildSection {
             unpricedDrops: run.unpricedDrops,
             estimatedCosts: run.estimatedCosts,
             bought,
+            talismansSearched: Boolean(run.extras && !run.extras.stopped && !run.extras.untried),
+            untried: run.extras?.untried || '',
+            leftOut: run.extras?.leftOut || 0,
+            extrasStopped: Boolean(run.extras?.stopped),
+            talismanSharedWith: talismanSharedWith(
+                base,
+                run.build,
+                dataManager.getCharacterTalismans?.() || [],
+                others
+            ),
             ...(bought.length ? saleOf(base, run.build, others) : NO_SALE),
             sharedWith: newPieces(base, run.build)
                 .map((piece) => ({
@@ -1229,8 +1377,12 @@ export class BestBuildSection {
         if (!analysis.results) return none(analysis.why);
         const { results: rows, baseline, context } = analysis.results;
         // A community buff is not part of a build, and a combat level is not something to put on
+        // Nor is a row with a belt over the character's level: a plan is shown even when it has no price here
         const usable = rows.filter(
-            (r) => r?.candidate && !['community_buff', 'combat_level'].includes(r.candidate.type)
+            (r) =>
+                r?.candidate &&
+                !['community_buff', 'combat_level'].includes(r.candidate.type) &&
+                wearsAllowedBelt(base, r.candidate, ledger, data)
         );
         const onHand = new Set([
             ...(dataManager.getInventory?.() || []).map((item) => item.itemHrid),
@@ -1282,15 +1434,17 @@ export class BestBuildSection {
         const opened = this.host._editor?.getOriginalDTO?.(selfHrid);
         const live = buildPlayerDTO();
         if (!opened || !live) return false;
-        const { equipment, abilities, food, drinks } = base;
-        if (this._signatureOf({ ...opened, equipment, abilities, food, drinks }) !== this._signatureOf(base))
-            return false;
+        const { equipment, abilities, food, drinks, talismans } = base;
+        const asKit = { ...opened, equipment, abilities, food, drinks, talismans };
+        if (!talismans) delete asKit.talismans;
+        if (this._signatureOf(asKit) !== this._signatureOf(base)) return false;
         const kit = (dto) =>
             JSON.stringify([
                 Object.entries(dto.equipment || {})
                     .filter(([, piece]) => piece?.hrid)
                     .map(([slot, piece]) => `${slot} ${pieceKey(piece)}`)
                     .sort(),
+                talismanListSignature(dto.talismans),
                 ...[dto.abilities, dto.food, dto.drinks].map((bar) =>
                     (bar || []).filter(Boolean).map((e) => [e.hrid, rowsKey(conditionsOf(e.hrid, e.triggers))])
                 ),
@@ -1319,11 +1473,13 @@ export class BestBuildSection {
                 `${BEST_BUILD_KEY}_${characterId}`,
                 (stored) => {
                     // A newer build's record is not written over
-                    if (stored?.v > VERSION) return undefined;
+                    if (stored?.v > ANSWER_VERSION) return undefined;
                     const fights = keptAnswers(stored, data).filter(([key]) => key !== fightKey(record.fight));
                     fights.push([fightKey(record.fight), record]);
                     fights.sort(([, a], [, b]) => b.at - a.at);
-                    return { v: VERSION, fights: Object.fromEntries(fights.slice(0, KEPT_FIGHTS)) };
+                    const held = fights.slice(0, KEPT_FIGHTS);
+                    const v = held.some(([, answer]) => changesTalismans(answer)) ? ANSWER_VERSION : 2;
+                    return { v, fights: Object.fromEntries(held) };
                 },
                 'settings'
             );
@@ -1346,7 +1502,8 @@ export class BestBuildSection {
         const picked = this._pickedNow(record, setup);
         if (picked) stale.push(picked);
         if (!same && !loaded) {
-            stale.push('Your gear, levels, food or abilities on Configure changed since this search. Search again.');
+            const gear = record.talismansSearched ? 'gear, talismans' : 'gear';
+            stale.push(`Your ${gear}, levels, food or abilities on Configure changed since this search. Search again.`);
         }
         // A plan up to a budget can hold pieces still to be enhanced, which are nobody's yet
         const gone =

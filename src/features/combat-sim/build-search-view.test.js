@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 
 /**
- * The Best build section at the foot of the Upgrades tab, through its real buttons in the real panel: the real editor,
+ * The Best build section at the foot of the Upgrade tab, through its real buttons in the real panel: the real editor,
  * move list, search and check, with a stand-in for the simulator. Every item, figure and name here is made up.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -86,6 +86,7 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
 }));
 
 import dataManager from '../../core/data-manager.js';
+import { COMBAT_MODIFIER_DETAILS } from '../../__fixtures__/talisman-combat-modifiers.js';
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { booksPrice } from './build-moves.js';
@@ -95,6 +96,7 @@ import {
     answerLines,
     buildChanges,
     isKeptAnswer,
+    noLongerHeld,
     notYours,
 } from './build-search-view.js';
 import {
@@ -172,6 +174,10 @@ const ability = (name, special = false) => [
     },
 ];
 
+function asksTotal(level) {
+    return { levelRequirements: [{ skillHrid: '/skills/total_level', level }] };
+}
+
 const ZONES = ['alpha', 'beta', 'vault'];
 const CLIENT = {
     ...GAME_DATA,
@@ -218,7 +224,9 @@ const CLIENT = {
         gear('gloves', 'hands', 20, { armor: 1 }),
         gear('crown', 'head', 90, { armor: 9 }, { levelRequirements: [{ skillHrid: '/skills/defense', level: 90 }] }),
         gear('pouch', 'pouch', 30, { maxHitpoints: 1, foodSlots: 2, drinkSlots: 2 }),
-        gear('belt', 'belt', 20, { talismanSlots: 1 }),
+        gear('belt', 'belt', 20, { talismanSlots: 1 }, asksTotal(100)),
+        gear('wide_belt', 'belt', 20, { talismanSlots: 2 }, asksTotal(100)),
+        gear('high_belt', 'belt', 20, { talismanSlots: 2 }, asksTotal(1500)),
         consumable('donut', 'food', { hitpointRestore: 40 }, missing('hp', 100)),
         consumable('cake', 'food', { hitpointRestore: 100 }, missing('hp', 100)),
         coffee('power_coffee', 'power', '/buff_types/melee_level'),
@@ -241,6 +249,8 @@ const partsOf = (dto) =>
             (piece) => piece?.hrid && `${piece.hrid}${piece.enhancementLevel ? `+${piece.enhancementLevel}` : ''}`
         ),
         ...[...dto.abilities, ...dto.food, ...dto.drinks].map((entry) => entry?.hrid),
+        // A talisman line as `critical_damage@4`
+        ...(dto.talismans || []).flatMap((t) => t.modifiers.map((m) => `${m.hrid}@${m.grade}`)),
     ]
         .filter(Boolean)
         .map((hrid) => hrid.split('/').pop());
@@ -307,7 +317,11 @@ function become({
     dataManager.initClientData = CLIENT;
     dataManager.characterItems = [...equipped, ...bag];
     dataManager.characterEquipment = new Map(equipped.map((piece) => [piece.itemLocationHrid, piece]));
-    dataManager.characterSkills = NAMES.map((name) => ({ skillHrid: `/skills/${name}`, level, experience: 0 }));
+    dataManager.characterSkills = [...NAMES, 'total_level'].map((name) => ({
+        skillHrid: `/skills/${name}`,
+        level: name === 'total_level' ? 420 : level,
+        experience: 0,
+    }));
     dataManager.currentCharacterGameMode = gameMode;
     dataManager.currentCharacterId = id;
     dataManager.characterData = {
@@ -854,7 +868,7 @@ describe('beside the rest of the panel', () => {
         const hold = holdSimulations();
         press('search');
         await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
-        const refusal = 'A best build search is running. Stop it at the foot of the Upgrades tab first.';
+        const refusal = 'A best build search is running. Stop it at the foot of the Upgrade tab first.';
         for (const [button, tab] of [
             ['#mwi-csim-run', 'configure'],
             ['#mwi-csim-seek-run', 'seek'],
@@ -1113,9 +1127,9 @@ describe('the kept answer', () => {
         await search();
         expect(line('best')).toContain('14.0K');
         io.failWrites = false;
-        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 3, later: true });
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 4, later: true });
         await search();
-        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 3, later: true });
+        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 4, later: true });
     });
 });
 
@@ -1779,5 +1793,341 @@ describe('a kept answer with a damaged part', () => {
         section().onShow();
         expect(line('verdict')).toBeNull();
         expect(q('[data-basis]').textContent).toContain('Searches your whole build');
+    });
+});
+
+describe('talismans', () => {
+    const modifier = (name, grade) => ({ hrid: `/talisman_modifiers/${name}`, grade });
+    const A = modifier('ability_damage', 3);
+    const B = modifier('critical_damage', 4);
+    const talisman = (id, slotIndex, ...modifiers) => ({
+        id,
+        slotIndex,
+        talismanTypeHrid: '/talisman_types/combat',
+        modifiers,
+    });
+    const own = (...talismans) => (dataManager.characterData.characterTalismans = talismans);
+    const CHANGE = 'Talisman slot 1: Ability Damage G3 → Critical Damage G4 (you have it, also worn by Boss)';
+    const OLD_NOTE = 'Your belt, talismans, house rooms and shrines are taken as they are.';
+
+    beforeEach(() => {
+        CLIENT.talismanModifierDetailMap = {
+            ...COMBAT_MODIFIER_DETAILS,
+            '/talisman_modifiers/abundance': { name: 'Abundance', talismanTypeHrid: '/talisman_types/skilling' },
+        };
+        become({ worn: { belt: ['belt', 0] } });
+        own(talisman(1, 1, A), talisman(2, 0, B));
+        io.loadouts = [{ id: 9, name: 'Boss', actionTypeHrid: COMBAT, equipment: [], talismanIdMap: { 1: 2 } }];
+        world.xp = { 'critical_damage@4': 3000 };
+    });
+    afterEach(() => delete CLIENT.talismanModifierDetailMap);
+
+    const searched = async () => {
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+    };
+
+    test('a better owned talisman is said, copied, loaded and simulated as found', async () => {
+        await searched();
+        expect(line('verdict')).toMatch(/^Better than what you have now/);
+        expect(lines('change')).toEqual([CHANGE]);
+        expect(lines('note')).toEqual([
+            'Tried: belts you have, and the talismans you have. No talisman is rerolled or bought.',
+            'Your house rooms and shrines are taken as they are.',
+        ]);
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        press('copy');
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(writeText.mock.calls[0][0]).toContain(`- ${CHANGE}`);
+        vi.unstubAllGlobals();
+
+        press('load');
+        const found = [{ slotIndex: 1, modifiers: [B] }];
+        expect(combatSimUI._editor.getEditedDTOs().player1.talismans).toEqual(found);
+        fought.length = 0;
+        document.querySelector('#mwi-csim-run').click();
+        await vi.waitFor(() => expect(fought.length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
+        expect(fought[0].playerDTOs[0].talismans).toEqual(found);
+        expect(fought[0].gameData.talismansEnabled).toBe(true);
+    });
+
+    test('progress covers the talisman step, and Stop during it keeps the answer checked before', async () => {
+        const run = io.simulate;
+        const held = [];
+        const progress = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            progress.push(q('[data-progress]').textContent);
+            const moved = params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid;
+            if (holding && moved) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        await openPanel();
+        setBudget('', 'xp');
+        press('search');
+        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        // With the 400 h that check what they find
+        expect(progress.some((text) => /of up to 6,000 h simulated, then up to 1,300 h on talismans/.test(text))).toBe(
+            true
+        );
+        expect(progress.some((text) => /^Trying talismans and belts: [\d,]+ of up to 1,300 h/.test(text))).toBe(true);
+        press('stop');
+        holding = false;
+        held.forEach((resolve) => resolve());
+        await finished();
+        expect(line('verdict')).not.toBeNull();
+        expect(lines('change')).toEqual([]);
+        expect(lines('note')).toEqual([
+            'Stopped before your talismans and belts were tried. The answer above was already checked.',
+            OLD_NOTE,
+        ]);
+    });
+
+    test('the card says how many changes were left out, and an answer without the count still reads', async () => {
+        await searched();
+        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
+        expect(record.leftOut).toBe(0);
+        const { leftOut: _leftOut, extrasStopped: _stopped, ...older } = record;
+        expect(isKeptAnswer(older, CLIENT)).toBe(true);
+        expect(answerLines({ ...record, leftOut: 12 }).map(({ text }) => text)).toContain(
+            '12 talisman and belt changes were left out: there was no time.'
+        );
+    });
+
+    test('a kept answer says when the talisman it uses is gone, and is kept where version 2 will not read it', async () => {
+        await searched();
+        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
+        expect(isKeptAnswer(record, CLIENT)).toBe(true);
+        own(talisman(1, 1, A), talisman(2, 0, modifier('critical_damage', 2)));
+        section().onShow();
+        expect(lines('stale')).toContain('You no longer have Talisman (Critical Damage G4). Search again.');
+        record.build.talismans = [{ slotIndex: 'one', modifiers: [] }];
+        expect(isKeptAnswer(record, CLIENT)).toBe(false);
+        record.build.talismans = [{ slotIndex: 1, modifiers: [{ hrid: 5, grade: 1 }] }];
+        expect(isKeptAnswer(record, CLIENT)).toBe(false);
+    });
+
+    test('an answer kept as version 2 still opens, with its own note', async () => {
+        const record = keptRecord();
+        expect(record.talismansSearched).toBeUndefined();
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 2, fights: { [`${zone('alpha')}|0`]: record } });
+        await openPanel();
+        await vi.waitFor(() => expect(line('verdict')).not.toBeNull());
+        expect(lines('note')).toContain(OLD_NOTE);
+    });
+
+    test('a talisman put on in the game since the editor opened is what is worn', async () => {
+        await searched();
+        press('load');
+        own(talisman(1, 0, A), talisman(2, 1, B));
+        await search();
+        expect(line('worn')).toMatch(/^Worn now: 13\.0K/);
+    });
+
+    test.each([
+        ['held', 'owned', [row('high_belt')]],
+        ['listed', 'budget', []],
+    ])('a %s belt over the total level is not recommended', async (_how, mode, bag) => {
+        become({ worn: { belt: ['belt', 0] }, bag });
+        own(talisman(1, 1, A), talisman(2, 0, B));
+        list('high_belt', 0, 500);
+        world.xp = { high_belt: 5000, 'critical_damage@4': 3000 };
+        await openPanel();
+        setBudget(mode === 'budget' ? '1M' : '', 'xp');
+        pick('mode', mode);
+        await search();
+        expect(lines('change')).toHaveLength(1);
+        expect(lines('change')[0]).toMatch(/^Talisman slot 1: /);
+    });
+
+    test('an Analyze row with a belt over the total level does not reach today’s plan', async () => {
+        become({ worn: { belt: ['belt', 0] } });
+        await openPanel();
+        list('wide_belt', 0, 500);
+        list('high_belt', 0, 500);
+        setBudget('1M', 'xp');
+        pick('mode', 'budget');
+        await analyze();
+        const rows = combatSimUI._upgradeResultsData.results;
+        const beltRow = (name) => ({
+            ...rows[0],
+            cost: 500,
+            candidate: { type: 'tier', slot: slot('belt'), upgradeHrid: item(name), upgradeLevel: 0 },
+        });
+        rows.push(beltRow('wide_belt'), beltRow('high_belt'));
+        const plan = vi.spyOn(combatSimUI, '_bestBuildPlan');
+        await search();
+        const offered = plan.mock.calls[0][0].map((each) => each.candidate.upgradeHrid);
+        expect(offered).toContain(item('wide_belt'));
+        expect(offered).not.toContain(item('high_belt'));
+    });
+
+    test('a talisman worn in one slot is not offered again in another', async () => {
+        const low = modifier('armor', 2);
+        become({ worn: { belt: ['wide_belt', 0] } });
+        own(talisman(1, 2, low), talisman(2, 0, modifier('armor', 4), modifier('attack_speed', 3)));
+        io.loadouts = [];
+        world.xp = { 'armor@2': 3000 };
+        await searched();
+        expect(lines('change')).toEqual([]);
+        const record = {
+            mode: 'owned',
+            bought: [],
+            base: structuredClone(combatSimUI._editor.getEditedDTOs().player1),
+        };
+        record.build = structuredClone(record.base);
+        record.build.talismans.unshift({ slotIndex: 1, modifiers: [low] });
+        expect(noLongerHeld(record)).toEqual(['Talisman (Armor G2)']);
+    });
+
+    test('a worn skilling talisman that is swapped out is named as one', async () => {
+        own(talisman(1, 1, modifier('abundance', 2)), talisman(2, 0, B));
+        dataManager.characterData.characterTalismans[0].talismanTypeHrid = '/talisman_types/skilling';
+        await searched();
+        expect(lines('change')).toEqual([
+            'Talisman slot 1: Abundance G2 (skilling) → Critical Damage G4 (you have it, also worn by Boss)',
+        ]);
+    });
+
+    test('the store is version 3 only while a kept answer changes a talisman', async () => {
+        const version = () => io.store.get(`${BEST_BUILD_KEY}_7`).v;
+        const kept = () => Object.keys(io.store.get(`${BEST_BUILD_KEY}_7`).fights).length;
+        const searchIn = async (name, xp) => {
+            world.xp = xp;
+            chooseZone(name);
+            fought.length = 0;
+            await search();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        await openPanel();
+        setBudget('', 'xp');
+        await searchIn('alpha', {});
+        expect(version()).toBe(2);
+        await searchIn('beta', { 'critical_damage@4': 3000 });
+        expect(version()).toBe(3);
+        await searchIn('alpha', {});
+        expect([version(), kept()]).toEqual([3, 2]);
+        await searchIn('beta', {});
+        expect([version(), kept()]).toEqual([2, 2]);
+    });
+
+    const kept = () => io.store.get(`${BEST_BUILD_KEY}_7`);
+
+    test.each([
+        ['Stop', 'Stopped'],
+        ['every sim failing', 'Trying talismans and belts failed'],
+    ])('a better kept answer stays when %s ends the next talisman step', async (how, said) => {
+        await searched();
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        const before = structuredClone(kept());
+        const run = io.simulate;
+        const held = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            const moved = params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid;
+            if (moved && how !== 'Stop') throw new Error('made up');
+            if (moved && holding) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        press('search');
+        if (how === 'Stop') {
+            await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+            press('stop');
+            holding = false;
+            held.forEach((resolve) => resolve());
+        }
+        await finished();
+        expect(message()).toBe(
+            `${said}. The answer from your earlier search, which tried them, is better, so it stays.`
+        );
+        expect(lines('change')).toEqual([CHANGE]);
+        expect(kept()).toEqual(before);
+    });
+
+    test('searching on from the loaded answer says when Stop cut the talismans short', async () => {
+        await searched();
+        press('load');
+        const run = io.simulate;
+        const held = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            // Seeds from two million are the talisman step's
+            if (holding && params.seed >= 2_000_000) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        press('search');
+        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        press('stop');
+        holding = false;
+        held.forEach((resolve) => resolve());
+        await finished();
+        expect(message()).toBe(
+            'Searched on from the build below, for EXP/hr: nothing clearly better was found, so it stays. You stopped it before your talismans and belts were all tried. To measure it against your own build again, press Reset to Me on Configure, then Search.'
+        );
+        expect(lines('change')).toEqual([CHANGE]);
+    });
+
+    test('talismans whose every sim fails are said not to have been tried', async () => {
+        const run = io.simulate;
+        io.simulate = async (params, onProgress, options) => {
+            if (params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid) throw new Error('made up');
+            return run(params, onProgress, options);
+        };
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await searched();
+        expect(lines('note')).toEqual([
+            'Your talismans and belts were not tried: none of the changes could be simulated.',
+            OLD_NOTE,
+        ]);
+    });
+
+    test('a talisman row of the Analyze above is no start for the search before the talismans', async () => {
+        await openPanel();
+        setBudget('', 'xp');
+        await analyze(['talisman']);
+        expect(combatSimUI._upgradeResultsData.results.some((r) => r.candidate?.type?.startsWith('talisman'))).toBe(
+            true
+        );
+        fought.length = 0;
+        await search();
+        const own = (params) => params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === A.hrid;
+        // The seeds under a million are the search before the talismans
+        expect(fought.filter((params) => params.seed < CHECK_SEEDS).every(own)).toBe(true);
+        expect(lines('change')).toEqual([CHANGE]);
+    });
+
+    test('an answer that changes only the belt is kept where version 2 will not read it', async () => {
+        become({ worn: { belt: ['belt', 0] }, bag: [row('wide_belt')] });
+        own(talisman(1, 1, A));
+        world.xp = { wide_belt: 3000 };
+        await searched();
+        expect(lines('change').length).toBe(1);
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+    });
+
+    test('where talismans were tried the card does not say there was nothing to try', async () => {
+        await searched();
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        const record = kept().fights[`${zone('alpha')}|0`];
+        const verdict = (talismansSearched) =>
+            answerLines({ ...record, ending: 'no-moves', shown: 'worn', talismansSearched }).find(
+                (each) => each.role === 'verdict'
+            ).text;
+        expect(verdict(false)).toContain('Nothing to try');
+        expect(verdict(true)).not.toContain('Nothing to try');
+    });
+
+    test('a character with no talismans searches as before and is told the same', async () => {
+        own();
+        become({ worn: { belt: ['belt', 0] }, bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await searched();
+        expect(lines('note')).toContain(OLD_NOTE);
     });
 });

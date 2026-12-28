@@ -361,3 +361,125 @@ describe('runBuildSearch', () => {
         }
     });
 });
+
+describe('the changes tried after the search', () => {
+    const extra = [to('talisman')];
+    const settled = () => answering(build('found'));
+
+    test('one confirmed over the answer replaces it, on the same verify seeds', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 }, talisman: { xp: 300 } });
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled() }));
+        expect(run).toMatchObject({ ending: 'better', shown: 'search', path: ['step', 'talisman'] });
+        expect(run.build.id).toBe('talisman');
+        expect(run.figures.search.figure).toBeCloseTo(300, 0);
+        expect(run.extras).toEqual({ leftOut: 0, stopped: false, untried: '' });
+        const seeds = (id) => world.calls.filter((c) => c.id === id && c.hours === 50).map((c) => c.seed);
+        expect(seeds('talisman')).toEqual(seeds('found'));
+        // Its own search hours, apart from the verify's
+        expect(run.simHours).toBeGreaterThan(10);
+        expect(run.simHours).toBeLessThanOrEqual(10 + 450);
+    });
+
+    test('one the verify does not confirm leaves the answer exactly as it was', async () => {
+        // Better on the search's seeds, not on the verify's
+        world.figures = (dto, seed) => {
+            const verify = seed > 1_000_000 && seed < 2_000_000;
+            const xp = { worn: 100, found: 200, talisman: verify ? 200 : 300 }[dto.id];
+            return { xp: xp + (seed % 7) / 10 };
+        };
+        const alone = await runBuildSearch(params({ search: settled() }));
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled() }));
+        const rest = ({ extras: _extras, simHours: _sim, verifyHours: _verify, ...answer }) => answer;
+        expect(rest(run)).toEqual(rest(alone));
+        expect(run.verifyHours).toBe(alone.verifyHours + 400);
+    });
+
+    test('a stop during them keeps the answer', async () => {
+        const controller = new AbortController();
+        world.figures = (dto, seed) => {
+            if (dto.id === 'talisman') controller.abort();
+            return { xp: (dto.id === 'found' ? 200 : 100) + (seed % 7) / 10 };
+        };
+        const run = await runBuildSearch(params({ signal: controller.signal, extraMoves: extra, search: settled() }));
+        expect(run).toMatchObject({ ending: 'better', shown: 'search', extras: { stopped: true } });
+        expect(run.build.id).toBe('found');
+    });
+
+    test.each([
+        ['their search', { extraSearch: vi.fn(async () => Promise.reject(new Error('made up'))) }],
+        ['their check', { extraSearch: vi.fn(async () => ({ path: ['talisman'], build: null, simHours: 0 })) }],
+    ])('an error in %s keeps the answer', async (_what, broken) => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const alone = await runBuildSearch(params({ search: settled() }));
+        const run = await runBuildSearch(
+            params({ search: settled(), extraMoves: extra, ...broken, onProgress: () => {} })
+        );
+        expect(run.build).toEqual(alone.build);
+        expect(run).toMatchObject({ ending: 'better', figures: alone.figures });
+    });
+
+    test('a guess that throws does not stop them', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 }, talisman: { xp: 300 } });
+        const guess = () => {
+            throw new Error('made up');
+        };
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled(), guess }));
+        expect(run.build.id).toBe('talisman');
+    });
+
+    test.each([
+        ['cost', { extraCostOf: () => Infinity }],
+        ['sims', {}],
+    ])('says why not one was simulated: %s', async (why, over) => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled(), ...over }));
+        expect(run.extras.untried).toBe(why);
+        expect(run.build.id).toBe('found');
+    });
+
+    test('with none nothing more is simulated', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const onProgress = vi.fn();
+        const extraSearch = vi.fn();
+        const run = await runBuildSearch(params({ search: settled(), extraMoves: [], extraSearch, onProgress }));
+        expect(extraSearch).not.toHaveBeenCalled();
+        expect(onProgress.mock.calls.map(([at]) => at.stage)).toEqual(['search', 'verify']);
+        expect(run.extras).toBeNull();
+    });
+});
+
+describe('where a found talisman is said to go', () => {
+    const BELT = '/equipment_types/belt';
+    const gameData = {
+        itemDetailMap: { '/items/made_up_belt': { equipmentDetail: { combatStats: { talismanSlots: 3 } } } },
+    };
+    const slotted = (slotIndex, name) => ({ slotIndex, modifiers: [{ hrid: name, grade: 1 }] });
+    const wearing = (id, ...talismans) => ({
+        ...build(id),
+        equipment: { [BELT]: { hrid: '/items/made_up_belt' } },
+        talismans,
+    });
+    const at = (dto) => dto.talismans.map((t) => `${t.slotIndex}:${t.modifiers[0].hrid}`).join(' ');
+
+    test.each([
+        ['nothing worn, the find in slot 3', [], [slotted(3, 'new')], '1:new'],
+        ['finds in slots 1 and 3', [], [slotted(1, 'new'), slotted(3, 'other')], '1:new 2:other'],
+        ['slot 1 worn, the find in slot 3', [slotted(1, 'own')], [slotted(1, 'own'), slotted(3, 'new')], '1:own 2:new'],
+        ['the own one stays in slot 2', [slotted(2, 'own')], [slotted(2, 'own'), slotted(3, 'new')], '1:new 2:own'],
+        ['one put in place of another stays', [slotted(2, 'own')], [slotted(2, 'new')], '2:new'],
+    ])('%s', async (_what, worn, found, expected) => {
+        table({ worn: { xp: 100 }, more: { xp: 300 } });
+        const extraSearch = vi.fn(async () => ({
+            build: wearing('more', ...found),
+            path: ['talisman'],
+            leftOut: 0,
+            simHours: 0,
+        }));
+        const run = await runBuildSearch(
+            params({ base: wearing('worn', ...worn), gameData, extraMoves: [to('more')], extraSearch })
+        );
+        expect(run.shown).toBe('search');
+        expect(at(run.build)).toBe(expected);
+        expect(run.candidate).toEqual(run.build);
+    });
+});

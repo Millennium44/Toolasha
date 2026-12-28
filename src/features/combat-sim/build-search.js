@@ -189,6 +189,150 @@ function createMeter(measure, firstSeed, signal) {
  * @property {number} simHours - Hours asked of `measure`, runs that failed or were cut off included
  */
 
+/** Of a mode's hours, the most the changes tried after the climb may simulate, on top of the climb's own */
+export const EXTRAS_SHARE = 0.15;
+
+/** How the changes after the climb are measured: screen, then check the best, for a few steps */
+const EXTRAS = Object.freeze({ screenHours: 4, checkHours: 16, finalists: 3, rounds: 3, shortlist: 12 });
+
+/**
+ * One more, small climb from a finished answer, over changes the climb above does not make.
+ *
+ * It picks a build and judges nothing: whoever calls it has to confirm what comes back against `start` before showing
+ * it. Each round screens the changes of the build it stands on for `screenHours`, measures the best few longer and
+ * steps to the best of those that still gains. Changes are screened best guess first; what does not fit the first
+ * round is left out and counted, not screened shorter. Later rounds screen the best of the first round's screen.
+ *
+ * @param {Object} params - `measure`, `costOf`, `budget` and `signal` as in {@link searchBuild}
+ * @param {Object} params.start - The build to improve. Never changed
+ * @param {Array<BuildMove>} params.moves
+ * @param {(build: Object) => number} [params.guess] - Higher is screened first
+ * @param {Object} params.limits - `{hours, seed, minGain}`
+ * @returns {Promise<{build: Object, path: string[], leftOut: number, simHours: number, stopped: boolean,
+ *   measured: number, untried: ''|'none'|'cost'|'time'|'sims'}>} `build` is `start` when nothing gained. `measured`
+ *   counts the changes simulated; at 0 `untried` says why. Never rejects because of `measure`, `costOf`, a move or a
+ *   stop
+ */
+export async function searchExtras({
+    start,
+    moves,
+    guess = () => 0,
+    measure,
+    costOf,
+    budget = 0,
+    limits,
+    signal = null,
+}) {
+    const { screenHours, checkHours, finalists, rounds, shortlist } = EXTRAS;
+    const { hours, seed, minGain = BUILD_SEARCH_LIMITS.minGain } = limits;
+    const meter = createMeter(measure, seed, signal);
+    const ceiling = budget > 0 ? budget : 0;
+    const checkCost = (finalists + 1) * CHECK_SEEDS * checkHours;
+    const laterCost = (shortlist + 1) * screenHours + checkCost;
+
+    const seen = new Set([JSON.stringify(start)]);
+    let current = start;
+    const path = [];
+    let leftOut = 0;
+    let stopped = false;
+    let measured = 0;
+    let unaffordable = 0;
+    let waiting = 0;
+    let failedSims = false;
+
+    const candidatesOf = (list) => {
+        const found = new Map();
+        for (const move of list) {
+            const build = structuredClone(current);
+            try {
+                if (move.apply(build) === false) continue;
+                const id = JSON.stringify(build);
+                const cost = costOf(build);
+                if (seen.has(id) || found.has(id)) continue;
+                if (!(Number.isFinite(cost) && cost >= 0 && cost <= ceiling)) {
+                    unaffordable++;
+                    continue;
+                }
+                found.set(id, { build, id, move });
+            } catch {
+                continue;
+            }
+        }
+        return [...found.values()];
+    };
+
+    let list = moves;
+    try {
+        for (let round = 0; round < rounds; round++) {
+            let candidates = candidatesOf(list);
+            const room = hours - meter.spent;
+            if (round === 0) {
+                const rankOf = (build) => {
+                    try {
+                        return guess(build) || 0;
+                    } catch {
+                        return 0;
+                    }
+                };
+                const rank = new Map(candidates.map((c) => [c, rankOf(c.build)]));
+                waiting = candidates.length;
+                candidates = candidates.sort((a, b) => rank.get(b) - rank.get(a));
+            }
+            let fits = Math.floor((room - checkCost - (round === 0 ? laterCost : 0)) / screenHours) - 1;
+            if (fits < 1 && round === 0) fits = Math.floor((room - checkCost) / screenHours) - 1;
+            const tried = candidates.slice(0, Math.max(0, fits));
+            if (round === 0) leftOut = candidates.length - tried.length;
+            if (tried.length === 0) break;
+
+            const [now, ...rows] = await meter.compare(
+                current,
+                tried.map((c) => c.build),
+                screenHours,
+                1
+            );
+            const screened = tried
+                .map((c, i) => ({ ...c, gain: rows[i] ? rows[i][0] - now[0] : -Infinity }))
+                .sort((a, b) => b.gain - a.gain);
+            const ran = rows.filter(Boolean).length;
+            measured += ran;
+            if (!ran) failedSims = true;
+            if (round === 0) list = screened.slice(0, shortlist).map((c) => c.move);
+            const top = screened.filter((c) => c.gain > 0).slice(0, finalists);
+            if (top.length === 0) break;
+
+            const [before, ...checks] = await meter.compare(
+                current,
+                top.map((c) => c.build),
+                checkHours,
+                CHECK_SEEDS
+            );
+            const bar = minGain * Math.abs(mean(before));
+            const [best] = top
+                .map((c, i) => ({ ...c, gain: checks[i] ? mean(checks[i]) - mean(before) : -Infinity }))
+                .filter((c) => c.gain > 0 && c.gain >= bar)
+                .sort((a, b) => b.gain - a.gain);
+            if (!best) break;
+            current = best.build;
+            seen.add(best.id);
+            path.push(best.move.name);
+        }
+    } catch (error) {
+        if (!(error instanceof SearchEnd)) throw error;
+        stopped = error.reason === 'stopped';
+        if (error.reason === 'unmeasured') failedSims = true;
+    } finally {
+        meter.close();
+    }
+
+    let untried = '';
+    if (!measured) {
+        if (failedSims) untried = 'sims';
+        else if (waiting) untried = 'time';
+        else untried = unaffordable ? 'cost' : 'none';
+    }
+    return { build: structuredClone(current), path, leftOut, simHours: meter.spent, stopped, measured, untried };
+}
+
 /**
  * Search for a build better than the ones already known.
  *

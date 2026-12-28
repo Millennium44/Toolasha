@@ -23,7 +23,8 @@ import {
     confirmUpgradeBudgetPlan,
     newlyEstimatedCosts,
 } from './upgrade-advisor.js';
-import { BUILD_SEARCH_LIMITS, provenBetter, searchBuild } from './build-search.js';
+import { settleTalismans } from './build-moves-talismans.js';
+import { BUILD_SEARCH_LIMITS, EXTRAS_SHARE, provenBetter, searchBuild, searchExtras } from './build-search.js';
 import { pairedDiff } from './trigger-tuning.js';
 import { classifyVerdict } from './verify-runner.js';
 import { concurrency, createLimiter } from './trigger-optimizer.js';
@@ -266,9 +267,14 @@ function confirmedOver(a, b) {
  * @param {'quick'|'standard'|'thorough'} [params.size='standard']
  * @param {Object} [params.limits] - Over the size's: see `BUILD_SEARCH_LIMITS`
  * @param {Function} [params.search] - The core, `searchBuild`
+ * @param {Array<Object>} [params.extraMoves] - From `buildMoves`: tried once the answer below is settled, from the
+ *   build it shows, and taken only when confirmed over it on the same verify seeds. None, and nothing is simulated
+ * @param {(build: Object, objective: string) => number} [params.guess] - From `buildMoves`: which to try first
+ * @param {(build: Object) => number} [params.extraCostOf] - `costOf` for `extraMoves`, when `costOf` refuses what
+ *   only they change
  * @param {Object} [params.verify] - `{seeds, hours, firstSeed}` over `BUILD_VERIFY`
  * @param {AbortSignal|null} [params.signal]
- * @param {Function} [params.onProgress] - Called with `{stage: 'search'|'verify'}`
+ * @param {Function} [params.onProgress] - Called with `{stage: 'search'|'verify'|'extras'|'confirm'}`
  * @returns {Promise<BuildSearchRun>} Never rejects because of a sim, a move or a stop
  *
  * @typedef {Object} BuildSearchRun
@@ -293,6 +299,10 @@ function confirmedOver(a, b) {
  * @property {string|null} stoppedBy - The core's
  * @property {number} simHours - The search's; the verify is on top
  * @property {number} verifyHours
+ * @property {{leftOut: number, stopped: boolean, untried: ''|'none'|'cost'|'time'|'sims'|'failed'}|null} extras - What
+ *   became of `extraMoves`: null when there were none or the answer never got as far; `stopped` when a stop cut them
+ *   short and `untried` 'failed' when an error did, and the answer is the one settled before; else `untried` says why
+ *   not one change was simulated, and is '' when some were
  */
 export async function runBuildSearch(params) {
     const {
@@ -306,6 +316,10 @@ export async function runBuildSearch(params) {
         limits = {},
         objective = 'xp',
         search = searchBuild,
+        extraMoves = [],
+        extraSearch = searchExtras,
+        guess,
+        extraCostOf = costOf,
         verify = {},
         onProgress,
     } = params;
@@ -317,9 +331,9 @@ export async function runBuildSearch(params) {
     const hours = verify.hours ?? BUILD_VERIFY.hours;
     const firstSeed = verify.firstSeed ?? (searchLimits.seed ?? 1) + VERIFY_SEED_OFFSET;
 
-    const priceOf = (build) => {
+    const priceOf = (build, price = costOf) => {
         try {
-            const cost = costOf(build);
+            const cost = price(build);
             return Number.isFinite(cost) && cost >= 0 ? cost : null;
         } catch {
             return null;
@@ -342,6 +356,7 @@ export async function runBuildSearch(params) {
         stoppedBy: null,
         simHours: 0,
         verifyHours: 0,
+        extras: null,
     };
     const finish = (ending) => ({ ...answer, ending });
 
@@ -404,12 +419,12 @@ export async function runBuildSearch(params) {
     const planned = planAt > 0 ? results[planAt] : null;
     const best = searchAt > 0 ? results[searchAt] : null;
 
-    const figure = (result, build) =>
+    const figure = (result, build, price) =>
         result
             ? {
                   figure: average(result.figures),
                   deaths: result.deaths,
-                  cost: priceOf(build),
+                  cost: priceOf(build, price),
                   running: result.running,
                   runningUnpriced: result.runningUnpriced,
               }
@@ -444,8 +459,66 @@ export async function runBuildSearch(params) {
         answer.ending = 'unmeasured';
     }
 
-    answer.diesMore = result.deaths > worn.deaths;
-    answer.unpricedDrops = result.unpriced;
-    answer.estimatedCosts = newlyEstimatedCosts(worn.metrics, result.metrics);
+    const judged = (shownResult) => {
+        answer.diesMore = shownResult.deaths > worn.deaths;
+        answer.unpricedDrops = shownResult.unpriced;
+        answer.estimatedCosts = newlyEstimatedCosts(worn.metrics, shownResult.metrics);
+    };
+    judged(result);
+    if (!extraMoves.length) return { ...answer };
+
+    // The answer above is complete and stays unless the build found now is confirmed over it, whatever goes wrong
+    const settled = { ...answer };
+    try {
+        onProgress?.({ stage: 'extras' });
+        const more = await extraSearch({
+            start: answer.build,
+            moves: extraMoves,
+            guess: guess ? (build) => guess(build, objective) : undefined,
+            measure,
+            costOf: extraCostOf,
+            budget,
+            limits: {
+                hours: Math.floor(searchLimits.hours * EXTRAS_SHARE),
+                // Clear of the search's seeds and of the verify's
+                seed: (searchLimits.seed ?? 1) + 2 * VERIFY_SEED_OFFSET,
+                minGain: searchLimits.minGain,
+            },
+            signal,
+        });
+        answer.simHours += more.simHours;
+        settled.simHours = answer.simHours;
+        answer.extras = {
+            leftOut: more.leftOut,
+            stopped: more.stopped || signal.aborted,
+            untried: more.untried || '',
+        };
+        if (answer.extras.stopped || !more.path.length) return { ...answer };
+
+        onProgress?.({ stage: 'confirm' });
+        // Checked as it will be shown: which empty slot a talisman was found in changes nothing
+        const chosen = settleTalismans(more.build, base, params.gameData);
+        answer.verifyHours += seeds * hours;
+        const [next] = await verifyBuilds({ builds: [chosen], metricsOf, objective, seeds, hours, firstSeed });
+        if (signal.aborted) {
+            answer.extras.stopped = true;
+            return { ...answer };
+        }
+        // Over the build shown, and over today's plan where that is what the verify measured higher
+        if (!next || ![result, result === worn ? rival : result].every((other) => confirmedOver(next, other))) {
+            return { ...answer };
+        }
+        const found2 = figure(next, chosen, extraCostOf);
+        judged(next);
+        answer.path = [...(answer.shown === 'search' ? answer.path : []), ...more.path];
+        answer.shown = 'search';
+        answer.ending = 'better';
+        answer.build = structuredClone(chosen);
+        answer.candidate = structuredClone(chosen);
+        answer.figures = { ...answer.figures, search: found2 };
+    } catch (error) {
+        console.error('[BuildSearch] Trying talismans and belts failed:', error);
+        return { ...settled, extras: { leftOut: 0, stopped: signal.aborted, untried: 'failed' } };
+    }
     return { ...answer };
 }
