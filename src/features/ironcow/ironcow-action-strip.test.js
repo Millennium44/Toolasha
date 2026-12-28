@@ -358,7 +358,8 @@ describe('lifetime', () => {
 describe('one line, the rest on hover', () => {
     const rows = () => [...document.querySelector('[data-mwi-ironbell-strip]').children];
     const shown = () => rows().map((row) => row.textContent);
-    const touch = (matches) => vi.spyOn(window, 'matchMedia').mockImplementation(() => ({ matches }));
+    const touch = (matches) =>
+        vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ matches: matches && query.includes('hover') }));
 
     afterEach(() => vi.restoreAllMocks());
 
@@ -472,5 +473,95 @@ describe('one line, the rest on hover', () => {
         game.actions = running;
         strip.render();
         expect(rows()).toHaveLength(1);
+    });
+});
+
+describe('the short first line at phone width', () => {
+    const rows = () => [...document.querySelector('[data-mwi-ironbell-strip]').children];
+    const shown = () => rows().map((row) => row.textContent);
+    let media;
+
+    beforeEach(() => {
+        media = { phone: true, listeners: new Set() };
+        vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+            get matches() {
+                return query.includes('max-width') ? media.phone : media.phone && query.includes('hover');
+            },
+            addEventListener: (_type, fn) => media.listeners.add(fn),
+            removeEventListener: (_type, fn) => media.listeners.delete(fn),
+        }));
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    const full = 'Iron Bell: spend now 550 bells (55 bags) · keeps 3.5M for the queue';
+
+    test('says the bells alone, and a tap shows the whole sentence first', () => {
+        game.cap = 2;
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: 550 bells now ⓘ']);
+
+        rows()[0].click();
+        expect(shown()[1]).toBe(full);
+        expect(shown()[2]).toContain('Cycle:');
+        expect(shown()[3]).toContain('Offline cap 2h');
+        rows()[0].click();
+        expect(rows()).toHaveLength(1);
+    });
+
+    test('cuts the count and never rounds it up, keeping the estimate mark', () => {
+        game.state.coins = 38_881_550_000 + 3_450_000;
+        strip.start();
+        const [spend] = stripLines();
+        expect(spend.text).toContain('38,881,550 bells');
+        expect(shown()[0]).toBe('Iron Bell: 38.8M bells now ⓘ');
+        expect(spend.short).toBe('Iron Bell: 38.8M bells now');
+    });
+
+    test('nothing to spend says so', () => {
+        game.state.coins = 1_000_000;
+        strip.start();
+        expect(shown()[0]).toBe('Iron Bell: 0 bells now ⓘ');
+    });
+
+    test('the other first lines are short too, and each opens to its sentence with nothing else folded', () => {
+        game.walked = null;
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: queue not fully read ⓘ']);
+        rows()[0].click();
+        expect(shown()[1]).toBe('Iron Bell: the queue could not be read in full');
+    });
+
+    test('no cowbell price', () => {
+        game.pricing = { price: null, quoted: false };
+        strip.start();
+        expect(shown()).toEqual(['Iron Bell: no cowbell price ⓘ']);
+    });
+
+    test('the shortfall warning stays whole on its own line', () => {
+        game.state.coins = 200_000;
+        strip.start();
+        expect(shown()).toHaveLength(2);
+        expect(shown()[1]).toBe(text().find((line) => line.startsWith('⚠')));
+    });
+
+    test('crossing the width redraws, desktop reads as before, and stop() drops the listener', () => {
+        vi.useFakeTimers();
+        media.phone = false;
+        strip.start();
+        expect(shown()).toEqual([`${full} ⓘ`]);
+
+        media.phone = true;
+        for (const fn of media.listeners) fn();
+        vi.advanceTimersByTime(400);
+        expect(shown()).toEqual(['Iron Bell: 550 bells now ⓘ']);
+
+        media.phone = false;
+        for (const fn of media.listeners) fn();
+        vi.advanceTimersByTime(400);
+        expect(shown()).toEqual([`${full} ⓘ`]);
+
+        strip.stop();
+        expect(media.listeners.size).toBe(0);
     });
 });

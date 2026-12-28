@@ -8,6 +8,7 @@
  *
  * One line shows. The rest is its hover text (a tap shows and hides it where nothing hovers), marked
  * with ⓘ. A warning, a line in the warning color that the player has to act on, is never folded away.
+ * At phone width the first line is a short form, and a tap shows the whole sentence before the rest.
  *
  * Shown only to an Iron Cow character, only while Iron Bell Farming is on (this is started and
  * stopped by the panel's own feature lifetime), and only while a loop leg is running. Every number
@@ -21,6 +22,7 @@ import { formatDateTime, formatKMB, formatWithSeparator, timeReadable } from '..
 import { runningAction } from '../../utils/combat-actions.js';
 import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 import { lacksHover } from '../../utils/mobile.js';
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { isIronCowMode, readCharacterState } from './ironcow-plan.js';
 import { resolveLoopItems } from './loop-items.js';
 import { cowbellPricing } from './starfruit-loop.js';
@@ -53,6 +55,21 @@ const coins = (value) => (Number.isFinite(value) ? formatKMB(Math.round(value)) 
 const plural = (n, word) => `${word}${n === 1 ? '' : 's'}`;
 
 /**
+ * A bell count in short form, cut rather than rounded so it never names more bells than can be bought.
+ * @param {number} count - Whole bells
+ * @returns {string} e.g. "38.8M" for 38,881,550
+ */
+function shortCount(count) {
+    let unit = 1;
+    while (count >= unit * 1000) unit *= 1000;
+    const step = Math.max(1, unit / 10);
+    return formatKMB(Math.floor(count / step) * step);
+}
+
+/** @returns {MediaQueryList|null} The phone-width query, where the environment has one */
+const phoneQuery = () => (typeof window.matchMedia === 'function' ? window.matchMedia(MARKET_MOBILE_QUERY) : null);
+
+/**
  * A clock time `seconds` from now, with the date when it is not today.
  * @param {number} seconds - From now
  * @returns {string} e.g. "11-04 3:05 PM"
@@ -64,7 +81,8 @@ function clockAfter(seconds) {
 }
 
 /**
- * What the strip says, as plain data: lines of `{text, color, title}`.
+ * What the strip says, as plain data: lines of `{text, color, title}`. A first line too long for a
+ * phone also carries `short`.
  *
  * Kept apart from the DOM so every ending can be tested by what it says.
  *
@@ -92,7 +110,14 @@ export function stripLines() {
     if (!engine) return [];
     const walked = walkQueueCoins(engine);
     if (!walked) {
-        return [{ text: 'Iron Bell: the queue could not be read in full', color: COLORS.dim, title: UNREADABLE_NOTE }];
+        return [
+            {
+                text: 'Iron Bell: the queue could not be read in full',
+                short: 'Iron Bell: queue not fully read',
+                color: COLORS.dim,
+                title: UNREADABLE_NOTE,
+            },
+        ];
     }
 
     const pricing = cowbellPricing({ buyNow: true });
@@ -136,6 +161,7 @@ export function stripLines() {
                 `(${formatWithSeparator(can.bags)} ${plural(can.bags, 'bag')}) · keeps ${approx}${coins(reserve)} for the queue` +
                 (keepsNextSet ? ' and the next set' : '') +
                 (nextSetUnknown ? ' (next set not counted: open Iron Bell Farming)' : ''),
+            short: `Iron Bell: ${approx}${shortCount(can.bells)} bells now`,
             color: can.bells > 0 ? COLORS.good : COLORS.dim,
             title:
                 `Out of your ${coins(state.coins)}. ${kept}${estimated ? ESTIMATE_NOTE : ''}` +
@@ -145,6 +171,7 @@ export function stripLines() {
     } else {
         lines.push({
             text: 'Iron Bell: no cowbell price to buy at',
+            short: 'Iron Bell: no cowbell price',
             color: COLORS.dim,
             title: budget.status === 'unquoted' ? UNQUOTED_NOTE : 'The bag of ten cowbells has no price.',
         });
@@ -247,6 +274,12 @@ class IronBellStrip {
         // The game remounts the header's action name; put the strip back under it
         const offDom = domObserver.onClass?.('IronBellStrip', 'Header_actionName', this._schedule, { debounce: true });
         if (offDom) this._offs.push(offDom);
+        // Rotating the phone swaps the short first line and the full one
+        const width = phoneQuery();
+        if (width?.addEventListener) {
+            width.addEventListener('change', this._schedule);
+            this._offs.push(() => width.removeEventListener('change', this._schedule));
+        }
         this._tick = setInterval(() => this.render(), TICK_MS);
         this.render();
     }
@@ -304,23 +337,26 @@ class IronBellStrip {
         if (anchor.nextSibling !== this.node) anchor.parentNode.insertBefore(this.node, anchor.nextSibling);
         const { shown, lead, folded } = foldLines(lines);
         const touch = lacksHover();
+        const phone = Boolean(phoneQuery()?.matches);
         const wanted = [];
         for (const line of shown) {
-            if (line !== lead || !folded.length) {
+            const short = phone && line === lead ? line.short : undefined;
+            if (line !== lead || (!folded.length && !short)) {
                 wanted.push(line);
                 continue;
             }
+            // The short form stands for its own sentence too, which then leads what a tap opens
+            const behind = short ? [line, ...folded] : folded;
+            const own = short ? [] : [line.title];
+            const tap = touch || Boolean(short);
             wanted.push({
-                text: `${line.text} ⓘ`,
+                text: `${short || line.text} ⓘ`,
                 color: line.color,
-                title: [line, ...folded]
-                    .map((each) => (each === line ? each.title : `${each.text}\n${each.title}`))
-                    .filter(Boolean)
-                    .join('\n\n'),
-                cursor: touch ? 'pointer' : 'help',
-                tap: touch,
+                title: [...own, ...behind.map((each) => `${each.text}\n${each.title}`)].filter(Boolean).join('\n\n'),
+                cursor: tap ? 'pointer' : 'help',
+                tap,
             });
-            if (touch && this.expanded) wanted.push(...folded);
+            if (tap && this.expanded) wanted.push(...behind);
         }
         this._paint(wanted);
     }
