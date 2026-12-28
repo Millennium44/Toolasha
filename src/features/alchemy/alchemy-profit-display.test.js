@@ -52,6 +52,10 @@ vi.mock('../../utils/retransmute-value.js', () => ({
     retransmutePlanSells: () => null,
     RETRANSMUTE_SETTING: 'alchemy_retransmute',
     runRateKey: () => [],
+    retransmuteClockPlan: (...args) => {
+        retransmute.calls.push(args);
+        return retransmute.result;
+    },
     retransmuteValue: (...args) => {
         retransmute.calls.push(args);
         return retransmute.result;
@@ -1109,11 +1113,17 @@ describe('the retransmute line under Net Profit', () => {
     const line = (container) => container.querySelector('[data-mwi-retransmute]');
 
     test('draws the figure under the plain one, with the policy on hover, when it differs', () => {
-        retransmute.result = { status: 'ok', adjustedPerHour: 37708, differs: true, partial: false };
+        retransmute.result = {
+            status: 'ok',
+            adjustedPerHour: 99999,
+            clockPerHour: 37708,
+            differs: true,
+            partial: false,
+        };
 
         const container = draw();
 
-        expect(line(container).textContent).toBe('Retransmuting what beats your gold rate: 37.71K/hr');
+        expect(line(container).textContent).toBe('With retransmuting: 37.71K/hr');
         expect(line(container).title).toContain('Retransmuted: revive');
         expect(line(container).title).toContain('Sold: insanity');
         // The plain figure is untouched, and the extra line sits right after it
@@ -1125,15 +1135,38 @@ describe('the retransmute line under Net Profit', () => {
     });
 
     test('a partial figure leads with ≥', () => {
-        retransmute.result = { status: 'ok', adjustedPerHour: 37708, differs: true, partial: true };
+        retransmute.result = {
+            status: 'ok',
+            adjustedPerHour: 99999,
+            clockPerHour: 37708,
+            differs: true,
+            partial: true,
+        };
 
         expect(line(draw()).textContent).toContain('≥37.71K/hr');
     });
 
     test('nothing is drawn when it does not differ from the plain figure', () => {
-        retransmute.result = { status: 'ok', adjustedPerHour: 5000, differs: false, partial: false };
+        retransmute.result = {
+            status: 'ok',
+            adjustedPerHour: 5000,
+            clockPerHour: 5000,
+            differs: false,
+            partial: false,
+        };
 
         expect(line(draw())).toBeNull();
+    });
+
+    test('nothing is drawn where it prints the same as Net Profit, a floor included', () => {
+        const at = (clockPerHour, partial = false) => {
+            retransmute.result = { status: 'ok', adjustedPerHour: 99999, clockPerHour, differs: true, partial };
+            return line(draw());
+        };
+        // Net Profit 5,000 prints 5.00K, and so does 5,004
+        expect(at(5004)).toBeNull();
+        expect(at(5004, true)).toBeNull();
+        expect(at(5006).textContent).toBe('With retransmuting: 5.01K/hr');
     });
 
     test('with no gold rate a note says to set it, only where outputs can be retransmuted', () => {
@@ -1148,7 +1181,13 @@ describe('the retransmute line under Net Profit', () => {
     test('no figure, an other tab, or the setting off draws nothing and asks for nothing', () => {
         expect(line(draw())).toBeNull();
 
-        retransmute.result = { status: 'ok', adjustedPerHour: 37708, differs: true, partial: false };
+        retransmute.result = {
+            status: 'ok',
+            adjustedPerHour: 99999,
+            clockPerHour: 37708,
+            differs: true,
+            partial: false,
+        };
         expect(line(draw(transmuteData(), 'coinify'))).toBeNull();
 
         retransmute.calls = [];
@@ -1158,7 +1197,13 @@ describe('the retransmute line under Net Profit', () => {
     });
 
     test('a shown what-if catalyst is the setup the figure is worked under', () => {
-        retransmute.result = { status: 'ok', adjustedPerHour: 37708, differs: true, partial: false };
+        retransmute.result = {
+            status: 'ok',
+            adjustedPerHour: 99999,
+            clockPerHour: 37708,
+            differs: true,
+            partial: false,
+        };
         const whatIf = {
             choice: 'prime',
             catalystHrid: '/items/prime_catalyst',

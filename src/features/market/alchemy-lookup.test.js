@@ -438,7 +438,7 @@ describe('computeUseIt', () => {
     });
 
     test('the hourly figure is held to the supply: bought from the market, choices from the stock too', () => {
-        // 100 actions an hour of one copy, half of it returned: 50 copies an hour
+        // 100 coinifies an hour of one copy each, none returned: 100 copies an hour
         const asked = [];
         const supplyOf = (hrid, unitsPerHour, held) => {
             asked.push([hrid, unitsPerHour, held]);
@@ -474,6 +474,27 @@ describe('computeUseIt', () => {
         expect(action.choices.netPerHour).toBeNull();
         expect(action.belowGoldRate).toBe(false);
         expect(asked).toContain(7);
+    });
+
+    test('copies held with no buy order for them are still copies to run through', () => {
+        const asked = [];
+        const supplyOf = (_hrid, _unitsPerHour, held) => {
+            asked.push(held);
+            return null;
+        };
+        const found = computeUseIt(
+            TARGET,
+            useDeps({
+                askOf: (hrid) => (hrid === TARGET ? 100 : (PRICES[hrid]?.ask ?? null)),
+                sellOf: () => null,
+                heldOf: () => 7,
+                actions: ['coinify'],
+                supplyOf,
+            })
+        );
+        // Priced at the buy price, the seven held counted; Buy & sell counts none
+        expect(found.ownBasis).toBe('bought');
+        expect(asked).toEqual([7, 0]);
     });
 
     test('a loss is not scaled by supply', () => {

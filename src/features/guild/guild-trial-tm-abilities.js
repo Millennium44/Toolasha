@@ -11,6 +11,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { explainAbilityCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { GAME_TILE_CSS } from '../../utils/game-look.js';
 import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { spriteIcon, spriteUrl } from '../../utils/overlay-format.js';
@@ -124,7 +125,7 @@ function listStyle(panel) {
             : 'width:100%; max-width:100%;';
     return (
         `grid-column:1 / -1; box-sizing:border-box; min-width:0; ${size} margin-top:6px; padding:6px 9px; ` +
-        'background:rgba(0,0,0,0.25); border-radius:6px; font-size:12px; line-height:1.3; text-align:left;'
+        `${GAME_TILE_CSS} font-size:12px; line-height:1.3; text-align:left;`
     );
 }
 

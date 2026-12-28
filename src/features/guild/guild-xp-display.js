@@ -20,6 +20,7 @@ import {
     unfollowTrialMaxxingIntro,
     syncTrialMaxxingTable,
 } from '../../utils/trialmaxxing-dom.js';
+import { GAME_TILE_CSS } from '../../utils/game-look.js';
 import { BUILDING_PATTERNS, readBuildingBonus } from './guild-trials-store.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { openPlayerProfile } from '../../utils/profile-command.js';
@@ -1252,8 +1253,7 @@ class GuildXPDisplay {
         wrapper.style.cssText = `
             margin: 8px 0 4px;
             padding: 8px 12px;
-            background: rgba(0,0,0,0.25);
-            border-radius: 6px;
+            ${GAME_TILE_CSS}
             font-size: 12px;
             line-height: 1.6;
             text-align: left;

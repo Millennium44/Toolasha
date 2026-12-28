@@ -15,6 +15,8 @@ export const GAME_COLORS = {
     text: 'var(--color-text-dark-mode, #e7e7e7)',
     // The game's own dim text (neutral-400); lighter than the old faint greys, which fell below 4.5:1 on the panel
     textDim: 'var(--color-neutral-400, #a1a1a1)',
+    // The game's own headings and labels
+    heading: 'var(--color-space-300, #98a7e9)',
     good: '#4ade80',
     bad: '#f87171',
     // The game's Input_input: the same fill as the panel it sits in, set off by a 1px #454771 border
@@ -25,6 +27,8 @@ export const GAME_COLORS = {
     // Steps up from the panel for a tag, track, button or stripe that has to sit off it (midnight-800, -700)
     raised: 'var(--color-midnight-800, #191a24)',
     raisedMore: 'var(--color-midnight-700, #20212f)',
+    // For a box on the game's own page rather than in a panel of ours: the fill of the game's tiles (midnight-500)
+    tile: 'var(--color-midnight-500, #2c2e45)',
 };
 
 /** The frame of a panel, popup or dialog, to spread into its style */
@@ -34,6 +38,9 @@ export const GAME_FRAME = {
     borderRadius: 'var(--radius-sm, 0.25rem)',
     boxShadow: GAME_COLORS.frameGlow,
 };
+
+/** A box on the game's own page, as inline CSS: the fill and corners of the game's tiles, no outline */
+export const GAME_TILE_CSS = `background:${GAME_COLORS.tile}; border-radius:var(--radius-sm, 0.25rem);`;
 
 /** Button fills: primary blue, the quieter secondary blue, and the selected state */
 export const BUTTON_LOOK = {
@@ -116,4 +123,18 @@ export function setButtonVariant(button, variant) {
  */
 export function stopButtonHover(button) {
     button._noHover = true;
+}
+
+/**
+ * The game's small button as inline CSS, for a button written as markup (a built one takes styleGameButton).
+ *
+ * @param {'primary'|'quiet'} [variant] - Which fill; `quiet` for a colored label, which primary makes hard to read
+ * @param {string} [color] - Label color
+ * @returns {string} CSS without a size; the caller adds padding and font size
+ */
+export function gameButtonCss(variant = 'primary', color = GAME_COLORS.text) {
+    return (
+        `background:${BUTTON_LOOK[variant].rest}; border:0; border-radius:var(--radius-sm, 0.25rem); ` +
+        `color:${color}; font-family:inherit; font-weight:600; cursor:pointer;`
+    );
 }

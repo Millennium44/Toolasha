@@ -65,7 +65,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 }));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
-        // 100 actions/hr, 50% success, no coin, catalyst or tea
+        // 890 actions/hr, 50% success, no coin, catalyst or tea
         calculateCandidateResults: (_type, itemHrid) => [
             {
                 actionType: 'decompose',
@@ -106,7 +106,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     calculateTeaCostsPerHour: () => ({ totalCostPerHour: 0 }),
 }));
 
-import { liveAlternatives, settleAlternatives, clearInsteadCache } from './alchemy-instead-of-buying.js';
+import { liveAlternatives, settleAlternatives, clearInsteadCache, sourceSupply } from './alchemy-instead-of-buying.js';
 
 const ESSENCE = '/items/goblin_essence';
 const RELIC = '/items/relic';
@@ -231,6 +231,8 @@ describe('held copies', () => {
         expect(supply.rare).toBe(false);
         // 0.125 an hour from the market and 100 from the stock
         expect(supply.pace).toBeCloseTo(100.125 / 890);
+        // The Lookup passes the copies it counted: the same answer, not those copies twice
+        expect(sourceSupply(RELIC, 890, 2400)).toEqual(supply);
     });
 
     test('enhanced copies are no source', () => {

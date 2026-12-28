@@ -2546,7 +2546,7 @@ describe('the panel, end to end', () => {
         fire(root);
 
         expect(document.querySelectorAll('.mwi-trial-info')).toHaveLength(2);
-        expect(text()).toContain('Guild Points banked');
+        expect(text()).toContain('Banked');
         expect(text()).toContain('measuring');
     });
 
@@ -2561,7 +2561,7 @@ describe('the panel, end to end', () => {
         fire();
 
         expect(document.querySelectorAll('.mwi-trial-info').length).toBeGreaterThan(0);
-        expect(text()).toContain('Guild Points banked');
+        expect(text()).toContain('Banked');
     });
 
     test('a card with no progress bar is identity, not a reading', () => {
@@ -2575,7 +2575,7 @@ describe('the panel, end to end', () => {
         const record = guildTrials.record.tiles['combat::trial chameleon'];
         expect(record.tier).toBe(5);
         expect(record.samples).toHaveLength(0);
-        expect(text()).toContain('Guild Points banked');
+        expect(text()).toContain('Banked');
     });
 
     describe('beside another script’s fold button on the Trials tab', () => {
@@ -2723,9 +2723,7 @@ describe('the panel, end to end', () => {
         root.querySelector('[class*="GuildPanel_eventStatusRow"]').remove();
         fire();
 
-        const payout = [...document.querySelectorAll('.mwi-trial-info')].find((el) =>
-            el.textContent.includes('Guild Points banked')
-        );
+        const payout = [...document.querySelectorAll('.mwi-trial-info')].find((el) => el.dataset.mwiBlock === 'payout');
         const card = document.querySelector('[class*="GuildPanel_tile__"]');
         expect(payout.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
@@ -2788,9 +2786,9 @@ describe('the panel, end to end', () => {
 
         // A card badged T5 has banked five: 400 + 200 × 4 = 1,200 base points
         // → 600 tokens for every eligible member, 900 for a participant
-        expect(text()).toContain('Guild Points banked1,200');
-        expect(text()).toContain('Tokens, every eligible member600');
-        expect(text()).toContain('Tokens, if you took part900');
+        expect(text()).toContain('Banked1,200');
+        expect(text()).toContain('Tokens600');
+        expect(text()).toContain('If you joined900');
     });
 
     test('a token payout carries an approximate gold value when the exchange can be priced', () => {
@@ -2814,7 +2812,7 @@ describe('the panel, end to end', () => {
 
         fire(buildTab([{ name: 'Trial Chameleon', level: 140, points: 1200, bar: '618,000 / 618,000' }]));
 
-        expect(text()).toContain('Tokens, every eligible member600 (≈1,200,000g');
+        expect(text()).toContain('Tokens600 (≈1,200,000g');
         expect(text()).toContain('via credit exchange');
     });
 
@@ -2838,7 +2836,7 @@ describe('the panel, end to end', () => {
         fire();
 
         // The token count still shows; its gold valuation and the Treasury nag do not
-        expect(text()).toContain('Tokens, every eligible member600');
+        expect(text()).toContain('Tokens600');
         expect(text()).not.toContain('via credit exchange');
         expect(text()).not.toContain('Treasury');
         // And the roster button is offered
@@ -2903,7 +2901,7 @@ describe('the panel, end to end', () => {
     test('with nothing to price the token payout against, the bare count is all that shows', () => {
         fire(buildTab([{ name: 'Trial Chameleon', level: 140, points: 1200, bar: '618,000 / 618,000' }]));
 
-        expect(text()).toContain('Tokens, every eligible member600');
+        expect(text()).toContain('Tokens600');
         expect(text()).not.toContain('via credit exchange');
     });
 
@@ -3143,7 +3141,7 @@ describe('the panel, end to end', () => {
         const pending = trialsFeature.initialize();
         // Before the record load has settled
         expect(document.querySelectorAll('.mwi-trial-info').length).toBeGreaterThan(0);
-        expect(text()).toContain('Guild Points banked');
+        expect(text()).toContain('Banked');
         // The first pass saves nothing: the stored record has not been read yet
         expect(Object.keys(game.store)).toEqual([]);
 
@@ -3492,7 +3490,7 @@ describe('the panel, end to end', () => {
         fire(root);
 
         const card = root.querySelector('[class*="GuildPanel_tile__"]');
-        const block = [...document.querySelectorAll('.mwi-trial-info')].find((el) => el.textContent.includes('Banked'));
+        const block = document.querySelector('.mwi-trial-info[data-mwi-block^="tile:"]');
 
         expect(card.contains(block)).toBe(false);
         expect(block.previousElementSibling).toBe(card);
@@ -3794,7 +3792,7 @@ describe('the panel, end to end', () => {
         fire();
 
         expect(document.querySelectorAll('.mwi-trial-info')).toHaveLength(0);
-        expect(text()).not.toContain('Guild Points banked');
+        expect(text()).not.toContain('Banked');
     });
 
     test('blocks drawn on the trials tab do not survive the switch away from it', () => {
@@ -3852,6 +3850,24 @@ describe('the panel, end to end', () => {
         expect(foraging.textContent).toContain('Rate');
     });
 
+    test('before the cycle starts no card gets a block, and one that was drawn is taken away', () => {
+        // The panel's own row already says Scheduled, and when; a box under every card only repeated it
+        const root = buildTab([
+            { name: 'Alchemy', level: 130, bar: '18,850 / 65,280' },
+            { name: 'Trial Chameleon', level: 140, bar: '618,000 / 618,000' },
+        ]);
+        fire(root);
+        const tileBlocks = () => document.querySelectorAll('.mwi-trial-info[data-mwi-block^="tile:"]');
+        expect(tileBlocks()).toHaveLength(2);
+
+        root.querySelector('[class*="GuildPanel_eventStatusRow"]').textContent = 'Scheduled Wed 04:00 PM 2h 24m';
+        fire(root);
+
+        expect(tileBlocks()).toHaveLength(0);
+        expect(document.querySelectorAll('.mwi-trial-box-row')).toHaveLength(0);
+        expect(document.querySelector('.mwi-trial-info[data-mwi-block="payout"]')).not.toBeNull();
+    });
+
     test('a combat card that has not started claims no banked tier', () => {
         // Reported from the new build: both combat cards read "Banked: 1 tier"
         // during the skilling hour, on cards stating 0 pts. A card at its own
@@ -3877,8 +3893,8 @@ describe('the panel, end to end', () => {
         expect(chameleon.textContent).toContain('scheduled');
 
         // …and it contributes nothing to the payout either
-        expect(text()).toContain('Guild Points banked');
-        expect(text()).not.toContain('Guild Points banked400');
+        expect(text()).toContain('Banked');
+        expect(text()).not.toContain('Banked400');
     });
 
     test('the payout is the week’s, whichever tab is open', () => {
@@ -3887,7 +3903,7 @@ describe('the panel, end to end', () => {
         // could see
         const trialsTab = buildTrialsTabFor('Alchemy', 170, 1080);
         fire(trialsTab);
-        const fromTrialsTab = text().match(/Guild Points banked([\d,]+)/)?.[1];
+        const fromTrialsTab = text().match(/Banked([\d,]+)/)?.[1];
         expect(fromTrialsTab).toBeTruthy();
 
         // Now the In Progress tab, which shows only the running pool
@@ -3901,7 +3917,7 @@ describe('the panel, end to end', () => {
         vi.setSystemTime(now + 5000);
         fire();
 
-        expect(text().match(/Guild Points banked([\d,]+)/)?.[1]).toBe(fromTrialsTab);
+        expect(text().match(/Banked([\d,]+)/)?.[1]).toBe(fromTrialsTab);
     });
 
     test('the live pool files under the tier being fought, not the badge', () => {
@@ -4266,7 +4282,7 @@ describe('the panel, end to end', () => {
             // Below Past weeks
             expect(text().indexOf('Past weeks')).toBeLessThan(text().indexOf('Trial history'));
             // The card carries no row of its own for it: the best rides on Banked, with no date
-            const banked = [...document.querySelectorAll('[title]')].find(
+            const banked = [...document.querySelectorAll('[data-mwi-block^="tile:"] [title]')].find(
                 (node) => node.firstElementChild?.textContent === 'Banked'
             );
             expect(text()).not.toContain('Past tiers');
@@ -4775,7 +4791,7 @@ describe('the panel, end to end', () => {
         // Character A banks a trial
         buildTrialsTabFor('Alchemy', 170, 1080);
         fire();
-        expect(text()).toContain('Guild Points banked');
+        expect(text()).toContain('Banked');
 
         game.dmHandlers.character_switching.forEach((handler) => handler({ oldId: 111, newId: 222 }));
         game.characterId = 222;
@@ -4859,6 +4875,32 @@ describe('the panel, end to end', () => {
             await adopting;
         }
         expect(game.recorder.adopting).toBe(false);
+    });
+
+    test('the boxes and buttons on the tab wear the look of the game’s own tiles', async () => {
+        await trialsFeature.initialize();
+        const root = buildTab([{ name: 'Milking', level: 130, bar: '0 / 65,280' }]);
+        fire(root);
+
+        const boxes = [...root.querySelectorAll('[data-mwi-block]')];
+        expect(boxes.map((box) => box.dataset.mwiBlock)).toContain('payout');
+        for (const box of boxes) {
+            expect(box.style.background, box.dataset.mwiBlock).toContain('--color-midnight-500');
+            expect(box.style.borderRadius, box.dataset.mwiBlock).toContain('--radius-sm');
+        }
+
+        const buttons = [...root.querySelectorAll('[data-mwi-controls] button')];
+        expect(buttons.length).toBeGreaterThan(3);
+        for (const button of buttons) {
+            const name = button.dataset.action;
+            // The game's own blue, but its darker one under Record's green, which the brighter would drown
+            const fill = name === 'record' ? '--color-space-800' : '--color-primary';
+            expect(button.style.background, name).toContain(fill);
+            expect(button.getAttribute('style'), name).toContain('border:0');
+            // Record stays green; every other label is the game's own text color
+            if (name === 'record') expect(button.style.color).toBe('#4ade80');
+            else expect(button.style.color, name).toContain('--color-text-dark-mode');
+        }
     });
 
     test('guild adoption starts from the socket while the Guild panel is closed', async () => {
@@ -5364,9 +5406,7 @@ describe('the panel, end to end', () => {
         fire(root);
 
         // The payout block is one of these too, so take the card's own
-        const block = [...document.querySelectorAll('.mwi-trial-info')].find(
-            (el) => !el.textContent.includes('Guild Points banked')
-        );
+        const block = [...document.querySelectorAll('.mwi-trial-info')].find((el) => el.dataset.mwiBlock !== 'payout');
         expect(block).toBeTruthy();
         const body = block.textContent;
 
@@ -5791,8 +5831,8 @@ describe('the panel, end to end', () => {
             expect(text()).toContain('Banked');
             expect(text()).toContain('ago');
             // The payout strip survives too, with the stated points intact
-            expect(text()).toContain('Guild Points banked');
-            expect(text()).toContain('Guild Points banked1,200');
+            expect(text()).toContain('Banked');
+            expect(text()).toContain('Banked1,200');
             // And nothing pretends to be live
             expect(text()).not.toContain('On pace for');
             expect(text()).not.toContain('measuring');
@@ -5821,7 +5861,7 @@ describe('the panel, end to end', () => {
             fire(buildTab([{ name: 'Milking', level: 110, bar: '1,000 / 4,000' }]));
 
             expect(text()).not.toContain('Last trial');
-            expect(text()).toContain('Guild Points banked');
+            expect(text()).toContain('Banked');
         });
 
         test('an empty record still draws nothing on an empty tab', () => {
@@ -6523,7 +6563,7 @@ describe('the two trial tabs, as the game draws them', () => {
         // sign-up traffic has been seen at all — the old count would be zero
         expect(participantCounts()).toEqual({});
         expect(guildTrials.record.tiles['skilling::alchemy'].signups.signed).toBe(2);
-        expect(document.body.textContent).toContain('Guild Points banked');
+        expect(document.body.textContent).toContain('Banked');
     });
 
     test('the skill’s base work is learned the moment tier, target and party line up', async () => {
@@ -8489,7 +8529,8 @@ describe('the payout block, audited', () => {
 
         fire();
 
-        expect(text()).toContain('not known yet');
+        expect(text()).toContain('Banked–');
+        expect(document.body.innerHTML).toContain('Guild Points banked: not known yet.');
         // The remedy is in the tooltip, where a caption this long belongs
         expect(document.body.innerHTML).toContain('Open the Trials tab');
     });
@@ -8514,9 +8555,9 @@ describe('the payout block, audited', () => {
 
         // 1,080 + 960 = 2,040 Guild Points banked; base 1,700 at the Builder's
         // Hall's +20%, and half of that at the Treasury's +10% is 935 tokens
-        expect(text()).toContain('Guild Points banked2,040');
-        expect(text()).toContain('Tokens, every eligible member935');
-        expect(text()).toContain('Tokens, if you took part1,403');
+        expect(text()).toContain('Banked2,040');
+        expect(text()).toContain('Tokens935');
+        expect(text()).toContain('If you joined1,403');
         expect(text()).not.toContain('needs checking');
     });
 
@@ -8537,9 +8578,9 @@ describe('the payout block, audited', () => {
 
         expect(guildTrials.record.tiles['combat::trial chameleon'].completed).toBe(true);
         expect(text()).toContain('Banked3 · finished');
-        expect(text()).toContain('Guild Points banked960');
+        expect(text()).toContain('Banked960');
         // 800 of base, half of it at the Treasury's +10%
-        expect(text()).toContain('Tokens, every eligible member440');
+        expect(text()).toContain('Tokens440');
     });
 
     test('a card the ladder cannot explain even after the bonus is reported', () => {
@@ -8571,11 +8612,11 @@ describe('the payout block, audited', () => {
         expect(text()).not.toContain('neither the running total');
         expect(text()).not.toContain('needs checking');
         // The card is what the guild is paid, unchanged
-        expect(text()).toContain('Guild Points banked1,222');
+        expect(text()).toContain('Banked1,222');
         // …but the tokens are paid on *base*, and dividing 1,222 by today's
         // +12% recovers 1,091 where the tier actually banked 1,100. Half of
         // 1,100 at the Treasury's +10% is 605; the division would have said 600
-        expect(text()).toContain('Tokens, every eligible member605');
+        expect(text()).toContain('Tokens605');
         // And the banked row's tooltip says where the base came from
         expect(document.body.innerHTML).toContain('banked across a Builder’s Hall upgrade');
     });
@@ -8592,8 +8633,8 @@ describe('the payout block, audited', () => {
         expect(text()).not.toContain('consistent with a Builder’s Hall upgrade during the trial');
         expect(text()).not.toContain('used exactly as stated');
         // The figures the prose explained are untouched
-        expect(text()).toContain('Guild Points banked1,222');
-        expect(text()).toContain('Tokens, every eligible member605');
+        expect(text()).toContain('Banked1,222');
+        expect(text()).toContain('Tokens605');
     });
 
     test('switching tabs with the payout already drawn re-gates the explainer both ways', () => {
@@ -8609,7 +8650,7 @@ describe('the payout block, audited', () => {
         root.className = 'GuildPanel_inProgressTab__a';
         fire();
         expect(text()).not.toContain('used exactly as stated');
-        expect(text()).toContain('Guild Points banked1,222');
+        expect(text()).toContain('Banked1,222');
 
         root.className = 'GuildPanel_trialsContent__a';
         fire();
@@ -9316,7 +9357,7 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             expect(heading().tagName).toBe('BUTTON');
             expect(heading().getAttribute('aria-expanded')).toBe('true');
             expect(heading().textContent).not.toContain('on pace');
-            expect(block().textContent).toContain('Guild Points on pace');
+            expect(block().textContent).toContain('On pace');
             expect(actions()).toContain('record');
             expect(block().textContent).not.toContain('could not be drawn');
         });
@@ -9328,7 +9369,7 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             const pairs = [...row.querySelectorAll('[data-payout-pair]')];
             expect(pairs).toHaveLength(4);
             expect(heading().nextElementSibling).toBe(pairs[0]);
-            expect(heading().textContent).toBe('▾Payout & tools');
+            expect(heading().textContent).toBe('▾Payout');
             expect(row.style.flexWrap).toBe('wrap');
             for (const one of pairs) {
                 // the label and value are one flex item, so the pair wraps whole
@@ -9343,9 +9384,9 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             await settle();
             heading().click();
             expect(heading().getAttribute('aria-expanded')).toBe('false');
-            expect(block().textContent).not.toContain('Guild Points on pace');
-            expect(block().textContent).not.toContain('Tokens, if you took part');
-            expect(heading().textContent).toBe('▸Payout & tools');
+            expect(block().textContent).not.toContain('On pace');
+            expect(block().textContent).not.toContain('If you joined');
+            expect(heading().textContent).toBe('▸Payout');
             expect(block().textContent).not.toContain('pts on pace');
             expect(block().querySelector('[data-mwi-controls]')).toBeNull();
             expect(actions()).toEqual([]);
@@ -9360,10 +9401,10 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             draw([trial()]);
             draw([trial()]);
             expect(heading().getAttribute('aria-expanded')).toBe('false');
-            expect(block().textContent).not.toContain('Guild Points on pace');
+            expect(block().textContent).not.toContain('On pace');
             heading().click();
             expect(heading().getAttribute('aria-expanded')).toBe('true');
-            expect(block().textContent).toContain('Guild Points on pace');
+            expect(block().textContent).toContain('On pace');
         });
 
         test('the fold is written down and read back', async () => {
@@ -9422,17 +9463,17 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             const analysis = { ...fight(3), tiersClearedSoFar: 3 };
             const { trials, text } = payoutText(analysis);
             expect(trials[0].projectedRange).toEqual({ low: 15, high: 21 });
-            expect(text).toMatch(/Guild Points on pace~[\d,]+–[\d,]+/);
-            expect(text).toMatch(/Tokens, every eligible member~[\d,]+–[\d,]+/);
-            expect(text).not.toMatch(/Tokens, every eligible member[\d,]+\s*\(/);
-            expect(text).toMatch(/Guild Points banked[\d,]+/);
-            expect(text).not.toMatch(/Guild Points banked~/);
+            expect(text).toMatch(/On pace~[\d,]+–[\d,]+/);
+            expect(text).toMatch(/Tokens~[\d,]+–[\d,]+/);
+            expect(text).not.toMatch(/Tokens[\d,]+\s*\(/);
+            expect(text).toMatch(/Banked[\d,]+/);
+            expect(text).not.toMatch(/Banked~/);
         });
 
         test('the range holds the point: a high end capped at the point keeps its part-tier credit', () => {
             const wide = fight(3);
             const pace = { ...wide.pace, tiersCleared: 15, partialFraction: 0.8 };
-            const figure = (text) => text.match(/Guild Points on pace~?([\d,]+)(?:–([\d,]+))?/);
+            const figure = (text) => text.match(/On pace~?([\d,]+)(?:–([\d,]+))?/);
             const num = (value) => Number(value.replace(/,/g, ''));
             const point = figure(payoutText({ ...wide, tiersClearedSoFar: 3, pace, paceRange: null }).text);
             const ranged = figure(
@@ -9457,7 +9498,7 @@ describe('a fight you are in: the pace is a range until the damage rate has show
             const analysis = { ...fight(13), paceRange: { low: 21, high: 21, point: 21, early: false } };
             const { trials, text } = payoutText(analysis);
             expect(trials[0].projectedRange).toBeNull();
-            expect(text).not.toMatch(/Guild Points on pace~/);
+            expect(text).not.toMatch(/On pace~/);
         });
     });
 });

@@ -157,7 +157,7 @@ function bonusDrops(result) {
  * @param {Function} [opts.sellContainerValue] - A crate's opened value with its contents sold after tax
  * @param {(hrid: string, result?: Object) => boolean} [opts.isIgnored] - Outputs a what-if leaves out: valued at a
  *   flagged 0 (handed the run's result, for an ignore that only applies where a retransmute does not)
- * @param {(hrid: string, result: Object) => ({value: number, partial: boolean, chosen: boolean}|null)} [opts.retransmuteOf]
+ * @param {(hrid: string, result: Object) => ({value: number, hours?: number, partial: boolean, chosen: boolean}|null)} [opts.retransmuteOf]
  *   - A what-if "retransmute this output": null when the output cannot be retransmuted under the run's setup
  *   (`result`), else its figure (`value` per copy, may be negative; `partial` a lower bound) and whether this
  *   output is valued at it (`chosen`). An output not chosen is priced as usual and only flagged `retransmutable`
@@ -184,6 +184,7 @@ export function outputPricing(
             kept: false,
             marked: false,
             retransmuted: true,
+            hours: Number(retransmute.hours) || 0,
             partial: Boolean(retransmute.partial),
             ...offered,
         };
@@ -651,7 +652,7 @@ function finiteOrNull(value) {
 
 /**
  * The retransmute marks of one output line: set only when the what-if offers retransmuting it.
- * @param {{retransmuted?: boolean, retransmutable?: boolean, partial?: boolean}} pricing
+ * @param {{retransmuted?: boolean, retransmutable?: boolean, partial?: boolean, hours?: number}} pricing
  * @returns {Object}
  */
 function retransmuteFlags(pricing) {
@@ -659,6 +660,7 @@ function retransmuteFlags(pricing) {
     if (pricing.retransmutable) flags.retransmutable = true;
     if (pricing.retransmuted) {
         flags.retransmuted = true;
+        flags.retransmuteHours = pricing.hours;
         flags.partial = Boolean(pricing.partial);
     }
     return flags;
@@ -888,23 +890,32 @@ export function alchemySourceUnitCost(result, sourceDetails, opts) {
  * with no target. A held item priced at its bid after tax gives the "Instead of selling"
  * figure per action; an item priced at its buy price, the buy-and-run figure.
  *   net per action = credit − (inputPrice × bulk + overhead per action)
+ *
+ * `netPerHour` is per hour of the clock. A retransmuted output's value was charged for its extra attempts' time at the
+ * gold rate; that charge is given back and the time is put in the hour instead.
  * @param {Object} result - A calculator result (one candidate setup)
  * @param {Object} details - The item's details
- * @param {Object} opts - As {@link alchemySourceUnitCost}, without `targetHrid`
+ * @param {Object} opts - As {@link alchemySourceUnitCost}, without `targetHrid`, and
+ * @param {number} [opts.goldPerHour=0] - What the retransmuted outputs' time was charged at
  * @returns {Object|null} `{netPerAction, netPerHour, spendPerAction, creditPerAction, actionsPerHour,
- *   bulk, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when it cannot run
+ *   clockActionsPerHour, bulk, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when it cannot
+ *   run. `clockActionsPerHour` is the actions left in an hour of the clock once the retransmuting has its time
  */
 export function alchemyRunValue(result, details, opts) {
     const run = valueRunOutputs(result, details, { ...opts, targetHrid: null });
     if (!run) return null;
     const { actionsPerHour, bulk, successRate } = run.basis;
     const netPerAction = run.creditPerAction - run.spendPerAction;
+    const extraHours =
+        actionsPerHour * run.lines.reduce((sum, line) => sum + line.units * (line.retransmuteHours || 0), 0);
+    const charged = extraHours * (Number(opts.goldPerHour) || 0);
     return {
         netPerAction,
-        netPerHour: netPerAction * actionsPerHour,
+        netPerHour: (netPerAction * actionsPerHour + charged) / (1 + extraHours),
         spendPerAction: run.spendPerAction,
         creditPerAction: run.creditPerAction,
         actionsPerHour,
+        clockActionsPerHour: actionsPerHour / (1 + extraHours),
         bulk,
         successRate,
         unpriced: run.unpriced,

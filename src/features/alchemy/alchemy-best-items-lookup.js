@@ -39,8 +39,30 @@ const MODE_TITLES = {
     retransmute:
         'Retransmute: worth what transmuting it again earns, its outputs sold or retransmuted whichever pays ' +
         "more, each extra attempt's time charged at this lookup's gold rate. Can be less than selling it. " +
-        'This lookup only.',
+        'A figure per hour counts that time as part of the hour. This lookup only.',
 };
+/** Why a retransmuting figure per hour is not the one per action times the actions an hour */
+const RETRANSMUTE_FIGURES_TITLE =
+    "Per action: the extra attempts' time is charged at this lookup's gold rate. " +
+    'Per hour: no charge, that time is part of the hour instead.';
+
+/**
+ * What the two "Your choices" figures count, for one with a retransmuted output.
+ * @param {{lines?: Array<{retransmuted?: boolean}>}|null} figure - A USE IT figure
+ * @returns {string} Empty when nothing is retransmuted: the two figures then count the same
+ */
+function retransmuteFiguresTitle(figure) {
+    return figure?.lines?.some((line) => line.retransmuted) ? RETRANSMUTE_FIGURES_TITLE : '';
+}
+
+/**
+ * The hover of a USE IT figure per hour: what holds its supply back, and what a retransmuting one counts.
+ * @param {{supply?: {detail: string}, lines?: Array<Object>}|null} figure - A USE IT figure
+ * @returns {string} Empty when neither applies
+ */
+function hourlyTitle(figure) {
+    return [figure?.supply?.detail, retransmuteFiguresTitle(figure)].filter(Boolean).join('\n');
+}
 
 /**
  * A number for the table, or a dash for no figure (never a 0 standing in for one).
@@ -1019,7 +1041,8 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
-            'and Retransmute pays more (Sell where retransmuting is not offered). Transmute rows are costed by the ' +
+            'and Retransmute is worth more (Sell where retransmuting is not offered). USE IT starts those on Sell ' +
+            'when selling them all earns more an hour. Transmute rows are costed by the ' +
             'transmute calculator under this table, which starts each output on the same choice.' +
             (result.retransmuteEnabled === false
                 ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
@@ -1364,8 +1387,8 @@ export class AlchemyLookupPanel {
                 `margin-top: 4px; font-weight: 600; color: ${summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
                 `With your choices: ${bound}${signed(row.netPerAction)} /action · ${perHour}`
             );
-            if (row.supply) line.title = row.supply.detail;
             line.setAttribute('data-mwi-lookup-choices-line', 'true');
+            line.title = hourlyTitle(row);
             wrap.appendChild(line);
         }
         return wrap;
@@ -1522,9 +1545,18 @@ export class AlchemyLookupPanel {
                 fig(action.choices, 'netPerAction'),
                 hourly(action.choices) + (action.belowGoldRate ? ' (below your gold rate)' : ''),
             ];
-            cells.forEach((text, i) => tr.appendChild(el('td', i === 0 ? CELL_LEFT : CELL, text)));
-            if (action.market?.supply) tr.children[2].title = action.market.supply.detail;
-            if (action.choices?.supply) tr.children[4].title = action.choices.supply.detail;
+            const titles = [
+                '',
+                '',
+                hourlyTitle(action.market),
+                retransmuteFiguresTitle(action.choices),
+                hourlyTitle(action.choices),
+            ];
+            cells.forEach((text, i) => {
+                const td = el('td', i === 0 ? CELL_LEFT : CELL, text);
+                td.title = titles[i];
+                tr.appendChild(td);
+            });
             tr.addEventListener('click', () => {
                 if (this.expanded.has(key)) this.expanded.delete(key);
                 else this.expanded.add(key);

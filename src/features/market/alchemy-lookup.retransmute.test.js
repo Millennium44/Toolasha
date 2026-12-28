@@ -108,7 +108,7 @@ beforeEach(() => {
     engine.terms = { [BOOK]: attempt() };
 });
 
-const use = (modeOf, goldPerHour = 10_000, itemHrid = SRC) =>
+const use = (modeOf, goldPerHour = 10_000, itemHrid = SRC, extra = {}) =>
     computeUseIt(itemHrid, {
         getItemDetails: (hrid) => engine.items[hrid] ?? null,
         askOf: (hrid) => (engine.bids[hrid] == null ? null : engine.bids[hrid] * 1.1),
@@ -117,11 +117,14 @@ const use = (modeOf, goldPerHour = 10_000, itemHrid = SRC) =>
         modeOf,
         actions: ['transmute'],
         goldPerHour,
+        ...extra,
     });
 const lineOf = (useIt, hrid) => useIt.actions[0].choices.lines.find((line) => line.itemHrid === hrid);
 
 describe('what an output starts on and how it is valued', () => {
     test('auto: a book worth more transmuted again than sold starts on Retransmute, and says so', () => {
+        // The source costs 1,650, so the action itself earns 36 a time: 3,600 an hour, less than the gold rate
+        engine.bids[SRC] = 1500;
         const book = lineOf(
             use(() => 'auto'),
             BOOK
@@ -132,6 +135,35 @@ describe('what an output starts on and how it is valued', () => {
         expect(book.unit).toBeCloseTo(890, 6);
         expect(book.value).toBeCloseTo(0.5 * 890, 6);
         expect(book.partial).toBe(false);
+    });
+
+    test('auto: where the action itself pays more an hour than its books going round again, they are sold', () => {
+        // 1,224 an action, 122,400 an hour. Retransmuting adds 8 a book at 10,000 gold an hour, but takes 0.05 hours
+        const useIt = use(() => 'auto');
+        const book = lineOf(useIt, BOOK);
+        expect(book.retransmuted).toBeUndefined();
+        expect(book.retransmutable).toBe(true);
+        expect(book.unit).toBeCloseTo(882, 6);
+        expect(useIt.actions[0].choices.netPerHour).toBeCloseTo(122_400, 4);
+        // Forced, it still goes round, and the hour shows what that costs
+        const forced = use(() => 'retransmute').actions[0].choices;
+        expect(forced.netPerAction).toBeCloseTo(1228, 6);
+        expect(forced.netPerHour).toBeCloseTo((122_800 + 10_000 * 0.05) / 1.05, 4);
+        expect(forced.netPerHour).toBeLessThan(122_400);
+    });
+
+    test('per hour is per hour of the clock: the extra attempts of the whole chain are in it', () => {
+        engine.bids[SRC] = 1500;
+        const mine = use(() => 'auto').actions[0].choices;
+        // 40 an action after the time charge; 50 books an hour, an attempt of 0.001 hours each
+        expect(mine.netPerAction).toBeCloseTo(40, 6);
+        expect(mine.netPerHour).toBeCloseTo((4000 + 10_000 * 0.05) / 1.05, 5);
+        // The book's own copy comes back a quarter of the time and goes round again: 1 / (1 - 0.25) attempts a book
+        clearRetransmuteCaches();
+        engine.items[BOOK] = table([row(PAYOUT, 1), row(BOOK, 0.5)]);
+        const round = use(() => 'retransmute').actions[0].choices;
+        const extra = 0.05 / 0.75;
+        expect(round.netPerHour).toBeCloseTo((round.netPerAction * 100 + 10_000 * extra) / (1 + extra), 5);
     });
 
     test("auto at the Lookup's own gold rate, not the setting's: 30k/hr makes selling the better default", () => {
@@ -338,5 +370,95 @@ describe('GET IT reads the same choice', () => {
         const sold = get(() => 'sell', 0).rows[0];
         expect(zero.effectiveCost).toBeCloseTo(sold.effectiveCost, 9);
         expect(zero.lines.some((line) => line.retransmutable)).toBe(false);
+    });
+});
+
+describe('an item the market runs short of', () => {
+    /** `perHour` copies an hour to be had, below 1 rarely sold: the shape `sourceSupply` answers with */
+    const market = (perHour, asked = []) => ({
+        supplyOf: (_hrid, unitsPerHour) => {
+            asked.push(unitsPerHour);
+            if (unitsPerHour <= perHour) return null;
+            const rare = perHour < 1;
+            return { pace: perHour / unitsPerHour, rare, label: rare ? 'rarely sold' : 'buy-capped', detail: 'x' };
+        },
+    });
+    const choicesOf = (mode, extra, goldPerHour) => use(() => mode, goldPerHour, SRC, extra).actions[0];
+    // Buy & sell is asked last, Your choices just before it
+    const usedByChoices = (asked) => asked.at(-2);
+    const books = (action) => action.choices.lines.find((line) => line.itemHrid === BOOK);
+    // Retransmuted: 0.05 hours of extra attempts to an hour of actions, so 100 / 1.05 actions an hour of the clock
+    const AGAIN_PER_HOUR = (122_800 + 10_000 * 0.05) / 1.05;
+
+    test('the copies used are those of an hour of the clock, the retransmuting time counted', () => {
+        const asked = [];
+        // 0.9 copies an action (a tenth comes back): 85.7 an hour, where the bare 100 actions would say 90
+        const action = choicesOf('retransmute', market(87, asked));
+        expect(usedByChoices(asked)).toBeCloseTo(90 / 1.05, 9);
+        expect(action.choices.supply).toBeUndefined();
+        expect(action.choices.netPerHour).toBeCloseTo(AGAIN_PER_HOUR, 4);
+        // Nothing is retransmuted in Buy & sell: 90 an hour, so it is cut
+        expect(asked.at(-1)).toBeCloseTo(90, 9);
+        expect(action.market.supply.pace).toBeCloseTo(87 / 90, 9);
+    });
+
+    test('cut and retransmuted on one row: what each copy earns, times the copies to be had', () => {
+        const action = choicesOf('retransmute', market(45));
+        // 1,228 an action plus the 5 charged for its time, 0.9 copies an action, 45 copies an hour
+        expect(action.choices.netPerHour).toBeCloseTo((1233 / 0.9) * 45, 4);
+        expect(action.choices.supply.label).toBe('buy-capped');
+    });
+
+    test('auto is settled on the figures as shown: short supply leaves room in the hour to retransmute', () => {
+        // Unlimited, selling earns more an hour (122,400 against 117,429); at 45 copies it is 61,200 against 61,650
+        const short = choicesOf('auto', market(45));
+        expect(books(short).retransmuted).toBe(true);
+        expect(short.choices.netPerHour).toBeCloseTo(61_650, 4);
+        expect(short.choices.netPerHour).toBeGreaterThan(choicesOf('sell', market(45)).choices.netPerHour);
+        // A supply that cuts selling a little still leaves it ahead
+        const ample = choicesOf('auto', market(88));
+        expect(books(ample).retransmuted).toBeUndefined();
+        expect(ample.choices.netPerHour).toBeCloseTo((122_400 * 88) / 90, 4);
+    });
+
+    test.each([0.5, 0])(
+        'rarely sold (%s an hour) and retransmuted: no hourly figure, no gold-rate claim',
+        (perHour) => {
+            const action = choicesOf('auto', market(perHour));
+            expect(action.choices.netPerHour).toBeNull();
+            expect(action.choices.supply.rare).toBe(true);
+            expect(action.belowGoldRate).toBe(false);
+            // The figure per action is the only one shown, so the books stay on what is worth more each
+            expect(books(action).retransmuted).toBe(true);
+            expect(action.choices.netPerAction).toBeCloseTo(1228, 6);
+        }
+    );
+
+    test('a figure cut below the gold rate says so', () => {
+        const action = choicesOf('auto', market(5));
+        expect(action.choices.netPerHour).toBeCloseTo((1233 / 0.9) * 5, 4);
+        expect(action.belowGoldRate).toBe(true);
+    });
+
+    test.each([
+        ['keep', 0.9],
+        ['sell', 1],
+        ['ignore', 1],
+    ])('a returned copy on %s: %s copies an action have to be had', (selfMode, perAction) => {
+        const asked = [];
+        // Only a kept copy goes back in; one sold or ignored is replaced
+        choicesOf('sell', { ...market(10, asked), selfModeOf: () => selfMode });
+        expect(usedByChoices(asked)).toBeCloseTo(100 * perAction, 9);
+    });
+
+    test('a returned copy retransmuted by choice has to be replaced too', () => {
+        engine.terms[SRC] = attempt();
+        const asked = [];
+        const action = choicesOf('sell', { ...market(10, asked), selfModeOf: () => 'retransmute' });
+        expect(action.choices.lines.find((line) => line.role === 'self').retransmuted).toBe(true);
+        // One copy an action, on the actions left once that copy's own attempts have their time
+        const hours = usedByChoices(asked) / 100;
+        expect(hours).toBeLessThan(1);
+        expect(hours).toBeGreaterThan(0.95);
     });
 });

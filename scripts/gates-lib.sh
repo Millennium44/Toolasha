@@ -58,17 +58,20 @@ origin_repo() {
     echo "${BASH_REMATCH[1]}"
 }
 
+# What a player loads: the paths an in-game check covers, without tests and fixtures.
+LIVE_CHECK_PATHS=(src userscript-header.txt library-headers ':(glob)rollup.config*.js'
+    ':(exclude,glob)**/*.test.js' ':(exclude)src/__fixtures__')
+
 # live_check_key <base> <head>
-# Names the player-visible part of a branch: a patch id over the source, header and bundle files it changes, without
-# tests and CHANGELOG.md. Merging or rebasing main leaves it unchanged, so a check made in the game before that still
-# counts; editing the code changes it, so the new code needs its own check. Prints nothing when nothing in the game
-# can change. Returns 1 when git cannot say (never read as "nothing changes").
+# Names the player-visible part of a branch: a patch id over its changes to LIVE_CHECK_PATHS. Merging or rebasing main
+# usually leaves it unchanged, but not always (git may draw the same inserted block from another line once the file has
+# changed elsewhere). It also misses some edits: a patch id ignores line numbers and whitespace, so moved code or a space
+# inside a string keeps it. It only finds a record; live_check_same_code decides whether the code is the checked one.
+# Prints nothing when nothing in the game can change. Returns 1 when git cannot say (never read as "nothing changes").
 live_check_key() {
     local mb diff key
     mb="$(git merge-base "$1" "$2")" || return 1
-    diff="$(git diff --no-color --no-ext-diff --no-renames -U0 "$mb" "$2" -- \
-        src userscript-header.txt library-headers ':(glob)rollup.config*.js' \
-        ':(exclude,glob)**/*.test.js' ':(exclude)src/__fixtures__')" || return 1
+    diff="$(git diff --no-color --no-ext-diff --no-renames -U0 "$mb" "$2" -- "${LIVE_CHECK_PATHS[@]}")" || return 1
     [ -n "$diff" ] || return 0
     key="$(printf '%s\n' "$diff" | git patch-id --stable | cut -d' ' -f1)"
     [ -n "$key" ] || return 1
@@ -82,11 +85,79 @@ live_check_file() {
     echo "$common/live-checked/$1"
 }
 
+# live_check_same_code <checked-sha> <base> <head>
+# True when head's player-visible code is exactly the checked commit's with main merged in: the tree git gets by merging
+# <checked-sha> with the merge base of <base> and <head> has no difference from head in LIVE_CHECK_PATHS, and no
+# conflict there. Anything git cannot answer is false. CHANGELOG.md's merge driver is switched off: that file is outside
+# those paths and the driver is slow.
+live_check_same_code() {
+    local sha="$1" head="$3" mb out tree rc=0 empty t list scope='' name names=0
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    git cat-file -e "$sha^{commit}" 2>/dev/null || return 1
+    mb="$(git merge-base "$2" "$head")" || return 1
+    out="$(git -c core.quotePath=false -c merge.changelog.driver=false merge-tree --write-tree --name-only \
+        --no-messages "$sha" "$mb" 2>/dev/null)" || rc=$? # 1: it wrote the tree, with conflicts
+    [ "$rc" -le 1 ] || return 1
+    tree="${out%%$'\n'*}"
+    [[ "$tree" =~ ^[0-9a-f]{40}$ ]] || return 1
+    git diff --quiet --no-ext-diff --no-textconv --no-renames "$tree" "$head" -- "${LIVE_CHECK_PATHS[@]}" || return 1
+    [ "$rc" -eq 1 ] || return 0
+    # Equal trees are not enough: a file changed on one side and deleted on the other stays in the merged tree, so a
+    # hand resolution that keeps it looks the same. Refuse any conflicted file among those paths.
+    empty="$(git hash-object -t tree /dev/null)" || return 1
+    for t in "$tree" "$sha" "$mb" "$head"; do
+        list="$(git -c core.quotePath=false diff --name-only --no-ext-diff --no-renames "$empty" "$t" -- \
+            "${LIVE_CHECK_PATHS[@]}")" || return 1
+        scope+="$list"$'\n'
+    done
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        names=$((names + 1))
+        [[ $'\n'"$scope" != *$'\n'"$name"$'\n'* ]] || return 1
+    done <<<"${out:${#tree}}"
+    [ "$names" -gt 0 ] # conflicts but no names: cannot tell where they are
+}
+
+# live_check_earlier <label> <base> <head>
+# Prints "<checked sha> <record file>" for the newest record of this label whose commit still has head's code.
+live_check_earlier() {
+    local dir name line sha who
+    dir="$(live_check_file '')" || return 1
+    # shellcheck disable=SC2045 # record names are hex patch ids
+    for name in $(ls -t "$dir" 2>/dev/null); do
+        IFS= read -r line <"$dir$name" || continue
+        # "<time> <label> <sha>"; the label may hold spaces
+        sha="${line##* }"
+        who="${line% *}"
+        who="${who#* }"
+        [ "$who" = "$1" ] || continue
+        if live_check_same_code "$sha" "$2" "$3"; then
+            echo "$sha $dir$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# live_check_record_holds <record file> <base> <head>
+# Whether a record found by its key still counts for head: head's code must be the recorded commit's
+# (live_check_same_code). When that commit no longer exists here there is nothing to compare, and the key alone counts.
+# A record without a commit, or a git failure, does not count.
+live_check_record_holds() {
+    local line sha type
+    IFS= read -r line <"$1" || return 1
+    sha="${line##* }"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    type="$(git cat-file --batch-check='%(objecttype)' <<<"$sha")" || return 1
+    [ "$type" != "$sha missing" ] || return 0
+    live_check_same_code "$sha" "$2" "$3"
+}
+
 # live_check_require <label> <base> <head>
 # Prints the in-game check recorded for the branch and returns 0, or says how to record one and returns 1. A branch
 # that changes nothing a player loads needs none.
 live_check_require() {
-    local label="$1" key file
+    local label="$1" key file found note=''
     key="$(live_check_key "$2" "$3")" || {
         echo "$label: could not work out what it changes in the game"
         return 1
@@ -96,12 +167,19 @@ live_check_require() {
         return 0
     fi
     file="$(live_check_file "$key")" || return 1
-    if [ ! -s "$file" ]; then
+    if [ ! -s "$file" ] || ! live_check_record_holds "$file" "$2" "$3"; then
+        file=''
+        if found="$(live_check_earlier "$label" "$2" "$3")"; then
+            file="${found#* }"
+            note=" (checked at ${found:0:9}; only main has come in since)"
+        fi
+    fi
+    if [ -z "$file" ]; then
         echo "$label: no in-game check is recorded for this code. Check it on the test server, then run:" \
             "bash scripts/live-check.sh <pr> \"<what was checked>\" (or --none \"<why it cannot be checked>\")"
         return 1
     fi
-    echo "$label: $(tail -n +2 "$file" | tr '\n' ' ' | sed 's/ *$//')"
+    echo "$label: $(tail -n +2 "$file" | tr '\n' ' ' | sed 's/ *$//')$note"
 }
 
 # integ_lock_acquire <who> [wait-seconds]

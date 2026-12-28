@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const LIB = resolve(import.meta.dirname, 'gates-lib.sh').replace(/\\/g, '/');
 
@@ -365,5 +365,242 @@ describe('integ_pr_claimed', { timeout: 60_000 }, () => {
         expect(claimed('mkdir "$G/integ-lock"; echo "999999 1 land-stack 40" >"$G/integ-lock/holder"', 40)).toContain(
             'rc=1'
         );
+    });
+});
+
+describe('live_check_require after main is merged in', { timeout: 120_000 }, () => {
+    const NOTE = 'checked in the game: pressed it on the test server';
+
+    const entry = (key) =>
+        `        {\n            key: '${key}',\n            async: false,\n            liveStop: true,\n        },\n`;
+    const registry = (...keys) => `const registry = [\n${keys.map(entry).join('')}];\n`;
+    const BASE = ['k0', 'k1', 'k2'];
+    const ADDED = ['k0', 'new', 'k1', 'k2'];
+    // Entries far from the branch's block: enough to make git draw that block from another line
+    const MORE = Array.from({ length: 8 }, (_, i) => `m${i}`);
+
+    /** Runs `body` on a repo with main and a checked-out branch `pr` holding `files`, checked under `label`. */
+    function withChecked(body, { files = { 'src/a.js': registry(...ADDED) }, label = 'PR #16' } = {}) {
+        const dir = mkdtempSync(join(tmpdir(), 'gates-live-')).replace(/\\/g, '/');
+        const run = (cmd) => sh(cmd, dir);
+        const ok = (cmd) => {
+            const r = run(cmd);
+            if (r.status !== 0) throw new Error(`${cmd}\n${r.stdout}\n${r.stderr}`);
+            return r.stdout.trim();
+        };
+        const commit = (changes) => {
+            for (const [path, text] of Object.entries(changes)) {
+                mkdirSync(dirname(join(dir, path)), { recursive: true });
+                writeFileSync(join(dir, path), text);
+            }
+            ok('git add -A && git commit -q -m c');
+        };
+        try {
+            ok('git init -q -b main && git config user.email t@t && git config user.name t');
+            ok('git config core.autocrlf false && git config commit.gpgsign false');
+            commit({ 'src/a.js': registry(...BASE), 'src/b.js': 'one\ntwo\nthree\n', 'CHANGELOG.md': '# Log\n' });
+            ok('git switch -q -c pr');
+            commit(files);
+            const sha = ok('git rev-parse HEAD');
+            const key = () => ok(`. "${LIB}"; live_check_key main pr`);
+            const first = key();
+            const record = (at, name = first) => {
+                mkdirSync(join(dir, '.git/live-checked'), { recursive: true });
+                writeFileSync(join(dir, '.git/live-checked', name), `2026-01-01T00:00:00Z ${label} ${at}\n${NOTE}\n`);
+            };
+            record(sha);
+            const onMain = (changes) => {
+                ok('git switch -q main');
+                commit(changes);
+                ok('git switch -q pr');
+            };
+            const require = () => run(`set -euo pipefail; . "${LIB}"; live_check_require "PR #16" main pr`);
+            body({ ok, commit, onMain, record, require, key, first, sha });
+        } finally {
+            rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        }
+    }
+
+    const passes = (repo) => {
+        const r = repo.require();
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        expect(r.stdout).toContain(`${NOTE} (checked at ${repo.sha.slice(0, 9)}; only main has come in since)`);
+    };
+    const refused = (repo) => {
+        const r = repo.require();
+        expect(r.stdout + r.stderr).toContain('no in-game check is recorded');
+        expect(r.status).toBe(1);
+    };
+
+    /** main grows the same file elsewhere and is merged in; the branch's key moves although its code did not. */
+    const slide = (repo) => {
+        repo.onMain({ 'src/a.js': registry(...BASE, ...MORE) });
+        repo.ok('git merge -q --no-edit main');
+        expect(repo.key()).not.toBe(repo.first);
+    };
+
+    it('passes when git draws the same block differently after the merge', () => {
+        withChecked((repo) => {
+            slide(repo);
+            passes(repo);
+        });
+    });
+
+    it('passes when the merge conflicted in CHANGELOG.md only', () => {
+        withChecked(
+            (repo) => {
+                repo.onMain({ 'src/a.js': registry(...BASE, ...MORE), 'CHANGELOG.md': '# Log\n\nmain\n' });
+                expect(repo.ok('git merge -q --no-edit main >/dev/null 2>&1; echo $?')).toBe('1');
+                repo.commit({ 'CHANGELOG.md': '# Log\n\nboth\n' });
+                expect(repo.key()).not.toBe(repo.first);
+                passes(repo);
+            },
+            { files: { 'src/a.js': registry(...ADDED), 'CHANGELOG.md': '# Log\n\nbranch\n' } }
+        );
+    });
+
+    it('passes a branch rebased onto main instead of merged', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/a.js': registry(...BASE, ...MORE) });
+            repo.ok('git rebase -q main');
+            expect(repo.key()).not.toBe(repo.first);
+            passes(repo);
+        });
+    });
+
+    it('refuses a one-line edit made after the check', () => {
+        withChecked((repo) => {
+            slide(repo);
+            repo.commit({ 'src/b.js': 'one\nTWO\nthree\n' });
+            refused(repo);
+        });
+    });
+
+    it('refuses an edit slipped into the merge commit itself', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/a.js': registry(...BASE, ...MORE) });
+            repo.ok('git merge -q --no-commit --no-ff main');
+            repo.commit({ 'src/b.js': 'one\nTWO\nthree\n' });
+            refused(repo);
+        });
+    });
+
+    it('refuses the same lines in another order', () => {
+        withChecked((repo) => {
+            slide(repo);
+            const code = registry(...ADDED, ...MORE);
+            const lines = "'new',\n            async: false,\n            liveStop: true,";
+            const swapped = "'new',\n            liveStop: true,\n            async: false,";
+            expect(code).toContain(lines);
+            repo.commit({ 'src/a.js': code.replace(lines, swapped) });
+            refused(repo);
+        });
+    });
+
+    it('refuses a conflict in the code, even when the resolution equals the merged tree', () => {
+        withChecked(
+            (repo) => {
+                // Changed on the branch, deleted on main: git's merged tree keeps the branch's file
+                repo.ok('git switch -q main && git rm -q src/b.js && git commit -q -m gone && git switch -q pr');
+                expect(repo.ok('git merge -q --no-edit main >/dev/null 2>&1; echo $?')).toBe('1');
+                repo.ok('git add src/b.js && git commit -q --no-edit');
+                refused(repo);
+            },
+            { files: { 'src/b.js': 'one\nbranch\nthree\n' } }
+        );
+    });
+
+    it("does not use another PR's record", () => {
+        withChecked(
+            (repo) => {
+                slide(repo);
+                refused(repo);
+            },
+            { label: 'PR #169' }
+        );
+    });
+
+    it('refuses when the recorded commit does not exist', () => {
+        withChecked((repo) => {
+            slide(repo);
+            repo.record('f'.repeat(40));
+            refused(repo);
+        });
+    });
+
+    /** The branch is edited after its check in a way the key cannot see. */
+    const sameKeyRefused = (path, before, after) => {
+        withChecked(
+            (repo) => {
+                repo.commit({ [path]: after });
+                expect(repo.key()).toBe(repo.first);
+                refused(repo);
+            },
+            { files: { [path]: before } }
+        );
+    };
+
+    it('refuses the same added line moved elsewhere in the file', () => {
+        sameKeyRefused('src/b.js', 'one\nadded();\ntwo\nthree\n', 'one\ntwo\nthree\nadded();\n');
+    });
+
+    it('refuses a whitespace change inside a string', () => {
+        sameKeyRefused('src/b.js', 'one\nsay("x y");\ntwo\nthree\n', 'one\nsay("xy");\ntwo\nthree\n');
+    });
+
+    it('refuses a whole block moved', () => {
+        sameKeyRefused('src/a.js', registry(...ADDED), registry('k0', 'k1', 'new', 'k2'));
+    });
+
+    it("applies the same test to another PR's record with the same key", () => {
+        withChecked(
+            (repo) => {
+                expect(repo.require().status).toBe(0);
+                repo.commit({ 'src/a.js': registry('k0', 'k1', 'new', 'k2') });
+                refused(repo);
+            },
+            { label: 'PR #169' }
+        );
+    });
+
+    it('tries the earlier records when the one with the key no longer holds', () => {
+        withChecked((repo) => {
+            repo.commit({ 'src/a.js': registry('k0', 'k1', 'new', 'k2') });
+            const moved = repo.ok('git rev-parse HEAD');
+            repo.record(moved, '0'.repeat(40));
+            const r = repo.require();
+            expect(r.status, r.stdout + r.stderr).toBe(0);
+            expect(r.stdout).toContain(`(checked at ${moved.slice(0, 9)};`);
+        });
+    });
+
+    const passesByKey = (repo) => {
+        expect(repo.key()).toBe(repo.first);
+        const r = repo.require();
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        expect(r.stdout.trim()).toBe(`PR #16: ${NOTE}`);
+    };
+
+    it('passes main merged in with nothing else', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/b.js': 'one\nmain\nthree\n' });
+            repo.ok('git merge -q --no-edit main');
+            passesByKey(repo);
+        });
+    });
+
+    it('passes a rebased branch whose key did not move', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/b.js': 'one\nmain\nthree\n' });
+            repo.ok('git rebase -q main');
+            passesByKey(repo);
+        });
+    });
+
+    it('counts the key alone when the recorded commit is gone', () => {
+        withChecked((repo) => {
+            repo.record('f'.repeat(40));
+            passesByKey(repo);
+        });
     });
 });

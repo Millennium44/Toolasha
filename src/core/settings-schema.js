@@ -662,7 +662,7 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Under Net Profit, shows what a Transmute earns if you retransmute outputs worth more ' +
-                    'transmuted again than sold; shown only when it differs. Time is charged at your gold rate ' +
+                    'transmuted again than sold; shown only when that pays more an hour. Needs your gold rate ' +
                     '(0 = no figure). Adds an Include retransmuting box and a Lookup Retransmute choice to Best Items.',
             },
             alchemy_bestItems: {
@@ -714,7 +714,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Best Items include retransmuting (Transmute)',
                 type: 'checkbox',
                 default: false,
-                help: 'Profit/hr on the Transmute tab counts transmuting the outputs again where that beats selling them, at your gold rate, capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
+                help: 'Profit/hr on the Transmute tab counts transmuting outputs again where that beats selling them, extra time charged at your gold rate or what the transmute itself earns, whichever is more. Capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
                 requires: 'alchemy_bestItems',
             },
             alchemy_bestItems_selfUse: {
@@ -976,9 +976,9 @@ export const settingsGroups = {
                 default: 0,
                 min: 0,
                 help:
-                    'Your time value: what an hour of your time earns elsewhere, in gold. The crafting plan, the ' +
-                    '"Instead of buying/selling" alchemy lines and the retransmute figure charge time at it. Use your typical hourly ' +
-                    'profit (3m, 500k, 1.5b). At 0 time is free, and there is no retransmute figure.',
+                    'Your time value: what an hour earns elsewhere, in gold (3m, 500k, 1.5b). The crafting plan and the ' +
+                    '"Instead of buying/selling" alchemy lines charge time at it; the retransmute figure does too, or ' +
+                    'at what the transmute itself earns if more. At 0 time is free, and there is no retransmute figure.',
             },
             actionPanel_craftingPlanThinMarket: {
                 id: 'actionPanel_craftingPlanThinMarket',
