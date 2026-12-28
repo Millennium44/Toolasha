@@ -33,7 +33,7 @@ import {
 } from '../../utils/marketplace-autofill.js';
 import { parseGameNumber, parseItemCount } from '../../utils/number-parser.js';
 import { setReactInputValue } from '../../utils/react-input.js';
-import { tradableRangeFrom } from '../../utils/tradable-range.js';
+import { MAX_RAISE_FACTOR, tradableRangeFrom } from '../../utils/tradable-range.js';
 
 const SETTING = 'market_instantOrderGap';
 const LINE_CLASS = 'mwi-instant-order-gap';
@@ -161,13 +161,13 @@ export function walkAsks(asks, limit, quantity) {
  * The price that gets the most of an order filled: the lowest ask level whose running total of units (cheapest
  * first) covers the quantity, or, when no visible level does or it lies above the dialog's tradable-range Max, the
  * Max with whatever fills there. With no Max named there is nothing to fall back to: a book that cannot cover the
- * order gets no price, even where a dearer visible level would fill part of it.
+ * order within MAX_RAISE_FACTOR of its lowest ask, as far as the auto-raise goes, gets no price.
  * @param {Array<{price: number, quantity: number}>|undefined} asks - Every ask, the player's own included
  * @param {number} quantity - Units wanted
  * @param {number} limit - The price the form is set to
  * @param {number|null} max - The dialog's tradable-range Max, null when it names none
  * @returns {{price: number, filled: number, capped: boolean, visible?: boolean}|null} null when no price above `limit`
- *     fills more, and when `max` is null and no visible level covers the quantity
+ *     fills more, and when `max` is null and no visible level near the lowest ask covers the quantity
  */
 export function fillAllTarget(asks, quantity, limit, max) {
     const levels = new Map();
@@ -185,7 +185,8 @@ export function fillAllTarget(asks, quantity, limit, max) {
             break;
         }
     }
-    if (cover !== null && (max === null || cover <= max)) {
+    const highest = max ?? prices[0] * MAX_RAISE_FACTOR;
+    if (cover !== null && cover <= highest) {
         return cover > limit ? { price: cover, filled: quantity, capped: false } : null;
     }
     if (max === null || !(max > limit)) return null;

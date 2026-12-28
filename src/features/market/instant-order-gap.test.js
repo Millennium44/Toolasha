@@ -601,6 +601,18 @@ describe('Fill all button', () => {
         expect(fillAllTarget(ASKS, 5000, 100, 110)).toBeNull();
     });
 
+    test('fillAllTarget: with no range named, no further than 1.8x of the lowest ask', () => {
+        const book = (high) => [
+            { price: 100, quantity: 10 },
+            { price: high, quantity: 1000 },
+        ];
+        expect(fillAllTarget(book(1_000_000), 50, 100, null)).toBeNull();
+        expect(fillAllTarget(book(181), 50, 100, null)).toBeNull();
+        expect(fillAllTarget(book(180), 50, 100, null)).toEqual({ price: 180, filled: 50, capped: false });
+        // A dialog that names a range is bound by that alone
+        expect(fillAllTarget(book(300), 50, 100, 400)).toEqual({ price: 300, filled: 50, capped: false });
+    });
+
     test('own asks count: the game fills a buy order against them', () => {
         deliverBook(ASKS.map((ask) => ({ ...ask, own: ask.listingId === 3 })));
         const modal = openDialog({ range: 'Tradable range: 50 - 200' });

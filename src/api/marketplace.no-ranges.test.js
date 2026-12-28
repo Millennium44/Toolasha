@@ -100,8 +100,7 @@ describe('getPrice while the ranges are off', () => {
 
         book(buildOrderBooksNoRanges());
         const valued = marketAPI.getPrice(CHEESE).ask;
-        expect(valued).toBeGreaterThan(1700);
-        expect(valued).toBeLessThan(1900);
+        expect(marketAPI.getPrice(CHEESE)).toEqual({ ask: 1808, bid: null, askEstimated: true });
         expect(marketAPI.getPrice(CHEESE, 0, { quote: true }).ask).toBe(1_000_000_000);
         const batch = marketAPI.getPricesBatch([{ itemHrid: CHEESE }], { quote: true });
         expect(batch.get(`${CHEESE}:0`).ask).toBe(1_000_000_000);
@@ -109,8 +108,9 @@ describe('getPrice while the ranges are off', () => {
 
         // Milk really trades at 84/72, which the guessed range around 50 used to cut to 55
         expect(marketAPI.getPrice(MILK)).toEqual({ ask: 84, bid: 72 });
-        // No trades: as quoted
-        expect(marketAPI.getPrice(HAT)).toEqual({ ask: 1_000_000_000, bid: 5 });
+        // No trades: the last known value of 1,000 holds both, and says so
+        expect(marketAPI.getPrice(HAT)).toEqual({ ask: 1808, bid: 552, askEstimated: true, bidEstimated: true });
+        expect(marketAPI.getPrice(HAT, 0, { quote: true })).toEqual({ ask: 1_000_000_000, bid: 5 });
     });
 
     test('an order-book patch goes through the same rule', async () => {

@@ -3640,7 +3640,7 @@ class TooltipPrices {
             if (fresh?.total > 0) {
                 html +=
                     `<div style="opacity: 0.7;">Fresh to Lv ${abilityStatus.level}: ` +
-                    `${formatTooltipPrice(Math.round(fresh.total))} (${numberFormatter(Math.ceil(fresh.books))} books)</div>`;
+                    `${fresh.estimated ? '~' : ''}${formatTooltipPrice(Math.round(fresh.total))} (${numberFormatter(Math.ceil(fresh.books))} books)</div>`;
             }
 
             html += '</div>';
@@ -3839,7 +3839,7 @@ class TooltipPrices {
         div.style.cssText =
             'margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px; opacity: 0.85;';
         div.textContent =
-            `Fresh to Lv ${level}: ${formatTooltipPrice(Math.round(fresh.total))} ` +
+            `Fresh to Lv ${level}: ${fresh.estimated ? '~' : ''}${formatTooltipPrice(Math.round(fresh.total))} ` +
             `(${numberFormatter(Math.ceil(fresh.books))} books)`;
         container.appendChild(div);
     }

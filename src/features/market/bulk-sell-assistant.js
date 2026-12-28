@@ -447,9 +447,6 @@ const SALE_ANSWER_WAIT_MS = 8000;
 /** A press that would go out later than this after the player's own click is handed back instead */
 const PRESS_MAX_LAG_MS = 100;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
-/** Shown beside a listing that would follow an ask nothing backs up; only while the game bounds no price */
-const HIGH_ASK_WARNING = 'the lowest sell offer is far above the usual price: check the price before you list';
-const LOW_ASK_WARNING = 'the lowest sell offer is far below the usual price: check the price before you list';
 
 /**
  * A fragment of the status line as a sentence: first letter up, a full stop on the end.
@@ -3085,7 +3082,7 @@ class BulkSellAssistant {
         const walkedNet = result?.insta ? Number(result.decision?.netAvgPrice) : NaN;
         const marketNet = Number.isFinite(walkedNet) ? walkedNet : Math.floor(referencePrice * (1 - tax));
         if (vendorPrice < marketNet) return false;
-        const opened = this._openVendorSell(vendorPrice, marketNet);
+        const opened = this._openVendorSell(vendorPrice, marketNet, result?.usualWarning ?? null);
         if (opened) this._vendorMenuPending = true;
         return opened;
     }
@@ -3157,7 +3154,7 @@ class BulkSellAssistant {
                 price: askPrice || bidPrice || 0,
                 avgPrice: null,
                 reason: 'no sellable bid',
-                ...(result.askWarning ? { warning: result.askWarning } : {}),
+                ...(result.usualWarning ? { warning: result.usualWarning } : {}),
             };
             marketplaceShortcuts
                 .clickListingButton('+ New Sell Listing', 'Button_sell', 3000, isStale)
@@ -3174,10 +3171,10 @@ class BulkSellAssistant {
     }
 
     /**
-     * How far from the item's usual price this step's book may be followed. Null while the game bounds prices
-     * itself, or when nothing says what is usual.
+     * How far from the item's usual price this step's book may be followed, and what to tell the player when the
+     * price cannot be trusted. Null while the game bounds prices itself.
      * @param {Object|null} book - The item's order book
-     * @returns {{floor: number, ceiling: number}|null}
+     * @returns {{floor: number, ceiling: number, warning: string|null}|null}
      */
     _usualBounds(book) {
         const { itemHrid, enhancementLevel } = this.current;
@@ -3193,7 +3190,7 @@ class BulkSellAssistant {
      * The insta-vs-listing decision for the current step's count against an order book. Pure: it
      * reads `this.current` and settings and changes nothing, so the press can run it again for a new count.
      * @param {Object|null} book - The item's order book
-     * @returns {{insta: boolean, askPrice: number, askWorth: number, bidPrice: number, askWarning: string|null,
+     * @returns {{insta: boolean, askPrice: number, askWorth: number, bidPrice: number, usualWarning: string|null,
      *   decision: Object}|null} Null with no orders. `askWorth` is the ask as far as it is believed
      */
     _evaluateBook(book) {
@@ -3243,14 +3240,10 @@ class BulkSellAssistant {
         const askPrice = clampToBand(askRaw, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
         const bidPrice = bids[0]?.price ?? 0;
         // A listing follows the ask wherever it is, but what waiting is worth is judged at a price someone may
-        // pay: one ask at a hundred times the price would make every stack look worth listing
-        const askWorth = usual ? Math.min(askPrice, usual.ceiling) : askPrice;
-        const askWarning =
-            askPrice > askWorth
-                ? HIGH_ASK_WARNING
-                : usual && askPrice > 0 && askPrice < usual.floor
-                  ? LOW_ASK_WARNING
-                  : null;
+        // pay: one ask at a hundred times the price would make every stack look worth listing, and one at a
+        // hundredth of it would make the vendor look like the better deal
+        const askWorth = usual && askPrice > 0 ? Math.min(Math.max(askPrice, usual.floor), usual.ceiling) : askPrice;
+        const usualWarning = usual?.warning ?? null;
 
         // Value the stack at the (banded) ask — what a listing would target
         const stackValue = this.current.count * (askWorth || bidPrice || 0);
@@ -3341,7 +3334,7 @@ class BulkSellAssistant {
             askPrice,
             askWorth,
             bidPrice,
-            askWarning,
+            usualWarning,
             decision: {
                 insta,
                 price,
@@ -3349,7 +3342,7 @@ class BulkSellAssistant {
                 netAvgPrice: insta ? instaNetAvg : null,
                 reason: reason + depthNote,
                 ...(aboveBand ? { warning: ABOVE_BAND_WARNING } : {}),
-                ...(askWarning && !insta ? { warning: askWarning } : {}),
+                ...(usualWarning ? { warning: usualWarning } : {}),
             },
         };
     }
@@ -3361,9 +3354,10 @@ class BulkSellAssistant {
      * normal market flow when the inventory tile or menu can't be found.
      * @param {number} vendorPrice - Per-item vendor price
      * @param {number} marketNet - Per-item market price net of market tax
+     * @param {string|null} [warning] - Why the market price it was weighed against may be wrong
      * @returns {boolean} Whether the vendor flow was opened
      */
-    _openVendorSell(vendorPrice, marketNet) {
+    _openVendorSell(vendorPrice, marketNet, warning = null) {
         const iconName = this.current.itemHrid.split('/').pop();
         const tiles = document.querySelectorAll('[class*="Inventory_items"] [class*="Item_itemContainer"]');
         let tile = null;
@@ -3415,6 +3409,7 @@ class BulkSellAssistant {
                 vendor: true,
                 price: vendorPrice,
                 reason: `vendor ${formatKMB(vendorPrice)} ≥ market net ${formatKMB(marketNet)}`,
+                ...(warning ? { warning } : {}),
             };
             this.state = 'awaiting_confirm';
             this._render();

@@ -151,24 +151,32 @@ export function getKeyPricingMode() {
  * @param {string} keyHrid - Key item HRID
  * @param {string} mode - 'ask' or 'bid'
  * @param {boolean} [followsGlobal=false] - Whether the side came from the global pricing mode
- * @returns {number|null} Price, or null when the market has nothing
+ * @returns {{price: number|null, estimated: boolean}} `price` is null when the market has nothing; `estimated` when
+ *   the side is held at the usual price rather than read off an order (see `getPrice`), which takes no tick
  */
 function buyPriceFor(keyHrid, mode, followsGlobal = false) {
     const configured = getItemPriceInfo(keyHrid, { mode, context: 'profit', side: 'buy' });
-    if (configured?.source === 'custom') return configured.price;
+    if (configured?.source === 'custom') return { price: configured.price, estimated: false };
 
     // No book for an Iron Cow valuation, so no side to pick and no tick to take
     const ironCow = ironCowBook(keyHrid);
-    if (ironCow) return ironCow.ask;
+    if (ironCow) return { price: ironCow.ask, estimated: false };
 
     const prices = marketAPI.getPrice(keyHrid);
-    if (!prices) return null;
+    if (!prices) return { price: null, estimated: false };
 
     const basis = prices[mode] != null ? mode : 'ask';
     const price = prices[basis];
-    if (!(Number.isFinite(price) && price > 0)) return null;
-    if (!followsGlobal) return price;
-    return patientTickPrice(price, 'buy', basis, { ask: prices.ask, bid: prices.bid, itemHrid: keyHrid });
+    if (!(Number.isFinite(price) && price > 0)) return { price: null, estimated: false };
+    if (basis === 'ask' ? prices.askEstimated : prices.bidEstimated) return { price, estimated: true };
+    if (!followsGlobal) return { price, estimated: false };
+    const ticked = patientTickPrice(price, 'buy', basis, {
+        ask: prices.ask,
+        bid: prices.bid,
+        askEstimated: prices.askEstimated === true,
+        itemHrid: keyHrid,
+    });
+    return { price: ticked, estimated: false };
 }
 
 /**
@@ -241,7 +249,7 @@ function followsGlobalMode(resolved, mode) {
  *   buyPrice: number|null, craftCost: number|null, craftSeconds: number|null,
  *   craftActionHrid: string|null, cheaper: string|null, unitCost: number|null, savings: number,
  *   estimated: boolean, estimatedMaterials: string[]}} `estimated`: the key is costed by crafting and a material is
- *   priced from the game's value map, not a quote; `estimatedMaterials`: the recipe's such materials, on either route
+ *   priced from the game's value map, not a quote, or it is bought and no offer stands near its usual price; `estimatedMaterials`: the recipe's such materials, on either route
  */
 export function describeKeyCost(keyHrid, options = {}) {
     const resolved = resolveKeyPricing();
@@ -270,7 +278,7 @@ export function describeKeyCost(keyHrid, options = {}) {
     if (!keyHrid) return empty;
 
     const followsGlobal = followsGlobalMode(resolved, mode);
-    const buyPrice = buyPriceFor(keyHrid, mode, followsGlobal);
+    const { price: buyPrice, estimated: buyEstimated } = buyPriceFor(keyHrid, mode, followsGlobal);
 
     let craft = null;
     // Materials priced only from the game's value map (an empty book): the craft cost counts them, but it is a guess
@@ -331,10 +339,11 @@ export function describeKeyCost(keyHrid, options = {}) {
         cheaper: route,
         unitCost,
         savings,
-        // Only the craft route can be a guess: a market quote is read off the book. `estimatedMaterials` names the
+        // The craft route is a guess when a material is; the bought one only when its quote was held at the usual
+        // price. `estimatedMaterials` names the
         // recipe's materials priced from the game's value map, whichever route is charged, so a display of the craft
         // cost beside a market price can mark it
-        estimated: route === 'craft' && estimatedMaterials.size > 0,
+        estimated: route === 'craft' ? estimatedMaterials.size > 0 : buyEstimated,
         estimatedMaterials: craftCost !== null ? [...estimatedMaterials] : [],
     };
 }
@@ -366,7 +375,7 @@ const craftCostCache = new Map();
  * What one key is worth under the user's setting, and whether that figure is a guess.
  *
  * `estimated` is true when the key is costed by crafting and a material is priced only from the game's value map.
- * A market quote is never estimated.
+ * A market price is estimated only when the quote was too far from the usual price to count (the game's ranges off).
  *
  * @param {string} keyHrid - Key item HRID
  * @returns {{unitCost: number|null, estimated: boolean}} `unitCost` is null when neither route can be priced
@@ -377,10 +386,14 @@ export function getKeyCostInfo(keyHrid) {
     const resolved = resolveKeyPricing();
     const { priceSide, basis } = resolved;
     if (basis !== 'craft') {
-        const market = buyPriceFor(keyHrid, priceSide, followsGlobalMode(resolved, priceSide));
+        const { price: market, estimated: held } = buyPriceFor(
+            keyHrid,
+            priceSide,
+            followsGlobalMode(resolved, priceSide)
+        );
         // No quote falls through to the recipe, as `describeKeyCost` does; a
         // null here reaches callers that read it as a free key
-        if (market !== null) return { unitCost: market, estimated: false };
+        if (market !== null) return { unitCost: market, estimated: held };
     }
 
     // The tick is in the key for the same reason the side is: toggling it must miss

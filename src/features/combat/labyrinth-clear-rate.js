@@ -6329,7 +6329,7 @@ class LabyrinthClearRate {
         const cost = estimateRestockCost(short, hrids, marketAPI);
         if (!cost) return '';
         const name = String(cost.itemHrid).replace('/items/', '').replace(/_/g, ' ');
-        return `${short}× ${name} ≈ ${formatKMB(cost.total)} at ask`;
+        return `${short}× ${name} ≈ ${formatKMB(cost.total)} ${cost.estimated ? 'at the usual price (no offer near it)' : 'at ask'}`;
     }
 
     /**

@@ -31,11 +31,12 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 // What the game has sent: the last order-book push and the character's own listings
-const game = vi.hoisted(() => ({ books: null, listings: [] }));
+const game = vi.hoisted(() => ({ books: null, listings: [], values: null }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getLastOrderBooks: () => game.books,
         getMarketListings: () => [...game.listings],
+        getMarketItemValues: () => game.values,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
@@ -51,6 +52,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 
 import config from '../../core/config.js';
 import { buildOrderBooksUpdated, buildPlacedListing } from '../../__fixtures__/wire/market.js';
+import { _resetMarketValues, adoptStoredRangeState, refreshMarketValues } from '../../utils/market-values.js';
 import autoFillPrice, { tradableRangeFrom, clampToRange } from './auto-fill-price.js';
 
 describe('reading the tradable range off the modal', () => {
@@ -862,5 +864,101 @@ describe('the best order is your own listing', () => {
         expect(autoFillPrice.isInitialized).toBe(false);
         expect(domObserverCalls.registered).toBe(registered);
         config.getSetting.mockReturnValue(true);
+    });
+});
+
+describe('a sell form whose price nothing backs up, while the price ranges are off', () => {
+    const ITEM = '/items/cheese';
+    const NOTE = '.mwi-sell-price-note';
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        autoFillPrice.processedModals = new WeakSet();
+        game.values = { marketValuesVersion: 1, marketItemValues: { [ITEM]: { 0: 1000, 3: 5000 } } };
+        refreshMarketValues(0);
+        adoptStoredRangeState(true, Date.now());
+    });
+    afterEach(() => {
+        autoFillPrice.timerRegistry.clearAll();
+        vi.useRealTimers();
+        _resetMarketValues();
+        game.books = null;
+        game.values = null;
+        document.body.innerHTML = '';
+    });
+
+    const sendBook = (levels, itemHrid = ITEM) => {
+        const orderBooks = levels.map(([ask, bid]) => ({
+            asks: ask ? [{ listingId: 1, price: ask, quantity: 5 }] : [],
+            bids: bid ? [{ listingId: 2, price: bid, quantity: 5 }] : [],
+        }));
+        game.books = { marketItemOrderBooks: { itemHrid, orderBooks } };
+    };
+    const openForm = (side = 'Sell', level = 0) => {
+        const { modal, clicks } = orderModalWithPriceRow({ header: `${side} Listing`, price: '3' });
+        modal.insertAdjacentHTML(
+            'afterbegin',
+            `<div class="Item_itemContainer__x"><svg><use href="/static/media/items_sprite.svg#cheese"></use></svg></div>
+            <div><div>Enhancement Level</div><div><input type="text" value="${level}"></div></div>
+            <div>Best ${side} Offer: <span class="MarketplacePanel_bestPrice__1qP2x">3</span></div>`
+        );
+        autoFillPrice.handleOrderModal(modal);
+        vi.advanceTimersByTime(200);
+        return { modal, clicks };
+    };
+
+    test('a lone low ask is followed as before, and the form says so in the words Bulk Sell uses', () => {
+        sendBook([[3, null]]);
+        const { modal, clicks } = openForm();
+        expect(modal.querySelector(NOTE).textContent).toBe(
+            '⚠ The lowest sell offer is far below the usual price: check the price before you sell.'
+        );
+        // Nothing is pressed or disabled for it
+        expect(clicks).toEqual([]);
+        expect(modal.querySelectorAll('button:disabled')).toHaveLength(0);
+        vi.advanceTimersByTime(3000);
+        expect(modal.querySelectorAll(NOTE)).toHaveLength(1);
+    });
+
+    test('follows the level and the book while the form is open, and goes when they agree', () => {
+        sendBook([
+            [1050, 990],
+            [null, null],
+            [null, null],
+            [3, 2],
+        ]);
+        const { modal } = openForm();
+        expect(modal.querySelector(NOTE)).toBeNull();
+        modal.querySelector('input').value = '3';
+        vi.advanceTimersByTime(300);
+        expect(modal.querySelector(NOTE).textContent).toMatch(/far below/);
+        modal.querySelector('input').value = '2';
+        vi.advanceTimersByTime(300);
+        expect(modal.querySelector(NOTE).textContent).toMatch(/Nothing says what this usually sells for/);
+        modal.querySelector('input').value = '0';
+        vi.advanceTimersByTime(300);
+        expect(modal.querySelector(NOTE)).toBeNull();
+    });
+
+    test('says nothing in a buy form, for another item, or with the ranges on', () => {
+        sendBook([[3, 2]]);
+        expect(openForm('Buy').modal.querySelector(NOTE)).toBeNull();
+        sendBook([[3, 2]], '/items/milk');
+        expect(openForm().modal.querySelector(NOTE)).toBeNull();
+        sendBook([[3, 2]]);
+        const { modal } = openForm();
+        expect(modal.querySelector(NOTE)).not.toBeNull();
+        adoptStoredRangeState(false, Date.now());
+        vi.advanceTimersByTime(300);
+        expect(modal.querySelector(NOTE)).toBeNull();
+    });
+
+    test('turning the feature off takes the note away', () => {
+        sendBook([[3, 2]]);
+        const { modal } = openForm();
+        expect(modal.querySelector(NOTE)).not.toBeNull();
+        autoFillPrice.disable();
+        vi.advanceTimersByTime(1000);
+        expect(modal.querySelector(NOTE)).toBeNull();
     });
 });

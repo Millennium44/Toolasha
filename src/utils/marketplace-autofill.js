@@ -10,7 +10,7 @@ import { setReactInputValue } from './react-input.js';
 import { parseItemCount } from './number-parser.js';
 import { estimatedListingAge } from './bundle-bridge.js';
 import { bestPrice, priceCoveringQuantity, nextPriceAbove } from './order-book.js';
-import { tradableRangeFrom } from './tradable-range.js';
+import { MAX_RAISE_FACTOR, tradableRangeFrom } from './tradable-range.js';
 
 /**
  * How many times the price may step up the ask ladder after the first raise.
@@ -21,13 +21,6 @@ import { tradableRangeFrom } from './tradable-range.js';
  * so a book that disagrees with the modal forever cannot spin.
  */
 const MAX_COVER_STEPS = 3;
-
-/**
- * How far above the lowest ask a raise may go when the dialog names no range to stop it (the game can switch its
- * price ranges off). The game's own ranges have reached 1.8x at the widest; past that, an ask is one lone offer at
- * any price its seller likes, and covering the quantity with it is not what the player asked for.
- */
-const MAX_RAISE_FACTOR = 1.8;
 
 /** Milliseconds to wait for the sleeping price control to swap its input in */
 const PRICE_WAKE_MS = 120;

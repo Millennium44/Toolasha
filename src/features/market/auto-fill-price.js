@@ -8,6 +8,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { modalEnhancementLevel } from '../../utils/market-modal.js';
+import { usualPriceBounds } from '../../utils/market-values.js';
 import { modalItemHrid } from '../../utils/marketplace-autofill.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
@@ -64,6 +65,9 @@ function priceRowControls(row) {
     };
 }
 
+/** The line in a sell form that says its price may not be what the item is worth */
+const SELL_NOTE_CLASS = 'mwi-sell-price-note';
+
 /** The most rows the game sends per side of a book */
 const BOOK_ROWS = 20;
 
@@ -82,6 +86,20 @@ function formEnhancementLevel(modal) {
 }
 
 /**
+ * The order book of the form's item at the form's level.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {{itemHrid: string, level: number, book: Object|undefined}|null} Null when the last book the game sent
+ *   is another item's, or the form's item cannot be read
+ */
+function formBook(modal) {
+    const books = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
+    const itemHrid = modalItemHrid(modal);
+    if (!books || !itemHrid || books.itemHrid !== itemHrid) return null;
+    const level = formEnhancementLevel(modal);
+    return { itemHrid, level, book: books.orderBooks?.[level] };
+}
+
+/**
  * Whether every order at the best price on the form's side of the book is the player's own active listing, so
  * stepping past it would only outbid or undercut themselves. Decided by listing id, never by price. False whenever
  * that cannot be told: no book for this item and level, or a full window of rows at the best price (more, unseen
@@ -91,11 +109,7 @@ function formEnhancementLevel(modal) {
  * @returns {boolean}
  */
 function bestOrderIsOwn(modal, isSell) {
-    const books = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
-    const itemHrid = modalItemHrid(modal);
-    if (!books || !itemHrid || books.itemHrid !== itemHrid) return false;
-
-    const book = books.orderBooks?.[formEnhancementLevel(modal)];
+    const book = formBook(modal)?.book;
     const rows = (isSell ? book?.asks : book?.bids) || [];
     const best = rows[0]?.price;
     if (!(best > 0)) return false;
@@ -266,7 +280,7 @@ class AutoFillPrice {
             this.clampPriceToTradableRange(modal);
         }, 150);
 
-        this.watchPriceBand(modal);
+        this.watchPriceBand(modal, isSellOrder);
     }
 
     /**
@@ -279,9 +293,11 @@ class AutoFillPrice {
      * The input is left alone while it holds focus: a price being typed passes
      * through below-the-floor prefixes that are not the price.
      * @param {HTMLElement} modal - Modal container element
+     * @param {boolean} [isSellOrder=false] - Whether to keep the sell form's price note current too
      */
-    watchPriceBand(modal) {
+    watchPriceBand(modal, isSellOrder = false) {
         this.watchPlayerPriceEdits(modal);
+        if (isSellOrder) this.refreshSellNote(modal);
         const interval = setInterval(() => {
             if (!modal.isConnected) {
                 clearInterval(interval);
@@ -289,8 +305,38 @@ class AutoFillPrice {
                 return;
             }
             this.clampPriceToTradableRange(modal);
+            if (isSellOrder) this.refreshSellNote(modal);
         }, 300);
         this.timerRegistry.registerInterval(interval);
+    }
+
+    /**
+     * Say in a sell form when the offer its price follows cannot be trusted, in the words Bulk Sell uses. Only
+     * while the game has its price ranges off, when nothing else stops a listing at a sliver of its worth. A note
+     * only: the price stays as filled and nothing is blocked.
+     * @param {HTMLElement} modal - Modal container element
+     */
+    refreshSellNote(modal) {
+        const existing = modal.querySelector(`.${SELL_NOTE_CLASS}`);
+        const form = formBook(modal);
+        const best = (rows) => rows?.[0]?.price ?? null;
+        const warning = form
+            ? usualPriceBounds(best(form.book?.asks), best(form.book?.bids), form.itemHrid, form.level)?.warning
+            : null;
+        if (!warning) {
+            existing?.remove();
+            return;
+        }
+        const note = existing || document.createElement('div');
+        const text = `⚠ ${warning.charAt(0).toUpperCase()}${warning.slice(1)}.`;
+        if (note.textContent !== text) note.textContent = text;
+        if (existing) return;
+        note.className = SELL_NOTE_CLASS;
+        // Zero width with a full-width minimum: a long line wraps instead of widening the dialog
+        note.style.cssText = `text-align: center; font-size: 13px; margin: 4px 0; color: ${config.COLOR_WARNING}; width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;`;
+        const quantityRow = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"]');
+        if (quantityRow) quantityRow.insertAdjacentElement('beforebegin', note);
+        else modal.appendChild(note);
     }
 
     /**
@@ -426,6 +472,7 @@ class AutoFillPrice {
             this.timerRegistry.clearAll();
             this.clampState = new WeakMap();
             this.playerPricedModals = new WeakSet();
+            document.querySelectorAll(`.${SELL_NOTE_CLASS}`).forEach((note) => note.remove());
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {

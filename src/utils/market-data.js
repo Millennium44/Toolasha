@@ -65,6 +65,20 @@ export function getItemPrice(itemHrid, options = {}) {
 }
 
 /**
+ * How `reconcileBook` should read one of the market API's answers: whose server it is from, and which sides it
+ * already holds at the item's usual price, so that they are not taken for orders on the board.
+ * @param {Object|null} priceData - From `marketAPI.getPrice`
+ * @returns {Object} Options for `reconcileBook`
+ */
+function bookOptions(priceData) {
+    return {
+        foreign: marketAPI.liveSourced === true,
+        askEstimated: priceData?.askEstimated === true,
+        bidEstimated: priceData?.bidEstimated === true,
+    };
+}
+
+/**
  * Price an item and say where the number came from.
  *
  * `getItemPrice` returns a bare number and always will — too much depends on
@@ -79,7 +93,8 @@ export function getItemPrice(itemHrid, options = {}) {
  * @param {Object} options - Same options as {@link getItemPrice}
  * @returns {{price: number|null, source: 'custom'|'book'|'value'|'vendor'|'coinify'|null, estimated: boolean}}
  *   `source` is `'custom'` for a user override, `'book'` for a live order-book price,
- *   `'value'` for one derived from the official value map, `'vendor'` / `'coinify'` for an
+ *   `'value'` for one derived from the official value map (or a quote held to the item's usual price while the
+ *   game has its price ranges off), `'vendor'` / `'coinify'` for an
  *   Iron Cow character valued by `profitCalc_ironCowValuation`, `null` when unpriced.
  *   `estimated` is true exactly when `source === 'value'`.
  */
@@ -126,7 +141,7 @@ export function getItemPriceInfo(itemHrid, options = {}) {
         priceData?.bid ?? null,
         itemHrid,
         enhancementLevel,
-        { foreign: marketAPI.liveSourced === true }
+        bookOptions(priceData)
     );
 
     if (ask === null && bid === null) {
@@ -244,9 +259,13 @@ export function getRawMarketAskPrice(itemHrid, enhancementLevel = 0) {
     }
     refreshMarketValues();
     const priceData = marketAPI.getPrice(itemHrid, enhancementLevel);
-    const { ask } = reconcileBook(priceData?.ask ?? null, priceData?.bid ?? null, itemHrid, enhancementLevel, {
-        foreign: marketAPI.liveSourced === true,
-    });
+    const { ask } = reconcileBook(
+        priceData?.ask ?? null,
+        priceData?.bid ?? null,
+        itemHrid,
+        enhancementLevel,
+        bookOptions(priceData)
+    );
     return typeof ask === 'number' && ask >= 0 ? ask : null;
 }
 
@@ -300,7 +319,7 @@ export function getModeBookSellPrice(itemHrid, enhancementLevel = 0) {
  * @param {number} [enhancementLevel=0] - Enhancement level
  * @returns {Object|null} Object with {ask, bid, average, askEstimated, bidEstimated} or null if no
  *   market data. The `*Estimated` flags are true when that side was filled in from the official
- *   value map rather than read off a live order book. An Iron Cow character valued by
+ *   value map, or held to the usual price, rather than read off a live order book. An Iron Cow character valued by
  *   `profitCalc_ironCowValuation` gets that value on every side, with `source` naming it.
  */
 export function getItemPrices(itemHrid, enhancementLevel = 0) {
@@ -317,7 +336,7 @@ export function getItemPrices(itemHrid, enhancementLevel = 0) {
         priceData?.bid ?? null,
         itemHrid,
         enhancementLevel,
-        { foreign: marketAPI.liveSourced === true }
+        bookOptions(priceData)
     );
 
     if (ask === null && bid === null) {

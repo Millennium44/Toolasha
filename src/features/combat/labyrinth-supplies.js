@@ -625,15 +625,19 @@ export function describeSupplyNeed(needed, owned, noun, known = true, runActive 
  * @param {number} short - How many are missing
  * @param {string[]} hrids - Candidate item hrids, in the order to try them
  * @param {Object} market - marketAPI-shaped { isLoaded(), getPrice(hrid) }
- * @returns {{total: number, unit: number, itemHrid: string}|null} null when
- *   nothing is missing or no price is known
+ * @returns {{total: number, unit: number, itemHrid: string, estimated?: true}|null} null when
+ *   nothing is missing or no price is known; `estimated` when the price is the usual one and no offer stands near it
  */
 export function estimateRestockCost(short, hrids, market) {
     if (!(short > 0) || !Array.isArray(hrids) || !market?.isLoaded?.()) return null;
     for (const hrid of hrids) {
         const price = market.getPrice?.(hrid);
         const ask = Number(price?.ask);
-        if (Number.isFinite(ask) && ask > 0) return { total: ask * short, unit: ask, itemHrid: hrid };
+        if (Number.isFinite(ask) && ask > 0) {
+            const cost = { total: ask * short, unit: ask, itemHrid: hrid };
+            if (price.askEstimated) cost.estimated = true;
+            return cost;
+        }
     }
     return null;
 }

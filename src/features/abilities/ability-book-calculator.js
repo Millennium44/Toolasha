@@ -325,6 +325,9 @@ class AbilityBookCalculator {
         const bidFloored = floors(marketBid);
         const ask = askFloored ? shopCost : marketAsk;
         const bid = bidFloored ? shopCost : marketBid;
+        // No offer near the usual price (the game's ranges are off): the figure is that price, not a quote
+        const askHeld = !askFloored && prices?.askEstimated === true;
+        const bidHeld = !bidFloored && prices?.bidEstimated === true;
         // Where the buy button goes. Sold in the shop and priced against it is
         // the whole condition: `shopCost` is already 0 when the setting is off
         const useTesterShop = shopCost > 0;
@@ -340,12 +343,14 @@ class AbilityBookCalculator {
             if (!Number.isFinite(books)) return 'Cost: unavailable';
             if (!(ask > 0) && !(bid > 0)) return 'Cost: no market quote';
 
-            const askText = ask > 0 ? formatKMB(Math.ceil(books * ask)) : 'no quote';
-            const bidText = bid > 0 ? formatKMB(Math.ceil(books * bid)) : 'no quote';
+            const askText = ask > 0 ? `${askHeld ? '~' : ''}${formatKMB(Math.ceil(books * ask))}` : 'no quote';
+            const bidText = bid > 0 ? `${bidHeld ? '~' : ''}${formatKMB(Math.ceil(books * bid))}` : 'no quote';
             if (askFloored && bidFloored) return `Cost: ${askText} (Tester shop)`;
             // One value on both sides, named for what it is: not an order-book quote
             if (ironCow) return `Cost: ${askText} (Iron Cow ${ironCow.source} value)`;
-            const labels = `${askFloored ? 'shop' : ask > 0 ? 'ask' : 'no ask'} / ${bidFloored ? 'shop' : bid > 0 ? 'bid' : 'no bid'}`;
+            const askLabel = askFloored ? 'shop' : askHeld ? 'estimate' : ask > 0 ? 'ask' : 'no ask';
+            const bidLabel = bidFloored ? 'shop' : bidHeld ? 'estimate' : bid > 0 ? 'bid' : 'no bid';
+            const labels = `${askLabel} / ${bidLabel}`;
             return `Cost: ${askText} / ${bidText} (${labels})`;
         };
 

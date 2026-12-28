@@ -985,9 +985,12 @@ function abilityBookCostUncached(abilityHrid, targetLevel) {
     // the floor of it — those books count towards the next one
     const floorXp = dataManager.getInitClientData?.()?.levelExperienceTable?.[level] || 0;
     // Books already in the bag are read, not bought
-    const total = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel, {
+    const priced = explainAbilityLevelUpCost(abilityHrid, level, owned?.experience ?? floorXp, targetLevel, {
         heldBooks: heldBookCount(abilityHrid),
-    })?.total;
+    });
+    // No offer near the book's usual price is no price to save towards; the goal's own figure stands in
+    if (priced?.estimated && priced.books > 0) return null;
+    const total = priced?.total;
 
     return Number.isFinite(total) ? Math.max(0, total) : null;
 }

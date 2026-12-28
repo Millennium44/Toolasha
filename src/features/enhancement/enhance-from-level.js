@@ -82,7 +82,8 @@ export function calculateFromLevel(itemHrid, from, to, config, { paidPrice = nul
     if (!itemDetails?.enhancementCosts?.length) return null;
 
     // Only the typed price or a real ask at exactly this level: never a bid, an estimate or another level
-    const ask = paidPrice > 0 ? null : marketAPI.getPrice(itemHrid, from)?.ask;
+    const quote = paidPrice > 0 ? null : marketAPI.getPrice(itemHrid, from);
+    const ask = quote?.askEstimated ? null : quote?.ask;
     const startPrice = paidPrice > 0 ? paidPrice : ask > 0 ? ask : null;
     const startSource = paidPrice > 0 ? 'paid' : startPrice === null ? null : 'ask';
 

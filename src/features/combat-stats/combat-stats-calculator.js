@@ -162,7 +162,13 @@ export function valueOfLoot(loot) {
     // Resolved apart from the raw book: an override can price a drop the
     // marketplace snapshot has no entry for
     if (!prices) return { ask: 0, bid: 0, value };
-    return { ask: stackValue(prices.ask), bid: stackValue(prices.bid), value };
+    // A side held at the usual price (the game's ranges are off) is no order on the book: left out and flagged as
+    // unpriced, as `value` leaves an estimate out
+    return {
+        ask: prices.askEstimated ? 0 : stackValue(prices.ask),
+        bid: prices.bidEstimated ? 0 : stackValue(prices.bid),
+        value,
+    };
 }
 
 /**
@@ -446,13 +452,14 @@ export function calculateConsumableCosts(consumables, durationSeconds) {
         // cost with a number nothing backs; null lets both correctly report
         // the item as unpriced instead.
         const prices = ironCowBook(consumable.itemHrid) ?? marketAPI.getPrice(consumable.itemHrid);
-        const itemPrice = Number(prices?.ask) > 0 ? Number(prices.ask) : null;
+        // A side held at the usual price is no order to buy from, so it is unpriced too
+        const itemPrice = Number(prices?.ask) > 0 && !prices.askEstimated ? Number(prices.ask) : null;
         const itemCost = itemPrice === null ? 0 : itemPrice * consumed;
 
         totalCost += itemCost;
 
         // The bid cases of the Combat Profit panel buy by order. No bid on the book: the ask stands in, marked
-        const bidPrice = Number(prices?.bid) > 0 ? Number(prices.bid) : null;
+        const bidPrice = Number(prices?.bid) > 0 && !prices.bidEstimated ? Number(prices.bid) : null;
 
         // Same null-means-unpriced rule as above, at whichever side the Buy
         // setting resolves to (Instant/Patient/Patient +1)
@@ -664,7 +671,10 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     const offBook = (row) =>
         Boolean(ironCowBook(row.itemHrid)) ||
         getItemPriceInfo(row.itemHrid, { mode: 'bid', context: 'profit', side: 'buy' })?.source === 'custom';
-    const hasBid = (row) => marketAPI.getPrice(row.itemHrid)?.bid > 0;
+    const hasBid = (row) => {
+        const quote = marketAPI.getPrice(row.itemHrid);
+        return quote?.bid > 0 && !quote.bidEstimated;
+    };
     const crafted = (row) => row.keyCost?.cheaper === 'craft';
     const keysBidFromAsk = keyDataBid.breakdown.filter((row) => !crafted(row) && !offBook(row) && !hasBid(row)).length;
     // Keys the key setting itself priced at bid, for the panel's ask-cost cases to say so

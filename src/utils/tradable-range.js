@@ -33,6 +33,13 @@ export function tradableRangeFrom(text) {
 }
 
 /**
+ * How far above the lowest ask a price Toolasha raises may go when the dialog names no range to stop it (the game
+ * can switch its price ranges off). The game's own ranges have reached 1.8x at the widest; past that, an ask is one
+ * lone offer at any price its seller likes, and covering the quantity with it is not what the player asked for.
+ */
+export const MAX_RAISE_FACTOR = 1.8;
+
+/**
  * Where a price outside the band should land: the nearest admitted bound.
  * @param {number} price - The filled price
  * @param {{min: number, max: number}} range - The band

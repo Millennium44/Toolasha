@@ -162,35 +162,66 @@ describe('the state a session starts with', () => {
 });
 
 describe('valuing a book while the ranges are off', () => {
-    test('two close sides are taken as they are, wherever the old value map stood', () => {
+    test('two close sides inside the usual price are taken as they are; outside it they are held and marked', () => {
         goOff();
-        trades({ [`${MILK}:0`]: 20 });
+        // Against the value of 50, then against an average of 80
         expect(reconcileBook(84, 72, MILK)).toEqual({ ask: 84, bid: 72, askSource: 'book', bidSource: 'book' });
+        trades({ [`${MILK}:0`]: 80 });
+        expect(reconcileBook(84, 72, MILK)).toEqual({ ask: 84, bid: 72, askSource: 'book', bidSource: 'book' });
+
+        // Average 1000, ask 3, bid 2: two orders agreeing prove nothing
+        trades({ [`${CHEESE}:0`]: 1000 });
+        const pushed = reconcileBook(3, 2, CHEESE);
+        expect(pushed).toEqual({ ask: 552, bid: 552, askSource: 'value', bidSource: 'value' });
+        // The same against the value alone, and nothing at all to hold a book without either
+        trades({});
+        expect(reconcileBook(3, 2, CHEESE)).toEqual(pushed);
+        expect(reconcileBook(3, 2, SPEAR)).toEqual({ ask: 3, bid: 2, askSource: 'book', bidSource: 'book' });
     });
 
-    test('a lone silly ask is held near what was really paid, and stays a book price', () => {
+    test('a lone silly ask is held near what was really paid, as an estimate', () => {
         goOff();
         trades({ [`${CHEESE}:0`]: 1000 });
-        const { ask, askSource } = reconcileBook(1_000_000_000, null, CHEESE);
-        expect(ask).toBeGreaterThan(1700);
-        expect(ask).toBeLessThan(1900);
-        expect(askSource).toBe('book');
-        // The same beside a real bid far below it, which is left alone
-        const both = reconcileBook(1_000_000_000, 990, CHEESE);
-        expect(both.ask).toBe(ask);
-        expect(both.bid).toBe(990);
+        expect(reconcileBook(1_000_000_000, null, CHEESE)).toEqual({
+            ask: 1808,
+            bid: 1000,
+            askSource: 'value',
+            bidSource: 'value',
+        });
+        // The same beside a real bid, which is left alone
+        expect(reconcileBook(1_000_000_000, 990, CHEESE)).toEqual({
+            ask: 1808,
+            bid: 990,
+            askSource: 'value',
+            bidSource: 'book',
+        });
+        // And the other way round
+        expect(reconcileBook(1050, 2, CHEESE)).toEqual({
+            ask: 1050,
+            bid: 552,
+            askSource: 'book',
+            bidSource: 'value',
+        });
     });
 
-    test('with no recent trades the quote stands: a price is never invented', () => {
+    test('with no recent trades the last known value holds the quote, however old', () => {
         goOff();
-        expect(reconcileBook(1_000_000_000, 990, CHEESE)).toMatchObject({ ask: 1_000_000_000, bid: 990 });
+        expect(reconcileBook(1e12, null, CHEESE)).toMatchObject({ ask: 1808, askSource: 'value' });
+        expect(reconcileBook(1_000_000_000, 990, CHEESE)).toMatchObject({ ask: 1808, bid: 990, bidSource: 'book' });
+    });
+
+    test('a side already held keeps its mark when it is read again', () => {
+        goOff();
+        const { ask, bid, ...marks } = marketValues.holdToTrades(1050, 2, CHEESE);
+        expect(marks).toEqual({ bidEstimated: true });
+        expect(reconcileBook(ask, bid, CHEESE, 0, marks)).toMatchObject({ askSource: 'book', bidSource: 'value' });
     });
 
     test('holding twice changes nothing', () => {
         goOff();
         trades({ [`${CHEESE}:0`]: 1000 });
         const once = marketValues.holdToTrades(1e9, 1, CHEESE);
-        expect(marketValues.holdToTrades(once.ask, once.bid, CHEESE)).toEqual(once);
+        expect(marketValues.holdToTrades(once.ask, once.bid, CHEESE)).toEqual({ ask: once.ask, bid: once.bid });
     });
 
     test('an empty side is still filled: from the trades first, then the value', () => {
@@ -248,13 +279,13 @@ describe('valuing a book while the ranges are off', () => {
         expect(clampToBand(5000, CHEESE, 0, { foreign: true })).toBe(5000);
     });
 
-    test('net worth is not held up by a value map that no longer comes', () => {
+    test('no value map at all still counts as missing: it is what holds an untraded item', () => {
         _resetMarketValues();
         mocks.payload = null;
         vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => null });
-        expect(marketValuesMissing()).toBe(true);
         goOff();
-        expect(marketValuesMissing()).toBe(false);
+        expect(marketValues.reconcileBook(1e12, null, CHEESE).ask).toBe(1e12);
+        expect(marketValuesMissing()).toBe(true);
     });
 });
 
@@ -265,14 +296,42 @@ describe('usualPriceBounds', () => {
         expect(marketValues.usualPriceBounds(84, 72, MILK)).toBeNull();
     });
 
-    test('takes the book, then the trades, then the value, then the two sides against each other', () => {
+    const bounds = (ask, bid, hrid = CHEESE) => {
+        const { floor, ceiling, warning } = marketValues.usualPriceBounds(ask, bid, hrid);
+        return [Math.round(floor), Math.round(ceiling), warning?.split(':')[0] ?? null];
+    };
+
+    test('the floor is the higher of the average and the value, whatever the book says', () => {
         goOff();
-        expect(marketValues.usualPriceBounds(84, 72, MILK)).toEqual({ floor: 40, ceiling: 84 * 1.8 });
-        expect(marketValues.usualPriceBounds(1e9, 1, CHEESE).ceiling).toBe(1800);
-        trades({ [`${CHEESE}:0`]: 900 });
-        expect(marketValues.usualPriceBounds(1e9, 1, CHEESE).ceiling).toBe(1620);
-        expect(marketValues.usualPriceBounds(1800, 10, SPEAR)).toEqual({ floor: 1000, ceiling: 18 });
-        expect(marketValues.usualPriceBounds(null, 10, SPEAR)).toBeNull();
-        expect(marketValues.usualPriceBounds(null, null, SPEAR)).toBeNull();
+        expect(bounds(1050, 990)).toEqual([556, 1800, null]);
+        trades({ [`${CHEESE}:0`]: 1000 });
+        expect(bounds(3, 2)).toEqual([556, 1800, 'the lowest sell offer is far below the usual price']);
+        trades({ [`${CHEESE}:0`]: 2 });
+        expect(bounds(1000, 2)).toEqual([556, 1800, 'recent trades and the game’s own value are far apart']);
+        trades({ [`${CHEESE}:0`]: 1700 });
+        expect(bounds(1500, 1400)).toEqual([944, 3060, null]);
+    });
+
+    test('each thing that does not fit is named, on either side of the book', () => {
+        goOff();
+        expect(bounds(1e9, 990)[2]).toBe('the lowest sell offer is far above the usual price');
+        expect(bounds(1050, 2)[2]).toBe('the best buy offer is far below the usual price');
+        expect(bounds(null, 5000)[2]).toBe('the best buy offer is far above the usual price');
+        // A wide spread around the usual price is not a disagreement
+        expect(bounds(1500, 700)[2]).toBeNull();
+        expect(bounds(null, null)[2]).toBeNull();
+    });
+
+    test('with neither, the book judges itself from the lowest ask, and a lone side is followed with a warning', () => {
+        goOff();
+        expect(bounds(180, 150, SPEAR)).toEqual([100, 270, null]);
+        expect(bounds(1800, 10, SPEAR)).toEqual([
+            1000,
+            18,
+            'the buy and sell offers are far apart, and nothing else says what is usual',
+        ]);
+        const unknown = 'nothing says what this usually sells for';
+        expect(bounds(null, 2, SPEAR)).toEqual([0, 4, unknown]);
+        expect(bounds(2, null, SPEAR)).toEqual([1, Infinity, unknown]);
     });
 });

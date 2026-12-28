@@ -5170,7 +5170,12 @@ function explainAbilityCandidateCost(candidate, gameData, isSelf = true) {
     // decided on the count and not on the price — reading it off the price left
     // an unlisted book you already own showing as unpriceable
     const nothingToBuy = (priced.books ?? 0) <= 0;
-    const books = nothingToBuy ? { ...priced, books: 0, total: 0 } : priced;
+    // A book with no offer near its usual price has none to buy at: unpriced, as an estimated piece of gear is
+    const books = nothingToBuy
+        ? { ...priced, books: 0, total: 0 }
+        : priced.estimated
+          ? { ...priced, bookPrice: null, total: null }
+          : priced;
 
     return {
         books,

@@ -180,11 +180,17 @@ function consumableBuyPrice(itemHrid) {
     if (!prices) return null;
     const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
     const patient = mode === 'optimistic' || mode === 'patientBuy';
+    // A side held at the usual price is no order: the bill is not known, rather than a price nobody offers
     if (patient && prices.bid > 0) {
+        if (prices.bidEstimated) return null;
         // The same +1 tick the action panel applies to a patient buy
-        return patientTickPrice(prices.bid, 'buy', 'bid', { ask: prices.ask, itemHrid });
+        return patientTickPrice(prices.bid, 'buy', 'bid', {
+            ask: prices.ask,
+            askEstimated: prices.askEstimated === true,
+            itemHrid,
+        });
     }
-    return prices.ask > 0 ? prices.ask : null;
+    return prices.ask > 0 && !prices.askEstimated ? prices.ask : null;
 }
 
 /**

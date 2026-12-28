@@ -90,7 +90,8 @@ export function explainAbilityCost(abilityHrid, targetLevel, options = {}) {
  *   or the ask alone, the instant-buy price gear and houses are priced at in the Build Score
  * @returns {Object} `{ bookHrid, bookName, books, xpPerBook, bookPrice, total, learnBook, held }`,
  *   with `bookPrice` and `total` null when the book has no market listing (a `total` of 0 when no book is left
- *   to buy); `held` is how many held books were counted off
+ *   to buy); `held` is how many held books were counted off. `estimated: true` is added when no offer stands near
+ *   the book's usual price, so `bookPrice` is that price and not one the book can be bought at
  */
 export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, targetLevel, options = {}) {
     const gameData = dataManager.getInitClientData();
@@ -140,6 +141,9 @@ export function explainAbilityLevelUpCost(abilityHrid, currentLevel, currentXp, 
         return { ...blank, books, xpPerBook, learnBook, held, total: books === 0 && held > 0 ? 0 : null };
     }
 
-    const bookPrice = options?.side === 'ask' ? ask : (ask + bid) / 2;
-    return { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook, held };
+    const askOnly = options?.side === 'ask';
+    const bookPrice = askOnly ? ask : (ask + bid) / 2;
+    const cost = { bookHrid, bookName, books, xpPerBook, bookPrice, total: books * bookPrice, learnBook, held };
+    if (prices.askEstimated || (!askOnly && prices.bidEstimated)) cost.estimated = true;
+    return cost;
 }

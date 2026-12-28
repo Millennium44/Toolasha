@@ -141,14 +141,17 @@ class LabyrinthShopPrices {
     /**
      * Inject or update the ask/bid price element inside an item
      * @param {Element} itemEl
-     * @param {{ ask: number, bid: number }} price
+     * @param {{ ask: number, bid: number, askEstimated?: boolean, bidEstimated?: boolean }} price
      */
     injectPrice(itemEl, price) {
         const existing = itemEl.querySelector('.mwi-labyrinth-shop-price');
+        // "~": no offer near the usual price, so this is that price and not a quote
+        const askText = `${price.askEstimated ? '~' : ''}${formatKMB(price.ask)}`;
+        const bidText = `${price.bidEstimated ? '~' : ''}${formatKMB(price.bid)}`;
 
         if (existing) {
-            existing.querySelector('.mwi-lsp-ask').textContent = formatKMB(price.ask);
-            existing.querySelector('.mwi-lsp-bid').textContent = formatKMB(price.bid);
+            existing.querySelector('.mwi-lsp-ask').textContent = askText;
+            existing.querySelector('.mwi-lsp-bid').textContent = bidText;
             return;
         }
 
@@ -165,7 +168,7 @@ class LabyrinthShopPrices {
         const askSpan = document.createElement('span');
         askSpan.className = 'mwi-lsp-ask';
         askSpan.style.color = config.COLOR_INVBADGE_ASK;
-        askSpan.textContent = formatKMB(price.ask);
+        askSpan.textContent = askText;
 
         const sepSpan = document.createElement('span');
         sepSpan.style.color = '#888';
@@ -174,7 +177,7 @@ class LabyrinthShopPrices {
         const bidSpan = document.createElement('span');
         bidSpan.className = 'mwi-lsp-bid';
         bidSpan.style.color = config.COLOR_INVBADGE_BID;
-        bidSpan.textContent = formatKMB(price.bid);
+        bidSpan.textContent = bidText;
 
         container.appendChild(askSpan);
         container.appendChild(sepSpan);

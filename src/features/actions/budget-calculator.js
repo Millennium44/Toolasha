@@ -64,6 +64,24 @@ function findActionInput(panel) {
 }
 
 /**
+ * What one unit of a material costs to buy.
+ *
+ * While the game has its price ranges off the market API holds an ask far from the usual price, which is then no
+ * price anyone sells at. An offer above it is what buying really costs, so it is charged in full. One far below it
+ * is a few cheap units that do not cover a plan, so the usual price stands and is marked.
+ * @param {{itemHrid: string, enhancementLevel?: number}} mat - A material line
+ * @returns {{ask: number|null, estimated: boolean}} `ask` is null when nobody sells it
+ */
+function buyingPrice(mat) {
+    const level = mat.enhancementLevel || 0;
+    const price = marketAPI.getPrice(mat.itemHrid, level);
+    if (!(price?.ask > 0)) return { ask: null, estimated: false };
+    if (!price.askEstimated) return { ask: price.ask, estimated: false };
+    const offered = marketAPI.getPrice(mat.itemHrid, level, { quote: true })?.ask;
+    return offered > price.ask ? { ask: offered, estimated: false } : { ask: price.ask, estimated: true };
+}
+
+/**
  * Binary search for maximum actions producible within budget.
  * @param {string} actionHrid
  * @param {number} budget
@@ -104,9 +122,9 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
                 continue;
             }
             if (!mat.isTradeable || mat.missing <= 0) continue;
-            const price = marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0);
-            if (!(price?.ask > 0)) return Infinity;
-            total += mat.missing * price.ask;
+            const { ask } = buyingPrice(mat);
+            if (ask === null) return Infinity;
+            total += mat.missing * ask;
         }
         if (mats.some((mat) => mat.itemHrid !== COIN_HRID && !mat.isTradeable && mat.missing > 0)) return Infinity;
         return total;
@@ -129,7 +147,7 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
                         // The coin fee is priced by the budget, never "cannot buy"
                         if (mat.itemHrid === COIN_HRID || mat.missing <= 0) return false;
                         if (!mat.isTradeable) return true;
-                        return !(marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0)?.ask > 0);
+                        return buyingPrice(mat).ask === null;
                     })
                     .map((mat) => mat.itemName)
             ),
@@ -172,6 +190,9 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
             : calculateMaterialRequirements(actionHrid, 1, false, { ownerId: RESERVATION_OWNER, upgradeItemLevel });
     return { actionHrid, n, materials, unitMaterials, unresolvedMaterials: unresolvedForN(n + 1) };
 }
+
+/** Said over an ask marked "~" */
+const ESTIMATE_NOTE = 'The usual price: the lowest offer is far below it';
 
 /** Detaches the open breakdown's Escape listener; null while none is open */
 let dropBreakdownEscape = null;
@@ -247,6 +268,9 @@ function showBreakdownModal(budget, result) {
     // An input with no price (nobody is selling it, or it cannot be bought at all) leaves the per action figure a
     // minimum, and it is marked as one: the rule Cost Summary marks its total by
     let perActionPartial = false;
+    // A material charged at its usual price, with no offer near it, makes the figures it is in estimates
+    let perActionEstimated = false;
+    let spendEstimated = false;
     // A quote can disappear after the search and before this modal renders.
     // Keep a defensive warning for that narrow race; unresolved requirements
     // from the following action are attached to the search result below.
@@ -259,22 +283,29 @@ function showBreakdownModal(budget, result) {
                 perActionCost += mat.required;
                 continue;
             }
-            const price = mat.isTradeable ? marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0) : null;
-            if (price?.ask > 0) perActionCost += price.ask * mat.required;
-            else if (mat.required > 0) perActionPartial = true;
+            const { ask, estimated } = mat.isTradeable ? buyingPrice(mat) : { ask: null, estimated: false };
+            if (ask !== null) {
+                perActionCost += ask * mat.required;
+                if (estimated && mat.required > 0) perActionEstimated = true;
+            } else if (mat.required > 0) perActionPartial = true;
         }
     }
 
     const rows = result.materials
         .map((mat) => {
             const isCoin = mat.itemHrid === COIN_HRID;
-            const price =
-                mat.isTradeable && !isCoin ? marketAPI.getPrice(mat.itemHrid, mat.enhancementLevel || 0) : null;
-            const ask = isCoin ? 1 : price?.ask > 0 ? price.ask : null;
+            const { ask, estimated } = isCoin
+                ? { ask: 1, estimated: false }
+                : mat.isTradeable
+                  ? buyingPrice(mat)
+                  : { ask: null, estimated: false };
+            const mark = estimated ? '~' : '';
             // The coin fee is spent in full out of the budget, as the search counted it
             const lineCost = isCoin ? mat.required : ask && mat.missing > 0 ? mat.missing * ask : 0;
             if (!isCoin && mat.isTradeable && mat.missing > 0 && !ask) hasUnpricedShortfall = true;
             totalSpend += lineCost;
+            if (estimated && lineCost > 0) spendEstimated = true;
+            if (estimated && mat.required > 0) perActionEstimated = true;
             if (ask && result.n > 0) perActionCost += ask * (mat.required / result.n);
             else if (!ask && mat.required > 0) perActionPartial = true;
 
@@ -284,12 +315,12 @@ function showBreakdownModal(budget, result) {
                 : `<td style="${tdDimStyle}">—</td>`;
 
             const askCell = ask
-                ? `<td style="${tdStyle}">${formatKMB(ask)}</td>`
+                ? `<td style="${tdStyle}"${estimated ? ` title="${ESTIMATE_NOTE}"` : ''}>${mark}${formatKMB(ask)}</td>`
                 : `<td style="${tdDimStyle}">${mat.isTradeable ? 'No data' : '—'}</td>`;
 
             const costCell =
                 lineCost > 0
-                    ? `<td style="${tdStyle}; color:#e8a87c;">${formatKMB(lineCost)}</td>`
+                    ? `<td style="${tdStyle}; color:#e8a87c;">${mark}${formatKMB(lineCost)}</td>`
                     : `<td style="${tdDimStyle}">${mat.isTradeable ? '0' : '—'}</td>`;
 
             return `
@@ -323,11 +354,11 @@ function showBreakdownModal(budget, result) {
             <tfoot>
                 <tr>
                     <td colspan="5" style="${summaryRowStyle}; text-align:left; color:#aaa;">Per action cost (ask)</td>
-                    <td style="${summaryRowStyle}">${perActionPartial ? '≥ ' : ''}${formatKMB(Math.round(perActionCost))}</td>
+                    <td style="${summaryRowStyle}">${perActionPartial ? '≥ ' : ''}${perActionEstimated ? '~' : ''}${formatKMB(Math.round(perActionCost))}</td>
                 </tr>
                 <tr>
                     <td colspan="5" style="${summaryRowStyle}; text-align:left; color:#aaa;">Total spend</td>
-                    <td style="${summaryRowStyle}; color:#7ec87e;">${formatKMB(totalSpend)}</td>
+                    <td style="${summaryRowStyle}; color:#7ec87e;">${spendEstimated ? '~' : ''}${formatKMB(totalSpend)}</td>
                 </tr>
             </tfoot>
         </table>

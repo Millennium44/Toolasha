@@ -1236,7 +1236,7 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             const open = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
 
             expect(bulkSell._tryVendorSell({ insta: false, askPrice: 100, bidPrice: 90 })).toBe(true);
-            expect(open).toHaveBeenCalledWith(85, 82);
+            expect(open).toHaveBeenCalledWith(85, 82, null);
             open.mockRestore();
         });
 
@@ -1267,7 +1267,7 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             });
 
             // Ask 80 nets 76 < vendor 85, so the vendor menu opens and the market form does not
-            expect(open).toHaveBeenCalledWith(85, 76);
+            expect(open).toHaveBeenCalledWith(85, 76, null);
             expect(shortcuts.listing.length).toBe(nav);
             expect(bulkSell._vendorMenuPending).toBe(true);
             open.mockRestore();
@@ -1280,7 +1280,7 @@ describe('the cowbell bag is taxed at 18%, not 5%', () => {
             expect(
                 bulkSell._tryVendorSell({ insta: true, askPrice: 120, bidPrice: 100, decision: { avgPrice: 50 } })
             ).toBe(true);
-            expect(open).toHaveBeenCalledWith(85, 48);
+            expect(open).toHaveBeenCalledWith(85, 48, null);
             open.mockRestore();
         });
 

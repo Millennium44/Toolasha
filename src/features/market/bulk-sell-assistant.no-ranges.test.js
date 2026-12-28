@@ -172,7 +172,10 @@ describe('Bulk Sell while the price ranges are off', () => {
         arrive(buildOrderBooksNoRanges());
         setTradedAverageSource(() => 1000);
         settings.market_bulkSellMinListingValue = 1_000_000;
-        expect(bulkSell._evaluateBook(silly).decision).toMatchObject({ insta: true, price: 990 });
+        // Sold at once, and still told: the book does not agree with itself
+        const sold = bulkSell._evaluateBook(silly);
+        expect(sold.decision).toMatchObject({ insta: true, price: 990 });
+        expect(sold.decision.warning).toMatch(/far above the usual price/);
 
         settings.market_bulkSellMinListingValue = 0;
         const listed = bulkSell._evaluateBook(silly);
@@ -200,7 +203,7 @@ describe('Bulk Sell while the price ranges are off', () => {
             const { headline, detail, urgent } = bulkSell._statusParts();
             expect(urgent).toBe(true);
             expect(headline).toMatch(/^⚠ .*List/);
-            expect(detail).toContain('far above the usual price: check the price before you list');
+            expect(detail).toContain('far above the usual price: check the price before you sell');
         }
         vi.restoreAllMocks();
     });
@@ -220,6 +223,68 @@ describe('Bulk Sell while the price ranges are off', () => {
         setTradedAverageSource(() => 1000);
         expect(bulkSell._tryVendorSell(bulkSell._evaluateBook(book([[1_000_000_000, 1]], [])))).toBe(true);
         vendor.mockRestore();
+    });
+
+    describe('a book that would sell at a sliver of the worth', () => {
+        const at = (hrid, count = 5) => {
+            settings.market_bulkSellMinListingValue = 1e12;
+            bulkSell.current = { itemHrid: hrid, enhancementLevel: 0, count, name: 'Thing' };
+            arrive(buildOrderBooksNoRanges());
+        };
+
+        test('two agreeing sides near nothing do not outvote the trades: listed, never sold at 2', () => {
+            at(CHEESE);
+            setTradedAverageSource(() => 1000);
+            const { decision } = bulkSell._evaluateBook(
+                book(
+                    [
+                        [3, 1],
+                        [1000, 900],
+                    ],
+                    [[2, 100000]]
+                )
+            );
+            expect(decision).toMatchObject({ insta: false, price: 3 });
+            expect(decision.warning).toMatch(/lowest sell offer is far below the usual price/);
+        });
+
+        test('an average pushed down by a few cheap trades does not lower the floor', () => {
+            at(CHEESE);
+            setTradedAverageSource(() => 2);
+            const { decision } = bulkSell._evaluateBook(book([[1000, 10]], [[2, 100000]]));
+            expect(decision).toMatchObject({ insta: false, price: 1000 });
+            expect(decision.warning).toMatch(/recent trades and the game’s own value are far apart/);
+        });
+
+        test('a lone bid or ask with nothing to judge it by is followed, and the strip says so', () => {
+            for (const [lone, expected] of [
+                [book([], [[2, 100]]), { insta: true, price: 2 }],
+                [book([[2, 100]], []), { insta: false, price: 2 }],
+            ]) {
+                at(SPEAR);
+                bulkSell.decision = bulkSell._evaluateBook(lone).decision;
+                expect(bulkSell.decision).toMatchObject(expected);
+                bulkSell.state = 'awaiting_confirm';
+                const { headline, detail, urgent } = bulkSell._statusParts();
+                expect(urgent).toBe(true);
+                expect(headline).toMatch(/^⚠ /);
+                expect(detail).toContain('Nothing says what this usually sells for: check the price before you sell');
+            }
+        });
+
+        test('nor does the vendor buy it because the only ask is a sliver', () => {
+            at(CHEESE);
+            settings.market_bulkSellVendorCheck = true;
+            game.details = { [CHEESE]: { sellPrice: 5 } };
+            const vendor = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            expect(bulkSell._tryVendorSell(bulkSell._evaluateBook(book([[3, 1]], [])))).toBe(false);
+            // With nothing to judge by the vendor is weighed against the ask as it is, and the doubt goes along
+            at(SPEAR);
+            game.details = { [SPEAR]: { sellPrice: 5 } };
+            expect(bulkSell._tryVendorSell(bulkSell._evaluateBook(book([[3, 1]], [])))).toBe(true);
+            expect(vendor).toHaveBeenLastCalledWith(5, 2, expect.stringMatching(/nothing says/));
+            vendor.mockRestore();
+        });
     });
 
     test('a thin enhanced item with one bid and nothing to judge it by is left as quoted', () => {

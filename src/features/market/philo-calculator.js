@@ -522,13 +522,27 @@ class PhiloCalculator {
     }
 
     /**
+     * The book this table prices an item from. Iron Cow, option not 'market': no book to buy or sell against, so
+     * both sides take the same Iron Cow value (as key-cost.js's buyPriceFor). A side the market API holds at the
+     * usual price, because no offer stands near it, is no quote: it reads as an empty one, which every caller
+     * already flags or falls back from.
+     * @param {string} itemHrid - Item HRID
+     * @param {number} [enhancementLevel=0] - Enhancement level
+     * @returns {{ask: number|null, bid: number|null}|null} Null when the market has nothing
+     */
+    bookFor(itemHrid, enhancementLevel = 0) {
+        const ironCow = ironCowBook(itemHrid, enhancementLevel);
+        if (ironCow) return ironCow;
+        const price = marketAPI.getPrice(itemHrid, enhancementLevel);
+        if (!price?.askEstimated && !price?.bidEstimated) return price;
+        return { ask: price.askEstimated ? null : price.ask, bid: price.bidEstimated ? null : price.bid };
+    }
+
+    /**
      * Load default prices from market data (respecting the active pricing mode)
      */
     loadDefaultPrices() {
-        // Iron Cow, option not 'market': no book to buy or sell against, so
-        // both sides take the same Iron Cow value — same pattern as
-        // key-cost.js's buyPriceFor.
-        const philoPriceData = ironCowBook(PHILO_HRID) ?? marketAPI.getPrice(PHILO_HRID, 0);
+        const philoPriceData = this.bookFor(PHILO_HRID);
         this.philoBid = philoPriceData?.bid > 0 ? philoPriceData.bid : 0;
         this.philoAsk = philoPriceData?.ask > 0 ? philoPriceData.ask : 0;
         if (!this._manualPhiloPrice) {
@@ -552,7 +566,7 @@ class PhiloCalculator {
     quoteCatalyst(hrid) {
         const custom = getCustomPrice(hrid, 0, 'buy');
         if (custom !== null) return custom;
-        const catalystPriceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
+        const catalystPriceData = this.bookFor(hrid);
         const buyType = this.getPriceType('buy');
         const preferred = catalystPriceData?.[buyType];
         const [price, basis] = preferred > 0 ? [preferred, buyType] : [0, null];
@@ -800,7 +814,7 @@ class PhiloCalculator {
             priceMaterial: (hrid) => {
                 const custom = getCustomPrice(hrid, 0, 'buy');
                 if (custom !== null) return custom;
-                const priceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
+                const priceData = this.bookFor(hrid);
                 const preferred = priceData?.[buyType];
                 const ask = priceData?.ask;
                 // An ask stands in for a missing bid: it can be bought at. A bid never stands in for a missing
@@ -815,7 +829,7 @@ class PhiloCalculator {
                 const base = resolveItemPrice(hrid, { side: 'buy', mode: buyType, context: 'profit' });
                 if (base.missing || base.partial || !(base.price > 0)) return null;
                 if (base.custom || base.estimated) return base.price;
-                const book = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
+                const book = this.bookFor(hrid);
                 return base.price === book?.[buyType]
                     ? this.patientQuote(base.price, 'buy', buyType, book, hrid)
                     : base.price;
@@ -991,7 +1005,7 @@ class PhiloCalculator {
                 let revenue = drop.revenuePerAttempt || 0;
                 const keepsFigure =
                     itemDetailMap[drop.itemHrid]?.isOpenable || getCustomPrice(drop.itemHrid, 0, 'sell') !== null;
-                const book = keepsFigure ? null : (ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0));
+                const book = keepsFigure ? null : this.bookFor(drop.itemHrid);
                 const quote = book?.[sellType];
                 if (quote > 0 && drop.dropRate > 0) {
                     // Re-quoted raw off the book, so the tax comes off here, once
@@ -1024,7 +1038,7 @@ class PhiloCalculator {
         if (custom !== null) return calculatePriceAfterTax(custom);
         const sellType = this.getPriceType('sell');
         const otherSellType = sellType === 'ask' ? 'bid' : 'ask';
-        const book = ironCowBook(itemHrid) ?? marketAPI.getPrice(itemHrid, 0);
+        const book = this.bookFor(itemHrid);
         const preferred = book?.[sellType];
         const other = book?.[otherSellType];
         const [rawValue, basis] =
@@ -1139,7 +1153,7 @@ class PhiloCalculator {
         const quoteAt = (level) => {
             const custom = getCustomPrice(itemHrid, level, 'buy');
             if (custom !== null) return custom;
-            const priceData = ironCowBook(itemHrid, level) ?? marketAPI.getPrice(itemHrid, level);
+            const priceData = this.bookFor(itemHrid, level);
             if (!(priceData?.[buyType] > 0)) return null;
             return this.patientQuote(priceData[buyType], 'buy', buyType, priceData, itemHrid, level);
         };
@@ -1153,7 +1167,7 @@ class PhiloCalculator {
                     if (custom !== null) return custom;
                     const sellType = this.getPriceType('sell');
                     const otherSellType = sellType === 'ask' ? 'bid' : 'ask';
-                    const base = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
+                    const base = this.bookFor(hrid);
                     const preferred = base?.[sellType];
                     const other = base?.[otherSellType];
                     const [rawValue, basis] =
@@ -1323,7 +1337,7 @@ class PhiloCalculator {
                     dropValue = this.keepPhilo ? philoPrice : calculatePriceAfterTax(philoPrice);
                 } else {
                     const custom = getCustomPrice(drop.itemHrid, 0, 'sell');
-                    const book = ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0);
+                    const book = this.bookFor(drop.itemHrid);
                     const quote = book?.[sellType];
                     if (custom !== null) {
                         dropValue = calculatePriceAfterTax(custom);

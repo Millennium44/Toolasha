@@ -1080,6 +1080,8 @@ class InventoryBadgeManager {
                     const raw = priceCache.get(`${itemHrid}:0`) ?? { ask: null, bid: null };
                     book = reconcileBook(raw.ask ?? null, raw.bid ?? null, itemHrid, 0, {
                         foreign: marketAPI.liveSourced === true,
+                        askEstimated: raw.askEstimated === true,
+                        bidEstimated: raw.bidEstimated === true,
                     });
                 }
                 const marketAsk = book.ask > 0 ? book.ask : 0;
@@ -1157,7 +1159,11 @@ class InventoryBadgeManager {
             // An empty side of the order book is filled from the game's value map, as net worth does
             // (reconcileBook). A filled side is an estimate, so the tile carries the partial mark and
             // the totals read "at least". Iron Cow's own valuation is already complete and skipped.
-            const fillEmptySides = () => {
+            const fillEmptySides = (quoted) => {
+                // A side held at the usual price, with no offer near it, is as much an estimate as a filled one
+                if (quoted?.askEstimated || quoted?.bidEstimated) {
+                    itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                }
                 if (askPrice > 0 && bidPrice > 0) return;
                 if (ironCowBook(itemHrid, enhancementLevel)) return;
                 const book = reconcileBook(
@@ -1213,7 +1219,7 @@ class InventoryBadgeManager {
                         askPrice = marketPrice.ask > 0 ? marketPrice.ask : 0;
                         bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                     }
-                    fillEmptySides();
+                    fillEmptySides(marketPrice);
                 }
             } else {
                 // Use market price (for non-equipment or low enhancement levels)
@@ -1225,7 +1231,7 @@ class InventoryBadgeManager {
                     askPrice = marketPrice.ask > 0 ? marketPrice.ask : 0;
                     bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                 }
-                fillEmptySides();
+                fillEmptySides(marketPrice);
 
                 // For enhanced equipment, fill in missing prices with enhancement cost, as net worth
                 // does for a +N piece nothing lists (whatever the +N cost-rule setting says), so a

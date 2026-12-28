@@ -19,6 +19,8 @@ const world = vi.hoisted(() => ({
     settings: { actions_budgetCalculator: true },
     gameData: null,
     prices: {},
+    /** The order on the board, where it differs from what the item is held to be worth */
+    quotes: {},
     materials: [],
     /** Every owner id the calculator asked the material calculator under */
     ownerIds: [],
@@ -36,7 +38,10 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => world.gameData, getCurrentCharacterGameMode: () => world.gameMode },
 }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { getPrice: (hrid, level = 0) => world.prices[level > 0 ? `${hrid}@${level}` : hrid] ?? null },
+    default: {
+        getPrice: (hrid, level = 0, options = {}) =>
+            (options.quote ? world.quotes[hrid] : null) ?? world.prices[level > 0 ? `${hrid}@${level}` : hrid] ?? null,
+    },
 }));
 vi.mock('../../utils/material-calculator.js', () => ({
     calculateMaterialRequirements: (_hrid, n, _queue, options) => {
@@ -119,6 +124,7 @@ beforeEach(() => {
     dispatcher.callback = null;
     world.gameData = null;
     world.prices = {};
+    world.quotes = {};
     world.materials = [];
     world.actionCounts = [];
     world.gameMode = 'standard';
@@ -227,6 +233,32 @@ describe('budget calculator unpriced materials', () => {
         expect(modal.textContent).toContain('0 actions');
         const footer = [...modal.querySelectorAll('tfoot tr')].find((tr) => tr.textContent.includes('Per action'));
         expect(footer.textContent).toContain('50');
+    });
+
+    test('a lone ask far above the usual price is what buying costs, not the usual price', () => {
+        stageRecipe();
+        world.prices['/items/truffle'] = { ask: 1808, askEstimated: true };
+        world.quotes['/items/truffle'] = { ask: 1_000_000_000 };
+        const modal = calculate(5000);
+        expect(modal.textContent).toContain('0 actions');
+        expect(modal.textContent).toContain('1.0B');
+        expect(modal.textContent).not.toContain('1.8K');
+        expect(modal.textContent).not.toContain('~');
+    });
+
+    test('an ask far below the usual price is charged at the usual price, and marked wherever it counts', () => {
+        stageRecipe();
+        world.prices['/items/truffle'] = { ask: 552, askEstimated: true };
+        world.quotes['/items/truffle'] = { ask: 3 };
+        const modal = calculate(1200);
+        expect(modal.textContent).toContain('2 actions');
+        const [perAction, spend] = [...modal.querySelectorAll('tfoot tr')].map((tr) => tr.textContent);
+        expect(perAction).toContain('~562');
+        expect(spend).toContain('~1.1K');
+        const cells = [...modal.querySelectorAll('tbody tr')].map((tr) => tr.textContent);
+        expect(cells[0]).not.toContain('~');
+        expect(cells[1]).toContain('~552');
+        expect(calculate(300).textContent).toContain('~562');
     });
 
     test.each([

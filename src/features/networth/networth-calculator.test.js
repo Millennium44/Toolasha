@@ -258,7 +258,7 @@ const {
     explainTokenValue,
     GUILD_RATE_UNKNOWN_NOTE,
 } = await import('./networth-calculator.js');
-const { _resetMarketValues } = await import('../../utils/market-values.js');
+const { _resetMarketValues, adoptStoredRangeState } = await import('../../utils/market-values.js');
 
 beforeEach(() => {
     mocks.settings = {};
@@ -3197,6 +3197,13 @@ describe('a run made before the game value map arrived says so', () => {
         mocks.marketValues = { marketValuesVersion: 1, marketItemValues: { '/items/wood': { 0: 1000 } } };
         _resetMarketValues();
         expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+
+    test('missing while the price ranges are off too, so the history takes no point of it', async () => {
+        vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => mocks.marketValues });
+        adoptStoredRangeState(true, Date.now());
+        expect((await calculateNetworth()).marketValuesMissing).toBe(true);
+        _resetMarketValues();
     });
 
     test('a map in a shape this build cannot read is not waited for', async () => {
