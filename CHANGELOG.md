@@ -6,19 +6,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Combat Sim can open with only you, and remembers your zone
-
-- New setting "Open with only you, not your party" (off by default): the simulator loads just your character, and your party only when you press Reset to Party.
-- When you aren't fighting, it opens on the zone and tier you last picked instead of the first zone in the list. A fight you're in still wins.
-
-### Shrine walk button on guild shrine upgrades
-
-Guild shrine rows in the Combat Sim and Lab Sim upgrade results now have a "Shrine walk" button. It opens the shrine planner with that shrine's level as the target, so its walk can take you through buying it. Your other targets stay as they are, and it shows only for your own character.
-
-### Shrine walk opens the Guild Shop for you
-
-The shrine planner's Next step no longer stops at "open Guild → Shop". One press now goes to the Guild Shop and opens the exchange or shrine you need, and the next press does the exchange or upgrade.
-
 ### Prices stay right while the game's price ranges are off
 
 The game can switch its tradable price ranges off, and then anyone can post an order at any price.
@@ -28,19 +15,47 @@ The game can switch its tradable price ranges off, and then anyone can post an o
 - Bulk Sell never sells into a far too low buy offer.
 - When the ranges come back, everything works as before by itself.
 
-### Bulk Sell sells a stack that grew while its form was open
+### What the patch changed
 
-When a bigger stack needs a lower minimum price, Bulk Sell now makes sure the game takes that price first and tells you, then sells on your next press. Before, part of the stack could go unsold.
-
-### Pin orders in My Listings
-
-Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after a week without such an order, counted while you play. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.
+- After a game update that touches your character, a one-time notice opens a list: gear, abilities, food and talismans you use with old and new values, and alchemy changes for items you hold.
+- It also names recipes that became or stopped being profitable, and the queued actions, goals and loadouts to recheck.
+- Open it any time from Ctrl+K. It is on by default and keeps about 1 MB on this device. The first update after you install this one is the first it can compare.
 
 ### Talisman upgrades in the Lab Simulator
 
 - Tick Talismans in the Upgrade tab to test your spare talismans, the best next rerolls, and a belt for a loadout without one, ranked by attempts saved and included in the Budget plan.
 - Labyrinth tiles, clear chances and the Lab Simulator now count the gear, belt and talismans you keep on where a loadout's slot is empty.
 - The time left on a long upgrade run is accurate, with one progress bar for the whole run.
+
+### Pin orders in My Listings
+
+Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after a week without such an order, counted while you play. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.
+
+### Combat Sim can open with only you, and remembers your zone
+
+- New setting "Open with only you, not your party" (off by default): the simulator loads just your character, and your party only when you press Reset to Party.
+- When you aren't fighting, it opens on the zone and tier you last picked instead of the first zone in the list. A fight you're in still wins.
+
+### Shrine walk opens the Guild Shop for you
+
+The shrine planner's Next step no longer stops at "open Guild → Shop". One press now goes to the Guild Shop and opens the exchange or shrine you need, and the next press does the exchange or upgrade.
+
+### Shrine walk button on guild shrine upgrades
+
+Guild shrine rows in the Combat Sim and Lab Sim upgrade results now have a "Shrine walk" button. It opens the shrine planner with that shrine's level as the target, so its walk can take you through buying it. Your other targets stay as they are, and it shows only for your own character.
+
+### Times and rates match what really happens
+
+- XP per hour and time to level leave out time spent idle or on another skill, and no longer read high in a skill's first minutes: they show a dash until there is enough to measure.
+- The time left until the boss is defeated runs down during a fight.
+- Comparing zones, All players, food optimizing and the talisman ranking show the time all the remaining simulations will take.
+- The Goal Planner and Item Finder show the age of the prices they really used.
+- Dungeon runs timed from party chat are no longer an hour out on the night the clocks go back.
+
+### Loadouts with empty slots count the gear you keep on
+
+- The game leaves your worn gear on where a loadout's slot is empty. Action panels, the Skilling Optimizer, talisman tools, Combat Sim, queued fights and the Metz export now count it.
+- Action panel figures, costs, materials and budget follow the loadout you pick in the panel, not the skill's default.
 
 ### Read books and Open loot order
 
@@ -64,36 +79,21 @@ Shown only when TrialMaxxing is installed too, each with its own switch:
 - On a phone, the box under each trial no longer breaks words.
 - Opening its About trials bar no longer moves our sign-up list and payout box.
 
-### Right-clicking beside an ability icon
+### Enhance any item counts how many you can buy
 
-Right-clicking in chat or combat no longer opens an ability book you didn't click. Only a right-click on the icon itself opens its book.
+Profit per hour from a bought +N item is held to how many of those trade, instead of assuming you can always buy the next one. It says "buy-capped" when that is the limit.
 
-### What the patch changed
+### Bulk Sell sells a stack that grew while its form was open
 
-- After a game update that touches your character, a one-time notice opens a list: gear, abilities, food and talismans you use with old and new values, and alchemy changes for items you hold.
-- It also names recipes that became or stopped being profitable, and the queued actions, goals and loadouts to recheck.
-- Open it any time from Ctrl+K. It is on by default and keeps about 1 MB on this device. The first update after you install this one is the first it can compare.
-
-### Times and rates match what really happens
-
-- XP per hour and time to level leave out time spent idle or on another skill, and no longer read high in a skill's first minutes: they show a dash until there is enough to measure.
-- The time left until the boss is defeated runs down during a fight.
-- Comparing zones, All players, food optimizing and the talisman ranking show the time all the remaining simulations will take.
-- The Goal Planner and Item Finder show the age of the prices they really used.
-- Dungeon runs timed from party chat are no longer an hour out on the night the clocks go back.
-
-### Loadouts with empty slots count the gear you keep on
-
-- The game leaves your worn gear on where a loadout's slot is empty. Action panels, the Skilling Optimizer, talisman tools, Combat Sim, queued fights and the Metz export now count it.
-- Action panel figures, costs, materials and budget follow the loadout you pick in the panel, not the skill's default.
+When a bigger stack needs a lower minimum price, Bulk Sell now makes sure the game takes that price first and tells you, then sells on your next press. Before, part of the stack could go unsold.
 
 ### Holding Enter no longer acts twice
 
 Holding Enter on a Toolasha button that acts in the game (claim, reroll, bulk sell, buy supplies, Open loot, Read books, the labyrinth's Next, talisman steps) now counts as one press, so it can't run ahead to the next one.
 
-### Enhance any item counts how many you can buy
+### Right-clicking beside an ability icon
 
-Profit per hour from a bought +N item is held to how many of those trade, instead of assuming you can always buy the next one. It says "buy-capped" when that is the limit.
+Right-clicking in chat or combat no longer opens an ability book you didn't click. Only a right-click on the icon itself opens its book.
 
 <!-- shipped in 3.106.0 -->
 
