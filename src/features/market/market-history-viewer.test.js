@@ -1374,3 +1374,42 @@ describe('a column filter popup follows its button', () => {
         expect(marketHistoryViewer.stopPopupFollow).toBeNull();
     });
 });
+
+describe('a column filter popup opened near the right edge', () => {
+    const width = window.innerWidth;
+
+    afterEach(() => {
+        Object.assign(window, { innerWidth: width });
+        marketHistoryViewer.closeFilterPopup();
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+    });
+
+    /** Open the item filter under a button at `left`, the popup being 326 px wide; returns where it lands */
+    function openAt(left, innerWidth) {
+        Object.assign(window, { innerWidth });
+        const popup = document.createElement('div');
+        popup.getBoundingClientRect = () => {
+            const x = parseFloat(popup.style.left);
+            return { left: x, right: x + 326, top: 0, bottom: 300, width: 326, height: 300 };
+        };
+        vi.spyOn(marketHistoryViewer, 'createItemFilterPopup').mockReturnValue(popup);
+        const button = document.createElement('button');
+        button.getBoundingClientRect = () => ({ left, right: left + 14, top: 100, bottom: 120 });
+        document.body.appendChild(button);
+        marketHistoryViewer.showFilterPopup('itemHrid', button);
+        return popup.style.left;
+    }
+
+    test('is pulled back inside a phone screen', () => {
+        expect(openAt(135, 375)).toBe('41px');
+    });
+
+    test('stays under its button where it fits', () => {
+        expect(openAt(135, 1280)).toBe('135px');
+    });
+
+    test('is not pushed past the left edge on a screen narrower than itself', () => {
+        expect(openAt(135, 320)).toBe('8px');
+    });
+});
