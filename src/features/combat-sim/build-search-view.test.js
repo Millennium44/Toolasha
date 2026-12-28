@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 
 /**
- * The Best build section at the foot of the Upgrades tab, through its real buttons in the real panel: the real editor,
+ * The Best build section at the foot of the Upgrade tab, through its real buttons in the real panel: the real editor,
  * move list, search and check, with a stand-in for the simulator. Every item, figure and name here is made up.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -86,6 +86,7 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
 }));
 
 import dataManager from '../../core/data-manager.js';
+import { COMBAT_MODIFIER_DETAILS } from '../../__fixtures__/talisman-combat-modifiers.js';
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { booksPrice } from './build-moves.js';
@@ -241,6 +242,8 @@ const partsOf = (dto) =>
             (piece) => piece?.hrid && `${piece.hrid}${piece.enhancementLevel ? `+${piece.enhancementLevel}` : ''}`
         ),
         ...[...dto.abilities, ...dto.food, ...dto.drinks].map((entry) => entry?.hrid),
+        // A talisman line as `critical_damage@4`
+        ...(dto.talismans || []).flatMap((t) => t.modifiers.map((m) => `${m.hrid}@${m.grade}`)),
     ]
         .filter(Boolean)
         .map((hrid) => hrid.split('/').pop());
@@ -854,7 +857,7 @@ describe('beside the rest of the panel', () => {
         const hold = holdSimulations();
         press('search');
         await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
-        const refusal = 'A best build search is running. Stop it at the foot of the Upgrades tab first.';
+        const refusal = 'A best build search is running. Stop it at the foot of the Upgrade tab first.';
         for (const [button, tab] of [
             ['#mwi-csim-run', 'configure'],
             ['#mwi-csim-seek-run', 'seek'],
@@ -1113,9 +1116,9 @@ describe('the kept answer', () => {
         await search();
         expect(line('best')).toContain('14.0K');
         io.failWrites = false;
-        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 3, later: true });
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 4, later: true });
         await search();
-        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 3, later: true });
+        expect(io.store.get(`${BEST_BUILD_KEY}_7`)).toEqual({ v: 4, later: true });
     });
 });
 
@@ -1779,5 +1782,100 @@ describe('a kept answer with a damaged part', () => {
         section().onShow();
         expect(line('verdict')).toBeNull();
         expect(q('[data-basis]').textContent).toContain('Searches your whole build');
+    });
+});
+
+describe('talismans', () => {
+    const modifier = (name, grade) => ({ hrid: `/talisman_modifiers/${name}`, grade });
+    const A = modifier('ability_damage', 3);
+    const B = modifier('critical_damage', 4);
+    const talisman = (id, slotIndex, ...modifiers) => ({
+        id,
+        slotIndex,
+        talismanTypeHrid: '/talisman_types/combat',
+        modifiers,
+    });
+    const own = (...talismans) => (dataManager.characterData.characterTalismans = talismans);
+    const CHANGE = 'Talisman slot 1: Ability Damage G3 → Critical Damage G4 (you have it, also worn by Boss)';
+    const OLD_NOTE = 'Your belt, talismans, house rooms and shrines are taken as they are.';
+
+    beforeEach(() => {
+        CLIENT.talismanModifierDetailMap = COMBAT_MODIFIER_DETAILS;
+        become({ worn: { belt: ['belt', 0] } });
+        own(talisman(1, 1, A), talisman(2, 0, B));
+        io.loadouts = [{ id: 9, name: 'Boss', actionTypeHrid: COMBAT, equipment: [], talismanIdMap: { 1: 2 } }];
+        world.xp = { 'critical_damage@4': 3000 };
+    });
+    afterEach(() => delete CLIENT.talismanModifierDetailMap);
+
+    const searched = async () => {
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+    };
+
+    test('a better owned talisman is said, copied, loaded and simulated as found', async () => {
+        await searched();
+        expect(line('verdict')).toMatch(/^Better than what you have now/);
+        expect(lines('change')).toEqual([CHANGE]);
+        expect(lines('note')).toEqual([
+            'Tried: belts you have, and the talismans you have. No talisman is rerolled or bought.',
+            'Your house rooms and shrines are taken as they are.',
+        ]);
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        press('copy');
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        expect(writeText.mock.calls[0][0]).toContain(`- ${CHANGE}`);
+        vi.unstubAllGlobals();
+
+        press('load');
+        const found = [{ slotIndex: 1, modifiers: [B] }];
+        expect(combatSimUI._editor.getEditedDTOs().player1.talismans).toEqual(found);
+        fought.length = 0;
+        document.querySelector('#mwi-csim-run').click();
+        await vi.waitFor(() => expect(fought.length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
+        expect(fought[0].playerDTOs[0].talismans).toEqual(found);
+        expect(fought[0].gameData.talismansEnabled).toBe(true);
+    });
+
+    test('a kept answer says when the talisman it uses is gone, and is kept where version 2 will not read it', async () => {
+        await searched();
+        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
+        expect(isKeptAnswer(record, CLIENT)).toBe(true);
+        own(talisman(1, 1, A), talisman(2, 0, modifier('critical_damage', 2)));
+        section().onShow();
+        expect(lines('stale')).toContain('You no longer have Talisman (Critical Damage G4). Search again.');
+        record.build.talismans = [{ slotIndex: 'one', modifiers: [] }];
+        expect(isKeptAnswer(record, CLIENT)).toBe(false);
+        record.build.talismans = [{ slotIndex: 1, modifiers: [{ hrid: 5, grade: 1 }] }];
+        expect(isKeptAnswer(record, CLIENT)).toBe(false);
+    });
+
+    test('an answer kept as version 2 still opens, with its own note', async () => {
+        const record = keptRecord();
+        expect(record.talismansSearched).toBeUndefined();
+        io.store.set(`${BEST_BUILD_KEY}_7`, { v: 2, fights: { [`${zone('alpha')}|0`]: record } });
+        await openPanel();
+        await vi.waitFor(() => expect(line('verdict')).not.toBeNull());
+        expect(lines('note')).toContain(OLD_NOTE);
+    });
+
+    test('a talisman put on in the game since the editor opened is what is worn', async () => {
+        await searched();
+        press('load');
+        own(talisman(1, 0, A), talisman(2, 1, B));
+        await search();
+        expect(line('worn')).toMatch(/^Worn now: 13\.0K/);
+    });
+
+    test('a character with no talismans searches as before and is told the same', async () => {
+        own();
+        become({ worn: { belt: ['belt', 0] }, bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await searched();
+        expect(lines('note')).toContain(OLD_NOTE);
     });
 });
