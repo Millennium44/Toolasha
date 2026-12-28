@@ -219,6 +219,17 @@ describe('the panel renders', () => {
         expect(text()).not.toContain('NaN');
     });
 
+    test('the daily rate is not said to be over the session length', () => {
+        game.data = { players: [game.data.players[1]], durationSeconds: 5580 };
+        partyLootPanel.show();
+        [...partyLootPanel.panel.querySelectorAll('[aria-expanded]')]
+            .find((heading) => heading.textContent.includes('Millennium44'))
+            .click();
+
+        expect(text()).toContain('/day · session 1h 33m');
+        expect(text()).not.toContain('/day over');
+    });
+
     test('the party total comes before the characters', () => {
         partyLootPanel.show();
 

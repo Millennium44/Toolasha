@@ -1511,7 +1511,7 @@ class CombatStatsDataCollector {
             };
 
             // Before the snapshot is replaced: the clock carries on from the previous one
-            this.stampDungeonClock(combatData, durationSeconds);
+            this.stampDungeonClock(combatData, durationSeconds, data.wave);
 
             // A different run means the one before it has ended, which is the
             // first moment that is knowable — nothing on the wire announces it.
@@ -1556,20 +1556,26 @@ class CombatStatsDataCollector {
     }
 
     /**
-     * Stamp each player of a new snapshot with when the run's dungeon chests last dropped (see
+     * Stamp each player of a new dungeon snapshot with when the run in progress began (see
      * dungeon-loot-clock.js). Carried on from the previous snapshot of the same session only.
      * @param {Object} combatData - The snapshot being built
      * @param {number} durationSeconds - Seconds since combat started
+     * @param {number} [wave] - The battle's wave
      */
-    stampDungeonClock(combatData, durationSeconds) {
+    stampDungeonClock(combatData, durationSeconds, wave) {
+        const chests = combatData.players.map((player) => countDungeonChests(player.loot));
+        const partyChests = chests.reduce((sum, count) => sum + count, 0);
+        if (partyChests === 0 && this.getDungeonMaxWaves(combatData.actionHrid) === null) return;
+
         const previous = this.latestCombatData;
         const key = sessionKey(combatData);
         const sameRun = Boolean(key && previous && sessionKey(previous) === key);
         const held = sameRun ? previous.players.find((player) => player?.dungeonClock)?.dungeonClock : null;
-        const chests = combatData.players.map((player) => countDungeonChests(player.loot));
         const clock = advanceDungeonClock(held, {
-            partyChests: chests.reduce((sum, count) => sum + count, 0),
+            partyChests,
             durationSeconds,
+            battleId: combatData.battleId,
+            wave: typeof wave === 'number' ? wave : null,
             silenceMs: this.consumableTracker.silenceMs || 0,
             // A restored snapshot may be hours old, whatever the observation clock managed to read back
             unwatched: Boolean(previous?.restored) && Date.now() - previous.timestamp > UNOBSERVED_GAP_SECONDS * 1000,

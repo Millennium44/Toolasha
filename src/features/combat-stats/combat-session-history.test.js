@@ -909,23 +909,25 @@ describe('the difficulty tier of a merged run', () => {
 });
 
 describe('the dungeon loot clock across stored runs', () => {
-    const run = (timestamp, chests, dungeonClock) => ({
-        combatStartTime: '2026-08-03T01:00:00Z',
+    const run = (timestamp, chests, dungeonClock, combatStartTime = '2026-08-03T01:00:00Z') => ({
+        combatStartTime,
         timestamp,
         durationSeconds: 100,
         players: [{ name: 'A', loot: { x: { itemHrid: '/items/constellation_chest', count: chests } }, dungeonClock }],
     });
-    const timed = { chests: 2, lootSeconds: 3382, clears: 2, watchSeconds: 0 };
-
-    test('a later observer with no timed drop does not erase an earlier stamp', () => {
-        const merged = mergeSessionRecords(run(1000, 2, timed), run(2000, 2, { chests: 2, lootSeconds: 0 }));
-
-        expect(merged.players[0].dungeonClock).toEqual(timed);
-    });
+    const timed = { chests: 2, runStartSeconds: 3382, runSeconds: 3382, timedRuns: 2 };
 
     test('combined runs carry no single clock', () => {
-        const combined = combineSessions([run(1000, 2, timed), run(2000, 0, undefined)]);
+        const later = '2026-08-03T02:00:00Z';
+        const combined = combineSessions([run(1000, 2, timed), run(2000, 0, undefined, later)]);
 
         expect(combined.players[0].dungeonClock).toBeUndefined();
+    });
+
+    test('one run combined reads as that run alone', () => {
+        const combined = combineSessions([run(1000, 2, timed)]);
+
+        expect(combined.players[0].dungeonClock).toEqual(timed);
+        expect(combined.players[0].runCount).toBeUndefined();
     });
 });

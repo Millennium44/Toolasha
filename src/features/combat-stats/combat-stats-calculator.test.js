@@ -898,7 +898,7 @@ describe('dungeon daily figures leave out the run in progress', () => {
         deathCount: 1,
         ...(dungeonClock ? { dungeonClock } : {}),
     });
-    const clock = { chests: 3, lootSeconds: 4983, clears: 3, watchSeconds: 0 };
+    const clock = { chests: 3, runStartSeconds: 4983, runSeconds: 4983, timedRuns: 3 };
 
     beforeEach(() => {
         ev.value = 1000000;

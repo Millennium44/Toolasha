@@ -195,16 +195,9 @@ function mergeConsumables(early, late, durationSeconds) {
 
 /** One player of a run, as the two observers saw them */
 function mergePlayer(early, late, durationSeconds) {
-    // A later observer who joined after the last chest has no time for it: an earlier one's clock over
-    // the same chests stands. `dungeonLootDuration` refuses a clock whose chest count is not the loot's
-    const clock =
-        !(late.dungeonClock?.lootSeconds > 0) && early.dungeonClock?.lootSeconds > 0
-            ? early.dungeonClock
-            : late.dungeonClock;
     return {
         ...early,
         ...late,
-        ...(clock ? { dungeonClock: clock } : {}),
         loot: mergeLoot(early.loot, late.loot),
         experience: mergeCounterMap(early.experience, late.experience),
         deathCount: larger(early.deathCount, late.deathCount),
@@ -575,11 +568,12 @@ export function combineSessions(sessions) {
                     consumables: [],
                     deathCount: 0,
                     durationSeconds: 0,
-                    // One run's clock says nothing about the summed time
-                    dungeonClock: undefined,
                 });
             }
             const combined = byName.get(name);
+            // One run's clock says nothing about the summed time of several; of one, it still holds
+            combined.runCount = (combined.runCount || 0) + 1;
+            if (combined.runCount > 1) combined.dungeonClock = undefined;
             combined.deathCount += player.deathCount || 0;
             combined.durationSeconds += sessionDuration;
 
@@ -619,6 +613,7 @@ export function combineSessions(sessions) {
     // The daily burn is the summed use over the player's own summed time, not
     // the rate of whichever session came first
     for (const combined of byName.values()) {
+        delete combined.runCount;
         for (const line of combined.consumables) {
             if (combined.durationSeconds > 0) {
                 line.consumedPerDay = Math.ceil(((line.consumed || 0) / combined.durationSeconds) * 86400);
