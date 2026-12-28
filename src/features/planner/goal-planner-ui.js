@@ -68,6 +68,7 @@ import {
 import { shortDuration } from '../../utils/overlay-format.js';
 import { buildPlannerContext, planWithVolumes, coinsHeld, goalNames } from './goal-planner-context.js';
 import { prepareRouteInput, routeCacheKey, runRouteSearch, ROUTE_OBJECTIVES } from './leveling-route.js';
+import { createRoadmapView } from '../roadmap/roadmap-ui.js';
 import {
     loadGoalsChecked,
     tryAddGoal,
@@ -405,6 +406,10 @@ class GoalPlannerPanel {
         this.panel = null;
         this.bodyEl = null;
         this.statusEl = null;
+        /** Which of the two views the panel shows: `goals` or `roadmap` */
+        this.view = 'goals';
+        /** The roadmap's own view, made the first time it is shown and dropped with the panel */
+        this.roadmap = null;
         this.goals = [];
         this.plans = [];
         /**
@@ -500,6 +505,35 @@ class GoalPlannerPanel {
         else this.show();
     }
 
+    /** Ctrl+K "Roadmap": open the panel on the roadmap, or put it away when that is already on screen */
+    toggleRoadmap() {
+        if (this.panel && this.view === 'roadmap') {
+            this.hide();
+            return;
+        }
+        this.show();
+        this._switchView('roadmap');
+    }
+
+    /**
+     * Show the goals or the roadmap. A running roadmap plan goes on while the goals are looked at.
+     * @param {'goals'|'roadmap'} view - Which
+     */
+    _switchView(view) {
+        this.view = view;
+        if (!this.panel) return;
+        const onRoadmap = view === 'roadmap';
+        if (onRoadmap && !this.roadmap) this.roadmap = createRoadmapView(this.roadmapEl);
+        this.bodyEl.style.display = onRoadmap ? 'none' : '';
+        this.roadmapEl.style.display = onRoadmap ? '' : 'none';
+        // Both belong to the goals: the roadmap has its own button and says its own age
+        this.statusEl.style.display = onRoadmap ? 'none' : '';
+        this.refreshEl.style.display = onRoadmap ? 'none' : '';
+        for (const [name, chip] of Object.entries(this.viewChips)) {
+            setButtonVariant(chip, name === view ? 'primary' : 'quiet');
+        }
+    }
+
     /**
      * Whose reservations are for one house room: its goals', whose claims the House panel must not count
      * against that room.
@@ -526,6 +560,12 @@ class GoalPlannerPanel {
             row: 'goalNextStep',
             hint: 'Ordered steps to a goal, costed',
             run: () => this.toggle(),
+        });
+        registerCommand({
+            name: 'Roadmap',
+            row: 'goalNextStep',
+            hint: 'What to buy next so net worth grows the most',
+            run: () => this.toggleRoadmap(),
         });
 
         this._watchForReached();
@@ -565,6 +605,7 @@ class GoalPlannerPanel {
         }
         this.generation += 1;
         unregisterCommand('Goal Planner');
+        unregisterCommand('Roadmap');
         this._clearVolumeRetry();
         this.volumeRetries = 0;
         this._remove();
@@ -1084,14 +1125,18 @@ class GoalPlannerPanel {
         const header = this._header();
         this.panel.appendChild(header);
 
-        this.bodyEl = document.createElement('div');
-        Object.assign(this.bodyEl.style, {
+        const contentEl = document.createElement('div');
+        Object.assign(contentEl.style, {
             flex: '1',
             overflow: 'auto',
             padding: '8px 10px 12px',
             fontVariantNumeric: 'tabular-nums',
         });
-        this.panel.appendChild(this.bodyEl);
+        this.bodyEl = document.createElement('div');
+        this.roadmapEl = document.createElement('div');
+        this.roadmapEl.dataset.roadmap = '1';
+        contentEl.append(this._viewSwitch(), this.bodyEl, this.roadmapEl);
+        this.panel.appendChild(contentEl);
 
         this.detachDrag = makeDraggable(this.panel, header, (position) => {
             saveGeometry(GEOMETRY_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
@@ -1109,7 +1154,7 @@ class GoalPlannerPanel {
         this.minimizeCtl = attachMinimize({
             panel: this.panel,
             header,
-            body: this.bodyEl,
+            body: contentEl,
             panelKey: GEOMETRY_KEY,
             beforeEl: header.lastElementChild,
             accent: COLORS.text,
@@ -1119,6 +1164,22 @@ class GoalPlannerPanel {
         // lost them. Asked for before the draw, which then says they are being read
         if (!this.loaded) this.loaded = this.load();
         this._render();
+        this._switchView(this.view);
+    }
+
+    /** The Goals / Roadmap switch above either view */
+    _viewSwitch() {
+        const strip = document.createElement('div');
+        Object.assign(strip.style, { display: 'flex', gap: '6px', marginBottom: '8px' });
+        this.viewChips = {};
+        for (const [name, label] of Object.entries({ goals: 'Goals', roadmap: 'Roadmap' })) {
+            const chip = button(label, () => this._switchView(name));
+            chip.dataset.view = name;
+            if (hasCoarsePointer()) chip.style.minHeight = '32px';
+            this.viewChips[name] = chip;
+            strip.appendChild(chip);
+        }
+        return strip;
     }
 
     _header() {
@@ -1159,6 +1220,7 @@ class GoalPlannerPanel {
         if (hasCoarsePointer()) refresh.style.minHeight = '28px';
         refresh.style.flexShrink = '0';
         refresh.style.whiteSpace = 'nowrap';
+        this.refreshEl = refresh;
 
         const close = button('✕', () => this.hide(), {
             background: 'none',
@@ -2322,6 +2384,13 @@ class GoalPlannerPanel {
     }
 
     _remove() {
+        // Closing stops a running plan and drops what it drew; the panel opens on the goals again
+        this.roadmap?.destroy();
+        this.roadmap = null;
+        this.view = 'goals';
+        this.roadmapEl = null;
+        this.refreshEl = null;
+        this.viewChips = {};
         this.detachDrag?.();
         this.detachDrag = null;
         this.detachResize?.();

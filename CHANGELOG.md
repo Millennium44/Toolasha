@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Roadmap in the Goal Planner
+
+A new Roadmap view in the Goal Planner (also in Ctrl+K) says which gear and house rooms to buy next so your net worth grows most over 30 days, for milking, foraging and woodcutting. It says how far ahead of carrying on that ends and what it could not count. It only suggests and buys nothing.
+
 ### Forecast a whole labyrinth run
 
 The Lab Sim has a new Run tab that forecasts how deep a run on your current setup goes, what it earns and what it uses, and compares crates, rush floor and supply amounts. It says when it cannot be checked against your own runs.

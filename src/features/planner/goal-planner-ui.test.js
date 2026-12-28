@@ -22,6 +22,15 @@ const character = vi.hoisted(() => ({ id: 'char1' }));
  * a claim is written under.
  */
 const ledger = vi.hoisted(() => ({ enabled: false, reserved: [], swept: [], onSweep: null, writes: 0 }));
+const roadmap = vi.hoisted(() => ({ made: 0, destroyed: 0 }));
+// The view itself is tested in `roadmap-ui.test.js`; here, only when the panel makes it and drops it
+vi.mock('../roadmap/roadmap-ui.js', () => ({
+    createRoadmapView: (container) => {
+        roadmap.made += 1;
+        container.textContent = 'roadmap view';
+        return { destroy: () => (roadmap.destroyed += 1) };
+    },
+}));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
     reservationsEnabled: () => ledger.enabled,
@@ -2306,5 +2315,63 @@ describe('goal claims are let go without a pricing', () => {
         } finally {
             character.rooms = undefined;
         }
+    });
+});
+
+describe('the roadmap switch', () => {
+    const view = () => goalPlannerPanel.panel.querySelector('[data-roadmap]');
+    const chip = (name) => goalPlannerPanel.panel.querySelector(`[data-view="${name}"]`);
+    let commands;
+    const command = () => commands().find((entry) => entry.name === 'Roadmap');
+
+    beforeEach(async () => {
+        commands = (await import('../../utils/command-registry.js')).registeredCommands;
+        goalPlannerPanel.disable();
+        roadmap.made = 0;
+        roadmap.destroyed = 0;
+    });
+    afterEach(() => goalPlannerPanel.disable());
+
+    test('the switch shows one view at a time and makes the roadmap once', () => {
+        goalPlannerPanel.show();
+        expect(roadmap.made).toBe(0);
+        expect(view().style.display).toBe('none');
+
+        chip('roadmap').click();
+        expect(view().style.display).toBe('');
+        expect(goalPlannerPanel.bodyEl.style.display).toBe('none');
+        expect(goalPlannerPanel.statusEl.style.display).toBe('none');
+        chip('goals').click();
+        chip('roadmap').click();
+        expect(roadmap.made).toBe(1);
+        expect(roadmap.destroyed).toBe(0);
+    });
+
+    test('closing the panel drops the roadmap, and it opens on the goals again', () => {
+        goalPlannerPanel.show();
+        chip('roadmap').click();
+        goalPlannerPanel.hide();
+        expect(roadmap.destroyed).toBe(1);
+        goalPlannerPanel.show();
+        expect(view().style.display).toBe('none');
+        expect(goalPlannerPanel.bodyEl.style.display).toBe('');
+    });
+
+    test('Ctrl+K opens the roadmap; turning the planner off drops it, and on again offers it again', async () => {
+        await goalPlannerPanel.initialize();
+        expect(command().row).toEqual(['goalNextStep']);
+        command().run();
+        expect(view().style.display).toBe('');
+        expect(roadmap.made).toBe(1);
+
+        goalPlannerPanel.disable();
+        expect(roadmap.destroyed).toBe(1);
+        expect(command()).toBeUndefined();
+
+        await goalPlannerPanel.initialize();
+        command().run();
+        expect(roadmap.made).toBe(2);
+        command().run();
+        expect(goalPlannerPanel.panel).toBeNull();
     });
 });

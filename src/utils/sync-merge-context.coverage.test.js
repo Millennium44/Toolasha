@@ -198,6 +198,20 @@ const enhancementSession = (n, at) => ({
     [`session_${at}`]: { id: `session_${at}`, startTime: at, lastUpdateTime: at + HOUR, totalAttempts: 10 * n },
 });
 const FIXTURES = {
+    'Roadmap inputs': {
+        store: 'settings',
+        key: `roadmapInputs_${CHAR}`,
+        a: {
+            v: 1,
+            horizonDays: { value: 7, at: EARLIER },
+            excluded: { 'gear:/items/cheese_brush:0': { x: true, at: EARLIER } },
+        },
+        b: {
+            v: 1,
+            horizonDays: { value: 30, at: LATER },
+            excluded: { 'room:/house_rooms/garden:2': { x: true, at: LATER } },
+        },
+    },
     'Enhancement sessions': {
         store: 'settings',
         key: `enhancementTracker_sessions_${CHAR}`,

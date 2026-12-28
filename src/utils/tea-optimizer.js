@@ -36,7 +36,7 @@ import { getProductionCostDetailed } from './enhancement-pricing.js';
 import { findProducingAction } from './production-index.js';
 import { MIN_ACTION_TIME_SECONDS } from './profit-constants.js';
 import { getShopCoinCost } from './game-lookups.js';
-import { calculateBonusRevenue } from './bonus-revenue-calculator.js';
+import { calculateBonusRevenue, getEssenceFindBonus, getRareFindParts } from './bonus-revenue-calculator.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from './bundle-bridge.js';
 import { runningAction } from './combat-actions.js';
 import { expectedProcessedItems } from './gathering-processing.js';
@@ -393,10 +393,23 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
     const score = (drinks) =>
         canStart(drinks)
             ? xpOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft)
-            : { xp: 0, span: 1 };
-    const plain = score(buffs);
+            : NO_XP;
+    return xpAcross(buffs, upgradeCraft, score(buffs), buffs.doubled && score(buffs.doubled));
+}
+
+/** An Invigoration outcome that cannot start the action, or an action that trains nothing */
+const NO_XP = Object.freeze({ xp: 0, span: 1 });
+
+/**
+ * XP an hour across the Invigoration outcomes, see {@link calculateXpPerHour}.
+ * @param {Object} buffs - Parsed tea buffs, both outcomes
+ * @param {Object|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @param {{xp: number, span: number}} plain - The figures of the drinks as they are
+ * @param {{xp: number, span: number}} [doubled] - And doubled, when the line is worn
+ * @returns {number}
+ */
+function xpAcross(buffs, upgradeCraft, plain, doubled) {
     if (!buffs.doubled) return plain.xp;
-    const doubled = score(buffs.doubled);
     if (!upgradeCraft) return (1 - buffs.invigoration) * plain.xp + buffs.invigoration * doubled.xp;
     const plainShare = (1 - buffs.invigoration) * plain.span;
     const doubledShare = buffs.invigoration * doubled.span;
@@ -415,61 +428,104 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
  *   crafting than without (1 when the item is bought)
  */
 function xpOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft) {
-    if (!actionDetails.experienceGain?.value) {
-        return { xp: 0, span: 1 };
-    }
+    if (!actionDetails.experienceGain?.value) return NO_XP;
 
-    const { equipment, itemDetailMap } = context;
-    const requiredLevel = actionDetails.levelRequirement?.level || 1;
-    const skillName = actionDetails.type.split('/').pop();
+    const gear = searchGear(context, actionDetails.type);
+    const efficiencyMultiplier = setupEfficiency(actionDetails, buffs, playerLevel, otherEfficiency, gear);
+    return xpAt(xpFigures(actionDetails, buffs, otherEfficiency, context), efficiencyMultiplier, upgradeCraft);
+}
 
-    // Calculate tea skill level bonus for this skill
-    const teaSkillLevelBonus = buffs.skillLevels[skillName] || 0;
+/**
+ * What the scored gear gives one skill's actions, parsed once per search: no drink changes it.
+ * @param {Object} context - The search's context
+ * @param {string} type - Action type
+ * @returns {{efficiency: number, speed: number}} Efficiency in percent, speed as a ratio
+ */
+function searchGear(context, type) {
+    return remembered(context, 'gear', type, () => ({
+        efficiency: parseEquipmentEfficiencyBonuses(context.equipment, type, context.itemDetailMap) || 0,
+        speed: parseEquipmentSpeedBonuses(context.equipment, type, context.itemDetailMap) || 0,
+    }));
+}
 
-    // Get equipment speed bonus
-    const equipmentSpeedBonus = parseEquipmentSpeedBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
-
-    // Get equipment efficiency bonus
-    const equipmentEfficiencyBonus = parseEquipmentEfficiencyBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
-
-    // Calculate efficiency breakdown
-    const efficiencyData = calculateEfficiencyBreakdown({
-        requiredLevel,
+/**
+ * How many completions one action of a scored setup makes. Of an action's own data only its level counts, so every
+ * action with that requirement has the same.
+ * @param {Object} actionDetails - The action
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {number} playerLevel - Skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {{efficiency: number}} gear - From {@link searchGear}
+ * @returns {number} Efficiency multiplier
+ */
+function setupEfficiency(actionDetails, buffs, playerLevel, otherEfficiency, gear) {
+    const { totalEfficiency } = calculateEfficiencyBreakdown({
+        requiredLevel: actionDetails.levelRequirement?.level || 1,
         skillLevel: playerLevel,
-        teaSkillLevelBonus,
+        teaSkillLevelBonus: buffs.skillLevels[actionDetails.type.split('/').pop()] || 0,
         actionLevelBonus: buffs.actionLevel,
         houseEfficiency: otherEfficiency.house || 0,
-        equipmentEfficiency: equipmentEfficiencyBonus,
+        equipmentEfficiency: gear.efficiency,
         teaEfficiency: buffs.efficiency,
         communityEfficiency: otherEfficiency.community || 0,
         achievementEfficiency: otherEfficiency.achievement || 0,
         personalEfficiency: otherEfficiency.personal || 0,
         guildEfficiency: otherEfficiency.guild || 0,
     });
+    return calculateEfficiencyMultiplier(totalEfficiency);
+}
 
-    const totalEfficiency = efficiencyData.totalEfficiency;
-    const efficiencyMultiplier = calculateEfficiencyMultiplier(totalEfficiency);
+/**
+ * Seconds one action of a scored setup takes, before the game's minimum.
+ * @param {Object} actionDetails - The action
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {{speed: number}} gear - From {@link searchGear}
+ * @returns {number}
+ */
+function setupActionTime(actionDetails, otherEfficiency, gear) {
+    const speed =
+        1 +
+        gear.speed +
+        (otherEfficiency.houseSpeed || 0) +
+        (otherEfficiency.personalSpeed || 0) +
+        (otherEfficiency.guildSpeed || 0);
+    return (actionDetails.baseTimeCost || 3e9) / 1e9 / speed;
+}
 
-    // Calculate actions per hour with equipment speed bonus
-    const baseTime = (actionDetails.baseTimeCost || 3e9) / 1e9;
-    const actionTime =
-        baseTime /
-        (1 +
-            equipmentSpeedBonus +
-            (otherEfficiency.houseSpeed || 0) +
-            (otherEfficiency.personalSpeed || 0) +
-            (otherEfficiency.guildSpeed || 0));
-    // Every efficiency repeat needs its own upgrade item, and the minimum action time applies to each action
-    const ownTime = Math.max(MIN_ACTION_TIME_SECONDS, actionTime);
-    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
-    const baseActionsPerHour = calculateActionsPerHour(ownTime + chainTime);
-    const actionsPerHour = calculateEffectiveActionsPerHour(baseActionsPerHour, efficiencyMultiplier);
+/**
+ * What the skill level does not change of one action's XP.
+ * @param {Object} actionDetails - The action, with an `experienceGain`
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Equipment, itemDetailMap
+ * @returns {{ownTime: number, value: number, multiplier: number}} Seconds an action, its base XP and the XP multiplier
+ */
+function xpFigures(actionDetails, buffs, otherEfficiency, context) {
+    const { type, experienceGain } = actionDetails;
+    const actionTime = setupActionTime(actionDetails, otherEfficiency, searchGear(context, type));
+    return {
+        // Every efficiency repeat needs its own upgrade item, and the minimum action time applies to each action
+        ownTime: Math.max(MIN_ACTION_TIME_SECONDS, actionTime),
+        value: experienceGain.value,
+        multiplier: xpMultiplier(experienceGain.skillHrid, type, buffs, otherEfficiency, context),
+    };
+}
 
-    // Get the FULL XP multiplier from all sources
-    const skillHrid = actionDetails.experienceGain.skillHrid;
+/**
+ * The FULL XP multiplier of a scored setup, from all sources.
+ * @param {string} skillHrid - The skill trained
+ * @param {string} type - Action type
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Equipment; one object per search
+ * @returns {number}
+ */
+function xpMultiplier(skillHrid, type, buffs, otherEfficiency, context) {
     // Score the selected setup's gear, not the currently worn gear. Tea wisdom is
     // supplied by `buffs` below, so leave active drinks out of the base multiplier.
-    const currentXpData = calculateExperienceMultiplier(skillHrid, actionDetails.type, { equipment, drinks: [] });
+    const currentXpData = remembered(context, 'experience', `${skillHrid}|${type}`, () =>
+        calculateExperienceMultiplier(skillHrid, type, { equipment: context.equipment, drinks: [] })
+    );
 
     // Replace current tea wisdom with our calculated tea wisdom
     const currentTeaWisdom = currentXpData.breakdown?.consumableWisdom || 0;
@@ -477,13 +533,23 @@ function xpOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, 
     const totalWisdomWithOurTea = baseWisdomWithoutTea + buffs.wisdom + (otherEfficiency.houseWisdomDelta || 0);
     const charmExperience = currentXpData.charmExperience || 0;
     // Epiphany (talisman) doubles some actions' XP, as in calculateExperienceMultiplier's own total
-    const xpMultiplier =
-        experienceMultiplier(totalWisdomWithOurTea, charmExperience, actionDetails.type) *
-        (1 + (currentXpData.epiphany || 0));
+    return experienceMultiplier(totalWisdomWithOurTea, charmExperience, type) * (1 + (currentXpData.epiphany || 0));
+}
 
-    // XP per hour; the upgrade item's crafts of this skill are made in the same setup, so at the same multiplier
-    const baseXp = actionDetails.experienceGain.value + (upgradeCraft?.xp || 0);
-    return { xp: actionsPerHour * baseXp * xpMultiplier, span: (ownTime + chainTime) / ownTime };
+/**
+ * XP an hour at one efficiency. The upgrade item's crafts of this skill are made in the same setup, so at the same
+ * multiplier.
+ * @param {{ownTime: number, value: number, multiplier: number}} figures - From {@link xpFigures}
+ * @param {number} efficiencyMultiplier
+ * @param {{seconds: number, xp: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @returns {{xp: number, span: number}} See {@link xpOutcome}
+ */
+function xpAt({ ownTime, value, multiplier }, efficiencyMultiplier, upgradeCraft) {
+    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
+    const baseActionsPerHour = calculateActionsPerHour(ownTime + chainTime);
+    const actionsPerHour = calculateEffectiveActionsPerHour(baseActionsPerHour, efficiencyMultiplier);
+    const baseXp = value + (upgradeCraft?.xp || 0);
+    return { xp: actionsPerHour * baseXp * multiplier, span: (ownTime + chainTime) / ownTime };
 }
 
 /**
@@ -497,7 +563,30 @@ function xpOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, 
  * @returns {number} Gold per hour (profit after market tax)
  */
 function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherEfficiency, gameData, context) {
-    const { equipment, itemDetailMap, priceMemo } = context;
+    const gear = searchGear(context, actionDetails.type);
+    const efficiencyMultiplier = setupEfficiency(actionDetails, buffs, playerLevel, otherEfficiency, gear);
+    const figures = gatheringFigures(actionDetails, buffs, otherEfficiency, gameData, context);
+    const bonusRevenue = calculateBonusRevenue(
+        actionDetails,
+        figures.actionsPerHour,
+        context.equipment,
+        context.itemDetailMap
+    );
+    return gatheringGoldAt(figures, efficiencyMultiplier, bonusRevenue);
+}
+
+/**
+ * What the skill level does not change of a gathering action's gold.
+ * @param {Object} actionDetails - Action details from game data
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} gameData - Full game data
+ * @param {Object} context - Equipment, itemDetailMap, and `priceMemo` where the caller keeps one
+ * @returns {{actionsPerHour: number, drops: Array<Object>}} Actions an hour (with speed, WITHOUT efficiency, which is
+ *   applied to the outputs) and what each drop needs
+ */
+function gatheringFigures(actionDetails, buffs, otherEfficiency, gameData, context) {
+    const { priceMemo } = context;
     // A drop's sell price does not depend on the tea combination, so one optimizer run quotes it once
     // (the run's context carries the memo; a caller without one quotes every time, as before)
     const sellPrice = (itemHrid) => {
@@ -509,130 +598,94 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
         }
         return price;
     };
-    const requiredLevel = actionDetails.levelRequirement?.level || 1;
-    const skillName = actionDetails.type.split('/').pop();
-
-    // Calculate tea skill level bonus for this skill
-    const teaSkillLevelBonus = buffs.skillLevels[skillName] || 0;
-
-    // Get equipment speed bonus
-    const equipmentSpeedBonus = parseEquipmentSpeedBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
-
-    // Get equipment efficiency bonus
-    const equipmentEfficiencyBonus = parseEquipmentEfficiencyBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
-
-    // Calculate efficiency
-    const efficiencyData = calculateEfficiencyBreakdown({
-        requiredLevel,
-        skillLevel: playerLevel,
-        teaSkillLevelBonus,
-        actionLevelBonus: buffs.actionLevel,
-        houseEfficiency: otherEfficiency.house || 0,
-        equipmentEfficiency: equipmentEfficiencyBonus,
-        teaEfficiency: buffs.efficiency,
-        communityEfficiency: otherEfficiency.community || 0,
-        achievementEfficiency: otherEfficiency.achievement || 0,
-        personalEfficiency: otherEfficiency.personal || 0,
-        guildEfficiency: otherEfficiency.guild || 0,
-    });
-
-    const totalEfficiency = efficiencyData.totalEfficiency;
-    const efficiencyMultiplier = calculateEfficiencyMultiplier(totalEfficiency);
-
-    // Calculate actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs)
-    const baseTime = (actionDetails.baseTimeCost || 3e9) / 1e9;
-    const actionTime =
-        baseTime /
-        (1 +
-            equipmentSpeedBonus +
-            (otherEfficiency.houseSpeed || 0) +
-            (otherEfficiency.personalSpeed || 0) +
-            (otherEfficiency.guildSpeed || 0));
-    const actionsPerHour = calculateActionsPerHour(actionTime);
-
-    // Calculate revenue from drops
-    let totalRevenue = 0;
-    // Tax per unit sold, as the game takes it (the tile's own rule), so a tea ranks on the figure the tile shows
-    let saleTax = 0;
-    const dropTable = actionDetails.dropTable || [];
+    const actionTime = setupActionTime(actionDetails, otherEfficiency, searchGear(context, actionDetails.type));
     const gatheringBonus = 1 + buffs.gathering + (otherEfficiency.gathering || 0);
+    // Abundance triples the amount with its chance: (1 + 2 x chance) times in expectation, as gathering-profit reads it
+    const abundance = buffs.abundance || 0;
+    // Tea and talisman share, plus a Processing scroll or seal: the tile adds the personal buff to the same chance
+    const processingChance = buffs.processing + (otherEfficiency.personalProcessing || 0);
 
-    for (const drop of dropTable) {
+    const drops = (actionDetails.dropTable || []).map((drop) => {
         const dropRate = drop.dropRate ?? 1;
         const minCount = drop.minCount || 1;
         const maxCount = drop.maxCount || minCount;
         const avgCount = (minCount + maxCount) / 2;
-
-        // Apply gathering bonus to quantity
-        // Abundance triples the amount with its chance: (1 + 2 x chance) times in expectation, as gathering-profit reads it
-        const abundance = buffs.abundance || 0;
-        const avgAmountPerAction = avgCount * gatheringBonus * (1 + 2 * abundance);
-
         // Get item price (use 'sell' side for output items to match tile calculation)
         const rawPrice = sellPrice(drop.itemHrid);
+        const processed = processingChance > 0 ? findProcessingConversion(drop.itemHrid, gameData) : null;
+        const processedPrice = processed ? sellPrice(processed.outputItemHrid) : 0;
+        return {
+            dropRate,
+            // Apply gathering bonus to quantity
+            avgAmountPerAction: avgCount * gatheringBonus * (1 + 2 * abundance),
+            rawPrice,
+            rawTax: calculateSaleTax(rawPrice),
+            processing: processed && {
+                chance: processingChance,
+                abundance,
+                gatheringBonus,
+                stackDrop: { ...drop, dropRate, minCount, maxCount },
+                ratio: processed.conversionRatio,
+                price: processedPrice,
+                tax: calculateSaleTax(processedPrice),
+            },
+        };
+    });
+    return { actionsPerHour: calculateActionsPerHour(actionTime), drops };
+}
 
-        // Check for processing conversion (tea and talisman share, plus a Processing scroll or seal: the tile adds the
-        // personal buff to the same chance)
-        const processingChance = buffs.processing + (otherEfficiency.personalProcessing || 0);
-        if (processingChance > 0) {
-            const processedData = findProcessingConversion(drop.itemHrid, gameData);
-            if (processedData) {
-                const processedPrice = sellPrice(processedData.outputItemHrid);
-                const conversionRatio = processedData.conversionRatio;
-
-                // Processing converts the whole stack after efficiency repeats.
-                // With Abundance the stack is tripled with its chance
-                const stackDrop = { ...drop, dropRate, minCount, maxCount };
-                const processedPerCompletion =
-                    processingChance *
-                    ((1 - abundance) *
-                        expectedProcessedItems(stackDrop, conversionRatio, gatheringBonus - 1, efficiencyMultiplier) +
-                        (abundance > 0
-                            ? abundance *
-                              expectedProcessedItems(
-                                  stackDrop,
-                                  conversionRatio,
-                                  3 * gatheringBonus - 1,
-                                  efficiencyMultiplier
-                              )
-                            : 0));
-
-                // Net processing bonus = processed value - cost of raw converted
-                const processingNetValue =
-                    actionsPerHour * processedPerCompletion * (processedPrice - conversionRatio * rawPrice);
-
-                // Total = base raw revenue + processing net gain
-                const baseRawItemsPerHour = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
-                totalRevenue += baseRawItemsPerHour * rawPrice + processingNetValue;
-                // The raw a conversion consumes was never sold: its tax comes back off
-                saleTax +=
-                    baseRawItemsPerHour * calculateSaleTax(rawPrice) +
-                    actionsPerHour *
-                        processedPerCompletion *
-                        (calculateSaleTax(processedPrice) - conversionRatio * calculateSaleTax(rawPrice));
-                continue;
-            }
-        }
-
-        // No processing - simple calculation
+/**
+ * Gold an hour of a gathering action at one efficiency.
+ * @param {{actionsPerHour: number, drops: Array<Object>}} figures - From {@link gatheringFigures}
+ * @param {number} efficiencyMultiplier
+ * @param {{totalBonusRevenue: number, bonusDrops: Array<Object>}} bonusRevenue - Essence and rare find drops at those
+ *   actions an hour
+ * @returns {number} Profit after market tax
+ */
+function gatheringGoldAt({ actionsPerHour, drops }, efficiencyMultiplier, bonusRevenue) {
+    // Calculate revenue from drops
+    let totalRevenue = 0;
+    // Tax per unit sold, as the game takes it (the tile's own rule), so a tea ranks on the figure the tile shows
+    let saleTax = 0;
+    for (const { dropRate, avgAmountPerAction, rawPrice, rawTax, processing } of drops) {
         const itemsPerHour = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
-        totalRevenue += itemsPerHour * rawPrice;
-        saleTax += itemsPerHour * calculateSaleTax(rawPrice);
+        if (!processing) {
+            // No processing - simple calculation
+            totalRevenue += itemsPerHour * rawPrice;
+            saleTax += itemsPerHour * rawTax;
+            continue;
+        }
+        const { chance, abundance, gatheringBonus, stackDrop, ratio, price, tax } = processing;
+        // Processing converts the whole stack after efficiency repeats.
+        // With Abundance the stack is tripled with its chance
+        const processedPerCompletion =
+            chance *
+            ((1 - abundance) * expectedProcessedItems(stackDrop, ratio, gatheringBonus - 1, efficiencyMultiplier) +
+                (abundance > 0
+                    ? abundance * expectedProcessedItems(stackDrop, ratio, 3 * gatheringBonus - 1, efficiencyMultiplier)
+                    : 0));
+
+        // Net processing bonus = processed value - cost of raw converted
+        const processingNetValue = actionsPerHour * processedPerCompletion * (price - ratio * rawPrice);
+
+        // Total = base raw revenue + processing net gain
+        totalRevenue += itemsPerHour * rawPrice + processingNetValue;
+        // The raw a conversion consumes was never sold: its tax comes back off
+        saleTax += itemsPerHour * rawTax + actionsPerHour * processedPerCompletion * (tax - ratio * rawTax);
     }
 
     // Add bonus revenue from essence and rare find drops
-    const bonusRevenue = calculateBonusRevenue(actionDetails, actionsPerHour, equipment, itemDetailMap);
-    const efficiencyBoostedBonusRevenue = bonusRevenue.totalBonusRevenue * efficiencyMultiplier;
-    totalRevenue += efficiencyBoostedBonusRevenue;
+    totalRevenue += bonusRevenue.totalBonusRevenue * efficiencyMultiplier;
 
     // A container bonus drop is already net of its contents' tax
     for (const drop of bonusRevenue.bonusDrops || []) {
-        if (!drop.taxExempt) saleTax += drop.dropsPerHour * efficiencyMultiplier * calculateSaleTax(drop.priceEach);
+        if (!drop.taxExempt) saleTax += drop.dropsPerHour * efficiencyMultiplier * dropTax(drop);
     }
-    const profitPerHour = totalRevenue - saleTax;
-
-    return profitPerHour;
+    return totalRevenue - saleTax;
 }
+
+/** Tax on one bonus drop sold; {@link bonusDropsAt} has it with the drop */
+const dropTax = (drop) => drop.saleTax ?? calculateSaleTax(drop.priceEach);
 
 /**
  * A value one search works out once and reads again for every combination. The search's `context` holds it, so it
@@ -806,7 +859,6 @@ function upgradeChain(actionDetails, artisan) {
  *   tax, `xp` the base XP of the crafts that train the final action's skill. Null when the item is bought
  */
 function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context, artisan) {
-    const { equipment, itemDetailMap } = context;
     context.upgradeChains ??= new Map();
     if (!context.upgradeChains.has(actionDetails)) context.upgradeChains.set(actionDetails, new Map());
     // The materials, and which crafts are cheaper than buying, follow the scored Artisan
@@ -816,82 +868,165 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
         context.chainCrafts ??= new Map();
         chain = searchUpgradeChain(context, actionDetails, artisan).map((craft) => {
             const { action, count } = craft;
-            const known = context.chainCrafts.get(action);
-            if (known) return { ...craft, ...known };
-            const other = action.type === actionDetails.type ? null : resolveActionContext(action.type);
-            const gear = other?.equipment ?? equipment;
-            const drops = calculateBonusRevenue(action, 1, gear, itemDetailMap)?.bonusDrops || [];
-            const yielded = drops.reduce(
-                (sum, drop) =>
-                    sum +
-                    drop.dropsPerHour * (drop.priceEach - (drop.taxExempt ? 0 : calculateSaleTax(drop.priceEach))),
-                0
-            );
-            const output = action.outputItems?.[0]?.itemHrid;
-            const fixed = {
-                revenue: yielded + prosperityCoins(action, gear, [{ itemHrid: output, count }], itemDetailMap),
-                outcomes:
-                    other &&
-                    drinkOutcomes(gear, action.type).map(({ outcome, weight }) => {
-                        const setup = getActionEfficiencyContext(action, {
-                            isProduction: true,
-                            communityEfficiency: getCommunityProductionEfficiency(action.type),
-                            actionContext: { ...other, drinkOutcome: outcome },
-                        });
-                        return {
-                            weight,
-                            actionTime: setup.actionTime,
-                            efficiencyMultiplier: setup.efficiencyMultiplier,
-                            gourmet: setup.gourmetBonus,
-                            artisan: setup.artisanBonus,
-                        };
-                    }),
-            };
-            context.chainCrafts.set(action, fixed);
+            let fixed = context.chainCrafts.get(action);
+            if (!fixed) {
+                fixed =
+                    action.type === actionDetails.type
+                        ? {
+                              revenue: craftYield(
+                                  action,
+                                  count,
+                                  context.equipment,
+                                  context.itemDetailMap,
+                                  calculateBonusRevenue(action, 1, context.equipment, context.itemDetailMap)?.bonusDrops
+                              ),
+                              elsewhere: null,
+                          }
+                        : craftElsewhere(action, count, context.itemDetailMap);
+                context.chainCrafts.set(action, fixed);
+            }
             return { ...craft, ...fixed };
         });
         byArtisan.set(artisan.bonus, chain);
     }
-    if (!chain.length) return null;
+    return upgradeCraftAt(chain, actionDetails, ({ action }) => {
+        const gear = searchGear(context, action.type);
+        return craftRun(
+            weightedOutcomes(buffs).map(({ weight, drinks }) => ({
+                weight,
+                actionTime: setupActionTime(action, otherEfficiency, gear),
+                efficiencyMultiplier: setupEfficiency(action, drinks, playerLevel, otherEfficiency, gear),
+                gourmet: setupGourmet(action, drinks, otherEfficiency),
+                artisan: drinks.artisan,
+            }))
+        );
+    });
+}
 
-    const trains = ({ experienceGain }) =>
-        experienceGain?.value > 0 && experienceGain.skillHrid === actionDetails.experienceGain?.skillHrid;
+/** The Invigoration outcomes of the scored drinks and their chances; one, certain, when the line is not worn */
+function weightedOutcomes(buffs) {
+    return buffs.doubled
+        ? [
+              { weight: 1 - buffs.invigoration, drinks: buffs },
+              { weight: buffs.invigoration, drinks: buffs.doubled },
+          ]
+        : [{ weight: 1, drinks: buffs }];
+}
+
+/**
+ * Coins one craft of a chain yields beside its product, after tax: essence and rare drops, and Prosperity.
+ * @param {Object} action - The craft
+ * @param {number} count - Copies it makes
+ * @param {Map} gear - Gear it is made in
+ * @param {Object} itemDetailMap - Item details
+ * @param {Array<Object>} [drops] - Its bonus drops at one action an hour in that gear
+ * @returns {number}
+ */
+function craftYield(action, count, gear, itemDetailMap, drops = []) {
+    const yielded = drops.reduce(
+        (sum, drop) => sum + drop.dropsPerHour * (drop.priceEach - (drop.taxExempt ? 0 : dropTax(drop))),
+        0
+    );
+    const output = action.outputItems?.[0]?.itemHrid;
+    return yielded + prosperityCoins(action, gear, [{ itemHrid: output, count }], itemDetailMap);
+}
+
+/**
+ * A chain craft of another skill than the scored one, made in what the character uses there.
+ * @param {Object} action - The craft
+ * @param {number} count - Copies it makes
+ * @param {Object} itemDetailMap - Item details
+ * @returns {{revenue: number, elsewhere: Object}} From {@link craftYield} and {@link craftRun}
+ */
+function craftElsewhere(action, count, itemDetailMap) {
+    const other = resolveActionContext(action.type);
+    const gear = other.equipment;
+    return {
+        revenue: craftYield(
+            action,
+            count,
+            gear,
+            itemDetailMap,
+            calculateBonusRevenue(action, 1, gear, itemDetailMap)?.bonusDrops
+        ),
+        elsewhere: craftRun(
+            drinkOutcomes(gear, action.type).map(({ outcome, weight }) => {
+                const setup = getActionEfficiencyContext(action, {
+                    isProduction: true,
+                    communityEfficiency: getCommunityProductionEfficiency(action.type),
+                    actionContext: { ...other, drinkOutcome: outcome },
+                });
+                return {
+                    weight,
+                    actionTime: setup.actionTime,
+                    efficiencyMultiplier: setup.efficiencyMultiplier,
+                    gourmet: setup.gourmetBonus,
+                    artisan: setup.artisanBonus,
+                };
+            })
+        ),
+    };
+}
+
+/**
+ * How one craft of a chain runs, over its Invigoration outcomes.
+ * @param {Array<{weight: number, actionTime: number, efficiencyMultiplier: number, gourmet: number,
+ *   artisan: number}>} outcomes
+ * @returns {{seconds: number, copies: number, artisan: number|null}} Seconds a craft, copies per item it lists, and by
+ *   how much of its own materials the outcomes that craft more change the bill (null with one outcome)
+ */
+function craftRun(outcomes) {
+    const efficiency = outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier, 0);
+    const perCraft = (key) =>
+        outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier * o[key], 0) / efficiency;
+    // The shared craft cost averages Artisan by chance; the doubled drinks make more of the crafts
+    const byChance = outcomes.reduce((sum, o) => sum + o.weight * o.artisan, 0);
+    return {
+        seconds: Math.max(MIN_ACTION_TIME_SECONDS, outcomes[0].actionTime) / efficiency,
+        copies: 1 + perCraft('gourmet'),
+        artisan: outcomes.length > 1 ? (1 - perCraft('artisan')) / (1 - byChance) - 1 : null,
+    };
+}
+
+/**
+ * {@link upgradeCraftFigures} from a chain whose crafts are known.
+ * @param {Array<{action: Object, count: number, cost: number, upgradeCost: number, revenue: number,
+ *   elsewhere: Object|null}>} chain - Nearest craft first
+ * @param {Object} actionDetails - The final action
+ * @param {function(Object): Object} runOf - {@link craftRun} of a craft made in the scored setup
+ * @returns {{cost: number, seconds: number, revenue: number, xp: number}|null} Null for an empty chain
+ */
+function upgradeCraftAt(chain, actionDetails, runOf) {
+    const trained = actionDetails.experienceGain?.skillHrid;
     // From the far end of the chain to the upgrade item itself
     let made = null;
-    for (const { action, count, cost, upgradeCost, revenue, outcomes: elsewhere } of [...chain].reverse()) {
-        const outcomes =
-            elsewhere ||
-            (buffs.doubled
-                ? [
-                      { weight: 1 - buffs.invigoration, drinks: buffs },
-                      { weight: buffs.invigoration, drinks: buffs.doubled },
-                  ]
-                : [{ weight: 1, drinks: buffs }]
-            ).map(({ weight, drinks }) => ({
-                weight,
-                ...productionSetup(action, drinks, playerLevel, otherEfficiency, context),
-                artisan: drinks.artisan,
-            }));
-        const efficiency = outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier, 0);
-        const perCraft = (key) =>
-            outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier * o[key], 0) / efficiency;
-        const copies = count * (1 + perCraft('gourmet'));
-        let materials = cost + (made ? made.cost - upgradeCost : 0);
-        if (outcomes.length > 1) {
-            // The shared craft cost averages Artisan by chance; the doubled drinks make more of the crafts
-            const byChance = outcomes.reduce((sum, o) => sum + o.weight * o.artisan, 0);
-            materials += (cost - upgradeCost) * ((1 - perCraft('artisan')) / (1 - byChance) - 1);
-        }
-        made = {
-            cost: materials / copies,
-            seconds:
-                (Math.max(MIN_ACTION_TIME_SECONDS, outcomes[0].actionTime) / efficiency + (made?.seconds || 0)) /
-                copies,
-            revenue: (revenue + (made?.revenue || 0)) / copies,
-            xp: ((trains(action) ? action.experienceGain.value : 0) + (made?.xp || 0)) / copies,
-        };
+    for (let i = chain.length - 1; i >= 0; i--) {
+        const craft = chain[i];
+        made = craftAt(craft, craft.revenue, craft.elsewhere || runOf(craft), made, trained);
     }
     return made;
+}
+
+/**
+ * What one copy a craft makes costs, takes and yields, its own upgrade item included.
+ * @param {{action: Object, count: number, cost: number, upgradeCost: number}} craft - From {@link upgradeChain}
+ * @param {number} revenue - From {@link craftYield}
+ * @param {{seconds: number, copies: number, artisan: number|null}} run - From {@link craftRun}
+ * @param {Object|null} made - The same of its upgrade item; null when that is bought
+ * @param {string|undefined} trained - The skill whose XP counts
+ * @returns {{cost: number, seconds: number, revenue: number, xp: number}}
+ */
+function craftAt({ action, count, cost, upgradeCost }, revenue, run, made, trained) {
+    const gain = action.experienceGain;
+    const copies = count * run.copies;
+    let materials = cost + (made ? made.cost - upgradeCost : 0);
+    if (run.artisan !== null) materials += (cost - upgradeCost) * run.artisan;
+    return {
+        cost: materials / copies,
+        seconds: (run.seconds + (made ? made.seconds : 0)) / copies,
+        revenue: (revenue + (made ? made.revenue : 0)) / copies,
+        xp: ((gain?.value > 0 && gain.skillHrid === trained ? gain.value : 0) + (made ? made.xp : 0)) / copies,
+    };
 }
 
 /**
@@ -914,47 +1049,16 @@ function prosperityCoins(actionDetails, equipment, outputs, itemDetailMap) {
 }
 
 /**
- * How a production action runs in a scored setup.
+ * The chance of a Gourmet copy: tea and talisman share plus a Gourmet scroll or seal, which the tile adds to the same
+ * chance.
  * @param {Object} actionDetails - The action
  * @param {Object} buffs - One outcome's tea buffs
- * @param {number} playerLevel - Skill level
  * @param {Object} otherEfficiency - Other efficiency sources
- * @param {Object} context - Equipment, itemDetailMap
- * @returns {{actionTime: number, efficiencyMultiplier: number, gourmet: number}} Seconds an action (before the game's
- *   minimum), its efficiency multiplier, and the chance of a Gourmet copy
+ * @returns {number} 0 outside Cooking and Brewing
  */
-function productionSetup(actionDetails, buffs, playerLevel, otherEfficiency, context) {
-    const { type } = actionDetails;
-    const gear = remembered(context, 'gear', type, () => ({
-        efficiency: parseEquipmentEfficiencyBonuses(context.equipment, type, context.itemDetailMap) || 0,
-        speed: parseEquipmentSpeedBonuses(context.equipment, type, context.itemDetailMap) || 0,
-    }));
-    const { totalEfficiency } = calculateEfficiencyBreakdown({
-        requiredLevel: actionDetails.levelRequirement?.level || 1,
-        skillLevel: playerLevel,
-        teaSkillLevelBonus: buffs.skillLevels[type.split('/').pop()] || 0,
-        actionLevelBonus: buffs.actionLevel,
-        houseEfficiency: otherEfficiency.house || 0,
-        equipmentEfficiency: gear.efficiency,
-        teaEfficiency: buffs.efficiency,
-        communityEfficiency: otherEfficiency.community || 0,
-        achievementEfficiency: otherEfficiency.achievement || 0,
-        personalEfficiency: otherEfficiency.personal || 0,
-        guildEfficiency: otherEfficiency.guild || 0,
-    });
-    const speed =
-        1 +
-        gear.speed +
-        (otherEfficiency.houseSpeed || 0) +
-        (otherEfficiency.personalSpeed || 0) +
-        (otherEfficiency.guildSpeed || 0);
+function setupGourmet({ type }, buffs, otherEfficiency) {
     const isCookingOrBrewing = type === '/action_types/cooking' || type === '/action_types/brewing';
-    return {
-        actionTime: (actionDetails.baseTimeCost || 3e9) / 1e9 / speed,
-        efficiencyMultiplier: calculateEfficiencyMultiplier(totalEfficiency),
-        // Tea and talisman share plus a Gourmet scroll or seal, which the tile adds to the same chance
-        gourmet: isCookingOrBrewing ? buffs.gourmet + (otherEfficiency.personalGourmet || 0) : 0,
-    };
+    return isCookingOrBrewing ? buffs.gourmet + (otherEfficiency.personalGourmet || 0) : 0;
 }
 
 /**
@@ -985,10 +1089,22 @@ function calculateProductionGoldPerHour(
     const score = (drinks) =>
         canStart(drinks)
             ? productionOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft, artisan)
-            : { gold: 0, span: 1 };
-    const plain = score(buffs);
+            : NO_GOLD;
+    return goldAcross(buffs, score(buffs), buffs.doubled && score(buffs.doubled));
+}
+
+/** An Invigoration outcome that cannot start the action */
+const NO_GOLD = Object.freeze({ gold: 0, span: 1, actions: 0, bonus: 0 });
+
+/**
+ * Gold an hour of a production action across the Invigoration outcomes, see {@link calculateProductionGoldPerHour}.
+ * @param {Object} buffs - Parsed tea buffs, both outcomes
+ * @param {{gold: number, span: number}} plain - The figures of the drinks as they are
+ * @param {{gold: number, span: number}} [doubled] - And doubled, when the line is worn
+ * @returns {number}
+ */
+function goldAcross(buffs, plain, doubled) {
     if (!buffs.doubled) return plain.gold;
-    const doubled = score(buffs.doubled);
     const plainShare = (1 - buffs.invigoration) * plain.span;
     const doubledShare = buffs.invigoration * doubled.span;
     return (plainShare * plain.gold + doubledShare * doubled.gold) / (plainShare + doubledShare);
@@ -1007,31 +1123,75 @@ function calculateProductionGoldPerHour(
  *   crafting than without (1 when the item is bought)
  */
 function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft, artisan) {
-    const { equipment, itemDetailMap } = context;
-    const { actionTime, efficiencyMultiplier, gourmet } = productionSetup(
+    const gear = searchGear(context, actionDetails.type);
+    const efficiencyMultiplier = setupEfficiency(actionDetails, buffs, playerLevel, otherEfficiency, gear);
+    const figures = productionFigures(actionDetails, buffs, otherEfficiency, context, artisan, Boolean(upgradeCraft));
+    return productionGoldAt(figures, efficiencyMultiplier, upgradeCraft, (actionsPerHour) => {
+        // Essence and rare find drops. A container's value has already paid its contents' market tax.
+        const bonusRevenue = calculateBonusRevenue(
+            actionDetails,
+            actionsPerHour,
+            context.equipment,
+            context.itemDetailMap
+        );
+        let bonusPerHour = bonusRevenue?.totalBonusRevenue || 0;
+        for (const drop of bonusRevenue?.bonusDrops || []) {
+            if (!drop.taxExempt) bonusPerHour -= drop.dropsPerHour * calculateSaleTax(drop.priceEach);
+        }
+        return bonusPerHour;
+    });
+}
+
+/**
+ * What the skill level does not change of a production action's gold.
+ * @param {Object} actionDetails - Action details from game data
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Additional context (equipment, itemDetailMap)
+ * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}, for a material only crafting prices
+ * @param {boolean} crafted - Whether the upgrade item is crafted, so not bought
+ * @returns {{ownTime: number, upgradePrice: number, inputCosts: number[], made: number}} Seconds an action, the
+ *   upgrade item's price when bought, each input's cost, and the coins its products and Prosperity bring, after tax
+ */
+function productionFigures(actionDetails, buffs, otherEfficiency, context, artisan, crafted) {
+    const { upgradePrice, inputCosts, revenue } = productionPrices(
         actionDetails,
-        buffs,
-        playerLevel,
-        otherEfficiency,
-        context
+        buffs.artisan,
+        setupGourmet(actionDetails, buffs, otherEfficiency),
+        context,
+        artisan,
+        crafted
     );
+    const actionTime = setupActionTime(actionDetails, otherEfficiency, searchGear(context, actionDetails.type));
+    const outputs = actionDetails.outputItems || [];
+    return {
+        ownTime: Math.max(MIN_ACTION_TIME_SECONDS, actionTime),
+        upgradePrice,
+        inputCosts,
+        made: revenue + prosperityCoins(actionDetails, context.equipment, outputs, context.itemDetailMap),
+    };
+}
 
-    // Actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs). Every efficiency repeat
-    // needs its own upgrade item, and the minimum action time applies to each action on its own.
-    const ownTime = Math.max(MIN_ACTION_TIME_SECONDS, actionTime);
-    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
-    const actionsPerHour = calculateActionsPerHour(ownTime + chainTime);
-
+/**
+ * What one production action pays for its materials and sells its products for. Of a setup only these two chances
+ * and the Artisan reduction reach it.
+ * @param {Object} actionDetails - Action details from game data
+ * @param {number} artisanShare - One outcome's Artisan reduction
+ * @param {number} gourmet - From {@link setupGourmet}
+ * @param {Object} context - Holds the prices already looked up
+ * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}, for a material only crafting prices
+ * @param {boolean} crafted - Whether the upgrade item is crafted, so not bought
+ * @returns {{upgradePrice: number, inputCosts: number[], revenue: number}}
+ */
+function productionPrices(actionDetails, artisanShare, gourmet, context, artisan, crafted) {
     // Input costs, on the 'buy' side to match the tile. The upgrade item is NOT affected by Artisan Tea.
-    let inputCost = 0;
-    if (upgradeCraft) {
-        inputCost += upgradeCraft.cost;
-    } else if (actionDetails.upgradeItemHrid) {
-        inputCost += searchBuyPrice(context, actionDetails.upgradeItemHrid, artisan).price || 0;
-    }
-    for (const input of actionDetails.inputItems || []) {
-        inputCost += (searchBuyPrice(context, input.itemHrid, artisan).price || 0) * input.count * (1 - buffs.artisan);
-    }
+    const upgradePrice =
+        !crafted && actionDetails.upgradeItemHrid
+            ? searchBuyPrice(context, actionDetails.upgradeItemHrid, artisan).price || 0
+            : 0;
+    const inputCosts = (actionDetails.inputItems || []).map(
+        (input) => (searchBuyPrice(context, input.itemHrid, artisan).price || 0) * input.count * (1 - artisanShare)
+    );
 
     // Output revenue after market tax (with Gourmet copies), on the 'sell' side to match the tile
     let revenue = 0;
@@ -1039,22 +1199,34 @@ function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, c
         const price = searchSellPrice(context, output.itemHrid).price || 0;
         revenue += (price - calculateSaleTax(price)) * output.count * (1 + gourmet);
     }
+    return { upgradePrice, inputCosts, revenue };
+}
 
-    // Essence and rare find drops. A container's value has already paid its contents' market tax.
-    const bonusRevenue = calculateBonusRevenue(actionDetails, actionsPerHour, equipment, itemDetailMap);
-    let bonusPerHour = bonusRevenue?.totalBonusRevenue || 0;
-    for (const drop of bonusRevenue?.bonusDrops || []) {
-        if (!drop.taxExempt) bonusPerHour -= drop.dropsPerHour * calculateSaleTax(drop.priceEach);
-    }
-
-    const perAction =
-        revenue +
-        prosperityCoins(actionDetails, equipment, actionDetails.outputItems || [], itemDetailMap) +
-        (upgradeCraft?.revenue || 0) -
-        inputCost;
+/**
+ * Gold an hour of a production action at one efficiency.
+ * @param {{ownTime: number, upgradePrice: number, inputCosts: number[], made: number}} figures - From
+ *   {@link productionFigures}
+ * @param {number} efficiencyMultiplier
+ * @param {{cost: number, seconds: number, revenue: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @param {function(number): number} bonusOf - Coins an hour of essence and rare find drops, after tax, given the
+ *   actions an hour
+ * @returns {{gold: number, span: number, actions: number, bonus: number}} `gold` and `span` as in
+ *   {@link productionOutcome}; `actions` an hour with their repeats, and what `bonusOf` said of those
+ */
+function productionGoldAt({ ownTime, upgradePrice, inputCosts, made }, efficiencyMultiplier, upgradeCraft, bonusOf) {
+    // Actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs). Every efficiency repeat
+    // needs its own upgrade item, and the minimum action time applies to each action on its own.
+    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
+    const actionsPerHour = calculateActionsPerHour(ownTime + chainTime);
+    let inputCost = upgradeCraft ? upgradeCraft.cost : upgradePrice;
+    for (const cost of inputCosts) inputCost += cost;
+    const perAction = made + (upgradeCraft?.revenue || 0) - inputCost;
+    const bonus = bonusOf(actionsPerHour);
     return {
-        gold: (actionsPerHour * perAction + bonusPerHour) * efficiencyMultiplier,
+        gold: (actionsPerHour * perAction + bonus) * efficiencyMultiplier,
         span: (ownTime + chainTime) / ownTime,
+        actions: actionsPerHour * efficiencyMultiplier,
+        bonus: bonus * efficiencyMultiplier,
     };
 }
 
@@ -1594,8 +1766,13 @@ function getActionsForSkill(skillName, playerLevel, selectedActionHrids = null, 
     const available = [];
     const excluded = [];
 
-    for (const [hrid, action] of Object.entries(gameData.actionDetailMap)) {
-        if (action.type !== actionType) continue;
+    // One action asked for is looked up: a caller scoring the actions one by one would walk the whole map for each
+    const asked =
+        selectedActionHrids?.size === 1
+            ? [...selectedActionHrids].map((hrid) => [hrid, gameData.actionDetailMap[hrid]])
+            : Object.entries(gameData.actionDetailMap);
+    for (const [hrid, action] of asked) {
+        if (action?.type !== actionType) continue;
         if (selectedActionHrids && !selectedActionHrids.has(hrid)) continue;
 
         const requiredLevel = action.levelRequirement?.level || 1;
@@ -2661,6 +2838,520 @@ function formatBuffWithDC(scaledValue, dcBonus, suffix, isPercent) {
     return `${mainFormatted} ${dcFormatted}`;
 }
 
+const RUN_MEMOS = [
+    'actions',
+    'bonusItems',
+    'buyPrices',
+    'chainHeads',
+    'chains',
+    'dropsUnpriced',
+    'elsewhere',
+    'inputUnpriced',
+    'recipes',
+    'sellPrices',
+    'soldItems',
+    'startable',
+    'unpriced',
+];
+
+/**
+ * Let one setup's context read and fill the memos of a whole run.
+ * @param {Object} context - A context nothing has been worked out in yet
+ * @param {Object} sharedPrices - The run's object, see {@link calculateSkillPerformance}
+ */
+function shareMemos(context, sharedPrices) {
+    // Only the memos no gear reaches; the others are this setup's own
+    context.memos = {};
+    for (const name of RUN_MEMOS) context.memos[name] = sharedPrices[name] ??= new Map();
+}
+
+/**
+ * A yes or no of an action that follows the scored Artisan reduction and no other part of the setup, once a search.
+ * @param {Object} context
+ * @param {string} name - Which memo
+ * @param {{bonus: number}} artisan - From {@link scoredArtisan}
+ * @param {Object} action
+ * @param {function(): boolean} make
+ * @returns {boolean}
+ */
+function perArtisan(context, name, artisan, action, make) {
+    const byAction = remembered(context, name, artisan.bonus, () => new Map());
+    let value = byAction.get(action);
+    if (value === undefined) byAction.set(action, (value = make()));
+    return value;
+}
+
+/** Whether an action's gold rests on something with no price, once a search and Artisan reduction */
+const isUnpriced = (context, action, isGathering, gameData, artisan) =>
+    perArtisan(context, 'unpriced', artisan, action, () =>
+        actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context })
+    );
+
+/**
+ * An action's essence and rare drops with their prices, read from {@link calculateBonusRevenue} once a run. What the
+ * gear adds to their odds is left out.
+ * @param {Object} context
+ * @param {Object} action
+ * @returns {Array<{essence: boolean, rate: number, count: number, priceEach: number, saleTax: number,
+ *   taxExempt: boolean}>}
+ */
+function bonusItems(context, action) {
+    return remembered(context, 'bonusItems', action, () => {
+        const rows = [
+            ...(action.essenceDropTable || []).map((drop) => ({ drop, essence: true })),
+            ...(action.rareDropTable || []).map((drop) => ({ drop, essence: false })),
+            // The game's data may not have the item yet; the calculator skips such a drop
+        ].filter(({ drop }) => context.itemDetailMap[drop.itemHrid]);
+        if (!rows.length) return rows;
+        const { bonusDrops } = calculateBonusRevenue(action, 1, new Map(), context.itemDetailMap);
+        return rows.map(({ drop, essence }, i) => ({
+            essence,
+            rate: drop.dropRate,
+            count: (drop.minCount + drop.maxCount) / 2,
+            priceEach: bonusDrops[i].priceEach,
+            saleTax: calculateSaleTax(bonusDrops[i].priceEach),
+            taxExempt: bonusDrops[i].taxExempt,
+        }));
+    });
+}
+
+/**
+ * What {@link calculateBonusRevenue} says of these drops at a rate and with this gear's finds: the same sums, in the
+ * same order.
+ * @param {Array<Object>} items - From {@link bonusItems}
+ * @param {{essence: number, rare: number}} finds - What the gear and buffs multiply the odds by
+ * @param {number} actionsPerHour
+ * @returns {{totalBonusRevenue: number, bonusDrops: Array<Object>}}
+ */
+function bonusDropsAt(items, finds, actionsPerHour) {
+    let totalBonusRevenue = 0;
+    const bonusDrops = items.map((item) => {
+        const dropsPerHour = actionsPerHour * (item.rate * (item.essence ? finds.essence : finds.rare)) * item.count;
+        totalBonusRevenue += dropsPerHour * item.priceEach;
+        return { dropsPerHour, priceEach: item.priceEach, saleTax: item.saleTax, taxExempt: item.taxExempt };
+    });
+    return { totalBonusRevenue, bonusDrops };
+}
+
+/** {@link bonusDropsAt} as the coins an hour they bring after tax, as {@link productionOutcome} takes them */
+function bonusCoinsAt(items, finds, actionsPerHour) {
+    let coins = 0;
+    for (const { essence, rate, count, priceEach } of items) {
+        coins += actionsPerHour * (rate * (essence ? finds.essence : finds.rare)) * count * priceEach;
+    }
+    for (const { essence, rate, count, saleTax, taxExempt } of items) {
+        if (taxExempt) continue;
+        coins -= actionsPerHour * (rate * (essence ? finds.essence : finds.rare)) * count * saleTax;
+    }
+    return coins;
+}
+
+/**
+ * An upgrade item's chain of crafts as linked links, nearest first. Most items sit in the chains of many others, so
+ * chains that go on alike share their links, and a link is worked out once.
+ * @param {Object} context
+ * @param {Object} action - The final action
+ * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}
+ * @returns {{craft: Object, next: Object|null, id: number}|null} Null when the upgrade item is bought
+ */
+function chainHead(context, action, artisan) {
+    if (!action.upgradeItemHrid) return null;
+    const { heads, links } = remembered(context, 'chainHeads', artisan.bonus, () => ({ heads: new Map(), links: [] }));
+    let head = heads.get(action);
+    if (head !== undefined) return head;
+    head = null;
+    for (const craft of [...searchUpgradeChain(context, action, artisan)].reverse()) {
+        const next = head;
+        // Its price can differ with where in a chain it comes, so every part of it is compared
+        head = links.find(
+            (link) =>
+                link.next === next &&
+                link.craft.action === craft.action &&
+                link.craft.count === craft.count &&
+                link.craft.cost === craft.cost &&
+                link.craft.upgradeCost === craft.upgradeCost
+        );
+        if (!head) links.push((head = { craft, next, id: links.length }));
+    }
+    heads.set(action, head);
+    return head;
+}
+
+/** Everything but the level that goes into {@link setupEfficiency}, in the order it is added up */
+const efficiencySources = (buffs, otherEfficiency, gear) => [
+    otherEfficiency.house || 0,
+    gear.efficiency,
+    buffs.efficiency,
+    otherEfficiency.community || 0,
+    otherEfficiency.achievement || 0,
+    otherEfficiency.personal || 0,
+    otherEfficiency.guild || 0,
+];
+
+/** {@link setupEfficiency} from {@link efficiencySources}: the same sum, without its breakdown */
+function efficiencyAt(requirement, skillLevel, sources) {
+    let total = Math.max(0, skillLevel - requirement);
+    for (const source of sources) total += source;
+    return calculateEfficiencyMultiplier(total);
+}
+
+/** A skill's actions, each with the number of its group: those of one level and one base time run alike */
+function groupedActions(actionDetailMap, actionType) {
+    const actions = [];
+    const groupOf = new Map();
+    const groups = [];
+    for (const action of Object.values(actionDetailMap)) {
+        if (action.type !== actionType) continue;
+        const key = `${action.levelRequirement?.level || 1}|${action.baseTimeCost || 0}`;
+        if (!groupOf.has(key)) {
+            groupOf.set(key, groups.length);
+            groups.push(action);
+        }
+        actions.push({ action, group: groupOf.get(key) });
+    }
+    return { actions, groups, groupOf: new Map(actions.map(({ action, group }) => [action, group])) };
+}
+
+/**
+ * What an action sells itself, each item once: a drop in two rows of a table is one pile to sell.
+ * @param {Object} context
+ * @param {Object} action
+ * @param {Object} gameData
+ * @returns {{items: string[], slots: Array<{raw: number, processed: number}>}} `slots`: by row of the action's table,
+ *   the place in `items` of what it gives, and of what Processing makes of that (-1 for nothing)
+ */
+function soldItems(context, action, gameData) {
+    return remembered(context, 'soldItems', action, () => {
+        const items = [];
+        const placeOf = (itemHrid) => {
+            if (!itemHrid) return -1;
+            if (!items.includes(itemHrid)) items.push(itemHrid);
+            return items.indexOf(itemHrid);
+        };
+        const gathered = (action.dropTable || []).map(({ itemHrid }) => ({
+            raw: placeOf(itemHrid),
+            processed: placeOf(findProcessingConversion(itemHrid, gameData)?.outputItemHrid),
+        }));
+        const made = (action.outputItems || []).map(({ itemHrid }) => ({ raw: placeOf(itemHrid), processed: -1 }));
+        return { items, slots: [...gathered, ...made] };
+    });
+}
+
+/**
+ * Units an hour of each item a gathering action sells at one efficiency, added to `units`: what
+ * {@link gatheringGoldAt} makes its coins from.
+ */
+function addGatheredUnits(units, weight, { actionsPerHour, drops }, efficiencyMultiplier, slots) {
+    drops.forEach(({ dropRate, avgAmountPerAction, processing }, i) => {
+        const items = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
+        let turned = 0;
+        if (processing) {
+            const { chance, abundance, gatheringBonus, stackDrop, ratio } = processing;
+            const of = (bonus) => expectedProcessedItems(stackDrop, ratio, bonus - 1, efficiencyMultiplier);
+            const perStack = (1 - abundance) * of(gatheringBonus) + abundance * of(3 * gatheringBonus);
+            turned = actionsPerHour * chance * perStack;
+            units[slots[i].processed] += weight * turned;
+            turned *= ratio;
+        }
+        units[slots[i].raw] += weight * (items - turned);
+    });
+}
+
+/**
+ * An hour's figures once no more is sold than the market takes. Either everything is still made and what does not sell
+ * brings nothing, or the action is only done for as long as all of it sells, whichever leaves more.
+ * @param {{gold: number, xp: number, sales: number}} hour
+ * @param {Float64Array} units - An hour of each item sold
+ * @param {number[]} takes - What the market takes of each an hour
+ * @param {number[]} nets - What one of each brings after tax
+ * @returns {{gold: number, xp: number, sales: number}}
+ */
+function whatSells(hour, units, takes, nets) {
+    let unsold = 0;
+    let pace = 1;
+    for (let i = 0; i < takes.length; i++) {
+        if (!(units[i] > takes[i])) continue;
+        unsold += (units[i] - takes[i]) * nets[i];
+        pace = Math.min(pace, takes[i] / units[i]);
+    }
+    if (pace === 1) return hour;
+    const { gold, xp, sales } = hour;
+    if (gold > 0 && gold * pace > gold - unsold) return { gold: gold * pace, xp: xp * pace, sales: sales * pace };
+    return { gold: gold - unsold, xp, sales: sales - unsold };
+}
+
+/**
+ * Every action of a skill on its own, for one setup at any skill level: to the last digit what
+ * {@link calculateSkillPerformance} says of that action alone with `goldOfAll`, but what the actions share is worked
+ * out once a setup, and what no gear changes once a run.
+ *
+ * It reads the live buffs, rooms, prices and settings when it first needs each, and keeps them. So a reader, like
+ * `sharedPrices`, ends with the run: never keep one across a change of any of them, or of the character's own gear
+ * (another skill's craft of an upgrade item is made in that).
+ *
+ * @param {string} skillName - A gathering or production skill; not Alchemy, whose figures follow an item
+ * @param {Map} equipment - Map<itemLocationHrid, { itemHrid, enhancementLevel }>
+ * @param {string[]} teaHrids - Tea item HRIDs (null/empty entries are filtered)
+ * @param {Object} [options]
+ * @param {Map<string, number>|Object<string, number>|null} [options.houseRoomLevels] - As
+ *   {@link calculateSkillPerformance} takes it
+ * @param {Object} [options.sharedPrices] - An object handed to every reader of one run
+ * @param {function(string): number} [options.takesOf] - Units of an item the market takes an hour. With it the figures
+ *   count no more sales of what the action itself makes, see {@link whatSells}; essence and rare drops are not held to it
+ * @returns {{at: function(number): {actions: Array<{action: Object, unpriced: boolean, countsUpgradeCrafts: boolean}>,
+ *   figures: Float64Array}}|null} `at` gives the actions that can start at that skill level, in the game's order, and
+ *   the gold, the XP and the sales an hour of each in turn. Sales are coins after tax, what the gold was before costs
+ *   and Prosperity. The list is the same object for setups it is the same for. `unpriced` leaves the teas out. Null for
+ *   another skill, or before the game's data is there
+ */
+export function skillActionReader(
+    skillName,
+    equipment,
+    teaHrids,
+    { houseRoomLevels = null, sharedPrices = {}, takesOf = null } = {}
+) {
+    const skill = skillName.toLowerCase();
+    const isGathering = GATHERING_SKILLS.includes(skill);
+    const gameData = dataManager.getInitClientData();
+    if (skill === 'alchemy' || !(isGathering || PRODUCTION_SKILLS.includes(skill))) return null;
+    if (!gameData?.itemDetailMap || !gameData.actionDetailMap) return null;
+
+    const { itemDetailMap } = gameData;
+    const actionType = SKILL_TO_ACTION_TYPE[skill];
+    const teas = (teaHrids || []).filter(Boolean);
+    const drinkConcentration = getDrinkConcentration(equipment, itemDetailMap);
+    const buffs = parseTeaBuffs(teas, itemDetailMap, drinkConcentration, equipment, actionType);
+    const skillBonus = buffs.skillLevels[skill] || 0;
+    const otherEfficiency = getOtherEfficiencySources(actionType, houseRoomLevels);
+    if (isGathering) {
+        const equipGathering = parseGatheringQuantityBonus(equipment, itemDetailMap);
+        if (equipGathering > 0) otherEfficiency.gathering = (otherEfficiency.gathering || 0) + equipGathering;
+    }
+    const teaCost = calculateTeaCostPerHour(teas, drinkConcentration);
+    const artisan = scoredArtisan(actionType, buffs);
+    const outcomes = weightedOutcomes(buffs);
+    const context = { equipment, itemDetailMap };
+    shareMemos(context, sharedPrices);
+    const gear = searchGear(context, actionType);
+    const finds = {
+        essence: 1 + getEssenceFindBonus(actionType, equipment, itemDetailMap) / 100,
+        rare: 1 + getRareFindParts(actionType, equipment, itemDetailMap).total / 100,
+    };
+    const { actions, groups, groupOf } = remembered(context, 'actions', actionType, () =>
+        groupedActions(gameData.actionDetailMap, actionType)
+    );
+
+    // Of a craft in a chain, what this setup makes of it at any level
+    const crafts = [];
+    const craftOf = ({ craft: { action, count }, id }) =>
+        (crafts[id] ??=
+            action.type === actionType
+                ? {
+                      revenue: craftYield(
+                          action,
+                          count,
+                          equipment,
+                          itemDetailMap,
+                          bonusDropsAt(bonusItems(context, action), finds, 1).bonusDrops
+                      ),
+                      group: groupOf.get(action),
+                  }
+                : remembered(context, 'elsewhere', action, () => craftElsewhere(action, count, itemDetailMap)));
+
+    // Of an action, what does not follow the gear: once a run for setups with the same Artisan and Gourmet
+    const gourmets = outcomes.map(({ drinks }) => setupGourmet({ type: actionType }, drinks, otherEfficiency));
+    const setupName = [actionType, artisan.bonus, ...outcomes.map(({ drinks }) => drinks.artisan), ...gourmets].join(
+        '|'
+    );
+    const recipes = remembered(context, 'recipes', setupName, () => new Array(actions.length));
+    const recipeOf = (action) => {
+        const chain = isGathering ? null : chainHead(context, action, artisan);
+        const crafted = chain !== null;
+        return {
+            chain,
+            items: bonusItems(context, action),
+            unpriced: isUnpriced(context, action, isGathering, gameData, artisan),
+            prices: isGathering
+                ? null
+                : outcomes.map(({ drinks }, o) =>
+                      productionPrices(action, drinks.artisan, gourmets[o], context, artisan, crafted)
+                  ),
+        };
+    };
+
+    // Of an action, what this setup makes of it at any level
+    const ownTimes = groups.map((action) =>
+        Math.max(MIN_ACTION_TIME_SECONDS, setupActionTime(action, otherEfficiency, gear))
+    );
+    const trained = `/skills/${skill}`;
+    const multipliers = outcomes.map(({ drinks }) =>
+        xpMultiplier(trained, actionType, drinks, otherEfficiency, context)
+    );
+    const known = new Array(actions.length);
+    const figuresOf = (i) => {
+        const { action, group } = actions[i];
+        const { chain, items, unpriced, prices } = (recipes[i] ??= recipeOf(action));
+        const ownTime = ownTimes[group];
+        const value = action.experienceGain?.value;
+        let gold;
+        if (isGathering) {
+            gold = outcomes.map(({ drinks }) => {
+                const figures = gatheringFigures(action, drinks, otherEfficiency, gameData, context);
+                return { ...figures, bonus: bonusDropsAt(items, finds, figures.actionsPerHour) };
+            });
+        } else {
+            const coins = prosperityCoins(action, equipment, action.outputItems || [], itemDetailMap);
+            gold = prices.map(({ upgradePrice, inputCosts, revenue }) => ({
+                ownTime,
+                upgradePrice,
+                inputCosts,
+                made: revenue + coins,
+            }));
+        }
+        const { items: sold, slots } = soldItems(context, action, gameData);
+        return {
+            chain,
+            unpriced,
+            gold,
+            // Coins after tax the products of one action bring, by outcome, and how many it makes of each
+            revenue: prices?.map((price) => price.revenue),
+            slots,
+            counts: isGathering ? null : action.outputItems?.map(({ count }) => count) || [],
+            units: new Float64Array(sold.length),
+            takes: takesOf && sold.map(takesOf),
+            nets: sold.map((itemHrid) => {
+                const price = searchSellPrice(context, itemHrid).price || 0;
+                return price - calculateSaleTax(price);
+            }),
+            xp: value ? multipliers.map((multiplier) => ({ ownTime, value, multiplier })) : null,
+            bonusOf: (actionsPerHour) => bonusCoinsAt(items, finds, actionsPerHour),
+        };
+    };
+
+    // What the actions of one group share at a level; `run` is for a craft in a chain, whether it can start or not
+    const setups = outcomes.map(({ drinks }) => ({
+        actionLevel: drinks.actionLevel,
+        skillBonus: drinks.skillLevels[skill] || 0,
+        sources: efficiencySources(drinks, otherEfficiency, gear),
+    }));
+    const groupAt = (action, playerLevel) => {
+        const required = action.levelRequirement?.level || 1;
+        const canStart = outcomeCanStart(action, playerLevel, skill);
+        const starts = Math.floor(playerLevel + skillBonus) >= required && canStart(buffs);
+        return {
+            starts,
+            doubledStarts: starts && outcomes.length > 1 && canStart(buffs.doubled),
+            efficiency: setups.map((setup) =>
+                efficiencyAt(required + setup.actionLevel, playerLevel + setup.skillBonus, setup.sources)
+            ),
+            run: null,
+        };
+    };
+    const runOf = (group, atGroup) =>
+        (atGroup.run ??= craftRun(
+            outcomes.map(({ weight, drinks }, o) => ({
+                weight,
+                actionTime: setupActionTime(groups[group], otherEfficiency, gear),
+                efficiencyMultiplier: atGroup.efficiency[o],
+                gourmet: setupGourmet(groups[group], drinks, otherEfficiency),
+                artisan: drinks.artisan,
+            }))
+        ));
+    const madeOf = (link, atLevel, made) => {
+        const known = made[link.id];
+        if (known) return known;
+        const { revenue, elsewhere, group } = craftOf(link);
+        const run = elsewhere || runOf(group, atLevel[group]);
+        const upgrade = link.next && madeOf(link.next, atLevel, made);
+        return (made[link.id] = craftAt(link.craft, revenue, run, upgrade, trained));
+    };
+
+    const addUnits = ({ gold, units, slots, counts }, weight, o, efficiencyMultiplier, actionsPerHour) => {
+        if (isGathering) return addGatheredUnits(units, weight, gold[o], efficiencyMultiplier, slots);
+        counts.forEach((count, i) => {
+            units[slots[i].raw] += weight * actionsPerHour * count * (1 + gourmets[o]);
+        });
+    };
+    /** Gold and sales an hour before the teas are paid for, with the units they come from left in `own.units` */
+    const goldAt = (own, { doubledStarts, efficiency }, upgradeCraft) => {
+        const { gold, bonusOf, revenue, units } = own;
+        units.fill(0);
+        if (isGathering) {
+            const plain = gatheringGoldAt(gold[0], efficiency[0], gold[0].bonus);
+            addUnits(own, buffs.doubled ? 1 - buffs.invigoration : 1, 0, efficiency[0]);
+            if (!buffs.doubled) return { gold: plain, sales: plain };
+            const doubled = doubledStarts ? gatheringGoldAt(gold[1], efficiency[1], gold[1].bonus) : 0;
+            if (doubledStarts) addUnits(own, buffs.invigoration, 1, efficiency[1]);
+            const mixed = (1 - buffs.invigoration) * plain + buffs.invigoration * doubled;
+            return { gold: mixed, sales: mixed };
+        }
+        const salesOf = ({ actions, bonus }, o) => actions * (revenue[o] + (upgradeCraft?.revenue || 0)) + bonus;
+        const plain = productionGoldAt(gold[0], efficiency[0], upgradeCraft, bonusOf);
+        if (!buffs.doubled) {
+            addUnits(own, 1, 0, efficiency[0], plain.actions);
+            return { gold: plain.gold, sales: salesOf(plain, 0) };
+        }
+        const doubled = doubledStarts ? productionGoldAt(gold[1], efficiency[1], upgradeCraft, bonusOf) : NO_GOLD;
+        // An outcome's share of the hour, as `goldAcross` takes it
+        const spans = [(1 - buffs.invigoration) * plain.span, buffs.invigoration * doubled.span];
+        const shares = spans.map((span) => span / (spans[0] + spans[1]));
+        addUnits(own, shares[0], 0, efficiency[0], plain.actions);
+        addUnits(own, shares[1], 1, efficiency[1], doubled.actions);
+        return {
+            gold: goldAcross(buffs, plain, doubled),
+            sales: shares[0] * salesOf(plain, 0) + shares[1] * salesOf(doubled, 1),
+        };
+    };
+    const xpPerHourAt = ({ xp }, { doubledStarts, efficiency }, upgradeCraft) => {
+        if (!xp) return 0;
+        const plain = xpAt(xp[0], efficiency[0], upgradeCraft);
+        if (!buffs.doubled) return plain.xp;
+        return xpAcross(buffs, upgradeCraft, plain, doubledStarts ? xpAt(xp[1], efficiency[1], upgradeCraft) : NO_XP);
+    };
+
+    // Which actions start is a matter of the highest requirement met, so their number says which
+    const startable = remembered(context, 'startable', `${actionType}|${artisan.bonus}`, () => new Map());
+
+    const at = (playerLevel) => {
+        const atLevel = groups.map((action) => groupAt(action, playerLevel));
+        // Upgrade items' crafts at this level, by link
+        const made = [];
+        let count = 0;
+        for (const { group } of actions) if (atLevel[group].starts) count++;
+
+        const figures = new Float64Array(count * 3);
+        let to = 0;
+        for (let i = 0; i < actions.length; i++) {
+            const atGroup = atLevel[actions[i].group];
+            if (!atGroup.starts) continue;
+            const own = (known[i] ??= figuresOf(i));
+            const upgradeCraft = own.chain && madeOf(own.chain, atLevel, made);
+            const { gold, sales } = goldAt(own, atGroup, upgradeCraft);
+            // Never -0, as the average of one action never is
+            let hour = {
+                gold: gold - teaCost.total + 0,
+                xp: Math.max(0, xpPerHourAt(own, atGroup, upgradeCraft)),
+                sales,
+            };
+            if (own.takes) hour = whatSells(hour, own.units, own.takes, own.nets);
+            figures[to++] = hour.gold;
+            figures[to++] = hour.xp;
+            figures[to++] = hour.sales;
+        }
+        let list = startable.get(count);
+        if (!list) {
+            list = actions.flatMap(({ action, group }, i) =>
+                atLevel[group].starts
+                    ? [{ action, unpriced: known[i].unpriced, countsUpgradeCrafts: known[i].chain !== null }]
+                    : []
+            );
+            startable.set(count, list);
+        }
+        return { actions: list, figures };
+    };
+    return { at };
+}
+
 /**
  * Calculate XP/hr and Gold/hr for a specific equipment and tea setup.
  * Unlike scoreEquipmentSetup (which uses empty teas for equipment comparison),
@@ -2739,15 +3430,7 @@ export function calculateSkillPerformance(
 
     const teaCost = calculateTeaCostPerHour(filteredTeas, drinkConcentration);
     const calcContext = { equipment, itemDetailMap: gameData.itemDetailMap };
-    if (sharedPrices) {
-        // Only the memos no gear reaches; the others are this setup's own
-        calcContext.memos = {};
-        for (const name of ['buyPrices', 'sellPrices', 'chains', 'dropsUnpriced']) {
-            calcContext.memos[name] = sharedPrices[name] ??= new Map();
-        }
-        sharedPrices.unpriced ??= new Map();
-        sharedPrices.inputUnpriced ??= new Map();
-    }
+    if (sharedPrices) shareMemos(calcContext, sharedPrices);
 
     // Alchemy XP and gold are both derived from a representative item rather
     // than from action data — see scoreEquipmentSetup's identical special
@@ -2849,17 +3532,15 @@ export function calculateSkillPerformance(
         // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
         // read as a loss, and the 0 shown for it is then no answer
         const artisan = scoredArtisan(actionType, buffs);
-        const known = sharedPrices?.unpriced;
-        const key = `${action.hrid}|${artisan.bonus}`;
-        const unpriced =
-            known?.get(key) ??
-            actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context: calcContext });
-        known?.set(key, unpriced);
-        if (unpriced) hasMissingPrices = true;
+        if (isUnpriced(calcContext, action, isGathering, gameData, artisan)) hasMissingPrices = true;
 
-        const inputsKnown = sharedPrices?.inputUnpriced;
-        const inputUnpriced = inputsKnown?.get(key) ?? (!isGathering && actionHasUnpricedInputs(action, artisan));
-        inputsKnown?.set(key, inputUnpriced);
+        const inputUnpriced = perArtisan(
+            calcContext,
+            'inputUnpriced',
+            artisan,
+            action,
+            () => !isGathering && actionHasUnpricedInputs(action, artisan)
+        );
         goldRows.push({ action, gold, inputUnpriced });
     }
 
@@ -2893,4 +3574,5 @@ export default {
     scoreEquipmentSetup,
     getSkillActionsForDisplay,
     calculateSkillPerformance,
+    skillActionReader,
 };
