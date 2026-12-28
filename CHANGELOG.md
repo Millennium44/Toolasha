@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue alchemy looks after your catalysts
+
+- When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.
+- A step that uses up a catalyst another step needs goes after it, and says so. Where that cannot work, Queue it asks for a second press.
+
 ### Next button for Missing Mats
 
 The Missing Mats and House rows get a Next button: each press opens the next item you are still short of, with the amount filled in, and you press Buy yourself. What is already on order is taken off, and items you have or have ordered are skipped.

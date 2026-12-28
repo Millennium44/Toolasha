@@ -65,6 +65,8 @@ vi.mock('./inventory-sort.js', () => ({ default: {} }));
 vi.mock('./inventory-badge-manager.js', () => ({ default: {} }));
 vi.mock('../combat/loadout-snapshot.js', () => ({ default: {} }));
 vi.mock('../alchemy/transmute-queue-game.js', () => ({
+    canRemoveCatalyst: () => false,
+    removeCatalyst: () => false,
     isDisabledButton: (button) => button.disabled || button.className.includes('Mui-disabled'),
 }));
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({

@@ -56,6 +56,8 @@ vi.mock('../../utils/key-cost.js', () => ({
     getKeyCostInfo: (hrid) => ({ unitCost: state.prices[hrid]?.ask || null, estimated: false }),
 }));
 vi.mock('../alchemy/transmute-queue-game.js', () => ({
+    canRemoveCatalyst: () => false,
+    removeCatalyst: () => false,
     isDisabledButton: (button) => button.disabled || button.className.includes('Mui-disabled'),
 }));
 vi.mock('../../utils/market-data.js', async (importOriginal) => ({

@@ -7,9 +7,9 @@
  * - The item and the tab are read off the panel (`selectedAlchemyItem`, `readAlchemyTabType`), by sprite and position.
  * - Repeat ∞ is typed the way the Max quick input types it for a gathering action (`setReactInputValue(input, '∞')`).
  * - The catalyst is chosen through the catalyst picker's own `selectItemHandler` prop with the catalyst stack's
- *   hash, the way the talisman controls choose an orb (`talisman-step-controls.js` selectOrb). Client state only:
- *   nothing reaches the server until Add Queue is pressed. A slot holding a catalyst the walk does not want is left
- *   to the player, never emptied by script.
+ *   hash, the way the talisman controls choose an orb (`talisman-step-controls.js` selectOrb), and taken out
+ *   through the `removeItemHandler` prop beside it. Client state only: nothing reaches the server until Add Queue
+ *   is pressed, and the slot changes only on the player's own press in the walk.
  * - Add Queue is the one enabled button in the panel's button strip that is not the green (Start Now) one. When the
  *   strip does not hold exactly one green and one other button, nothing is pressed.
  */
@@ -62,11 +62,13 @@ export function setRepeatInfinite(panel) {
 }
 
 /**
- * The catalyst picker's own select handler, from the React props under the catalyst slot.
+ * The catalyst picker's own props, from the React tree under the catalyst slot. Rooted at that slot, never the
+ * panel: the item slot has its own, different handlers.
  * @param {Element} panel
- * @returns {Function|null}
+ * @param {Array<string>} names - Handler props that must all be on one props object
+ * @returns {Object|null}
  */
-function catalystSelectHandler(panel) {
+function catalystSlotProps(panel, names) {
     const slot = panel?.querySelector(CATALYST_SLOT_SELECTOR);
     const root = slot ? fiberFor(slot) : null;
     if (!root) return null;
@@ -75,8 +77,8 @@ function catalystSelectHandler(panel) {
     while (stack.length && guard++ < 5000) {
         const fiber = stack.pop();
         if (!fiber) continue;
-        const handler = fiber.memoizedProps?.selectItemHandler;
-        if (typeof handler === 'function') return handler;
+        const props = fiber.memoizedProps;
+        if (names.every((name) => typeof props?.[name] === 'function')) return props;
         if (fiber.child) stack.push(fiber.child);
         if (fiber.sibling) stack.push(fiber.sibling);
     }
@@ -91,7 +93,7 @@ function catalystSelectHandler(panel) {
  */
 export function selectCatalyst(panel, catalystHrid) {
     if (!panel || !catalystHrid) return false;
-    const handler = catalystSelectHandler(panel);
+    const handler = catalystSlotProps(panel, ['selectItemHandler'])?.selectItemHandler;
     if (!handler) return false;
     const stack = (dataManager.getInventory?.() || []).find(
         (item) =>
@@ -108,6 +110,34 @@ export function selectCatalyst(panel, catalystHrid) {
         return true;
     } catch (error) {
         console.error('[TransmuteQueueWalk] Catalyst select failed:', error);
+        return false;
+    }
+}
+
+const REMOVE_PROPS = ['selectItemHandler', 'removeItemHandler'];
+
+/**
+ * Whether the catalyst slot can be emptied here (false after a game update that moves the handler).
+ * @param {Element} panel
+ * @returns {boolean}
+ */
+export function canRemoveCatalyst(panel) {
+    return catalystSlotProps(panel, REMOVE_PROPS) !== null;
+}
+
+/**
+ * Empty the panel's catalyst slot (client state).
+ * @param {Element} panel
+ * @returns {boolean} Whether the slot's remove handler was called
+ */
+export function removeCatalyst(panel) {
+    const props = catalystSlotProps(panel, REMOVE_PROPS);
+    if (!props) return false;
+    try {
+        props.removeItemHandler();
+        return true;
+    } catch (error) {
+        console.error('[TransmuteQueueWalk] Catalyst remove failed:', error);
         return false;
     }
 }
