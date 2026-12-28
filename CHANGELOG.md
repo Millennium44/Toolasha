@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The "Instead of buying" line and the Alchemy Lookup's profit per hour now stop at how fast the source item can really be bought, and say so in the hover. A source that is rarely sold shows no profit per hour. The Lookup also no longer counts a returned item as free to use again when you chose to sell it.
 
+### Zone name and history filters fit on a phone
+
+On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch

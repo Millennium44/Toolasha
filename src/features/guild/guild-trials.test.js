@@ -4063,6 +4063,19 @@ describe('the panel, end to end', () => {
             return row ? [...row.children].map((cell) => cell.textContent) : null;
         };
 
+        test('the name column is never narrower than the longest skill name', () => {
+            const root = buildTab([{ name: 'Alchemy', level: 130, bar: '18,850 / 65,280' }]);
+            guildTrials.record = {
+                ...guildTrials.record,
+                history: [archivedWeek({ weekStart: weekAgo(1), tiles: { 'skilling::alchemy': alchemy(20, 1200) } })],
+            };
+            fire(root);
+            const block = document.querySelector('[data-mwi-block="trial-history"]');
+            const row = block.querySelector('[data-history-row]');
+
+            expect(row.getAttribute('style')).toContain('grid-template-columns:minmax(7.5em,2fr)');
+        });
+
         test('the cell and the Best column carry the percent reached; a cycle kept without one shows the tier', () => {
             // T20, not T21: the last tier carries no percent
             const root = buildTab([{ name: 'Alchemy', level: 130, bar: '18,850 / 65,280' }]);
