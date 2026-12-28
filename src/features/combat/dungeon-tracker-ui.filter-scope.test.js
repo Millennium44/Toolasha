@@ -262,7 +262,9 @@ describe('a run unlike the one last followed', () => {
     });
 
     test('a team picked by hand before it is known stays', async () => {
+        await start(staleRecord());
         await tick({ teamKey: null });
+        expect(shown()).toEqual(['Constellation Temple', '2', 'all']);
         await pick('team', OLD_TEAM);
 
         await tick();
@@ -284,8 +286,13 @@ describe('a run unlike the one last followed', () => {
 });
 
 describe('the same run again', () => {
-    test('a hand pick survives the gap between repeats', async () => {
+    beforeEach(async () => {
+        await start(staleRecord());
         await tick();
+        expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
+    });
+
+    test('a hand pick survives the gap between repeats', async () => {
         await pick('dungeon', 'Pirate Cove');
         await pick('team', OLD_TEAM);
 
@@ -301,7 +308,6 @@ describe('the same run again', () => {
     });
 
     test('a hand pick survives a reload', async () => {
-        await tick();
         await pick('dungeon', 'Pirate Cove');
         await pick('team', OLD_TEAM);
 
@@ -314,15 +320,17 @@ describe('the same run again', () => {
     });
 
     test('All Teams picked by hand stays', async () => {
-        await tick();
         await pick('team', 'all');
         await tick();
 
         expect(shown()).toEqual(['Constellation Temple', '2', 'all']);
     });
 
-    test('the 1 Hz tick neither saves nor redraws the chart again', async () => {
-        await tick();
+    test.each([
+        ['following the run', null],
+        ['holding a hand-picked team', OLD_TEAM],
+    ])('the 1 Hz tick neither saves nor redraws the chart again while %s', async (_, team) => {
+        if (team) await pick('team', team);
         const save = vi.spyOn(state, 'save');
         const chart = vi.spyOn(ui, 'updateChart');
 
@@ -336,7 +344,6 @@ describe('the same run again', () => {
     });
 
     test('the chip hands all three back to the run at once', async () => {
-        await tick();
         await pick('dungeon', 'Pirate Cove');
         await pick('team', OLD_TEAM);
 
