@@ -1782,7 +1782,13 @@ class CombatStatsUI {
                     if (isExpanded) {
                         // Create breakdown
                         breakdownDiv = document.createElement('div');
+                        // width: 0 with a min-width keeps the table out of the card's own width, so opening it
+                        // never widens the card. A table too wide to squeeze scrolls inside itself
                         breakdownDiv.style.cssText = `
+                            box-sizing: border-box;
+                            width: 0;
+                            min-width: calc(100% - 20px);
+                            overflow-x: auto;
                             margin-left: 20px;
                             margin-top: 5px;
                             margin-bottom: 10px;
@@ -2166,7 +2172,11 @@ class CombatStatsUI {
 
             const dropList = document.createElement('div');
             dropList.dataset.dropList = stats.name;
+            // As the breakdowns: long item names wrap rather than widen the card
             dropList.style.cssText = `
+                box-sizing: border-box;
+                width: 0;
+                min-width: 100%;
                 font-size: 13px;
                 max-height: 200px;
                 overflow-y: auto;

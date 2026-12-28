@@ -1672,3 +1672,38 @@ describe('the window updates live', () => {
         expect(drawn()).not.toBe(before);
     });
 });
+
+// happy-dom does no layout, so this pins the rule that keeps content out of the card's width, not the width
+describe('an open section never widens its card', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('the drop list and an open breakdown take no part in the card width', async () => {
+        mocks.statsOverride = [
+            {
+                name: 'LiveGuy',
+                isCurrentPlayer: true,
+                income: { ask: 0, bid: 0 },
+                dailyIncome: { ask: 0, bid: 0 },
+                consumableCosts: { ask: 0, bid: 0 },
+                dailyConsumableCosts: 0,
+                consumableBreakdown: [],
+                dailyProfit: { ask: 0, bid: 0 },
+                keyBreakdown: [],
+                totalExp: 0,
+                expPerHour: 0,
+                deathCount: 0,
+                deathsPerHour: 0,
+                lootList: [{ count: 1, itemHrid: '/items/x', itemName: 'A Long Item Name', rarity: 0 }],
+            },
+        ];
+        await combatStatsUI.showPopup();
+        const row = popup().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+        row.click();
+
+        const list = popup().querySelector('[data-drop-list]').style;
+        expect([list.width, list.minWidth]).toEqual(['0px', '100%']);
+        const breakdown = row.nextSibling.style;
+        expect(breakdown.width).toBe('0px');
+        expect(breakdown.minWidth).toBe('calc(100% - 20px)');
+    });
+});
