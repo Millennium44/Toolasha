@@ -11,6 +11,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - New setting "Open with only you, not your party" (off by default): the simulator loads just your character, and your party only when you press Reset to Party.
 - When you aren't fighting, it opens on the zone and tier you last picked instead of the first zone in the list. A fight you're in still wins.
 
+### Shrine walk button on guild shrine upgrades
+
+Guild shrine rows in the Combat Sim and Lab Sim upgrade results now have a "Shrine walk" button. It opens the shrine planner with that shrine's level as the target, so its walk can take you through buying it. Your other targets stay as they are, and it shows only for your own character.
+
 ### Prices stay right while the game's price ranges are off
 
 The game can switch its tradable price ranges off, and then anyone can post an order at any price.

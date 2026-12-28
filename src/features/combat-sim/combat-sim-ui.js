@@ -16,6 +16,7 @@ import {
     marketWatchTarget,
     marketWatchItem,
     weaponSwitch,
+    shrinePlanner,
 } from '../../utils/bundle-bridge.js';
 // No bundled fallbacks for the two handoffs below. They used to be imported as
 // standalone-build fallbacks, but the standalone build loads every library into
@@ -3845,6 +3846,7 @@ const ROW_ACTION_STYLE =
  * @returns {string} HTML, empty for rows that buy nothing
  */
 export function upgradeRowActionsHtml(result) {
+    if (result?.candidate?.type === 'guild_shrine') return shrineWalkButtonHtml(result.candidate);
     const buy = upgradeRowPurchase(result);
     if (!buy) return '';
 
@@ -4008,6 +4010,27 @@ export function upgradeRowActionsHtml(result) {
 }
 
 /**
+ * A guild shrine row's one button. A shrine level is bought with tokens and credits through the guild, so the
+ * handoff is the shrine planner's walk rather than the market. Only the live character's rows get it (the
+ * generator stamps them): the planner and the levels it reads are that character's.
+ * @param {Object} candidate - A `guild_shrine` candidate
+ * @returns {string} HTML, empty for another player's row or with no planner to open
+ */
+function shrineWalkButtonHtml(candidate) {
+    const owner = candidate.ownerCharacterId;
+    if (!owner || String(owner) !== String(dataManager.getCurrentCharacterId?.())) return '';
+    if (!shrinePlanner()?.isAvailable(candidate.buffHrid)) return '';
+    const name = `${shrineName(candidate.shrineHrid)} Shrine (${candidate.isCombat ? 'combat' : 'skilling'})`;
+    const title =
+        `Opens the shrine planner with ${name} set to Lv${candidate.upgradeLevel} and walks you through buying it. ` +
+        'Your other targets stay as they are.';
+    return `<button type="button" data-buy-action="shrine-walk"
+        data-shrine-buff="${escapeAttribute(candidate.buffHrid)}" data-shrine-level="${candidate.upgradeLevel}"
+        data-shrine-owner="${escapeAttribute(String(owner))}"
+        title="${escapeAttribute(title)}" style="${ROW_ACTION_STYLE}">Shrine walk</button>`;
+}
+
+/**
  * What the Enhance button will open on, read off the live inventory.
  *
  * The price was laddered when the analysis ran; the button picks its stack when
@@ -4131,7 +4154,8 @@ function seedWatchlistPriceTarget(itemHrid, enhancementLevel, rawCost) {
  * whose own click opens the detail panel, and saving for a sword should not also
  * unfold the breakdown of it.
  *
- * Six handoffs, told apart by `data-buy-action`: `save` reserves a gear slot,
+ * Seven handoffs, told apart by `data-buy-action`: `shrine-walk` opens the shrine planner on a guild shrine
+ * row's level, `save` reserves a gear slot,
  * `save-ability` records a book-level goal, `save-house` records a room-level
  * goal, `market` opens the item's marketplace tab with the row's quantity
  * waiting in the buy box, `enhance` opens Enhancing on the held copy a
@@ -4191,6 +4215,23 @@ export function wireUpgradeRowActions(container, logPrefix = 'CombatSimUI') {
                     const opened =
                         (copy && navigateToEnhanceItem(copy.hash)) || navigateToAction('/actions/enhancing/enhance');
                     button.textContent = opened ? 'Opened ✓' : 'Failed';
+                } else if (action === 'shrine-walk') {
+                    // The row was drawn for one character; a press after a switch must not edit the other's plan
+                    const owner = button.getAttribute('data-shrine-owner');
+                    if (dataManager.isCharacterSwitching || owner !== String(dataManager.getCurrentCharacterId?.())) {
+                        button.textContent = 'Switched, retry';
+                    } else {
+                        const outcome = shrinePlanner()?.openFor(
+                            button.getAttribute('data-shrine-buff'),
+                            Number(button.getAttribute('data-shrine-level'))
+                        );
+                        button.textContent =
+                            outcome?.status === 'opened'
+                                ? 'Opened ✓'
+                                : outcome?.status === 'already'
+                                  ? `Already Lv${outcome.level}`
+                                  : 'Failed';
+                    }
                 } else if (action === 'market') {
                     // A house level is a bill of several materials: hand the
                     // whole of it to the missing-materials tabs, one per line,
