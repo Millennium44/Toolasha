@@ -392,6 +392,7 @@ describe('a plan', () => {
         await plan();
         expect(text()).toContain('Ahead under every set of prices and level of other income tried.');
         expect(text()).toContain('The two bands overlap because lower prices or less other income lower both lines.');
+        expect(text()).toContain('sales 15% lower. And with less and more other income.');
     });
 
     const reasons = [
@@ -404,6 +405,60 @@ describe('a plan', () => {
         await open();
         await plan();
         expect(text()).toContain(`No other income counted, because ${why}. You can type it above.`);
+    });
+
+    test('what a step sells, keeps, uses and waits for', async () => {
+        const state = account();
+        state.items.push({ itemHrid: '/items/holy_milk', enhancementLevel: 0, count: 5 });
+        world.state = state;
+        const milking = state.skills['/skills/milking'].experience;
+        const brush = gearPurchase('rainbow_brush', 'milking_tool', 3 * M);
+        brush.cost.lines[0].thin = true;
+        brush.cost.lines.push({ itemHrid: '/items/holy_milk', count: 2, unitPrice: 1000, side: 'market' });
+        brush.cost.coins += 2000;
+        brush.replaces = [{ itemHrid: '/items/crimson_brush', enhancementLevel: 0, sellPrice: M }];
+        brush.requires = [{ skillHrid: '/skills/milking', level: 56 }];
+        const offers = [neck(3 * M), gearPurchase('earrings_of_gathering', 'earrings', 3 * M), brush];
+        world.game = gameOf({
+            offers,
+            adds: { [NECK]: 0.2, earrings_of_gathering: 0.2, rainbow_brush: 0.4 },
+            sells: { crimson_brush: M },
+            rate: { xpPerHour: 1000 },
+            levelXp: Array.from({ length: 100 }, (_, level) => (level <= 55 ? 0 : milking + (level - 55) * 48_000)),
+        });
+        await open();
+        await plan();
+        const card = container.querySelector('[data-roadmap-step="gear:rainbow_brush"]').textContent;
+        expect(card).toContain('Barely trades: the price may jump.');
+        expect(card).toContain('Counts selling your Crimson Brush (');
+        expect(card).toContain('Uses what you hold: 2 Holy milk.');
+        expect(card).toContain('Waits for Milking 56.');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('pieces that may be bought in either order stand together', async () => {
+        const offers = [neck(3 * M), ...['earrings', 'ring'].map((slot) => gearPurchase(slot, slot, 3 * M))];
+        world.game = gameOf({ offers, adds: { [NECK]: 0.2, earrings: 0.2, ring: 0.2 } });
+        await open();
+        await plan();
+        expect(text()).toContain('Then, in any order');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('a piece that loses money under one set of prices is a close call', async () => {
+        world.pricings = [{ id: 'player' }, { id: 'dear', gearPrice: () => 300 * M }];
+        await open();
+        await plan();
+        expect(text()).toContain('under some prices or incomes it adds nothing');
+    });
+
+    test('a replaced piece that is not sold says why', async () => {
+        const brush = gearPurchase('rainbow_brush', 'milking_tool', 3 * M);
+        brush.replaces = [{ itemHrid: '/items/crimson_brush', enhancementLevel: 0, sellPrice: null }];
+        world.game = gameOf({ offers: [brush], adds: { rainbow_brush: 0.4 }, sells: { crimson_brush: null } });
+        await open();
+        await plan();
+        expect(text()).toContain('Keeps Crimson Brush: nobody bids on it.');
     });
 
     test('a skill with no known income is named with what has no price', async () => {
@@ -522,14 +577,14 @@ describe('every ending has its words', () => {
         await open();
         await plan();
         expect(text()).toContain('No clear gain in 30 days.');
-        expect(text()).toContain('Nothing yet. Under some prices the plan ends no better than carrying on.');
+        expect(text()).toContain('Nothing yet. Under some prices or incomes the plan ends no better than carrying on.');
         expect(text()).toContain('Compared, not advised');
         expect(text()).toContain(
             'Earns back its price at your prices, but not under every set of prices or income tried.'
         );
         // Never bought under the second prices: what is not known there is said, not counted as 0
-        expect(text()).toContain('cost about 10.0M (unknown under some prices)');
-        expect(text()).toContain('Close call:');
+        expect(text()).toContain('cost about 10.0M (unknown under some prices or incomes)');
+        expect(text()).toContain('Close call: under some prices or incomes you never get to it.');
         expect(text()).not.toContain('Then, in any order');
     });
 
@@ -553,6 +608,29 @@ describe('every ending has its words', () => {
         expect(text()).toContain(
             'Does not earn back its price in 30 days. A room still counts in net worth at what it cost.'
         );
+        const green = [...container.querySelectorAll('*')].filter((node) =>
+            [node.style.color, node.style.borderLeft].some((value) => value.includes('#4ade80'))
+        );
+        expect(green).toHaveLength(0);
+    });
+
+    test('a step that pays in a plan that does not is advised, without green', async () => {
+        const barn = {
+            id: 'room:dairy_barn:2',
+            kind: 'room',
+            roomHrid: '/house_rooms/dairy_barn',
+            toLevel: 2,
+            requires: [],
+            after: null,
+            cost: { coins: 100 * M, known: true, lines: [{ itemHrid: '/items/coin', count: 100 * M, unitPrice: 1 }] },
+        };
+        world.game = gameOf({ offers: [neck(), barn], adds: { [NECK]: 0.1 }, roomAdds: 0.001 });
+        await open();
+        await plan();
+        expect(text()).toContain('The purchases do not earn back their price in 30 days.');
+        expect(text()).toContain('This one does earn back its price; the plan as a whole does not.');
+        const step = container.querySelector(`[data-roadmap-step="gear:${NECK}"]`);
+        expect(step.textContent).toContain('Earns back its price before the plan ends.');
         const green = [...container.querySelectorAll('*')].filter((node) =>
             [node.style.color, node.style.borderLeft].some((value) => value.includes('#4ade80'))
         );
@@ -630,15 +708,14 @@ describe('leaving a run', () => {
                 return simple().rates(...args);
             },
         });
-        // Without `inputs` only the plan itself asks for the offers
-        world.game = { ...game, inputs: undefined };
+        world.game = game;
         await open();
         press('Plan');
         await vi.waitFor(() => expect(text()).toContain('Stopped.'));
-        await settle();
-        await settle();
-        // The second set of prices was never opened
-        expect(asked).toBe(1);
+        // Long enough for a planner that was not told to stop to open the next set of prices
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        // The basis reads the offers once a set of prices, the plan once for the first: the second was never opened
+        expect(asked).toBe(3);
         expect(container.querySelector('[data-roadmap-step]')).toBeNull();
     });
 

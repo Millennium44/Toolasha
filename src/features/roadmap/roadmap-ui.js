@@ -39,14 +39,14 @@ const STALE_EVERY = 5;
 
 /** Why nothing is "Buy next" */
 const NEXT_HELD = {
-    'no-clear-gain': 'Under some prices the plan ends no better than carrying on.',
+    'no-clear-gain': 'Under some prices or incomes the plan ends no better than carrying on.',
     'close-call': 'The first step is a close call.',
     'not-paid-back': 'The first step does not earn back its price before the plan ends.',
     'prices-disagree': 'Different prices put a different step first.',
 };
 
 const DOUBTS = {
-    'crosses-zero': 'under some prices it adds nothing',
+    'crosses-zero': 'under some prices or incomes it adds nothing',
     'not-priced': 'one set of prices has no price for it',
     'not-reached': 'under some prices or incomes you never get to it',
     buffs: 'not worth it once a running buff has ended',
@@ -101,7 +101,8 @@ const signed = (value) => (known(value) ? `${value > 0 ? '+' : ''}${formatKMB(va
 /** "a to b", one figure when both read the same, and what is missing said */
 function spread(range, format = coins) {
     if (!range || !known(range.mid)) return 'unknown';
-    if (!known(range.low) || !known(range.high)) return `about ${format(range.mid)} (unknown under some prices)`;
+    if (!known(range.low) || !known(range.high))
+        return `about ${format(range.mid)} (unknown under some prices or incomes)`;
     const low = format(range.low);
     const high = format(range.high);
     return low === high ? low : `${low} to ${high}`;
@@ -137,7 +138,8 @@ function idName(id) {
 function dayText(day, days) {
     const one = (value) => (value < 1 ? 'today' : `day ${Math.round(value)}`);
     if (!known(day?.mid)) return `not within ${days} days`;
-    if (!known(day.high)) return `${one(day.low)} at the earliest, under some prices not within ${days} days`;
+    if (!known(day.high))
+        return `${one(day.low)} at the earliest, under some prices or incomes not within ${days} days`;
     const low = one(day.low);
     const high = one(day.high);
     return low === high ? low : `${low} to ${high}`;
@@ -236,21 +238,24 @@ function chart(result) {
     svg.style.display = 'block';
     svg.style.background = GAME_COLORS.raised;
     svg.setAttribute('aria-label', 'Net worth gained from today, with the plan and carrying on');
-    svg.appendChild(shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0), stroke: GAME_COLORS.border }));
+    // Colors are CSS variables, which a style takes and a presentation attribute may not
+    const zero = shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0) });
+    zero.style.stroke = GAME_COLORS.border;
+    svg.appendChild(zero);
     for (const side of sides) {
         const color = side === 'plan' ? GAME_COLORS.text : GAME_COLORS.textDim;
         const upper = days.map((row) => `${x(row.day)},${y(row[side].high)}`);
         const lower = days.map((row) => `${x(row.day)},${y(low(row[side]))}`).reverse();
-        svg.appendChild(shape('polygon', { points: [...upper, ...lower].join(' '), fill: color, opacity: '0.22' }));
-        svg.appendChild(
-            shape('polyline', {
-                points: days.map((row) => `${x(row.day)},${y(row[side].mid)}`).join(' '),
-                fill: 'none',
-                stroke: color,
-                'stroke-width': '1.5',
-                'vector-effect': 'non-scaling-stroke',
-            })
-        );
+        const band = shape('polygon', { points: [...upper, ...lower].join(' '), opacity: '0.22' });
+        band.style.fill = color;
+        const middle = shape('polyline', {
+            points: days.map((row) => `${x(row.day)},${y(row[side].mid)}`).join(' '),
+            fill: 'none',
+            'stroke-width': '1.5',
+            'vector-effect': 'non-scaling-stroke',
+        });
+        middle.style.stroke = color;
+        svg.append(band, middle);
     }
 
     const wrap = el('div', '', { marginTop: '6px' });
@@ -945,6 +950,10 @@ class RoadmapView {
 
         root.appendChild(heading('Buy next'));
         if (groups.next.length) {
+            // A step that pays can be advised in a plan that does not
+            if (result.status === 'not-paid-back') {
+                root.appendChild(dim('This one does earn back its price; the plan as a whole does not.'));
+            }
             for (const step of groups.next) root.appendChild(this._step(step, result, days));
         } else {
             const why = NEXT_HELD[result.nextHeld] || 'No step is sure enough.';
@@ -1101,8 +1110,12 @@ class RoadmapView {
                         : `Too many choices to check every order (${orders.choices}).`
                 )
             );
+            const incomes = run.income?.high > run.income?.low ? ' And with less and more other income.' : '';
             root.appendChild(
-                dim('Checked at three sets of prices: yours; buying at ask and selling at bid; sales 15% lower.')
+                dim(
+                    'Checked at three sets of prices: yours; buying at ask and selling at bid; sales 15% lower.' +
+                        incomes
+                )
             );
         }
         const income = run.income || {};
