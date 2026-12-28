@@ -347,7 +347,11 @@ describe('the rates are the Combat Sim’s own', () => {
         expect(row.coins.sells).toEqual(
             revenue.dropEntries
                 .filter((drop) => drop.itemHrid !== item('coin'))
-                .map((drop) => ({ itemHrid: drop.itemHrid, unitsPerHour: drop.countPerHour }))
+                .map((drop) => ({
+                    itemHrid: drop.itemHrid,
+                    unitsPerHour: drop.countPerHour,
+                    revenuePerHour: drop.totalValue,
+                }))
         );
         const coins = revenue.dropEntries.find((drop) => drop.itemHrid === item('coin'));
         expect(coins.countPerHour).toBeGreaterThan(100);

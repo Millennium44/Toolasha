@@ -318,8 +318,8 @@ function coinsOf(runs, gameData, priceCache) {
     const revenues = runs.map((run) => calculateSimRevenue(run.priced, gameData, PLAYER, run.hours, { priceCache }));
     const named = (...fields) => [...new Set(revenues.flatMap((each) => fields.flatMap((field) => each[field])))];
     const unpriced = named('unpricedDrops', 'unpricedConsumables', 'unpricedKeys');
-    const perHour = (itemHrid) =>
-        figure(revenues.map((each) => each.dropEntries.find((d) => d.itemHrid === itemHrid)?.countPerHour || 0));
+    const perHour = (itemHrid, field = 'countPerHour') =>
+        figure(revenues.map((each) => each.dropEntries.find((d) => d.itemHrid === itemHrid)?.[field] || 0));
     const sold = [...new Set(revenues.flatMap((each) => each.dropEntries.map((drop) => drop.itemHrid)))];
     const net = figure(revenues.map((each) => each.netPerHour));
     return {
@@ -331,7 +331,11 @@ function coinsOf(runs, gameData, priceCache) {
         coinDrops: perHour(COIN),
         sells: sold
             .filter((itemHrid) => itemHrid !== COIN)
-            .map((itemHrid) => ({ itemHrid, unitsPerHour: perHour(itemHrid).perHour })),
+            .map((itemHrid) => ({
+                itemHrid,
+                unitsPerHour: perHour(itemHrid).perHour,
+                revenuePerHour: perHour(itemHrid, 'totalValue').perHour,
+            })),
     };
 }
 
@@ -351,7 +355,8 @@ function coinsOf(runs, gameData, priceCache) {
  *   `coins` is `{known, perHour, spread, unpriced, partial, estimated, coinDrops, sells, valuedAt}`: what is dropped less
  *   food, drinks and keys, after sale tax. `perHour` is null when something in it has no price (`unpriced` names it).
  *   `partial`: chests with some content nothing prices, so the figure is a floor. `estimated`: food, drinks and keys
- *   priced by the game's own value. `sells`: units an hour, for a market volume limit, which is not applied here.
+ *   priced by the game's own value. `sells`: units an hour, and what they bring in an hour after tax, for a market
+ *   volume limit, which is not applied here.
  *   `valuedAt` is null but for an Iron Cow, whose `perHour` is what the drops are worth by that setting and not coins it
  *   gets: only `coinDrops` is
  * @throws {Error} With `problem: 'character'` for fights of another character
