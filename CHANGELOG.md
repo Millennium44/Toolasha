@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dungeon Tracker filters follow your run
+
+Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's.
+
 ### Best build tries your talismans and belts
 
 After its normal search, best build now also tries the talismans you have in other slots and other combinations, and belts you own or can buy within your budget. It keeps the change only if it wins a longer check. It never rerolls or buys a talisman, and a Quick search takes about a third longer.
