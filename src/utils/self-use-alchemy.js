@@ -898,7 +898,8 @@ export function alchemySourceUnitCost(result, sourceDetails, opts) {
  * @param {Object} opts - As {@link alchemySourceUnitCost}, without `targetHrid`, and
  * @param {number} [opts.goldPerHour=0] - What the retransmuted outputs' time was charged at
  * @returns {Object|null} `{netPerAction, netPerHour, spendPerAction, creditPerAction, actionsPerHour,
- *   bulk, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when it cannot run
+ *   clockActionsPerHour, bulk, successRate, unpriced, partlyUnpriced, kept, ignored, lines}`, or null when it cannot
+ *   run. `clockActionsPerHour` is the actions left in an hour of the clock once the retransmuting has its time
  */
 export function alchemyRunValue(result, details, opts) {
     const run = valueRunOutputs(result, details, { ...opts, targetHrid: null });
@@ -914,6 +915,7 @@ export function alchemyRunValue(result, details, opts) {
         spendPerAction: run.spendPerAction,
         creditPerAction: run.creditPerAction,
         actionsPerHour,
+        clockActionsPerHour: actionsPerHour / (1 + extraHours),
         bulk,
         successRate,
         unpriced: run.unpriced,

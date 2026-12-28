@@ -954,3 +954,19 @@ describe('the plan and the figure for an hour of the clock', () => {
         expect(MAX_RATE_ROUNDS).toBeGreaterThanOrEqual(12);
     });
 });
+
+test('a plan worked out on a forced sell side is never served for the player\u2019s own', () => {
+    clearRetransmuteCaches();
+    engine.settings[GOLD_RATE] = 1;
+    engine.itemDetails = {};
+    engine.terms = {};
+    eightBooks();
+    for (const name of BOOKS) engine.sells[hridOf(name)] = 10;
+    engine.sells[hridOf('revive')] = 10_000;
+    const own = retransmuteClockPlan(plainFor('insanity'));
+    // The same plain figure with the books at other prices, as a forced sell side leaves them
+    engine.sells[hridOf('revive')] = 5_000;
+    const forced = retransmuteClockPlan(plainFor('insanity'), {}, { sellSide: 'bid' });
+    expect(forced.clockPerHour).toBeLessThan(own.clockPerHour);
+    expect(retransmuteClockPlan(plainFor('insanity'))).toBe(own);
+});

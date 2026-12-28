@@ -838,7 +838,9 @@ class ExpectedValueCalculator {
             );
         if (!essencePiece) return this.resolveSellSideValue(itemHrid, 0, context);
         const untradable = isUntradableCape(itemHrid);
-        if ((!untradable && details.isTradable !== true) || getCustomPrice(itemHrid, 0, 'sell') !== null) {
+        // Asked of the price reader, which ignores a custom sell price in a run that sells to buyers
+        const custom = getItemPriceInfo(itemHrid, { context: 'profit', side: 'sell' }).source === 'custom';
+        if ((!untradable && details.isTradable !== true) || custom) {
             return this.resolveSellSideValue(itemHrid, 0, context);
         }
 

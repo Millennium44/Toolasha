@@ -6,6 +6,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy tooltips show what selling to buyers makes
+
+Next to the listed profit, the Decompose, Transmute and Retransmute lines in item tooltips now show what you would make selling straight to buyers, such as "4.0M to buyers". If nobody is buying some of the results, the line says so instead.
+
+### Instead of buying only promises what you can buy
+
+The "Instead of buying" line and the Alchemy Lookup's profit per hour now stop at how fast the source item can really be bought, and say so in the hover. A source that is rarely sold shows no profit per hour. The Lookup also no longer counts a returned item as free to use again when you chose to sell it.
+
+### Queue alchemy looks after your catalysts
+
+- When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.
+- A step that uses up a catalyst another step needs goes after it, and says so. Where that cannot work, Queue it asks for a second press.
+
+### Next button for Missing Mats
+
+The Missing Mats and House rows get a Next button: each press opens the next item you are still short of, with the amount filled in, and you press Buy yourself. What is already on order is taken off, and items you have or have ordered are skipped.
+
 ### Zone name and history filters fit on a phone
 
 On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.

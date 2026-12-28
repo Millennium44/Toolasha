@@ -325,6 +325,15 @@ describe('buildWalkSteps', () => {
 });
 
 describe('walking a plan', () => {
+    test('a buy step says so on the page, so a material row hides its own Next, until the walk ends', () => {
+        craftingPlanWalk.start([
+            { key: 'buy:/items/hide', kind: 'buy', itemHrid: '/items/hide', itemName: 'Hide', count: 2 },
+        ]);
+        expect(document.documentElement.hasAttribute('data-mwi-walk-buying')).toBe(true);
+        craftingPlanWalk.stop('');
+        expect(document.documentElement.hasAttribute('data-mwi-walk-buying')).toBe(false);
+    });
+
     test('a step navigates and pre-fills but presses nothing', () => {
         const input = mountPanel('/items/hide-market');
         craftingPlanWalk.start([

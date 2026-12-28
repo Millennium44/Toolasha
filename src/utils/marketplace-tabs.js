@@ -482,7 +482,7 @@ const TAB_ORDER_ATTR = 'data-mwi-tab-key';
  * `'history'` is the price-history toggle. `'material'` is every pinned item
  * tab (Missing Materials, house, guild shrine, lab plan, shopping list, sell
  * queue) and the small indicators beside them; they keep the order they were
- * pinned in. `'return'` and `'close-all'` close the row, in that order.
+ * pinned in. `'return'`, `'next'` and `'close-all'` close the row, in that order.
  *
  * A key with no entry here (or no key at all) ranks as `'material'`.
  */
@@ -496,6 +496,7 @@ const TAB_ORDER = [
     'history',
     'material',
     'return',
+    'next',
     'close-all',
 ];
 

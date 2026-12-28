@@ -266,10 +266,12 @@ function termsOf(hrid, setup, setupKey, cache = termsCache) {
  *   the buy price, `actionsPerHour` and `netProfitPerAttempt` the first attempt's)
  * @param {Object} [setup] - `{useLiveSetup, catalystChoice}` when the plain result was a live or what-if one;
  *   otherwise the setup is the plain result's winning catalyst and tea
- * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null}} [options] - `goldRate` is used
+ * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null, sellSide?: string}} [options] - `goldRate` is used
  *   instead of the setting (undefined or null: the setting; 0, negative or NaN: no gold rate). `actionContext`
  *   (`{equipment, drinks, skills?, fixedTeaSelection?}`, as the calculators take it) is the what-if setup `plain` was
- *   worked out under, so the later attempts run in it too; such a call reads and fills no shared cache
+ *   worked out under, so the later attempts run in it too; such a call reads and fills no shared cache. `sellSide`
+ *   names the side the books are sold on when the caller forces one (`withProfitPricingMode`): the cache signature reads
+ *   the player's setting and cannot see it. The buy side must be the player's own, since attempt terms are shared
  * @returns {Object} `{status}` is `'ok'`, `'noGoldRate'` or `'noFigure'` (with `reason`). An ok result carries
  *   `adjustedPerHour`, which is per hour of FIRST attempts, the extra attempts' time charged at `goldRate` and not
  *   added to the hour: never set it beside another action's hourly figure (that is `clockPerHour` of
@@ -310,7 +312,7 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
  *
  * @param {Object} plain - As {@link retransmuteValue} takes it
  * @param {Object} [setup]
- * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null}} [options]
+ * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null, sellSide?: string}} [options]
  * @returns {Object} The statuses of {@link retransmuteValue}. An ok result has all of its fields, worked out at the rate
  *   the time was charged at (so `goldRate` is that rate and `adjustedPerHour` belongs to it), plus:
  *   - `clockPerHour`: coins per hour of the clock, `(adjustedPerHour + goldRate x extraHours) / (1 + extraHours)`
@@ -437,6 +439,7 @@ function prepareRun(plain, setup, options) {
         (plain.estimatedOutputs ?? []).join(','),
         plain.netProfitPerAttempt,
         maxNodes,
+        options.sellSide ?? '',
         Math.floor(Date.now() / CACHE_BUCKET_MS),
     ].join('|');
     return { goldRate, key, solveAt: (rate) => work(plain, calcSetup, setupKey, rate, root) };

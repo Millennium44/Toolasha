@@ -16,6 +16,8 @@ const fakes = vi.hoisted(() => ({
     actions: {},
     prices: {},
     volumes: {},
+    /** What the market can supply of an item used, as `sourceSupply` answers; null supplies it */
+    supply: null,
     lookups: [],
     keepListWrites: 0,
     keptByList: new Set(),
@@ -154,7 +156,11 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                     status: 'ok',
                     itemHrid: hrid,
                     getIt: real.computeGetIt(hrid, { ...deps, sources, want: opts.want }),
-                    useIt: real.computeUseIt(hrid, { ...deps, actions: fakes.actions[hrid] ?? [] }),
+                    useIt: real.computeUseIt(hrid, {
+                        ...deps,
+                        actions: fakes.actions[hrid] ?? [],
+                        supplyOf: () => fakes.supply,
+                    }),
                     sourceCount: sources.length,
                     bonusSourceCount: 0,
                     goldPerHour,
@@ -280,6 +286,7 @@ beforeEach(() => {
     fakes.actions = { [TARGET]: ['transmute'] };
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.volumes = {};
+    fakes.supply = null;
     fakes.lookups = [];
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
@@ -419,6 +426,33 @@ describe('the Retransmute choice on the Lookup tab', () => {
         await press(FRENZY, 'sell');
         expect(titles()).toEqual(['', '', '', '', '', '']);
         expect(infoText()).toContain('USE IT starts those on Sell when selling them all earns more an hour');
+    });
+
+    test.each([
+        ['cut to the supply', { pace: 0.5, rare: false, label: 'buy-capped' }],
+        ['rarely sold', { pace: 0.001, rare: true, label: 'rarely sold' }],
+    ])('an item %s with a retransmuted output carries both hovers', async (_name, supply) => {
+        fakes.supply = { ...supply, detail: 'limited by buying: x' };
+        // Cheap enough that both ways of using it earn: the supply holds back a gain only
+        fakes.prices[TARGET] = { ask: 1000, bid: 900 };
+        openLookup();
+        await pick('Provoke');
+        q('[data-mwi-lookup-use="transmute"]').click();
+        await press(FRENZY, 'retransmute');
+        const cells = () => [...q('[data-mwi-lookup-use="transmute"]').children].map((cell) => cell.title);
+        const headline = () => q('[data-mwi-lookup-choices-line]');
+        const again = cells()[3];
+        expect(again).toContain('that time is part of the hour');
+        const both = `limited by buying: x\n${again}`;
+        expect(cells()).toEqual(['', '', 'limited by buying: x', again, both]);
+        expect(headline().title).toBe(both);
+        expect(headline().textContent).toContain(supply.label);
+        expect(headline().textContent.includes('/hr')).toBe(!supply.rare);
+        // Nothing retransmuted: the supply is still said, on both
+        await press(FRENZY, 'sell');
+        expect(cells()).toEqual(['', '', 'limited by buying: x', '', 'limited by buying: x']);
+        expect(headline().title).toBe('limited by buying: x');
+        expect(panelText()).not.toContain('could not be drawn');
     });
 
     test('a gold rate of 0 offers no Retransmute, defaults as today and says it needs a rate', async () => {

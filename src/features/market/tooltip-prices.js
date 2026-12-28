@@ -347,6 +347,89 @@ export function estimatedPriceNote(profit, nameOf) {
 }
 
 /**
+ * How a result worked out at buyers' prices (`resultAtBuyersPrices`) may be shown. The calculator fills a missing bid
+ * with a usual price, so whether anyone is buying is read off the market itself.
+ * @param {Object} result - A Decompose or Transmute result at buyers' prices
+ * @returns {{missing: string[], nobody: boolean, standIn: string[], floor: boolean, ceiling: boolean}} `missing`:
+ *   outputs nobody is buying (`nobody` when that is every output of the action itself); `standIn`: outputs whose buy
+ *   offer is too far from the usual price, or a bonus crate holding something nobody is buying, so a usual price is
+ *   counted; `floor`: a bonus crate holds something with no price at all; `ceiling`: a tea's cost is left out
+ */
+export function readBuyers(result) {
+    const alchemy = dataManager.getItemDetails(result.itemHrid)?.alchemyDetail;
+    const rows = (result.actionType === 'transmute' ? alchemy?.transmuteDropTable : alchemy?.decomposeItems) || [];
+    // A returned copy of the input is used again, never sold
+    const own = new Set(rows.map((row) => row.itemHrid).filter((hrid) => hrid !== result.itemHrid));
+    if (result.actionType === 'decompose' && result.enhancementLevel > 0) own.add('/items/enhancing_essence');
+
+    const missing = new Set();
+    const standIn = new Set();
+    let floor = false;
+    const unpriced = new Set(result.unpricedOutputs || []);
+    for (const hrid of new Set([...unpriced, ...(result.estimatedOutputs || [])])) {
+        if (!own.has(hrid) && dataManager.getItemDetails(hrid)?.isOpenable) {
+            if (unpriced.has(hrid)) floor = true;
+            else standIn.add(hrid);
+        } else if (marketAPI.getPrice(hrid)?.bid > 0) {
+            standIn.add(hrid);
+        } else {
+            missing.add(hrid);
+        }
+    }
+    // A token is worth what the best thing it buys sells for, so that thing needs the buyer
+    for (const { itemHrid, sourceItemHrid } of result.shopValuedOutputs || []) {
+        if (!sourceItemHrid) continue;
+        const offer = alchemyProfitCalculator.atBuyersPrices(() =>
+            getItemPriceInfo(sourceItemHrid, { mode: 'bid', side: 'sell' })
+        );
+        if (!offer.estimated) continue;
+        if (marketAPI.getPrice(sourceItemHrid)?.bid > 0) standIn.add(itemHrid);
+        else missing.add(itemHrid);
+    }
+    return {
+        missing: [...missing],
+        nobody: own.size > 0 && [...own].every((hrid) => missing.has(hrid)),
+        standIn: [...standIn],
+        floor,
+        ceiling: Boolean(result.hasMissingPrices),
+    };
+}
+
+/**
+ * What an alchemy row adds about selling straight to buyers: the hourly profit, or that buyers are missing.
+ * @param {{perHour: number, missing: string[], nobody: boolean, standIn: string[], floor: boolean,
+ *   ceiling: boolean, excludeSellTax?: boolean}|null} buyers - See {@link readBuyers}; `excludeSellTax` when no tax
+ *   was taken, which marks the figure as it marks the row's
+ * @param {number} listedPerHour - The row's own hourly figure
+ * @param {(hrid: string) => string} nameOf
+ * @returns {{text: string, title: string}|null} Unescaped text and hover; null when it would repeat the row's figure
+ */
+export function buyersNote(buyers, listedPerHour, nameOf) {
+    if (!buyers) return null;
+    const names = (hrids) => hrids.map(nameOf).join(', ');
+    if (buyers.missing.length > 0) {
+        return {
+            text: buyers.nobody ? 'no buyers' : 'not all have buyers',
+            title: `Nobody has a buy offer up for: ${names(buyers.missing)}. So there is no figure for selling straight to buyers`,
+        };
+    }
+    const figure = formatKMB(buyers.perHour);
+    if (!Number.isFinite(buyers.perHour) || figure === formatKMB(listedPerHour)) return null;
+    const rough = buyers.standIn.length > 0 || (buyers.floor && buyers.ceiling);
+    const mark = rough ? '~' : buyers.floor ? '≥' : buyers.ceiling ? '≤' : '';
+    const lines = [
+        'Profit per hour selling straight to buyers at their best offer, instead of listing at the sell price',
+    ];
+    if (buyers.standIn.length > 0) {
+        lines.push(`No usable buy offer, so a usual price is counted: ${names(buyers.standIn)}`);
+    }
+    if (buyers.floor) lines.push('Something it makes has no price and is left out');
+    if (buyers.ceiling) lines.push('A tea has no market price, so its cost is left out');
+    if (buyers.excludeSellTax) lines.push(SELL_TAX_EXCLUDED_TOOLTIP);
+    return { text: `${mark}${figure}${sellTaxMarker(buyers.excludeSellTax)} to buyers`, title: lines.join('\n') };
+}
+
+/**
  * The dim notes under an alchemy row that values untradable capes at an assumption: the cape being
  * transmuted, and a count of the other capes the row values the same way.
  * @param {Array<Object>} profits - Calculator results shown on the tooltip
@@ -1488,7 +1571,8 @@ class TooltipPrices {
     /**
      * The "Instead of buying" section's contents.
      * @param {number} targetAsk
-     * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first
+     * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first and rarely sold sources last;
+     *   one with `supply` has its hourly figures cut or dropped
      * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
@@ -1502,17 +1586,26 @@ class TooltipPrices {
             const verb = ['decompose', 'coinify'].includes(alt.actionType) ? alt.actionType : 'transmute';
             const atLeast = alt.partlyUnpriced ? '≥' : '';
             const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perHour');
-            const hasRate = alt.savingPerHour !== null && alt.savingPerHour !== undefined && alt.secondsPerUnit > 0;
-            const units = hasRate ? formatInsteadUnitsPerHour(3600 / alt.secondsPerUnit) : '';
+            // A rarely sold source has no hourly figures; a supply-limited one has them cut to the supply
+            const pace = alt.supply?.pace ?? 1;
+            const hasRate =
+                !alt.supply?.rare &&
+                alt.savingPerHour !== null &&
+                alt.savingPerHour !== undefined &&
+                alt.secondsPerUnit > 0;
+            const units = hasRate ? formatInsteadUnitsPerHour((pace * 3600) / alt.secondsPerUnit) : '';
+            const savingPerHour = hasRate ? alt.savingPerHour * pace : null;
             const overRate = alt.timeCostPerUnit > 0;
             // The plain hourly figure: the same route before the time value is taken off
-            const grossPerHour = hasRate ? ((alt.saving + alt.timeCostPerUnit) * 3600) / alt.secondsPerUnit : null;
+            const grossPerHour = hasRate
+                ? (pace * (alt.saving + alt.timeCostPerUnit) * 3600) / alt.secondsPerUnit
+                : null;
             const mark = (figure, value) => {
                 const color = value < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
                 return `<span style="color: ${color}; font-weight: bold;">${figure}</span>`;
             };
             const perUnitText = `${atLeast}${formatKMB(alt.saving)}/unit`;
-            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr${
+            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(savingPerHour)}/hr${
                 overRate ? ' over your gold rate' : ''
             }`;
             // The hourly rate leads every line, the other figures follow in the brackets
@@ -1530,11 +1623,11 @@ class TooltipPrices {
             } else if (hasRate && mode === 'grossPerHour') {
                 headline = mark(`${atLeast}${formatKMB(grossPerHour)}/hr`, grossPerHour);
                 if (overRate) {
-                    detail.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
+                    detail.push(`${atLeast || '+'}${formatKMB(savingPerHour)}/hr over your gold rate`);
                     extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
                 }
             } else if (hasRate) {
-                headline = mark(overRateText, alt.savingPerHour);
+                headline = mark(overRateText, savingPerHour);
                 if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
             } else {
                 headline = mark(`saves ${perUnitText}`, alt.saving);
@@ -1567,9 +1660,11 @@ class TooltipPrices {
             // the figure can be trusted stays visible, short, next to the headline
             const missing = unpricedNote(alt.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
+            if (alt.supply) parts.push(alt.supply.detail);
             const hover = escapeAttribute(`${insteadTitle()}\n${parts.join(' · ')}`);
-            const caveat = alt.partlyUnpriced
-                ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
+            const caveats = [alt.supply?.label, alt.partlyUnpriced ? 'an output unpriced' : ''].filter(Boolean);
+            const caveat = caveats.length
+                ? `<span style="opacity: 0.7; font-size: 0.9em;"> (${caveats.join(', ')})</span>`
                 : '';
             // The whole line carries the answer's color, so it reads at a glance: green when the route saves
             const lineColor = alt.saving < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
@@ -2964,6 +3059,18 @@ class TooltipPrices {
                 ? this.buildRetransmuteTooltipFigure(alchemyProfits?.transmute ?? null)
                 : null;
 
+        const buyers = config.getSetting('itemTooltip_multiActionProfit')
+            ? this.buildBuyersFigures(allProfits, alchemyProfits?.transmute ?? null, retransmute)
+            : {};
+        const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid;
+        const buyersHTML = (figure, listedPerHour) => {
+            const note = buyersNote(figure ?? null, listedPerHour, nameOf);
+            if (!note) return '';
+            const isLoss = figure.missing.length === 0 && figure.perHour < 0;
+            const color = isLoss ? ` style="color: ${config.COLOR_TOOLTIP_LOSS};"` : '';
+            return `, <span class="mwi-to-buyers"${color} title="${escapeAttribute(note.title)}">${escapeAttribute(note.text)}</span>`;
+        };
+
         // Check if item is craftable (has a production action)
         const isCraftable = profitCalculator.findProductionAction(itemHrid) !== null;
 
@@ -3019,6 +3126,9 @@ class TooltipPrices {
                 html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${boundMark}${formatKMB(profit.profitPerAction)}/action)</span>`;
             }
 
+            // After the per-action figure, which belongs to the listed price
+            html += buyersHTML(buyers[profit.actionType], profit.profitPerHour);
+
             // Show item icons for the winning catalyst and/or tea (silence = no modifiers needed)
             if (profit.winningCatalystHrid || profit.winningTeaUsed) {
                 const spriteUrl = getItemsSpriteUrl();
@@ -3037,7 +3147,7 @@ class TooltipPrices {
 
             html += '</div>';
 
-            const estimate = estimatedPriceNote(profit, (hrid) => dataManager.getItemDetails(hrid)?.name || hrid);
+            const estimate = estimatedPriceNote(profit, nameOf);
             if (estimate) {
                 html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
             }
@@ -3064,6 +3174,7 @@ class TooltipPrices {
                 const title = `${retransmute.title}${warning ? `\n${warning}` : ''}`;
                 html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${mark}${formatKMB(retransmute.perHour)}/hr`;
                 html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
+                html += buyersHTML(buyers.retransmute, retransmute.perHour);
                 html += '</div>';
             }
         }
@@ -3124,6 +3235,60 @@ class TooltipPrices {
             console.error('[TooltipPrices] Retransmute figure failed:', error);
             return null;
         }
+    }
+
+    /**
+     * What the tooltip's Decompose, Transmute and Retransmute rows give when everything is sold straight to buyers.
+     * One more calculator run per row drawn, and none at all where the figures say nothing: the pricing mode already
+     * sells to buyers, or an Iron Cow, who cannot sell on the market.
+     * @param {Array<Object>} profits - The calculator results the rows show
+     * @param {Object|null} saleTransmute - The sale-valued transmute the Retransmute row was worked out from
+     * @param {Object|null} retransmute - That row's figures, null when there is no such row
+     * @returns {{decompose?: Object, transmute?: Object, retransmute?: Object}} See {@link buyersNote}
+     */
+    buildBuyersFigures(profits, saleTransmute, retransmute) {
+        const figures = {};
+        if (isIronCowCharacter() || currentPricingSideChoice('sell') === 'instant') return figures;
+        try {
+            for (const profit of profits) {
+                if (profit.actionType !== 'decompose' && profit.actionType !== 'transmute') continue;
+                // The same tax rule as the row, so only the sell side differs between the two figures
+                const result = alchemyProfitCalculator.resultAtBuyersPrices(profit, {
+                    honorExcludeSellTax: Boolean(profit.excludeSellTax),
+                });
+                if (!result) continue;
+                figures[profit.actionType] = {
+                    ...readBuyers(result),
+                    perHour: result.profitPerHour,
+                    excludeSellTax: Boolean(result.excludeSellTax),
+                };
+                if (!retransmute || profit.actionType !== 'transmute') continue;
+
+                // The Retransmute row is always sale-valued, whatever the Transmute row does about tax
+                const plain = profit.excludeSellTax
+                    ? alchemyProfitCalculator.resultAtBuyersPrices(saleTransmute)
+                    : result;
+                if (!plain) continue;
+                const read = readBuyers(plain);
+                if (read.missing.length > 0) {
+                    figures.retransmute = { ...read, perHour: plain.profitPerHour };
+                    continue;
+                }
+                // Worked out again rather than priced on the listed plan: what is worth another try depends on the bids
+                const plan = alchemyProfitCalculator.atBuyersPrices(() =>
+                    retransmuteClockPlan(plain, {}, { sellSide: 'bid' })
+                );
+                if (plan?.status !== 'ok') continue;
+                figures.retransmute = {
+                    ...read,
+                    floor: read.floor || Boolean(plan.partial),
+                    perHour: plan.differs ? plan.clockPerHour : plain.profitPerHour,
+                };
+            }
+        } catch (error) {
+            console.error('[TooltipPrices] Figures for selling to buyers failed:', error);
+        }
+        return figures;
     }
 
     /**

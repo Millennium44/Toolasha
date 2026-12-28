@@ -10,7 +10,8 @@
 # there, and copies the result to the main checkout's dist/Toolasha-dev.user.js, keeping the dev build aside in
 # dist/release-test-keep/. With --released it also builds a companion script's newest `chore: release` commit in a
 # temporary worktree of its repo and serves that, keeping its dev copy aside first: a companion's own build may
-# mirror itself into the main checkout's dist/ whatever --dist says. Its dev copy is the one other *-dev.user.js
+# mirror itself into the main checkout's dist/ whatever --dist says. A companion with a `build:release-shape`
+# script (released as several files) is built with that, so the code as released is what loads. Its dev copy is the one other *-dev.user.js
 # in dist/; with none or several, name it with --companion-file. restore puts back what load kept, unless the
 # file was rebuilt since.
 set -euo pipefail
@@ -232,9 +233,15 @@ if [ "$released" = 1 ]; then
         [ ! -f "$root/dist/$companion_name" ] || cp "$root/dist/$companion_name" "$mirror_copy"
         mirror="$root/dist/$companion_name"
     fi
-    (cd "$tmp_wt" && npm run -s build)
+    # A companion released as several files has a build that puts them in one for a test like this
+    if grep -q '"build:release-shape"' "$tmp_wt/package.json"; then
+        (cd "$tmp_wt" && npm run -s build:release-shape)
+        outputs=("$tmp_wt"/dist/release/*.release-shape.user.js)
+    else
+        (cd "$tmp_wt" && npm run -s build)
+        outputs=("$tmp_wt"/dist/*.user.js)
+    fi
     restore_mirror
-    outputs=("$tmp_wt"/dist/*.user.js)
     [ "${#outputs[@]}" = 1 ] && [ -f "${outputs[0]}" ] || die "expected one *.user.js in the companion's build"
     # The loader switches builds only when @version changes
     stamp="$(date -u +%Y%m%d%H%M%S)"

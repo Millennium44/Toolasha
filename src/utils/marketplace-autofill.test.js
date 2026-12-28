@@ -993,4 +993,23 @@ describe('raising the buy price until it covers the quantity', () => {
 
         expect(modal.querySelector('[class*="MarketplacePanel_quantityInputs"] input').value).toBe('24');
     });
+
+    test('a level armed earlier is not kept by a later arming that names none', () => {
+        const manager = createAutofillManager('Test-Observer');
+        manager.initialize();
+        const fill = () => {
+            const modal = buildModal({ inputs: [{ label: 'Enhancement Level' }, { label: 'Quantity' }] });
+            modal.querySelectorAll('input')[0].value = '0';
+            observerState.handlers['Test-Observer'](modal);
+            const value = modal.querySelectorAll('input')[1].value;
+            modal.remove();
+            return value;
+        };
+        manager.setPendingCalculation(() => 7, { enhancementLevel: 10 });
+        manager.setPendingCalculation(() => 5);
+        expect(fill()).toBe('5');
+        manager.setPendingCalculation(() => 7, { enhancementLevel: 10 });
+        manager.setQuantity(3);
+        expect(fill()).toBe('3');
+    });
 });

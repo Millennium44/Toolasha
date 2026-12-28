@@ -10,6 +10,7 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
     isIronCowCharacter: () => world.ironCow,
 }));
 vi.mock('./alchemy-instead-of-buying.js', () => ({
+    sourceSupply: () => null,
     liveSellRoutes: () => ({ sellValue: 100, routes: world.routes }),
 }));
 
