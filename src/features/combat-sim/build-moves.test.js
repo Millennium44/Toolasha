@@ -540,7 +540,7 @@ describe('budget mode', () => {
     test('an unowned ability costs its books, and one with no book price is not offered', () => {
         const none = run({ mode: 'budget', budget: 5000 });
         expect(names(none)).not.toContain('ability_1=bonk');
-        world.books = { '/abilities/bonk': 250 };
+        world.asks[`${item('bonk')}@0`] = 250;
         const built = run({ mode: 'budget', budget: 5000 });
         const build = applied(built, 'ability_1=bonk');
         expect(build.abilities[1]).toEqual(abilityDTO('bonk', 5));

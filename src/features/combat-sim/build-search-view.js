@@ -29,10 +29,11 @@ import { toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { getCustomPriceOverridesAsync } from '../settings/custom-price-overrides.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
-import { booksPrice, buildMoves, listedPrice } from './build-moves.js';
+import { bookOf, booksPrice, buildMoves, listedPrice } from './build-moves.js';
 import { BUILD_SEARCH_SIZES, bestSingleRow, runBuildSearch, todaysPlanStart } from './build-search-runner.js';
 import {
     buildGameDataPayload,
+    buildPlayerDTO,
     calculateSimRevenue,
     dropUnitValue,
     readGuildShrineLevels,
@@ -57,6 +58,7 @@ import {
     applyCandidateToDTO,
     basketAsBuild,
     explainUpgradeCost,
+    hasSalePrice,
     ownedAbilityLevel,
     sellValue,
 } from './upgrade-advisor.js';
@@ -99,11 +101,13 @@ function tellApart(values, words) {
 
 const deathWords = (value, more) => String(Number(value.toFixed(1 + more)));
 
-/** What it takes to buy, and beside it what the gear it replaces would bring */
-function costText(cost, sale = 0) {
+/** What it takes to buy, and beside it what the gear it replaces would bring; `atLeast` when a piece has no price */
+function costText(cost, sale = 0, atLeast = false) {
     if (!Number.isFinite(cost)) return 'cost unknown';
     if (!(cost > 0)) return 'nothing to buy';
-    return `cost ${coinsText(cost)}${sale > 0 ? ` (about ${coinsText(sale)} back if you sell what comes off)` : ''}`;
+    const back = `${atLeast ? 'at least' : 'about'} ${coinsText(sale)} back if you sell what comes off`;
+    const said = sale > 0 ? ` (${back})` : atLeast ? ' (what comes off has no sale price)' : '';
+    return `cost ${coinsText(cost)}${said}`;
 }
 
 /** Food and coffee an hour. Never 0 for unknown */
@@ -210,6 +214,12 @@ function verdictText(record) {
             return `Better than ${than}: checked on fights the search had not used.${more}`;
         }
         case 'plan':
+            if (record.mode === 'budget' && record.plan.cost > record.budget) {
+                const { cost, sale } = record.plan;
+                const [costs, set] = tellApart([cost, record.budget], coinsText);
+                const unless = cost - sale <= record.budget ? ' unless you sell what comes off first' : '';
+                return `Today's plan costs ${costs} to buy, over your budget of ${set}${unless}. It is the best found: the search found nothing clearly better.${more}`;
+            }
             return `Today's plan is the best found: the search found nothing clearly better.${more}`;
         case 'no-moves':
             return record.mode === 'owned'
@@ -260,11 +270,11 @@ export function answerLines(record, stale = []) {
             continue;
         }
         const i = at(role);
-        const [cost, sale] = role === 'plan' ? [record.plan.cost, record.plan.sale] : [figure.cost, record.sale];
+        const money = role === 'plan' ? record.plan : { ...record, cost: figure.cost };
         const parts = [
             `${figureTexts[i]} ${unit}`,
             `${deathTexts[i]} deaths/h`,
-            ...(role === 'worn' ? [] : [costText(cost, sale)]),
+            ...(role === 'worn' ? [] : [costText(money.cost, money.sale, money.saleAtLeast)]),
             runningText(figure),
         ];
         add(role, `${label}: ${parts.join(' · ')}`);
@@ -515,13 +525,14 @@ function goneFromBar(base, build, held) {
         .map((hrid) => itemName(hrid));
 }
 
-/** The other combat loadouts. The game lets one copy serve them all, so what they wear is free, and only named */
-function otherCombatLoadouts(store, { id, name }) {
+/** The other loadouts, skilling ones too. The game lets one copy serve them all, so what they wear is free to use */
+function otherLoadouts(store, { id, name }) {
     const wornNow = (saved) => (id ? String(saved.id) === String(id) : Boolean(name) && saved.name === name);
     return (store.getAllSnapshots?.() || [])
-        .filter((saved) => saved.actionTypeHrid === COMBAT && !wornNow(saved))
+        .filter((saved) => !(saved.actionTypeHrid === COMBAT && wornNow(saved)))
         .map((saved) => ({
             name: String(saved.name || 'a loadout with no name'),
+            isCombat: saved.actionTypeHrid === COMBAT,
             pieces: new Set(
                 store
                     .resolveEquipment(saved)
@@ -545,28 +556,79 @@ function newPieces(from, build) {
     });
 }
 
-/** What the gear a build takes off would sell for, less what another loadout still wears */
-function saleOf(base, build, others) {
-    return newPieces(build, base)
-        .filter((piece) => !others.some(({ pieces }) => pieces.has(pieceKey(piece))))
-        .reduce((sum, piece) => sum + sellValue(piece.hrid, piece.enhancementLevel || 0), 0);
+/**
+ * The gear a build takes off that is free to sell: a copy stays for the other loadouts that wear it, of any kind, and
+ * for the build itself.
+ */
+function freeToSell(base, build, others) {
+    const inventory = dataManager.getInventory?.() || [];
+    const left = new Map();
+    return newPieces(build, base).filter((piece) => {
+        const key = pieceKey(piece);
+        if (!left.has(key)) {
+            const held = heldCopies(piece.hrid, inventory)
+                .filter((copy) => copy.level === (piece.enhancementLevel || 0))
+                .reduce((sum, copy) => sum + copy.weight, 0);
+            const inBuild = Object.values(build.equipment).filter((on) => on?.hrid && pieceKey(on) === key).length;
+            const kept = Math.max(inBuild, others.some(({ pieces }) => pieces.has(key)) ? 1 : 0);
+            left.set(key, held - kept);
+        }
+        left.set(key, left.get(key) - 1);
+        return left.get(key) >= 0;
+    });
 }
+
+/** Whether a piece could be sold but has no price now. One the market does not take brings nothing, for certain */
+const isUnpricedSale = (hrid, level) => gameData().itemDetailMap?.[hrid]?.isTradable && !hasSalePrice(hrid, level);
+
+/**
+ * What the gear a build takes off would sell for.
+ * @returns {{sale: number, saleAtLeast: boolean}} `saleAtLeast` when some of it has no price now
+ */
+function saleOf(base, build, others) {
+    const pieces = freeToSell(base, build, others).map((piece) => [piece.hrid, piece.enhancementLevel || 0]);
+    return {
+        sale: pieces.reduce((sum, piece) => sum + sellValue(...piece), 0),
+        saleAtLeast: pieces.some((piece) => isUnpricedSale(...piece)),
+    };
+}
+
+/** The same by the rows' own bills, which leave out a piece an upgrade uses up */
+function saleOfBills(bills, free) {
+    const left = free.map(pieceKey);
+    const sold = { sale: 0, saleAtLeast: false };
+    for (const { credits, credit } of bills) {
+        const lines = (credits || []).filter((line) => {
+            const at = left.indexOf(pieceKey(line));
+            if (at >= 0) left.splice(at, 1);
+            return at >= 0;
+        });
+        const worth = lines.reduce((sum, line) => sum + (line.price || 0), 0);
+        sold.sale += Math.min(worth, credit || 0);
+        sold.saleAtLeast ||= lines.some((line) => line.noSalePrice && isUnpricedSale(line.hrid, line.enhancementLevel));
+    }
+    return sold;
+}
+
+const NO_SALE = { sale: 0, saleAtLeast: false };
 
 /**
  * What a plan takes to buy, and what the gear it replaces would bring. On the search's own prices, like the other
  * builds; a plan it cannot price in full (a piece enhanced yourself, a house room) by the rows' own bills.
- * @returns {{priced: boolean, cost: number|null, sale: number, costs: Array<number|null>}} `costs` a pick, bills only
+ * @returns {{priced: boolean, cost: number|null, sale: number, saleAtLeast: boolean, costs: Array<number|null>}} `costs` a pick, bills only
  */
 function planMoney(plan, { base, ledger, others, data }) {
     const { known, coins } = ledger.explainCost(plan.build);
-    if (known) return { priced: true, cost: coins, sale: coins > 0 ? saleOf(base, plan.build, others) : 0, costs: [] };
+    if (known) {
+        return { priced: true, cost: coins, ...(coins > 0 ? saleOf(base, plan.build, others) : NO_SALE), costs: [] };
+    }
     const bills = plan.picks.map(({ candidate }) => explainUpgradeCost(candidate, data, true));
     const costs = bills.map((bill) => (Number.isFinite(bill?.net) && Number.isFinite(bill.gross) ? bill.gross : null));
     const cost = costs.includes(null) ? null : costs.reduce((sum, gross) => sum + gross, 0);
     return {
         priced: false,
         cost,
-        sale: cost > 0 ? bills.reduce((sum, bill) => sum + (bill.credit || 0), 0) : 0,
+        ...(cost > 0 ? saleOfBills(bills, freeToSell(base, plan.build, others)) : NO_SALE),
         costs,
     };
 }
@@ -591,6 +653,17 @@ function hourlyOf(result, { data, hrid, priceCache, objective }) {
     };
 }
 
+/** Whether the character holds every copy of a piece a build wears */
+function isHeldFor(build, hrid, level) {
+    const wanted = Object.values(build.equipment).filter(
+        (piece) => piece?.hrid === hrid && (piece.enhancementLevel || 0) === level
+    ).length;
+    const held = heldCopies(hrid, dataManager.getInventory?.() || [])
+        .filter((copy) => copy.level === level)
+        .reduce((sum, copy) => sum + copy.weight, 0);
+    return held >= wanted;
+}
+
 /**
  * Whether today's prices tell another story than a kept answer: something to buy is no longer listed, or what it all
  * costs to buy, the food and coffee an hour or the profit an hour of a build shown would move by more than 5%.
@@ -601,15 +674,18 @@ function hourlyOf(result, { data, hrid, priceCache, objective }) {
 function priceMove(record, data) {
     const moved = (was, now) => Math.abs(now - was) > PRICE_MOVE * Math.abs(was);
     let [was, now] = [0, 0];
-    for (const { hrid, level, count = 1, coins } of record.bought) {
+    for (const { hrid, level, count = 1, coins, unit } of record.bought) {
         const isAbility = Boolean(data.abilityDetailMap?.[hrid]);
-        const price = isAbility ? booksPrice(hrid, level, data) : listedPrice(hrid, level, data);
+        // Bought since, or learned: its price no longer matters
+        if (isAbility ? booksPrice(hrid, level, data) === 0 : isHeldFor(record.build, hrid, level)) continue;
+        const price = listedPrice(isAbility ? bookOf(hrid) : hrid, isAbility ? 0 : level, data);
         if (price == null) {
             const what = isAbility ? `books for ${abilityName(hrid)}` : pieceText({ hrid, enhancementLevel: level });
             return `There is no market price for ${what} now. Search again.`;
         }
         was += coins;
-        now += price * count;
+        // By the price of one book, so that some of them bought or read since is no move of the price
+        now += isAbility ? (unit > 0 ? (coins * price) / unit : coins) : price * count;
     }
     if (moved(was, now)) {
         return `Prices moved since this search: what to buy now costs ${coinsText(now)}, not ${coinsText(was)}. Search again.`;
@@ -994,6 +1070,7 @@ export class BestBuildSection {
             if (current()) this._message = text;
             return null;
         };
+        const notWorn = setup.notWorn && !this._isWornInGame(base, setup.selfHrid);
         const STOPPED = 'Stopped. A build is only shown once it has been checked, so there is none from this search.';
 
         // Taken before anything is priced: a price set while it runs makes the answer out of date, not current
@@ -1003,7 +1080,7 @@ export class BestBuildSection {
         await yieldToBrowser();
         if (stopped()) return say(STOPPED);
 
-        const others = otherCombatLoadouts(store, setup.loadout);
+        const others = otherLoadouts(store, setup.loadout);
         const ledger = buildMoves({ base, gameData: data, mode, budget });
         await yieldToBrowser();
         if (stopped()) return say(STOPPED);
@@ -1078,8 +1155,8 @@ export class BestBuildSection {
         }
 
         const { name } = setup.loadout;
-        const [baseLabel, baseName] = !setup.notWorn
-            ? [name ? `Now (loadout ${name})` : 'Worn now', '']
+        const [baseLabel, baseName] = !notWorn
+            ? [name && !setup.edited ? `Now (loadout ${name})` : 'Worn now', '']
             : setup.edited || !name
               ? ['Set on Configure', 'the build on Configure']
               : [`Loadout ${name}`, `loadout ${name}`];
@@ -1094,7 +1171,7 @@ export class BestBuildSection {
             ironCow: isIronCowCharacter(),
             baseLabel,
             baseName,
-            notWorn: setup.notWorn,
+            notWorn,
             ending: run.ending,
             shown: run.shown,
             stoppedBy: run.stoppedBy,
@@ -1105,12 +1182,16 @@ export class BestBuildSection {
             unpricedDrops: run.unpricedDrops,
             estimatedCosts: run.estimatedCosts,
             bought,
-            sale: bought.length ? saleOf(base, run.build, others) : 0,
+            ...(bought.length ? saleOf(base, run.build, others) : NO_SALE),
             sharedWith: newPieces(base, run.build)
                 .map((piece) => ({
                     hrid: piece.hrid,
                     level: piece.enhancementLevel || 0,
-                    names: [...new Set(others.filter((o) => o.pieces.has(pieceKey(piece))).map((o) => o.name))],
+                    names: [
+                        ...new Set(
+                            others.filter((o) => o.isCombat && o.pieces.has(pieceKey(piece))).map((o) => o.name)
+                        ),
+                    ],
                 }))
                 .filter((piece) => piece.names.length),
             hourly: [...new Set([base, run.build].map((build) => this._signatureOf(build)))]
@@ -1119,6 +1200,7 @@ export class BestBuildSection {
             plan: {
                 cost: plan?.cost ?? null,
                 sale: plan?.sale ?? 0,
+                saleAtLeast: plan?.saleAtLeast ?? false,
                 priced: plan?.priced ?? false,
                 picks: starts.picks.map(({ candidate }, i) => ({
                     text: String(candidate.description || itemName(candidate.upgradeHrid)),
@@ -1190,6 +1272,30 @@ export class BestBuildSection {
                   : `the Analyze above found ${owned ? 'nothing you own' : 'nothing within the budget'} that helps.`,
             priceCache: context.priceCache,
         };
+    }
+
+    /**
+     * Whether a build that is not the one the editor was opened with is on in the game by now: the same gear, abilities,
+     * food, coffee and triggers, and nothing else about it edited.
+     */
+    _isWornInGame(base, selfHrid) {
+        const opened = this.host._editor?.getOriginalDTO?.(selfHrid);
+        const live = buildPlayerDTO();
+        if (!opened || !live) return false;
+        const { equipment, abilities, food, drinks } = base;
+        if (this._signatureOf({ ...opened, equipment, abilities, food, drinks }) !== this._signatureOf(base))
+            return false;
+        const kit = (dto) =>
+            JSON.stringify([
+                Object.entries(dto.equipment || {})
+                    .filter(([, piece]) => piece?.hrid)
+                    .map(([slot, piece]) => `${slot} ${pieceKey(piece)}`)
+                    .sort(),
+                ...[dto.abilities, dto.food, dto.drinks].map((bar) =>
+                    (bar || []).filter(Boolean).map((e) => [e.hrid, rowsKey(conditionsOf(e.hrid, e.triggers))])
+                ),
+            ]);
+        return kit(live) === kit(base);
     }
 
     /** What the figures of an answer rest on beside the build */

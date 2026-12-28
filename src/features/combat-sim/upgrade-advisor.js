@@ -4675,7 +4675,7 @@ export function sellValue(hrid, level) {
  * @returns {boolean} True when a sell price exists (a quote, a custom price or, for gear the
  *   market takes, a production cost)
  */
-function hasSalePrice(hrid, level) {
+export function hasSalePrice(hrid, level) {
     const resolved = resolveSale(hrid, level);
     return resolved?.price > 0 && !resolved.partial;
 }

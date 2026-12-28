@@ -88,6 +88,7 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
 import dataManager from '../../core/data-manager.js';
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
+import { booksPrice } from './build-moves.js';
 import {
     BEST_BUILD_INPUTS_KEY,
     BEST_BUILD_KEY,
@@ -1132,7 +1133,9 @@ describe('beside the Analyze above', () => {
         await ready();
         await search();
         expect(line('verdict')).toContain("Today's plan is the best found: the search found nothing clearly better.");
-        expect(line('plan')).toMatch(/^Today's plan: 15\.0K EXP\/h · 0\.1 deaths\/h · cost \d+ · food/);
+        expect(line('plan')).toMatch(
+            /^Today's plan: 15\.0K EXP\/h · 0\.1 deaths\/h · cost 300 \(what comes off has no sale price\) · food/
+        );
         expect(line('worn')).toContain('10.0K');
         expect(lines('change')).toEqual(['Main Hand: Mace +3 → Big Mace +3 (buy for 300)']);
         // The search beats the plan only with something the plan has not
@@ -1140,7 +1143,9 @@ describe('beside the Analyze above', () => {
         dataManager.characterItems = [...dataManager.characterItems, gloves];
         await search();
         expect(line('verdict')).toMatch(/^Better than what you have now and today's plan: /);
-        expect(line('best')).toMatch(/^Best build: 17\.0K EXP\/h · 0\.1 deaths\/h · cost 300 · /);
+        expect(line('best')).toMatch(
+            /^Best build: 17\.0K EXP\/h · 0\.1 deaths\/h · cost 300 \(what comes off has no sale price\) · /
+        );
     });
 
     test('what I own: the plan is made only of rows that cost nothing', async () => {
@@ -1608,6 +1613,142 @@ describe('prices and what else an answer rests on', () => {
         ];
         await search();
         expect(line('best')).toContain('deaths/h · cost 300 · ');
+    });
+});
+
+describe('books, the resale, and pieces bought since', () => {
+    beforeEach(async () => {
+        resetCustomPriceOverridesCache();
+        await getCustomPriceOverridesAsync();
+    });
+    afterEach(() => resetCustomPriceOverridesCache());
+    const other = (name, actionTypeHrid, ...pieces) => ({
+        id: name,
+        name,
+        actionTypeHrid,
+        equipment: pieces.map(([piece, enhancementLevel]) => ({ itemHrid: item(piece), enhancementLevel })),
+    });
+    /** Big Mace +3 for 300, and Mace +3 off */
+    const swapMace = async (over) => {
+        list('big_mace', 3, 300);
+        world.xp = { 'big_mace+3': 5000 };
+        become(over);
+        await openPanel();
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await search();
+        return line('best');
+    };
+
+    test('books are bought at the ask, at the player’s own price first, and at nothing else', async () => {
+        become();
+        const price = () => booksPrice('/abilities/war_cry', 1, CLIENT);
+        const book = `${item('war_cry')}|0`;
+        io.prices[book] = { ask: 900, bid: 10 };
+        expect(price()).toBe(900);
+        await setCustomPriceOverride(item('war_cry'), 0, 5000, null);
+        expect(price()).toBe(5000);
+        await setCustomPriceOverride(item('war_cry'), 0, null, null);
+        io.prices[book] = { ask: null, bid: 400 };
+        expect(price()).toBeNull();
+        // More than one book, and one already in the bag
+        io.prices[book] = { ask: 900, bid: 10 };
+        const many = booksPrice('/abilities/war_cry', 5, CLIENT);
+        expect(many).toBeGreaterThan(900);
+        expect(many % 900).toBe(0);
+        dataManager.characterItems = [...dataManager.characterItems, row('war_cry')];
+        expect(booksPrice('/abilities/war_cry', 5, CLIENT)).toBe(many - 900);
+        expect(price()).toBe(0);
+    });
+
+    test.each([
+        ['a skilling loadout', '/action_types/milking'],
+        ['an All Skills loadout', ''],
+    ])('what %s wears is not for sale, and is not named as combat gear', async (_what, type) => {
+        list('mace', 3, 1000);
+        io.loadouts = [other('Skilling', type, ['mace', 3])];
+        expect(await swapMace()).toContain('deaths/h · cost 300 · ');
+        // A second copy is free to go
+        expect(await swapMace({ bag: [row('mace', 3)] })).toContain('cost 300 (about 960 back');
+        expect(root().textContent).not.toContain('also worn by');
+    });
+
+    test('old gear with no price is said: "at least", or no sale price at all', async () => {
+        expect(await swapMace()).toContain('cost 300 (what comes off has no sale price) · ');
+        // The ring goes too, and has a price
+        list('ring_a', 0, 100);
+        list('ring_b', 0, 100);
+        world.xp = { 'big_mace+3': 5000, ring_b: 3000 };
+        await search();
+        expect(line('best')).toContain('cost 400 (at least 96 back if you sell what comes off) · ');
+    });
+
+    test('buying the last listed copy does not make the answer out of date', async () => {
+        await swapMace();
+        delete io.prices[`${item('big_mace')}|3`];
+        section().onShow();
+        expect(line('stale')).toContain('There is no market price for Big Mace +3 now');
+        dataManager.characterItems = [...dataManager.characterItems, row('big_mace', 3)];
+        section().onShow();
+        expect(line('stale')).toBeNull();
+    });
+
+    test('some of the books bought since are no move of the price; the price of a book is', async () => {
+        list('bonk', 0, 900);
+        world.xp = { bonk: 5000 };
+        become({ abilities: { thump: 20 } });
+        await openPanel();
+        setBudget('1M', 'xp');
+        pick('mode', 'budget');
+        await search();
+        expect(lines('change').join()).toMatch(/Bonk \(books for /);
+        dataManager.characterItems = [...dataManager.characterItems, row('bonk', 0, 100)];
+        section().onShow();
+        expect(line('stale')).toBeNull();
+        list('bonk', 0, 2000);
+        section().onShow();
+        expect(line('stale')).toContain('Prices moved since this search: what to buy now costs');
+    });
+
+    test('a plan that costs more than the budget says so first', () => {
+        const over = (plan) =>
+            answerLines(
+                keptRecord({
+                    mode: 'budget',
+                    budget: 500,
+                    ending: 'plan',
+                    shown: 'plan',
+                    plan: { cost: 900, sale: 480, saleAtLeast: false, priced: true, picks: [], note: '', ...plan },
+                })
+            ).find((each) => each.role === 'verdict').text;
+        expect(over()).toBe(
+            "Today's plan costs 900 to buy, over your budget of 500 unless you sell what comes off first. It is the best found: the search found nothing clearly better."
+        );
+        expect(over({ sale: 0 })).toMatch(/^Today's plan costs 900 to buy, over your budget of 500\. It is/);
+        expect(over({ cost: 500 })).toMatch(/^Today's plan is the best found/);
+    });
+
+    test('a build put on in the game after Load, with no Reset to Me, is what the player wears', async () => {
+        become({ bag: [row('gloves')] });
+        world.xp = { gloves: 4000 };
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        press('load');
+        const worn = [
+            ...dataManager.characterItems.filter((held) => held.itemHrid !== item('gloves')),
+            row('gloves', 0, 1, 'hands'),
+        ];
+        dataManager.characterItems = worn;
+        dataManager.characterEquipment = new Map(
+            worn
+                .filter((held) => !held.itemLocationHrid.endsWith('/inventory'))
+                .map((held) => [held.itemLocationHrid, held])
+        );
+        await search();
+        expect(message()).toBeNull();
+        expect(line('verdict')).toBe('Keep what you have: nothing clearly better was found.');
+        expect(line('worn')).toContain('Worn now: 14.0K');
     });
 });
 

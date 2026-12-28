@@ -37,7 +37,7 @@ import {
     abilitySlotUnlocks,
     applyCandidateToDTO,
     buildOtherLoadoutClaims,
-    calculateUpgradeCost,
+    explainUpgradeCost,
     drinkCapacity,
     generateCandidates,
     generateDrinkCandidates,
@@ -160,8 +160,12 @@ export function listedPrice(hrid, level, gameData) {
     return getCustomPrice(hrid, level, 'buy') ?? prices.ask;
 }
 
+/** The book an ability is read from */
+export const bookOf = (abilityHrid) => abilityHrid.replace('/abilities/', '/items/');
+
 /**
- * Coins for the books that bring an ability to a level, by the advisor's own ability cost.
+ * Coins for the books that bring an ability to a level: as many as the advisor counts, at the price gear is bought
+ * at (`listedPrice`), not at the advisor's own figure, which is halfway between the offers to buy and to sell.
  * @param {string} hrid - Ability
  * @param {number} level - Level wanted
  * @param {Object} gameData - Game data payload
@@ -170,7 +174,11 @@ export function listedPrice(hrid, level, gameData) {
  */
 export function booksPrice(hrid, level, gameData, isSelf = true) {
     const row = { type: 'ability_swap', slot: 'ability_1', upgradeHrid: hrid, upgradeLevel: level };
-    return calculateUpgradeCost(row, gameData, isSelf) ?? null;
+    const books = explainUpgradeCost(row, gameData, isSelf)?.books?.books;
+    if (!Number.isFinite(books)) return null;
+    if (books <= 0) return 0;
+    const price = listedPrice(bookOf(hrid), 0, gameData);
+    return price == null ? null : price * books;
 }
 
 /**
@@ -289,7 +297,7 @@ export function buildMoves({
     const startAbilityLevel = (hrid) =>
         (start.abilities || []).reduce((top, a) => (a?.hrid === hrid ? Math.max(top, a.level || 0) : top), 0);
 
-    /** Coins for an ability's books by the advisor's own ability cost, 0 when held at the level, null unknown */
+    /** Coins for an ability's books at the books' listed price, 0 when held at the level, null unknown */
     const abilityCost = (hrid, level) => {
         if (startAbilityLevel(hrid) >= level || ownedAbilityLevel(hrid, isSelf) >= level) return 0;
         if (!canBuy) return null;
@@ -341,7 +349,8 @@ export function buildMoves({
             if (price == null) unpriced.push(`${ability.hrid}@${ability.level || 0}`);
             else if (price > 0) {
                 coins += price;
-                lines.push({ hrid: ability.hrid, level: ability.level, count: 1, coins: price });
+                const unit = listedPrice(bookOf(ability.hrid), 0, gameData);
+                lines.push({ hrid: ability.hrid, level: ability.level, count: 1, coins: price, unit });
             }
         }
 
