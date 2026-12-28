@@ -407,6 +407,8 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isDungeonFilterManual = true;
+                this.state.noteHandPick();
+                this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -422,6 +424,8 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isTierFilterManual = true;
+                this.state.noteHandPick();
+                this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -434,6 +438,8 @@ class DungeonTrackerUIInteractions {
         if (filterTeamSelect) {
             filterTeamSelect.addEventListener('change', (e) => {
                 this.state.filterTeam = e.target.value;
+                this.state.isTeamFilterManual = true;
+                this.state.noteHandPick();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -457,6 +463,21 @@ class DungeonTrackerUIInteractions {
                 if (this.callbacks.onUpdateChart) this.callbacks.onUpdateChart();
             });
         }
+    }
+
+    /** After a hand-picked dungeon or tier, move an auto Team with it and show it in its dropdown */
+    syncAutoTeam() {
+        if (!this.state.applyAutoTeam()) return;
+        const select = this.container.querySelector('#mwi-dt-filter-team');
+        if (!select) return;
+        const team = this.state.filterTeam;
+        if (![...select.options].some((option) => option.value === team)) {
+            const option = document.createElement('option');
+            option.value = team;
+            option.textContent = team;
+            select.add(option);
+        }
+        select.value = team;
     }
 
     /**
@@ -602,7 +623,8 @@ class DungeonTrackerUIInteractions {
 
         // The live dungeon acts as a filter the player did not have to set
         const filterDungeon = liveDungeon || state.filterDungeon || 'all';
-        const filterTeam = state.filterTeam || 'all';
+        // An automatic team narrows nothing here, as in the header: it may have no runs to mark
+        const filterTeam = (state.isTeamFilterManual && state.filterTeam) || 'all';
         const filterTier = state.filterTier || 'all';
         const narrowed = filterDungeon !== 'all' || filterTeam !== 'all' || filterTier !== 'all';
 

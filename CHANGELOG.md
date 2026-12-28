@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dungeon Tracker filters follow your run
+
+Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
+
 ### Switch between your Combat Sim runs
 
 With two or more runs saved, the top of Results has a "Showing" list and ‹ › arrows to move between them. The "Other runs" rows under Comparison open too, and your baseline stays where it is.

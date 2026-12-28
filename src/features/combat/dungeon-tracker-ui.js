@@ -823,8 +823,8 @@ class DungeonTrackerUI {
     }
 
     /**
-     * Point the Dungeon/Tier history filters at this run, unless the player
-     * chose one by hand (`state.autoScopeToRun` makes that call), and sync the
+     * Point the Dungeon/Tier/Team history filters at this run
+     * (`state.autoScopeToRun` decides what a hand pick keeps), and sync the
      * change into the dropdowns, the "Filtered" chip and storage. Called from a
      * live run's 1 Hz tick, from the page-load "waiting for next wave" card and
      * from the gap between two runs of a repeating dungeon — everywhere the
@@ -834,12 +834,16 @@ class DungeonTrackerUI {
      * a value, so repeat calls for the same run do nothing.
      * @param {string|null|undefined} dungeonName - The run's dungeon name
      * @param {number|string|null|undefined} tier - The run's tier
+     * @param {string|null} [teamKey] - The run's team; omitted by the pending and between-runs cards
+     * @returns {boolean} True if a filter's value moved, so what is listed by it is out of date
      */
-    syncFilterScope(dungeonName, tier) {
+    syncFilterScope(dungeonName, tier, teamKey = null) {
         // 'Unknown' is the placeholder used before the dungeon is resolved — not
         // a dungeon to scope to
-        if (!this.container || !dungeonName || dungeonName === 'Unknown') return;
-        if (!this.state.autoScopeToRun(dungeonName, tier)) return;
+        if (!this.container || !dungeonName || dungeonName === 'Unknown') return false;
+        const values = () => [this.state.filterDungeon, this.state.filterTier, this.state.filterTeam].join('|');
+        const before = values();
+        if (!this.state.autoScopeToRun(dungeonName, tier, teamKey)) return false;
 
         const ensureOptionAndSelect = (selectEl, value, label) => {
             if (!selectEl) return;
@@ -861,13 +865,21 @@ class DungeonTrackerUI {
             this.state.filterTier,
             `T${this.state.filterTier}`
         );
+        ensureOptionAndSelect(
+            this.container.querySelector('#mwi-dt-filter-team'),
+            this.state.filterTeam,
+            this.state.filterTeam
+        );
 
         this.state.save();
         this.interactions?.updateFilterIndicator?.();
+        // Only the remembered run or a manual flag moved: nothing drawn depends on those
+        if (values() === before) return false;
         // Mirror the dropdown listeners' manual-change path: the scope actually
         // moved, so the expanded chart (still showing the previous dungeon/tier)
         // needs the same redraw a hand-picked filter change gets.
         this.updateChart();
+        return true;
     }
 
     /**
@@ -889,9 +901,8 @@ class DungeonTrackerUI {
         const ticket = captureOwner(this);
         const character = currentCharacter();
 
-        // Default the history filters to this run's dungeon+tier before drawing
-        // anything below, unless the player picked one by hand
-        this.syncFilterScope(run.dungeonName, run.tier);
+        // Point the history filters at this run before drawing anything below
+        const scopeMoved = this.syncFilterScope(run.dungeonName, run.tier, run.teamKey);
 
         // Update dungeon name and tier
         const dungeonName = this.container.querySelector('#mwi-dt-dungeon-name');
@@ -1004,6 +1015,8 @@ class DungeonTrackerUI {
         // Stored history only changes on completion/backfill/delete/filter change, so skip
         // the IndexedDB read and run-list DOM rebuild on the 1 Hz tick
         if (!refreshHistory) {
+            // The list is filtered by what just moved, and no tracker event may follow to redraw it
+            if (scopeMoved) await this.updateRunHistory(ticket, character);
             return;
         }
 
@@ -1043,7 +1056,8 @@ class DungeonTrackerUI {
      * @param {{dungeonName: string, tier: number|null}|null} [liveScope] - The dungeon+tier the
      *   panel is showing, when it is a run's. Defaults to the tracker's current or pending run.
      *   With one, Last/Avg/Runs and the stats grid are the player's own runs of that dungeon and
-     *   tier whatever the Dungeon/Tier/Team filters say; without, the filters decide.
+     *   tier whatever the Dungeon/Tier/Team filters say; without, the filters decide, except that
+     *   only a hand-picked Team narrows these figures.
      * @returns {Promise<{allRuns: Array<Object>, averageLimits: Object}|null>} What was read,
      *   or null when a character switch tore the panel down mid-read
      */
@@ -1098,8 +1112,8 @@ class DungeonTrackerUI {
                 attempts = attempts.filter((r) => String(r.tier) === this.state.filterTier);
             }
 
-            // Apply team filter
-            if (this.state.filterTeam !== 'all') {
+            // A team the filters took from the last run narrows the list and chart, not these figures
+            if (this.state.filterTeam !== 'all' && this.state.isTeamFilterManual) {
                 attempts = attempts.filter((r) => r.teamKey === this.state.filterTeam);
             }
         }
@@ -1438,6 +1452,7 @@ class DungeonTrackerUI {
      */
     async updateRunHistory(ticket = captureOwner(this), character = currentCharacter()) {
         await this.history.update(this.container);
+        if (!stillOurs(ticket)) return;
         // A stale filter reset to 'all' while the list was built: everything else
         // that reads the filters was drawn before that, so bring it level and save
         if (!this.history.consumeFilterReset?.()) return;
@@ -1458,35 +1473,30 @@ class DungeonTrackerUI {
     }
 
     /**
-     * Refresh the run list plus filter-dependent stats (full update when a run is active)
+     * Refresh the run list plus the header's filter-dependent stats, in a run or between runs
      */
     async refreshHistoryAndStats() {
         const currentRun = dungeonTracker.getCurrentRun();
         if (currentRun) {
             await this.update(currentRun);
-        } else {
-            await this.updateRunHistory();
+            return;
         }
+        const ticket = captureOwner(this);
+        const character = currentCharacter();
+        await this.updateRunHistory(ticket, character);
+        if (!stillOurs(ticket)) return;
+        // updateRunHistory redraws these only when it reset a stale filter, and a picked filter narrows them too
+        await this.drawHistoryStats(ticket, character);
     }
 
     /**
-     * Refresh after a delete or a JSON backup import: the run list, and —
-     * unconditionally — the header's Last/Avg/Runs figures and an open chart.
-     *
-     * `refreshHistoryAndStats()` alone is not enough here. With a run active
-     * it calls `update()`, which always redraws those; but with none active
-     * it calls `updateRunHistory()`, which only redraws them when rebuilding
-     * the list also reset a stale dungeon/tier/team filter — which a delete or
-     * an import usually does not. Left to `refreshHistoryAndStats()` alone, the
-     * list below would show the change while the header above and any open
-     * chart kept showing whatever they held before it.
+     * Refresh after a delete or a JSON backup import: the run list, the header's Last/Avg/Runs figures
+     * and an open chart, with or without a run active.
      * @returns {Promise<void>}
      */
     async refreshAfterStoredRunsChange() {
-        await this.refreshHistoryAndStats();
         const ticket = captureOwner(this);
-        if (!stillOurs(ticket)) return;
-        await this.drawHistoryStats(ticket, currentCharacter());
+        await this.refreshHistoryAndStats();
         if (!stillOurs(ticket)) return;
         await this.updateChart();
     }
@@ -1583,6 +1593,8 @@ class DungeonTrackerUI {
         if (!this.container) return;
         const ticket = captureOwner(this);
         const character = currentCharacter();
+        // No run is on screen, so a pick made now is not one made before its team was known
+        this.state.runTeamUnknown = false;
 
         const setText = (selector, text) => {
             const element = this.container.querySelector(selector);
