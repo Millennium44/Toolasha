@@ -64,7 +64,13 @@ vi.mock('../../utils/liquidity-cap.js', async (importOriginal) => ({
     capProfitRate: async ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
-    default: { whenReady: async () => true, onUpdate: () => {}, offUpdate: () => {}, getAll: () => [] },
+    default: {
+        whenReady: async () => true,
+        onUpdate: () => {},
+        offUpdate: () => {},
+        getAll: () => [],
+        getAllSnapshots: () => [],
+    },
 }));
 vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -929,15 +935,69 @@ describe('in the Combat Sim panel', () => {
         }
     );
 
-    test('closing the panel stops the search, keeping what it found', async () => {
+    test('closing the panel leaves the search running, and reopening shows its progress and then its answer', async () => {
         const hold = holdSimulations();
+        combatSimUI.show();
         press('find');
         await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         combatSimUI.hide();
+        expect(tab.isBusy()).toBe(true);
+        expect(signals.some((signal) => signal.aborted)).toBe(false);
+        combatSimUI.show();
+        expect(q('[data-action="stop"]').style.display).toBe('');
+        expect(q('[data-progress]').textContent).not.toBe('');
+        combatSimUI.hide();
         hold.release();
         await finished();
-        expect(signals.every((signal) => signal.aborted)).toBe(true);
-        expect(q('[data-status="stopped"]')).not.toBeNull();
+        combatSimUI.show();
+        expect(q('[data-status]')).toBeNull();
+        expect(all('[data-stage]').length).toBeGreaterThan(0);
+    });
+
+    test('reopening on the Route tab says what is being fought now', () => {
+        combatSimUI.show();
+        expect(q('[data-compare]').textContent).toContain('Alpha T0');
+        combatSimUI.hide();
+        actions = fighting('gamma', 2);
+        combatSimUI.show();
+        expect(q('[data-compare]').textContent).toBe('Compare with: Gamma T2, where you fight now.');
+    });
+
+    test('a charm the budget holds alone, but not after the one bought first, is listed as left out', async () => {
+        for (const [name, level] of [
+            ['advanced_attack_charm', 5],
+            ['expert_attack_charm', 5],
+        ]) {
+            io.market[item(name)] = { [level]: {} };
+            io.prices[`${item(name)}|${level}`] = { ask: 900_000, bid: 800_000 };
+        }
+        use(account({ worn: piece('basic_attack_charm'), coins: 9_000_000 }));
+        set('level', '90');
+        set('budget', '1M');
+        await find();
+        expect(all('[data-buy]').map((line) => line.textContent)).toEqual([
+            expect.stringContaining('Buy Advanced Attack Charm +5'),
+        ]);
+        expect(q('[data-charms-left]').textContent).toContain(
+            'Expert Attack Charm +5: costs 900.0K, more than your charm budget has left after the charms bought first'
+        );
+    });
+
+    test.each([
+        ['nothing new', {}, null],
+        ['past the first part', { attack: 72 }, 'You have leveled past the first part: find it again.'],
+        ['at the goal', { attack: 80 }, 'You have reached the goal since this route was found.'],
+    ])('levels gained since the route was found: %s', async (_name, levels, said) => {
+        // Beta is the quicker zone only below 70, so the way has two parts
+        world.beta = ({ levels: at }) => ({ xp: at.attack < 70 ? 300_000 : 50_000, hides: 10 });
+        use(account({ worn: piece('basic_attack_charm'), takenAt: Date.now() }));
+        set('level', '80');
+        await find();
+        expect(all('[data-stage]').length).toBeGreaterThan(1);
+        use(account({ worn: piece('basic_attack_charm'), takenAt: Date.now(), levels }));
+        document.querySelector('#mwi-csim-tab-results').click();
+        document.querySelector('#mwi-csim-tab-route').click();
+        expect(q('[data-age]')?.textContent ?? null).toBe(said);
     });
 
     test('teardown of the feature lets the run and the tab go', async () => {

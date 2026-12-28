@@ -777,6 +777,17 @@ describe('charms', () => {
         expect(why(saver, 'advanced_attack_charm')).toBe('not_bought');
     });
 
+    test('one the budget holds alone, but not after an earlier purchase, is named too', async () => {
+        offer('advanced_attack_charm', 5, 900_000);
+        offer('expert_attack_charm', 5, 900_000);
+        const state = account({ coins: 9_000_000 });
+        const result = await route(state, attackTo(90, { charms: undefined, charmBudget: 1_000_000 }));
+        const expert = result.notOffered.charms.filter((each) => each.itemHrid === item('expert_attack_charm'));
+        expect(expert).toEqual([{ ...piece('expert_attack_charm', 5), why: 'budget', after: true, cost: 900_000 }]);
+        const both = await route(state, attackTo(90, { charms: undefined, charmBudget: 2_000_000 }));
+        expect(both.notOffered.charms.filter((each) => each.after)).toEqual([]);
+    });
+
     test('a charm over the budget is not bought and says so; no budget given is all the coins', async () => {
         offer('advanced_attack_charm', 5, 900_000);
         const state = account({ coins: 9_000_000 });
@@ -1003,7 +1014,19 @@ describe('what the route rests on', () => {
             stale: false,
             otherGear: false,
             otherCharacter: false,
+            passed: null,
         });
+        expect(routeAge(result, account({ level: 66 }), state.takenAt).passed).toBe('goal');
+        const two = { ...result, stages: [{ ...result.stages[0], toLevel: 63 }] };
+        expect(routeAge(two, later, state.takenAt).passed).toBe('first');
+        // A part of a combat-level way that starts and ends on one level is past when what it raises is
+        const combat = {
+            basis: result.basis,
+            goal: { combatLevel: 200 },
+            stages: [{ fromLevel: 1, toLevel: 1, from: { [skill('attack')]: 60 }, to: { [skill('attack')]: 64 } }],
+        };
+        expect(routeAge(combat, later, state.takenAt).passed).toBeNull();
+        expect(routeAge(combat, account({ level: 64 }), state.takenAt).passed).toBe('first');
         expect(routeAge(result, later, state.takenAt + 7 * 24 * hour).stale).toBe(true);
         expect(routeAge(result, account({ worn: piece('basic_attack_charm') }), state.takenAt).otherGear).toBe(true);
         expect(routeAge(result, { ...later, characterId: 8 }, state.takenAt).otherCharacter).toBe(true);

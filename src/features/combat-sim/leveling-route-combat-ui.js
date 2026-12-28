@@ -9,7 +9,7 @@
  * - Always the character being played, never the players loaded on Configure.
  * - One run at a time in the whole panel: it refuses while anything else runs, and {@link CombatRouteTab#refuses}
  *   refuses the panel's other runs while it does.
- * - Its own AbortController stops it: Stop, closing the panel, teardown and a character switch.
+ * - Its own AbortController stops it: Stop, teardown and a character switch. Closing the panel leaves it running.
  * - The answer is kept while the panel is open, never saved. The inputs are saved per character, on this device only.
  * - Names from game data are set as text.
  */
@@ -208,8 +208,14 @@ export function statusText(route) {
 }
 
 const WHY_NOT = {
-    budget: ({ cost }) => `costs ${coinsText(cost)}, over your charm budget`,
-    coins: ({ cost }) => `costs ${coinsText(cost)}, more than your coins`,
+    budget: ({ cost, after }) =>
+        after
+            ? `costs ${coinsText(cost)}, more than your charm budget has left after the charms bought first`
+            : `costs ${coinsText(cost)}, over your charm budget`,
+    coins: ({ cost, after }) =>
+        after
+            ? `costs ${coinsText(cost)}, more than your coins after the charms bought first`
+            : `costs ${coinsText(cost)}, more than your coins`,
     level: () => 'your levels do not allow it',
     no_price: () => 'no price',
     not_bought: ({ cost }) => `costs ${coinsText(cost)}; a most-coins route buys no charm`,
@@ -708,9 +714,11 @@ export class CombatRouteTab {
         if (!state) return '';
         const age = routeAge(route, state);
         if (age.otherCharacter) return 'This route belongs to another character: find it again.';
+        if (age.passed === 'goal') return 'You have reached the goal since this route was found.';
         if (age.otherGear) {
             return 'Your gear, food, abilities, rooms or buffs changed since this was found: find it again.';
         }
+        if (age.passed === 'first') return 'You have leveled past the first part: find it again.';
         return age.stale ? 'This route is more than a week old: find it again.' : '';
     }
 

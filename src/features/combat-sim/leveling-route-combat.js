@@ -151,6 +151,8 @@ function walkPath({ xp, goal, charms, table, budget }, weights) {
     const held = charms.filter((charm) => charm.cost === 0);
     let sale = charms.filter((charm) => charm.cost > 0);
     let left = budget;
+    /** Charms that would have gone on, had the ones bought before them not taken the money */
+    const short = new Set();
     let now = { ...xp };
     let levels = levelsOf(now, table);
     /** What an hour's worth of fighting adds to the goal in this charm, from where the skills stand */
@@ -178,6 +180,8 @@ function walkPath({ xp, goal, charms, table, budget }, weights) {
             pick = { charm, value: worth(charm) };
         }
         if (!pick) return null;
+        const missed = best(sale.filter((each) => each.cost > left && each.cost <= budget && meets(each, levels)));
+        if (missed && missed.value >= pick.value * (1 + BUY_GAIN)) short.add(missed.charm);
         const { charm } = pick;
         // To the next whole level of the skill this charm moves the goal with
         const [main] = Object.keys(weights)
@@ -194,7 +198,7 @@ function walkPath({ xp, goal, charms, table, budget }, weights) {
         levels = levelsOf(now, table);
         slices.push({ charm, fightXp, from, to: now });
     }
-    return { slices, fightXp: slices.reduce((sum, slice) => sum + slice.fightXp, 0) };
+    return { slices, fightXp: slices.reduce((sum, slice) => sum + slice.fightXp, 0), short: [...short] };
 }
 
 /**
@@ -1122,8 +1126,11 @@ function charmLine(charm, picks, { goal, table, charms }) {
     return { piece, owned, worn, cost, fromLevel: levels(mine[0]), savesHours };
 }
 
-/** Charms on sale the route does without because the coins, the player's budget or the levels are not there */
-function outOfReach(charms, { slices }, coins, spend, table) {
+/**
+ * Charms on sale the route does without because the coins, the player's budget or the levels are not there. `after`:
+ * the money holds it alone, but not beside what was bought first.
+ */
+function outOfReach(charms, { slices, short }, coins, spend, table) {
     const levels = levelsOf(slices.at(-1).to, table);
     const used = new Set(slices.map(({ charm }) => charm.piece?.itemHrid));
     const cheapest = new Map();
@@ -1140,7 +1147,10 @@ function outOfReach(charms, { slices }, coins, spend, table) {
               : charm.cost > spend
                 ? 'budget'
                 : null;
-        return why ? [{ ...charm.piece, why, cost: charm.cost }] : [];
+        if (why) return [{ ...charm.piece, why, cost: charm.cost }];
+        const missed = short.find((each) => each.piece.itemHrid === charm.piece.itemHrid);
+        if (!missed) return [];
+        return [{ ...missed.piece, why: spend < coins ? 'budget' : 'coins', after: true, cost: missed.cost }];
     });
 }
 
@@ -1162,21 +1172,41 @@ const routeBasis = (state) => ({
 });
 
 /**
+ * Whether the character is past the goal, or past the first stage, of a route
+ */
+function passedOf({ goal, stages }, state) {
+    const first = stages?.[0];
+    if (!first) return null;
+    const level = (name) => state.skills[`/skills/${name}`]?.level || 1;
+    const now = goal.skillHrid
+        ? state.skills[goal.skillHrid]?.level || 1
+        : combatLevel(Object.fromEntries(COMBAT_SKILLS.map((name) => [name, level(name)]))).level;
+    if (now >= (goal.level ?? goal.combatLevel)) return 'goal';
+    if (first.toLevel > first.fromLevel) return now >= first.toLevel ? 'first' : null;
+    // A stretch of a combat-level way that starts and ends on one level: what it raises says whether it is done
+    const raised = Object.keys(first.to).filter((hrid) => first.to[hrid] > first.from[hrid]);
+    return raised.length && raised.every((hrid) => state.skills[hrid]?.level >= first.to[hrid]) ? 'first' : null;
+}
+
+/**
  * Whether a route still speaks of this character.
  * @param {Object} route - From {@link combatRoute}
  * @param {AccountState} state - The character now
  * @param {number} [now] - Epoch ms
- * @returns {{ageMs: number, stale: boolean, otherGear: boolean, otherCharacter: boolean}} `stale`: a week old or more.
+ * @returns {{ageMs: number, stale: boolean, otherGear: boolean, otherCharacter: boolean,
+ *   passed: 'goal'|'first'|null}} `passed`: the levels are at the goal, or past the first stage. `stale`: a week old or more.
  *   `otherGear`: gear, food, abilities, rooms or buffs are not those it was worked out with; levels are expected to
  *   move
  */
-export function routeAge({ basis }, state, now = Date.now()) {
+export function routeAge(route, state, now = Date.now()) {
+    const { basis } = route;
     const ageMs = Math.max(0, now - basis.takenAt);
     return {
         ageMs,
         stale: ageMs >= STALE_AFTER_MS,
         otherGear: basis.gear !== gearKey(state),
         otherCharacter: String(basis.characterId) !== String(state.characterId),
+        passed: passedOf(route, state),
     };
 }
 

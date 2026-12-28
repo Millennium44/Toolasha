@@ -13610,6 +13610,8 @@ class CombatSimUI {
         // The breakpoint is only watched while the panel is up; a window resized while it was closed is caught up here
         this._watchNarrowWindow();
         this._redrawForViewChange();
+        // What is fought and what has been leveled may have changed while the panel was closed
+        if (this._activeMainTab === 'route') this._routeTab?.onShow();
         this.populateZones();
         if (!this._editor.isInitialized()) {
             this._editor.initEditor();
@@ -13627,7 +13629,6 @@ class CombatSimUI {
         if (!this.panel) return;
         if (remember) saveOpenState(GEOMETRY_KEY, false);
         this.panel.style.display = 'none';
-        this._routeTab?.stop();
         this._stopIconRefresh?.();
         this._stopIconRefresh = null;
         this._unwatchNarrowWindow();
