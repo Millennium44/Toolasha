@@ -119,7 +119,7 @@ import {
     trialMaxxingIntroBox,
     unfollowTrialMaxxingIntro,
 } from '../../utils/trialmaxxing-dom.js';
-import { GAME_COLORS } from '../../utils/game-look.js';
+import { GAME_COLORS, GAME_TILE_CSS, gameButtonCss } from '../../utils/game-look.js';
 import { approxEta, formatEta } from '../../utils/progress-eta.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
@@ -5045,7 +5045,7 @@ class GuildTrials {
                     style: stackedReadout
                         ? 'position:static; box-sizing:border-box; flex:none; width:100%; max-width:100%; ' +
                           'min-width:0; align-self:stretch; clear:none; margin:4px 0 0; ' +
-                          'background:rgba(0,0,0,0.25); border-radius:6px; font-size:11px; line-height:1.3;' +
+                          `${GAME_TILE_CSS} font-size:11px; line-height:1.3;` +
                           (fightGrid && !phoneFight ? 'grid-column:1 / -1; grid-row:auto; justify-self:stretch;' : '') +
                           (phoneFight
                               ? 'display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:14px; ' +
@@ -5056,7 +5056,7 @@ class GuildTrials {
                                   'padding:4px 12px;')
                         : 'position:static; display:block; box-sizing:border-box; clear:both; ' +
                           'min-width:min(260px, 100%); max-width:520px; margin:6px 0 8px; padding:6px 10px; ' +
-                          'background:rgba(0,0,0,0.25); border-radius:6px; font-size:11px; line-height:1.6;',
+                          `${GAME_TILE_CSS} font-size:11px; line-height:1.6;`,
                     place: (block) => placeTrialBlock(root, tile.element, block, tile.name),
                 });
             }
@@ -6115,8 +6115,7 @@ class GuildTrials {
             style:
                 'display:flex; flex-wrap:wrap; align-items:center; column-gap:18px; row-gap:2px;' +
                 (collapsed ? 'margin:2px 0; padding:2px 10px;' : 'margin:8px 0 4px; padding:5px 12px;') +
-                'background:rgba(0,0,0,0.25);' +
-                'border-radius:6px; font-size:12px; line-height:1.5;' +
+                `${GAME_TILE_CSS} font-size:12px; line-height:1.5;` +
                 this._besideIntroStyle(root),
             place: (block) => {
                 // Under the game's own status row when there is one. Otherwise
@@ -6269,8 +6268,8 @@ class GuildTrials {
             html: rows.join(''),
             style:
                 'clear:both; min-width:min(260px, 100%); max-width:520px;' +
-                'margin:8px 0 4px; padding:6px 10px; background:rgba(0,0,0,0.25);' +
-                'border-radius:6px; font-size:11px; line-height:1.6;',
+                'margin:8px 0 4px; padding:6px 10px;' +
+                `${GAME_TILE_CSS} font-size:11px; line-height:1.6;`,
             place: (block) => root.insertAdjacentElement('beforeend', block),
         });
         return true;
@@ -6522,9 +6521,7 @@ class GuildTrials {
         this._placeBlock(root, 'trial-history', {
             html,
             onBuild: (block) => this._wireFolds(block, root),
-            style:
-                'margin:8px 0 4px; padding:8px 12px; background:rgba(0,0,0,0.25);' +
-                'border-radius:6px; font-size:12px; line-height:1.7;',
+            style: `margin:8px 0 4px; padding:8px 12px; ${GAME_TILE_CSS} font-size:12px; line-height:1.7;`,
             place: (block) => root.insertAdjacentElement('beforeend', block),
             // Its home is after the game's own content. The weekly reset rebuilds the tab and puts the game's nodes
             // back after it, which left the history at the top of the page: anything of the game's following it
@@ -6552,10 +6549,9 @@ class GuildTrials {
      */
     _controlsHTML() {
         const recording = guildTrialRecorder.recording;
-        const button = (action, label, color, title) =>
+        const button = (action, label, title, css = gameButtonCss()) =>
             `<button data-action="${action}" title="${title.replace(/"/g, '&quot;')}" ` +
-            `style="flex:1 1 auto; cursor:pointer; padding:3px 8px; border-radius:4px; font-size:11px;` +
-            `border:1px solid ${color}66; background:transparent; color:${color};">${label}</button>`;
+            `style="${css} flex:1 1 auto; padding:4px 8px; font-size:11px;">${label}</button>`;
 
         // How good the recording is, not just that there is one. Only the
         // quality fields ride in the title, never the event count: this markup
@@ -6569,19 +6565,18 @@ class GuildTrials {
             button(
                 'record',
                 recording ? '■ Stop recording' : '● Record trial',
-                recording ? WARN : GOOD,
                 recording
                     ? 'Stop the session and write it down. The export keeps it either way.'
                     : 'Start a session now. One starts by itself when a trial fight or a live reading is seen, ' +
-                          'unless that is switched off in settings.'
+                          'unless that is switched off in settings.',
+                gameButtonCss('quiet', recording ? WARN : GOOD)
             ) +
-            button('export', '⤓ Export', ACCENT, 'Download everything captured this week as one JSON file.') +
+            button('export', '⤓ Export', 'Download everything captured this week as one JSON file.') +
             // The captured inputs feed only the Trial Simulator, so the helper is offered with it
             (config.getSetting('guildTrialSim') === true
                 ? button(
                       'capture-inputs',
                       'Capture inputs',
-                      ACCENT,
                       'Collect trial loadouts and profiles for combat and skilling, one click at a time.'
                   )
                 : '') +
@@ -6589,28 +6584,24 @@ class GuildTrials {
                 ? button(
                       'trace',
                       '⤓ Trace',
-                      ACCENT,
                       'Download the raw trial combat stream captured this session as gzipped NDJSON. Large.' +
                           (traceQuality ? `\n\n${traceQuality}` : '')
                   )
                 : '') +
-            button('scoreboard', 'Per-player', ACCENT, 'Damage and healing per player, ranked.') +
+            button('scoreboard', 'Per-player', 'Damage and healing per player, ranked.') +
             button(
                 'abilities',
                 'Abilities',
-                ACCENT,
                 'Each participant’s equipped abilities and party-wide aura coverage, captured one Battle Info at a time.'
             ) +
             button(
                 'roster',
                 'Roster',
-                ACCENT,
                 'Open the guild roster — each member’s share of the week’s XP and who has gone quiet.'
             ) +
             button(
                 'ledger',
                 'Ledger',
-                ACCENT,
                 'Attendance, contribution shares and attribution accuracy across the archived trial cycles.'
             ) +
             '</div>'

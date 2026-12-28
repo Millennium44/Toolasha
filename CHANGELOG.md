@@ -18,6 +18,10 @@ With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts
 
 With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
 
+### Guild Trials boxes match the game
+
+The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green.
+
 ### Combat Sim says Current Gear after Reset to Me
 
 After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.

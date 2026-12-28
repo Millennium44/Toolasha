@@ -4861,6 +4861,32 @@ describe('the panel, end to end', () => {
         expect(game.recorder.adopting).toBe(false);
     });
 
+    test('the boxes and buttons on the tab wear the look of the game’s own tiles', async () => {
+        await trialsFeature.initialize();
+        const root = buildTab([{ name: 'Milking', level: 130, bar: '0 / 65,280' }]);
+        fire(root);
+
+        const boxes = [...root.querySelectorAll('[data-mwi-block]')];
+        expect(boxes.map((box) => box.dataset.mwiBlock)).toContain('payout');
+        for (const box of boxes) {
+            expect(box.style.background, box.dataset.mwiBlock).toContain('--color-midnight-500');
+            expect(box.style.borderRadius, box.dataset.mwiBlock).toContain('--radius-sm');
+        }
+
+        const buttons = [...root.querySelectorAll('[data-mwi-controls] button')];
+        expect(buttons.length).toBeGreaterThan(3);
+        for (const button of buttons) {
+            const name = button.dataset.action;
+            // The game's own blue, but its darker one under Record's green, which the brighter would drown
+            const fill = name === 'record' ? '--color-space-800' : '--color-primary';
+            expect(button.style.background, name).toContain(fill);
+            expect(button.getAttribute('style'), name).toContain('border:0');
+            // Record stays green; every other label is the game's own text color
+            if (name === 'record') expect(button.style.color).toBe('#4ade80');
+            else expect(button.style.color, name).toContain('--color-text-dark-mode');
+        }
+    });
+
     test('guild adoption starts from the socket while the Guild panel is closed', async () => {
         trialsFeature.cleanup();
         game.characterId = 111;
