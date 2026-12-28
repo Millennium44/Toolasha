@@ -463,6 +463,29 @@ describe('Order', () => {
         expect(new Set(queue).size).toBe(queue.length);
     });
 
+    test('short of shrouds, the chests come first only while the torches last for every room', async () => {
+        const rooms = floor();
+        rooms[1][3] = fight(UNCLEARABLE);
+        settings.map.set('labyrinthPathOrder', 'chests');
+        mount(rooms);
+        // One shroud short; eight rooms to enter, five of them on the way out
+        Object.assign(labyrinthClearRate._labyrinth, { shroudCount: 0, torchCount: 8 });
+        await labyrinthClearRate.runPathCalculation();
+        expect(route()).toEqual([...CHEST, ...OUT]);
+        expect(q('status').textContent).not.toContain('way out first');
+
+        labyrinthClearRate._labyrinth.torchCount = 7;
+        await labyrinthClearRate.runPathCalculation();
+        expect(route()).toEqual([...OUT, ...CHEST]);
+        expect(q('status').textContent).toContain('way out first: torches may run out');
+
+        // Nothing to say to a player who takes the way out first anyway
+        pick(SUFFIX, 'exit');
+        await settled();
+        expect(route()).toEqual([...OUT, ...CHEST]);
+        expect(q('status').textContent).not.toContain('way out first');
+    });
+
     test('with no route on screen it is only saved', () => {
         mount(floor());
         pick(SUFFIX, 'chests');

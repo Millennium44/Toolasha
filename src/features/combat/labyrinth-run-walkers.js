@@ -379,7 +379,8 @@ function refreshRoute(ctx, notes, skipping) {
         return;
     }
     const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour, opts.order);
+    const first = path.budget?.wayOutFirst ? 'exit' : opts.order;
+    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour, first);
     drawn.shrouds = drawn.order.filter(
         (idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance
     );

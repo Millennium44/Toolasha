@@ -1141,7 +1141,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  *
  * - Short on shrouds: unchanged, with `budget.shroudsShort`. The planner already spends the fewest
  *   shrouds any way out allows, so no route fits; most of such a shortfall is shrouds assumed for
- *   unrevealed rooms under the ? mode, which a reveal can still save, so the route stays drawn.
+ *   unrevealed rooms under the ? mode, which a reveal can still save, so the route stays drawn. It is not fitted to
+ *   the torches either: `budget.wayOutFirst` is set when they may not pay for every room it could enter, and then the
+ *   chests must not be taken before the way out, whatever order the player chose.
  * - Short on torches: the chest branches go first (cheapest kept while they fit), then the reveal
  *   detour, then the way out is reshaped to the fewest-shroud route within both caps. When even
  *   that cannot fit, `budget.exitOutOfReach` says so with what the way out would need.
@@ -1153,7 +1155,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  *   run now, whose torch is already spent: it is not charged again.
  * @param {Object} [options] - `computeLabyrinthPath`'s player choices (`tieBreak`, `chests`), the same for both plans
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
- *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort }. `torchBill`, when
+ *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort, wayOutFirst? }. `torchBill`, when
  *   set, is the torches still to spend (`torches` less the paid room).
  */
 export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) {
@@ -1170,7 +1172,16 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) 
     const room = tiles[paid];
     const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
     const today = paidOn ? { ...path, torchBill: path.torches - paidOn } : path;
-    if (shrouds !== null && path.shrouds > shrouds) return { ...today, budget: { limited: false, shroudsShort: true } };
+    if (shrouds !== null && path.shrouds > shrouds) {
+        // A room only guessed to need a shroud may turn out clearable and take a torch instead
+        const guessed = (t) => t.isUnknown || t.unjudged;
+        const mayEnter = [...path.route].filter((idx) => {
+            const t = tiles[idx];
+            return idx !== paid && t && !t.cleared && !t.isEntrance && (!t.needsShroud || guessed(t));
+        });
+        const wayOutFirst = torches !== null && mayEnter.length > torches;
+        return { ...today, budget: { limited: false, shroudsShort: true, ...(wayOutFirst && { wayOutFirst }) } };
+    }
     if (torches === null || path.torches - paidOn <= torches) return today;
     // No shroud cap: as many as the floor has rooms, which no route can exceed
     const capped = computeLabyrinthPath(tiles, cols, {

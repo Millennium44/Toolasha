@@ -6957,9 +6957,19 @@ class LabyrinthClearRate {
             // The plan the Shroud step button carries out: exactly the rooms the planner counted as shrouds,
             // in the order Next queues them (the route set itself starts at the exit)
             // The way to the exit goes before the chest detours (the chest rooms and the rooms that only serve them),
-            // unless the player wants the chests first
+            // unless the player wants the chests first and the torches are sure to last for both
             const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-            const walkOrder = orderRouteFromStart(tiles, cols, path.route, standingIn, detour, choices.order);
+            const outFirst = !!path.budget?.wayOutFirst;
+            const walkOrder = orderRouteFromStart(
+                tiles,
+                cols,
+                path.route,
+                standingIn,
+                detour,
+                outFirst ? 'exit' : choices.order
+            );
+            const outFirstNote =
+                outFirst && choices.order === 'chests' && detour.size ? ' · way out first: torches may run out' : '';
             this.storeShroudStepPlan(
                 cols,
                 walkOrder.filter((idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance),
@@ -7060,7 +7070,7 @@ class LabyrinthClearRate {
                 (n) => ({
                     text:
                         `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                        `${plural(path.chests.size, 'chest')}${unaskedNote}${unknownText}${splitNote}${torchNote(n)}` +
+                        `${plural(path.chests.size, 'chest')}${unaskedNote}${outFirstNote}${unknownText}${splitNote}${torchNote(n)}` +
                         `${budgetNote(n)}${unsimmedNote}${tiersNote}` +
                         (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
                     warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,

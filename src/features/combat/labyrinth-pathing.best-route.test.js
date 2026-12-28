@@ -726,6 +726,22 @@ describe('the labyrinth route is the best one', () => {
         });
     });
 
+    test('short of shrouds, the way out goes first once the torches may not last for every room', () => {
+        // Down the left: a shroud, the chest, a room and the exit
+        const budgetOf = (row, over) => {
+            const { tiles, cols } = floorOf(['S..', row, 'T.F']);
+            return computeLabyrinthPathWithin(tiles, cols, { known: true, torch: 3, shroud: 0, ...over }).budget;
+        };
+        const short = { limited: false, shroudsShort: true };
+        expect(budgetOf('XXX')).toEqual(short);
+        expect(budgetOf('XXX', { torch: 2 })).toEqual({ ...short, wayOutFirst: true });
+        // A room only guessed to need the shroud may take a torch instead, and the room being run takes none
+        expect(budgetOf('UUU')).toEqual({ ...short, wayOutFirst: true });
+        expect(budgetOf('UUU', { torch: 4 })).toEqual(short);
+        expect(budgetOf('UUU', { paid: 7 })).toEqual(short);
+        expect(budgetOf('UUU', { torch: null })).toEqual(short);
+    });
+
     test('more treasure rooms than the exact search takes are still all opened', () => {
         const { tiles, cols } = floorOf(['STTT', 'TTTT', 'TT.T', 'TT.F']);
         const path = computeLabyrinthPath(tiles, cols);

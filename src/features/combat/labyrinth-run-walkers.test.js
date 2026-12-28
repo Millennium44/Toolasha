@@ -666,6 +666,24 @@ describe('nextStep between routes that cost the same', () => {
 });
 
 describe('nextStep and the chests', () => {
+    test('short of shrouds, takes them first only while the torches last for every room', () => {
+        const floor = (torch) =>
+            draw(
+                `x s s s
+                 s F F F
+                 s F F s
+                 t F F d`,
+                { held: { torch, shroud: 0 } }
+            );
+        const order = (torch) => nextStep(floor(torch), { ...NEXT, pathOrder: 'chests' }).notes.route.order;
+        const [out, chest] = [
+            [1, 2, 3, 7, 11, 15],
+            [4, 8, 12],
+        ];
+        expect(order(8)).toEqual([...chest, ...out]);
+        expect(order(7)).toEqual([...out, ...chest]);
+    });
+
     test('goes for those the player chose, and down once the route has none left', () => {
         const floor = draw(`x u u u t
                             s u u u s
