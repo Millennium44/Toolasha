@@ -1356,12 +1356,15 @@ export class AlchemyLookupPanel {
                 summary.goldPerHour > 0
                     ? ` (${summary.below ? 'below' : 'above'} your ${money(summary.goldPerHour)}/hr gold rate)`
                     : '';
+            const perHour = row.supply?.rare
+                ? row.supply.label
+                : `${bound}${signed(row.netPerHour)} /hr${row.supply ? ` (${row.supply.label})` : ''}${rate}`;
             const line = el(
                 'div',
                 `margin-top: 4px; font-weight: 600; color: ${summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
-                `With your choices: ${bound}${signed(row.netPerAction)} /action · ` +
-                    `${bound}${signed(row.netPerHour)} /hr${rate}`
+                `With your choices: ${bound}${signed(row.netPerAction)} /action · ${perHour}`
             );
+            if (row.supply) line.title = row.supply.detail;
             line.setAttribute('data-mwi-lookup-choices-line', 'true');
             wrap.appendChild(line);
         }
@@ -1506,14 +1509,22 @@ export class AlchemyLookupPanel {
             tr.setAttribute('data-mwi-lookup-use', action.actionType);
             const fig = (figure, field) =>
                 figure ? `${figure.partlyUnpriced ? '≥' : ''}${signed(figure[field])}` : '—';
+            // The hourly cell: cut to what can be had, or only the word that it is rarely sold
+            const hourly = (figure) => {
+                if (!figure?.supply) return fig(figure, 'netPerHour');
+                if (figure.supply.rare) return figure.supply.label;
+                return `${fig(figure, 'netPerHour')} (${figure.supply.label})`;
+            };
             const cells = [
                 `${this.expanded.has(key) ? '▾' : '▸'} ${ACTION_LABELS[action.actionType] || action.actionType}`,
                 fig(action.market, 'netPerAction'),
-                fig(action.market, 'netPerHour'),
+                hourly(action.market),
                 fig(action.choices, 'netPerAction'),
-                fig(action.choices, 'netPerHour') + (action.belowGoldRate ? ' (below your gold rate)' : ''),
+                hourly(action.choices) + (action.belowGoldRate ? ' (below your gold rate)' : ''),
             ];
             cells.forEach((text, i) => tr.appendChild(el('td', i === 0 ? CELL_LEFT : CELL, text)));
+            if (action.market?.supply) tr.children[2].title = action.market.supply.detail;
+            if (action.choices?.supply) tr.children[4].title = action.choices.supply.detail;
             tr.addEventListener('click', () => {
                 if (this.expanded.has(key)) this.expanded.delete(key);
                 else this.expanded.add(key);

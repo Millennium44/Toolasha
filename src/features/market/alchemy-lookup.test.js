@@ -437,6 +437,52 @@ describe('computeUseIt', () => {
         expect(found.actions.every((a) => a.belowGoldRate)).toBe(true);
     });
 
+    test('the hourly figure is held to the supply: bought from the market, choices from the stock too', () => {
+        // 100 actions an hour of one copy, half of it returned: 50 copies an hour
+        const asked = [];
+        const supplyOf = (hrid, unitsPerHour, held) => {
+            asked.push([hrid, unitsPerHour, held]);
+            return { pace: 0.5, rare: false, label: 'buy-capped', detail: 'x' };
+        };
+        const gainful = { askOf: (hrid) => (hrid === TARGET ? 100 : (PRICES[hrid]?.ask ?? null)) };
+        const plain = computeUseIt(TARGET, useDeps({ ...gainful, actions: ['coinify'] }));
+        const capped = computeUseIt(TARGET, useDeps({ ...gainful, actions: ['coinify'], supplyOf }));
+        const [action] = capped.actions;
+        expect(action.market.netPerHour).toBeCloseTo(plain.actions[0].market.netPerHour * 0.5);
+        expect(action.market.netPerAction).toBeCloseTo(plain.actions[0].market.netPerAction);
+        expect(action.market.supply.label).toBe('buy-capped');
+        expect(asked[0]).toEqual([TARGET, 100, 0]);
+    });
+
+    test('held copies are passed as supply for the choices only; a rare item has no hourly figure', () => {
+        const asked = [];
+        const supplyOf = (hrid, unitsPerHour, held) => {
+            asked.push(held);
+            return { pace: 0.001, rare: true, label: 'rarely sold', detail: 'x' };
+        };
+        const found = computeUseIt(
+            TARGET,
+            useDeps({
+                sellOf: () => 100,
+                heldOf: () => 7,
+                goldPerHour: 1e9,
+                actions: ['coinify'],
+                supplyOf,
+            })
+        );
+        const [action] = found.actions;
+        expect(action.choices.netPerHour).toBeNull();
+        expect(action.belowGoldRate).toBe(false);
+        expect(asked).toContain(7);
+    });
+
+    test('a loss is not scaled by supply', () => {
+        const supplyOf = () => ({ pace: 0.5, rare: true, label: 'rarely sold', detail: 'x' });
+        const found = computeUseIt(TARGET, useDeps({ actions: ['coinify'], supplyOf }));
+        expect(found.actions[0].market.netPerHour).toBeCloseTo((5000 - 10115) * 100);
+        expect(found.actions[0].market.supply).toBeUndefined();
+    });
+
     test('no price at all for the item: no figures, no zeros', () => {
         const prices = { ...PRICES, [TARGET]: {} };
         const found = computeUseIt(TARGET, { ...useDeps(), askOf: () => null, sellOf: () => null });

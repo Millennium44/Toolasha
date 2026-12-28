@@ -18,6 +18,8 @@ const fakes = vi.hoisted(() => ({
     lookups: [],
     keepListWrites: 0,
     keptByList: new Set(),
+    /** What the market can supply of an item used, as `sourceSupply` answers; null supplies it */
+    supply: null,
     choices: {},
     inventoryListeners: [],
     reservationListeners: [],
@@ -174,7 +176,11 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                     status: 'ok',
                     itemHrid: hrid,
                     getIt: real.computeGetIt(hrid, { ...deps, sources, want: opts.want }),
-                    useIt: real.computeUseIt(hrid, { ...deps, actions: fakes.actions[hrid] ?? [] }),
+                    useIt: real.computeUseIt(hrid, {
+                        ...deps,
+                        actions: fakes.actions[hrid] ?? [],
+                        supplyOf: () => fakes.supply,
+                    }),
                     sourceCount: sources.length,
                     bonusSourceCount: 0,
                     goldPerHour: 0,
@@ -282,6 +288,7 @@ beforeEach(() => {
     };
     fakes.actions = { [TARGET]: ['transmute'] };
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
+    fakes.supply = null;
     fakes.volumes = {};
     fakes.lookups = [];
     fakes.gate = null;
@@ -555,6 +562,21 @@ describe('the Lookup tab', () => {
             const line = actions[0].choices.lines.find((l) => l.role === 'self');
             expect(line.kept).toBe(true);
             expect(line.value).toBeCloseTo(line.qty * actions[0].choices.inputPrice, 6);
+        });
+
+        test('a rarely sold item says so in place of the hourly figures', async () => {
+            fakes.supply = { pace: 0.001, rare: true, label: 'rarely sold', detail: 'limited by buying: x' };
+            // Cheap enough that using it pays, so there is an hourly gain to hold back
+            fakes.prices[TARGET] = { ask: 1, bid: 1 };
+            openLookup();
+            await pick('Provoke');
+            useRow().click();
+            expect(useRow().children[2].textContent).toBe('rarely sold');
+            expect(useRow().children[4].textContent).toBe('rarely sold');
+            expect(useRow().children[4].title).toBe('limited by buying: x');
+            expect(resultLine().textContent).toContain('/action · rarely sold');
+            expect(resultLine().textContent).not.toContain('/hr');
+            expect(panelText()).not.toContain('could not be drawn');
         });
 
         test('the result line repeats the Your choices figures and follows each press', async () => {

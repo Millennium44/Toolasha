@@ -21,6 +21,11 @@
  * With a gold rate set, the alchemy time is charged at that rate: the line then
  * appears only when the route still beats buying after paying for your time.
  *
+ * A route is only as fast as its source can be had ({@link sourceSupply}): the hourly figures are
+ * cut to that, and a source that hardly trades ranks below the routes that can be supplied. That is
+ * applied when a cached result is read, so a volume measured later, or a changed stock, shows on the
+ * next lookup.
+ *
  * Results are cached per target for one price snapshot (market fetch, price-update
  * notification or value-map push, character, keep list, gold rate, five-minute bucket), so a
  * repeat hover reads a map. The per-source calculator runs (about 2 ms each) are shared across
@@ -36,6 +41,11 @@ import alchemyProfitCalculator from './alchemy-profit-calculator.js';
 import { isKeptForSelfUse, keptSignature } from './self-use-wanted.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { treasureTracker } from '../../utils/bundle-bridge.js';
+import { cachedItemVolume, liquidityCapEnabled } from '../../utils/liquidity-cap.js';
+import { HELD_STOCK_HOURS, heldCoversBuy } from '../../utils/held-stock.js';
+import { effectiveInventory } from '../../utils/inventory-reservations.js';
+import { formatKMB } from '../../utils/formatters.js';
+import { absorbablePerHour } from '../planner/market-liquidity.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
@@ -308,6 +318,126 @@ export function costSource(targetHrid, { sourceHrid, actionType }, deps) {
 }
 
 /**
+ * Source copies an hour of one setup uses up: its actions times the copies each takes, less the
+ * copies a transmute returns (the net the Lookup's GET IT charges too).
+ * @param {Object} result - The calculator setup
+ * @param {Object} evaluation - From `alchemySourceUnitCost`
+ * @returns {number|null} Null when the setup's pace cannot be read
+ */
+function sourceUseOf(result, evaluation) {
+    const basis = alchemyRunBasis(result);
+    if (!basis) return null;
+    const returned = (evaluation.lines || [])
+        .filter((line) => line.role === 'self')
+        .reduce((sum, line) => sum + line.units, 0);
+    return basis.actionsPerHour * Math.max(0, basis.bulk - returned);
+}
+
+/** A source the market and your stock supply fewer than this many of an hour is one that is rarely sold */
+const RARE_SOURCE_PER_HOUR = 1;
+
+/** How old a market file may be and still say what traded in its last hour */
+const HOUR_VOLUME_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/** Per market file: whether it carries traded volumes at all */
+const filesWithVolume = new WeakMap();
+
+/**
+ * How many +0 copies of an item traded in the market file's last hour (`v`). The file leaves `v`
+ * out for an item nobody traded, so a missing `v` is zero only in a file that carries volumes.
+ * @param {string} itemHrid
+ * @returns {number|null} Null when the file does not say: none loaded, stale, or no volumes in it
+ */
+function hourVolume(itemHrid) {
+    const data = marketAPI?.marketData;
+    if (!data || !(Date.now() - marketAPI.lastFetchTimestamp <= HOUR_VOLUME_MAX_AGE_MS)) return null;
+    const entry = data[itemHrid]?.[0];
+    if (!entry) return null;
+    if (entry.v >= 0) return entry.v;
+    if (!filesWithVolume.has(data)) {
+        filesWithVolume.set(
+            data,
+            Object.values(data).some((levels) => Object.values(levels || {}).some((level) => level?.v > 0))
+        );
+    }
+    return filesWithVolume.get(data) ? 0 : null;
+}
+
+/**
+ * A daily volume in words, for a hover.
+ * @param {number} perDay
+ * @returns {string}
+ */
+function perDayText(perDay) {
+    if (!(perDay > 0)) return 'none';
+    return perDay < 10 ? `about ${Math.round(perDay * 10) / 10}` : `about ${formatKMB(Math.round(perDay))}`;
+}
+
+/**
+ * How far the supply of a source holds a route back, under the display cap's buying rule (the share
+ * of the trade you can take, plus your unclaimed +0 copies spread over a day of running). The
+ * measured daily volume where one is already cached, otherwise the market file's last hour; nothing
+ * is ever looked up.
+ * @param {string} itemHrid - The source
+ * @param {number} unitsPerHour - Copies an hour of the route uses up
+ * @param {number} [held] - Copies held; the unclaimed +0 stock when absent
+ * @returns {{pace: number, rare: boolean, label: string, detail: string}|null} Null when nothing holds
+ *   it back or nothing is known: the cap is off (or an Iron Cow), the market keeps up, the stock covers
+ *   a day, or no volume is known
+ */
+export function sourceSupply(itemHrid, unitsPerHour, held) {
+    try {
+        if (!(unitsPerHour > 0) || !liquidityCapEnabled()) return null;
+        const owned = held === undefined ? effectiveInventory(itemHrid, 0) : Math.max(0, Number(held) || 0);
+        if (heldCoversBuy({ unitsPerHour, held: owned })) return null;
+        let volume = cachedItemVolume(itemHrid, 0);
+        let lastHour = null;
+        if (!volume?.known) {
+            lastHour = hourVolume(itemHrid);
+            if (lastHour === null) return null;
+            volume = { unitsPerDay: lastHour * 24, known: true };
+        }
+        const supplied = absorbablePerHour(volume) + owned / HELD_STOCK_HOURS;
+        const pace = supplied / unitsPerHour;
+        if (!(pace < 1)) return null;
+        const rare = supplied < RARE_SOURCE_PER_HOUR;
+        let label = 'buy-capped';
+        if (rare && lastHour === null) label = 'rarely sold';
+        else if (rare) label = lastHour > 0 ? 'few sold last hour' : 'none sold last hour';
+        const traded =
+            lastHour === null
+                ? `${perDayText(volume.unitsPerDay)} traded a day`
+                : `${lastHour > 0 ? formatKMB(lastHour) : 'none'} traded in the last hour`;
+        const stock = owned > 0 ? `, your ${formatKMB(owned)} held counted over a day` : '';
+        const name = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
+        const detail = `limited by buying: ${name} ${traded}, this uses ${formatKMB(Math.round(unitsPerHour))} an hour${stock}`;
+        return { pace, rare, label, detail };
+    } catch (error) {
+        console.error('[AlchemyInstead] Reading the supply failed for', itemHrid, error);
+        return null;
+    }
+}
+
+/**
+ * A cached result as it reads now: each route that saves marked with its {@link sourceSupply}, the
+ * rarely sold ones after those that can be supplied, then cut to {@link MAX_ALTERNATIVES}.
+ * @param {Object} found - A cached result
+ * @returns {Object} `found` itself when supply changes nothing shown
+ */
+function withSupply(found) {
+    const all = found.allAlternatives ?? found.alternatives;
+    const marked = all.map((alt) => {
+        const supply = sourceSupply(alt.sourceHrid, alt.sourceUnitsPerHour);
+        return supply ? { ...alt, supply } : alt;
+    });
+    // A stable sort: within each group the cheapest stays first
+    marked.sort((a, b) => Number(Boolean(a.supply?.rare)) - Number(Boolean(b.supply?.rare)));
+    const shown = marked.slice(0, MAX_ALTERNATIVES);
+    const same = shown.length === found.alternatives.length && shown.every((alt, i) => alt === found.alternatives[i]);
+    return same ? found : { ...found, alternatives: shown };
+}
+
+/**
  * Find the alchemy routes to one item that beat buying it.
  *
  * Pure apart from what `deps` reaches; every price and calculator result comes
@@ -330,7 +460,7 @@ export function costSource(targetHrid, { sourceHrid, actionType }, deps) {
  * @param {number} [deps.limit=MAX_ALTERNATIVES]
  * @returns {{targetAsk: number|null, alternatives: Array<Object>, noCheaperRoute: boolean}}
  *   Alternatives cheapest first, each `{sourceHrid, actionType, costPerUnit, timeCostPerUnit, effectiveCost, saving,
- *   savingPerHour, sellingPerUnit, secondsPerUnit, partlyUnpriced, kept, result}`; empty when buying is
+ *   savingPerHour, sellingPerUnit, secondsPerUnit, sourceUnitsPerHour, partlyUnpriced, kept, result}`; empty when buying is
  *   cheapest. `sellingPerUnit` is what making the target and selling it (bid after tax) nets per unit
  *   after the same cost and time, null without a real bid. `noCheaperRoute` is true
  *   only when sources were costed and none beat the ask, with no costing left uncertain by an unpriced
@@ -382,6 +512,8 @@ export function findAlchemyAlternatives(targetHrid, deps) {
             // Selling the made item instead of using it: bid after tax against the same cost and time
             sellingPerUnit: targetSell === null || targetSell === undefined ? null : targetSell - effectiveCost,
             secondsPerUnit: evaluation.secondsPerUnit,
+            // Source copies an hour of this uses up, to hold against what the market supplies
+            sourceUnitsPerHour: sourceUseOf(pick.result, evaluation),
             partlyUnpriced: evaluation.partlyUnpriced,
             unpriced: evaluation.unpriced ?? [],
             kept: evaluation.kept,
@@ -1292,7 +1424,13 @@ function computeAlternatives(targetHrid, wanted) {
             sellContainerValue,
             goldPerHour,
             truncated,
+            limit: Infinity,
         });
+    }
+    // Every route is kept: which of them are shown depends on supply, decided when read
+    if (found.alternatives.length > MAX_ALTERNATIVES) {
+        const all = found.alternatives;
+        found = { ...found, alternatives: all.slice(0, MAX_ALTERNATIVES), allAlternatives: all };
     }
     resultCache.set(key, found);
     return found;
@@ -1361,7 +1499,8 @@ function answerWithoutSources(targetHrid) {
 }
 
 /**
- * The live alternatives for one item, cached per snapshot.
+ * The live alternatives for one item, cached per snapshot: cheapest first with rarely sold sources
+ * last, one the supply holds back carrying `supply` ({@link sourceSupply}).
  *
  * Synchronous, and never makes more than {@link SYNC_SOURCE_RUNS} calculator runs: a target
  * with more sources still to run, or a bonus drop whose sources are not yet ranked for these
@@ -1374,7 +1513,7 @@ function answerWithoutSources(targetHrid) {
 export function liveAlternatives(targetHrid, wanted) {
     syncStamps();
     const { key } = resultKey(targetHrid, wanted);
-    if (resultCache.has(key)) return resultCache.get(key);
+    if (resultCache.has(key)) return withSupply(resultCache.get(key));
     const settled = answerWithoutSources(targetHrid);
     if (settled) {
         resultCache.set(key, settled);
@@ -1385,7 +1524,7 @@ export function liveAlternatives(targetHrid, wanted) {
         settleAlternatives(targetHrid, wanted);
         return { targetAsk: null, alternatives: [], pending: true };
     }
-    return computeAlternatives(targetHrid, wanted);
+    return withSupply(computeAlternatives(targetHrid, wanted));
 }
 
 /**
@@ -1399,7 +1538,7 @@ export function liveAlternatives(targetHrid, wanted) {
 export async function settleAlternatives(targetHrid, wanted) {
     syncStamps();
     const { key } = resultKey(targetHrid, wanted);
-    if (resultCache.has(key)) return resultCache.get(key);
+    if (resultCache.has(key)) return withSupply(resultCache.get(key));
     if (!jobs.has(key)) {
         const epoch = jobEpoch;
         const job = (async () => {
@@ -1414,7 +1553,7 @@ export async function settleAlternatives(targetHrid, wanted) {
         })();
         jobs.set(key, job);
     }
-    return jobs.get(key);
+    return withSupply(await jobs.get(key));
 }
 
 /**

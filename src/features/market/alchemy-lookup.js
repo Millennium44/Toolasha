@@ -44,6 +44,7 @@ import {
     sourceCandidates,
     sourcesOf,
     bonusSourcesOf,
+    sourceSupply,
 } from './alchemy-instead-of-buying.js';
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
@@ -341,8 +342,11 @@ function bestRun(candidates, evaluate) {
  *   or it has no bid), every output by its what-if mode.
  * Each way picks its own best setup. Per action and per hour; `belowGoldRate` when the choices figure
  * earns less per hour than the gold rate.
+ * With `supplyOf`, each figure carries `supply` when the item cannot be had as fast as it is used: a
+ * positive `netPerHour` is cut to that pace, and is null for a rarely sold one.
  * @param {string} itemHrid
  * @param {Object} deps - As {@link computeGetIt}, with `actions` (the item's alchemy actions)
+ * @param {(hrid: string, unitsPerHour: number, held: number) => Object|null} [deps.supplyOf] - {@link sourceSupply}
  * @returns {{itemAsk: number|null, itemSell: number|null, held: number, actions: Array<Object>}}
  */
 export function computeUseIt(itemHrid, deps) {
@@ -389,13 +393,24 @@ export function computeUseIt(itemHrid, deps) {
             ownBasis === null
                 ? null
                 : bestRun(candidates, run(ownPrice, { ...modePricing(modeOf, goldPerHour), selfOutput }));
-        const shape = (pick, inputPrice) =>
+        // A positive hourly figure is only as fast as the item can be had: bought, or from `stock` held
+        const paced = (evaluation, stock) => {
+            const perHour = evaluation.netPerHour;
+            const returned = (evaluation.lines || [])
+                .filter((line) => line.role === 'self')
+                .reduce((sum, line) => sum + line.units, 0);
+            const used = evaluation.actionsPerHour * Math.max(0, evaluation.bulk - returned);
+            const supply = perHour > 0 ? (deps.supplyOf?.(itemHrid, used, stock) ?? null) : null;
+            if (!supply) return { netPerHour: perHour };
+            return { netPerHour: supply.rare ? null : perHour * supply.pace, supply };
+        };
+        const shape = (pick, inputPrice, stock) =>
             pick
                 ? {
                       result: pick.result,
                       inputPrice,
                       netPerAction: pick.evaluation.netPerAction,
-                      netPerHour: pick.evaluation.netPerHour,
+                      ...paced(pick.evaluation, stock),
                       actionsPerHour: pick.evaluation.actionsPerHour,
                       successRate: pick.evaluation.successRate,
                       bulk: pick.evaluation.bulk,
@@ -407,13 +422,16 @@ export function computeUseIt(itemHrid, deps) {
                       spend: spendBreakdown(pick.result, 1, inputPrice),
                   }
                 : null;
-        const mine = shape(choices, ownPrice);
+        const mine = shape(choices, ownPrice, ownBasis === 'held' ? held : 0);
         actions.push({
             actionType,
-            market: shape(market, itemAsk),
+            // Buying and selling: nothing held counts towards it
+            market: shape(market, itemAsk, 0),
             choices: mine,
             ownBasis,
-            belowGoldRate: Boolean(mine && goldPerHour > 0 && mine.netPerHour < goldPerHour),
+            belowGoldRate: Boolean(
+                mine && goldPerHour > 0 && mine.netPerHour !== null && mine.netPerHour < goldPerHour
+            ),
         });
     }
     return { itemAsk, itemSell, held, ownBasis, actions };
@@ -660,6 +678,7 @@ async function lookup(itemHrid, options = {}) {
         ...base,
         actions: itemAlchemyActions(itemHrid),
         candidatesOf: itemCandidates,
+        supplyOf: sourceSupply,
     });
     return {
         status: 'ok',
