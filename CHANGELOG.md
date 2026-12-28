@@ -6,13 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Guild Trials boxes match the game
-
-The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
-
 ### Shrine Upgrade Planner matches the game
 
 The planner, its button on the guild Shop tab and the Missing Mats Marketplace button in a shrine's window now use the game's own colors instead of purple. The gray lines are lighter, so they are easier to read. Green still marks what you can afford.
+
+### Guild Trials boxes match the game
+
+The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
 
 ### Queue Combat Sim runs
 

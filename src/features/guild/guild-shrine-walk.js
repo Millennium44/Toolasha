@@ -967,7 +967,8 @@ export class ShrineWalker {
             // Kept at the top of the planner's scroll box, so the button is never a scroll away
             mount.bar.style.cssText =
                 'display:block; position:sticky; top:0; z-index:2; margin-bottom:6px; padding:5px 6px; ' +
-                `${GAME_TILE_CSS} ` +
+                // The boxes scrolling under it have the same fill, so a shadow marks its lower edge
+                `${GAME_TILE_CSS} box-shadow:0 6px 8px -2px rgba(0,0,0,0.6); ` +
                 'font-size:11px; white-space:normal; overflow-wrap:anywhere;';
         }
         const listEl = el;

@@ -2553,7 +2553,7 @@ class GuildCreditValue {
                 if (!described) {
                     coverBox.disabled = true;
                     cover.style.cursor = 'not-allowed';
-                    cover.style.color = '#4b5563';
+                    cover.style.color = GAME_COLORS.textDim;
                     cover.title = NO_RATE_TITLE;
                 } else {
                     cover.title =
@@ -2588,7 +2588,7 @@ class GuildCreditValue {
                     worth.dataset.creditHrid = itemHrid;
                     if (!value || value.unpriced) {
                         worth.textContent = 'unpriced';
-                        worth.style.cssText = 'margin-left:4px; font-size:10px; color:#4b5563;';
+                        worth.style.cssText = `margin-left:4px; font-size:10px; color:${GAME_COLORS.textDim};`;
                         worth.title =
                             `Nothing on the market converts into ${shortCreditName(name)} at a known price, so ` +
                             'there is nothing to weigh a token against here. Unpriced rather than guessed.';
@@ -2936,7 +2936,7 @@ class GuildCreditValue {
                 }
 
                 const capLabel = document.createElement('span');
-                capLabel.style.cssText = 'color:#4b5563; font-size:10px;';
+                capLabel.style.cssText = `color:${GAME_COLORS.textDim}; font-size:10px;`;
                 capLabel.textContent = `/ ${capLevel}`;
 
                 row.appendChild(label);
