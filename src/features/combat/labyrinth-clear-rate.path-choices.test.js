@@ -339,6 +339,27 @@ describe('Chests', () => {
         expect(status()).not.toContain('by choice');
     });
 
+    test('with the way out done, None leaves Next nothing to queue and All the chest', async () => {
+        const rooms = floor().map((row) => row.map((room) => (room?.recommendedLevel === 10 ? cleared() : room)));
+        rooms[4][4] = { roomType: '', recommendedLevel: 0, isCleared: true };
+        mount(rooms);
+        const panel = {
+            state: {},
+            props: {
+                characterLabyrinth: { roomData: rooms, currentFloor: FLOOR, pathData: '[]' },
+                updateLabyrinthPathHandler: () => {},
+            },
+            isRoomPathable: () => true,
+        };
+        const next = () => describeRouteStep({ plan: labyrinthClearRate._shroudStepPlan, panel, characterId: 'me' });
+        await labyrinthClearRate.runPathCalculation();
+        expect(next().code).toBe('ready');
+        pick(SUFFIX, 'none');
+        await settled();
+        expect(['done', 'nothing-needed']).toContain(next().code);
+        expect(status()).toContain('2 chests left out by choice');
+    });
+
     test('with no route on screen it is only saved', () => {
         mount(floor());
         pick(SUFFIX, 'none');
