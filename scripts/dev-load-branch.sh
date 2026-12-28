@@ -7,6 +7,11 @@
 #   bash scripts/dev-load-branch.sh feat/some-branch
 #   bash scripts/dev-load-branch.sh origin/main
 #   bash scripts/dev-load-branch.sh origin/main origin/feat/a origin/feat/b   # main plus open PRs
+#   bash scripts/dev-load-branch.sh --replace origin/main                     # over another chat's build
+#
+# The build is claimed for the chat that loads it for 30 minutes (scripts/claim.mjs, `dist`), and another chat's run
+# stops while that claim runs: on 2026-12-28 one chat replaced a build another was testing. Ask that chat, or wait;
+# --replace is for when it has said yes. `node scripts/claim.mjs free dist` gives the build up early.
 #
 # The first ref is the base, checked out detached; each further ref is merged onto it in order (CHANGELOG.md
 # through the changelog merge driver when it is registered). A merge that conflicts stops the script and
@@ -17,9 +22,33 @@
 # READABLE=1 builds the readable one, for stepping through code.
 set -euo pipefail
 
-[ $# -ge 1 ] || { echo "usage: dev-load-branch.sh <base-ref> [<ref-to-merge> ...]" >&2; exit 1; }
+replace=''
+[ "${1:-}" != --replace ] || { replace=--force; shift; }
+[ $# -ge 1 ] || { echo "usage: dev-load-branch.sh [--replace] <base-ref> [<ref-to-merge> ...]" >&2; exit 1; }
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$here/../Toolasha-devload"
+
+# The moment a build was made, read from its @version: it matches buildStamp and survives minifying
+stamp_of() {
+    sed -nE '1,30s/^\/\/ @version .*\.([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})[[:space:]]*$/\1-\2-\3T\4:\5:\6Z/p' "$1" 2>/dev/null || true
+}
+
+claim() { (cd "$here" && node scripts/claim.mjs "$@"); }
+refuse() {
+    echo "The dev build could not be claimed; nothing was replaced. Ask the chat named above or wait, or pass --replace once it agrees." >&2
+    exit 1
+}
+# Run by hand there is no chat to claim for, and nothing is refused
+chat="${CLAUDE_CODE_SESSION_ID:-}"
+[ -z "$chat" ] || [ -n "$replace" ] || claim check dist >&2 || refuse
+
+manifest="$here/dist/dev-build-manifest.json"
+old="$(stamp_of "$here/dist/Toolasha-dev.user.js")"
+if [ -n "$old" ] && grep -qF "\"stamp\": \"$old\"" "$manifest" 2>/dev/null; then
+    echo "Replacing the dev build of $old: $(sed -nE 's/.*"(base|ref)": "([^"]*)".*/\2/p' "$manifest" | paste -sd' ' -)"
+elif [ -n "$old" ]; then
+    echo "Replacing a dev build of $old that this script did not make"
+fi
 
 if [ ! -d "$work" ]; then
     echo "Creating ../Toolasha-devload (first run; npm ci follows)."
@@ -53,12 +82,13 @@ done
 
 if [ "${READABLE:-}" = 1 ]; then minify=''; else minify=1; fi
 (cd "$work" && MINIFY="$minify" npm run -s build:dev)
+# Asked again here: another chat may have claimed the build while this one was being made
+[ -z "$chat" ] || claim take dist "test build of $base_ref${*:+ + $*}" $replace || refuse
 cp "$work/dist/Toolasha-dev.user.js" "$here/dist/Toolasha-dev.user.js"
 
 # Record what this build holds. /pickup compares the stamp here with dist's own: when they differ, something else
 # (gates.sh, build:dev, land-stack) rebuilt dist since, and the list of merged branches no longer holds.
-# Read from @version, which carries the same moment as buildStamp and survives minifying.
-stamp="$(sed -nE '1,30s/^\/\/ @version .*\.([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})[[:space:]]*$/\1-\2-\3T\4:\5:\6Z/p' "$here/dist/Toolasha-dev.user.js")"
+stamp="$(stamp_of "$here/dist/Toolasha-dev.user.js")"
 {
     printf '{\n  "stamp": "%s",\n  "base": "%s",\n  "baseSha": "%s",\n  "merged": [' "$stamp" "$base_ref" "$base_sha"
     sep=''
@@ -69,7 +99,7 @@ stamp="$(sed -nE '1,30s/^\/\/ @version .*\.([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{
         i=$((i + 1))
     done
     printf '\n  ]\n}\n'
-} > "$here/dist/dev-build-manifest.json"
+} > "$manifest"
 
 echo "Dev build from: $(git -C "$work" log --oneline -1)"
 [ $# -gt 0 ] && echo "Merged: $*"
