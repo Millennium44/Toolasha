@@ -291,10 +291,25 @@ describe('the line in the bar', () => {
     test('an opened one stays until the player closes it, also when it is no longer true', async () => {
         await send(10, 40, 35);
         line().click();
+        const box = vi
+            .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+            .mockReturnValue({ width: 300, height: 68 });
         await send(10, 16, 3);
+        box.mockRestore();
         expect(line().textContent).toContain('no longer short');
+        // No smaller than it was: what it covered stays covered
+        expect(line().style.minHeight).toBe('68px');
+        expect(line().style.minWidth).toBe('300px');
         line().click();
         expect(line()).toBeNull();
+    });
+
+    test('the row is there with the first message of the first whole floor, the past runs read before it', async () => {
+        await send(3, 380, 20);
+        expect(row()).toBeNull();
+        game.wsHandlers.labyrinth_updated(message(4, 370, 48), {});
+        expect(row()).not.toBeNull();
+        await settle();
     });
 
     test('no row is kept where nothing can be said', async () => {

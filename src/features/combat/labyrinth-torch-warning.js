@@ -204,11 +204,13 @@ class LabyrinthTorchWarning {
         const owner = dataManager.getCurrentCharacterId?.() ?? null;
         const floor = Math.floor(Number(lab.currentFloor) || 0);
         const { rush, full } = automationFloors(data?.characterSetting, data?.characterInfo);
-        if (floor < 1 || floor <= rush || floor > full) return null;
+        if (floor < 1 || floor > full) return null;
+        // Also on the floors only crossed, so the first whole floor opens with its row and does not wait for the store
+        this._readHistory(owner, run, floor);
+        if (floor <= rush) return null;
         const keep = keepOf(lab.torchItemHrid);
         if (keep === null) return null;
 
-        this._readHistory(owner, run, floor);
         // Another floor's reading serves until this one's is in
         const runs = this.history?.owner === owner ? this.history.runs : null;
         const reserve = runs && usualReserve(runs, { full, keep, keepOf, current: run });
@@ -301,6 +303,8 @@ class LabyrinthTorchWarning {
             });
             row.appendChild(line);
         }
+        // The box keeps its size when its text shrinks under it, for the same reason
+        const size = open && !words ? line.getBoundingClientRect() : null;
         // Out of the flow in every state, so no text of it takes room; it may run on past a folded bar, up to the panel's edge
         const panel = row.closest('[class*="LabyrinthPanel_labyrinthPanel"]')?.getBoundingClientRect();
         const room = panel ? Math.floor(panel.right - row.getBoundingClientRect().left) : 0;
@@ -309,7 +313,8 @@ class LabyrinthTorchWarning {
             `font-weight:700; color:#ffb74d; cursor:pointer; max-width:${room > 0 ? `${room}px` : '100%'}; ` +
             (open
                 ? 'width:max-content; white-space:pre-line; overflow-wrap:anywhere; padding:4px 6px; border-radius:6px; ' +
-                  'background:rgba(14,20,32,0.97); box-shadow:0 2px 8px rgba(0,0,0,0.45);'
+                  'background:rgba(14,20,32,0.97); box-shadow:0 2px 8px rgba(0,0,0,0.45);' +
+                  (size ? ` min-width:${Math.ceil(size.width)}px; min-height:${Math.ceil(size.height)}px;` : '')
                 : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;');
         const set = (text) => {
             if (line.textContent !== text) line.textContent = text;
