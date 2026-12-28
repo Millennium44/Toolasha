@@ -172,7 +172,12 @@ function button(label, onClick, variant = 'quiet') {
     const element = el('button', label);
     element.type = 'button';
     styleGameButton(element, variant, true);
-    Object.assign(element.style, { height: 'auto', minHeight: hasCoarsePointer() ? '32px' : '' });
+    // The game's button style takes the padding away, so the height is said here
+    Object.assign(element.style, {
+        height: 'auto',
+        minHeight: hasCoarsePointer() ? '32px' : '24px',
+        padding: '4px 10px',
+    });
     element.addEventListener('click', (event) => {
         event.stopPropagation();
         onClick();
@@ -218,15 +223,17 @@ function shape(tag, attributes) {
     return element;
 }
 
-/** The two bands of net worth gained from now, day by day */
-function chart(result) {
-    const days = result.days || [];
-    if (days.length < 2) return null;
-    const planned = result.steps?.length > 0;
-    const sides = planned ? ['carry', 'plan'] : ['carry'];
+/** The first day from which the plan stays ahead at the player's own prices; null when it does not end ahead */
+function aheadFrom(days) {
+    const behind = days.findLastIndex((row) => !(row.lead.mid > 0));
+    return days[behind + 1]?.day ?? null;
+}
+
+/** How far ahead of carrying on the plan is, day by day: one band over every price and income, and your own prices */
+function lead(days) {
     const low = (band) => (known(band.low) ? band.low : band.mid);
-    const values = days.flatMap((row) => sides.flatMap((side) => [low(row[side]), row[side].mid, row[side].high]));
-    if (!values.every(known)) return null;
+    const values = days.flatMap((row) => [low(row.lead), row.lead.mid, row.lead.high]);
+    if (!values.every(known)) return [];
     const top = Math.max(0, ...values);
     const bottom = Math.min(0, ...values);
     const span = top - bottom || 1;
@@ -237,29 +244,31 @@ function chart(result) {
     const svg = shape('svg', { viewBox: '0 0 320 120', width: '100%', preserveAspectRatio: 'none', role: 'img' });
     svg.style.display = 'block';
     svg.style.background = GAME_COLORS.raised;
-    svg.setAttribute('aria-label', 'Net worth gained from today, with the plan and carrying on');
+    svg.setAttribute('aria-label', 'How far ahead of carrying on the plan is, by day');
     // Colors are CSS variables, which a style takes and a presentation attribute may not
-    const zero = shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0) });
-    zero.style.stroke = GAME_COLORS.border;
-    svg.appendChild(zero);
-    for (const side of sides) {
-        const color = side === 'plan' ? GAME_COLORS.text : GAME_COLORS.textDim;
-        const upper = days.map((row) => `${x(row.day)},${y(row[side].high)}`);
-        const lower = days.map((row) => `${x(row.day)},${y(low(row[side]))}`).reverse();
-        const band = shape('polygon', { points: [...upper, ...lower].join(' '), opacity: '0.22' });
-        band.style.fill = color;
-        const middle = shape('polyline', {
-            points: days.map((row) => `${x(row.day)},${y(row[side].mid)}`).join(' '),
-            fill: 'none',
-            'stroke-width': '1.5',
-            'vector-effect': 'non-scaling-stroke',
-        });
-        middle.style.stroke = color;
-        svg.append(band, middle);
-    }
+    const upper = days.map((row) => `${x(row.day)},${y(row.lead.high)}`);
+    const lower = days.map((row) => `${x(row.day)},${y(low(row.lead))}`).reverse();
+    const band = shape('polygon', { points: [...upper, ...lower].join(' '), opacity: '0.22' });
+    band.style.fill = GAME_COLORS.text;
+    const zero = shape('line', {
+        x1: 0,
+        x2: 320,
+        y1: y(0),
+        y2: y(0),
+        'stroke-dasharray': '4 3',
+        'vector-effect': 'non-scaling-stroke',
+    });
+    zero.style.stroke = GAME_COLORS.textDim;
+    zero.dataset.roadmapZero = '1';
+    const middle = shape('polyline', {
+        points: days.map((row) => `${x(row.day)},${y(row.lead.mid)}`).join(' '),
+        fill: 'none',
+        'stroke-width': '1.5',
+        'vector-effect': 'non-scaling-stroke',
+    });
+    middle.style.stroke = GAME_COLORS.text;
+    svg.append(band, zero, middle);
 
-    const wrap = el('div', '', { marginTop: '6px' });
-    wrap.dataset.roadmapChart = '1';
     const edge = (left, right) => {
         const row = el('div', '', {
             display: 'flex',
@@ -270,15 +279,29 @@ function chart(result) {
         row.append(el('span', left), el('span', right));
         return row;
     };
-    wrap.append(
-        dim('Net worth gained from today'),
+    const parts = [
+        dim('Ahead of carrying on (dashed line: level with it)'),
         edge(signed(top), ''),
         svg,
         edge(signed(bottom), ''),
-        edge('today', `day ${Math.round(last)}`)
-    );
+        edge('today', `day ${Math.round(last)}`),
+    ];
+    const day = aheadFrom(days);
+    if (day !== null) parts.push(line(`At your prices ahead from day ${Math.max(1, Math.ceil(day))}.`));
+    return parts;
+}
+
+/** The chart of the plan's lead, and where both ways end */
+function chart(result) {
+    const days = result.days || [];
+    if (days.length < 2) return null;
+    const planned = result.steps?.length > 0;
     const end = days.at(-1);
-    if (planned) wrap.appendChild(line(`With the plan: ${spread(end.plan, signed)}`, { color: GAME_COLORS.text }));
+    const wrap = el('div', '', { marginTop: '6px' });
+    wrap.dataset.roadmapChart = '1';
+    if (planned) wrap.append(...lead(days));
+    wrap.appendChild(dim(`Net worth gained from today by day ${Math.round(end.day)}`));
+    if (planned) wrap.appendChild(line(`With the plan: ${spread(end.plan, signed)}`));
     wrap.appendChild(line(`Carrying on as now: ${spread(end.carry, signed)}`, { color: GAME_COLORS.textDim }));
     return wrap;
 }
@@ -325,6 +348,24 @@ function unmeasured(purchase) {
     );
 }
 
+/**
+ * What a step costs: the price to pay first, then what is left of it once what it replaces is sold. How far the second
+ * moves across the prices tried is in its hover.
+ */
+function costOf(step) {
+    const price = step.purchase.cost?.coins;
+    const net = step.netCost;
+    const sold = (step.sold || []).map((piece) => itemName(piece.itemHrid, piece.enhancementLevel));
+    let text = `cost ${coins(price)}`;
+    if (sold.length && known(net?.mid)) {
+        const left = net.mid < 0 ? `brings in ${coins(-net.mid)}` : coins(net.mid);
+        text += ` (${left} after selling your ${sold.join(', ')})`;
+    }
+    const element = el('span', text, { minWidth: '0', overflowWrap: 'anywhere' });
+    if (spread(net) !== coins(price)) element.title = `After any sale, across the prices tried: ${spread(net)}.`;
+    return element;
+}
+
 class RoadmapView {
     constructor(container) {
         this.container = container;
@@ -340,7 +381,7 @@ class RoadmapView {
         dataManager.on('character_initialized', this.onLogin);
 
         this.controlsEl = el('div');
-        this.runEl = el('div');
+        this.runEl = el('div', '', { marginTop: '10px' });
         this.outputEl = el('div');
         container.replaceChildren(this.controlsEl, this.runEl, this.outputEl);
         this.reset();
@@ -919,14 +960,6 @@ class RoadmapView {
         } else {
             root.appendChild(line(ENDINGS[status] || `No plan (${status}).`, { marginTop: '8px' }));
         }
-        if ((status === 'plan' || status === 'not-paid-back') && gain.bandsOverlap) {
-            root.appendChild(
-                dim(
-                    'The two bands overlap because lower prices or less other income lower both lines. Compared like ' +
-                        'for like, the plan is ahead.'
-                )
-            );
-        }
     }
 
     _drawBuffs(root, result) {
@@ -988,11 +1021,7 @@ class RoadmapView {
         title.appendChild(
             el('span', purchaseName(purchase), { fontWeight: 'bold', minWidth: '0', overflowWrap: 'anywhere' })
         );
-        const cost = step.netCost;
-        let costText = `cost ${spread(cost)}`;
-        if (known(cost?.mid) && cost.mid < 0) costText = `brings in ${coins(-cost.mid)} once the old one is sold`;
-        else if (!known(cost?.mid)) costText = `price ${coins(purchase.cost?.coins)}`;
-        title.appendChild(el('span', costText));
+        title.appendChild(costOf(step));
         title.appendChild(el('span', dayText(step.day, days), { color: GAME_COLORS.textDim }));
         card.appendChild(title);
 
@@ -1046,7 +1075,6 @@ class RoadmapView {
             card.appendChild(warn('It cannot be sold, or has no bid under some prices: counted as 0 there.'));
         }
         if (step.thin) card.appendChild(warn('Barely trades: the price may jump.'));
-        else if (unmeasured(purchase)) card.appendChild(dim('How often it trades was not measured.'));
         if (step.doubts?.length) {
             card.appendChild(warn(`Close call: ${step.doubts.map((code) => DOUBTS[code] || code).join('; ')}.`));
         }
@@ -1107,9 +1135,13 @@ class RoadmapView {
                 dim(
                     orders.checked
                         ? `Every order of the ${orders.choices} choices was checked.`
-                        : `Too many choices to check every order (${orders.choices}).`
+                        : `${orders.choices} things could be bought, too many to try in every order, so a better ` +
+                              'order may exist.'
                 )
             );
+            if (result.steps.some((step) => unmeasured(step.purchase))) {
+                root.appendChild(dim('How often some of what would be bought trades was not measured.'));
+            }
             const incomes = run.income?.high > run.income?.low ? ' And with less and more other income.' : '';
             root.appendChild(
                 dim(

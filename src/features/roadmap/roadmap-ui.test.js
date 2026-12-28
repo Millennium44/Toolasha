@@ -242,10 +242,20 @@ describe('a plan', () => {
         expect(text()).toContain('Gear with no bid counts as 0.');
         expect(text()).toContain('there are fewer than 5 days of net worth history');
         expect(text()).toContain('Only milking, foraging and woodcutting are planned');
-        expect(text()).toContain('How often it trades was not measured.');
+        const card = step.textContent;
+        expect(card).not.toContain('not measured');
+        expect(text().match(/not measured/g)).toHaveLength(1);
+        expect(text()).toContain('How often some of what would be bought trades was not measured.');
         expect(text()).not.toContain('could not be drawn');
         const chart = container.querySelector('[data-roadmap-chart] svg');
-        expect(chart.querySelectorAll('polygon')).toHaveLength(2);
+        expect(chart.querySelectorAll('polygon')).toHaveLength(1);
+        expect(chart.querySelector('[data-roadmap-zero]')).not.toBeNull();
+        expect(text()).toContain('Ahead of carrying on');
+        expect(text()).toContain('At your prices ahead from day ');
+        // The band dips under the zero line while the purchase is not yet paid for
+        const zeroAt = Number(chart.querySelector('[data-roadmap-zero]').getAttribute('y1'));
+        const [, firstY] = chart.querySelector('polyline').getAttribute('points').split(' ')[0].split(',');
+        expect(Number(firstY)).toBeGreaterThan(zeroAt);
         expect(text()).toContain('With the plan: ');
         expect(text()).toContain('Carrying on as now: +720.0M');
     });
@@ -391,7 +401,7 @@ describe('a plan', () => {
         await open();
         await plan();
         expect(text()).toContain('Ahead under every set of prices and level of other income tried.');
-        expect(text()).toContain('The two bands overlap because lower prices or less other income lower both lines.');
+        expect(text()).not.toContain('bands overlap');
         expect(text()).toContain('sales 15% lower. And with less and more other income.');
     });
 
@@ -430,6 +440,8 @@ describe('a plan', () => {
         await plan();
         const card = container.querySelector('[data-roadmap-step="gear:rainbow_brush"]').textContent;
         expect(card).toContain('Barely trades: the price may jump.');
+        // What the market asks first, then what is left after the old one is sold
+        expect(card).toContain('cost 3.0M (2.0M after selling your Crimson Brush)');
         expect(card).toContain('Counts selling your Crimson Brush (');
         expect(card).toContain('Uses what you hold: 2 Holy milk.');
         expect(card).toContain('Waits for Milking 56.');
@@ -450,6 +462,53 @@ describe('a plan', () => {
         await open();
         await plan();
         expect(text()).toContain('under some prices or incomes it adds nothing');
+    });
+
+    test('a step that brings in more than its price still says the price first', async () => {
+        const brush = gearPurchase('rainbow_brush', 'milking_tool', 3 * M);
+        brush.replaces = [{ itemHrid: '/items/crimson_brush', enhancementLevel: 0, sellPrice: 10 * M }];
+        world.game = gameOf({ offers: [brush], adds: { rainbow_brush: 0.4 }, sells: { crimson_brush: 10 * M } });
+        await open();
+        await plan();
+        expect(text()).toMatch(/cost 3\.0M \(brings in [\d.]+M after selling your Crimson Brush\)/);
+    });
+
+    test('too many choices to try every order is said in plain words', async () => {
+        const offers = Array.from({ length: 9 }, (_, i) => gearPurchase(`piece_${i}`, `slot_${i}`, 3 * M));
+        const adds = Object.fromEntries(offers.map((_, i) => [`piece_${i}`, 0.05]));
+        world.game = gameOf({ offers, adds });
+        await open();
+        await plan();
+        expect(text()).toContain(
+            '9 things could be bought, too many to try in every order, so a better order may exist.'
+        );
+    });
+
+    const sizes = [
+        ['a mouse', false, '24px'],
+        ['a finger', true, '32px'],
+    ];
+    test.each(sizes)('every button is tall enough for %s', async (_name, coarse, height) => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: coarse && query.includes('coarse') }));
+        const seen = new Map();
+        const look = () => {
+            for (const node of container.querySelectorAll('button')) seen.set(node.textContent, node.style.minHeight);
+        };
+        await open();
+        await plan();
+        look();
+        press("Don't suggest this");
+        await vi.waitFor(() => expect(text()).toContain('Suggest again'));
+        look();
+        press('Change');
+        look();
+        press('Edit');
+        look();
+        for (const label of ['Plan again', 'Change', 'Edit', 'Save income', "Don't suggest this", 'Suggest again']) {
+            expect([label, seen.get(label)]).toEqual([label, height]);
+        }
+        expect([...seen.values()].every((value) => value === height)).toBe(true);
+        vi.unstubAllGlobals();
     });
 
     test('a replaced piece that is not sold says why', async () => {
@@ -583,7 +642,11 @@ describe('every ending has its words', () => {
             'Earns back its price at your prices, but not under every set of prices or income tried.'
         );
         // Never bought under the second prices: what is not known there is said, not counted as 0
-        expect(text()).toContain('cost about 10.0M (unknown under some prices or incomes)');
+        const cost = container.querySelector(`[data-roadmap-step="gear:${NECK}"] [title]`);
+        expect(cost.textContent).toBe('cost 10.0M');
+        expect(cost.title).toBe(
+            'After any sale, across the prices tried: about 10.0M (unknown under some prices or incomes).'
+        );
         expect(text()).toContain('Close call: under some prices or incomes you never get to it.');
         expect(text()).not.toContain('Then, in any order');
     });

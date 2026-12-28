@@ -544,6 +544,41 @@ describe('every way it can end', () => {
     });
 });
 
+// --- The order where it hardly matters, and the lead by day ----------------------------------------------------------
+
+describe('where the order hardly matters', () => {
+    // With the coins for both, both are bought at once: the neck adds little for its price, the earrings much
+    const both = (earsOverrides = {}) => ({
+        offers: [neck(300 * M), ears(1 * M, earsOverrides)],
+        adds: { [NECK]: 0.1, [EARS]: 0.4 },
+        sells: { [NECK]: 300 * M, [EARS]: 1 * M },
+    });
+    const rich = () => ({ state: account({ coins: 500 * M }) });
+
+    test('the surest bargain goes first, and is what to buy next', async () => {
+        const result = await plan(both(), rich());
+        expect(idsOf(result.steps)).toEqual([`gear:${EARS}`, `gear:${NECK}`]);
+        expect(result.steps[0].group).toBe('next');
+    });
+
+    test('never ahead of one it depends on', async () => {
+        const result = await plan(both({ after: `gear:${NECK}` }), rich());
+        expect(idsOf(result.steps)).toEqual([`gear:${NECK}`, `gear:${EARS}`]);
+    });
+
+    test('the lead by day is each set of prices against its own carrying on, and ends at the gain', async () => {
+        const result = await plan(
+            { offers: [neck()], adds: { [NECK]: 0.1 } },
+            { pricings: [{ id: 'player' }, { id: 'dear', gearPrice: () => 12 * M }] }
+        );
+        expect(result.days[0].lead.mid).toBeCloseTo(RESALE - 10 * M, 0);
+        for (const bound of ['low', 'mid', 'high']) {
+            expect(result.days.at(-1).lead[bound]).toBeCloseTo(result.gain.netWorth[bound], 0);
+        }
+        expect(result.days.at(-1).lead.low).toBeLessThan(result.days.at(-1).lead.high);
+    });
+});
+
 // --- What speaks against a step ------------------------------------------------------------------------------------
 
 describe('what is held back', () => {
@@ -609,7 +644,8 @@ describe('what is held back', () => {
     });
 
     test('a close call that comes first does not hide a sound step behind it', async () => {
-        const offers = [ears(M), neck(5 * M)];
+        // The close call stays first: the other depends on it, so it is not moved ahead as the surer bargain
+        const offers = [ears(M), neck(5 * M, { after: `gear:${EARS}` })];
         const sells = { [EARS]: 0.9 * M, [NECK]: 4.5 * M };
         const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
         const result = await plan({ offers, sells, adds: { [EARS]: 0.0002, [NECK]: 0.1 } }, { pricings });

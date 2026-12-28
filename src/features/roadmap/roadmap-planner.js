@@ -257,6 +257,55 @@ function* anyOrder(scene, order, first) {
     return group.length > 1 ? group : [];
 }
 
+/**
+ * The order with the surest bargains first: where the order hardly matters, what is sure to add the most for each coin
+ * of its price is bought before the rest. A purchase moves forward only when at every set of prices and income
+ * everything is still bought and the end is within 1% of the gain of where `order` had it, and never ahead of one it
+ * depends on.
+ * @param {Array<Object>} walks - Scenes: every set of prices and income
+ * @param {Object[]} order
+ * @param {Array<Object>} verdicts - Of `order`, one a walk
+ */
+function* surestFirst(walks, order, verdicts) {
+    const scores = new Map(
+        order.map((purchase, i) => {
+            const worth = verdicts.map((verdict) => verdict.steps[i]?.worth ?? -Infinity);
+            const price = Math.max(1, purchase.cost.coins);
+            return [purchase.id, Math.min(...worth) / price];
+        })
+    );
+    const priced = (walk, rows) => rows.map(({ id }) => walk.byId.get(id)).filter(Boolean);
+    const floors = [];
+    for (const { plan, stay, run } of verdicts) {
+        const least = plan.netWorth - TIE * Math.max(0, plan.netWorth - stay.netWorth);
+        floors.push({ bought: run.bought.length, least });
+    }
+    function* holds(rows) {
+        for (const [i, walk] of walks.entries()) {
+            const run = yield* walkOrder(walk.world, walk.start, priced(walk, rows));
+            if (run.bought.length < floors[i].bought) return false;
+            if (valueOf(run, walk.start).netWorth < floors[i].least) return false;
+        }
+        return true;
+    }
+
+    let current = order;
+    for (let at = 0; at < current.length - 1; at++) {
+        const rest = current.slice(at);
+        const better = rest
+            .filter((row) => scores.get(row.id) > scores.get(rest[0].id))
+            .filter((row) => !rest.some(({ id }) => id === row.after))
+            .sort((a, b) => scores.get(b.id) - scores.get(a.id));
+        for (const row of better) {
+            const tried = [...current.slice(0, at), row, ...rest.filter((other) => other !== row)];
+            if (!(yield* holds(tried))) continue;
+            current = tried;
+            break;
+        }
+    }
+    return current;
+}
+
 /** Whether a purchase comes first, or within 1% of it, in the plan these prices would give */
 function* comesFirst(scene, id) {
     const own = scene.order;
@@ -423,19 +472,28 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         if (!scenesRead.includes(scene.world.read)) scenesRead.push(scene.world.read);
         onProgress?.({ done: scenes.length, of: pricings.length });
     }
-    const verdicts = [];
-    for (const scene of scenes) {
-        const order = main.order.map(({ id }) => scene.byId.get(id) ?? null);
-        verdicts.push({ ...(yield* judge(scene, order)), start: scene.start });
-    }
     if (scenes.some(({ world }) => world.rates.guessedSales)) result.notCounted.push({ kind: 'saleCut' });
 
     // And with less or more coming in from elsewhere, which moves when each step can be paid for
+    const walks = [...scenes];
     const { low, high, value } = state.otherIncomePerDay || {};
     for (const otherPerDay of new Set([low, high])) {
         if (!Number.isFinite(otherPerDay) || otherPerDay === value) continue;
-        const scene = { ...main, world: variantOf(main.world, { otherPerDay }) };
-        verdicts.push({ ...(yield* judge(scene, main.order)), start: main.start });
+        walks.push({ ...main, world: variantOf(main.world, { otherPerDay }) });
+    }
+    function* judgeAll() {
+        const rows = [];
+        for (const walk of walks) {
+            const order = main.order.map(({ id }) => walk.byId.get(id) ?? null);
+            rows.push({ ...(yield* judge(walk, order)), start: walk.start });
+        }
+        return rows;
+    }
+    let verdicts = yield* judgeAll();
+    const surest = yield* surestFirst(walks, main.order, verdicts);
+    if (surest !== main.order && surest.some((row, i) => row !== main.order[i])) {
+        main.order = surest;
+        verdicts = yield* judgeAll();
     }
     const faded = cuts.length
         ? yield* judge({ ...main, world: variantOf(main.world, { cuts }) }, main.order)
@@ -559,7 +617,10 @@ function* figuresOf(state, adapters, { horizonHours, pricings, excluded }) {
     return JSON.stringify(parts);
 }
 
-/** The two bands of the chart, day by day: the change in net worth since now, over every walk given */
+/**
+ * The chart, day by day, over every walk given: the change in net worth since now with the plan and carrying on, and
+ * `lead`, how far the plan is ahead, each walk against its own carrying on.
+ */
 function bandsOf(verdicts, hours) {
     const marks = [];
     for (let hour = 0; hour < hours; hour += 24) marks.push(hour);
@@ -568,6 +629,9 @@ function bandsOf(verdicts, hours) {
         day: hour / 24,
         plan: range(verdicts.map(({ run, start }) => netWorthAt(run, start, hour))),
         carry: range(verdicts.map(({ carry, start }) => netWorthAt(carry, start, hour))),
+        lead: range(
+            verdicts.map(({ run, carry, start }) => netWorthAt(run, start, hour) - netWorthAt(carry, start, hour))
+        ),
     }));
 }
 
