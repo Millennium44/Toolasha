@@ -336,7 +336,7 @@ describe('live retest fixes (32030, talisman 3080)', () => {
     test('nothing is pressed inside our own click; the press follows, on the live host button', () => {
         openWindow({ ...start(), pendingModifiers: [line('melee_evasion', 1), line('melee_accuracy', 1)] });
         pick(0, M('ability_damage'), 3);
-        expect(moveText()).toBe('Keep Current: the new roll is not better.');
+        expect(moveText()).toBe('Discard New Roll: the new roll is not better.');
         doButton().click();
         // Still inside our click's turn: the game's handler has not been called
         expect(game.clicks).toEqual([]);

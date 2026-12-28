@@ -17,6 +17,10 @@ While the game's price ranges are off, a few cheap sales could make Toollennium 
 
 When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
 
+### Clearer names on the talisman reroll buttons
+
+"Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
+
 ### Coffees last through a death in the Combat Sim
 
 A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.

@@ -275,7 +275,7 @@ describe('in the window', () => {
         priceAll({ [BASIC]: 1000, [ADVANCED]: 5000, [EXPERT]: 20000 });
         openWindow(talismanRow(1, [line('armor', 1)], { pendingModifiers: [line('critical_rate', 1)] }));
         aim(SMITE);
-        expect(moveText()).toBe('Keep Current: the new roll is not better.');
+        expect(moveText()).toBe('Discard New Roll: the new roll is not better.');
     });
 });
 

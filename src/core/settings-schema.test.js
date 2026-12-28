@@ -438,6 +438,7 @@ describe('talisman settings', () => {
         'combatSim_talismanBalanceEncounters',
         'combatSim_talismanBalanceDeaths',
         'talismanWindowValues',
+        'talismanRollButtonNames',
         'talismanRerollAdvisor',
         'loadoutTalismanCheck',
     ])('%s is always shown, with its default kept', (id) => {

@@ -37,6 +37,7 @@ import {
     rerollReady,
     scanControls,
 } from './talisman-step-controls.js';
+import { rollButtonName } from './talisman-roll-buttons.js';
 import { onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { planAnyKTarget } from '../../utils/talisman-line-sets.js';
@@ -214,10 +215,10 @@ export function describeAdvice(result, names) {
             move = 'Target met. Nothing to do.';
             break;
         case 'accept':
-            move = advice.met ? 'Use New Roll: it meets the target.' : 'Use New Roll: it is closer to the target.';
+            move = `${rollButtonName('Use New Roll')}: it ${advice.met ? 'meets' : 'is closer to'} the target.`;
             break;
         case 'discard':
-            move = 'Keep Current: the new roll is not better.';
+            move = `${rollButtonName('Keep Current')}: the new roll is not better.`;
             break;
         case 'move': {
             const next = advice.move;

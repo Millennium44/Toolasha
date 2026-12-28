@@ -4890,6 +4890,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
             },
+            talismanRollButtonNames: {
+                id: 'talismanRollButtonNames',
+                label: 'Talisman window: Clearer names on the reroll buttons',
+                type: 'checkbox',
+                default: true,
+                help: 'After a reroll the game offers Keep Current and Use New Roll. They read Discard New Roll and Take New Roll instead, since keeping the current lines throws the new roll away. English game text only; what the buttons do does not change.',
+            },
             talismanRerollAdvisor: {
                 id: 'talismanRerollAdvisor',
                 label: 'Talisman window: Reroll advisor',

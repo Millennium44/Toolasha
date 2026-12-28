@@ -207,6 +207,7 @@ describe('feature registry gates', () => {
         'combatUnitBuffBars',
         'combatConsumableRunway',
         'talismanWindowValues',
+        'talismanRollButtonNames',
         'talismanRerollAdvisor',
         'leaderboardXPTracker',
         'labyrinthTracker',

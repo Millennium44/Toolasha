@@ -209,7 +209,7 @@ describe('what each outcome shows', () => {
         };
         feature.schedule();
         vi.runAllTimers();
-        expect(moveText()).toBe('Use New Roll: it meets the target.');
+        expect(moveText()).toBe('Take New Roll: it meets the target.');
     });
 
     test('K - 1 held: advice is a move, and a different K is a different answer (the cache key carries K)', () => {
@@ -340,7 +340,7 @@ describe('a target too big to solve that the lines already meet', () => {
         };
         setRerollTarget(7, SEVEN, 2);
         vi.runAllTimers();
-        expect(moveText()).toBe('Use New Roll: it meets the target.');
+        expect(moveText()).toBe('Take New Roll: it meets the target.');
     });
 
     test('K not met still says the target is too big', () => {
