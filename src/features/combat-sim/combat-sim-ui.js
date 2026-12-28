@@ -4959,6 +4959,7 @@ class CombatSimUI {
         // redraw — see `_redisplayLastResults`. Set by whichever of
         // _displayResults / _displayAllZonesResults last actually drew.
         this._activeResultKind = null;
+        this._partyTab = null; // the tab last read in a saved party run
         // Session history for multi-scenario comparison
         this._simHistory = [];
         this._comparisonIndex = null;
@@ -10108,6 +10109,20 @@ class CombatSimUI {
                         : inputs.partyWarnings,
                 timestamp: Date.now(),
             };
+            // The footer a switch back to this run writes. A function, so it names the pricing in force then
+            const missingNote = missingMembers.length
+                ? ` | Missing: ${missingMembers.join(', ')} (open their profiles)`
+                : '';
+            const profileSummary = sharedProfileSummary(profileStatus);
+            const profileNote = profileSummary ? ` | ${profileSummary}` : '';
+            const rulesNote = isTestRulesData(gameData) ? ` · ${TEST_RULES_LABEL}` : '';
+            const completeLine = () => {
+                const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
+                const modeLabel = config.getPricingModeDisplayLabel(mode);
+                return `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`;
+            };
+            const queuedLine = queued ? `Queue run ${queued.number} · ${queued.missing || queued.text}` : null;
+            historyEntry.footer = queued ? () => queuedLine : completeLine;
             const shownId = queued ? (this._simHistory[this._activeDetailIndex]?.id ?? null) : null;
             this._pushHistoryEntry(historyEntry);
 
@@ -10124,17 +10139,7 @@ class CombatSimUI {
             this._activeDetailIndex = this._simHistory.length - 1;
             this._displayResults(simResult, hours, gameData);
             this._switchTab('results', { keepFolded: true });
-            const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
-            const modeLabel = config.getPricingModeDisplayLabel(mode);
-            const missingNote = missingMembers.length
-                ? ` | Missing: ${missingMembers.join(', ')} (open their profiles)`
-                : '';
-            const profileSummary = sharedProfileSummary(profileStatus);
-            const profileNote = profileSummary ? ` | ${profileSummary}` : '';
-            const rulesNote = isTestRulesData(gameData) ? ` · ${TEST_RULES_LABEL}` : '';
-            this._setStatus(
-                `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`
-            );
+            this._setStatus(completeLine());
             return { status: 'done', historyId: historyEntry.id };
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return { status: 'stale' };
@@ -10236,8 +10241,10 @@ class CombatSimUI {
             return;
         }
         const shown = this._simHistory[this._activeDetailIndex];
-        const tab = historyEntryPlayer(shown)?.hrid || this._activePlayerTab;
-        const roster = shown?.playerInfo?.length ? shown.playerInfo : this._playerInfo;
+        // What was last read in a party run: a one-player run in between has no tab of its own to carry
+        const last = this._partyTab;
+        const tab = last?.hrid || historyEntryPlayer(shown)?.hrid || this._activePlayerTab;
+        const roster = last ? [last] : shown?.playerInfo?.length ? shown.playerInfo : this._playerInfo;
         const rosterBefore = this._playerInfo;
         this._selectHistoryEntry(index);
         // An entry that kept no roster is read against the one already loaded
@@ -10249,6 +10256,7 @@ class CombatSimUI {
             const same = name ? entry.playerInfo?.find((player) => player.name === name) : null;
             if (same) this._activePlayerTab = same.hrid;
             else if (this._baselineHasPlayer(entry, tab, roster)) this._activePlayerTab = tab;
+            if (last) this._resultsAllPlayers = last.all;
         }
         this._dropAllViewIfNoRoster(index);
 
@@ -10267,6 +10275,8 @@ class CombatSimUI {
         if (content) content.scrollTop = scroll.content;
         if (container) container.scrollTop = scroll.container;
         if (focusKey) this._focusRunPicker(focusKey);
+        // A run or analysis under way owns the footer
+        if (!this._isBusy() && entry.footer) this._setStatus(entry.footer());
     }
 
     /**
@@ -10323,7 +10333,12 @@ class CombatSimUI {
         const at = this._activeDetailIndex;
         // Set on the node too: the arrows count from it, and the box must say the same run
         select.selectedIndex = at;
-        select.addEventListener('change', () => this._showHistoryRun(drawn[Number(select.value)], 'select'));
+        select.addEventListener('change', () => {
+            const picked = drawn[Number(select.value)];
+            // A refused press draws nothing, so the box goes back to the run on screen first
+            select.selectedIndex = at;
+            this._showHistoryRun(picked, 'select');
+        });
         for (const [key, offset] of [
             ['prev', -1],
             ['next', 1],
@@ -11978,6 +11993,10 @@ class CombatSimUI {
         }
 
         // Player tabs (only shown for party sims)
+        if (!gridEntry && shownEntry && !entryPlayer && entryRoster && numberOfPlayers > 1) {
+            const name = entryRoster.find((player) => player.hrid === activeTab)?.name;
+            this._partyTab = { hrid: activeTab, name, all: this._resultsAllPlayers };
+        }
         // The All pill needs two players to compare; a run with fewer draws the single view whatever was chosen
         const allMode = this._resultsAllPlayers && numberOfPlayers > 1 && playerInfo.length > 1 && entryHasRoster;
         if (numberOfPlayers > 1) {
@@ -13956,6 +13975,7 @@ class CombatSimUI {
         this._comparisonIndex = null;
         this._comparisonSlots = [];
         this._activeDetailIndex = null;
+        this._partyTab = null;
         this._lastSimResult = null;
         this._lastSimHours = null;
         this._lastGameData = null;
@@ -14958,6 +14978,7 @@ class CombatSimUI {
         this._comparisonSlots = [];
         this._activeDetailIndex = null;
         this._activeResultKind = null;
+        this._partyTab = null; // the tab last read in a saved party run
         this._allZonesResults = null;
         this._dropGrid();
         this._gridTicks.clear();

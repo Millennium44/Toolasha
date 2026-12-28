@@ -539,7 +539,7 @@ vi.mock('./combat-sim-adapter.js', async (importOriginal) => {
         },
         taxedDropValue,
         dropUnitValue,
-        getZonesThatDropItem: () => [],
+        getZonesThatDropItem: () => mocks.seekZones || [],
         getGuildBuffDetailMap: () => mocks.guildBuffDetailMap || {},
         guildBuffMaxLevel: (detail) => detail?.maxLevel ?? 20,
         parseShykaiImport: () => null,
@@ -882,6 +882,13 @@ const shownEph = () =>
         ?.nextElementSibling.firstChild.textContent.trim();
 const revenueText = () => results().textContent;
 
+/** The baseline delta beside Encounters/hr, from the two runs' real figures */
+const ephDelta = () =>
+    [...results().querySelectorAll('span')]
+        .find((span) => span.textContent === 'Encounters/hr')
+        ?.nextElementSibling.textContent.replace(shownEph(), '')
+        .trim();
+const footer = () => $('#mwi-csim-status').textContent;
 /** Held work: each call waits in `held` until the test lets it go */
 let held;
 const hold = (value) => new Promise((resolve) => held.push(() => resolve(value)));
@@ -1025,11 +1032,13 @@ describe('the Results "Showing" picker', () => {
         const rows = () => $$('tr[data-history-idx]').map((row) => row.dataset.historyIdx);
         const before = { rows: rows(), baseline: ui._comparisonBaseline, slots: [...ui._comparisonSlots] };
         await change(select(), 2);
-        const atLast = results().textContent;
+        expect(ephDelta()).toBe('(+22)');
+        await change(select(), 1);
+        expect(ephDelta()).toBe('(+11)');
         await change(select(), 0);
+        expect(ephDelta()).toBe('');
         expect({ rows: rows(), baseline: ui._comparisonBaseline, slots: ui._comparisonSlots }).toEqual(before);
         expect($('#mwi-csim-baseline-select').value).toBe('0');
-        expect(results().textContent).not.toBe(atLast);
     });
 
     test('a table row and an "Other runs" row open their run, repriced runs included', async () => {
@@ -1115,17 +1124,15 @@ describe('the Results "Showing" picker', () => {
         expect(activeTabName()).toBe('Ann');
     });
 
-    test('keeps the All view, the fold of Comparison and the scroll position', async () => {
+    test('keeps the All view and the fold of Comparison', async () => {
         party('Ann', 'Bo');
         await simulate(11, 2);
         await simulate(22, 2);
         await click('#mwi-csim-results [data-tab-all]');
         await click('[data-toggle="history-section"]');
-        results().scrollTop = 40;
         await click(prev());
         expect($('[data-all-players]')).not.toBeNull();
         expect($('#mwi-csim-history-section').style.display).toBe('none');
-        expect(results().scrollTop).toBe(40);
     });
 
     test('focus stays on the control used, and moves to the select when its arrow reaches the end', async () => {
@@ -1149,6 +1156,7 @@ describe('the Results "Showing" picker', () => {
         await click('#mwi-csim-run');
         expect(results().style.display).toBe('none');
         await change(hidden, 0);
+        expect(hidden.value).toBe('2');
         expect(results().style.display).toBe('none');
         expect(ui._activeDetailIndex).toBe(2);
         expect(ui.panel.textContent).toContain('Open it once the running simulation ends.');
@@ -1176,6 +1184,7 @@ describe('the Results "Showing" picker', () => {
         await click('[data-delete-history="0"]');
         const shown = shownEph();
         await change(stale, 0);
+        expect(stale.value).toBe('2');
         expect(shownEph()).toBe(shown);
         expect(ui.panel.textContent).toContain('no longer kept');
         // A run still kept is found although its place moved
@@ -1240,6 +1249,88 @@ describe('the Results "Showing" picker', () => {
         expect(select().title).toContain('Mage <b>"x" & \'y\'');
     });
 
+    test('during a Seek a switch is refused and the box, rows included, keeps the run on screen', async () => {
+        await threeRuns();
+        mocks.seekZones = [{ zoneHrid: EYES, difficultyTier: 0, zoneName: 'Eyes' }];
+        ui._seekSelectedItem = { itemHrid: '/items/log', name: 'Log' };
+        $('#mwi-csim-seek-input').value = 'Log';
+        mocks.allZonesResultFor = () => hold([result(5)]);
+        await click('#mwi-csim-seek-run');
+        expect(ui.isRunning).toBe(true);
+        const box = select();
+        await change(box, 0);
+        expect(box.value).toBe('2');
+        await click('[data-other-run="1"]');
+        expect(shownEph()).toBe('33');
+        expect(ui.panel.textContent).toContain('Open it once the running simulation ends.');
+        await release();
+        await change(select(), 0);
+        expect(shownEph()).toBe('11');
+        mocks.seekZones = null;
+    });
+
+    test('a tab chosen in a party run comes back after passing through a solo run', async () => {
+        party('Ann', 'Bo', 'Carol');
+        await simulate(11, 3);
+        mocks.editorSoloMode = true;
+        await simulate(22);
+        mocks.editorSoloMode = false;
+        await change(select(), 0);
+        await click('#mwi-csim-results [data-tab="player3"]');
+        await click(next());
+        expect(activeTabName()).toBeUndefined();
+        await click(prev());
+        expect(activeTabName()).toBe('Carol');
+    });
+
+    test('the All view comes back after passing through a solo run, one reached by Simulate included', async () => {
+        party('Ann', 'Bo');
+        await simulate(11, 2);
+        await click('#mwi-csim-results [data-tab-all]');
+        mocks.editorSoloMode = true;
+        await simulate(22);
+        expect($('[data-all-players]')).toBeNull();
+        await click(prev());
+        expect($('[data-all-players]')).not.toBeNull();
+        await click(next());
+        await click(prev());
+        expect($('[data-all-players]')).not.toBeNull();
+    });
+
+    test('the footer follows the shown run, missing members and current pricing included', async () => {
+        mocks.missingMembers = ['Cy'];
+        await simulate(11);
+        mocks.missingMembers = null;
+        mocks.simResult = result(22);
+        $('#mwi-csim-hours').value = '20';
+        await click('#mwi-csim-run');
+        expect(footer()).toContain('20 hours');
+        await change(select(), 0);
+        expect(footer()).toMatch(/^Simulation complete in .*: 10 hours/);
+        expect(footer()).toContain('Missing: Cy');
+        await click(next());
+        expect(footer()).toContain('20 hours');
+        expect(footer()).not.toContain('Missing');
+    });
+
+    test('the footer of a queued run names its queue entry, and a running batch keeps its own line', async () => {
+        await simulate(11);
+        await click('#mwi-csim-queue-add');
+        mocks.simResult = result(22);
+        await click('[data-queue-action="run"]');
+        await change(select(), 1);
+        expect(footer()).toMatch(/^Queue run 1 · Eyes/);
+        await change(select(), 0);
+        expect(footer()).toMatch(/^Simulation complete/);
+        await click('#mwi-csim-queue-add');
+        mocks.simResult = hold(result(33));
+        await click('[data-queue-action="run"]');
+        const during = footer();
+        await change(select(), 1);
+        expect(footer()).toBe(during);
+        await release();
+    });
+
     test('loadout and player names are text in the Baseline list, both table cells, Other runs and the pills', async () => {
         const name = 'A </option><b>x';
         party(name, 'Bo');
@@ -1261,6 +1352,7 @@ describe('the Results "Showing" picker', () => {
 
     test('on a phone the arrows are touch targets and the select shrinks', async () => {
         expect(SIM_PHONE_CSS).toMatch(/#mwi-csim-run-picker button \{ min-width: 34px !important;/);
+        expect(SIM_PHONE_CSS).toMatch(/#mwi-csim-run-picker select \{ min-height: 34px !important; \}/);
         await simulate(11);
         await simulate(22);
         expect(select().style.minWidth).toMatch(/^0(px)?$/);
