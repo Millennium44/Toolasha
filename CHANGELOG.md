@@ -6,6 +6,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Prices stay right while the game's price ranges are off
+
+The game can switch its tradable price ranges off, and then anyone can post an order at any price.
+
+- One absurd order no longer sets an item's price, your net worth or a filled form. The usual price stands in, marked as an estimate.
+- Bulk Sell and New Sell Listing skip a far too low sell offer and list near the usual price, with a warning.
+- Bulk Sell never sells into a far too low buy offer.
+- When the ranges come back, everything works as before by itself.
+
 ### Pin orders in My Listings
 
 Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after a week without such an order, counted while you play. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.
