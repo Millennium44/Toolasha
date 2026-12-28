@@ -27,7 +27,7 @@ import {
     invigorationTimeFactor,
 } from './crafting-plan-calculator.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
-import { resolveActionContext } from '../../utils/action-context.js';
+import { resolveActionContext, withSharedActionContexts } from '../../utils/action-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 
 /**
@@ -286,6 +286,9 @@ export function describeDirectCraft(itemHrid, options = {}) {
  * root — every item is costed the same way whether it is asked for directly or
  * reached as somebody's ingredient.
  *
+ * The gear and teas of each skill are resolved once per call, not once per ask. Not kept on a caller's `memo`
+ * across calls: what is worn, owned, brewed and running can change between them.
+ *
  * @param {Array<string>} itemHrids - Items to cost
  * @param {Object} [options] - Same options as describeCraft, minus the caches
  * @returns {Map<string, Object>} itemHrid → describeCraft result, skipping items with none
@@ -295,11 +298,13 @@ export function describeCrafts(itemHrids, options = {}) {
     const actionStats = options.actionStats ?? new Map();
     const results = new Map();
 
-    for (const itemHrid of itemHrids || []) {
-        if (results.has(itemHrid)) continue;
-        const described = describeCraft(itemHrid, { ...options, memo, actionStats });
-        if (described) results.set(itemHrid, described);
-    }
+    withSharedActionContexts(() => {
+        for (const itemHrid of itemHrids || []) {
+            if (results.has(itemHrid)) continue;
+            const described = describeCraft(itemHrid, { ...options, memo, actionStats });
+            if (described) results.set(itemHrid, described);
+        }
+    });
 
     return results;
 }
