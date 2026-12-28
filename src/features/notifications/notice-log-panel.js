@@ -311,6 +311,8 @@ export default {
         // work against the in-memory array from the first notice onwards, and
         // the load merges what was persisted underneath them
         await loadNoticeLog();
+        // A panel left open is put back before the read lands, and would say "nothing" until its next refresh
+        noticePanel.render();
     },
     cleanup: () => {
         noticePanel.hide?.({ remember: false });

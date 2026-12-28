@@ -261,7 +261,8 @@ function drawPlayerTable(body, player) {
         line.append(
             icon,
             label,
-            cell(formatWithSeparator(item.count)),
+            // Seven digits and up overrun the column into the value beside it; the tooltip has the exact count
+            cell(item.count >= 1e6 ? formatKMB(item.count) : formatWithSeparator(item.count)),
             cell(formatKMB(item.value), ROW_COLORS.gold),
             // The count it was owed, not the coins: a drop that came twice when
             // it was owed once is the interesting row, whatever it sells for

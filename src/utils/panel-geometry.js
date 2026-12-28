@@ -154,6 +154,22 @@ function visibleViewport() {
 }
 
 /**
+ * How much wider a panel is on screen than its `style.width`: its side borders and padding, unless it is
+ * `border-box`. A panel narrowed to the screen without this still hangs off it by the width of its own frame.
+ * @param {HTMLElement} panel - The panel
+ * @returns {number} Pixels
+ */
+function sideFrame(panel) {
+    if (typeof getComputedStyle !== 'function') return 0;
+    const style = getComputedStyle(panel);
+    if (style.boxSizing === 'border-box') return 0;
+    return ['borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight'].reduce(
+        (sum, side) => sum + (parseFloat(style[side]) || 0),
+        0
+    );
+}
+
+/**
  * Hold a panel that is already on screen inside the window it is on screen in.
  *
  * The saved-geometry clamp only ever ran on what was *stored*, so a panel that
@@ -201,8 +217,9 @@ export function clampPanelToViewport(panel, min) {
 
     const applied = {};
     if (rect.width > viewport.width && clamped.width) {
-        panel.style.width = `${clamped.width}px`;
-        applied.width = clamped.width;
+        const width = clamped.width - sideFrame(panel);
+        panel.style.width = `${width}px`;
+        applied.width = width;
     }
     // The same for height, and for the same reason: the position clamp below can
     // only push `top` as far as 0, so a panel taller than the window keeps

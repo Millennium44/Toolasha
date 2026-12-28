@@ -241,6 +241,16 @@ describe('holding a panel that is already on screen inside the window', () => {
         expect(panel.style.width).toBe('400px');
     });
 
+    test('a narrowed panel leaves room for its borders, which style.width does not count', () => {
+        const panel = panelAt({ left: 0, top: 0, width: 422, height: 500 });
+        panel.style.borderStyle = 'solid';
+        panel.style.borderWidth = '1px';
+
+        clampPanelToViewport(panel);
+
+        expect(panel.style.width).toBe('398px');
+    });
+
     test('a panel taller than the screen is shortened to it', () => {
         // The position clamp can only push `top` down to 0, so without a height
         // shrink this panel still runs 400px off the bottom — taking the close

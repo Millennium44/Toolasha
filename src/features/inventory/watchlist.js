@@ -77,6 +77,7 @@ import { combatZones, zoneDrops, openableItems, openableDrops } from '../../util
 import { registerRow } from '../../utils/overlay-rows.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import domObserver from '../../core/dom-observer.js';
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
 const PANEL_ID = 'toolasha-watchlist-panel';
@@ -640,7 +641,7 @@ class WatchlistPanel {
             header: this.headerEl,
             body: this.bodyEl,
             panelKey: GEOMETRY_KEY,
-            beforeEl: this.headerEl.lastElementChild,
+            beforeEl: this.closeBtn,
             accent: COLORS.text,
         });
 
@@ -659,6 +660,8 @@ class WatchlistPanel {
         Object.assign(header.style, {
             display: 'flex',
             alignItems: 'center',
+            // The switches take a second line where one does not hold them: a phone lost the close button
+            flexWrap: 'wrap',
             gap: '10px',
             cursor: 'move',
             padding: '7px 8px 7px 11px',
@@ -696,6 +699,12 @@ class WatchlistPanel {
             event.stopPropagation();
             this.hide();
         });
+        this.closeBtn = close;
+
+        // Holds close, and the minimize button put before it, at the right of whichever line they land on
+        const corner = document.createElement('span');
+        Object.assign(corner.style, { display: 'flex', alignItems: 'center', gap: '10px', marginLeft: 'auto' });
+        corner.appendChild(close);
 
         // Both switches are here rather than in the body: they are about the
         // panel's reach into the rest of the game rather than about any one
@@ -725,7 +734,7 @@ class WatchlistPanel {
             this.dotsBtn,
             this.menuBtn,
             this.exportBtn,
-            close
+            corner
         );
         return header;
     }
@@ -958,7 +967,8 @@ class WatchlistPanel {
             document.createElement('span'),
             this._sortHeader('Item', 'name'),
             this._cell('Held'),
-            this._cell('Unit'),
+            // On a phone the unit price sits under the name, so it has no column to head
+            ...(this._isPhone() ? [] : [this._cell('Unit')]),
             this._sortHeader('Value', 'value', 'right'),
             rows.length ? clear : document.createElement('span')
         );
@@ -1038,7 +1048,22 @@ class WatchlistPanel {
             this._render();
         });
 
-        line.append(icon, name, held, unit, value, remove);
+        if (this._isPhone()) {
+            const stacked = document.createElement('div');
+            stacked.style.minWidth = '0';
+            name.style.display = 'block';
+            Object.assign(unit.style, {
+                display: 'block',
+                textAlign: 'left',
+                fontSize: '10px',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+            });
+            stacked.append(name, unit);
+            line.append(icon, stacked, held, value, remove);
+        } else {
+            line.append(icon, name, held, unit, value, remove);
+        }
         return line;
     }
 
@@ -1097,11 +1122,19 @@ class WatchlistPanel {
         const line = document.createElement('div');
         Object.assign(line.style, {
             display: 'grid',
-            gridTemplateColumns: '22px minmax(0, 1fr) 62px 128px 132px 18px',
+            // Five columns on a phone: the six left no room at all for the item's name
+            gridTemplateColumns: this._isPhone()
+                ? '22px minmax(0, 1fr) 56px 112px 18px'
+                : '22px minmax(0, 1fr) 62px 128px 132px 18px',
             gap: '6px',
             alignItems: 'center',
         });
         return line;
+    }
+
+    /** @returns {boolean} Whether the screen is a phone's */
+    _isPhone() {
+        return Boolean(window.matchMedia?.(MARKET_MOBILE_QUERY)?.matches);
     }
 
     _cell(text) {
