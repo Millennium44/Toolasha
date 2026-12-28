@@ -2395,6 +2395,16 @@ function registerFeatures() {
             customCheck: () => true,
         },
         {
+            // Firefox only (see bar-glide.js): the game's stat bars glide on the compositor
+            // instead of by a width transition. Looks the same, so no setting.
+            key: 'barGlide',
+            name: 'Bar Glide',
+            category: 'UI',
+            module: UI.barGlide,
+            async: false,
+            customCheck: () => true,
+        },
+        {
             // Keep native and injected Combat tabs reachable in narrow panes.
             key: 'combatTabsLayout',
             name: 'Combat Tabs Layout',
