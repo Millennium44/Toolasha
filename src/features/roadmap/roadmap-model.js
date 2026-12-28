@@ -28,6 +28,9 @@
  *   each action the state can start makes: `{actionHrid, requiredLevel, goldPerHour, xpPerHour, known, unpriced,
  *   saleCapPerHour, countsUpgradeCrafts, salesPerHour?}`; see `skillingRates`. `salesPerHour`: the part of the gold
  *   that comes from sales, after tax
+ * @property {(state: AccountState, actionType: string, options: {sharedPrices: Object}) => {labels: Object,
+ *   numbers: Float64Array}} [rateTable] - `rates` with its gold and XP as one list, see `skillingRateTable`. Asked in
+ *   its place when there
  * @property {(piece: {itemHrid: string, enhancementLevel: number}) => number|null} salePrice - What a
  *   buyer pays for one now, before tax, whatever the player's pricing mode; null when nobody does
  * @property {number[]} levelXp - Total XP at each level, by level
@@ -58,6 +61,10 @@ const atPrices = (fn) => fn();
 const newRates = () => ({ byAccount: new WeakMap(), byKey: new Map(), capped: false, guessedSales: false });
 /** Levels between two readings of a rough world */
 const ROUGH_STEP = 10;
+/** Accounts kept at a time */
+const HELD_ACCOUNTS = 10_000;
+/** Figures of past readings kept at a time, 8 bytes each */
+const HELD_NUMBERS = 40e6;
 
 // --- The world -----------------------------------------------------------------------------------------------------
 
@@ -99,10 +106,13 @@ export function createWorld(
         cuts: [...cuts].sort((a, b) => a.at - b.at),
         ownedGear: adapters.ownedGear || [],
         // What the adapter said, before the sale cut: the same for another world that asks at the same prices
-        read: sameAs?.run === run ? sameAs.read : { rows: new Map(), labels: new Map(), sharedPrices: {}, calls: 0 },
+        read:
+            sameAs?.run === run
+                ? sameAs.read
+                : { readings: new Map(), labels: [], sharedPrices: {}, calls: 0, held: 0 },
         rates: newRates(),
         rough: false,
-        purchases: new WeakMap(),
+        accounts: { ids: new WeakMap(), texts: new Map(), byKey: new Map(), purchases: new WeakMap() },
         sales: new Map(),
     };
 }
@@ -122,21 +132,25 @@ export function variantOf(world, { otherPerDay, cuts, rough = false }) {
     };
 }
 
-/** An action's gold under this world's sale prices and what the market takes */
-function goldOf(world, row) {
-    let gold = row.goldPerHour;
+/** An action's gold under this world's sale prices and what the market takes; `i`: its place in the reading */
+function goldOf(world, { numbers, width }, i) {
+    let gold = numbers[i * width];
+    const [sales, cap] = width > 2 ? [numbers[i * width + 2], numbers[i * width + 3]] : [NaN, NaN];
     if (world.saleCut) {
         // Without its sales, only the profit is there to cut. For a gathering skill that is the same thing
-        const knowsSales = Number.isFinite(row.salesPerHour);
+        const knowsSales = !Number.isNaN(sales);
         if (!knowsSales) world.rates.guessedSales = true;
-        gold -= world.saleCut * (knowsSales ? row.salesPerHour : Math.abs(gold));
+        gold -= world.saleCut * (knowsSales ? sales : Math.abs(gold));
     }
-    if (Number.isFinite(row.saleCapPerHour)) {
+    if (!Number.isNaN(cap)) {
         world.rates.capped = true;
-        gold = Math.min(gold, row.saleCapPerHour);
+        gold = Math.min(gold, cap);
     }
     return gold;
 }
+
+/** An action's XP an hour in a reading */
+const xpIn = ({ numbers, width }, i) => numbers[i * width + 1];
 
 /**
  * What one skill makes at one level with an account's gear, drinks and rooms.
@@ -156,7 +170,11 @@ export function rateAt(world, account, skill, level) {
         // Two ways to the same gear and rooms share one table
         const key = stateKey(account, [skill.actionType]);
         table = byKey.get(key);
-        if (!table) byKey.set(key, (table = { key, levels: [] }));
+        if (!table) {
+            const { readings } = world.read;
+            if (!readings.has(key)) readings.set(key, []);
+            byKey.set(key, (table = { levels: [], readings: readings.get(key) }));
+        }
         tables.set(skill, table);
     }
     if (!table.levels[level]) {
@@ -166,18 +184,25 @@ export function rateAt(world, account, skill, level) {
     return table.levels[level];
 }
 
-/** What the adapter says of one skill at one level, asked once */
+/** What the adapter says of one skill at one level, {@link packed}; asked once */
 function rowsAt(world, account, skill, table, level) {
-    const { rows, sharedPrices } = world.read;
-    const key = `${level}\n${table.key}`;
-    if (!rows.has(key)) {
+    const { sharedPrices, labels } = world.read;
+    if (!table.readings[level]) {
         world.read.calls++;
         const held = account.skills[skill.skillHrid];
         const at = { ...account, skills: { ...account.skills, [skill.skillHrid]: { ...held, level } } };
-        const read = world.run(() => world.adapters.rates(at, skill.actionType, { sharedPrices }));
-        rows.set(key, packed(world.read.labels, read));
+        const { rates, rateTable } = world.adapters;
+        const read = world.run(() => (rateTable ?? rates)(at, skill.actionType, { sharedPrices }));
+        const reading = rateTable ? { ...read, width: 2 } : packed(labels, read);
+        world.read.held += reading.numbers.length;
+        if (world.read.held > HELD_NUMBERS) {
+            // Asked again if needed again: three production skills would otherwise hold half a gigabyte
+            for (const levels of world.read.readings.values()) levels.length = 0;
+            world.read.held = reading.numbers.length;
+        }
+        table.readings[level] = reading;
     }
-    return unpacked(rows.get(key));
+    return table.readings[level];
 }
 
 /** The figures of a row, in the order they are packed */
@@ -186,33 +211,58 @@ const FIGURES = ['goldPerHour', 'xpPerHour', 'salesPerHour', 'saleCapPerHour'];
 /**
  * Rows as one list of numbers beside what they are numbers of, which most readings share. A plan reads tens of
  * thousands of accounts, and a production skill has two hundred actions: as objects that is a gigabyte.
+ * @param {Array<Object>} labels - Every set of labels so far, the last used first; added to
+ * @param {Array<Object>} rows - From the adapter
+ * @returns {{labels: {rows: Array<Object>, places: Map<string, number>}, numbers: Float64Array, width: number}} The
+ *   figures of an action, in the order of {@link FIGURES}, start at its place times `width`. NaN is a figure not known
  */
 function packed(labels, rows) {
-    const key = rows.map((row) => [row.actionHrid, row.known, row.countsUpgradeCrafts, row.unpriced]).join('|');
-    if (!labels.has(key)) {
-        const label = ({ actionHrid, requiredLevel, known, unpriced, countsUpgradeCrafts }) => ({
-            actionHrid,
-            requiredLevel,
-            known,
-            unpriced,
-            countsUpgradeCrafts,
+    let at = labels.findIndex((set) => isLabelOf(set.rows, rows));
+    if (at < 0) {
+        labels.push({
+            rows: rows.map(({ actionHrid, requiredLevel, known, unpriced, countsUpgradeCrafts }) => ({
+                actionHrid,
+                requiredLevel,
+                known,
+                unpriced,
+                countsUpgradeCrafts,
+            })),
+            places: new Map(rows.map((row, i) => [row.actionHrid, i])),
         });
-        labels.set(key, rows.map(label));
+        at = labels.length - 1;
     }
+    const found = labels[at];
+    if (at > 0) labels.unshift(...labels.splice(at, 1));
+
     const numbers = new Float64Array(rows.length * FIGURES.length);
-    // Not a number is not 0: a missing figure stays missing
-    rows.forEach((row, i) =>
-        FIGURES.forEach((name, j) => (numbers[i * FIGURES.length + j] = Number.isFinite(row[name]) ? row[name] : NaN))
-    );
-    return { labels: labels.get(key), numbers };
+    let to = 0;
+    for (const row of rows) {
+        // Not a number is not 0: a missing figure stays missing
+        for (const name of FIGURES) numbers[to++] = Number.isFinite(row[name]) ? row[name] : NaN;
+    }
+    return { labels: found, numbers, width: FIGURES.length };
 }
 
-const unpacked = ({ labels, numbers }) =>
-    labels.map((label, i) => {
-        const row = { ...label };
-        FIGURES.forEach((name, j) => (row[name] = numbers[i * FIGURES.length + j]));
-        return row;
-    });
+/** Whether these labels say of every row what it says of itself, its figures aside */
+function isLabelOf(labels, rows) {
+    if (labels.length !== rows.length) return false;
+    for (let i = 0; i < rows.length; i++) {
+        const [label, row] = [labels[i], rows[i]];
+        if (
+            label.actionHrid !== row.actionHrid ||
+            label.requiredLevel !== row.requiredLevel ||
+            label.known !== row.known ||
+            label.countsUpgradeCrafts !== row.countsUpgradeCrafts ||
+            label.unpriced?.length !== row.unpriced?.length ||
+            label.unpriced?.some((itemHrid, j) => itemHrid !== row.unpriced[j])
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const isPriced = ({ labels, numbers, width }, i) => labels.rows[i].known && !Number.isNaN(numbers[i * width]);
 
 /**
  * The best action at each level between two readings, from the readings on both sides, or from the two above for an
@@ -222,62 +272,70 @@ function fillRough(world, account, skill, table, level) {
     const low = Math.floor(level / ROUGH_STEP) * ROUGH_STEP;
     const at = (steps) => {
         const from = Math.max(1, low + steps * ROUGH_STEP);
-        const rows = rowsAt(world, account, skill, table, from).filter(isPriced);
-        return { from, rows: new Map(rows.map((row) => [row.actionHrid, row])) };
+        return { from, read: rowsAt(world, account, skill, table, from) };
     };
-    const near = [at(0), at(1)];
-    const late = [...near[1].rows.keys()].some((hrid) => !near[0].rows.has(hrid));
-    const far = late ? [near[1], at(2)] : near;
-    const lines = [...near[1].rows.keys()].map((actionHrid) => {
-        const started = near[0].rows.has(actionHrid);
-        const [a, b] = started ? near : far;
-        const [first, second] = [a.rows.get(actionHrid), b.rows.get(actionHrid) ?? a.rows.get(actionHrid)];
-        const gold = goldOf(world, first);
+    /** An action's place in a reading; -1 when it has no price there */
+    const placeIn = ({ read }, actionHrid) => {
+        const place = read.labels.places.get(actionHrid) ?? -1;
+        return place >= 0 && isPriced(read, place) ? place : -1;
+    };
+    const [below, above] = [at(0), at(1)];
+    let further = null;
+
+    const starts = [];
+    const lines = [];
+    const names = [];
+    above.read.labels.rows.forEach(({ actionHrid, requiredLevel }, i) => {
+        if (!isPriced(above.read, i)) return;
+        let [a, first, b, second] = [below, placeIn(below, actionHrid), above, i];
+        const started = first >= 0;
+        if (!started) {
+            further ??= at(2);
+            [a, first, b] = [above, i, further];
+            second = placeIn(further, actionHrid);
+        }
+        const [from, to] = second >= 0 ? [b.read, second] : [a.read, first];
         const span = b.from - a.from;
-        return {
-            actionHrid,
-            from: a.from,
-            starts: started ? 0 : first.requiredLevel,
-            gold,
-            goldStep: (goldOf(world, second) - gold) / span,
-            xp: first.xpPerHour,
-            xpStep: (second.xpPerHour - first.xpPerHour) / span,
-        };
+        const gold = goldOf(world, a.read, first);
+        const xp = xpIn(a.read, first);
+        names.push(actionHrid);
+        starts.push(started ? 0 : requiredLevel);
+        lines.push(a.from, gold, (goldOf(world, from, to) - gold) / span, xp, (xpIn(from, to) - xp) / span);
     });
     for (let each = low; each < low + ROUGH_STEP; each++) {
-        const rate = { actionHrid: null, gold: 0, xp: 0, known: false };
-        for (const line of lines) {
-            if (line.starts > each) continue;
-            const gold = line.gold + line.goldStep * (each - line.from);
-            if (rate.known && gold <= rate.gold) continue;
-            const xp = line.xp + line.xpStep * (each - line.from);
-            Object.assign(rate, { actionHrid: line.actionHrid, gold, xp, known: true });
+        let best = -1;
+        let bestGold = 0;
+        for (let i = 0; i < names.length; i++) {
+            if (starts[i] > each) continue;
+            const gold = lines[i * 5 + 1] + lines[i * 5 + 2] * (each - lines[i * 5]);
+            if (best >= 0 && gold <= bestGold) continue;
+            [best, bestGold] = [i, gold];
         }
-        table.levels[each] = rate;
+        const xp = best < 0 ? 0 : lines[best * 5 + 3] + lines[best * 5 + 4] * (each - lines[best * 5]);
+        table.levels[each] = { actionHrid: names[best] ?? null, gold: bestGold, xp, known: best >= 0 };
     }
 }
 
-const isPriced = (row) => row.known && Number.isFinite(row.goldPerHour);
-
-function readRate(world, rows) {
+/** The best action of a reading, and what it says of the ones with no price */
+function readRate(world, read) {
+    const { rows } = read.labels;
     const rate = {
         actionHrid: null,
         gold: 0,
         xp: 0,
         known: false,
         unpriced: [],
-        countsUpgradeCrafts: false,
+        countsUpgradeCrafts: rows.some((row) => row.countsUpgradeCrafts),
     };
-    for (const row of rows) {
-        if (row.countsUpgradeCrafts) rate.countsUpgradeCrafts = true;
-        if (!isPriced(row)) {
+    rows.forEach((row, i) => {
+        if (!isPriced(read, i)) {
             rate.unpriced.push({ actionHrid: row.actionHrid, items: row.unpriced || [] });
-            continue;
+            return;
         }
-        const gold = goldOf(world, row);
-        if (rate.known && gold <= rate.gold) continue;
-        Object.assign(rate, { actionHrid: row.actionHrid, gold, xp: row.xpPerHour, known: true });
-    }
+        const gold = goldOf(world, read, i);
+        if (rate.known && gold <= rate.gold) return;
+        Object.assign(rate, { actionHrid: row.actionHrid, gold, xp: xpIn(read, i), known: true });
+    });
     return rate;
 }
 
@@ -336,13 +394,8 @@ export function startRun(world, state) {
     return run;
 }
 
-const copyRun = (run) => ({
-    ...run,
-    levels: new Map(run.levels),
-    counted: new Map(run.counted),
-    bought: [...run.bought],
-    points: run.points && [...run.points],
-});
+/** `levels`, `counted` and `bought` are replaced and never changed, so a copy can share them */
+const copyRun = (run) => ({ ...run, points: run.points && [...run.points] });
 
 const levelOf = (run, skillHrid) => run.levels.get(skillHrid)?.level ?? run.account.skills[skillHrid]?.level ?? 1;
 
@@ -459,6 +512,8 @@ function pass(world, run, flow, hours, ends) {
     run.unpaid += flow.unpaid * hours;
     if (flow.coins < 0 && run.coins < EPS * Math.max(1, -flow.coins)) run.coins = 0;
     let leveled = false;
+    // The flow has every skill of the run in it
+    const levels = new Map();
     for (const { skillHrid, xp } of flow.rows) {
         const held = run.levels.get(skillHrid);
         const total = held.xp + xp * hours;
@@ -466,8 +521,9 @@ function pass(world, run, flow, hours, ends) {
         const table = world.adapters.levelXp;
         while (xp > 0 && table[level + 1] !== undefined && total >= table[level + 1] * (1 - 1e-12) - EPS) level++;
         if (level !== held.level) leveled = true;
-        run.levels.set(skillHrid, { level, xp: level === held.level ? total : Math.max(total, table[level]) });
+        levels.set(skillHrid, { level, xp: level === held.level ? total : Math.max(total, table[level]) });
     }
+    run.levels = levels;
     run.points?.push(pointOf(run));
     if (!ends && !leveled) return;
     run.flow = null;
@@ -490,22 +546,35 @@ export function runOut(world, run) {
 }
 
 /**
- * The walk to the end with nothing bought, as the stretches in which nothing changes. Every purchase looked at from
- * the same point starts somewhere on it, so it is walked once.
- * @returns {Array<{run: Object, flow: Object, hours: number}>} The last one is the end, 0 hours long
+ * The walk to the end with nothing bought, as the stretches in which nothing changes, worked out as they are asked for.
+ * @yields {{run: Object, flow: Object, hours: number}} The last one is the end, 0 hours long
  */
-export function trailOf(world, run) {
-    const trail = [];
+function* legsOf(world, run) {
     const at = copyRun(run);
     while (at.t < world.end - EPS) {
         const flow = flowOf(world, at);
         const change = nextChange(world, at, flow);
         const hours = Math.min(world.end - at.t, change);
-        trail.push({ run: copyRun(at), flow, hours });
+        yield { run: copyRun(at), flow, hours };
         pass(world, at, flow, hours, change <= hours + EPS);
     }
     at.t = world.end;
-    trail.push({ run: at, flow: flowOf(world, at), hours: 0 });
+    yield { run: at, flow: flowOf(world, at), hours: 0 };
+}
+
+/**
+ * All of {@link legsOf}. Every purchase looked at from the same point starts somewhere on it, so it is walked once.
+ * @returns {Array<{run: Object, flow: Object, hours: number}>}
+ */
+export const trailOf = (world, run) => [...legsOf(world, run)];
+
+/** {@link trailOf} a stretch at a time: on real rates one walk of three skills reads them a hundred times */
+export function* walkTrail(world, run) {
+    const trail = [];
+    for (const leg of legsOf(world, run)) {
+        trail.push(leg);
+        yield;
+    }
     return trail;
 }
 
@@ -518,34 +587,84 @@ export const valueOf = ({ coins, gear, rooms, unpaid = 0 }, start) => ({
     sellable: coins - start.coins + gear - unpaid,
 });
 
+/** Everything of a kit as text; the order of its slots means nothing */
+const kitText = ({ equipment, ...kit }) =>
+    JSON.stringify([Object.entries(equipment).sort(([a], [b]) => (a < b ? -1 : 1)), kit]);
+
+/**
+ * The first account met with the same kits, items and rooms. The same purchases in another order end in the same
+ * account, and what is worked out for one is then there for the other.
+ * @param {World} world
+ * @param {AccountState} account - Of this world: nothing but those three is looked at
+ * @returns {AccountState}
+ */
+function sameAccount(world, account) {
+    const { ids, texts, byKey } = world.accounts;
+    const idOf = (part, textOf) => {
+        let id = ids.get(part);
+        if (id === undefined) {
+            const text = textOf(part);
+            id = texts.get(text) ?? texts.size;
+            texts.set(text, id);
+            ids.set(part, id);
+        }
+        return id;
+    };
+    const kits = Object.entries(account.kits).map(([type, kit]) => `${type}=${idOf(kit, kitText)}`);
+    const items = Int32Array.from(account.items, (item) => idOf(item, JSON.stringify)).sort();
+    const key = [idOf(account.houseRooms, JSON.stringify), ...kits, items.join()].join('|');
+    if (byKey.has(key)) return byKey.get(key);
+    if (byKey.size >= HELD_ACCOUNTS) {
+        // Each holds what a hundred purchases would do to it. What is looked at again is worked out again
+        byKey.clear();
+        world.accounts.purchases = new WeakMap();
+    }
+    byKey.set(key, account);
+    return account;
+}
+
 /**
  * What a purchase does to this account, given the coins and the levels for it: worked out once an account.
- * @returns {{outcome: Object, account: AccountState|null}} `account` null when time would not make it possible
+ * @returns {{outcome: Object, after: AccountState|null}} `outcome.problem` when time would not make it possible;
+ *   `after` is for {@link accountWith}
  */
 function purchaseIn(world, account, purchase) {
-    let known = world.purchases.get(account);
-    if (!known) world.purchases.set(account, (known = new Map()));
+    const { purchases } = world.accounts;
+    let known = purchases.get(account);
+    if (!known) purchases.set(account, (known = new Map()));
     let row = known.get(purchase);
-    if (!row) {
-        const able = { ...account, coins: Number.MAX_SAFE_INTEGER };
-        const free = purchase.requires?.length ? { ...purchase, requires: [] } : purchase;
-        const outcome = purchaseOutcome(able, free);
-        const { coins, skills } = account;
-        row = { outcome, account: outcome.problem ? null : { ...applyPurchase(able, free), coins, skills } };
-        known.set(purchase, row);
-    }
+    if (!row) known.set(purchase, (row = { outcome: purchaseOutcome(...freely(account, purchase)), after: null }));
     return row;
+}
+
+/** An account with the coins for a purchase, and the purchase with nothing asked for it */
+const freely = (account, purchase) => [
+    { ...account, coins: Number.MAX_SAFE_INTEGER },
+    purchase.requires?.length ? { ...purchase, requires: [] } : purchase,
+];
+
+/** The account once it has made a purchase that has no problem, its coins and levels as they were */
+function accountWith(world, account, purchase) {
+    const row = purchaseIn(world, account, purchase);
+    if (!row.after) {
+        const { coins, skills } = account;
+        row.after = sameAccount(world, { ...applyPurchase(...freely(account, purchase)), coins, skills });
+    }
+    return row.after;
 }
 
 /**
  * The first moment on a trail at which a purchase can be paid for and used.
+ * @param {World} world
+ * @param {Iterable<Object>} trail - From {@link trailOf} or {@link legsOf}
+ * @param {Purchase} purchase
  * @returns {Object|null} A run of its own standing there; null when that does not come
  */
 export function whenBuyable(world, trail, purchase) {
     for (const { run, flow, hours } of trail) {
         if (!meets(run, purchase.requires)) continue;
-        const { outcome, account } = purchaseIn(world, run.account, purchase);
-        if (!account) return null;
+        const { outcome } = purchaseIn(world, run.account, purchase);
+        if (outcome.problem) return null;
         const short = outcome.netCost - run.coins;
         const wait = short <= 0 ? 0 : flow.coins > 0 ? short / flow.coins : Infinity;
         if (wait > hours) continue;
@@ -567,15 +686,16 @@ export function whenBuyable(world, trail, purchase) {
  * @param {Purchase} purchase
  */
 export function buy(world, run, purchase) {
-    const { outcome, account } = purchaseIn(world, run.account, purchase);
-    run.account = account;
+    const { outcome } = purchaseIn(world, run.account, purchase);
+    run.account = accountWith(world, run.account, purchase);
     run.coins -= outcome.netCost;
+    run.counted = new Map(run.counted);
 
     // What left the account was worth something too: only the price paid beyond that is spent
-    const unitPrice = new Map(purchase.cost.lines.map((line) => [line.itemHrid, line.unitPrice]));
+    const priceIn = ({ itemHrid }) => purchase.cost.lines.findLast((line) => line.itemHrid === itemHrid)?.unitPrice;
     let given = 0;
     for (const piece of outcome.used) {
-        const value = run.counted.get(pieceKey(piece)) ?? saleValue(world, piece) ?? unitPrice.get(piece.itemHrid) ?? 0;
+        const value = run.counted.get(pieceKey(piece)) ?? saleValue(world, piece) ?? priceIn(piece) ?? 0;
         given += value * piece.count;
         run.counted.delete(pieceKey(piece));
     }
@@ -596,7 +716,7 @@ export function buy(world, run, purchase) {
         run.counted.set(pieceKey(piece), resale ?? 0);
         run.gear += resale ?? 0;
     }
-    run.bought.push({
+    const row = {
         id: purchase.id,
         at: run.t,
         netCost: outcome.netCost,
@@ -604,7 +724,8 @@ export function buy(world, run, purchase) {
         used: outcome.used,
         sold: outcome.sold,
         kept: outcome.kept,
-    });
+    };
+    run.bought = [...run.bought, row];
     run.flow = null;
     run.points?.push(pointOf(run));
 }
@@ -621,7 +742,7 @@ export function* walkOrder(world, start, order, traced = false) {
     let run = copyRun(start);
     if (traced) run.points = [pointOf(run)];
     for (const purchase of order) {
-        const at = whenBuyable(world, trailOf(world, run), purchase);
+        const at = whenBuyable(world, legsOf(world, run), purchase);
         yield;
         if (!at) continue;
         buy(world, at, purchase);
@@ -653,12 +774,12 @@ export function* payback(world, start, purchases) {
         let best = null;
         for (const purchase of purchases) {
             if (isBought(run, purchase) || !meets(run, purchase.requires)) continue;
-            const { outcome, account } = purchaseIn(world, run.account, purchase);
-            if (!account) continue;
+            const { outcome } = purchaseIn(world, run.account, purchase);
+            if (outcome.problem) continue;
             const { netCost } = outcome;
             const wait = netCost <= run.coins ? 0 : income > 0 ? (netCost - run.coins) / income : Infinity;
             if (run.t + wait >= world.end - EPS) continue;
-            const gain = goldPerHour(world, run, account) - now;
+            const gain = goldPerHour(world, run, accountWith(world, run.account, purchase)) - now;
             yield;
             if (!(gain > EPS * Math.abs(now))) continue;
             const hours = Math.max(0, netCost) / gain;
@@ -730,7 +851,7 @@ function* stonesTo(world, start, target, purchases) {
                 if (!at || at.t >= next.t - EPS) continue;
                 buy(world, at, purchase);
                 for (const other of order.slice(i)) {
-                    at = whenBuyable(world, trailOf(world, at), other);
+                    at = whenBuyable(world, legsOf(world, at), other);
                     if (!at) break;
                     buy(world, at, other);
                 }
@@ -782,24 +903,36 @@ export function* rollout(world, start, purchases, { stones = true } = {}) {
  *   included. Whatever cannot be bought before the end is out
  */
 export function* tidy(world, start, plan) {
-    const walked = function* (tried) {
-        const run = yield* walkOrder(world, start, tried);
-        const bought = new Set(run.bought.map(({ id }) => id));
-        return { order: tried.filter(({ id }) => bought.has(id)), value: worthOf(run) };
+    // `stops[i]`: the account when the order's step `i` is up. A plan changed from there on is walked from there on
+    const walked = function* (before, rest, stops) {
+        const reached = [...stops];
+        const order = [...before];
+        let run = stops.at(-1);
+        for (const purchase of rest) {
+            const at = whenBuyable(world, legsOf(world, run), purchase);
+            yield;
+            if (!at) continue;
+            buy(world, at, purchase);
+            order.push(purchase);
+            reached.push(at);
+            run = at;
+        }
+        return { order, stops: reached, value: worthOf(runOut(world, copyRun(run))) };
     };
-    let best = yield* walked(plan);
+    let best = yield* walked([], plan, [copyRun(start)]);
     for (;;) {
-        const { order } = best;
         const from = best;
+        const { order, stops } = from;
         for (let i = 0; i < order.length; i++) {
-            const without = yield* walked(order.toSpliced(i, 1));
+            const without = yield* walked(order.slice(0, i), order.slice(i + 1), stops.slice(0, i + 1));
             // Worth nothing is not worth buying
             if (!beats(best.value, without.value)) best = without;
             if (i === 0) continue;
-            const swapped = yield* walked(order.toSpliced(i - 1, 2, order[i], order[i - 1]));
+            const rest = [order[i], order[i - 1], ...order.slice(i + 1)];
+            const swapped = yield* walked(order.slice(0, i - 1), rest, stops.slice(0, i));
             if (beats(swapped.value, best.value)) best = swapped;
         }
-        if (best === from) return best;
+        if (best === from) return { order: best.order, value: best.value };
     }
 }
 

@@ -387,6 +387,99 @@ describe('every way it can end', () => {
         await expect(plan({ ...game, purchases: fail('slot') })).rejects.toThrow('no');
     });
 
+    test('prices that moved once, on the way or at the end, are planned again from nothing', async () => {
+        const at = (version) => ({ offers: [neck()], adds: { [NECK]: version ? 0.2 : 0.1 } });
+        const fresh = await plan(at(1));
+        for (const moveAt of [6, 8]) {
+            let looks = 0;
+            const version = () => (++looks >= moveAt ? 1 : 0);
+            let now = 0;
+            const game = gameOf(at(0));
+            const later = gameOf(at(1));
+            const seen = new Set();
+            const rates = (state, actionType, options) => {
+                seen.add(options.sharedPrices);
+                return (now ? later : game).rates(state, actionType, options);
+            };
+            const told = [];
+            const result = await planRoadmap(
+                account(),
+                { ...game, rates, inputs: () => String((now = version())), account: () => 'the same' },
+                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: (row) => told.push(row) }
+            );
+            expect(result).toEqual(fresh);
+            expect(result.gain.netWorth.mid).not.toBe((await plan(at(0))).gain.netWorth.mid);
+            // Neither the rates nor what the calculators keep for a run is carried over
+            expect(seen.size).toBe(2);
+            expect(told).toEqual([
+                { done: 0, of: 1 },
+                { done: 1, of: 1 },
+            ]);
+        }
+    });
+
+    test('changed: prices that move again, or with the levels or gear the state was read from', async () => {
+        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
+        const run = async (inputs, accountNow) => {
+            const adapters = { ...gameOf(game), inputs, account: accountNow };
+            const purchases = adapters.purchases;
+            const result = await planRoadmap(account(), adapters, { horizonHours: HOURS, sliceMs: 0, lookMs: 0 });
+            return [result, purchases.mock.calls.length];
+        };
+        let looks = 0;
+        expect(await run(() => String(Math.floor(++looks / 6)))).toEqual([{ status: 'changed' }, 2]);
+        looks = 0;
+        let reads = 0;
+        const levelled = () => String(++reads > 1);
+        expect(await run(() => String(++looks > 3), levelled)).toEqual([{ status: 'changed' }, 1]);
+        // Levels alone, found at the end
+        reads = 0;
+        expect((await run(() => 'still', levelled))[0]).toEqual({ status: 'changed' });
+    });
+
+    test('stopped in the second try', async () => {
+        let looks = 0;
+        const told = [];
+        const result = await planRoadmap(
+            account(),
+            { ...gameOf({ offers: [neck()] }), inputs: () => String(++looks > 2) },
+            {
+                horizonHours: HOURS,
+                sliceMs: 0,
+                lookMs: 0,
+                onProgress: (row) => told.push(row),
+                stopped: () => told.length > 0,
+            }
+        );
+        expect(result).toEqual({ status: 'stopped' });
+        expect(told).toEqual([{ done: 0, of: 1 }]);
+    });
+
+    test('the page gets a turn between any two readings of what is on offer', async () => {
+        const steps = [];
+        const game = gameOf({ offers: [neck(), ears()], adds: { [NECK]: 0.1, [EARS]: 0.05 } });
+        const offers = game.purchases;
+        await planRoadmap(
+            account(),
+            {
+                ...game,
+                purchases: (...args) => {
+                    steps.push('offers');
+                    return offers(...args);
+                },
+            },
+            {
+                horizonHours: HOURS,
+                sliceMs: 0,
+                pricings: [{ id: 'a' }, { id: 'b', run: (fn) => fn() }],
+                stopped: () => steps.push('turn') && false,
+            }
+        );
+        const [first, second] = [steps.indexOf('offers'), steps.lastIndexOf('offers')];
+        expect(second).toBeGreaterThan(first);
+        for (const at of [first, second]) expect([steps[at - 1], steps[at + 1]]).toEqual(['turn', 'turn']);
+    });
+
     test.each([0, -1, NaN, undefined])('a horizon of %s is refused', async (horizonHours) => {
         await expect(plan({}, { horizonHours })).rejects.toThrow(RangeError);
     });
