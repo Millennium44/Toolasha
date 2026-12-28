@@ -227,6 +227,28 @@ const BEACON_PLANNER_SETTINGS = [
     'labyrinthBeaconNearExit',
     'labyrinthBeaconPathFirst',
 ];
+/**
+ * What the player chooses about the route, editable from the gear panel and the Settings page: the control's class
+ * suffix, the setting, and its values with the default first
+ */
+const PATH_CHOICES = [
+    {
+        suffix: 'path-tie-break',
+        settingId: 'labyrinthPathTieBreak',
+        title:
+            'Which way Path takes when two routes use the same torches and shrouds and open the same chests: the one ' +
+            'with less expected fighting, or the one that uncovers more hidden rooms',
+        choices: [
+            ['time', 'Equal routes: Faster'],
+            ['reveals', 'Equal routes: More reveals'],
+        ],
+    },
+];
+/** A path choice's setting; the default when what is stored is none of its values */
+const pathChoiceValue = ({ settingId, choices }) => {
+    const stored = config.getSettingValue(settingId, choices[0][0]);
+    return choices.some(([value]) => value === stored) ? stored : choices[0][0];
+};
 const PATH_OVERLAY_CLASS = 'mwi-labyrinth-path-overlay';
 /** Wait after a beacon reveal before re-pathing, so the reveal's burst of updates (and the auto-calc it schedules) lands first */
 const AUTO_PATH_DELAY_MS = 900;
@@ -396,7 +418,38 @@ class LabyrinthClearRate {
             ...BEACON_PLANNER_SETTINGS.map((key) =>
                 config.onSettingChange(key, () => this.onBeaconPlannerSettingChanged())
             ),
+            // The same for the choices about the route
+            ...PATH_CHOICES.map((choice) =>
+                config.onSettingChange(choice.settingId, () => this.onPathChoiceChanged(choice))
+            ),
         ];
+    }
+
+    /** A choice about the route changed outside the gear panel, whose own handler writes and redraws by itself */
+    onPathChoiceChanged(choice) {
+        if (this._pathChoiceWrite) return;
+        const select = document.querySelector(`.${TILE_CONTROLS_CLASS}-${choice.suffix}`);
+        if (select) select.value = pathChoiceValue(choice);
+        this.rerunPathIfShown();
+    }
+
+    /** What the player chose about the route, as the planner takes it */
+    readPathChoices() {
+        const [tieBreak] = PATH_CHOICES.map(pathChoiceValue);
+        return { tieBreak };
+    }
+
+    /**
+     * Draw the route again for a changed choice, when one is on the map for this floor. A path on its way (running,
+     * waiting behind a room calculation or about to start) reads the choice when it plans, so it is left alone:
+     * a second press would withdraw one that waits.
+     */
+    rerunPathIfShown() {
+        const plan = this._shroudStepPlan;
+        if (!plan || !this.roomData || this.repathPending()) return;
+        if (plan.floor !== this.currentFloor) return;
+        if (plan.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        void this.runPathCalculation();
     }
 
     /**
@@ -3790,7 +3843,8 @@ class LabyrinthClearRate {
         pathButton.className = `${TILE_CONTROLS_CLASS}-path-button`;
         pathButton.textContent = 'Path';
         pathButton.title =
-            'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches';
+            'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches. ' +
+            'Which of two equal routes is taken is set in the ⚙ menu';
         pathButton.style.cssText =
             // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
             `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
@@ -4210,28 +4264,55 @@ class LabyrinthClearRate {
         // The panel is not in the document yet, so the controls are handed over rather than looked up
         this.syncSkipBeaconsControls(skipButton, skipLimit);
 
-        // How the beacon planner ranks placements; any change redraws a plan on the map
-        const beaconGroup = document.createElement('div');
-        beaconGroup.className = `${TILE_CONTROLS_CLASS}-beacon-settings`;
-        beaconGroup.style.cssText =
-            'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; max-width:100%; ' +
-            'padding-top:6px; border-top:1px solid rgba(255,255,255,0.18);';
-        const beaconHeading = document.createElement('span');
-        beaconHeading.textContent = 'Beacons';
-        beaconHeading.style.cssText = 'flex-basis:100%; font-size:11px; font-weight:700; opacity:0.85;';
-        beaconGroup.appendChild(beaconHeading);
-        const panelSelect = (suffix, settingId, fallback, title, choices) => {
+        const panelGroup = (suffix, title) => {
+            const box = document.createElement('div');
+            box.className = `${TILE_CONTROLS_CLASS}-${suffix}`;
+            box.style.cssText =
+                'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; max-width:100%; ' +
+                'padding-top:6px; border-top:1px solid rgba(255,255,255,0.18);';
+            const heading = document.createElement('span');
+            heading.textContent = title;
+            heading.style.cssText = 'flex-basis:100%; font-size:11px; font-weight:700; opacity:0.85;';
+            box.appendChild(heading);
+            return box;
+        };
+        const bareSelect = (suffix, title, choices) => {
             const select = document.createElement('select');
             select.className = `${TILE_CONTROLS_CLASS}-${suffix}`;
             select.classList.add('toolasha-select');
             select.title = title;
-            select.style.cssText = unknownSelect.style.cssText;
+            select.style.cssText = `${unknownSelect.style.cssText} max-width:100%;`;
             for (const [value, label] of choices) {
                 const opt = document.createElement('option');
                 opt.value = value;
                 opt.textContent = label;
                 select.appendChild(opt);
             }
+            return select;
+        };
+
+        // What Path does with routes that cost the same; any change redraws a route on the map
+        const pathGroup = panelGroup('path-settings', 'Path');
+        for (const choice of PATH_CHOICES) {
+            const select = bareSelect(choice.suffix, choice.title, choice.choices);
+            select.value = pathChoiceValue(choice);
+            select.addEventListener('change', () => {
+                this._pathChoiceWrite = true;
+                try {
+                    config.setSettingValue(choice.settingId, select.value);
+                } finally {
+                    this._pathChoiceWrite = false;
+                }
+                this.rerunPathIfShown();
+            });
+            pathGroup.appendChild(select);
+        }
+        settingsPanel.appendChild(pathGroup);
+
+        // How the beacon planner ranks placements; any change redraws a plan on the map
+        const beaconGroup = panelGroup('beacon-settings', 'Beacons');
+        const panelSelect = (suffix, settingId, fallback, title, choices) => {
+            const select = bareSelect(suffix, title, choices);
             select.value = String(config.getSettingValue(settingId, fallback));
             if (!select.value) select.value = fallback;
             select.addEventListener('change', () => {
@@ -6463,7 +6544,7 @@ class LabyrinthClearRate {
      * @param {number} options.threshold - Clear chance below which a room costs a shroud
      * @param {string} options.unknownMode - 'clearable' | 'shroud' | 'avoid'
      * @param {Function} [options.secondsOf] - (room, roomLevel) => expected clear seconds, or null when
-     *   there is none yet; the route's last tie-break
+     *   there is none yet; settles routes that cost the same
      * @param {Function} options.chanceOf - (room, roomLevel) => clear chance, or
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
@@ -6734,7 +6815,7 @@ class LabyrinthClearRate {
             const supplies = this.getSupplyCounts();
             // The room being run now has had its torch spent on entry: the plan does not charge it again
             const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
-            const path = computeLabyrinthPathWithin(tiles, cols, held);
+            const path = computeLabyrinthPathWithin(tiles, cols, held, this.readPathChoices());
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'

@@ -215,6 +215,216 @@ describe('the labyrinth route is the best one', () => {
         }
     });
 
+    describe('between routes that cost the same, the faster one', () => {
+        const TIME = { tieBreak: 'time' };
+        const isFight = (t) => !(t.needsShroud || t.isTreasure || t.isExit || t.cleared || t.isEntrance);
+        /** Seconds fought in a room: none for a shrouded, chest, exit or cleared one, the slowest fight's when not timed */
+        const fought = (tiles, i, paid) => {
+            if (!isFight(tiles[i]) || i === paid) return 0;
+            return tiles[i].seconds ?? Math.max(0, ...tiles.filter(isFight).map((t) => t.seconds ?? 0));
+        };
+        const secondsOf = (tiles, rooms, paid) => [...rooms].reduce((sum, i) => sum + fought(tiles, i, paid), 0);
+        /** A floor recorded on December 28: [clear chance, seconds], `c` cleared, `?` hidden, `T` a chest */
+        const RECORDED = (() => {
+            const c = 'c';
+            const h = '?';
+            const T = 'T';
+            const rooms = [
+                ['E', [1, 999], c, c, [100, 60], [6, 999], h, c],
+                [c, [13, 902], [1, 999], [1, 999], [4, 999], [1, 999], [8, 937], h],
+                [c, c, T, [13, 902], [16, 465], [15, 528], h, h],
+                [[5, 999], [23, 505], [1, 999], [6, 999], [26, 302], h, [39, 282], h],
+                [
+                    [18, 640],
+                    [7, 999],
+                    [80, 118],
+                    [100, 63],
+                    [38, 213],
+                    [22, 530],
+                    [53, 154],
+                    [2, 999],
+                ],
+                [h, [40, 203], T, [32, 255], [12, 538], [6, 999], [14, 789], T],
+                [h, h, [23, 344], h, h, [47, 174], [36, 308], [7, 999]],
+                [h, h, h, h, h, h, T, 'F'],
+            ];
+            return rooms.flat().map((room) => ({
+                cleared: room === c,
+                isEntrance: room === 'E',
+                isTreasure: room === T,
+                isExit: room === 'F',
+                isUnknown: room === h,
+                needsShroud: room === h || (Array.isArray(room) && room[0] < 9),
+                seconds: Array.isArray(room) ? room[1] : undefined,
+            }));
+        })();
+        /** Column and row from 1 */
+        const at = (x, y) => (y - 1) * 8 + x - 1;
+
+        test('the recorded floor: the same torches, shrouds and chests, ten minutes less fighting', () => {
+            const fast = computeLabyrinthPath(RECORDED, 8, TIME);
+            const wide = computeLabyrinthPath(RECORDED, 8, { tieBreak: 'reveals' });
+            for (const idx of [at(4, 5), at(3, 5)]) {
+                expect(fast.route.has(idx)).toBe(true);
+                expect(wide.route.has(idx)).toBe(false);
+            }
+            for (const idx of [at(5, 6), at(4, 6)]) {
+                expect(wide.route.has(idx)).toBe(true);
+                expect(fast.route.has(idx)).toBe(false);
+            }
+            const costs = ({ shrouds, torches, chests }) => ({ shrouds, torches, chests: [...chests].sort() });
+            expect(costs(fast)).toEqual(costs(wide));
+            expect(costs(fast)).toMatchObject({ shrouds: 0, torches: 15 });
+            expect(fast.chests.size).toBe(4);
+            expect([fast, wide].map(({ route }) => secondsOf(RECORDED, route))).toEqual([3844, 4456]);
+        });
+
+        test('uncovering more still settles it when the times are equal, or none is known', () => {
+            // Along the top or the bottom row; the hidden room is beside the bottom one
+            const { tiles, cols } = floorOf(['S..', '.X.', '..F', '.?.']);
+            for (const seconds of [undefined, 30]) {
+                const timed = tiles.map((t) => ({ ...t, seconds }));
+                expect(computeLabyrinthPath(timed, cols, TIME).route.has(7)).toBe(true);
+            }
+        });
+
+        test('a small time difference counts beside a room that takes a million seconds', () => {
+            // Across the top or down the side; the slow room is on neither way
+            for (const [top, side] of [
+                [10, 11],
+                [11, 10],
+            ]) {
+                const { tiles, cols } = floorOf(['S.X', '...', 'X.F']);
+                tiles[4].isExit = true;
+                tiles[8].isExit = false;
+                Object.assign(tiles[1], { seconds: top });
+                Object.assign(tiles[3], { seconds: side });
+                Object.assign(tiles[7], { seconds: 1e6 });
+                expect([...computeLabyrinthPath(tiles, cols, TIME).route].sort()).toEqual([top < side ? 1 : 3, 4]);
+            }
+        });
+
+        test('the room being run is fought either way, so it is no reason to go around it', () => {
+            const { tiles, cols } = floorOf(['S.', '.F']);
+            Object.assign(tiles[1], { seconds: 500 });
+            Object.assign(tiles[2], { seconds: 20 });
+            const supplies = { known: true, torch: 9, shroud: 0 };
+            expect(computeLabyrinthPathWithin(tiles, cols, supplies, TIME).route.has(2)).toBe(true);
+            expect(computeLabyrinthPathWithin(tiles, cols, { ...supplies, paid: 1 }, TIME).route.has(1)).toBe(true);
+        });
+
+        /** The least time fought among every set of rooms that costs and collects what the plan does */
+        const fastest = (tiles, cols, path, paid) => {
+            const n = tiles.length;
+            // Only a plan fitted to the torches held leaves out the one already spent on the room being run
+            const free = path.budget?.limited ? paid : undefined;
+            let ground = 1;
+            for (let i = 0; i < n; i++) if (tiles[i].cleared) ground |= 1 << i;
+            let best = null;
+            for (let set = 1; set < 1 << n; set += 2) {
+                if (set & ground & ~1) continue;
+                const rooms = [];
+                for (let i = 1; i < n; i++) if (set & (1 << i)) rooms.push(i);
+                const shrouds = rooms.filter((i) => tiles[i].needsShroud).length;
+                const spent = rooms.includes(free) && !tiles[free].needsShroud ? 1 : 0;
+                if (shrouds !== path.shrouds || rooms.length - shrouds - spent !== path.torches) continue;
+                if (rooms.filter((i) => tiles[i].isTreasure).length !== path.chests.size) continue;
+                if (path.exitRoute.has(n - 1) !== rooms.includes(n - 1)) continue;
+                const seconds = secondsOf(tiles, rooms, paid);
+                if (best && seconds >= best.seconds) continue;
+                if (joined(cols, n, set | ground, rooms)) best = { seconds, rooms };
+            }
+            return best;
+        };
+        const joined = (cols, n, open, rooms) => {
+            const seen = new Set([0]);
+            for (const u of seen) for (const v of neighborsOf(u, cols, n)) if (open & (1 << v)) seen.add(v);
+            return rooms.every((i) => seen.has(i));
+        };
+
+        /** A random 12-room floor, its supplies, the plan under 'time' and the fastest route that costs the same */
+        const compared = (q, random, uncovers) => {
+            // Half the floors count hidden rooms as shrouds, half as clearable
+            const hidden = q % 2 ? 'U' : '?';
+            const rooms = Array.from({ length: 10 }, () => {
+                const r = random();
+                return r < 0.12 ? 'S' : r < 0.35 ? hidden : r < 0.5 ? 'T' : r < 0.62 ? 'X' : '.';
+            });
+            const rows = `S${rooms.join('')}F`.match(/.{4}/g);
+            const { tiles, cols } = floorOf(rows);
+            for (const t of tiles) {
+                if (!t.isUnknown && random() < 0.8) t.seconds = [10, 30, 63.5, 118, 255, 538][Math.floor(random() * 6)];
+                if (!uncovers) t.isUnknown = false;
+            }
+            // A third with supplies not read; the rest often short of torches, half of them with a room being run
+            const paid = q % 4 > 1 && !tiles[1].cleared ? 1 : undefined;
+            const torch = 2 + Math.floor(random() * 5);
+            const held = q % 3 ? { known: true, torch, shroud: Math.floor(random() * 3), paid } : null;
+            const path = computeLabyrinthPathWithin(tiles, cols, held, TIME);
+            if (!path?.route.size) return null;
+            const best = fastest(tiles, cols, path, held?.paid);
+            const slower = secondsOf(tiles, path.route, held?.paid) > best.seconds + 0.01;
+            return { rows, hidden, path, slower, paid: path.route.has(paid) };
+        };
+
+        test('with nothing left to uncover, no route with the same costs is faster', () => {
+            const random = randomFrom(20261228);
+            const seen = { floors: 0, limited: 0, paid: 0 };
+            const slower = [];
+            for (let q = 0; q < 700; q++) {
+                const floor = compared(q, random, false);
+                if (!floor) continue;
+                seen.floors++;
+                if (floor.path.budget?.limited) seen.limited++;
+                if (floor.paid) seen.paid++;
+                if (floor.slower) slower.push(floor);
+            }
+            // The one exception, and none in this run: a way out reshaped to the torches held is chosen before its chests
+            expect(slower.filter(({ path }) => !path.budget?.reshaped)).toEqual([]);
+            expect(slower.length).toBeLessThanOrEqual(2);
+            expect(seen.floors).toBeGreaterThan(600);
+            expect(seen.limited).toBeGreaterThan(100);
+            expect(seen.paid).toBeGreaterThan(100);
+        });
+
+        test('with hidden rooms, a slower one is only taken where a reveal could still save a shroud', () => {
+            const random = randomFrom(20261228);
+            const slower = [];
+            for (let q = 0; q < 700; q++) {
+                const floor = compared(q, random, true);
+                if (floor?.slower) slower.push(floor);
+            }
+            // Never where hidden rooms count as clearable: uncovering one cannot make the route cheaper
+            expect(slower.filter(({ hidden }) => hidden === '?')).toEqual([]);
+            expect(slower.length).toBeGreaterThan(0);
+            expect(slower.length).toBeLessThan(25);
+        });
+
+        test('never at the price of a chest, a shroud or a torch', () => {
+            const random = randomFrom(77);
+            const worth = (p) => [p.chests.size, -p.shrouds, -p.torches];
+            for (let q = 0; q < 60; q++) {
+                const tiles = fullFloor(random, q % 12);
+                const [fast, wide] = ['time', 'reveals'].map((tieBreak) =>
+                    computeLabyrinthPath(tiles, 8, { tieBreak })
+                );
+                const [a, b] = [worth(fast), worth(wide)];
+                const at = a.findIndex((value, i) => value !== b[i]);
+                expect(at === -1 || a[at] > b[at]).toBe(true);
+                if (at === -1)
+                    expect(secondsOf(tiles, fast.route)).toBeLessThanOrEqual(secondsOf(tiles, wide.route) + 0.01);
+            }
+        });
+
+        test('left out, the choice is the one the routes recorded above were drawn with', () => {
+            const random = randomFrom(5);
+            for (let q = 0; q < 30; q++) {
+                const tiles = fullFloor(random, q % 6);
+                expect(computeLabyrinthPath(tiles, 8)).toEqual(computeLabyrinthPath(tiles, 8, { tieBreak: 'reveals' }));
+            }
+        });
+    });
+
     test('more treasure rooms than the exact search takes are still all opened', () => {
         const { tiles, cols } = floorOf(['STTT', 'TTTT', 'TT.T', 'TT.F']);
         const path = computeLabyrinthPath(tiles, cols);

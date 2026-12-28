@@ -740,6 +740,12 @@ describe('loadouts', () => {
         delete game.characterData.characterInfo.labyrinthPathCap;
         expect((await readForecastInputs()).inputs.next.pathCap).toBe(3);
     });
+
+    it('walks with the choices the Path button has', async () => {
+        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time' });
+        game.settings = { ...game.settings, labyrinthPathTieBreak: 'reveals' };
+        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'reveals' });
+    });
 });
 
 describe('the fields of a forecast', () => {

@@ -286,6 +286,7 @@ function nextSettings(info, ledger) {
     return {
         pathPct: Number(config.getSettingValue('labyrinthPathClearThreshold', 70)),
         unknownMode: config.getSettingValue('labyrinthPathUnknownMode', 'shroud'),
+        pathTieBreak: config.getSettingValue('labyrinthPathTieBreak', 'time') === 'reveals' ? 'reveals' : 'time',
         beaconCount: Number(config.getSettingValue('labyrinthBeaconCount', 0)) || 0,
         usualBeacons: usual,
         beaconPlanFor: Number(config.getSettingValue('labyrinthBeaconPlanFor', 0)) || 0,

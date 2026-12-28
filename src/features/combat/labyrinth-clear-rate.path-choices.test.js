@@ -1,0 +1,274 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * The gear panel's Path group: what the player chooses about the route, through the select's own change event, on a
+ * route Path really draws.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+/** The settings, and the callbacks registered for each */
+const settings = vi.hoisted(() => ({ map: new Map(), watchers: [] }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => false,
+        setSetting: () => {},
+        onSettingChange: (key, cb) => {
+            const watcher = { key, cb };
+            settings.watchers.push(watcher);
+            return () => settings.watchers.splice(settings.watchers.indexOf(watcher), 1);
+        },
+        getSettingValue: (key, fallback) => settings.map.get(key) ?? fallback,
+        // As the real one: listeners are called inside the write
+        setSettingValue: (key, value) => {
+            settings.map.set(key, value);
+            for (const watcher of [...settings.watchers]) if (watcher.key === key) watcher.cb(value);
+        },
+        Z_NOTIFICATION: 10500,
+        Z_FLOATING_PANEL: 10100,
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: { onClass: () => () => {}, register: () => () => {}, onReady: () => () => {} },
+}));
+const character = vi.hoisted(() => ({ id: 'me' }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        on: () => {},
+        off: () => {},
+        getCurrentCharacterId: () => character.id,
+        getCurrentCharacterGameMode: () => 'standard',
+        getSkills: () => [],
+        getInitClientData: () => null,
+        getCommunityBuffLevel: () => 0,
+        getCharacterTalismans: () => [],
+        getSlottedTalismans: () => [],
+        getCharacterGuildBuffLevel: () => 0,
+        getInventory: () => null,
+        getEquipment: () => new Map(),
+        characterData: null,
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (_key, _store, fallback = null) => fallback,
+        getJSON: async (_key, _store, fallback = null) => fallback,
+        tryGet: async () => null,
+        set: async () => true,
+        setJSON: async () => true,
+        delete: async () => true,
+        getAllKeys: async () => [],
+    },
+}));
+vi.mock('../../api/marketplace.js', () => ({ default: { isLoaded: () => false, getPrice: () => null } }));
+
+const { default: labyrinthClearRate } = await import('./labyrinth-clear-rate.js');
+
+const FLOOR = 5;
+const q = (suffix) => document.querySelector(`.mwi-labyrinth-tile-controls-${suffix}`);
+/** Rooms of the drawn route, by index */
+const drawn = () =>
+    [...document.querySelectorAll('.mwi-labyrinth-path-overlay[data-tile-index]')]
+        .map((el) => Number(el.dataset.tileIndex))
+        .sort((a, b) => a - b);
+
+/** A fight of the given seconds; the clear time is read off the level by the stand-in below */
+const fight = (seconds) => ({
+    roomType: '/labyrinth_room_types/skilling',
+    skillHrid: '/skills/woodcutting',
+    recommendedLevel: seconds,
+});
+const cleared = () => ({ isCleared: true, roomType: '/labyrinth_room_types/rest' });
+
+/** Put a floor on the page with the toolbar above it */
+function mount(rooms) {
+    document.body.innerHTML = '';
+    const grid = document.createElement('div');
+    for (let i = 0; i < rooms.length * rooms.length; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'LabyrinthPanel_roomCell_abc';
+        grid.appendChild(cell);
+    }
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(grid);
+    document.body.appendChild(wrapper);
+    labyrinthClearRate.roomData = rooms;
+    labyrinthClearRate.currentFloor = FLOOR;
+    labyrinthClearRate._tileControlsCollapsed = false;
+    labyrinthClearRate._labyrinth = {
+        roomData: rooms,
+        currentFloor: FLOOR,
+        torchItemHrid: '/items/expert_torch',
+        torchCount: 90,
+        shroudItemHrid: '/items/expert_shroud',
+        shroudCount: 9,
+    };
+    labyrinthClearRate.injectTileControls();
+}
+
+/** Pick an option the way a player does */
+function pick(suffix, value) {
+    const select = q(suffix);
+    select.value = value;
+    expect(select.value).toBe(value);
+    select.dispatchEvent(new Event('change'));
+}
+
+let run;
+/** The path runs a change set off, all finished */
+const settled = () => Promise.all(run.mock.results.map(({ value }) => value));
+
+beforeEach(() => {
+    settings.map.clear();
+    character.id = 'me';
+    vi.spyOn(labyrinthClearRate, 'computeSkillingRoomClear').mockImplementation((_skill, level) => ({
+        clearChance: 1,
+        expectedSeconds: level,
+    }));
+    run = vi.spyOn(labyrinthClearRate, 'runPathCalculation');
+    labyrinthClearRate.watchHalfSettings();
+});
+
+afterEach(() => {
+    labyrinthClearRate.closeTileSettings();
+    labyrinthClearRate.disable();
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+    Object.assign(labyrinthClearRate, {
+        roomData: null,
+        currentFloor: null,
+        _labyrinth: null,
+        _shroudStepPlan: null,
+        _tileControlsCollapsed: undefined,
+    });
+});
+
+describe('the Path group of the gear panel', () => {
+    test('stands directly above the Beacons group and wraps instead of running over', () => {
+        mount([
+            [cleared(), fight(10)],
+            [fight(20), null],
+        ]);
+        const group = q('path-settings');
+        expect(q('settings-panel').contains(group)).toBe(true);
+        expect(group.firstElementChild.textContent).toBe('Path');
+        expect(group.nextElementSibling).toBe(q('beacon-settings'));
+        expect(group.style.flexWrap).toBe('wrap');
+        expect(group.style.maxWidth).toBe('100%');
+        for (const select of group.querySelectorAll('select')) {
+            expect(select.style.maxWidth).toBe('100%');
+            expect(select.title.length).toBeGreaterThan(20);
+        }
+    });
+});
+
+describe('Equal routes', () => {
+    const SUFFIX = 'path-tie-break';
+    /** Two ways of five rooms: 40 seconds down the right, or past the hidden room along the bottom */
+    const floor = () => [
+        [cleared(), cleared(), fight(10), fight(10)],
+        [cleared(), fight(500), fight(500), fight(10)],
+        [fight(20), fight(500), fight(500), fight(10)],
+        [fight(20), null, fight(20), null],
+    ];
+    const QUICK = [2, 3, 7, 11, 15];
+    const SEEING = [8, 12, 13, 14, 15];
+
+    beforeEach(() => settings.map.set('labyrinthPathUnknownMode', 'clearable'));
+
+    test('is Faster until chosen otherwise', () => {
+        mount(floor());
+        expect(q(SUFFIX).value).toBe('time');
+        expect([...q(SUFFIX).options].map((o) => [o.value, o.textContent])).toEqual([
+            ['time', 'Equal routes: Faster'],
+            ['reveals', 'Equal routes: More reveals'],
+        ]);
+        // Something else in storage reads as the default, in the select and for the planner
+        settings.map.set('labyrinthPathTieBreak', 'fastest');
+        mount(floor());
+        expect(q(SUFFIX).value).toBe('time');
+        expect(labyrinthClearRate.readPathChoices().tieBreak).toBe('time');
+    });
+
+    test('a change is saved and draws the route on screen again, once', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        expect(drawn()).toEqual(QUICK);
+        run.mockClear();
+
+        pick(SUFFIX, 'reveals');
+        await settled();
+        expect(settings.map.get('labyrinthPathTieBreak')).toBe('reveals');
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(drawn()).toEqual(SEEING);
+        expect(labyrinthClearRate._shroudStepPlan.route).toEqual(SEEING);
+
+        pick(SUFFIX, 'time');
+        await settled();
+        expect(drawn()).toEqual(QUICK);
+    });
+
+    test('with no route on screen it is only saved', () => {
+        mount(floor());
+        pick(SUFFIX, 'reveals');
+        expect(settings.map.get('labyrinthPathTieBreak')).toBe('reveals');
+        expect(run).not.toHaveBeenCalled();
+        expect(drawn()).toEqual([]);
+    });
+
+    test('a route drawn for another floor or character is not drawn again', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        run.mockClear();
+        labyrinthClearRate.currentFloor = FLOOR + 1;
+        pick(SUFFIX, 'reveals');
+        labyrinthClearRate.currentFloor = FLOOR;
+        character.id = 'someone-else';
+        pick(SUFFIX, 'time');
+        expect(run).not.toHaveBeenCalled();
+    });
+
+    test('a path that waits behind the room calculation is not withdrawn: it reads the choice when it plans', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        labyrinthClearRate.tileCalcRunning = true;
+        void labyrinthClearRate.runPathCalculation();
+        expect(labyrinthClearRate._pathQueued).toBe(true);
+        run.mockClear();
+        pick(SUFFIX, 'reveals');
+        expect(run).not.toHaveBeenCalled();
+        expect(labyrinthClearRate._pathQueued).toBe(true);
+        labyrinthClearRate.tileCalcRunning = false;
+        labyrinthClearRate._pathQueued = false;
+    });
+
+    test('the choice is still there when the toolbar is built again', () => {
+        mount(floor());
+        pick(SUFFIX, 'reveals');
+        document.querySelector('.mwi-labyrinth-tile-controls').remove();
+        document.querySelectorAll('.mwi-labyrinth-tile-controls-settings-panel').forEach((el) => el.remove());
+        labyrinthClearRate.injectTileControls();
+        expect(document.querySelectorAll(`.mwi-labyrinth-tile-controls-${SUFFIX}`)).toHaveLength(1);
+        expect(q(SUFFIX).value).toBe('reveals');
+    });
+
+    test('a change on the Settings page moves the select and draws the route again', async () => {
+        const { default: config } = await import('../../core/config.js');
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        run.mockClear();
+        config.setSettingValue('labyrinthPathTieBreak', 'reveals');
+        await settled();
+        expect(q(SUFFIX).value).toBe('reveals');
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(drawn()).toEqual(SEEING);
+    });
+
+    test('nothing listens once the feature is off', () => {
+        const heard = () => settings.watchers.filter(({ key }) => key.startsWith('labyrinthPath')).length;
+        expect(heard()).toBeGreaterThan(0);
+        labyrinthClearRate.disable();
+        expect(heard()).toBe(0);
+    });
+});

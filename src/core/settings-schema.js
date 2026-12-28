@@ -3753,6 +3753,18 @@ export const settingsGroups = {
                 help: 'How the labyrinth path planner costs rooms whose contents are not revealed yet',
                 requires: 'labyrinthClearRate',
             },
+            labyrinthPathTieBreak: {
+                id: 'labyrinthPathTieBreak',
+                label: 'Labyrinth: Path between equal routes',
+                type: 'select',
+                default: 'time',
+                options: [
+                    { value: 'time', label: 'Faster' },
+                    { value: 'reveals', label: 'More reveals' },
+                ],
+                help: 'Which way Path takes when two routes use the same torches and shrouds and open the same chests: the one with less expected fighting, or the one that uncovers more hidden rooms. A reveal that could still save a shroud or torch is kept either way. Also in the labyrinth toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
             labyrinthBeaconCount: {
                 id: 'labyrinthBeaconCount',
                 label: 'Labyrinth: Beacon plan count',

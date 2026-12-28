@@ -648,6 +648,23 @@ describe('nextStep beacons', () => {
     });
 });
 
+describe('nextStep between routes that cost the same', () => {
+    test('takes the faster one, or the one past the hidden room when told to', () => {
+        // Down the right, or past the hidden room along the bottom, five rooms each
+        const state = draw(`x x s s
+                            x s s s
+                            s s s s
+                            s . s d`);
+        const slow = [5, 6, 9, 10];
+        state.cells.forEach((cell, i) => (cell.seconds = slow.includes(i) ? 500 : [2, 3, 7, 11].includes(i) ? 10 : 20));
+        const settings = { ...NEXT, unknownMode: 'clearable', beaconCount: 0 };
+        const route = (over) => nextStep(state, { ...settings, ...over }).notes.route.order;
+        expect(route()).toEqual([2, 3, 7, 11, 15]);
+        expect(route({ pathTieBreak: 'time' })).toEqual([2, 3, 7, 11, 15]);
+        expect(route({ pathTieBreak: 'reveals' })).toEqual([8, 12, 13, 14, 15]);
+    });
+});
+
 describe('nextStep against recorded presses', () => {
     /** Presses the walker answers differently, each with its reason */
     const MISSES = [

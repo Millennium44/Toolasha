@@ -73,6 +73,7 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
  * @property {Object<string, number>} [skipLevels] - By subject, the highest room level the automation enters
  * @property {number} [pathPct=70] - Path %: a room under it is shrouded, never fought
  * @property {'shroud'|'clearable'|'avoid'} [unknownMode='shroud'] - How a room not revealed yet is counted
+ * @property {'time'|'reveals'} [pathTieBreak='time'] - What settles two routes that cost and collect the same
  * @property {number} [beaconCount=0] - Beacons to place on each floor; 0 is the fewest that open a way
  * @property {Object<number, number>} [usualBeacons] - By floor, the player's usual count, used while `beaconCount` is 0
  * @property {number} [beaconPlanFor=0] - Beacons planned for a whole floor; 0 is the count
@@ -298,6 +299,7 @@ function readSettings(settings, floor) {
     return {
         base: settings ?? {},
         unknownMode: settings?.unknownMode ?? 'shroud',
+        path: { tieBreak: settings?.pathTieBreak ?? 'time' },
         count: whole(settings?.beaconCount, 0, MAX_BEACON_COUNT),
         usual: usual > 0 ? Math.floor(usual) : null,
         planFor: whole(settings?.beaconPlanFor, 0, BEACON_PLAN_FOR_MAX),
@@ -362,7 +364,8 @@ function refreshRoute(ctx, notes, skipping) {
     const unknownMode = forSkip ? 'clearable' : opts.unknownMode;
     const tiles = tilesFor(state, { ...opts.base, unknownMode }, opts.unknownMode);
     const running = board.queue[0] ?? -1;
-    const path = computeLabyrinthPathWithin(tiles, board.cols, { ...board.held, known: true, paid: running });
+    const held = { ...board.held, known: true, paid: running };
+    const path = computeLabyrinthPathWithin(tiles, board.cols, held, opts.path);
     const outOfReach = !!path?.budget?.exitOutOfReach;
     const drawn = { sights, forSkip, outOfReach, order: null, shrouds: [], mark: null };
     notes.route = drawn;
