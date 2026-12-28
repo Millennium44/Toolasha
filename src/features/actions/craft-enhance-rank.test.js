@@ -20,6 +20,7 @@ import {
     capBestVariant,
     capProfitByVolume,
     chooseEnhanceRoute,
+    costOf,
     craftUnitFigures,
     dungeonInputKind,
     evaluateLevel,
@@ -1363,6 +1364,15 @@ describe('buildCraftEnhanceRow: a held base that covers part of the hour', () =>
     const via = (heldBases, over = {}) =>
         row('ring', { over: { enhance: run(500), viaBase: run(300), baseHrid: '/items/ring', heldBases, ...over } });
 
+    test('expected attempts are blended by the same share, and left out when a part has none', () => {
+        const held = candidate(0.25, { enhance: { ...run(100, 10), attempts: 4 } });
+        const blended = via([held], { enhance: { ...run(500), attempts: 12 }, viaBase: { ...run(300), attempts: 8 } });
+        expect(blended.route.heldBase.coverage).toBe(0.25);
+        const attempts = blended.route.enhance.attempts;
+        expect(attempts).toBeCloseTo(0.25 * 4 + 0.75 * 8, 9);
+        expect(via([held]).route.enhance.attempts).toBeUndefined();
+    });
+
     test('the held base serves its share and the rest takes the fresh route cost, blended per craft', () => {
         const built = via([candidate(0.25)]);
         // Fresh: craft 60, enhance 300 (36 s craft). Held: craft 40, enhance 100. A quarter held:
@@ -1396,6 +1406,16 @@ describe('buildCraftEnhanceRow: a held base that covers part of the hour', () =>
     test('unknown crafting XP on the fresh side leaves the blended XP unknown, not the held figure alone', () => {
         const built = via([candidate(0.5)], { craftXpPerUnit: null });
         expect(built.target.craftXpPerHour).toBeNull();
+    });
+});
+
+describe('costOf', () => {
+    test('is craft plus enhancing, and unknown when either half is, never that half as 0', () => {
+        expect(costOf({ craftCostPerUnit: 60, enhanceCost: 40 })).toBe(100);
+        expect(costOf({ craftCostPerUnit: 0, enhanceCost: 0 })).toBe(0);
+        expect(costOf({ craftCostPerUnit: null, enhanceCost: 40 })).toBeNull();
+        expect(costOf({ craftCostPerUnit: 60, enhanceCost: null })).toBeNull();
+        expect(costOf(null)).toBeNull();
     });
 });
 

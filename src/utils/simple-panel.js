@@ -459,6 +459,13 @@ export function createPanel({
         expand() {
             if (minimizeCtl?.collapsed) minimizeCtl.setCollapsed(false);
         },
+        /**
+         * Fold the panel to its header strip, for a caller that needs what is behind it in view. Not remembered: a
+         * panel closed or a page reloaded after it opens unfolded. A no-op on a panel closed or already folded.
+         */
+        minimize() {
+            if (isOpen() && minimizeCtl && !minimizeCtl.collapsed) minimizeCtl.setCollapsed(true, { persist: false });
+        },
         get panel() {
             return panel;
         },

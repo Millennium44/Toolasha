@@ -981,7 +981,7 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
             const { modal, clicks, priced } = openLive();
             expect(priced()).toBe(price);
             expect(clicks).toEqual([]);
-            expect(modal.querySelector(NOTE).textContent).toBe(SKIPPED);
+            expect(modal.querySelector(`${NOTE} span`).textContent).toBe(SKIPPED);
         });
 
         test('a price the player typed stays, and so does one they went back to the best offer for', () => {
@@ -1011,6 +1011,106 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
             draw(3);
             vi.advanceTimersByTime(900);
             expect(priced()).toBe('5000');
+        });
+
+        const setSkip = (on) =>
+            config.getSetting.mockImplementation((key) => (key === 'market_skipLowSellOffers' ? on : true));
+        const button = (modal) => modal.querySelector(`${NOTE} button`);
+        const line = (modal) => modal.querySelector(`${NOTE} span`).textContent;
+        const LOW = '⚠ The lowest sell offer is far below the usual price: check the price before you sell.';
+
+        test('with the skip setting off the lowest offer is undercut as ever, with the plain warning', () => {
+            setSkip(false);
+            asksBook([3, 990]);
+            const { modal, clicks, priced } = openLive();
+            expect(clicks).toEqual(['-']);
+            expect(priced()).toBe('3');
+            expect(line(modal)).toBe(LOW);
+            expect(button(modal)).toBeNull();
+            setSkip(true);
+        });
+
+        test.each([
+            ['another’s offer at 990', [990, 1000], [], '988'],
+            ['my own lowest', [990, 1000], [10], '990'],
+        ])('nothing was skipped (%s): no button', (_label, asks, own) => {
+            asksBook(asks);
+            game.listings = own.map(mine);
+            const { modal } = openLive();
+            expect(button(modal)).toBeNull();
+        });
+
+        test('the button fills the undercut of the skipped offer, which stays while the watcher runs', () => {
+            asksBook([300, 990]);
+            const { modal, priced } = openLive();
+            expect(priced()).toBe('988');
+            expect(button(modal).textContent).toBe('Use 299');
+            expect(button(modal).type).toBe('button');
+            button(modal).click();
+            vi.advanceTimersByTime(3000);
+            expect(priced()).toBe('299');
+            expect(line(modal)).toBe(LOW);
+            expect(button(modal)).toBeNull();
+            expect(autoFillPrice.playerPricedModals.has(modal)).toBe(false);
+        });
+
+        test('my own skipped offer is matched, not undercut', () => {
+            asksBook([300, 990]);
+            game.listings = [mine(10)];
+            const { modal, priced } = openLive();
+            button(modal).click();
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('300');
+        });
+
+        test('a book that moved between drawing and pressing redraws the button and fills nothing', () => {
+            asksBook([300, 990]);
+            const { modal, priced } = openLive();
+            asksBook([200, 990]);
+            button(modal).click();
+            expect(priced()).toBe('988');
+            expect(button(modal).textContent).toBe('Use 199');
+            button(modal).click();
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('199');
+        });
+
+        test('another level is guarded again, and so is the first one on the way back', () => {
+            asksBook([300, 990], [], [], [300, 5100]);
+            const { modal, priced, draw } = openLive();
+            button(modal).click();
+            vi.advanceTimersByTime(900);
+            modal.querySelector('input').value = '3';
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('5000');
+            expect(button(modal)).not.toBeNull();
+            modal.querySelector('input').value = '0';
+            draw(3);
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('988');
+        });
+
+        test('the setting switched off while the button shows takes it away, and on again guards again', () => {
+            asksBook([300, 990]);
+            const { modal, priced, draw } = openLive();
+            setSkip(false);
+            vi.advanceTimersByTime(300);
+            expect(button(modal)).toBeNull();
+            expect(line(modal)).toBe(LOW);
+            expect(priced()).toBe('988');
+            draw(3);
+            vi.advanceTimersByTime(900);
+            expect(priced()).toBe('3');
+            setSkip(true);
+        });
+
+        test('a fill set to match skips nothing, so there is no button', () => {
+            config.getSettingValue.mockImplementation((_key, fallback) => fallback);
+            asksBook([300, 990]);
+            const { modal, priced } = openLive();
+            expect(priced()).toBe('3');
+            expect(line(modal)).toBe(LOW);
+            expect(button(modal)).toBeNull();
         });
 
         test('with the ranges on, the lowest offer is undercut by one press as ever', () => {

@@ -6,9 +6,34 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Trade stats no longer cover the buttons above the item
+
+On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+
+### Craft & Enhance: market links, profit per item and cost limits
+
+- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
+- A Profit/item column sits after Profit/h.
+- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
+
+### Craft & Enhance says when a price is not what it seems
+
+- An opened row says when buying the item at +0 costs less than crafting it, with a button to work it out in Enhance Calc.
+- When a higher level is offered for less than the price a level is counted at, its figures carry a mark and the row says why.
+
+<!-- shipped in 3.108.0 -->
+
+### The sell form follows the real sell offers again
+
+While the game's price ranges are off, a new sell listing could open far above every offer when an item's price had just dropped. The form and Bulk Sell now follow the lowest offer and warn you when it is far below the usual price. To pass over a few stray low offers, turn on "Skip sell offers far below the usual price"; a button then fills the price it skipped if you want it.
+
 ### See how many Loot Log runs are not saved yet
 
 The Loot & XP Log entry in the sidebar now shows about how many runs have finished or started since you last opened it, turning orange from 15. The game keeps only the last 20, so open the log before the older ones are gone. Runs you cancel before their first action finishes are not counted.
+
+### Item tooltips say when an alchemy profit uses an estimated price
+
+When an output has no usable sell price, Decompose and Transmute profits in the item tooltip now name it and the price counted, so a huge figure resting on one odd listing is easy to spot.
 
 <!-- shipped in 3.107.0 -->
 
@@ -10702,6 +10727,32 @@ The marketplace layout change gave the price row its own "Max" button and put it
 ### Combat sim nets the market sale tax off drop revenue
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
+
+## [3.108.0](https://github.com/Millennium44/Toolasha/compare/v3.107.0...v3.108.0) (2026-12-28)
+
+### Features
+
+- count unsaved loot log runs on the sidebar ([b3a605c](https://github.com/Millennium44/Toolasha/commit/b3a605c80d635c920b93cee9def4589adff60e1d))
+- say when an alchemy profit in the item tooltip uses an estimated price ([877a81c](https://github.com/Millennium44/Toolasha/commit/877a81c42f87fe8f30274393fa1c7a4f7276d606))
+
+### Bug Fixes
+
+- a resumed run that completed nothing is not counted either ([cb6892f](https://github.com/Millennium44/Toolasha/commit/cb6892fd78412e2db16335e639cb61f7859be4b2))
+- a run that completed nothing is not counted as unsaved, and match the game's badges ([14405fa](https://github.com/Millennium44/Toolasha/commit/14405fae8960c13653d99fecd3e60ba9966f7788))
+- bulk sell confirm stops only real bait, and reads the exact form price ([5b5a409](https://github.com/Millennium44/Toolasha/commit/5b5a409e491d3e9f9965571dbc0410a48f8a4d1c))
+- bulk sell posts only the price its strip shows while the ranges are off ([99d725f](https://github.com/Millennium44/Toolasha/commit/99d725fec063428049ae3d7c1b8c82f79024d909))
+- count queued runs that ran unwatched and keep the game's stamps at an opening ([afff489](https://github.com/Millennium44/Toolasha/commit/afff489df04226486fc60295d39c113ec82d2972))
+- keep the stored unsaved count when its first read fails, and see synced openings ([3b11674](https://github.com/Millennium44/Toolasha/commit/3b11674399e6942db71871315341b2b6c4bde927))
+- keep what is seen before a new character's count is first stored ([c840a70](https://github.com/Millennium44/Toolasha/commit/c840a70b0aedf9a7e59071437514b41033d560f9))
+- never take back a run that completed, or drop a real start for an empty one ([4a73b00](https://github.com/Millennium44/Toolasha/commit/4a73b00dabd360448eeac2cce5c26b1b80a924e0))
+- sell prices follow the order book unless skipping low offers is switched on ([3dc1049](https://github.com/Millennium44/Toolasha/commit/3dc1049405481d29b96bd06f18a46a32c51ee377))
+- show the unsaved run count as a dot on a collapsed phone sidebar ([d840978](https://github.com/Millennium44/Toolasha/commit/d840978cbf7975b91b8f8dbf561660616e81cbda))
+- the unsaved loot log dot no longer squeezes the sidebar icon ([dc80f84](https://github.com/Millennium44/Toolasha/commit/dc80f845d2e8fa8b15acc24626ee4ac94f8e120e))
+
+### Documentation
+
+- changelog entry for the loot log count ([8d7adfc](https://github.com/Millennium44/Toolasha/commit/8d7adfc2d1fa7eb19d2f5c7745709b1b174462fd))
+- changelog entry for the sell price fix ([c20c0e7](https://github.com/Millennium44/Toolasha/commit/c20c0e7867af249491339dab2fdbfe3fb1cdd0c6))
 
 ## [3.107.0](https://github.com/Millennium44/Toolasha/compare/v3.106.0...v3.107.0) (2026-12-28)
 

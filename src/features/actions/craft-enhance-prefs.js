@@ -1,23 +1,28 @@
 /**
- * What the Craft & Enhance window remembers per character: the enhancement levels ticked and the items hidden.
+ * What the Craft & Enhance window remembers per character: the enhancement levels ticked, the items hidden and the
+ * filters that are kept (the cost limits and whether refined items show).
  *
  * Per character, like the Alchemy Best Items hides it borrows its record from: what is worth making depends on the
  * character's levels and gear, so one character's list is not another's.
  *
- * ## Two records
+ * ## Three records
  *
  * - `craftEnhance_hidden_<characterId>`: the Best Items hidden record (`{craft: [hrid], __events}`), with the same
  *   folding write and sync merge, so two tabs or devices that hid different items keep both.
  * - `craftEnhance_levels_<characterId>`: `{levels: [5, 7], target: 5}`. Separate, because every array in a hidden
  *   record is read as a list of hidden items. `target` is the Target level setting the ticks were made under: when
  *   the setting has moved since, its level is the ticked one again, so the setting keeps working.
+ * - `craftEnhance_filters_<characterId>`: `{maxCost: '100m', minCost: '', refined: true}`, the amounts as typed. Its own record,
+ *   since a tick rewrites the whole levels record and would drop a field added to it. A build that does not know
+ *   the record ignores it. Each write folds only the fields changed here onto what is stored.
  *
  * The setting itself is never written from here, so a build that knows neither record opens on the level it always had.
  *
  * ## A failed read
  *
- * A list that could not be read is not an empty one: hides are refused until the hidden list has been read, and ticks
- * until the ticked levels have, since writing over either could lose the real one. Each is read again on its own.
+ * A list that could not be read is not an empty one: hides are refused until the hidden list has been read, ticks
+ * until the ticked levels have and filters until theirs have, since writing over any could lose the real one. Each is
+ * read again on its own.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -27,6 +32,7 @@ import { applyHiddenChange, listOf, mergeHiddenRecords } from '../alchemy/alchem
 
 export const HIDDEN_KEY_PREFIX = 'craftEnhance_hidden_';
 export const LEVELS_KEY_PREFIX = 'craftEnhance_levels_';
+export const FILTERS_KEY_PREFIX = 'craftEnhance_filters_';
 const STORE = 'settings';
 
 /** The levels offered to everyone; a ticked level or the setting's own is offered beside them */
@@ -48,6 +54,16 @@ function cleanLevels(value) {
 }
 
 /**
+ * @param {*} value - A stored filters record, or anything
+ * @returns {{maxCost: string, minCost: string, refined: boolean}} The filters in it, each at its default where it
+ *   holds none; refined items show unless a stored `false` says otherwise
+ */
+function cleanFilters(value) {
+    const text = (entry) => (typeof entry === 'string' ? entry : '');
+    return { maxCost: text(value?.maxCost), minCost: text(value?.minCost), refined: value?.refined !== false };
+}
+
+/**
  * One character's choices at a time, held in memory for drawing.
  * @param {Object} options - Options
  * @param {Function} options.onChange - Called when a stored copy brought something the window has not drawn
@@ -60,6 +76,10 @@ export function createCraftEnhancePrefs({ onChange }) {
     /** Whether the ticked levels have been read for `owner`; `ticks` stays null when none are saved */
     let ticksRead = false;
     let ticks = null;
+    /** Null until the filters record has been read for `owner` */
+    let kept = null;
+    /** Filter fields changed here that no write has put down yet */
+    let owed = {};
     /** Bumped by every hide, so a write that lands late cannot undo a newer one in memory */
     let version = 0;
 
@@ -71,6 +91,8 @@ export function createCraftEnhancePrefs({ onChange }) {
         hidden = null;
         ticksRead = false;
         ticks = null;
+        kept = null;
+        owed = {};
         version++;
     }
 
@@ -84,12 +106,13 @@ export function createCraftEnhancePrefs({ onChange }) {
             clear();
             owner = reading;
         }
-        if (hidden !== null && ticksRead) return;
+        if (hidden !== null && ticksRead && kept !== null) return;
         try {
             // Null is a read that failed, apart from a record that is not there
-            const [hiddenRead, levelsRead] = await Promise.all([
+            const [hiddenRead, levelsRead, filtersRead] = await Promise.all([
                 hidden === null ? storage.tryGet(HIDDEN_KEY_PREFIX + reading, STORE) : null,
                 ticksRead ? null : storage.tryGet(LEVELS_KEY_PREFIX + reading, STORE),
+                kept !== null ? null : storage.tryGet(FILTERS_KEY_PREFIX + reading, STORE),
             ]);
             // A switch happened while it was read: this is another character's
             if (owner !== reading || reading !== currentOwner()) return;
@@ -103,6 +126,10 @@ export function createCraftEnhancePrefs({ onChange }) {
             }
             if (hiddenRead && hidden === null) {
                 hidden = hiddenRead.found ? hiddenRead.value : {};
+                brought = true;
+            }
+            if (filtersRead && kept === null) {
+                kept = cleanFilters(filtersRead.found ? filtersRead.value : null);
                 brought = true;
             }
             if (brought) onChange();
@@ -132,6 +159,30 @@ export function createCraftEnhancePrefs({ onChange }) {
         if (next.length === 0) return false;
         ticks = { levels: next, target };
         void storage.set(LEVELS_KEY_PREFIX + owner, { levels: next, target }, STORE, true);
+        return true;
+    }
+
+    /** @returns {{maxCost: string, minCost: string, refined: boolean}} The kept filters; defaults until read */
+    function filters() {
+        return isMine() && kept ? { ...kept } : cleanFilters(null);
+    }
+
+    /**
+     * Change filters and save. Refused until the saved ones are read.
+     * @param {{maxCost?: string, minCost?: string, refined?: boolean}} change - The fields to change
+     * @returns {boolean} Whether they were taken
+     */
+    function setFilters(change) {
+        if (!isMine() || kept === null) return false;
+        kept = { ...kept, ...change };
+        // A newer write replaces a queued one, so it carries every field still owed
+        const mine = (owed = { ...owed, ...change });
+        void storage.set(FILTERS_KEY_PREFIX + owner, { ...kept }, STORE, false, {
+            fold: (stored) => ({ ...(stored && typeof stored === 'object' ? stored : {}), ...mine }),
+            onLanded: () => {
+                if (owed === mine) owed = {};
+            },
+        });
         return true;
     }
 
@@ -183,12 +234,16 @@ export function createCraftEnhancePrefs({ onChange }) {
         clear,
         levels,
         toggleLevel,
+        filters,
+        setFilters,
         hiddenItems,
         setHidden,
         /** @returns {boolean} Whether the hidden list was read, so a hide can be saved */
         canHide: () => isMine() && hidden !== null,
         /** @returns {boolean} Whether the ticked levels were read, so a tick can be saved */
         canTick: () => isMine() && ticksRead,
+        /** @returns {boolean} Whether the filters were read, so a change can be saved */
+        canFilter: () => isMine() && kept !== null,
     };
 }
 

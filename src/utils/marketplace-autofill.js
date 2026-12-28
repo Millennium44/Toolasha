@@ -384,6 +384,32 @@ export function isPlayerPriceEdit(event, modal) {
 }
 
 /**
+ * Note on a sell form that the player asked for the lowest offer back after it was skipped, so nothing skips it
+ * again while the form shows this item and level.
+ * @param {HTMLElement} modal - Modal container element
+ * @param {string} itemHrid - Item HRID
+ * @param {number} level - Enhancement level
+ */
+export function markSellSkipOverridden(modal, itemHrid, level) {
+    modal.dataset.mwiSellOverride = `${itemHrid}:${level}`;
+}
+
+/**
+ * Whether the player's override still covers what the form shows. A form moved to another item or level drops it.
+ * @param {HTMLElement} modal - Modal container element
+ * @param {string|null} itemHrid - Item HRID shown
+ * @param {number} level - Enhancement level shown
+ * @returns {boolean}
+ */
+export function sellSkipOverridden(modal, itemHrid, level) {
+    const marked = modal.dataset.mwiSellOverride;
+    if (!marked) return false;
+    if (marked === `${itemHrid}:${level}`) return true;
+    delete modal.dataset.mwiSellOverride;
+    return false;
+}
+
+/**
  * Set an order form's price and have the game take it as the order's price. Presses nothing.
  * @param {HTMLElement} modal - Modal container element
  * @param {number} price - The price to set

@@ -288,6 +288,18 @@ export function productionProfit() {
 }
 
 // ---------------------------------------------------------------------------
+// UI bundle singletons read from the Actions bundle
+// ---------------------------------------------------------------------------
+
+/**
+ * The Enhancing Calculator (`isAvailable`, `openForItem`), for Craft & Enhance's way into it.
+ * @returns {Object|null} The calculator, or null when the UI bundle is absent
+ */
+export function xphCalculator() {
+    return toolashaRoot()?.UI?.xphCalculator || null;
+}
+
+// ---------------------------------------------------------------------------
 // Actions bundle singletons
 // ---------------------------------------------------------------------------
 
