@@ -5,7 +5,7 @@
  * action has no key counts for run after run, only each battle's roster.
  */
 
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const DUNGEON = '/actions/combat/constellation_temple';
 const world = vi.hoisted(() => ({ saved: {}, uiRecords: new Map() }));
@@ -20,6 +20,19 @@ const stubModule = vi.hoisted(() => () => ({
     },
 }));
 vi.mock('./dungeon-tracker-ui-chart.js', stubModule);
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        tryGet: async () => ({ found: false, value: null }),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
+        updateMany: async () => ({ values: {}, written: [] }),
+        get: async (_, __, fallback) => fallback,
+        getMany: async () => new Map(),
+        getJSON: async (_, __, fallback) => fallback,
+        set: async () => true,
+        setJSON: async () => true,
+        delete: async () => true,
+    },
+}));
 vi.mock('./dungeon-roi-board-ui.js', stubModule);
 vi.mock('../../utils/character-key.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -88,7 +101,7 @@ function partyMessage(m, systemMetadata) {
 }
 
 describe('a page opened during a dungeon action', () => {
-    test('scopes to the roster at once, and a hand pick outlasts the key counts arriving', async () => {
+    beforeEach(async () => {
         vi.spyOn(tracker, 'isDungeonAction').mockImplementation((hrid) => hrid === DUNGEON);
         vi.spyOn(tracker, 'saveInProgressRun').mockResolvedValue(true);
         vi.spyOn(tracker, 'clearInProgressRun').mockResolvedValue(true);
@@ -104,21 +117,32 @@ describe('a page opened during a dungeon action', () => {
                 recordedBy: '603281',
             },
         ]);
-        // Followed an earlier party yesterday
+        // Already following this dungeon and tier, with an earlier party
         world.uiRecords.set('dungeonTracker_uiState', {
-            filterDungeon: 'Pirate Cove',
+            filterDungeon: 'Constellation Temple',
             filterTier: '2',
             filterTeam: 'Marketcow,Old',
             isDungeonFilterManual: false,
             isTierFilterManual: false,
             isTeamFilterManual: false,
-            scopedRun: { dungeon: 'Pirate Cove', tier: '2', team: 'Marketcow,Old' },
+            scopedRun: { dungeon: 'Constellation Temple', tier: '2', team: 'Marketcow,Old' },
         });
         await ui.initialize();
 
         await battle(1, 44);
-        expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
+    });
 
+    afterEach(async () => {
+        ui.cleanup();
+        await tracker.resetTracking();
+        vi.restoreAllMocks();
+    });
+
+    test('scopes to the roster at once, before any key counts', () => {
+        expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
+    });
+
+    test('keeps a hand pick from run 2 when the key counts name the same party', async () => {
         let battleId = 1;
         for (const run of [2, 3]) {
             tracker.currentRun.wavesCompleted = 50;
@@ -141,6 +165,5 @@ describe('a page opened during a dungeon action', () => {
 
         expect(tracker.currentRun.keyCountsMap).toEqual({ Alice: 5, Marketcow: 6 });
         expect(shown()).toEqual(['Pirate Cove', '2', 'all']);
-        ui.cleanup();
     });
 });
