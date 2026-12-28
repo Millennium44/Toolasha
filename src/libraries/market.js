@@ -77,6 +77,8 @@ import * as networthCalculator from '../features/networth/networth-calculator.js
 // here (see marketExternalGlobals in rollup.config.js) is what keeps every reader on the one
 // recorder instead of each carrying its own never-initialized copy.
 import itemFlowRecorder from '../features/networth/item-flow-recorder.js';
+// Read by the actions bundle's roadmap for the other income; networthFeature above initializes it
+import networthHistory from '../features/networth/networth-history.js';
 // Side-effect import: registers the coins, listings, inventory and books overlay rows
 import '../features/networth/networth-rows.js';
 import { abilityBookPanel } from '../features/abilities/ability-book-panel.js';
@@ -183,6 +185,7 @@ toolashaRoot.Market = {
     networthFeature,
     networthCalculator,
     itemFlowRecorder,
+    networthHistory,
     offlineProgressEconomics,
     inventoryBadgeManager,
     inventorySort,
