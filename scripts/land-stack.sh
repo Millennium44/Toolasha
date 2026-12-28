@@ -576,7 +576,7 @@ pick_commit() { # <commit>
 }
 
 # A PR with merge commits: merge its head onto the stack, then make CHANGELOG.md the stack's own file plus the
-# PR's entries. The union driver would keep both sides of the file but mangle it. Run inside the integration worktree.
+# PR's entries and its own edits to entries already there. The union driver would keep both sides of the file but mangle it. Run inside the integration worktree.
 merge_pr() { # <pr>
     local n="$1" out
     PRE_SHA[$n]="$(git rev-parse HEAD)"
@@ -591,9 +591,9 @@ merge_pr() { # <pr>
     fi
     git rev-parse -q --verify MERGE_HEAD >/dev/null || die "PR #$n is already contained in the stack; nothing to merge"
     # The base is the stack so far (HEAD is unchanged until the commit), so earlier PRs' entries are kept
-    out="$(node "$SCRIPT_DIR/changelog-pr-entries.mjs" --pr "refs/pr/$n" --base HEAD --write)" ||
+    out="$(node "$SCRIPT_DIR/changelog-pr-entries.mjs" --pr "refs/pr/$n" --base HEAD --with-edits --write)" ||
         { git merge --abort 2>/dev/null || true; die "could not rebuild CHANGELOG.md for PR #$n: $out"; }
-    ENTRIES[$n]="$(grep -c '^added: ' <<<"$out" || true)"
+    ENTRIES[$n]=$(($(grep -c '^added: ' <<<"$out" || true) - $(grep -c '^removed: ' <<<"$out" || true)))
     git add CHANGELOG.md
     HUSKY=0 git commit -q --no-verify -m "Merge pull request #$n: ${BRANCH[$n]}" || die "merge commit failed for PR #$n"
     STACKED_SHA[$n]="$(git rev-parse HEAD)"

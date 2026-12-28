@@ -18,8 +18,10 @@
  * Without `--write` it only prints what it would add. `--write` (alias `--into-worktree`) writes CHANGELOG.md in
  * the current directory. Each added entry is printed as `added: <title>`, which land-stack.sh counts.
  *
- * `--with-edits` (open-pr.sh) also carries over what the PR changed in an entry main already has (a fix folded into an
- * existing entry) or removed. Main having changed the same entry too is an error: both texts need a person.
+ * `--with-edits` (open-pr.sh, land-stack.sh) also carries over what the PR changed in an entry main already has (a fix
+ * folded into an existing entry) or removed. Only a change one of the PR's own commits made counts: one that appeared in
+ * a merge commit is what the union driver mangled, so main's text stands. Main having changed the same entry too is an
+ * error: both texts need a person.
  */
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -176,6 +178,37 @@ export function insertEntries(baseText, entries) {
     return lines.join('\n');
 }
 
+/**
+ * Keep the edits the PR's own commits made, as they left them.
+ * @param {Array<{title: string, key: string, to: string|null}>} edits - From editedEntries
+ * @param {Array<{before: string, after: string}>} commits - CHANGELOG.md around each of the PR's own commits that
+ *     touched it (never a merge commit), oldest first
+ * @returns {{kept: Array<object>, ignored: Array<object>}} ignored: changes only a merge commit made
+ * @throws {Error} When a merge changed an entry again after the PR's own edit
+ */
+export function ownEdits(edits, commits) {
+    const last = new Map();
+    for (const { before, after } of commits) {
+        const old = new Map(parseUnreleasedEntries(before).map((e) => [e.key, e.block]));
+        const now = new Map(parseUnreleasedEntries(after).map((e) => [e.key, e.block]));
+        for (const key of new Set([...old.keys(), ...now.keys()])) {
+            if (old.get(key) !== now.get(key)) last.set(key, now.get(key) ?? null);
+        }
+    }
+    const kept = [];
+    const ignored = [];
+    for (const edit of edits) {
+        if (!last.has(edit.key)) {
+            ignored.push(edit);
+        } else if (last.get(edit.key) !== edit.to) {
+            throw new Error(`a merge changed the entry "${edit.title}" after the PR edited it; merge it by hand`);
+        } else {
+            kept.push(edit);
+        }
+    }
+    return { kept, ignored };
+}
+
 function git(args) {
     return execFileSync('git', args, {
         encoding: 'utf8',
@@ -189,8 +222,8 @@ function git(args) {
  * @param {string} pr - PR branch or ref
  * @param {string} base - Base ref
  * @param {{withEdits?: boolean}} [options] - withEdits: also carry over the PR's edits to entries the base has
- * @returns {{text: string, added: Array<{title: string}>, edits: Array<{title: string, to: string|null}>}} The
- *     base's file plus the PR's entries
+ * @returns {{text: string, added: Array<{title: string}>, edits: Array<{title: string, to: string|null}>,
+ *     ignored: Array<{title: string}>}} The base's file plus the PR's entries; ignored: changes left out as a merge's own
  */
 export function buildChangelog(pr, base, { withEdits = false } = {}) {
     const mergeBase = git(['merge-base', base, pr]).trim();
@@ -198,8 +231,28 @@ export function buildChangelog(pr, base, { withEdits = false } = {}) {
     const old = git(['show', `${mergeBase}:CHANGELOG.md`]);
     const baseText = git(['show', `${base}:CHANGELOG.md`]);
     const added = addedEntries(head, old, baseText);
-    const edits = withEdits ? editedEntries(head, old, baseText) : [];
-    return { text: insertEntries(applyEdits(baseText, edits), added), added, edits };
+    let edits = [];
+    let ignored = [];
+    if (withEdits) {
+        const own = git([
+            'rev-list',
+            '--reverse',
+            '--topo-order',
+            '--no-merges',
+            `${base}..${pr}`,
+            '--',
+            'CHANGELOG.md',
+        ]);
+        const commits = own
+            .split('\n')
+            .filter(Boolean)
+            .map((sha) => ({
+                before: git(['show', `${sha}^:CHANGELOG.md`]),
+                after: git(['show', `${sha}:CHANGELOG.md`]),
+            }));
+        ({ kept: edits, ignored } = ownEdits(editedEntries(head, old, baseText), commits));
+    }
+    return { text: insertEntries(applyEdits(baseText, edits), added), added, edits, ignored };
 }
 
 function main(argv) {
@@ -233,6 +286,7 @@ function main(argv) {
     }
     for (const entry of result.added) console.log(`added: ${entry.title}`);
     for (const { title, to } of result.edits) console.log(`${to === null ? 'removed' : 'edited'}: ${title}`);
+    for (const { title } of result.ignored) console.log(`kept as the base has it (changed by a merge only): ${title}`);
     if (result.added.length === 0) console.log('no new entries');
     if (write) {
         writeFileSync('CHANGELOG.md', result.text);

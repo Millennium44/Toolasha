@@ -10,6 +10,7 @@ import {
     applyEdits,
     editedEntries,
     insertEntries,
+    ownEdits,
 } from './changelog-pr-entries.mjs';
 import { checkChangelogFormat, GRANDFATHERED_FROM_RELEASE } from './changelog-format.js';
 
@@ -159,6 +160,16 @@ describe('edits to entries the base has', () => {
     });
 });
 
+describe('ownEdits', () => {
+    it('stops when a merge changed an entry again after the PR edited it', () => {
+        const commits = [{ before: changelog([['One', 'a.']]), after: changelog([['One', 'b.']]) }];
+        const edit = (body) => [{ title: 'One', key: 'one', from: '### One\n\na.', to: `### One\n\n${body}` }];
+        expect(ownEdits(edit('b.'), commits).kept).toHaveLength(1);
+        expect(() => ownEdits(edit('b. and more'), commits)).toThrow(/a merge changed the entry "One"/);
+        expect(ownEdits(edit('b.'), [])).toMatchObject({ kept: [], ignored: [{ title: 'One' }] });
+    });
+});
+
 describe('the command, in a real repository', { timeout: 60_000 }, () => {
     let dir;
     const run = (...args) =>
@@ -243,6 +254,66 @@ describe('the command, in a real repository', { timeout: 60_000 }, () => {
         const written = readFileSync(join(dir, 'CHANGELOG.md'), 'utf8');
         expect(parseUnreleasedEntries(written).map((e) => e.title)).toEqual(['P1', 'P2', 'N', 'M', 'Old']);
         expect(checkChangelogFormat(written)).toEqual([]);
+    });
+
+    it('carries over an entry the PR edited itself, and not one its merge of main mangled', () => {
+        run('checkout', '-q', 'main');
+        commitChangelog(
+            [
+                ['Old', 'o.'],
+                ['Other', 'x.'],
+                ['Gone', 'g.'],
+            ],
+            'feat: more on main'
+        );
+        run('checkout', '-q', '-b', 'pr');
+        commitChangelog(
+            [
+                ['Old', 'o, and now faster.'],
+                ['Other', 'x.'],
+            ],
+            'feat: fold a fix into an entry, drop another'
+        );
+        run('checkout', '-q', 'main');
+        commitChangelog(
+            [
+                ['M', 'm.'],
+                ['Old', 'o.'],
+                ['Other', 'x.'],
+                ['Gone', 'g.'],
+            ],
+            'feat: main entry'
+        );
+        run('checkout', '-q', 'pr');
+        run('merge', '-q', '--no-commit', '--no-ff', '-s', 'ours', 'main');
+        writeFileSync(
+            join(dir, 'CHANGELOG.md'),
+            changelog([
+                ['M', 'm.'],
+                ['Old', 'o, and now faster.'],
+                ['Other', 'x.\n\nm.'],
+            ])
+        );
+        run('add', '.');
+        run('commit', '-q', '-m', 'Merge main');
+        const out = execFileSync(
+            process.execPath,
+            [SCRIPT, '--pr', 'pr', '--base', 'main', '--with-edits', '--write'],
+            {
+                cwd: dir,
+                encoding: 'utf8',
+            }
+        );
+        expect(out).toContain('edited: Old');
+        expect(out).toContain('removed: Gone');
+        expect(out).toContain('changed by a merge only): Other');
+        expect(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8')).toBe(
+            changelog([
+                ['M', 'm.'],
+                ['Old', 'o, and now faster.'],
+                ['Other', 'x.'],
+            ])
+        );
     });
 
     it('prints and leaves the file alone without --write', () => {

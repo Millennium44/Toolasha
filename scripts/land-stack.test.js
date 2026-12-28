@@ -241,6 +241,29 @@ check_live_early 7; echo passed`,
     });
 });
 
+describe('land-stack merge_pr', { timeout: 60_000 }, () => {
+    it('keeps the edits a merged PR made to existing entries, and counts added less removed', () => {
+        const r = spawnSync(
+            'bash',
+            [
+                '-c',
+                `set -euo pipefail
+SCRIPT_DIR=scripts
+declare -A PRE_SHA ENTRIES STACKED_SHA BRANCH=([7]=pr/x)
+die() { echo "FAIL: $*" >&2; exit 1; }
+git() { case "$1" in rev-parse) echo abc123456789 ;; esac; }
+node() { echo "node $*" >&2; printf 'added: A\\nadded: B\\nedited: C\\nremoved: D\\nwrote CHANGELOG.md\\n'; }
+${extractFunction('merge_pr')}
+merge_pr 7`,
+            ],
+            { encoding: 'utf8' }
+        );
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stderr).toContain('--pr refs/pr/7 --base HEAD --with-edits --write');
+        expect(r.stdout).toContain('(1 changelog entries)');
+    });
+});
+
 describe('land-stack.sh wiring', () => {
     it('asks for the in-game check before taking the lock, and again on the heads it lands', () => {
         const early = SCRIPT.indexOf('do check_live_early "$n"; done');
