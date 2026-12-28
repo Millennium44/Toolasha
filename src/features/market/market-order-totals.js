@@ -50,14 +50,16 @@ const SPACE_TAKERS = ['Header_communityBuffs', 'QueuedActions_queuedActions', 't
  * The right edge of whatever the game (or anything else) draws in the left header.
  * Containers are skipped, since they stretch over the empty space being measured.
  * @param {Element|null|undefined} leftHeader - The game's left header
+ * @param {{top: number, bottom: number}|null} [level] - Count only what reaches into these heights
  * @returns {number|null} Viewport x, or null when nothing there can be measured
  */
-function occupiedRight(leftHeader) {
+function occupiedRight(leftHeader, level = null) {
     let right = null;
     for (const node of leftHeader?.querySelectorAll('*') || []) {
         const hasText = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim());
         if (node.children.length && !hasText && !node.matches(LEFT_HEADER_BLOCKS)) continue;
         const rect = node.getBoundingClientRect();
+        if (level && (rect.bottom <= level.top || rect.top >= level.bottom)) continue;
         if (rect.width > 0 && rect.height > 0) right = Math.max(right ?? rect.right, rect.right);
     }
     return right;
@@ -499,18 +501,23 @@ class MarketOrderTotals {
         Object.assign(element.style, { position: 'absolute', width: 'max-content', maxWidth: 'none' });
         const lineWidth = element.getBoundingClientRect().width;
 
-        const occupied = occupiedRight(
-            element.closest('[class*="Header_header"]')?.querySelector('[class*="Header_leftHeader"]')
-        );
-        const before = info.previousElementSibling?.getBoundingClientRect();
-        const limit = Math.max(
-            occupied === null ? characterInfo.getBoundingClientRect().left : occupied + GAP,
-            before?.width ? before.right + GAP : -Infinity
-        );
-
         element.style.maxWidth = '';
         this.styleInColumn({ compact: true, wrap: false });
-        if (lineWidth > 0 && element.getBoundingClientRect().right - lineWidth >= limit) return;
+
+        // Measured as it will stand: one line instead of three moves the rest of the header too. A name or
+        // a bar above or below the line is not in its way
+        const line = element.getBoundingClientRect();
+        const header = element.closest('[class*="Header_header"]');
+        const occupied = occupiedRight(header?.querySelector('[class*="Header_leftHeader"]'), {
+            top: line.top - 1,
+            bottom: line.bottom + 1,
+        });
+        const before = info.previousElementSibling?.getBoundingClientRect();
+        const limit = Math.max(
+            occupied === null ? (header || characterInfo).getBoundingClientRect().left + GAP : occupied + GAP,
+            before?.width ? before.right + GAP : -Infinity
+        );
+        if (lineWidth > 0 && line.right - lineWidth >= limit) return;
 
         element.removeAttribute(ONE_LINE_ATTR);
         this.styleInColumn();

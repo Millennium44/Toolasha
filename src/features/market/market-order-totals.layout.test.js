@@ -473,6 +473,8 @@ describe('market order totals - phone', () => {
 
     beforeEach(() => {
         media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true });
+        // Read off a 412 px phone: the totals start at 56, level with the lower part of the buffs
+        layout.blockTop = 56;
     });
 
     test('one compact line reaching left past the column, in flow and with no inline width left', async () => {
@@ -498,6 +500,17 @@ describe('market order totals - phone', () => {
         expectWrapping();
         buffsAt(-4);
         expect(oneLine()).toBe(true);
+    });
+
+    test('something above the line, however long, is not in its way', async () => {
+        layout.blockTop = 64;
+        layout.buffsRight = 120;
+        await show();
+        expect(oneLine()).toBe(true);
+
+        layout.blockTop = 62;
+        buffsAt(120);
+        expectWrapping();
     });
 
     test('large figures wrap', async () => {
