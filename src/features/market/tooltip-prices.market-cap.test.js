@@ -344,3 +344,14 @@ describe('the Lookup\'s "Your choices" per hour', () => {
         expect(stocked.netPerHour).toBeCloseTo(stocked.netPerAction * stocked.actionsPerHour, -1);
     });
 });
+
+describe('the Lookup\'s "Buy & sell" per hour', () => {
+    test('counts your stock, so it reads as the tooltip does', () => {
+        volumes = { [EYE]: 90, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        expect(lookupTransmute().market.supply.label).toBe('rarely sold');
+        const held = lookupTransmute(() => 48).market;
+        expect(held.supply.label).toBe('buy-capped');
+        expect(held.netPerHour).toBeGreaterThan(0);
+        expect(held.supply.pace).toBeCloseTo(sourceSupply(EYE, transmute().actionsPerHour, 48).pace, 6);
+    });
+});

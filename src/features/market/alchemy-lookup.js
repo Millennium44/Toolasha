@@ -465,8 +465,8 @@ export function computeUseIt(itemHrid, deps) {
         const mine = shape(choices, ownPrice, held, ownBasis === 'held');
         actions.push({
             actionType,
-            // Buying and selling: nothing held counts towards it
-            market: shape(market, itemAsk, 0),
+            // Every copy bought at the buy price; stock you hold still adds to what can be had, as on the tooltip
+            market: shape(market, itemAsk, held),
             choices: mine,
             ownBasis,
             belowGoldRate: Boolean(
