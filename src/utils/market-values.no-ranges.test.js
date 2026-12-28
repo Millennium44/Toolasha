@@ -9,10 +9,22 @@ import {
     buildOrderBooksUpdated,
 } from '../__fixtures__/wire/market.js';
 
-const mocks = vi.hoisted(() => ({ payload: null, handlers: new Map(), items: {}, skip: true, listings: [] }));
+const mocks = vi.hoisted(() => ({
+    payload: null,
+    handlers: new Map(),
+    items: {},
+    checks: true,
+    skip: true,
+    listings: [],
+    changed: new Map(),
+}));
 
 vi.mock('../core/config.js', () => ({
-    default: { getSetting: (key) => key === 'market_skipLowSellOffers' && mocks.skip },
+    default: {
+        getSetting: (key) =>
+            (key === 'market_priceChecks' && mocks.checks) || (key === 'market_skipLowSellOffers' && mocks.skip),
+        onSettingChange: (key, callback) => mocks.changed.set(key, callback),
+    },
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -49,6 +61,7 @@ const trades = (byKey) => setTradedAverageSource((hrid, level) => byKey[`${hrid}
 beforeEach(() => {
     mocks.payload = { marketValuesVersion: 1, marketItemValues: { [CHEESE]: { 0: 1000 }, [MILK]: { 0: 50 } } };
     mocks.items = {};
+    mocks.checks = true;
     mocks.skip = true;
     mocks.listings = [];
     refreshMarketValues(0);
@@ -293,6 +306,82 @@ describe('valuing a book while the ranges are off', () => {
         goOff();
         expect(marketValues.reconcileBook(1e12, null, CHEESE).ask).toBe(1e12);
         expect(marketValuesMissing()).toBe(true);
+    });
+});
+
+describe('an average far from the game’s value', () => {
+    const ROBE = '/items/radiant_robe_bottoms';
+    const held = (ask, bid) => marketValues.holdToTrades(ask, bid, ROBE);
+
+    beforeEach(() => {
+        // Live, 2026-12-28 08:06Z: ten sold into a 44,640 buy offer while the item sold at 771,000
+        mocks.payload = { marketValuesVersion: 2, marketItemValues: { [ROBE]: { 0: 673_100 } } };
+        mocks.items = { [ROBE]: { sellPrice: 38_528 } };
+        refreshMarketValues(60_000);
+        trades({ [`${ROBE}:0`]: 44_640 });
+        goOff();
+    });
+
+    test('a few cheap sales do not make the real sell offers false', () => {
+        expect(held(768_000, 44_640)).toEqual({ ask: 768_000, bid: 44_640 });
+        expect(reconcileBook(768_000, null, ROBE)).toMatchObject({ ask: 768_000, askSource: 'book' });
+    });
+
+    test('an offer between the two is believed, one far outside both is not', () => {
+        expect(held(200_000, null)).toEqual({ ask: 200_000, bid: null });
+        const { ask, askEstimated } = held(90_000_000, null);
+        expect(askEstimated).toBe(true);
+        expect(ask / 673_100).toBeCloseTo(1.8, 1);
+        // Down there the vendor's pay is the least it is worth
+        expect(held(null, 100)).toEqual({ ask: null, bid: 38_528, bidEstimated: true });
+    });
+
+    test('a value that lags a real move does not make the new price false either', () => {
+        trades({ [`${ROBE}:0`]: 3_000_000 });
+        expect(held(3_100_000, 2_900_000)).toEqual({ ask: 3_100_000, bid: 2_900_000 });
+    });
+});
+
+describe('with price checks off, as they are by default', () => {
+    beforeEach(() => {
+        mocks.checks = false;
+        trades({ [`${CHEESE}:0`]: 1000 });
+        goOff();
+    });
+
+    test('the best offers are the prices, however far out, and none is marked an estimate', () => {
+        expect(marketValues.holdToTrades(1e9, 2, CHEESE)).toEqual({ ask: 1e9, bid: 2 });
+        expect(reconcileBook(1e9, 2, CHEESE)).toEqual({ ask: 1e9, bid: 2, askSource: 'book', bidSource: 'book' });
+    });
+
+    test('an empty side is still filled with an estimate', () => {
+        expect(reconcileBook(1e9, null, CHEESE)).toMatchObject({ bid: 1000, bidSource: 'value' });
+    });
+
+    test('a sale is neither bounded nor warned about, and no offer is skipped even with that setting on', () => {
+        expect(marketValues.usualPriceBounds(3, 2, CHEESE)).toBeNull();
+        const asks = [3, 990].map((price) => ({ price, quantity: 1 }));
+        expect(marketValues.listingPastLowAsk({ asks, bids: [] }, CHEESE)).toBeNull();
+        mocks.checks = true;
+        expect(marketValues.listingPastLowAsk({ asks, bids: [] }, CHEESE)).not.toBeNull();
+    });
+
+    test('flipping the switch reprices everything while the ranges are off, and nothing while they are on', () => {
+        const heard = vi.fn();
+        marketValues.setRangeStateListener(heard);
+        const flip = () => mocks.changed.get('market_priceChecks')();
+        let epoch = getMarketValuesEpoch();
+        flip();
+        expect(getMarketValuesEpoch()).toBe(epoch + 1);
+        // Told as a repricing, never as something an order book said: nothing is to be stored
+        expect(heard.mock.calls.at(-1)[0]).toMatchObject({ off: true, changed: true, observed: false });
+        applyOrderBookBands(buildOrderBooksUpdated());
+        heard.mockClear();
+        epoch = getMarketValuesEpoch();
+        flip();
+        expect(getMarketValuesEpoch()).toBe(epoch);
+        expect(heard).not.toHaveBeenCalled();
+        marketValues.setRangeStateListener(null);
     });
 });
 

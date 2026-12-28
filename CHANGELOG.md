@@ -10,6 +10,17 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
+### Prices are the real offers, with price checks as a switch
+
+While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
+
+- Prices, profits and net worth now use the best offers as they are, and sell forms and Bulk Sell no longer warn, skip or refuse.
+- "Check offers against the usual price" in Settings turns the checks back on, fixed. "Skip sell offers far below the usual price" now needs it.
+
+### The own use line says what an hour of crafting saves
+
+When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
+
 ### Abundance in luck figures
 
 When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
