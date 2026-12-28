@@ -322,19 +322,20 @@ describe('every way it can end', () => {
         expect((await plan(adapters, { state: alchemy })).status).toBe('skills-not-planned');
     });
 
-    test('an Iron Cow is offered what a shop has and its house, never the market', async () => {
-        const state = account({ gameMode: 'ironcow', coins: 20 * M });
-        const shop = ears(5 * M);
-        shop.cost.lines[0].side = 'shop';
-        const offers = [neck(5 * M), shop, barn(5 * M)];
-        const result = await plan({ offers, adds: { [NECK]: 1, [EARS]: 0.1 } }, { state });
-        expect(idsOf(result.steps).sort()).toEqual([`gear:${EARS}`, 'room:dairy_barn:2']);
-        // It cannot sell the earrings again: 5M paid, and only what they earn counts
-        const ring = result.steps.find(({ id }) => id === `gear:${EARS}`);
-        expect(ring.resaleUnknown).toBe(true);
-        expect(ring.worth.mid).toBeLessThan(0.1 * INCOME * HOURS * 1.02 - 5 * M + 1);
-        expect((await plan({ offers: [] }, { state })).status).toBe('nothing-to-buy');
-    });
+    test.each(['ironcow', 'legacy_ironcow'])(
+        'an Iron Cow (%s) gets no plan, whatever is on offer',
+        async (gameMode) => {
+            const shop = ears(M);
+            shop.cost.lines[0].side = 'shop';
+            const adapters = gameOf({ offers: [shop, barn(5 * M)], adds: { [EARS]: 1 } });
+            const result = await planRoadmap(account({ gameMode }), adapters, { horizonHours: HOURS });
+            expect(result).toMatchObject({ status: 'ironCow', steps: [], gain: null, skills: [], days: [] });
+            // Nothing is read at prices it cannot sell at
+            expect(adapters.rates).not.toHaveBeenCalled();
+            const idle = account({ gameMode, schedule: { hoursPerDay: 24, shares: {} } });
+            expect((await plan({}, { state: idle })).status).toBe('ironCow');
+        }
+    );
 
     test('a skill at a loss is named, with the hour the coins run out', async () => {
         const result = await plan({ offers: [neck()], base: { [MILKING]: -100_000 } });

@@ -57,7 +57,8 @@ export function plannedSkillOf(actionType) {
 
 const skillHridOf = (name) => `/skills/${name}`;
 const pieceKey = (piece) => `${piece.itemHrid}|${piece.enhancementLevel || 0}`;
-const isIronCow = (state) => String(state.gameMode || '').includes('ironcow');
+/** Without a market nothing sells at its price, so a plan would count coins that never come */
+export const isIronCow = (state) => String(state.gameMode || '').includes('ironcow');
 
 /**
  * The calculators read live buffs on every call, so only a state of the character being played can be priced.

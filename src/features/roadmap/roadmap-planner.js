@@ -70,6 +70,7 @@ import {
     whenBuyable,
 } from './roadmap-model.js';
 import {
+    isIronCow,
     PLANNED_SKILLS,
     plannedSkillOf,
     skillingNotCounted,
@@ -352,6 +353,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
         ending,
         orders: { checked: false, choices: 0 },
     };
+    if (isIronCow(state)) return { ...result, status: 'ironCow' };
     if (!actionTypes.length) return { ...result, status: wanted.length ? 'skills-not-planned' : 'no-schedule' };
 
     const owned = { ...adapters, ownedGear: adapters.ownedGear?.(state) || [] };
@@ -550,9 +552,10 @@ function bandsOf(verdicts, hours) {
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
  *   - 'rates-unpriced': no scheduled skill has a known income
- *   - 'no-schedule', 'skills-not-planned' (only skills the roadmap does not plan)
- *   - 'stopped', 'changed' (another character, other buffs, levels or gear, or prices that moved twice): nothing else is
- *     in it
+ *   - 'ironCow': nothing is planned for a character without a market
+ *   - 'no-schedule', 'skills-not-planned' (only skills the roadmap does not plan, named in `notCounted`)
+ *   - 'stopped', 'changed' (another character, other buffs, levels or gear, or prices that moved twice): nothing else
+ *     is in it
  *
  *   On all but the last two also `skills`, `wearFirst` (owned gear both lines put on first), `notPriced`, `notJudged`
  *   (gear only for skills whose income is unknown), `notCounted`, `ending` (counted buffs that end on the way),
