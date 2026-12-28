@@ -257,6 +257,8 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
                 ? alchemyState.honoredProfits
                 : alchemyState.profits;
         },
+        // The figures at buyers' prices have their own suite, with the real calculator
+        resultAtBuyersPrices: () => null,
         calculateDecomposeProfit: (hrid) => alchemyState.decompose[hrid] ?? null,
         calculateTransmuteProfit: (hrid, useLiveSetup) => {
             alchemyState.transmuteCalls.push({ hrid, useLiveSetup });

@@ -20,7 +20,7 @@ import config from '../../core/config.js';
 import { DECOMPOSE_BASE_SUCCESS_RATE } from '../../utils/decompose-value.js';
 import dataManager from '../../core/data-manager.js';
 import { getDrinkConcentration, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
-import { getItemPrice, getPricingMode, isPriceEstimated } from '../../utils/market-data.js';
+import { getItemPrice, getPricingMode, isPriceEstimated, withProfitPricingMode } from '../../utils/market-data.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
 import {
@@ -29,7 +29,7 @@ import {
     UNDER_LEVEL_PENALTY_NUMERATOR,
     isIronCowCharacter,
 } from '../../utils/ironcow-valuation.js';
-import { SECONDS_PER_HOUR, MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
+import { SECONDS_PER_HOUR, MIN_ACTION_TIME_SECONDS, MARKET_TAX } from '../../utils/profit-constants.js';
 import { getAlchemySuccessBonus } from '../../utils/buff-parser.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
@@ -154,6 +154,12 @@ function getAlchemySuccessBonusFromDrinks(drinkSlots, itemDetailMap, drinkConcen
 // The alchemy coin fee lives in utils/alchemy-fees.js — see getAlchemyCoinCost.
 
 /**
+ * True only inside {@link AlchemyProfitCalculator#atBuyersPrices}. The expected-value calculator's shared container
+ * cache holds figures in the player's own pricing mode, so a run on another sell side may neither read nor fill it.
+ */
+let sellingToBuyers = false;
+
+/**
  * Calculate alchemy-specific bonus drops (essences + rares) from item level.
  * Alchemy actions don't have essenceDropTable/rareDropTable in game data,
  * so we compute them from the item's level using reverse-engineered formulas.
@@ -215,19 +221,28 @@ function calculateAlchemyBonusDrops(
     const containerPartlyUnpriced = (hrid) => (expectedValueCalculator.containerMissingCounts?.get(hrid) || 0) > 0;
     // Personal-use mode: a container's expected value with untaxed contents. Worked fresh (the shared cache
     // holds the taxed figure, and the gross pass records no missing count), so it says itself when it is partial.
-    const grossContainer = (hrid) => {
+    // A run at buyers' prices is worked fresh too, taxed unless that switch is on: an explicit tax rate keeps the
+    // expected-value calculator off its shared cache.
+    const freshContainer = (hrid) => {
         const result = expectedValueCalculator.calculateContainerValue(hrid, null, {
             path: new Set([hrid]),
             truncated: false,
-            gross: true,
+            ...(excludeSellTax ? { gross: true } : { saleTaxRate: MARKET_TAX }),
         });
-        return { value: result?.expectedValue || 0, partial: Boolean(result?.isPartial) };
+        return {
+            value: result?.expectedValue || 0,
+            partial: Boolean(result?.isPartial),
+            estimated: (result?.estimatedCount || 0) > 0,
+        };
     };
+    const workFresh = excludeSellTax || sellingToBuyers;
 
     const bonusDrops = [];
     // Bonus drops nobody can price still ride in at 0 revenue; the caller lists them beside
     // its own unpriced outputs so the understatement is shown rather than silent
     const unpricedDrops = [];
+    // Filled at buyers' prices only, where the caller has to tell a real buy offer from a stand-in
+    const estimatedDrops = [];
     let totalBonusRevenue = 0;
 
     // Essence drop: Alchemy Essence
@@ -242,16 +257,20 @@ function calculateAlchemyBonusDrops(
     let essenceNetPrice = 0;
     const essenceItemDetails = itemDetailMap['/items/alchemy_essence'];
     if (essenceItemDetails?.isOpenable) {
-        const gross = excludeSellTax ? grossContainer('/items/alchemy_essence') : null;
-        essencePrice = gross ? gross.value : expectedValueCalculator.getCachedValue('/items/alchemy_essence') || 0;
+        const fresh = workFresh ? freshContainer('/items/alchemy_essence') : null;
+        essencePrice = fresh ? fresh.value : expectedValueCalculator.getCachedValue('/items/alchemy_essence') || 0;
         essenceNetPrice = essencePrice;
-        const partial = gross ? gross.partial : containerPartlyUnpriced('/items/alchemy_essence');
+        const partial = fresh ? fresh.partial : containerPartlyUnpriced('/items/alchemy_essence');
         if (!(essencePrice > 0) || partial) {
             unpricedDrops.push('/items/alchemy_essence');
         }
+        if (sellingToBuyers && fresh.estimated) estimatedDrops.push('/items/alchemy_essence');
     } else {
         const marketPrice = getItemPrice('/items/alchemy_essence', { context: 'profit', side: 'sell' });
         if (marketPrice === null || marketPrice === undefined) unpricedDrops.push('/items/alchemy_essence');
+        if (sellingToBuyers && isPriceEstimated('/items/alchemy_essence', { context: 'profit', side: 'sell' })) {
+            estimatedDrops.push('/items/alchemy_essence');
+        }
         essencePrice = marketPrice || 0;
         essenceNetPrice = afterSellTax(essencePrice, excludeSellTax);
     }
@@ -293,19 +312,23 @@ function calculateAlchemyBonusDrops(
     const crateItemDetails = itemDetailMap[crateHrid];
     if (crateItemDetails?.isOpenable) {
         // Try cached EV first, then compute on-demand if cache is empty
-        const gross = excludeSellTax ? grossContainer(crateHrid) : null;
-        cratePrice = gross
-            ? gross.value
+        const fresh = workFresh ? freshContainer(crateHrid) : null;
+        cratePrice = fresh
+            ? fresh.value
             : expectedValueCalculator.getCachedValue(crateHrid) ||
               expectedValueCalculator.calculateSingleContainer(crateHrid) ||
               0;
         crateNetPrice = cratePrice;
         // A positive but partial value is a floor, not an estimate: some contained drop had no price
-        const partial = gross ? gross.partial : containerPartlyUnpriced(crateHrid);
+        const partial = fresh ? fresh.partial : containerPartlyUnpriced(crateHrid);
         if (!(cratePrice > 0) || partial) unpricedDrops.push(crateHrid);
+        if (sellingToBuyers && fresh.estimated) estimatedDrops.push(crateHrid);
     } else {
         const marketPrice = getItemPrice(crateHrid, { context: 'profit', side: 'sell' });
         if (marketPrice === null || marketPrice === undefined) unpricedDrops.push(crateHrid);
+        if (sellingToBuyers && isPriceEstimated(crateHrid, { context: 'profit', side: 'sell' })) {
+            estimatedDrops.push(crateHrid);
+        }
         cratePrice = marketPrice || 0;
         crateNetPrice = afterSellTax(cratePrice, excludeSellTax);
     }
@@ -328,6 +351,7 @@ function calculateAlchemyBonusDrops(
     return {
         bonusDrops,
         unpricedDrops,
+        estimatedDrops,
         totalBonusRevenue,
         essenceFindBonus: totalEssenceFindBonus,
         rareFindBonus,
@@ -529,7 +553,7 @@ class AlchemyProfitCalculator {
         // Cache for item detail map, and the client data object it was taken from
         this._itemDetailMap = null;
         this._itemDetailSource = null;
-        // Set only for the duration of one synchronous calculateCandidateResults() or
+        // Set only for the duration of one synchronous calculateCandidateResults(), resultAtBuyersPrices() or
         // calculateTransmuteAttemptTerms() call: narrows _bestCatalystCombo to a single candidate.
         // Null everywhere else, so every other caller gets the full search.
         this._comboFilter = null;
@@ -546,6 +570,53 @@ class AlchemyProfitCalculator {
         this._comboFilter = (combo) => combo.catalystHrid === catalystHrid;
         try {
             return compute();
+        } finally {
+            this._comboFilter = previous;
+        }
+    }
+
+    /**
+     * Run a synchronous calculation with every output sold straight to buyers (the bid), the inputs still bought the
+     * way the player's pricing mode buys them. Nothing worked out inside may be kept in a cache that does not name
+     * the sell side.
+     * @template T
+     * @param {() => T} compute - A synchronous calculator call
+     * @returns {T}
+     */
+    atBuyersPrices(compute) {
+        const mode = getPricingMode('profit', 'buy') === 'bid' ? 'patientBuy' : 'conservative';
+        const previous = sellingToBuyers;
+        sellingToBuyers = true;
+        try {
+            return withProfitPricingMode(mode, compute, { toBuyers: true });
+        } finally {
+            sellingToBuyers = previous;
+        }
+    }
+
+    /**
+     * A Decompose or Transmute result worked out again with its outputs sold straight to buyers: same input price,
+     * same catalyst and tea, only the sell side differs. Its `estimatedOutputs` also names the bonus drops whose bid
+     * is a stand-in.
+     * @param {Object} listed - The best-setup result (see `calculateAllProfits`) to compare with
+     * @param {{honorExcludeSellTax?: boolean}} [options] - The options `listed` was worked out with
+     * @returns {Object|null} Null for another action, or when it cannot be worked out
+     */
+    resultAtBuyersPrices(listed, options = {}) {
+        const { actionType, itemHrid, enhancementLevel = 0 } = listed;
+        if (actionType !== 'decompose' && actionType !== 'transmute') return null;
+        const catalystHrid = listed.winningCatalystHrid ?? null;
+        const usesTea = Boolean(listed.winningTeaUsed);
+        // The row's own input price, not one worked out again: an untradable cape's value is read off sell prices
+        const pinned = { ...options, inputCost: listed.requirementCosts?.[0]?.price };
+        const previous = this._comboFilter;
+        this._comboFilter = (combo) => combo.catalystHrid === catalystHrid && combo.usesTea === usesTea;
+        try {
+            return this.atBuyersPrices(() =>
+                actionType === 'decompose'
+                    ? this.calculateDecomposeProfit(itemHrid, enhancementLevel, false, null, null, null, null, pinned)
+                    : this.calculateTransmuteProfit(itemHrid, false, null, null, null, enhancementLevel, null, pinned)
+            );
         } finally {
             this._comboFilter = previous;
         }
@@ -1984,7 +2055,7 @@ class AlchemyProfitCalculator {
                 enhancementLevel,
                 /** Output hrids left out of the revenue for want of a price */
                 unpricedOutputs: [...unpricedOutputs, ...alchemyBonus.unpricedDrops],
-                estimatedOutputs,
+                estimatedOutputs: [...estimatedOutputs, ...alchemyBonus.estimatedDrops],
                 /** Outputs valued through a shop conversion: `{itemHrid, valuePerUnit, sourceItemName, ...}` */
                 shopValuedOutputs,
                 /** Untradable capes valued at an assumption (the cape setting), not a quote */
@@ -2062,7 +2133,8 @@ class AlchemyProfitCalculator {
      *   (`(itemHrid) => price|null`), used when it is cheaper than the market or the market has none; a coin-priced
      *   NPC shop offer is the one caller. Asked for this one call only, never kept: null prices the input at the
      *   market alone. Base items only.
-     * @param {{honorExcludeSellTax?: boolean}} [options] - As for {@link calculateCoinifyProfit}
+     * @param {{honorExcludeSellTax?: boolean, inputCost?: number}} [options] - As for
+     *   {@link calculateDecomposeProfit}
      * @returns {Object|null} Profit data or null if not transmutable
      */
     calculateTransmuteProfit(
@@ -2164,7 +2236,9 @@ class AlchemyProfitCalculator {
             });
 
             // Get input cost (market price of the item being transmuted)
-            const inputQuote = this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
+            const inputQuote = Number.isFinite(options?.inputCost)
+                ? { price: options.inputCost, assumedCape: null }
+                : this._resolveInput(itemHrid, enhancementLevel, inputBuyOverride);
             const inputPrice = inputQuote.price;
             if (inputPrice === null) {
                 return null; // No market data
@@ -2441,7 +2515,7 @@ class AlchemyProfitCalculator {
                 enhancementLevel,
                 /** Output hrids left out of the revenue for want of a price */
                 unpricedOutputs: [...unpricedOutputs, ...alchemyBonus.unpricedDrops],
-                estimatedOutputs,
+                estimatedOutputs: [...estimatedOutputs, ...alchemyBonus.estimatedDrops],
                 /** Untradable capes valued at an assumption (the cape setting), not a quote */
                 assumedCapes,
 
@@ -2786,7 +2860,7 @@ class AlchemyProfitCalculator {
                 itemHrid,
                 enhancementLevel,
                 unpricedOutputs: [...unpricedOutputs, ...alchemyBonus.unpricedDrops],
-                estimatedOutputs,
+                estimatedOutputs: [...estimatedOutputs, ...alchemyBonus.estimatedDrops],
                 /** Untradable capes valued at an assumption (the cape setting), not a quote */
                 assumedCapes,
                 profitPerHour,

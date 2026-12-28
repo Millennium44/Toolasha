@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy tooltips show what selling to buyers makes
+
+Next to the listed profit, the Decompose, Transmute and Retransmute lines in item tooltips now show what you would make selling straight to buyers, such as "4.0M to buyers". If nobody is buying some of the results, the line says so instead.
+
 ### Instead of buying only promises what you can buy
 
 The "Instead of buying" line and the Alchemy Lookup's profit per hour now stop at how fast the source item can really be bought, and say so in the hover. A source that is rarely sold shows no profit per hour. The Lookup also no longer counts a returned item as free to use again when you chose to sell it.
