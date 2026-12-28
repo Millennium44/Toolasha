@@ -31,7 +31,8 @@
         "prepare": "husky && node scripts/setup-merge-driver.mjs",
         "check:requires": "node scripts/check-require-urls.mjs",
         "audit:handlers": "node scripts/audit-game-handlers.mjs",
-        "audit:names": "node scripts/audit-game-names.mjs"
+        "audit:names": "node scripts/audit-game-names.mjs",
+        "lab:replay": "node scripts/replay-lab/run.mjs"
     },
     "keywords": [
         "userscript",

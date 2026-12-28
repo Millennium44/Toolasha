@@ -35,6 +35,11 @@ const STYLE_ID = 'toolasha-equipment-mismatch-style';
 const HOST_CLASS = 'toolasha-equipment-mismatch-host';
 const HOST_SELECTOR = 'div[class*="Header_actionInfo"]';
 const ANCHOR_SELECTOR = 'div[class*="Header_communityBuffs"]';
+const NAME_SELECTOR = 'div[class*="Header_actionName"]';
+
+/** The pill's drawn height and narrowest width, in px: the values in the styles below */
+const PILL_HEIGHT = 22;
+const PILL_MIN_WIDTH = 28;
 
 const COMBAT_PREFIX = '/actions/combat/';
 const LABYRINTH_ACTION = /^\/actions\/labyrinth(\/|$)/;
@@ -140,8 +145,11 @@ class EquipmentMismatchWarning {
             dataManager.on(event, handler);
         }
 
-        this.unregisterObserver = domObserver.onClass('EquipmentMismatchWarning', 'Header_actionInfo', () =>
-            this.schedule()
+        // A buff arriving moves the end of the row a narrow window puts the pill after
+        this.unregisterObserver = domObserver.onClass(
+            'EquipmentMismatchWarning',
+            ['Header_actionInfo', 'CommunityBuff_communityBuff'],
+            () => this.schedule()
         );
 
         // The header observer only fires when an `Header_actionInfo` node is
@@ -299,7 +307,8 @@ class EquipmentMismatchWarning {
     }
 
     /**
-     * Sit the pill just under the community-buff row, clamped to the header.
+     * Sit the pill just under the community-buff row, clamped to the header. Where the game stacks that row
+     * above the action name (narrow windows), under it is on the name, so the pill goes after the last buff.
      * @param {HTMLElement} pill
      * @param {HTMLElement} host
      * @param {HTMLElement} anchor
@@ -307,16 +316,32 @@ class EquipmentMismatchWarning {
     position(pill, host, anchor) {
         const hostRect = host.getBoundingClientRect();
         const anchorRect = anchor.getBoundingClientRect();
-        const left = Math.max(0, anchorRect.left - hostRect.left);
-        const top = Math.max(0, anchorRect.bottom - hostRect.top + 4);
+        const nameRect = host.querySelector(NAME_SELECTOR)?.getBoundingClientRect();
+        let left = Math.max(0, anchorRect.left - hostRect.left);
+        let top = Math.max(0, anchorRect.bottom - hostRect.top + 4);
+        let room = anchorRect.width || 216;
         const viewportWidth = host.ownerDocument?.defaultView?.innerWidth || 0;
-        const available = viewportWidth ? Math.max(26, viewportWidth - hostRect.left - left - 12) : anchorRect.width;
+        const under = hostRect.top + top;
+        const coversName =
+            nameRect?.height &&
+            under < nameRect.bottom &&
+            under + PILL_HEIGHT > nameRect.top &&
+            hostRect.left + left < nameRect.right;
+        if (coversName) {
+            const last = anchor.lastElementChild?.getBoundingClientRect();
+            // A row too full to hold it takes the pill over its end; taps pass through to the buff
+            const edge = Math.min(hostRect.width, viewportWidth ? viewportWidth - hostRect.left : hostRect.width);
+            if (last) left = Math.max(0, Math.min(last.right + 4 - hostRect.left, edge - PILL_MIN_WIDTH));
+            room = edge - left;
+            // Centered on the row. With no buffs the row has no height: as far above the name as the screen goes
+            top = last
+                ? anchorRect.top + (anchorRect.height - PILL_HEIGHT) / 2 - hostRect.top
+                : Math.max(0, nameRect.top - PILL_HEIGHT - 2) - hostRect.top;
+        }
+        const available = viewportWidth ? Math.max(26, viewportWidth - hostRect.left - left - 12) : room;
         pill.style.left = `${left}px`;
         pill.style.top = `${top}px`;
-        pill.style.setProperty(
-            '--toolasha-equipment-mismatch-space',
-            `${Math.min(216, anchorRect.width || 216, available)}px`
-        );
+        pill.style.setProperty('--toolasha-equipment-mismatch-space', `${Math.min(216, room, available)}px`);
     }
 
     /** Take the pill down and release the host's positioning class. */
