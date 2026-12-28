@@ -831,6 +831,46 @@ describe('crafting XP when the upgrade chain is crafted', () => {
         });
     });
 
+    test('a held drop counted at 0 that is priced only by an estimate leaves no all-bought cost', async () => {
+        const [material] = game.profits['/actions/cheesesmithing/sword'].materialCosts;
+        material.estimatedPrice = true;
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'sunk' });
+        expect(row.estimatedInputs).toEqual([]);
+        expect(row.boughtCraftCost).toBeNull();
+        clearCraftEnhanceCache();
+        Object.assign(material, { estimatedPrice: false, missingPrice: true, askPrice: 0, totalCost: 0 });
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'sunk' });
+        expect(row.boughtCraftCost).toBeNull();
+    });
+
+    test('the row says when its oldest input price was read, leaving out custom ones', async () => {
+        const [leather, cheese] = game.profits['/actions/cheesesmithing/sword'].materialCosts;
+        game.priceAt = { '/items/griffin_leather:0': 500, '/items/cheese:0': 900 };
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.inputsAt).toBe(500);
+        clearCraftEnhanceCache();
+        leather.customPrice = true;
+        cheese.customPrice = false;
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.inputsAt).toBe(900);
+        game.priceAt = {};
+    });
+
+    test('names the buy price by where the patient tick leaves it', async () => {
+        game.buyMode = 'bid';
+        game.books = { '/items/sword:0': { ask: 800, bid: 700 } };
+        const basisAt = async (price) => {
+            clearCraftEnhanceCache();
+            game.quotes['/items/sword:0'] = { price, source: 'book', estimated: false };
+            return (await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' }))[0].baseQuote.basis;
+        };
+        expect(await basisAt(700)).toBe('bid');
+        expect(await basisAt(701)).toBe('tick');
+        expect(await basisAt(800)).toBe('ask');
+        game.buyMode = 'ask';
+        game.books = {};
+    });
+
     test('no chain charged, no chain XP', async () => {
         game.xp = { '/actions/cheesesmithing/blade': { modifiedXP: 40 } };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });

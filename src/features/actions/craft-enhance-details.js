@@ -222,7 +222,7 @@ export function outpricedNote(row, level, now = Date.now()) {
  * owned drops counted at 0 (Sunk), the shown cost is a floor: below it, buying is cheaper however they are counted;
  * above it but below the cost with every input bought, both figures are said.
  *
- * @param {Object} row - A ranking row, with `baseQuote` and `boughtCraftCost`
+ * @param {Object} row - A ranking row, with `baseQuote`, `boughtCraftCost` and `inputsAt`
  * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The +0 traded volume
  * @param {number} [now] - The time, for the price's age
  * @returns {{text: string, offer: boolean}|null} `offer` is whether buying it is worth working out; null when there is
@@ -232,12 +232,13 @@ export function buyInsteadHint(row, volume, now = Date.now()) {
     const quote = row.baseQuote;
     if (!quote) return null;
     const say = (text, offer = false) => ({ text, offer });
-    const order = quote.basis === 'bid';
+    const order = quote.basis !== 'ask';
     if (!(quote.price > 0)) return say(`Buying it at +0: no ${order ? 'buy order' : 'sell offer'} to compare with.`);
     if (quote.estimated) return say('Buying it at +0: its price is only an estimate, so it is not compared.');
 
     const custom = quote.source === 'custom';
-    const what = custom ? 'your custom price' : order ? 'the top buy order' : 'the lowest sell offer';
+    const booked = { ask: 'the lowest sell offer', bid: 'the top buy order', tick: 'one tick above the top buy order' };
+    const what = custom ? 'your custom price' : booked[quote.basis];
     const price = `${goldText(quote.price)} (${what})`;
     if (!custom && quote.at > 0 && now - quote.at > STALE_PRICE_MS) {
         return say(`Buying it at +0: the price, ${price}, is over an hour old, so it is not compared.`);
@@ -248,6 +249,12 @@ export function buyInsteadHint(row, volume, now = Date.now()) {
     }
     if (row.estimatedInputs?.length || row.caveats?.cost) {
         return say(`Buying it at +0 costs ${price}. The crafting cost is not certain, so they are not compared.`);
+    }
+    if (row.inputsAt > 0 && now - row.inputsAt > STALE_PRICE_MS) {
+        return say(
+            `Buying it at +0 costs ${price}. A price behind the crafting cost is over an hour old, so they are not ` +
+                'compared.'
+        );
     }
 
     const sunk = row.sunkInputs?.length > 0;

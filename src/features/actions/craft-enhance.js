@@ -251,17 +251,39 @@ function outpricedLevels(itemHrid, levels, now = Date.now()) {
  *
  * @param {string} itemHrid - The item
  * @returns {{price: number|null, source: string|null, estimated: boolean, basis: string, at: number|null}} `basis`
- *   is the book side, 'ask' or 'bid'; `at` is when the market data behind the price was read
+ *   is the book side, 'ask' or 'bid', or 'tick' for one patient tick above the top buy order; `at` is when the market
+ *   data behind the price was read
  */
 function baseBuyQuote(itemHrid) {
     const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    let basis = getPricingMode('profit', 'buy');
+    // The patient buy tick moves a bid price up a step, or onto the lowest offer where that leaves no room
+    const book = basis === 'bid' && info.source === 'book' ? getItemPrices(itemHrid, 0) : null;
+    if (book?.ask > 0 && info.price === book.ask) basis = 'ask';
+    else if (book?.bid > 0 && info.price > book.bid) basis = 'tick';
     return {
         price: info.price > 0 ? info.price : null,
         source: info.source ?? null,
         estimated: Boolean(info.estimated),
-        basis: getPricingMode('profit', 'buy'),
+        basis,
         at: marketAPI.getPriceTimestamp?.(itemHrid, 0) ?? null,
     };
+}
+
+/**
+ * When the oldest market price behind a crafting bill was read. Coins, custom prices and an upgrade item crafted on the
+ * way have no market reading to age.
+ *
+ * @param {Object} profit - The calculator's answer, for its material and drink lines
+ * @returns {number|null} A timestamp, or null when no line has one
+ */
+function oldestInputAt(profit) {
+    const times = [...(profit.materialCosts || []), ...(profit.teaCosts || [])]
+        .filter((line) => line.itemHrid !== '/items/coin' && !line.customPrice && !line.isCrafted)
+        .filter((line) => getItemPriceInfo(line.itemHrid, { context: 'profit', side: 'buy' }).source !== 'custom')
+        .map((line) => marketAPI.getPriceTimestamp?.(line.itemHrid, 0))
+        .filter((at) => at > 0);
+    return times.length ? Math.min(...times) : null;
 }
 
 /**
@@ -1136,8 +1158,10 @@ export function rankCraftEnhance({
                 refined,
                 baseQuote: baseBuyQuote(recipe.itemHrid),
                 outpriced: outpricedLevels(recipe.itemHrid, [...new Set([0, targetLevel, ...rated])]),
-                // Crafting with every input bought, which the sunk mode's own figure is below
-                boughtCraftCost: boughtFigures?.craftCostPerUnit ?? null,
+                // Crafting with every input bought, which the sunk mode's own figure is below. None where a line of
+                // that bill is only an estimate: held drops counted at 0 leave no trace of it in the row's flags
+                boughtCraftCost: bought.estimated.length ? null : (boughtFigures?.craftCostPerUnit ?? null),
+                inputsAt: oldestInputAt(profit),
             };
         }
     })();

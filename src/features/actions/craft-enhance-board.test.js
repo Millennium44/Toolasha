@@ -1027,6 +1027,18 @@ describe('buying it at +0 instead', () => {
         expect(button()).toBeNull();
     });
 
+    test('names a patient tick above the top buy order as that', async () => {
+        await openedHood(quote(1500, { basis: 'tick' }));
+        expect(hint().textContent).toContain('costs 1.5K (one tick above the top buy order)');
+    });
+
+    test('is not compared against a crafting cost built on old input prices', async () => {
+        await openedHood(quote(100), { inputsAt: 1 });
+        expect(hint().textContent).toContain('A price behind the crafting cost is over an hour old');
+        expect(hint().textContent).not.toContain('Cheaper to buy');
+        expect(button()).toBeNull();
+    });
+
     test('sunk: below the cost counted at 0 it is cheaper; between that and every input bought, both are said', async () => {
         const sunk = { sunkInputs: ['/items/x'], boughtCraftCost: 5000 };
         await openedHood(quote(1500), sunk);
