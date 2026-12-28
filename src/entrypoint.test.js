@@ -169,6 +169,9 @@ const settings = {};
 /** The registry entries the entrypoint hands to `replaceFeatures` */
 let registered = [];
 
+/** UI library members a test stands in for, by name */
+const uiStandIns = {};
+
 /** `(css, id)` pairs passed to `Utils.dom.addStyles` while the entrypoint loaded */
 const styleCalls = [];
 
@@ -308,6 +311,7 @@ beforeAll(async () => {
         UI: new Proxy(function stub() {}, {
             get: (target, prop) => {
                 if (prop === 'then') return undefined;
+                if (Object.hasOwn(uiStandIns, prop)) return uiStandIns[prop];
                 if (prop === 'enhancementFeature') return realEnhancementFeature;
                 if (Object.hasOwn(probeModules, prop)) return probeModules[prop];
                 if (Object.hasOwn(raceModules, prop)) return raceModules[prop];
@@ -458,6 +462,33 @@ describe('the notice log', () => {
 
         expect(keys).toContain('noticeLogPanel');
         expect(keys.indexOf('noticeLogPanel')).toBeLessThan(keys.indexOf('sessionBriefing'));
+    });
+});
+
+describe('remaining XP health check', () => {
+    const navigation = `<div class="NavigationBar_nav__x"><span class="NavigationBar_label__x">Milking</span>
+        <div class="NavigationBar_currentExperience__x"></div></div>`;
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('text on a bar is healthy', () => {
+        document.body.innerHTML = `${navigation}<span class="mwi-remaining-xp">1 XP left</span>`;
+        expect(checkFor('skillRemainingXP')()).toBe(true);
+    });
+
+    test.each([
+        ['XP left and no text is a failure', true, false],
+        ['no skill with XP left, as at the level cap, is not a failure', false, null],
+    ])('%s', (_name, expects, verdict) => {
+        uiStandIns.remainingXP = { expectsDisplay: () => expects };
+        document.body.innerHTML = navigation;
+        try {
+            expect(checkFor('skillRemainingXP')()).toBe(verdict);
+        } finally {
+            delete uiStandIns.remainingXP;
+        }
     });
 });
 

@@ -2836,7 +2836,9 @@ function registerFeatures() {
                         ?.querySelector('use[href*="skills_sprite"], [class*="NavigationBar_label"]')
                 );
                 if (!named) return null;
-                return Boolean(document.querySelector('.mwi-remaining-xp'));
+                if (document.querySelector('.mwi-remaining-xp')) return true;
+                // At the level cap nothing has XP left, so nothing is drawn and that is not a failure
+                return UI.remainingXP.expectsDisplay() ? false : null;
             },
             liveStop: true,
         },
