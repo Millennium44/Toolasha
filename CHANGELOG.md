@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Dungeon income per day holds steady through a run
 
-Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now count finished runs, and an unfinished one only once it runs longer than your average.
+Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now leave out the run in progress until it takes longer than your average clear. Failed runs still count. Party Loot shows the session's length beside its daily figure.
 
 ### Level 100 gathering tiles count their own item
 
