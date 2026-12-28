@@ -6431,11 +6431,11 @@ class GuildTrials {
 
         // One grid for the header and every row: the name, a column per cycle (newest
         // first), then the best. The same template on each row keeps the columns aligned
-        // at 412 px and on a phone without a side scroll
+        // at 412 px and on a phone without a side scroll. The name's floor holds "Cheesesmithing" whole
         const shown = cycles.slice(0, TRIAL_HISTORY_COLUMNS);
         const hidden = cycles.length - shown.length;
         const grid =
-            `display:grid; grid-template-columns:minmax(0,2fr) repeat(${shown.length},minmax(0,1fr)) minmax(0,0.8fr); ` +
+            `display:grid; grid-template-columns:minmax(7.5em,2fr) repeat(${shown.length},minmax(0,1fr)) minmax(0,0.8fr); ` +
             'column-gap:4px; align-items:baseline;';
         const cell = (text, color, title = '', weight = 400) =>
             `<span style="color:${color}; text-align:center; font-weight:${weight}; overflow-wrap:break-word;"` +

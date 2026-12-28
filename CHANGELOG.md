@@ -11,6 +11,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.
 - A step that uses up a catalyst another step needs goes after it, and says so. Where that cannot work, Queue it asks for a second press.
 
+### Zone name and history filters fit on a phone
+
+On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
