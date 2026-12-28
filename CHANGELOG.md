@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Less memory held after new game data arrives
+
+Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
+
 ### Trade stats no longer cover the buttons above the item
 
 On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
