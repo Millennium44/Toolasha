@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See who is in a Metz export before you send it
+
+The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
+
+### Metz exports carry more of your character
+
+The export now includes total level, shrines, community buffs, enhancing drinks, all your combat talismans and the rest of your enhancing gear, so less has to be typed in by hand.
+
 ### The action bar slides at a third of the work in Firefox
 
 The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
