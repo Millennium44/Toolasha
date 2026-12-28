@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dungeon income per day holds steady through a run
+
+Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now count finished runs, and an unfinished one only once it runs longer than your average.
+
+### Level 100 gathering tiles count their own item
+
+Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show figures for the new item, where they showed the level 80 item they also give.
+
+### Combat Statistics cards keep their width
+
+Opening a cost or chest table no longer stretches a player's card; a table too wide for it scrolls inside.
+
 ### The action bar slides at a third of the work in Firefox
 
 The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
