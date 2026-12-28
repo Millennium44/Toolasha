@@ -674,6 +674,23 @@ describe('food and coffee', () => {
         expect(back.food.map((f) => f?.hrid ?? null)).toEqual([item('donut'), item('cake'), null]);
     });
 
+    test('a start that already holds two of one kind is kept, and either one can be swapped out or emptied', () => {
+        world.inventory.push(row('cake'), row('big_cake'));
+        const food = [{ hrid: item('donut'), triggers: null }, { hrid: item('big_donut'), triggers: null }, null];
+        const base = makeBase({ food });
+        const built = run({ base });
+        const bar = (build) => build.food.map((f) => f?.hrid?.replace('/items/', '') ?? null);
+        expect(built.explainCost(base)).toMatchObject({ known: true, coins: 0 });
+        expect(bar(applied(built, 'food_0=cake', base))).toEqual(['cake', 'big_donut', null]);
+        expect(bar(applied(built, 'food_1=none', base))).toEqual(['donut', null, null]);
+        // Going back never makes a second pair
+        expect(bar(applied(built, 'food_0=worn', applied(built, 'food_0=cake', base)))).toEqual([
+            'donut',
+            'cake',
+            null,
+        ]);
+    });
+
     test('an unheld food or coffee with no price is not offered in either mode; priced only in budget mode', () => {
         const bare = run({ mode: 'budget', budget: 100 });
         expect(names(bare).some((n) => /cake|coffee/.test(n))).toBe(false);
