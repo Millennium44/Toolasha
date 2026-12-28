@@ -6,13 +6,32 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Prices are the real offers, with price checks as a switch
+
+While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
+
+- Prices, profits and net worth now use the best offers as they are, and sell forms and Bulk Sell no longer warn, skip or refuse.
+- "Check offers against the usual price" in Settings turns the checks back on, fixed. "Skip sell offers far below the usual price" now needs it.
+
+### Best build for this fight
+
+At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
+
+### Route tab in the Combat Sim
+
+Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
+
+### Compare loadouts across planets
+
+With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts and Results shows a grid: one row per planet, one column per loadout, each with its best tier in XP/hr or Profit/day. Click a cell for that run's full results.
+
+### Queue Combat Sim runs
+
+Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
+
 ### Retransmute profit counts the extra time
 
 Retransmute profit per hour now includes the time the extra attempts take, in item tooltips, Best Items, the Lookup, the market sort and the alchemy panel. It used to read too high on items that already pay well, and it no longer shows where a plain Transmute earns as much or more.
-
-### Shrine Upgrade Planner matches the game
-
-The planner, its button on the guild Shop tab and the Missing Mats Marketplace button in a shrine's window now use the game's own colors instead of purple. The gray lines are lighter, so they are easier to read. Green still marks what you can afford.
 
 ### A shorter top bar
 
@@ -22,61 +41,20 @@ Your buy order, sell order and unclaimed coin totals now sit beside your name wh
 
 The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
 
-### Queue Combat Sim runs
+### Shrine Upgrade Planner matches the game
 
-Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
+The planner, its button on the guild Shop tab and the Missing Mats Marketplace button in a shrine's window now use the game's own colors instead of purple. The gray lines are lighter, so they are easier to read. Green still marks what you can afford.
 
-### Compare loadouts across planets
+### Craft & Enhance: market links, profit per item and cost limits
 
-With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts and Results shows a grid: one row per planet, one column per loadout, each with its best tier in XP/hr or Profit/day. Click a cell for that run's full results.
+- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
+- A Profit/item column sits after Profit/h.
+- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
+- An item whose best level is outside your cost limits is listed at its best ticked level that fits.
 
 ### Clearer names on the talisman reroll buttons
 
 With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
-
-### Combat Sim says Current Gear after Reset to Me
-
-After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
-
-### Best build for this fight
-
-At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
-
-### Notices, Build Score and popups
-
-- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
-- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
-- The tea popup stays on screen, and the task training chooser opens above other panels.
-- No false "failed feature" warning when every skill on screen is at the level cap.
-
-### Panels fit a phone screen
-
-- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
-- The Watchlist shows item names, whole values and its close button.
-- Queue Monitor shows both Yes and No when it asks whether to hide a character.
-
-### Prices are the real offers, with price checks as a switch
-
-While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
-
-- Prices, profits and net worth now use the best offers as they are, and sell forms and Bulk Sell no longer warn, skip or refuse.
-- "Check offers against the usual price" in Settings turns the checks back on, fixed. "Skip sell offers far below the usual price" now needs it.
-
-### The own use line says what an hour of crafting saves
-
-When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
-
-### Coffees last through a death in the Combat Sim
-
-A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
-
-### Abundance in luck figures
-
-When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
-
-### Route tab in the Combat Sim
-
-Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
 
 ### Roadmap in the Goal Planner
 
@@ -86,29 +64,51 @@ A new Roadmap view in the Goal Planner (also in Ctrl+K) says which gear and hous
 
 The Lab Sim has a new Run tab that forecasts how deep a run on your current setup goes, what it earns and what it uses, and compares crates, rush floor and supply amounts. It says when it cannot be checked against your own runs.
 
-### Less memory held after new game data arrives
+### Panels fit a phone screen
 
-Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
+- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
+- The Watchlist shows item names, whole values and its close button.
+- Queue Monitor shows both Yes and No when it asks whether to hide a character.
 
-### Trade stats no longer cover the buttons above the item
+### Coffees last through a death in the Combat Sim
 
-On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
-### Craft & Enhance: market links, profit per item and cost limits
+### The own use line says what an hour of crafting saves
 
-- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
-- A Profit/item column sits after Profit/h.
-- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
-- An item whose best level is outside your cost limits is listed at its best ticked level that fits.
+When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
 
 ### Craft & Enhance says when a price is not what it seems
 
 - An opened row says when buying the item at +0 costs less than crafting it, with a button to work it out in Enhance Calc.
 - When a higher level is offered for less than the price a level is counted at, its figures carry a mark and the row says why.
 
+### Trade stats no longer cover the buttons above the item
+
+On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+
+### Notices, Build Score and popups
+
+- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
+- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
+- The tea popup stays on screen, and the task training chooser opens above other panels.
+- No false "failed feature" warning when every skill on screen is at the level cap.
+
+### Combat Sim says Current Gear after Reset to Me
+
+After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
+
 ### The Metz export carries talismans
 
 Exports to the Metz simulator now include combat talismans: yours, those a party member's profile or viewed loadout shows, and each saved loadout's own. Metz used to rate those builds as if they wore none.
+
+### Abundance in luck figures
+
+When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
+
+### Less memory held after new game data arrives
+
+Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
 
 <!-- shipped in 3.108.0 -->
 
