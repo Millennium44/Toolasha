@@ -512,14 +512,22 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Put `sorted` after the first `from` steps, holding back any step that uses up what another of them needs.
+     * Put `sorted` after the first `from` steps, holding back any step that uses up what another of them needs. A step
+     * moved earlier behind one of those first steps keeps saying so while that step still wants the catalyst.
      * @param {number} from
      * @param {Array<Object>} sorted
      * @private
      */
     _placeSafely(from, sorted) {
         let rest = sorted;
-        for (const step of rest) delete step.movedAfter;
+        const placed = this.steps.slice(0, from);
+        for (const step of rest) {
+            const kept = (step.movedAfter ?? []).filter((name) =>
+                placed.some((other) => other.name === name && other.catalyst?.pick === step.hrid)
+            );
+            if (kept.length) step.movedAfter = kept;
+            else delete step.movedAfter;
+        }
         // Only a walk holding a catalyst item can have one step use up what another needs
         if (rest.some((step) => CATALYST_HRIDS.has(step.hrid))) {
             const roles = new Map(
@@ -529,10 +537,12 @@ class TransmuteQueueWalk {
                 ])
             );
             const safe = catalystSafeOrder(rest, (step) => roles.get(step));
-            for (const [step, after] of safe.movedAfter) step.movedAfter = after.map((other) => other.name);
+            for (const [step, after] of safe.movedAfter) {
+                step.movedAfter = [...(step.movedAfter ?? []), ...after.map((other) => other.name)];
+            }
             rest = safe.steps;
         }
-        this.steps = [...this.steps.slice(0, from), ...rest];
+        this.steps = [...placed, ...rest];
     }
 
     /**

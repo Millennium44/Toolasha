@@ -2059,6 +2059,25 @@ describe('a catalyst one step uses up and another needs', () => {
         expect(needed()).toBeNull();
     });
 
+    test('the moved step still says so once the step it follows is the current one and the rest is ordered again', async () => {
+        await startWalk([COINCAT, CHARM]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(order()).toEqual([CHARM, COINCAT]);
+        // What the expected-value calculator's arrival and a change of order both do: only the steps ahead are placed
+        walk._orderFrom(1);
+        expect(walk.steps[1].movedAfter).toEqual(['Basic Ranged Charm']);
+        press('skip');
+        expect(movedLine()).toBe('Moved after Basic Ranged Charm, which needs this catalyst.');
+    });
+
+    test('the moved line goes once the step it followed no longer wants that catalyst', async () => {
+        await startWalk([COINCAT, CHARM]);
+        await vi.advanceTimersByTimeAsync(10);
+        walk.steps[0].catalyst = { ...walk.steps[0].catalyst, pick: null };
+        walk._orderFrom(1);
+        expect(walk.steps[1].movedAfter).toBeUndefined();
+    });
+
     test('the six rows already in a good order: nothing moves and no step says it did', async () => {
         const good = [EYE, PRECISION, DECOMP, TYPE, CHARM, COINCAT];
         await startWalk(good);
