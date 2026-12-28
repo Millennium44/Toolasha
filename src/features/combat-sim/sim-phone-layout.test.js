@@ -63,6 +63,18 @@ describe('sim phone layout', () => {
         );
     });
 
+    it('gives the button Firefox draws in place of the zone select the same line', () => {
+        document.head.innerHTML = '';
+        document.body.innerHTML =
+            '<select id="mwi-csim-zone"></select><button class="toolasha-sim-entity-select-button"></button>';
+        const button = document.querySelector('button');
+        const selectors = [
+            ...SIM_PHONE_CSS.matchAll(/^\s*([^{}\n]+) \{ flex: 1 1 calc\(100% - 60px\) !important; \}/gm),
+        ];
+
+        expect(selectors.some(([, selector]) => button.matches(selector.trim()))).toBe(true);
+    });
+
     it('wraps the Lab chips, the solo+party loadouts and the Lab skilling crate row too', () => {
         expect(SIM_UPGRADE_PHONE_CSS).toContain('[data-lab-mode-chip]');
         expect(SIM_UPGRADE_PHONE_CSS).toMatch(/#mwi-csim-soloparty-loadouts \{ flex-wrap: wrap/);
