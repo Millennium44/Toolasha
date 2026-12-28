@@ -298,13 +298,27 @@ class DungeonTrackerUIState {
             }
         }
 
-        const knownTeam = this.scopedRun.team;
-        if (!this.isTeamFilterManual && knownTeam !== null && this.filterTeam !== knownTeam) {
-            this.filterTeam = knownTeam;
-            changed = true;
-        }
+        if (this.applyAutoTeam()) changed = true;
 
         return changed;
+    }
+
+    /**
+     * Keep an auto Team in step with the Dungeon and Tier filters: the followed
+     * run's team while they show that run (its dungeon, and its tier or All), and
+     * All Teams otherwise, since that team's runs would leave the list empty. A
+     * hand-picked team is left alone.
+     * @returns {boolean} True if the Team filter changed
+     */
+    applyAutoTeam() {
+        const run = this.scopedRun;
+        if (this.isTeamFilterManual || !run) return false;
+        const showsRun =
+            this.filterDungeon === run.dungeon && (this.filterTier === 'all' || this.filterTier === run.tier);
+        const team = showsRun ? run.team : 'all';
+        if (team === null || team === this.filterTeam) return false;
+        this.filterTeam = team;
+        return true;
     }
 
     /**

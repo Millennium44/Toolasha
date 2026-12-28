@@ -835,12 +835,15 @@ class DungeonTrackerUI {
      * @param {string|null|undefined} dungeonName - The run's dungeon name
      * @param {number|string|null|undefined} tier - The run's tier
      * @param {string|null} [teamKey] - The run's team; omitted by the pending and between-runs cards
+     * @returns {boolean} True if a filter's value moved, so what is listed by it is out of date
      */
     syncFilterScope(dungeonName, tier, teamKey = null) {
         // 'Unknown' is the placeholder used before the dungeon is resolved — not
         // a dungeon to scope to
-        if (!this.container || !dungeonName || dungeonName === 'Unknown') return;
-        if (!this.state.autoScopeToRun(dungeonName, tier, teamKey)) return;
+        if (!this.container || !dungeonName || dungeonName === 'Unknown') return false;
+        const values = () => [this.state.filterDungeon, this.state.filterTier, this.state.filterTeam].join('|');
+        const before = values();
+        if (!this.state.autoScopeToRun(dungeonName, tier, teamKey)) return false;
 
         const ensureOptionAndSelect = (selectEl, value, label) => {
             if (!selectEl) return;
@@ -870,10 +873,13 @@ class DungeonTrackerUI {
 
         this.state.save();
         this.interactions?.updateFilterIndicator?.();
+        // Only the remembered run or a manual flag moved: nothing drawn depends on those
+        if (values() === before) return false;
         // Mirror the dropdown listeners' manual-change path: the scope actually
         // moved, so the expanded chart (still showing the previous dungeon/tier)
         // needs the same redraw a hand-picked filter change gets.
         this.updateChart();
+        return true;
     }
 
     /**
@@ -896,7 +902,7 @@ class DungeonTrackerUI {
         const character = currentCharacter();
 
         // Point the history filters at this run before drawing anything below
-        this.syncFilterScope(run.dungeonName, run.tier, run.teamKey);
+        const scopeMoved = this.syncFilterScope(run.dungeonName, run.tier, run.teamKey);
 
         // Update dungeon name and tier
         const dungeonName = this.container.querySelector('#mwi-dt-dungeon-name');
@@ -1009,6 +1015,8 @@ class DungeonTrackerUI {
         // Stored history only changes on completion/backfill/delete/filter change, so skip
         // the IndexedDB read and run-list DOM rebuild on the 1 Hz tick
         if (!refreshHistory) {
+            // The list is filtered by what just moved, and no tracker event may follow to redraw it
+            if (scopeMoved) await this.updateRunHistory(ticket, character);
             return;
         }
 
@@ -1048,7 +1056,8 @@ class DungeonTrackerUI {
      * @param {{dungeonName: string, tier: number|null}|null} [liveScope] - The dungeon+tier the
      *   panel is showing, when it is a run's. Defaults to the tracker's current or pending run.
      *   With one, Last/Avg/Runs and the stats grid are the player's own runs of that dungeon and
-     *   tier whatever the Dungeon/Tier/Team filters say; without, the filters decide.
+     *   tier whatever the Dungeon/Tier/Team filters say; without, the filters decide, except that
+     *   only a hand-picked Team narrows these figures.
      * @returns {Promise<{allRuns: Array<Object>, averageLimits: Object}|null>} What was read,
      *   or null when a character switch tore the panel down mid-read
      */
@@ -1103,8 +1112,8 @@ class DungeonTrackerUI {
                 attempts = attempts.filter((r) => String(r.tier) === this.state.filterTier);
             }
 
-            // Apply team filter
-            if (this.state.filterTeam !== 'all') {
+            // A team the filters took from the last run narrows the list and chart, not these figures
+            if (this.state.filterTeam !== 'all' && this.state.isTeamFilterManual) {
                 attempts = attempts.filter((r) => r.teamKey === this.state.filterTeam);
             }
         }
@@ -1443,6 +1452,7 @@ class DungeonTrackerUI {
      */
     async updateRunHistory(ticket = captureOwner(this), character = currentCharacter()) {
         await this.history.update(this.container);
+        if (!stillOurs(ticket)) return;
         // A stale filter reset to 'all' while the list was built: everything else
         // that reads the filters was drawn before that, so bring it level and save
         if (!this.history.consumeFilterReset?.()) return;

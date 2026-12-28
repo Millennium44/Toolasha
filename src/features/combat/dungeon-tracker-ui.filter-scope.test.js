@@ -377,6 +377,120 @@ describe('a hand-picked team', () => {
     });
 });
 
+describe('a dungeon or tier picked by hand beside an auto team', () => {
+    beforeEach(async () => {
+        await tick();
+    });
+
+    test('another dungeon shows all teams, and the tick does not put the team back', async () => {
+        await pick('dungeon', 'Pirate Cove');
+
+        expect(shown()).toEqual(['Pirate Cove', '2', 'all']);
+        expect(runList()).not.toContain('No runs match filters');
+        await ui.update(world.currentRun, false);
+        await tick();
+        expect(shown()).toEqual(['Pirate Cove', '2', 'all']);
+        expect(chip()).toBe('inline-flex');
+    });
+
+    test('another tier shows all teams', async () => {
+        world.saved[RUNS_STORE][RUNS_KEY].push(storedRun({ dungeonName: 'Constellation Temple', tier: 1 }));
+        dungeonTrackerStorage._resetCache();
+        await tick();
+
+        await pick('tier', '1');
+
+        expect(shown()).toEqual(['Constellation Temple', '1', 'all']);
+        expect(runList()).not.toContain('No runs match filters');
+    });
+
+    test('picking the run’s dungeon again brings its team back', async () => {
+        await pick('dungeon', 'Pirate Cove');
+        expect(select('team').value).toBe('all');
+
+        await pick('dungeon', 'Constellation Temple');
+
+        expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
+    });
+
+    test('a team then picked by hand is not touched by the dungeon', async () => {
+        await pick('dungeon', 'Pirate Cove');
+        expect(select('team').value).toBe('all');
+        await pick('team', OLD_TEAM);
+
+        await pick('dungeon', 'Constellation Temple');
+        await pick('dungeon', 'Pirate Cove');
+
+        expect(shown()).toEqual(['Pirate Cove', '2', OLD_TEAM]);
+    });
+});
+
+describe('a filter moved by the 1 Hz tick', () => {
+    test('redraws the run list once for a team that arrives late', async () => {
+        await tick({ teamKey: null });
+        expect(runList()).not.toContain('No finished runs');
+        const list = vi.spyOn(ui.history, 'update');
+
+        world.currentRun = liveRun();
+        await ui.update(world.currentRun, false);
+        await ui.update(world.currentRun, false);
+
+        expect(list).toHaveBeenCalledTimes(1);
+        expect(runList()).toContain('No finished runs with this team yet');
+        list.mockRestore();
+    });
+
+    test('saves but redraws nothing when only the remembered run moved', async () => {
+        await tick({ teamKey: null });
+        await pick('team', OLD_TEAM);
+        const save = vi.spyOn(state, 'save');
+        const chart = vi.spyOn(ui, 'updateChart');
+        const list = vi.spyOn(ui.history, 'update');
+
+        world.currentRun = liveRun();
+        await ui.update(world.currentRun, false);
+
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(chart).not.toHaveBeenCalled();
+        expect(list).not.toHaveBeenCalled();
+        save.mockRestore();
+        chart.mockRestore();
+        list.mockRestore();
+    });
+});
+
+describe('the header figures with no run on', () => {
+    async function idle() {
+        world.currentRun = null;
+        await ui.showIdle();
+    }
+    const runs = () => find('#mwi-dt-header-runs').textContent;
+
+    test('cover all teams of the dungeon and tier while the list keeps the auto team', async () => {
+        await tick();
+        await idle();
+
+        expect(select('team').value).toBe(TEAM);
+        expect(runs()).toBe('1');
+        expect(runList()).toContain('No finished runs with this team yet');
+    });
+
+    test('follow a team picked by hand', async () => {
+        world.saved[RUNS_STORE][RUNS_KEY].push(
+            storedRun({ dungeonName: 'Constellation Temple', teamKey: TEAM, timestamp: '2026-10-03T10:00:00Z' })
+        );
+        dungeonTrackerStorage._resetCache();
+        await tick();
+        await idle();
+        expect(runs()).toBe('2');
+
+        await pick('team', OLD_TEAM);
+        await idle();
+
+        expect(runs()).toBe('1');
+    });
+});
+
 describe('another character', () => {
     test('does not inherit the followed run', async () => {
         await tick();

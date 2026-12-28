@@ -65,6 +65,7 @@ function makeState(overrides = {}) {
         filterTier: 'all',
         filterCharacter: 'mine',
         position: null,
+        applyAutoTeam: () => false,
         hasActiveFilters() {
             return this.filterDungeon !== 'all' || this.filterTeam !== 'all';
         },

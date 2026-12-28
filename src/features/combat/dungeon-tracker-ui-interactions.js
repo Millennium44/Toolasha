@@ -407,6 +407,7 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isDungeonFilterManual = true;
+                this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -422,6 +423,7 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isTierFilterManual = true;
+                this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -458,6 +460,21 @@ class DungeonTrackerUIInteractions {
                 if (this.callbacks.onUpdateChart) this.callbacks.onUpdateChart();
             });
         }
+    }
+
+    /** After a hand-picked dungeon or tier, move an auto Team with it and show it in its dropdown */
+    syncAutoTeam() {
+        if (!this.state.applyAutoTeam()) return;
+        const select = this.container.querySelector('#mwi-dt-filter-team');
+        if (!select) return;
+        const team = this.state.filterTeam;
+        if (![...select.options].some((option) => option.value === team)) {
+            const option = document.createElement('option');
+            option.value = team;
+            option.textContent = team;
+            select.add(option);
+        }
+        select.value = team;
     }
 
     /**
