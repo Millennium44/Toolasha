@@ -287,8 +287,8 @@ describe('chainPlan: other drops transmuted again', () => {
 
     test('the simulated range follows the retransmute choices: fewer inputs when others are fed back', () => {
         const input = { members, sourceHrid: '/items/elusiveness', targetHrid: '/items/frenzy', books: 60 };
-        const sold = sourceItemRange({ ...input, retransmute: [] });
-        const again = sourceItemRange({ ...input, retransmute: members.keys() });
+        const sold = sourceItemRange({ ...input, timeLimitMs: 1e9, retransmute: [] });
+        const again = sourceItemRange({ ...input, timeLimitMs: 1e9, retransmute: members.keys() });
         expect(again.median).toBeLessThan(sold.median);
         expect(Math.abs(again.median - 360)).toBeLessThan(40);
         expect(Math.abs(sold.median - 540)).toBeLessThan(50);
@@ -402,7 +402,7 @@ describe('any item another item transmutes into', () => {
 
         // 1,000 attempts an item: the trials are cut to the budget
         const uncommon = [drop('guzzling_energy', 0.001), drop('coffee', 0.999)];
-        const range = sourceItemRange({ ...input, table: uncommon });
+        const range = sourceItemRange({ ...input, table: uncommon, timeLimitMs: 1e9 });
         // A slow machine: the clock runs out after a few trials, and too few trials give no range rather than a
         // narrow one; the clock is read every few trials, not per attempt
         let reads = 0;
