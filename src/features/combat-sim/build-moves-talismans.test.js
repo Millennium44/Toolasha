@@ -333,6 +333,31 @@ describe('the belt', () => {
         expect(run(ledger, pair, 'belt=worn').equipment).toEqual(base.equipment);
     });
 
+    test('a smaller belt is paired only with a talisman held past its slots', () => {
+        world.talismans = [owns(A, 1), owns(B, 2), owns(C)];
+        world.inventory = [bag('one_belt'), bag('two_belt')];
+        const base = build('two_belt', slotted(1, A), slotted(2, B));
+        const pairs = names(make(base)).filter((name) => name.startsWith('belt=one_belt+0&'));
+        const ledger = make(base);
+        expect(pairs.filter((name) => run(ledger, base, name))).toEqual([
+            'belt=one_belt+0&talisman_1=critical_damage@4',
+        ]);
+    });
+
+    test('talisman moves come after every other move, and the pairs after those', () => {
+        world.talismans = [owns(A, 1), owns(B)];
+        world.inventory = [bag('one_belt'), bag('two_belt')];
+        const fed = { ...build('one_belt', slotted(1, A)), drinks: [{ hrid: '/items/made_up_coffee' }] };
+        const all = make(fed, {
+            inventory: [bag('one_belt'), bag('two_belt')],
+        }).moves.map((move) => move.name);
+        const first = all.findIndex((name) => name.includes('talisman'));
+        expect(first).toBeGreaterThan(0);
+        expect(all.slice(first).every((name) => name.includes('talisman'))).toBe(true);
+        const firstPair = all.findIndex((name) => name.includes('&talisman_'));
+        expect(all.slice(firstPair).every((name) => name.includes('&talisman_'))).toBe(true);
+    });
+
     test('a bigger belt comes with a talisman for its new slot, once', () => {
         world.talismans = [owns(A, 1), owns(B)];
         world.inventory = [bag('one_belt'), bag('three_belt')];
