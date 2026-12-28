@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Retransmute profit counts the extra time
+
+Retransmute profit per hour now includes the time the extra attempts take, in item tooltips, Best Items, the Lookup, the market sort and the alchemy panel. It used to read too high on items that already pay well, and it no longer shows where a plain Transmute earns as much or more.
+
+### Shrine Upgrade Planner matches the game
+
+The planner, its button on the guild Shop tab and the Missing Mats Marketplace button in a shrine's window now use the game's own colors instead of purple. The gray lines are lighter, so they are easier to read. Green still marks what you can afford.
+
+### A shorter top bar
+
+Your buy order, sell order and unclaimed coin totals now sit beside your name where there is room, and on one line under your gold where there is not. The Iron Bell strip is one line too: hover it, or tap it on a phone, for the cycle and the offline cap.
+
 ### Guild Trials boxes match the game
 
 The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.

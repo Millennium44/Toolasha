@@ -403,6 +403,24 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(choicesPerHour()).toBe(start);
     });
 
+    test('the Your choices figures say what each counts only while an output is retransmuted', async () => {
+        openLookup();
+        await pick('Provoke');
+        q('[data-mwi-lookup-use="transmute"]').click();
+        const titles = () => [
+            ...[...q('[data-mwi-lookup-use="transmute"]').children].map((cell) => cell.title),
+            q('[data-mwi-lookup-choices-line]').title,
+        ];
+        await press(FRENZY, 'retransmute');
+        const said = titles()[3];
+        expect(said).toContain("Per action: the extra attempts' time is charged at this lookup's gold rate.");
+        expect(said).toContain('that time is part of the hour');
+        expect(titles()).toEqual(['', '', '', said, said, said]);
+        await press(FRENZY, 'sell');
+        expect(titles()).toEqual(['', '', '', '', '', '']);
+        expect(infoText()).toContain('USE IT starts those on Sell when selling them all earns more an hour');
+    });
+
     test('a gold rate of 0 offers no Retransmute, defaults as today and says it needs a rate', async () => {
         books.settingGold = 0;
         openLookup();

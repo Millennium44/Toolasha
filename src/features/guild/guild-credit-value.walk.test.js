@@ -365,6 +365,19 @@ describe('shrine planner walker and pop-out', () => {
         expect(barOf(modal).querySelector('.mwi-shrine-walk-status').textContent).toContain('buy 250 Iron Bar');
     });
 
+    test('the walker boxes have a solid fill and its button is the blue of the game', () => {
+        const modal = openModal();
+        setTarget(modal, FORCE, 3);
+        // Solid, since the rows of the planner scroll under the bar
+        for (const box of [barOf(modal), walkOf(modal)]) {
+            expect(box.style.background).toContain('--color-midnight-500');
+            expect(box.outerHTML).not.toMatch(/c4b5fd|196, ?181, ?253|6b7280|9ca3af/);
+        }
+        const next = barOf(modal).querySelector('.mwi-shrine-walk-next');
+        expect(next.style.background).toContain('--color-primary');
+        expect(next.style.cursor).toBe('pointer');
+    });
+
     test('the walk starts with the shopping list the planner drew, one item per press', () => {
         const modal = openModal();
         setTarget(modal, FORCE, 3);

@@ -267,6 +267,10 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
 }));
 vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
     ...(await importOriginal()),
+    retransmuteClockPlan: (plain, setup) => {
+        retState.calls.push({ plain, setup });
+        return retState.result;
+    },
     retransmuteValue: (plain, setup) => {
         retState.calls.push({ plain, setup });
         return retState.result;
@@ -1665,7 +1669,10 @@ describe('self-use alchemy lines', () => {
     });
     const okRetransmute = (extra = {}) => ({
         status: 'ok',
-        adjustedPerHour: 6000,
+        adjustedPerHour: 9000,
+        extraHours: 0.5,
+        clockPerHour: 6000,
+        clockPerAction: 60,
         plainPerHour: 4000,
         differs: true,
         partial: false,
@@ -1689,6 +1696,7 @@ describe('self-use alchemy lines', () => {
         expect(alchemyState.transmuteCalls).toEqual([]);
         expect(retState.calls[0].setup).toEqual({});
         expect(block.innerHTML).toContain('policy hover');
+        expect(block.innerHTML).toContain('Per action: per transmute, the extra ones counted too.');
     });
 
     test('Retransmute is asked about the best-combo transmute the Transmute line shows, not the equipped one', async () => {
@@ -1726,6 +1734,20 @@ describe('self-use alchemy lines', () => {
         alchemyState.profits = { transmute: { ...cheeseTransmute(), unpricedOutputs: ['/items/cheese'] } };
         retState.result = okRetransmute();
         expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
+    });
+
+    test('no Retransmute line where its hourly figure prints the same as Transmute, a floor included', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        for (const partial of [false, true]) {
+            // 4,040 prints 4.0K as the plain 4,000 does, though the figure per action prints another
+            retState.result = okRetransmute({ clockPerHour: 4040, clockPerAction: 41, partial });
+            const block = await blockFor('/items/cheese_sword');
+            expect(block.textContent).toContain('• Transmute: 4.0K/hr (40/action)');
+            expect(block.textContent).not.toContain('Retransmute');
+        }
+        retState.result = okRetransmute({ clockPerHour: 4060, clockPerAction: 41 });
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: 4.1K/hr (41/action)');
     });
 
     test('the Retransmute line takes its marks from the Transmute row, never from the equipped setup', async () => {
@@ -3702,7 +3724,15 @@ describe('estimated output prices on an alchemy row', () => {
 
     test('the Retransmute row gets no note of its own and stays as it was', async () => {
         settings.retransmute = true;
-        retState.result = { status: 'ok', adjustedPerHour: 6000, plainPerHour: 4000, differs: true, partial: false };
+        retState.result = {
+            status: 'ok',
+            adjustedPerHour: 9000,
+            clockPerHour: 6000,
+            clockPerAction: 60,
+            plainPerHour: 4000,
+            differs: true,
+            partial: false,
+        };
         const retransmuteRow = (block) =>
             [...block.querySelectorAll('div[title]')].find((d) => d.textContent.startsWith('• Retransmute'));
         alchemyState.profits = { transmute: transmute({ estimatedOutputs: [] }) };
