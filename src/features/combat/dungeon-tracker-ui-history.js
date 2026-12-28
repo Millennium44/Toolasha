@@ -409,11 +409,9 @@ class DungeonTrackerUIHistory {
 
             if (filteredRuns.length === 0) {
                 // With nothing picked by hand, the empty list is the run being followed having no history yet
-                let message = 'No runs match filters';
-                if (!this.state.hasActiveFilters()) {
-                    const subject = this.state.filterTeam !== 'all' ? 'with this team' : 'of this dungeon';
-                    message = `No finished runs ${subject} yet`;
-                }
+                const message = this.state.hasActiveFilters()
+                    ? 'No runs match filters'
+                    : this.escapeHtml(this.noRunsYetMessage(allRuns));
                 runList.innerHTML = `<div style="color: #888; font-style: italic; text-align: center; padding: 8px;">${message}</div>`;
                 runList.prepend(this.historyBackupBar());
                 return;
@@ -453,6 +451,23 @@ class DungeonTrackerUIHistory {
             runList.innerHTML =
                 '<div style="color: #ff6b6b; text-align: center; padding: 8px;">Error loading run history</div>';
         }
+    }
+
+    /**
+     * What an empty list says when only the followed run narrows it, worded so
+     * that runs at another tier or in another dungeon do not make it untrue.
+     * @param {Array<Object>} allRuns - The runs the list was filtered from
+     * @returns {string}
+     */
+    noRunsYetMessage(allRuns) {
+        const { filterDungeon: dungeon, filterTier: tier, filterTeam: team } = this.state;
+        const otherTiers = tier !== 'all' && allRuns.some((r) => r.dungeonName === dungeon && String(r.tier) !== tier);
+        let subject = dungeon === 'all' ? '' : ' of this dungeon';
+        if (team !== 'all') {
+            const elsewhere = dungeon !== 'all' && allRuns.some((r) => r.teamKey === team);
+            subject = elsewhere ? ' with this team in this dungeon' : ' with this team';
+        }
+        return `No finished runs${subject}${otherTiers ? ` at T${tier}` : ''} yet`;
     }
 
     /**

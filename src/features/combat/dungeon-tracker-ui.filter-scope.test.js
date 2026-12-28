@@ -292,19 +292,29 @@ describe('the same run again', () => {
         expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
     });
 
-    test('a hand pick survives the gap between repeats', async () => {
+    test('a hand pick survives the gap between solo repeats', async () => {
+        await tick({ teamKey: 'Marketcow' });
+        await pick('dungeon', 'Pirate Cove');
+        await pick('team', OLD_TEAM);
+
+        world.currentRun = null;
+        world.pending = { dungeonName: 'Constellation Temple', tier: 2, pending: true, betweenRuns: true };
+        await ui.showPending(world.pending);
+        await tick({ teamKey: 'Marketcow' });
+
+        expect(shown()).toEqual(['Pirate Cove', '2', OLD_TEAM]);
+        expect(chip()).toBe('inline-flex');
+    });
+
+    test('a hand pick survives the hidden panel between party repeats', async () => {
         await pick('dungeon', 'Pirate Cove');
         await pick('team', OLD_TEAM);
 
         world.currentRun = null;
         ui.dungeonUpdateHandler(null, null);
-        world.pending = { dungeonName: 'Constellation Temple', tier: 2, pending: true, betweenRuns: true };
-        await ui.showPending(world.pending);
-        await tick({ teamKey: null });
         await tick();
 
         expect(shown()).toEqual(['Pirate Cove', '2', OLD_TEAM]);
-        expect(chip()).toBe('inline-flex');
     });
 
     test('a hand pick survives a reload', async () => {
@@ -422,6 +432,67 @@ describe('a dungeon or tier picked by hand beside an auto team', () => {
         await pick('dungeon', 'Pirate Cove');
 
         expect(shown()).toEqual(['Pirate Cove', '2', OLD_TEAM]);
+    });
+});
+
+describe('a pick made before the run’s team is known', () => {
+    test('survives the team turning out to be another than the last run’s', async () => {
+        await tick();
+        await tick({ teamKey: null });
+        await pick('dungeon', 'Pirate Cove');
+
+        await tick({ teamKey: SWAPPED });
+
+        expect(shown()).toEqual(['Pirate Cove', '2', 'all']);
+        expect(chip()).toBe('inline-flex');
+
+        // A pick made with no run on screen is still dropped by another known team
+        await tick({ teamKey: null });
+        world.currentRun = null;
+        await ui.showIdle();
+        await pick('dungeon', 'Pirate Cove');
+        await tick();
+
+        expect(shown()).toEqual(['Constellation Temple', '2', TEAM]);
+    });
+});
+
+describe('the empty list says what is true', () => {
+    const add = (overrides) => {
+        world.saved[RUNS_STORE][RUNS_KEY].push(storedRun(overrides));
+        dungeonTrackerStorage._resetCache();
+    };
+
+    test('names the tier and the dungeon when the team and dungeon have other runs', async () => {
+        add({ dungeonName: 'Constellation Temple', tier: 1, teamKey: TEAM, timestamp: '2026-10-03T10:00:00Z' });
+
+        await tick();
+
+        expect(runList()).toContain('No finished runs with this team in this dungeon at T2 yet');
+    });
+
+    test('says in this dungeon when the team has run elsewhere', async () => {
+        add({ teamKey: TEAM, timestamp: '2026-10-03T10:00:00Z' });
+
+        await tick();
+
+        expect(runList()).toContain('No finished runs with this team in this dungeon yet');
+    });
+
+    test('names the tier with All Teams when the dungeon has runs at another', async () => {
+        await tick({ tier: 4 });
+        await pick('team', 'all');
+
+        expect(runList()).toContain('No finished runs of this dungeon at T4 yet');
+    });
+
+    test('says filters when a hand pick is what empties it', async () => {
+        add({ dungeonName: 'Sinister Circus', teamKey: 'Other', timestamp: '2026-10-03T10:00:00Z' });
+        await tick();
+
+        await pick('team', 'Other');
+
+        expect(runList()).toContain('No runs match filters');
     });
 });
 

@@ -407,6 +407,7 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isDungeonFilterManual = true;
+                this.state.noteHandPick();
                 this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
@@ -423,6 +424,7 @@ class DungeonTrackerUIInteractions {
                 // A hand-picked value, not auto-scope's — the next run start must
                 // not overwrite it
                 this.state.isTierFilterManual = true;
+                this.state.noteHandPick();
                 this.syncAutoTeam();
                 this.state.save();
                 this.updateFilterIndicator();
@@ -437,6 +439,7 @@ class DungeonTrackerUIInteractions {
             filterTeamSelect.addEventListener('change', (e) => {
                 this.state.filterTeam = e.target.value;
                 this.state.isTeamFilterManual = true;
+                this.state.noteHandPick();
                 this.state.save();
                 this.updateFilterIndicator();
                 if (this.callbacks.onUpdateHistory) this.callbacks.onUpdateHistory();
@@ -620,7 +623,8 @@ class DungeonTrackerUIInteractions {
 
         // The live dungeon acts as a filter the player did not have to set
         const filterDungeon = liveDungeon || state.filterDungeon || 'all';
-        const filterTeam = state.filterTeam || 'all';
+        // An automatic team narrows nothing here, as in the header: it may have no runs to mark
+        const filterTeam = (state.isTeamFilterManual && state.filterTeam) || 'all';
         const filterTier = state.filterTier || 'all';
         const narrowed = filterDungeon !== 'all' || filterTeam !== 'all' || filterTier !== 'all';
 

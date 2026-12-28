@@ -3070,7 +3070,8 @@ class DungeonTracker {
     /**
      * The team key the run in progress will be saved under, by the rule
      * `completeDungeon` uses: a solo run is the character's own name, a party is
-     * its key counts' names.
+     * its roster, which names the same players its key counts will. Key counts are
+     * used only while no roster is known.
      * @returns {string|null} The key, or null while it is not known
      */
     currentTeamKey() {
@@ -3079,12 +3080,10 @@ class DungeonTracker {
             const soloName = dataManager.getCurrentCharacterName?.();
             return soloName ? dungeonTrackerStorage.getTeamKey([soloName]) : null;
         }
+        // The roster is who is fighting now; counts can be missing, or a previous run's
+        if (Array.isArray(partyNames)) return dungeonTrackerStorage.getTeamKey([...partyNames]);
         const names = Object.keys(this.currentRun?.keyCountsMap || {});
-        if (names.length === 0) return null;
-        const key = dungeonTrackerStorage.getTeamKey(names);
-        // A chat scan can hand a new run the previous run's counts; the fight's roster says so
-        if (Array.isArray(partyNames) && dungeonTrackerStorage.getTeamKey([...partyNames]) !== key) return null;
-        return key;
+        return names.length > 0 ? dungeonTrackerStorage.getTeamKey(names) : null;
     }
 
     /**

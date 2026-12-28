@@ -2027,13 +2027,18 @@ describe('the team key the panel scopes to', () => {
         expect(savedKey()).toBe(scoped);
     });
 
-    test('a party with no key counts yet is unknown', () => {
+    test('a party with no key counts yet is named by its roster', () => {
         beTracking({ partyNames: PARTY });
-        expect(tracker.getCurrentRun().teamKey).toBeNull();
+        expect(tracker.getCurrentRun().teamKey).toBe('Alice,Marketcow');
     });
 
-    test('key counts naming a previous party are not this run’s team', () => {
+    test('key counts naming a previous party give way to the roster', () => {
         beTracking({ partyNames: PARTY, keyCountsMap: { Marketcow: 3, Departed: 5 } });
+        expect(tracker.getCurrentRun().teamKey).toBe('Alice,Marketcow');
+    });
+
+    test('a run with neither roster nor key counts is unknown', () => {
+        beTracking({ partyNames: null });
         expect(tracker.getCurrentRun().teamKey).toBeNull();
     });
 

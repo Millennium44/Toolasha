@@ -65,7 +65,9 @@ function makeState(overrides = {}) {
         filterTier: 'all',
         filterCharacter: 'mine',
         position: null,
+        isTeamFilterManual: true,
         applyAutoTeam: () => false,
+        noteHandPick: () => {},
         hasActiveFilters() {
             return this.filterDungeon !== 'all' || this.filterTeam !== 'all';
         },
@@ -295,6 +297,16 @@ describe('average baseline marker target', () => {
         container.querySelector('#mwi-dt-avg-reset').click();
         return container;
     }
+
+    test('an automatic team with no runs does not narrow what can be marked', async () => {
+        dungeonTrackerStorage.getRunsForCharacter.mockResolvedValue(runs);
+        askChoiceMock.mockResolvedValue('mark');
+
+        await press(makeState({ filterDungeon: 'Chimerical Den', filterTeam: 'New,Team', isTeamFilterManual: false }));
+        await vi.waitFor(() => expect(dungeonTrackerStorage.setAverageBaseline).toHaveBeenCalledTimes(1));
+
+        expect(dungeonTrackerStorage.setAverageBaseline.mock.calls[0]).toEqual([DEN]);
+    });
 
     test('marks the dungeon the panel is filtered to, not the newest stored run', async () => {
         dungeonTrackerStorage.getRunsForCharacter.mockResolvedValue(runs);

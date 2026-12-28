@@ -1598,6 +1598,8 @@ class DungeonTrackerUI {
         if (!this.container) return;
         const ticket = captureOwner(this);
         const character = currentCharacter();
+        // No run is on screen, so a pick made now is not one made before its team was known
+        this.state.runTeamUnknown = false;
 
         const setText = (selector, text) => {
             const element = this.container.querySelector(selector);

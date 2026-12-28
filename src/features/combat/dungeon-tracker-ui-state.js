@@ -59,6 +59,8 @@ class DungeonTrackerUIState {
         // The run the filters last followed, `{ dungeon, tier, team }` with tier
         // and team null while unknown. Saved, so a reload is not a new run.
         this.scopedRun = null;
+        // Whether the run last drawn had no team yet. Not saved.
+        this.runTeamUnknown = false;
 
         // Whose runs to show. The run store is deliberately shared across
         // characters — a team run recorded by two of your own characters is one
@@ -96,6 +98,7 @@ class DungeonTrackerUIState {
         this.isTierFilterManual = false;
         this.isTeamFilterManual = false;
         this.scopedRun = null;
+        this.runTeamUnknown = false;
         this.filterCharacter = CHARACTER_FILTER_MINE;
         this.expandedGroups.clear();
     }
@@ -263,6 +266,7 @@ class DungeonTrackerUIState {
         if (!dungeonName) return false;
         const tierStr = tier === null || tier === undefined ? null : String(tier);
         const team = teamKey || null;
+        this.runTeamUnknown = team === null;
         const last = this.scopedRun;
         const differs = (before, now) => before !== null && now !== null && before !== now;
 
@@ -301,6 +305,15 @@ class DungeonTrackerUIState {
         if (this.applyAutoTeam()) changed = true;
 
         return changed;
+    }
+
+    /**
+     * Note a filter picked from a dropdown. Made while the run's team is unknown,
+     * it forgets the remembered team, so learning the team is not a new run that
+     * would drop the pick.
+     */
+    noteHandPick() {
+        if (this.runTeamUnknown && this.scopedRun?.team) this.scopedRun = { ...this.scopedRun, team: null };
     }
 
     /**
