@@ -8,8 +8,24 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { modalEnhancementLevel } from '../../utils/market-modal.js';
-import { listingPastLowAsk, ordersAreOwn, usualPriceBounds } from '../../utils/market-values.js';
-import { isPlayerPriceEdit, modalItemHrid, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
+import { formatWithSeparator } from '../../utils/formatters.js';
+import { styleGameButton } from '../../utils/game-look.js';
+import {
+    followedSellPrice,
+    listingPastLowAsk,
+    ordersAreOwn,
+    sellStepsDown,
+    usualPriceBounds,
+} from '../../utils/market-values.js';
+import {
+    isPlayerPriceEdit,
+    markSellSkipOverridden,
+    modalItemHrid,
+    sellSkipOverridden,
+    setFormPrice,
+    shownFormPrice,
+} from '../../utils/marketplace-autofill.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { GAME } from '../../utils/selectors.js';
@@ -111,14 +127,36 @@ function bestOrderIsOwn(modal, isSell) {
 }
 
 /**
+ * Whether the player's override of a skipped offer covers what this form shows now.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {boolean}
+ */
+function overridden(modal) {
+    return sellSkipOverridden(modal, modalItemHrid(modal), formEnhancementLevel(modal));
+}
+
+/**
  * The price a sell form goes in at instead of following a lowest sell offer far below the usual price.
  * @param {HTMLElement} modal - Modal container element
- * @returns {ReturnType<typeof listingPastLowAsk>} Null when that offer is followed as it is
+ * @returns {ReturnType<typeof listingPastLowAsk>} Null when that offer is followed as it is: a fill set to match
+ *   asks for exactly that offer, and so does a player who pressed the button under the note
  */
 function pastLowAsk(modal) {
     const form = formBook(modal);
-    if (!form) return null;
-    return listingPastLowAsk(form.book, form.itemHrid, form.level, listingAutoFillStrategy('sell') === 'undercut');
+    const strategy = listingAutoFillStrategy('sell');
+    if (!form || strategy === 'match' || overridden(modal)) return null;
+    return listingPastLowAsk(form.book, form.itemHrid, form.level, strategy === 'undercut');
+}
+
+/**
+ * What the form would be filled with were nothing skipped.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {number|null} Null when nothing is skipped in this form
+ */
+function unskippedPrice(modal) {
+    if (!pastLowAsk(modal)) return null;
+    const form = formBook(modal);
+    return followedSellPrice(form.book, form.level, listingAutoFillStrategy('sell') === 'undercut');
 }
 
 class AutoFillPrice {
@@ -312,7 +350,8 @@ class AutoFillPrice {
     /**
      * Say in a sell form when the offer its price follows cannot be trusted, in the words Bulk Sell uses. Only
      * while the game has its price ranges off, when nothing else stops a listing at a sliver of its worth. A note
-     * only: nothing is blocked. It says an offer was skipped only while the form's price is not down at that offer.
+     * only: nothing is blocked. It says an offer was skipped only with the skip setting on, and only while the form's
+     * price is not down at that offer.
      * @param {HTMLElement} modal - Modal container element
      */
     refreshSellNote(modal) {
@@ -320,18 +359,21 @@ class AutoFillPrice {
         const form = formBook(modal);
         const best = (rows) => rows?.[0]?.price ?? null;
         const past = pastLowAsk(modal);
-        const warning =
-            past && shownFormPrice(modal) >= past.floor
-                ? past.warning
-                : form &&
-                  usualPriceBounds(best(form.book?.asks), best(form.book?.bids), form.itemHrid, form.level)?.warning;
+        const skipped = past && shownFormPrice(modal) >= past.floor;
+        const warning = skipped
+            ? past.warning
+            : form &&
+              usualPriceBounds(best(form.book?.asks), best(form.book?.bids), form.itemHrid, form.level)?.warning;
         if (!warning) {
             existing?.remove();
             return;
         }
         const note = existing || document.createElement('div');
+        const line = existing ? note.firstChild : note.appendChild(document.createElement('span'));
         const text = `⚠ ${warning.charAt(0).toUpperCase()}${warning.slice(1)}.`;
-        if (note.textContent !== text) note.textContent = text;
+        if (line.textContent !== text) line.textContent = text;
+        // A form Bulk Sell opened has its button on the strip, beside its own warning
+        this.refreshOverrideButton(note, modal, skipped && !modal.dataset.mwiBulkSell ? unskippedPrice(modal) : null);
         if (existing) return;
         note.className = SELL_NOTE_CLASS;
         // Zero width with a full-width minimum: a long line wraps instead of widening the dialog
@@ -339,6 +381,51 @@ class AutoFillPrice {
         const quantityRow = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"]');
         if (quantityRow) quantityRow.insertAdjacentElement('beforebegin', note);
         else modal.appendChild(note);
+    }
+
+    /**
+     * The note's button that fills the price the form would have had with nothing skipped.
+     * @param {HTMLElement} note - The sell note
+     * @param {HTMLElement} modal - Modal container element
+     * @param {number|null} price - The price it names, or null for no button
+     */
+    refreshOverrideButton(note, modal, price) {
+        let button = note.querySelector('button');
+        if (!(price > 0)) {
+            button?.remove();
+            return;
+        }
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            styleGameButton(button, 'quiet', true);
+            button.style.display = 'block';
+            button.style.margin = '4px auto 0';
+            if (hasCoarsePointer()) button.style.minHeight = '32px';
+            button.addEventListener('click', () => this.useSkippedOffer(modal, Number(button.dataset.price)));
+            note.appendChild(button);
+        }
+        button.dataset.price = String(price);
+        const label = `Use ${formatWithSeparator(price)}`;
+        if (button.textContent !== label) button.textContent = label;
+    }
+
+    /**
+     * Fill the price the form would have had with nothing skipped, and leave the form alone from then on. Fills the
+     * field only. A book that moved since the button was drawn redraws it instead.
+     * @param {HTMLElement} modal - Modal container element
+     * @param {number} named - The price on the button
+     */
+    useSkippedOffer(modal, named) {
+        const price = unskippedPrice(modal);
+        if (price !== named) {
+            this.refreshSellNote(modal);
+            return;
+        }
+        markSellSkipOverridden(modal, modalItemHrid(modal), formEnhancementLevel(modal));
+        this.pastLowAskFills.delete(modal);
+        setFormPrice(modal, price, () => overridden(modal));
+        this.refreshSellNote(modal);
     }
 
     /**
@@ -356,8 +443,8 @@ class AutoFillPrice {
     }
 
     /**
-     * Set a sell form's price past a lowest sell offer too far below the usual price to follow: beside the next offer
-     * that is not, or at the usual price (see `listingPastLowAsk`). Not for a player whose fill setting asks for
+     * With the skip setting on, set a sell form's price past a lowest sell offer too far below the usual price to
+     * follow: beside the next offer that is not, or at the usual price (see `listingPastLowAsk`). Not for a player whose fill setting asks for
      * exactly the lowest offer, who keeps it with the note, and never over a price the player set.
      * @param {HTMLElement} modal - Modal container element
      * @returns {boolean} Whether the lowest offer is one to pass over, so nothing is to step from it
@@ -367,7 +454,8 @@ class AutoFillPrice {
         const past = pastLowAsk(modal);
         if (!past) return false;
         const fill = `${formEnhancementLevel(modal)}:${past.price}`;
-        const stillLow = () => !this.playerPricedModals.has(modal) && !(shownFormPrice(modal) >= past.floor);
+        const stillLow = () =>
+            !this.playerPricedModals.has(modal) && !overridden(modal) && !(shownFormPrice(modal) >= past.floor);
         if (this.pastLowAskFills.get(modal) === fill || !stillLow()) return true;
         this.pastLowAskFills.set(modal, fill);
         setFormPrice(modal, past.price, () => this.pastLowAskFills.get(modal) === fill && stillLow());
@@ -396,7 +484,7 @@ class AutoFillPrice {
         if (isSellOrder && this.fillPastLowAsk(modal)) return;
 
         // Already first in line with your own listing: the filled price stays
-        if (bestOrderIsOwn(modal, isSellOrder)) return;
+        if (isBuyOrder && bestOrderIsOwn(modal, false)) return;
 
         if (isBuyOrder) {
             const buyStrategy = listingAutoFillStrategy('buy');
@@ -408,12 +496,10 @@ class AutoFillPrice {
             }
             // If 'match', do nothing (use best buy price as-is)
         } else if (isSellOrder) {
-            const sellStrategy = listingAutoFillStrategy('sell');
-
-            if (sellStrategy === 'undercut') {
+            // Set to match, or the lowest offer is the player's own: the best sell price stays as-is
+            if (sellStepsDown(formBook(modal)?.book, listingAutoFillStrategy('sell') === 'undercut')) {
                 controls.dec?.click();
             }
-            // If 'match', do nothing (use best sell price as-is)
         }
     }
 

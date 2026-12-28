@@ -104,6 +104,7 @@ beforeEach(() => {
     settings.market_bulkSellVendorCheck = false;
     settings.fillMarketOrderPrice = true;
     settings.market_autoFillSellStrategy = 'match';
+    settings.market_skipLowSellOffers = false;
     game.listings = [];
     game.lastBooks = null;
     game.details = {};
@@ -111,6 +112,7 @@ beforeEach(() => {
     instant.missing = false;
     bulkSell.state = 'preparing';
     bulkSell._opSeq = 1;
+    bulkSell._overrideSeq = null;
     bulkSell.queue = [];
     bulkSell.current = { itemHrid: MILK, enhancementLevel: 0, count: 5 };
 });
@@ -244,6 +246,7 @@ describe('Bulk Sell while the price ranges are off', () => {
         };
 
         test('two agreeing sides near nothing do not outvote the trades: listed, never sold at 2', () => {
+            settings.market_skipLowSellOffers = true;
             at(CHEESE);
             setTradedAverageSource(() => 1000);
             const { decision } = bulkSell._evaluateBook(
@@ -298,7 +301,10 @@ describe('Bulk Sell while the price ranges are off', () => {
         });
     });
 
-    describe('a lowest ask at a sliver of the worth is passed over', () => {
+    describe('a lowest ask at a sliver of the worth is passed over, with the skip setting on', () => {
+        beforeEach(() => {
+            settings.market_skipLowSellOffers = true;
+        });
         const cheese = (count = 5) => {
             bulkSell.current = { itemHrid: CHEESE, enhancementLevel: 0, count, name: 'Cheese' };
             arrive(buildOrderBooksNoRanges());
@@ -519,6 +525,107 @@ describe('Bulk Sell while the price ranges are off', () => {
                 expect(form.sold).toEqual([[25, 7]]);
             });
 
+            describe('the button that takes the skipped offer', () => {
+                const stripButton = () => {
+                    const box = document.createElement('div');
+                    bulkSell._renderOverrideButton(box);
+                    return box.querySelector('button');
+                };
+
+                test('fills the open form and the step, and the watchers leave it', async () => {
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    const form = await open();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    expect(form.price).toBe(988);
+                    const button = stripButton();
+                    expect(button.type).toBe('button');
+                    expect(button.textContent).toBe('Use 2');
+                    expect(form.modal.querySelector('.mwi-sell-price-note button')).toBeNull();
+                    button.click();
+                    await vi.advanceTimersByTimeAsync(2000);
+                    expect(form.price).toBe(2);
+                    expect(bulkSell.decision).toMatchObject({ insta: false, price: 2 });
+                    expect(bulkSell.decision.listFloor).toBeUndefined();
+                    expect(bulkSell._statusParts().headline).toContain('@ 2');
+                    expect(bulkSell._statusParts().detail).toMatch(/lowest sell offer is far below/i);
+                    expect(bulkSell._statusParts().detail).not.toMatch(/skipped/);
+                    expect(stripButton()).toBeNull();
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 2]]);
+                });
+
+                test('the same step’s form opened again keeps it, and the next step is guarded again', async () => {
+                    const form = await open();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    stripButton().click();
+                    await vi.advanceTimersByTimeAsync(500);
+                    form.modal.remove();
+                    const again = gameForm();
+                    bulkSell._onModal(again.modal);
+                    autoFillPrice.handleOrderModal(again.modal);
+                    await vi.advanceTimersByTimeAsync(1000);
+                    expect(again.price).toBe(3);
+
+                    const { current, _book: kept } = bulkSell;
+                    bulkSell._clearTransient();
+                    Object.assign(bulkSell, { state: 'preparing', current });
+                    const next = bulkSell._evaluateBook(kept).decision;
+                    expect(next).toMatchObject({ price: 990, listFloor: expect.any(Number) });
+                });
+
+                test('a bigger stack keeps the override a listing, and never sells into a far too low bid', async () => {
+                    await open();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    stripButton().click();
+                    settings.market_bulkSellMinListingValue = 1e12;
+                    const low = { asks: [{ price: 3, quantity: 1 }], bids: [{ price: 2, quantity: 100000 }] };
+                    expect(bulkSell._evaluateBook(low).decision).toMatchObject({ insta: false, price: 3 });
+                });
+
+                test('a book that moved redraws and fills nothing', async () => {
+                    const form = await open();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    const button = stripButton();
+                    game.lastBooks.marketItemOrderBooks.orderBooks[0].asks[0].price = 2;
+                    button.click();
+                    await vi.advanceTimersByTimeAsync(500);
+                    expect(form.price).toBe(990);
+                    expect(bulkSell.decision.listFloor).toEqual(expect.any(Number));
+                    expect(stripButton().textContent).toBe('Use 2');
+                });
+
+                test('the setting switched off takes the button away', async () => {
+                    await open();
+                    await vi.advanceTimersByTimeAsync(1000);
+                    settings.market_skipLowSellOffers = false;
+                    expect(stripButton()).toBeNull();
+                });
+            });
+
+            test.each([
+                ['match', 990],
+                ['undercut', 988],
+            ])('price auto-fill arriving late (%s) does not leave the form at the bait', async (strategy, price) => {
+                settings.market_autoFillSellStrategy = strategy;
+                cheese(25);
+                const low = book(
+                    [
+                        [3, 1],
+                        [990, 10],
+                    ],
+                    []
+                );
+                game.lastBooks = { marketItemOrderBooks: { itemHrid: CHEESE, orderBooks: [low] } };
+                bulkSell._decideAndOpen(low);
+                await vi.advanceTimersByTimeAsync(0);
+                const form = gameForm();
+                bulkSell._onModal(form.modal);
+                await vi.advanceTimersByTimeAsync(400);
+                autoFillPrice.handleOrderModal(form.modal);
+                await vi.advanceTimersByTimeAsync(1500);
+                expect(form.price).toBe(price);
+            });
+
             test('an insta-sell that falls back to a listing goes in at the same price', async () => {
                 settings.market_bulkSellMinListingValue = 1e12;
                 instant.missing = true;
@@ -540,6 +647,44 @@ describe('Bulk Sell while the price ranges are off', () => {
                 await vi.advanceTimersByTimeAsync(1000);
                 expect(form.price).toBe(990);
             });
+        });
+    });
+
+    describe('with the skip setting off', () => {
+        test('a 1-coin bait is followed, and the strip says so before Confirm', () => {
+            bulkSell.current = { itemHrid: CHEESE, enhancementLevel: 0, count: 5, name: 'Cheese' };
+            arrive(buildOrderBooksNoRanges());
+            bulkSell.decision = bulkSell._evaluateBook(
+                book(
+                    [
+                        [1, 1],
+                        [990, 10],
+                    ],
+                    []
+                )
+            ).decision;
+            expect(bulkSell.decision).toMatchObject({ insta: false, price: 1 });
+            expect(bulkSell.decision.listFloor).toBeUndefined();
+            bulkSell.state = 'awaiting_confirm';
+            expect(bulkSell._statusParts()).toMatchObject({
+                headline: expect.stringMatching(/^⚠ .*List 5× Cheese @ 1$/),
+                detail: expect.stringContaining(
+                    'The lowest sell offer is far below the usual price: check the price before you sell'
+                ),
+                urgent: true,
+            });
+            expect(bulkSell._statusParts().detail).not.toContain('skipped');
+            expect(bulkSell._unskippedOffer()).toBeNull();
+        });
+
+        test('the vendor does not get a dear item because of a bait ask', () => {
+            settings.market_bulkSellVendorCheck = true;
+            bulkSell.current = { itemHrid: CHEESE, enhancementLevel: 0, count: 5 };
+            game.details = { [CHEESE]: { sellPrice: 5 } };
+            arrive(buildOrderBooksNoRanges());
+            const vendor = vi.spyOn(bulkSell, '_openVendorSell').mockReturnValue(true);
+            expect(bulkSell._tryVendorSell(bulkSell._evaluateBook(book([[1, 1]], [])))).toBe(false);
+            vendor.mockRestore();
         });
     });
 

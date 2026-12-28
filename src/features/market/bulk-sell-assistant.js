@@ -37,8 +37,14 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { clampToBand, listingPastLowAsk, usualPriceBounds } from '../../utils/market-values.js';
-import { commitPriceInput, isPlayerPriceEdit, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
+import { clampToBand, followedSellPrice, listingPastLowAsk, usualPriceBounds } from '../../utils/market-values.js';
+import {
+    commitPriceInput,
+    isPlayerPriceEdit,
+    markSellSkipOverridden,
+    setFormPrice,
+    shownFormPrice,
+} from '../../utils/marketplace-autofill.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
@@ -525,6 +531,11 @@ class BulkSellAssistant {
         this._building = null;
         /** Listing forms whose price the player set themselves: never written over, never refused */
         this._playerPricedForms = new WeakSet();
+        /** Watches the open listing form of a step that passes over a low offer */
+        this._listingHold = null;
+        /** The step, by `_opSeq`, whose player asked for the skipped offer back */
+        this._overrideSeq = null;
+        this._overrideButton = null;
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
@@ -1600,6 +1611,29 @@ class BulkSellAssistant {
         return { headline: '', detail: '', urgent: false };
     }
 
+    /**
+     * Put the "use the skipped offer" button under the step's warning, when the step skips one.
+     * @param {HTMLElement} detailBox - The strip's detail line, just rewritten
+     */
+    _renderOverrideButton(detailBox) {
+        const offer = this._unskippedOffer();
+        if (!offer) return;
+        if (!this._overrideButton) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            styleGameButton(button, 'quiet', true);
+            button.style.display = 'block';
+            button.style.marginTop = '4px';
+            if (hasCoarsePointer()) button.style.minHeight = TOUCH_MIN_SIZE;
+            button.addEventListener('mousedown', (event) => event.stopPropagation());
+            button.addEventListener('click', () => this._useSkippedOffer(Number(button.dataset.price)));
+            this._overrideButton = button;
+        }
+        this._overrideButton.dataset.price = String(offer.price);
+        this._overrideButton.textContent = `Use ${formatWithSeparator(offer.price)}`;
+        detailBox.appendChild(this._overrideButton);
+    }
+
     _render() {
         if (!this.chip) return;
         const status = this.chip.querySelector(`.${CHIP_ID}-status`);
@@ -1625,6 +1659,7 @@ class BulkSellAssistant {
         if (detailBox) {
             detailBox.textContent = detail;
             detailBox.style.display = open ? '' : 'none';
+            this._renderOverrideButton(detailBox);
         }
         if (moreBtn) {
             moreBtn.style.visibility = detail && !urgent && !pinned ? 'visible' : 'hidden';
@@ -2217,11 +2252,11 @@ class BulkSellAssistant {
      * @returns {boolean}
      */
     _listingPriceIsOurs(modal) {
-        return Boolean(this.decision?.listFloor) && !this._playerPricedForms.has(modal);
+        return Boolean(this.decision?.listFloor || this._overridden()) && !this._playerPricedForms.has(modal);
     }
 
     /**
-     * Put the decided price into the listing form of a step that passes over the lowest offer. Left alone, the form
+     * Put the decided price into the listing form of a step that passes over a low offer. Left alone, the form
      * opens at that offer, or the price auto-fill sets it there.
      * @param {HTMLElement} modal - The open sell modal
      */
@@ -2233,6 +2268,82 @@ class BulkSellAssistant {
             !this._modalIdentityProblem(modal) &&
             shownFormPrice(modal) !== this.decision.price;
         if (mayWrite()) setFormPrice(modal, this.decision.price, mayWrite);
+    }
+
+    /**
+     * Keep a passed-over offer out of the open form. Price auto-fill opens a form at the lowest offer, and can get to
+     * it after this step's price went in: the game's own post button would then sell at that offer.
+     * @param {HTMLElement} modal - The open sell modal
+     */
+    _holdListingPrice(modal) {
+        this._stopHoldingListingPrice();
+        const opSeq = this._opSeq;
+        this._listingHold = setInterval(() => {
+            if (!modal.isConnected || opSeq !== this._opSeq) {
+                this._stopHoldingListingPrice();
+                return;
+            }
+            if (this._listingPriceIsOurs(modal) && shownFormPrice(modal) < this.decision.listFloor) {
+                this._writeListingPrice(modal);
+            }
+        }, 300);
+    }
+
+    _stopHoldingListingPrice() {
+        clearInterval(this._listingHold);
+        this._listingHold = null;
+    }
+
+    /** Whether this step's player asked for the skipped offer back */
+    _overridden() {
+        return this._overrideSeq === this._opSeq;
+    }
+
+    /** Whether the player's own listings go in one price under the lowest offer */
+    _undercuts() {
+        return Boolean(config.getSetting('fillMarketOrderPrice')) && listingAutoFillStrategy('sell') === 'undercut';
+    }
+
+    /**
+     * What this step would list at were nothing skipped, from the last book the game sent.
+     * @returns {{book: Object, price: number}|null} Null when the step skips nothing, or cannot be changed now
+     */
+    _unskippedOffer() {
+        if (this.state !== 'awaiting_confirm' || !this.current || this._confirmSent()) return null;
+        if (!this.decision?.listFloor || this.decision.insta || this.decision.vendor) return null;
+        const { itemHrid } = this.current;
+        const level = this.current.enhancementLevel || 0;
+        const sent = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
+        const book = (sent?.itemHrid === itemHrid && sent.orderBooks?.[level]) || this._book;
+        if (!listingPastLowAsk(book, itemHrid, level, this._undercuts())) return null;
+        return { book, price: followedSellPrice(book, level, this._undercuts()) };
+    }
+
+    /**
+     * The strip's button: list this step at the offer it skipped, as if the setting were off. Fills the open form
+     * and posts nothing. A book that moved since the button was drawn redraws it instead.
+     * @param {number} named - The price on the button
+     */
+    _useSkippedOffer(named) {
+        const offer = this._unskippedOffer();
+        if (offer?.price !== named) {
+            this._render();
+            return;
+        }
+        const opSeq = this._opSeq;
+        const level = this.current.enhancementLevel || 0;
+        this._overrideSeq = opSeq;
+        this._book = offer.book;
+        this.confirmNote = '';
+        const { listFloor: _floor, warning: _warning, ...kept } = this.decision;
+        const warning = this._usualBounds(offer.book)?.warning;
+        this.decision = { ...kept, price: offer.price, ...(warning ? { warning } : {}) };
+        const modal = document.querySelector('[class*="Modal_modalContainer"]');
+        if (modal && !this._modalIdentityProblem(modal)) {
+            markSellSkipOverridden(modal, this.current.itemHrid, level);
+            setFormPrice(modal, offer.price, () => opSeq === this._opSeq && !this._modalIdentityProblem(modal));
+        }
+        this._render();
     }
 
     _onConfirmClick() {
@@ -3133,7 +3244,7 @@ class BulkSellAssistant {
         // market at all: the vendor wins when it pays anything
         const referencePrice = result?.insta
             ? Number(result.decision?.avgPrice) || 0
-            : (result?.askWorth ?? result?.askPrice) || result?.bidPrice || 0;
+            : (result?.marketWorth ?? result?.askPrice) || result?.bidPrice || 0;
         if (referencePrice <= 0 && !result?.insta) return false;
         // Cowbell bags are taxed at 18%, everything else at MARKET_TAX — a flat
         // market rate here overstated the market side by 14% of the price and sent bags to the
@@ -3246,9 +3357,11 @@ class BulkSellAssistant {
      * The insta-vs-listing decision for the current step's count against an order book. Pure: it
      * reads `this.current` and settings and changes nothing, so the press can run it again for a new count.
      * @param {Object|null} book - The item's order book
-     * @returns {{insta: boolean, askPrice: number, askWorth: number, bidPrice: number, usualWarning: string|null,
+     * @returns {{insta: boolean, askPrice: number, askWorth: number, marketWorth: number, bidPrice: number,
+     *   usualWarning: string|null,
      *   listing: {price: number, warning?: string, listFloor?: number}, decision: Object}|null} Null with no orders.
-     *   `askPrice` is what a listing goes in at beside the asks, `askWorth` that price as far as it is believed, and
+     *   `askPrice` is what a listing goes in at beside the asks, `askWorth` that price as far as it is believed,
+     *   `marketWorth` what the vendor has to beat, and
      *   `listing` what the decision says when the step lists; `listFloor` is there when the lowest ask is passed over
      */
     _evaluateBook(book) {
@@ -3283,14 +3396,13 @@ class BulkSellAssistant {
         const maxSpreadPct = readNumberSetting('market_bulkSellMaxSpreadPct', 0);
         const minPatientPremium = readNumberSetting('market_bulkSellMinPatientPremium', 0);
 
-        // An ask far below the usual price is not one to list beside: one Confirm would then sell for next to
-        // nothing. The listing goes in past it, with the undercut the player's own listings are filled with
-        const past = listingPastLowAsk(
-            book,
-            this.current.itemHrid,
-            this.current.enhancementLevel || 0,
-            config.getSetting('fillMarketOrderPrice') && listingAutoFillStrategy('sell') === 'undercut'
-        );
+        // With the skip setting on, a stray ask far below the usual price is not one to list beside: one Confirm would
+        // then sell for next to nothing. The listing goes in past it, with the undercut the player's own listings are
+        // filled with
+        const overridden = this._overridden();
+        const past = overridden
+            ? null
+            : listingPastLowAsk(book, this.current.itemHrid, this.current.enhancementLevel || 0, this._undercuts());
 
         let frontAskDays = 0;
         const created = (past ? past.beside : asks[0])?.createdTimestamp;
@@ -3310,6 +3422,9 @@ class BulkSellAssistant {
         // one ask at a hundred times the price would make every stack look worth listing
         const askWorth = usual ? Math.min(askPrice, usual.ceiling) : askPrice;
         const usualWarning = usual?.warning ?? null;
+        // The vendor is weighed against no less than the floor of what is usual: an item-menu sale is not taken back,
+        // and a bait ask would hand a dear item to the vendor
+        const marketWorth = usual?.usual && askWorth > 0 ? Math.max(askWorth, usual.floor) : askWorth;
 
         // Value the stack at the (banded) ask — what a listing would target
         const stackValue = this.current.count * (askWorth || bidPrice || 0);
@@ -3334,7 +3449,9 @@ class BulkSellAssistant {
         const valueTriggered = minListingValue > 0 && stackValue < minListingValue;
         const spreadTriggered = maxSpreadPct > 0 && spreadPct !== null && spreadPct <= maxSpreadPct;
         const premiumTriggered = minPatientPremium > 0 && patientPremium !== null && patientPremium < minPatientPremium;
+        // An override is of a listing's price: it never turns the step into selling into the bids
         const insta =
+            !overridden &&
             (supplyTriggered || ageTriggered || valueTriggered || spreadTriggered || premiumTriggered) &&
             bids.length > 0;
 
@@ -3372,8 +3489,11 @@ class BulkSellAssistant {
             instaNetAvg = covered > 0 ? netProceeds / covered : null;
         }
         const listWarning = past?.warning ?? usualWarning;
+        const followed = overridden
+            ? followedSellPrice(book, this.current.enhancementLevel || 0, this._undercuts())
+            : null;
         const listing = {
-            price: askPrice || bidPrice || 0,
+            price: followed || askPrice || bidPrice || 0,
             ...(listWarning ? { warning: listWarning } : {}),
             ...(past ? { listFloor: past.floor } : {}),
         };
@@ -3404,6 +3524,7 @@ class BulkSellAssistant {
             insta,
             askPrice,
             askWorth,
+            marketWorth,
             bidPrice,
             usualWarning,
             listing,
@@ -3532,6 +3653,11 @@ class BulkSellAssistant {
         // The price auto-fill has had its turn by now, so this is the last word unless the player types one. The
         // decision is read when the time comes: an insta sell that fell back to a listing has a new one
         if (text.includes('Sell Listing')) {
+            modal.dataset.mwiBulkSell = '1';
+            // The step's form opened again after the override: nothing is to skip in it
+            if (this._overridden()) {
+                markSellSkipOverridden(modal, this.current.itemHrid, this.current.enhancementLevel || 0);
+            }
             const mark = (event) => {
                 if (isPlayerPriceEdit(event, modal)) this._playerPricedForms.add(modal);
             };
@@ -3539,6 +3665,7 @@ class BulkSellAssistant {
             setTimeout(() => {
                 if (opSeq === this._opSeq) this._writeListingPrice(modal);
             }, 200);
+            this._holdListingPrice(modal);
         }
 
         // An insta sell's price must be the depth-walked one, not the game's
@@ -3807,6 +3934,7 @@ class BulkSellAssistant {
     }
 
     _clearTransient() {
+        this._stopHoldingListingPrice();
         this._opSeq++;
         this._stopWatchingRefusal();
         this._cancelVendorWait();

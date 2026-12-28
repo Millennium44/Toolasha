@@ -9,13 +9,18 @@ import {
     buildOrderBooksUpdated,
 } from '../__fixtures__/wire/market.js';
 
-const mocks = vi.hoisted(() => ({ payload: null, handlers: new Map(), items: {} }));
+const mocks = vi.hoisted(() => ({ payload: null, handlers: new Map(), items: {}, skip: true, listings: [] }));
+
+vi.mock('../core/config.js', () => ({
+    default: { getSetting: (key) => key === 'market_skipLowSellOffers' && mocks.skip },
+}));
 
 vi.mock('../core/data-manager.js', () => ({
     default: {
         getMarketItemValues: () => mocks.payload,
         on: (event, handler) => mocks.handlers.set(event, handler),
         getItemDetails: (hrid) => mocks.items[hrid] ?? null,
+        getMarketListings: () => mocks.listings,
     },
 }));
 
@@ -44,6 +49,8 @@ const trades = (byKey) => setTradedAverageSource((hrid, level) => byKey[`${hrid}
 beforeEach(() => {
     mocks.payload = { marketValuesVersion: 1, marketItemValues: { [CHEESE]: { 0: 1000 }, [MILK]: { 0: 50 } } };
     mocks.items = {};
+    mocks.skip = true;
+    mocks.listings = [];
     refreshMarketValues(0);
 });
 afterEach(() => {
@@ -364,5 +371,90 @@ describe('listingPastLowAsk', () => {
         // The next offer is as far out the other way: nobody pays that either
         expect(past([3, 1_000_000], 0, true)).toMatchObject({ price: 1000, beside: null });
         expect(past([3, 1_000_000, 2_000_000])).toMatchObject({ price: 1000, beside: null });
+    });
+});
+
+describe('the skip setting and a tight group of offers', () => {
+    const PAID = 9_760_000;
+    /** The maintainer's rune book, 2026-12-27: the item halved in a day, every real offer under the usual range */
+    const RUNE = [
+        [4_032_000, 1],
+        [4_048_000, 1],
+        [4_048_000, 14],
+        [4_064_000, 2],
+        [4_080_000, 5],
+        [4_096_000, 1],
+        [4_112_000, 1],
+        [4_112_000, 11],
+        [4_112_000, 5],
+        [4_128_000, 15],
+        [4_144_000, 2],
+        [5_440_000, 1],
+    ];
+    const toBook = (rows) => ({
+        asks: rows.map(([price, quantity = 1], i) => ({ listingId: 100 + i, price, quantity })),
+        bids: [{ listingId: 1, price: 2_860_000, quantity: 5 }],
+    });
+    const past = (rows, { level = 0, undercut = false } = {}) =>
+        marketValues.listingPastLowAsk(toBook(rows), CHEESE, level, undercut);
+    const mine = (listingId) => ({
+        id: listingId,
+        status: '/market_listing_status/active',
+        isSell: true,
+        orderQuantity: 1,
+        filledQuantity: 0,
+    });
+    const rows = (...prices) => prices.map((price) => [price]);
+
+    beforeEach(() => {
+        goOff();
+        trades({ [`${CHEESE}:0`]: PAID, [`${CHEESE}:5`]: PAID });
+    });
+
+    test.each([
+        ['the real book', RUNE, 0],
+        ['a full window of 20 low offers', Array.from({ length: 20 }, (_, i) => [4_032_000 + i * 16_000]), 0],
+        ['the real book at +5', RUNE, 5],
+    ])('%s is followed with the setting on, and off', (_label, book, level) => {
+        for (const skip of [true, false]) {
+            mocks.skip = skip;
+            expect(past(book, { level, undercut: true })).toBeNull();
+        }
+    });
+
+    test('a lone 1-coin offer over the group: the listing goes in beside the group, not at the usual price', () => {
+        const book = [[1], ...RUNE];
+        expect(past(book)).toMatchObject({
+            price: 4_032_000,
+            floor: 2,
+            warning: expect.stringMatching(/still far below the usual price/),
+        });
+        expect(past(book, { undercut: true })).toMatchObject({
+            price: marketValues.nextPriceDown(4_032_000),
+            floor: 2,
+        });
+        mocks.skip = false;
+        expect(past(book)).toBeNull();
+    });
+
+    test('four bait offers are not a group', () => {
+        const bait = rows(1000, 1001, 1002, 1003);
+        expect(past([...bait, ...RUNE])).toMatchObject({ price: 4_032_000, floor: 1004 });
+        expect(past([...bait, [PAID]])).toMatchObject({ price: PAID, warning: expect.not.stringMatching(/still/) });
+        mocks.skip = false;
+        expect(past([...bait, ...RUNE])).toBeNull();
+    });
+
+    test('five where one is the player’s own are not a group either, and five of others are', () => {
+        const low = rows(1000, 1001, 1002, 1003, 1004);
+        mocks.listings = [mine(102)];
+        expect(past([...low, [PAID]])).toMatchObject({ price: PAID });
+        mocks.listings = [];
+        expect(past([...low, [PAID]])).toBeNull();
+    });
+
+    test('offers more than 10% apart are not one group', () => {
+        expect(past([...rows(1000, 1001, 1002, 1003, 1101), [PAID]])).toMatchObject({ price: PAID });
+        expect(past([...rows(1000, 1001, 1002, 1003, 1100), [PAID]])).toBeNull();
     });
 });

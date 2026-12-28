@@ -47,6 +47,7 @@
  * out the interval.
  */
 
+import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 
 /** The width of the tradable range either side of the value (~±10%). */
@@ -559,6 +560,8 @@ const SALE_WARNINGS = {
     sides: 'the buy and sell offers are far apart, and nothing else says what is usual: check the price before you sell',
     unknown: 'nothing says what this usually sells for: check the price before you sell',
     skipped: 'a far lower sell offer was skipped: check the price before you sell',
+    skippedStillLow:
+        'a lower sell offer was skipped, and the price is still far below the usual price: check it before you sell',
 };
 
 /**
@@ -623,6 +626,28 @@ export function usualPriceBounds(ask, bid, itemHrid, enhancementLevel = 0) {
 const BOOK_ROWS = 20;
 
 /**
+ * The ids of the player's own active listings on one side. Filled and cancelled listings stay in the list while they
+ * hold something to claim, and are not counted.
+ * @param {boolean} isSell - Asks rather than bids
+ * @returns {Set<number>}
+ */
+function ownListingIds(isSell) {
+    return new Set(
+        (dataManager.getMarketListings?.() || [])
+            .filter(
+                (listing) =>
+                    listing.status === '/market_listing_status/active' &&
+                    Boolean(listing.isSell) === isSell &&
+                    listing.orderQuantity > (listing.filledQuantity || 0)
+            )
+            .map((listing) => listing.id)
+    );
+}
+
+/** This many other listings, all within 10% of the lowest of them, are the market rather than bait */
+const GROUP_ROWS = 5;
+
+/**
  * Whether every order at one price of a book side is the player's own active listing, so stepping past it would only
  * outbid or undercut themselves. Decided by listing id, never by price. False whenever that cannot be told: no order
  * there, or a full window of rows ending at that price (more, unseen orders may share it).
@@ -636,31 +661,52 @@ export function ordersAreOwn(rows, price, isSell) {
     if (!(price > 0) || there.length === 0) return false;
     if (rows.length >= BOOK_ROWS && rows[BOOK_ROWS - 1]?.price === price) return false;
 
-    // Filled and cancelled listings stay in the list while they hold something to claim
-    const own = new Set(
-        (dataManager.getMarketListings?.() || [])
-            .filter(
-                (listing) =>
-                    listing.status === '/market_listing_status/active' &&
-                    Boolean(listing.isSell) === isSell &&
-                    listing.orderQuantity > (listing.filledQuantity || 0)
-            )
-            .map((listing) => listing.id)
-    );
+    const own = ownListingIds(isSell);
     return there.every((row) => own.has(row.listingId));
 }
 
 /**
- * What a new sell listing goes in at when the lowest sell offer is too far below the usual price to follow, which only
- * happens while the game has its ranges off. Such offers are passed over, the player's own included: the listing
- * goes in beside the first one near the usual price, or at the usual price when there is none.
+ * Whether a new sell listing that follows the book steps one price under the lowest offer: the player undercuts, and
+ * that offer is not their own.
+ * @param {Object|null|undefined} book - The order book at the item's level
+ * @param {boolean} undercut - Whether the player undercuts the offer they list beside
+ * @returns {boolean}
+ */
+export function sellStepsDown(book, undercut) {
+    const asks = book?.asks || [];
+    return undercut && !ordersAreOwn(asks, asks[0]?.price, true);
+}
+
+/**
+ * The price a new sell listing goes in at when it follows the lowest offer, nothing passed over.
+ * @param {Object|null|undefined} book - The order book at the item's level
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @param {boolean} [undercut=false] - Whether the player undercuts
+ * @returns {number|null} Null with no offers
+ */
+export function followedSellPrice(book, enhancementLevel = 0, undercut = false) {
+    const lowest = book?.asks?.[0]?.price;
+    if (!(lowest > 0)) return null;
+    return sellStepsDown(book, undercut) ? nextPriceDown(lowest, enhancementLevel) : lowest;
+}
+
+/**
+ * What a new sell listing goes in at when the lowest sell offer is too far below the usual price to follow, which
+ * only happens while the game has its ranges off, and only for a player who turned on "Skip sell offers far below the
+ * usual price". The one place that setting is read, so the hand-opened form and Bulk Sell cannot disagree.
+ *
+ * Offers under the usual range are passed over, the player's own included, unless a tight group starts there: at
+ * least {@link GROUP_ROWS} listings within 10% of its lowest price, the player's own not counted, is the market
+ * however far the usual price lags behind it. The listing goes in beside the first offer that starts such a group or
+ * is near the usual price, or at the usual price when there is none.
  * @param {Object|null|undefined} book - The order book at the item's level
  * @param {string} itemHrid - Item HRID
  * @param {number} [enhancementLevel=0] - Enhancement level
  * @param {boolean} [undercut=false] - Whether the player undercuts the offer they list beside
  * @returns {{price: number, floor: number, beside: Object|null, warning: string}|null} The price, the lowest price
- *   still followed, the offer it was taken from, and what to tell the player; null when the lowest offer is followed
- *   as it is: ranges on, a believable offer, no offers, or nothing but the book to judge it by
+ *   a form may still show (above every offer passed over, never above the price), the offer it was taken from, and
+ *   what to tell the player; null when the lowest offer is followed as it is: the setting off, ranges on, a
+ *   believable offer, a group that starts at it, no offers, or nothing but the book to judge it by
  */
 export function listingPastLowAsk(book, itemHrid, enhancementLevel = 0, undercut = false) {
     const asks = book?.asks || [];
@@ -668,20 +714,30 @@ export function listingPastLowAsk(book, itemHrid, enhancementLevel = 0, undercut
     if (!(lowest > 0)) return null;
     const bounds = usualPriceBounds(lowest, book.bids?.[0]?.price ?? null, itemHrid, enhancementLevel);
     if (!bounds?.usual || lowest >= bounds.floor) return null;
+    if (!config.getSetting('market_skipLowSellOffers')) return null;
     const { usual, floor, ceiling } = bounds;
-    const beside = asks.find((row) => row.price >= floor && row.price <= ceiling) ?? null;
+    const own = ownListingIds(true);
+    const startsGroup = ({ price }) =>
+        asks.filter((row) => !own.has(row.listingId) && row.price >= price && row.price * 10 <= price * 11).length >=
+        GROUP_ROWS;
+    const beside = asks.find((row) => (row.price < floor ? startsGroup(row) : row.price <= ceiling)) ?? null;
     if (!beside) {
         // The highest price an order can carry that is not above the usual one
         const price = nextPriceDown(Math.floor(usual) + 1, enhancementLevel);
         return { price, floor, beside, warning: SALE_WARNINGS.skipped };
     }
+    if (beside.price === lowest) return null;
+    // Beside a group under the usual range, all a form may not show is what was passed over
+    const stillLow = beside.price < floor;
+    const atLeast = stillLow ? Math.max(...asks.map((row) => row.price).filter((p) => p < beside.price)) + 1 : floor;
     const below = nextPriceDown(beside.price, enhancementLevel);
-    const steps = undercut && below >= floor && !ordersAreOwn(asks, beside.price, true);
+    const steps = undercut && below >= atLeast && !ordersAreOwn(asks, beside.price, true);
+    const price = steps ? below : beside.price;
     return {
-        price: steps ? below : beside.price,
-        floor,
+        price,
+        floor: Math.min(atLeast, price),
         beside,
-        warning: SALE_WARNINGS.skipped,
+        warning: stillLow ? SALE_WARNINGS.skippedStillLow : SALE_WARNINGS.skipped,
     };
 }
 
