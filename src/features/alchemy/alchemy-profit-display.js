@@ -27,7 +27,7 @@ import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import {
     RETRANSMUTE_SETTING,
-    retransmuteValue,
+    retransmuteClockPlan,
     hasRetransmutableOutput,
     describeRetransmutePolicy,
 } from '../../utils/retransmute-value.js';
@@ -851,8 +851,8 @@ class AlchemyProfitDisplay {
     }
 
     /**
-     * The extra line under Net Profit for a Transmute: what it earns when the outputs worth more transmuted again than
-     * sold are retransmuted. Only drawn when that differs from the plain figure; with no gold rate set, a short note
+     * The extra line under Net Profit for a Transmute: what it earns per hour of the clock when the outputs worth more
+     * transmuted again than sold are retransmuted. Only drawn when that beats the plain transmute; with no gold rate set, a short note
      * says so for an item whose outputs can be transmuted at all.
      * @param {Object} profitData - The forecast being shown (the what-if's when one is)
      * @param {Object|null} whatIf - From `_computeWhatIf`; its catalyst choice is the setup the figure is worked under
@@ -875,7 +875,7 @@ class AlchemyProfitDisplay {
               )
             : profitData;
         if (!saleData) return null;
-        const result = retransmuteValue(saleData, { useLiveSetup: true, catalystChoice: choice });
+        const result = retransmuteClockPlan(saleData, { useLiveSetup: true, catalystChoice: choice });
         const line = document.createElement('div');
         line.setAttribute('data-mwi-retransmute', result.status);
         line.style.cssText = 'margin-bottom: 8px;';
@@ -885,12 +885,12 @@ class AlchemyProfitDisplay {
             line.textContent = 'Retransmute figure: set your gold rate in Settings to see it.';
             return line;
         }
-        if (result.status !== 'ok' || !result.differs) return null;
-        const color = result.adjustedPerHour >= 0 ? '#4ade80' : config.getSetting('color_loss') || '#f87171';
+        if (result.status !== 'ok' || !result.differs || !Number.isFinite(result.clockPerHour)) return null;
+        const color = result.clockPerHour >= 0 ? '#4ade80' : config.getSetting('color_loss') || '#f87171';
         line.style.cssText += `color: ${color}; font-weight: 500;`;
         line.textContent =
-            `Retransmuting what beats your gold rate: ${result.partial ? '≥' : ''}` +
-            `${formatLargeNumber(Math.round(result.adjustedPerHour))}/hr`;
+            `With retransmuting: ${result.partial ? '≥' : ''}` +
+            `${formatLargeNumber(Math.round(result.clockPerHour))}/hr`;
         line.title = describeRetransmutePolicy(result);
         return line;
     }

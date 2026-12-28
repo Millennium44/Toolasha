@@ -39,7 +39,7 @@ const MODE_TITLES = {
     retransmute:
         'Retransmute: worth what transmuting it again earns, its outputs sold or retransmuted whichever pays ' +
         "more, each extra attempt's time charged at this lookup's gold rate. Can be less than selling it. " +
-        'This lookup only.',
+        'A figure per hour counts that time as part of the hour. This lookup only.',
 };
 
 /**

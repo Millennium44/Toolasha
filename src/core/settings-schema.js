@@ -662,7 +662,7 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Under Net Profit, shows what a Transmute earns if you retransmute outputs worth more ' +
-                    'transmuted again than sold; shown only when it differs. Time is charged at your gold rate ' +
+                    'transmuted again than sold; shown only when that pays more an hour. Needs your gold rate ' +
                     '(0 = no figure). Adds an Include retransmuting box and a Lookup Retransmute choice to Best Items.',
             },
             alchemy_bestItems: {
@@ -714,7 +714,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Best Items include retransmuting (Transmute)',
                 type: 'checkbox',
                 default: false,
-                help: 'Profit/hr on the Transmute tab counts transmuting the outputs again where that beats selling them, at your gold rate, capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
+                help: 'Profit/hr on the Transmute tab counts transmuting the outputs again where that beats selling them and your gold rate, capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
                 requires: 'alchemy_bestItems',
             },
             alchemy_bestItems_selfUse: {

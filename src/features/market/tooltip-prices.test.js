@@ -267,7 +267,7 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
 }));
 vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    retransmuteValue: (plain, setup) => {
+    retransmuteClockPlan: (plain, setup) => {
         retState.calls.push({ plain, setup });
         return retState.result;
     },
@@ -1665,7 +1665,10 @@ describe('self-use alchemy lines', () => {
     });
     const okRetransmute = (extra = {}) => ({
         status: 'ok',
-        adjustedPerHour: 6000,
+        adjustedPerHour: 9000,
+        extraHours: 0.5,
+        clockPerHour: 6000,
+        clockPerAction: 60,
         plainPerHour: 4000,
         differs: true,
         partial: false,
@@ -3702,7 +3705,15 @@ describe('estimated output prices on an alchemy row', () => {
 
     test('the Retransmute row gets no note of its own and stays as it was', async () => {
         settings.retransmute = true;
-        retState.result = { status: 'ok', adjustedPerHour: 6000, plainPerHour: 4000, differs: true, partial: false };
+        retState.result = {
+            status: 'ok',
+            adjustedPerHour: 9000,
+            clockPerHour: 6000,
+            clockPerAction: 60,
+            plainPerHour: 4000,
+            differs: true,
+            partial: false,
+        };
         const retransmuteRow = (block) =>
             [...block.querySelectorAll('div[title]')].find((d) => d.textContent.startsWith('• Retransmute'));
         alchemyState.profits = { transmute: transmute({ estimatedOutputs: [] }) };

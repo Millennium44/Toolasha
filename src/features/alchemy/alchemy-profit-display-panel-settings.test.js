@@ -55,7 +55,7 @@ vi.mock('../../utils/retransmute-value.js', () => ({
     retransmutePlanSells: () => null,
     RETRANSMUTE_SETTING: 'alchemy_retransmuteValue',
     runRateKey: () => [],
-    retransmuteValue: (plain) => {
+    retransmuteClockPlan: (plain) => {
         retransmute.calls.push(plain);
         return { status: 'noFigure' };
     },

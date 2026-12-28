@@ -149,7 +149,7 @@ vi.mock('../../utils/yield-to-browser.js', () => ({
 
 vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    retransmuteValue: (plain) => {
+    retransmuteClockPlan: (plain) => {
         engine.retransmuteCalls += 1;
         const result = engine.retransmutes[plain.itemHrid];
         if (result instanceof Error) throw result;
@@ -966,9 +966,11 @@ describe('decompose chain mode', () => {
 describe('retransmute mode', () => {
     const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
     const transmute = (name, perHour) => ({ ...priced(1, perHour), itemHrid: `/items/${name}` });
-    const ok = (adjustedPerHour, overrides = {}) => ({
+    const ok = (clockPerHour, overrides = {}) => ({
         status: 'ok',
-        adjustedPerHour,
+        // Per hour of first attempts: never what a tile shows or sorts on
+        adjustedPerHour: clockPerHour * 3,
+        clockPerHour,
         differs: true,
         partial: false,
         partialItems: [],
@@ -1031,6 +1033,21 @@ describe('retransmute mode', () => {
         await marketSort.sortByProfitability();
         expect(badge(container, 'book').textContent).toBe('≥2.0M');
         expect(badge(container, 'book').title).toContain('Rare Book');
+    });
+
+    test('retransmuting that does not pay more an hour leaves the plain figure, order and label', async () => {
+        const container = buildGrid(['book', 'plain_book']);
+        engine.answers = {
+            '/items/book': { transmute: transmute('book', 2_000_000) },
+            '/items/plain_book': { transmute: transmute('plain_book', 4_000_000) },
+        };
+        engine.retransmutes = {
+            '/items/book': ok(2_000_000, { differs: false, adjustedPerHour: 9_000_000, plainPerHour: 2_000_000 }),
+        };
+        await marketSort.sortByProfitability();
+        expect(order(container)).toEqual(['plain_book', 'book']);
+        expect(badge(container, 'book').textContent).toBe('+2.0M');
+        expect(badge(container, 'book').title).not.toContain('then retransmute');
     });
 
     test('a figure that fails keeps the plain transmute instead of losing the tile', async () => {
