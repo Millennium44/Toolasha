@@ -407,7 +407,8 @@ function heldLevel(run, skillHrid) {
     return total;
 }
 
-const meets = (run, requires) => (requires || []).every(({ skillHrid, level }) => heldLevel(run, skillHrid) >= level);
+export const meets = (run, requires) =>
+    (requires || []).every(({ skillHrid, level }) => heldLevel(run, skillHrid) >= level);
 
 /** The run's account with its coins and levels written in */
 export function accountOf(run) {

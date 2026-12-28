@@ -544,6 +544,39 @@ describe('skillingPurchases', () => {
         expect(top.cost).toEqual({ coins: null, known: false, lines: [] });
     });
 
+    test('what the player does not want is taken out first, and what it beat is offered in its place', () => {
+        const state = hard('ownedTwice');
+        const ids = (options) => skillingPurchases(play(state), HORIZON, options).map(({ id }) => id);
+        const all = ids();
+        const top = `gear:${item('dairyhand_top')}:0`;
+        expect(all).toContain(top);
+        // A dearer copy with the same stats is beaten by the cheaper one
+        dataManager.initClientData.itemDetailMap[item('dearer_top')] = gear('dearer_top', 'body', {
+            milkingEfficiency: 0.1,
+        });
+        listAt({ ...PRICES, dearer_top: 700_000 });
+        const dearer = `gear:${item('dearer_top')}:0`;
+        expect(ids()).toEqual(all);
+        const without = ids({ excluded: new Set([top]) });
+        expect(without).toContain(dearer);
+        expect(without).not.toContain(top);
+        expect(ids({ excluded: new Set([top, dearer]) })).toEqual(all.filter((id) => id !== top));
+    });
+
+    test('a room level the player does not want takes the ones after it along', () => {
+        const state = buildBenchAccounts()[3];
+        state.houseRooms['/house_rooms/garden'] = 0;
+        const { upgradeCostsMap } = dataManager.initClientData.houseRoomDetailMap['/house_rooms/garden'];
+        upgradeCostsMap[1] ??= upgradeCostsMap[2];
+        const rooms = (excluded) =>
+            skillingPurchases(play(state), HORIZON, { excluded: new Set(excluded) })
+                .filter(({ kind }) => kind === 'room')
+                .map(({ toLevel }) => toLevel);
+        expect(rooms([])).toEqual([1, 2]);
+        expect(rooms(['room:/house_rooms/garden:1'])).toEqual([]);
+        expect(rooms(['room:/house_rooms/garden:2'])).toEqual([1]);
+    });
+
     test('a locked piece waits for its level when the horizon can reach it, and is left out when it cannot', () => {
         const state = hard('ownedTwice');
         const far = buy(state, 24 * 365).map((p) => p.itemHrid);

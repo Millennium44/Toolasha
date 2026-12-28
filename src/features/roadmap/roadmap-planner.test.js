@@ -277,6 +277,12 @@ describe('every way it can end', () => {
         expect(result).toMatchObject({ status: 'out-of-reach', outOfReach: { coins: 2, level: 1 } });
     });
 
+    test('out of reach: a second room level waits for coins like the first, not for a level', async () => {
+        const next = barn(2e12, { id: 'room:dairy_barn:3', toLevel: 3, after: 'room:dairy_barn:2' });
+        const result = await plan({ offers: [barn(1e12), next] });
+        expect(result).toMatchObject({ status: 'out-of-reach', outOfReach: { coins: 2, level: 0 } });
+    });
+
     test('no coins and no income: nothing is bought, and nothing hangs', async () => {
         const result = await plan(
             { offers: [neck()], adds: { [NECK]: 1 }, base: { [MILKING]: 0 } },
@@ -707,6 +713,18 @@ describe('the live adapters', () => {
         );
         book.mockReturnValue({ ask: 153 * M, bid: null });
         expect(salePrice(piece)).toBeNull();
+    });
+
+    test('a piece is priced again under the rules it was offered by: a lone bid or an estimate is no offer', async () => {
+        const book = vi.spyOn(marketAPI, 'getPrice');
+        const costAt = (price, pricing) => {
+            book.mockReturnValue(price);
+            return livePricings()[pricing].run((...args) => liveAdapters().reprice(neck(), ...args)).cost;
+        };
+        expect(costAt({ ask: 7 * M, bid: 5 * M }, 1)).toMatchObject({ coins: 7 * M, known: true });
+        expect(costAt({ ask: 7 * M, bid: 5 * M }, 1).lines).toMatchObject([{ side: 'market', unitPrice: 7 * M }]);
+        expect(costAt({ ask: null, bid: 5 * M }, 1)).toEqual({ coins: null, known: false, lines: [] });
+        expect(costAt(null, 1)).toEqual({ coins: null, known: false, lines: [] });
     });
 
     test('a piece that cannot be traded has no sale price', () => {

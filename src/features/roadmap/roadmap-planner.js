@@ -53,13 +53,14 @@ import { BELT_LOCATION, talismanBonusesOf } from '../../utils/talisman-bonuses.j
 import { withProfitPricingMode } from '../../utils/market-data.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
-import { calculateSlotUpgradeCost, helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
+import { helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
 import { pricingInputs } from '../planner/pricing-inputs.js';
 import {
     betterRule,
     createWorld,
     EVERY_ORDER_LIMIT,
     everyOrder,
+    meets,
     rateAt,
     startRun,
     trailOf,
@@ -70,6 +71,7 @@ import {
     whenBuyable,
 } from './roadmap-model.js';
 import {
+    gearCost,
     isIronCow,
     PLANNED_SKILLS,
     plannedSkillOf,
@@ -260,7 +262,7 @@ function* comesFirst(scene, id) {
 // --- The plan ------------------------------------------------------------------------------------------------------
 
 /** One set of prices, with the account at its start and everything on offer */
-function* openScene(state, adapters, pricing, { horizonHours, actionTypes, filter }, sameAs = null) {
+function* openScene(state, adapters, pricing, { horizonHours, actionTypes, filter, excluded }, sameAs = null) {
     const world = createWorld(state, adapters, {
         hours: horizonHours,
         actionTypes,
@@ -270,7 +272,7 @@ function* openScene(state, adapters, pricing, { horizonHours, actionTypes, filte
     });
     const start = startRun(world, state);
     yield;
-    const offers = world.run(() => adapters.purchases(start.account, horizonHours));
+    const offers = world.run(() => adapters.purchases(start.account, horizonHours, { excluded }));
     yield;
     const offered = filter(offers).map((purchase) => atPricing(purchase, pricing, world));
     yield;
@@ -327,13 +329,12 @@ function emptyEnding(scene, priced, notPriced) {
     if (!priced.length) return { status: notPriced.length ? 'purchases-unpriced' : 'nothing-to-buy' };
     const trail = trailOf(scene.world, scene.start);
     if (priced.some((purchase) => whenBuyable(scene.world, trail, purchase))) return { status: 'nothing-worth-buying' };
-    // Whether coins or a level is missing: with the coins given, only the level is left
-    const rich = trail.map((leg) => ({ ...leg, run: { ...leg.run, coins: Number.MAX_SAFE_INTEGER } }));
-    const forCoins = priced.filter((purchase) => whenBuyable(scene.world, rich, purchase)).length;
-    return { status: 'out-of-reach', outOfReach: { coins: forCoins, level: priced.length - forCoins } };
+    // The levels it ends with are the highest there will be. A second room level has none to wait for, only the first
+    const forLevel = priced.filter(({ requires }) => !meets(trail.at(-1).run, requires)).length;
+    return { status: 'out-of-reach', outOfReach: { coins: priced.length - forLevel, level: forLevel } };
 }
 
-function* compute(state, adapters, { horizonHours, pricings, filter, onProgress }) {
+function* compute(state, adapters, { horizonHours, pricings, filter, excluded, onProgress }) {
     const wanted = scheduled(state);
     const actionTypes = wanted.filter((actionType) => adapters.plans?.(actionType) ?? true);
     const ending = expiringWithin(state, horizonHours);
@@ -357,7 +358,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
     if (!actionTypes.length) return { ...result, status: wanted.length ? 'skills-not-planned' : 'no-schedule' };
 
     const owned = { ...adapters, ownedGear: adapters.ownedGear?.(state) || [] };
-    const told = { horizonHours, actionTypes, filter };
+    const told = { horizonHours, actionTypes, filter, excluded };
     const main = yield* openScene(state, owned, pricings[0], told);
     result.skills = yield* describeSkills(main);
     result.wearFirst = describeWorn(state, main.start);
@@ -529,7 +530,8 @@ function bandsOf(verdicts, hours) {
  * run during which either moved is thrown away. When only prices did, it starts over by itself, once.
  *
  * @param {AccountState} state - With its schedule and other income set; not changed
- * @param {RoadmapAdapters & {purchases: (state: AccountState, hours: number) => Purchase[],
+ * @param {RoadmapAdapters & {
+ *   purchases: (state: AccountState, hours: number, options: {excluded: Set<string>}) => Purchase[],
  *   plans?: (actionType: string) => boolean, notCounted?: (state: AccountState) => Array<Object>,
  *   ownedGear?: (state: AccountState) => Array<Object>, reprice?: (purchase: Purchase) => Purchase|null,
  *   stamp?: () => string|null, inputs?: () => string}} adapters - `stamp`: the live buffs, looked at after every pause.
@@ -540,7 +542,9 @@ function bandsOf(verdicts, hours) {
  * @param {Array<{id: string, run?: Function, saleCut?: number, gearPrice?: Function}>} [options.pricings] - The
  *   player's own first: the plan is made there. See {@link livePricings}
  * @param {string|null} [options.stamp] - `ambientKey()` taken in the tick the state was read
- * @param {(purchases: Purchase[]) => Purchase[]} [options.filter] - Takes out what the player does not want
+ * @param {Set<string>} [options.excluded] - Ids of what the player does not want. What such a piece beat is offered
+ * @param {(purchases: Purchase[]) => Purchase[]} [options.filter] - Takes out offers. Too late for `excluded`: what
+ *   they beat is gone by then
  * @param {() => boolean} [options.stopped]
  * @param {({done: number, of: number}) => void} [options.onProgress] - After each set of prices, and `done: 0` when it
  *   starts over
@@ -572,6 +576,7 @@ export async function planRoadmap(
         pricings = [{ id: 'player' }],
         stamp = adapters.stamp?.() ?? null,
         filter = (purchases) => purchases,
+        excluded = new Set(),
         stopped = () => false,
         onProgress,
         sliceMs = SLICE_MS,
@@ -587,7 +592,7 @@ export async function planRoadmap(
         for (let again = false; ; again = true) {
             const inputs = adapters.inputs?.();
             const pricesMoved = () => Boolean(adapters.inputs) && adapters.inputs() !== inputs;
-            const search = compute(state, adapters, { horizonHours, pricings, filter, onProgress });
+            const search = compute(state, adapters, { horizonHours, pricings, filter, excluded, onProgress });
             let looked = performance.now();
             for (;;) {
                 const until = performance.now() + sliceMs;
@@ -656,11 +661,9 @@ function ownedGear(state) {
 /** A gear purchase at the prices in force, for one the offers of these prices leave out */
 function reprice(purchase) {
     if (purchase.kind !== 'gear') return null;
-    const coins = calculateSlotUpgradeCost(purchase.itemHrid, purchase.enhancementLevel, null);
-    const known = coins > 0;
     return {
         ...purchase,
-        cost: { coins, known, lines: known ? [{ ...purchase.cost.lines[0], unitPrice: coins }] : [] },
+        cost: gearCost(purchase),
         replaces: purchase.replaces.map((row) => ({ ...row, sellPrice: salePrice(row) })),
     };
 }

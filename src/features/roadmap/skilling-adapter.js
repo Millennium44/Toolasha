@@ -306,9 +306,9 @@ function shopCost(itemHrid) {
  * @returns {{coins: number, side: 'shop'|'market'}|null} Null with no real quote: an estimate, a crafting cost or the
  *   cost of enhancing it oneself is not an offer
  */
-function quotePiece(state, itemHrid, enhancementLevel, detail) {
+function quotePiece(itemHrid, enhancementLevel, detail, ironCow = false) {
     const shop = enhancementLevel === 0 ? shopCost(itemHrid) : null;
-    if (isIronCow(state)) return shop > 0 ? { coins: shop, side: 'shop' } : null;
+    if (ironCow) return shop > 0 ? { coins: shop, side: 'shop' } : null;
     if (detail.isTradable === true) {
         if (enhancementLevel > 0) {
             const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', enhancementLevel });
@@ -426,7 +426,7 @@ function gearCandidates(state, types, levels) {
         // +0 and every level the market lists
         const listed = Object.keys(marketAPI.marketData?.[itemHrid] || {}).map(Number);
         for (const enhancementLevel of new Set([0, ...listed])) {
-            const quote = quotePiece(state, itemHrid, enhancementLevel, detail);
+            const quote = quotePiece(itemHrid, enhancementLevel, detail, isIronCow(state));
             // Without a market an Iron Cow is offered only what a shop has
             if (!quote && (enhancementLevel > 0 || isIronCow(state))) continue;
             const candidate = { itemHrid, enhancementLevel, slot, requires, quote };
@@ -449,8 +449,30 @@ function dominates(other, candidate) {
     return !equal || pieceKey(other) < pieceKey(candidate);
 }
 
-function gearPurchases(state, types, levels) {
-    const all = gearCandidates(state, types, levels);
+/** A piece's bill, from {@link quotePiece} */
+function pieceCost(itemHrid, enhancementLevel, quote) {
+    if (!quote) return { coins: null, known: false, lines: [] };
+    const { coins, side } = quote;
+    const thin = side === 'market' && isThin(itemHrid, enhancementLevel);
+    return { coins, known: true, lines: [{ itemHrid, enhancementLevel, count: 1, unitPrice: coins, side, thin }] };
+}
+
+/**
+ * What a piece on offer costs at the prices in force, under the rules it was offered by: `known: false` when nobody
+ * sells one at them.
+ * @param {{itemHrid: string, enhancementLevel: number}} piece
+ * @returns {Object} A purchase's `cost`
+ */
+export function gearCost({ itemHrid, enhancementLevel = 0 }) {
+    const detail = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
+    return pieceCost(itemHrid, enhancementLevel, detail ? quotePiece(itemHrid, enhancementLevel, detail) : null);
+}
+
+const gearId = ({ itemHrid, enhancementLevel }) => `gear:${itemHrid}:${enhancementLevel}`;
+
+function gearPurchases(state, types, levels, excluded) {
+    // Taken out first: what an unwanted piece beats is then on offer in its place
+    const all = gearCandidates(state, types, levels).filter((candidate) => !excluded.has(gearId(candidate)));
     const kept = all.filter((candidate) => !all.some((other) => dominates(other, candidate)));
 
     return kept.map((candidate) => {
@@ -466,25 +488,8 @@ function gearPurchases(state, types, levels) {
         // Another candidate bought first is what would be worn by then
         for (const other of kept) if (other.slot === slot) add(other);
 
-        const cost = quote
-            ? {
-                  coins: quote.coins,
-                  known: true,
-                  lines: [
-                      {
-                          itemHrid,
-                          enhancementLevel,
-                          count: 1,
-                          unitPrice: quote.coins,
-                          side: quote.side,
-                          thin: quote.side === 'market' && isThin(itemHrid, enhancementLevel),
-                      },
-                  ],
-              }
-            : { coins: null, known: false, lines: [] };
-
         return {
-            id: `gear:${itemHrid}:${enhancementLevel}`,
+            id: gearId(candidate),
             kind: 'gear',
             itemHrid,
             enhancementLevel,
@@ -492,7 +497,7 @@ function gearPurchases(state, types, levels) {
             wearers,
             requires,
             after: null,
-            cost,
+            cost: pieceCost(itemHrid, enhancementLevel, quote),
             replaces: [...replaces.values()].map((piece) => ({
                 itemHrid: piece.itemHrid,
                 enhancementLevel: piece.enhancementLevel || 0,
@@ -527,7 +532,7 @@ function roomCost(state, materials) {
     return { coins, known: true, lines };
 }
 
-function roomPurchases(state, types) {
+function roomPurchases(state, types, excluded) {
     const rooms = dataManager.getInitClientData()?.houseRoomDetailMap || {};
     const skills = new Set(types.map((type) => skillHridOf(plannedSkillOf(type))));
     const out = [];
@@ -539,6 +544,8 @@ function roomPurchases(state, types) {
             const materials = detail.upgradeCostsMap?.[toLevel];
             if (!materials) break;
             const id = `room:${roomHrid}:${toLevel}`;
+            // The levels after it need it
+            if (excluded.has(id)) break;
             out.push({
                 id,
                 kind: 'room',
@@ -575,16 +582,18 @@ function offerable(state, purchase) {
  *
  * @param {AccountState} state - With its schedule set; no share, no purchases
  * @param {number} horizonHours
+ * @param {Object} [options]
+ * @param {Set<string>} [options.excluded] - Ids of what the player does not want: left out, and beating nothing
  * @returns {import('../../utils/account-state.js').Purchase[]} Sorted by id
  * @throws {Error} With `problem: 'character'` for a state of another character
  */
-export function skillingPurchases(state, horizonHours) {
+export function skillingPurchases(state, horizonHours, { excluded = new Set() } = {}) {
     assertLiveCharacter(state);
     const types = scheduledTypes(state);
     if (!types.length || !dataManager.getInitClientData()?.itemDetailMap) return [];
     const levels = reachableLevels(state, types, Math.max(0, horizonHours || 0), {});
 
-    return [...gearPurchases(state, types, levels), ...roomPurchases(state, types)]
+    return [...gearPurchases(state, types, levels, excluded), ...roomPurchases(state, types, excluded)]
         .filter((purchase) => offerable(state, purchase))
         .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
