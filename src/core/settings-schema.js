@@ -3778,6 +3778,18 @@ export const settingsGroups = {
                 help: 'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms besides the chest, or none. One on the way out is always opened. Also in the labyrinth toolbar gear panel',
                 requires: 'labyrinthClearRate',
             },
+            labyrinthPathOrder: {
+                id: 'labyrinthPathOrder',
+                label: 'Labyrinth: Order Next takes the path in',
+                type: 'select',
+                default: 'exit',
+                options: [
+                    { value: 'exit', label: 'Way out first' },
+                    { value: 'chests', label: 'Chests first' },
+                ],
+                help: 'What Next takes first on the drawn path: the way to the exit and then the chests, or the nearest chests and then the rest of the way out, the exit last. The path itself stays the same. Also in the labyrinth toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
             labyrinthBeaconCount: {
                 id: 'labyrinthBeaconCount',
                 label: 'Labyrinth: Beacon plan count',

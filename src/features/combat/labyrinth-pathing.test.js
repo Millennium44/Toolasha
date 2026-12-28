@@ -838,6 +838,107 @@ describe('orderRouteFromStart', () => {
     });
 });
 
+describe('orderRouteFromStart with the chests first', () => {
+    // E = entrance, S = cleared, T = chest, F = exit, . = room, # = wall
+    const grid = (rows) => {
+        const at = {
+            E: { isEntrance: true, cleared: true },
+            S: { cleared: true },
+            T: { isTreasure: true },
+            F: { isExit: true },
+        };
+        const tiles = [...rows.join('')].map((ch) => (ch === '#' ? null : { cleared: false, ...at[ch] }));
+        return { tiles, cols: rows[0].length };
+    };
+    const all = (tiles) => tiles.map((_, i) => i).filter((i) => tiles[i] && !tiles[i].isEntrance);
+    const order = ({ tiles, cols }, { route = all(tiles), start = 0, detour = null, first = 'chests' } = {}) =>
+        orderRouteFromStart(tiles, cols, route, start, detour, first);
+
+    test('the nearest chest and what leads to it, the next chest, the rest of the way out, the exit last', () => {
+        // The way out runs along the top; a chest hangs one room below its start, another two below its middle
+        const floor = grid(['E...F', '.#.##', 'T#.##', '##T##']);
+        const detour = new Set([5, 10, 7, 12, 17]);
+        expect(order(floor, { detour })).toEqual([5, 10, 1, 2, 7, 12, 17, 3, 4]);
+        // As before without the choice
+        expect(order(floor, { detour, first: 'exit' }).slice(0, 4)).toEqual([1, 2, 3, 4]);
+        expect(orderRouteFromStart(floor.tiles, 5, all(floor.tiles), 0, detour).slice(0, 4)).toEqual([1, 2, 3, 4]);
+    });
+
+    test('a cleared room on the way costs nothing, so the chest behind it is the nearer one', () => {
+        // Right: one room still to enter and two cleared ones. Below: two rooms still to enter
+        const floor = grid(['E.SST', '.####', '.####', 'T####']);
+        expect(order(floor).slice(0, 4)).toEqual([1, 2, 3, 4]);
+    });
+
+    test('the chest being opened now is taken as it is', () => {
+        const floor = grid(['ET.T.F']);
+        expect(order(floor, { start: 1 })).toEqual([1, 2, 3, 4, 5]);
+        expect(order(floor, { start: 3 })).toHaveLength(5);
+    });
+
+    test('a chest only the exit leads to waits until the others are taken', () => {
+        const floor = grid(['E.FT', '.###', '.###', '.###', 'T###']);
+        expect(order(floor)).toEqual([4, 8, 12, 16, 1, 2, 3]);
+    });
+
+    test('with no chest on the route the exit still comes last', () => {
+        const floor = grid(['E.F', '..#']);
+        expect(order(floor)).toEqual([1, 3, 4, 2]);
+    });
+
+    test('either order takes the same rooms, each one beside ground when its turn comes', () => {
+        let seed = 31;
+        const rnd = () => {
+            seed = (seed * 48271) % 2147483647;
+            return seed / 2147483647;
+        };
+        let differ = 0;
+        for (let k = 0; k < 300; k++) {
+            const tiles = Array.from({ length: 49 }, (_, i) => ({
+                cleared: i === 0 || rnd() < 0.15,
+                isEntrance: i === 0,
+                isExit: i === 48,
+                isTreasure: i > 0 && i < 48 && rnd() < 0.12,
+                needsShroud: i > 0 && i < 48 && rnd() < 0.3,
+                seconds: 10 + rnd() * 100,
+            }));
+            tiles[48].cleared = false;
+            const path = computeLabyrinthPath(tiles, 7);
+            const detour = new Set([...path.route].filter((i) => !path.exitRoute.has(i)));
+            const start = k % 3 ? 0 : [...path.route][k % path.route.size];
+            const ways = ['exit', 'chests'].map((first) =>
+                orderRouteFromStart(tiles, 7, path.route, start, detour, first)
+            );
+            const beside = (i) =>
+                [i % 7 && i - 1, i % 7 < 6 && i + 1, i - 7, i + 7].filter((v) => v !== false && tiles[v]);
+            for (const way of ways) {
+                expect([...way].sort((a, b) => a - b)).toEqual([...path.route].sort((a, b) => a - b));
+                const ground = new Set();
+                const grow = (i) => {
+                    if (ground.has(i)) return;
+                    ground.add(i);
+                    for (const v of beside(i)) if (tiles[v].cleared) grow(v);
+                };
+                grow(0);
+                grow(start);
+                for (const i of way) {
+                    expect({ k, i, ok: ground.has(i) || beside(i).some((v) => ground.has(v)) }).toEqual({
+                        k,
+                        i,
+                        ok: true,
+                    });
+                    grow(i);
+                }
+            }
+            if (ways[0].join() !== ways[1].join()) differ++;
+            const left = ways[1].slice(ways[1].indexOf(48) + 1);
+            // Nothing is left for after the exit but what lies behind it
+            if (path.target === 48 && !left.some((i) => tiles[i].isTreasure)) expect(left).toEqual([]);
+        }
+        expect(differ).toBeGreaterThan(100);
+    });
+});
+
 describe('computeBeaconPlan', () => {
     const manhattan = (a, b, cols) =>
         Math.abs((a % cols) - (b % cols)) + Math.abs(Math.floor(a / cols) - Math.floor(b / cols));

@@ -291,6 +291,7 @@ function nextSettings(info, ledger) {
         unknownMode: config.getSettingValue('labyrinthPathUnknownMode', 'shroud'),
         pathTieBreak: oneOf(config.getSettingValue('labyrinthPathTieBreak', 'time'), ['time', 'reveals']),
         pathChests: oneOf(config.getSettingValue('labyrinthPathChests', 'all'), ['all', 'near', 'none']),
+        pathOrder: oneOf(config.getSettingValue('labyrinthPathOrder', 'exit'), ['exit', 'chests']),
         beaconCount: Number(config.getSettingValue('labyrinthBeaconCount', 0)) || 0,
         usualBeacons: usual,
         beaconPlanFor: Number(config.getSettingValue('labyrinthBeaconPlanFor', 0)) || 0,

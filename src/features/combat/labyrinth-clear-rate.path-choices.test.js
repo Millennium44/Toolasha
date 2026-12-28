@@ -64,6 +64,7 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({ default: { isLoaded: () => false, getPrice: () => null } }));
 
 const { default: labyrinthClearRate } = await import('./labyrinth-clear-rate.js');
+const { describeRouteStep } = await import('./labyrinth-path-stepper.js');
 
 const FLOOR = 5;
 const q = (suffix) => document.querySelector(`.mwi-labyrinth-tile-controls-${suffix}`);
@@ -342,6 +343,109 @@ describe('Chests', () => {
         mount(floor());
         pick(SUFFIX, 'none');
         expect(settings.map.get('labyrinthPathChests')).toBe('none');
+        expect(run).not.toHaveBeenCalled();
+    });
+});
+
+describe('Order', () => {
+    const SUFFIX = 'path-order';
+    /** The way out along the top and down the right; a chest three rooms down the left */
+    const floor = () => {
+        const bar = () => fight(UNCLEARABLE);
+        return [
+            [cleared(), fight(10), fight(10), fight(10)],
+            [fight(10), bar(), bar(), fight(10)],
+            [fight(10), bar(), bar(), fight(10)],
+            [{ roomType: '/labyrinth_room_types/treasure' }, bar(), bar(), null],
+        ];
+    };
+    const OUT = [1, 2, 3, 7, 11, 15];
+    const CHEST = [4, 8, 12];
+    const route = () => labyrinthClearRate._shroudStepPlan.route;
+
+    /** What Next would queue on the drawn route, by the game's own rule for a room it takes */
+    const press = (queue, cap = 20) => {
+        const roomData = labyrinthClearRate.roomData;
+        const panel = {
+            state: { supplyMode: null },
+            props: {
+                characterLabyrinth: {
+                    roomData,
+                    currentFloor: FLOOR,
+                    pathData: JSON.stringify(queue.map((i) => ({ x: i % 4, y: Math.floor(i / 4) }))),
+                },
+                characterInfo: { labyrinthPathCap: cap },
+                updateLabyrinthPathHandler: () => {},
+            },
+            isRoomPathable: (x, y, lab, path) =>
+                [
+                    [x - 1, y],
+                    [x + 1, y],
+                    [x, y - 1],
+                    [x, y + 1],
+                ].some(([a, b]) => lab.roomData[b]?.[a]?.isCleared || path.some((r) => r.x === a && r.y === b)),
+        };
+        return describeRouteStep({ plan: labyrinthClearRate._shroudStepPlan, panel, characterId: 'me' });
+    };
+    /** Press Next until the whole route is queued */
+    const pressAll = (queue = []) => {
+        for (let step = press(queue); step.code !== 'queued'; step = press(queue)) {
+            expect(step).toMatchObject({ action: 'path', code: 'ready' });
+            queue.push(step.idx);
+        }
+        return queue;
+    };
+
+    test('is the way out first until chosen otherwise, and a change only reorders the rooms', async () => {
+        mount(floor());
+        expect(q(SUFFIX).value).toBe('exit');
+        expect([...q(SUFFIX).options].map((o) => [o.value, o.textContent])).toEqual([
+            ['exit', 'Order: Way out first'],
+            ['chests', 'Order: Chests first'],
+        ]);
+        await labyrinthClearRate.runPathCalculation();
+        expect(route()).toEqual([...OUT, ...CHEST]);
+        const rooms = drawn();
+        const status = q('status').textContent;
+        run.mockClear();
+
+        pick(SUFFIX, 'chests');
+        await settled();
+        expect(settings.map.get('labyrinthPathOrder')).toBe('chests');
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(route()).toEqual([...CHEST, ...OUT]);
+        expect(drawn()).toEqual(rooms);
+        expect(q('status').textContent).toBe(status);
+        expect(pressAll()).toEqual([...CHEST, ...OUT]);
+    });
+
+    test('changed with rooms already in the queue, no room is queued twice and the game takes each', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        const queue = [press([]).idx];
+        queue.push(press(queue).idx);
+        expect(queue).toEqual([1, 2]);
+
+        pick(SUFFIX, 'chests');
+        await settled();
+        expect(press(queue).idx).toBe(4);
+        queue.push(4);
+
+        // And back again, half way to the chest
+        pick(SUFFIX, 'exit');
+        await settled();
+        expect(press(queue).idx).toBe(3);
+        pick(SUFFIX, 'chests');
+        await settled();
+        pressAll(queue);
+        expect(queue).toEqual([1, 2, 4, 8, 12, 3, 7, 11, 15]);
+        expect(new Set(queue).size).toBe(queue.length);
+    });
+
+    test('with no route on screen it is only saved', () => {
+        mount(floor());
+        pick(SUFFIX, 'chests');
+        expect(settings.map.get('labyrinthPathOrder')).toBe('chests');
         expect(run).not.toHaveBeenCalled();
     });
 });

@@ -255,6 +255,17 @@ const PATH_CHOICES = [
             ['none', 'Chests: None'],
         ],
     },
+    {
+        suffix: 'path-order',
+        settingId: 'labyrinthPathOrder',
+        title:
+            'What Next takes first on the drawn route: the way to the exit and then the chests, or the nearest chests ' +
+            'and then the rest of the way out. The route itself stays the same',
+        choices: [
+            ['exit', 'Order: Way out first'],
+            ['chests', 'Order: Chests first'],
+        ],
+    },
 ];
 /** A path choice's setting; the default when what is stored is none of its values */
 const pathChoiceValue = ({ settingId, choices }) => {
@@ -447,8 +458,8 @@ class LabyrinthClearRate {
 
     /** What the player chose about the route, as the planner takes it */
     readPathChoices() {
-        const [tieBreak, chests] = PATH_CHOICES.map(pathChoiceValue);
-        return { tieBreak, chests };
+        const [tieBreak, chests, order] = PATH_CHOICES.map(pathChoiceValue);
+        return { tieBreak, chests, order };
     }
 
     /**
@@ -4303,7 +4314,7 @@ class LabyrinthClearRate {
             return select;
         };
 
-        // What Path does with routes that cost the same; any change redraws a route on the map
+        // What Path goes for and in which order; any change redraws a route on the map
         const pathGroup = panelGroup('path-settings', 'Path');
         for (const choice of PATH_CHOICES) {
             const select = bareSelect(choice.suffix, choice.title, choice.choices);
@@ -4442,9 +4453,9 @@ class LabyrinthClearRate {
     storeShroudStepPlan(cols, indexes, route = indexes, exit = null) {
         this._shroudStepPlan = {
             order: new Map([...route].map((idx, n) => [idx, n])),
-            // Every room of the route in walking order: what the Route step queues, one room per press. The
-            // walking order already takes the exit as soon as it can (clearing it does not leave the floor, so the
-            // chests can follow it; maintainer 2026-12-05).
+            // Every room of the route in walking order: what the Route step queues, one room per press. Unless the
+            // player wants the chests first, it already takes the exit as soon as it can (clearing it does not leave
+            // the floor, so the chests can follow it; maintainer 2026-12-05).
             route: [...route],
             // The game sends no room data for the exit until it is reached; it is still a known room
             exit: Number.isInteger(exit) ? exit : null,
@@ -6945,9 +6956,10 @@ class LabyrinthClearRate {
 
             // The plan the Shroud step button carries out: exactly the rooms the planner counted as shrouds,
             // in the order Next queues them (the route set itself starts at the exit)
-            // The way to the exit goes before the chest detours (the chest rooms and the rooms that only serve them)
+            // The way to the exit goes before the chest detours (the chest rooms and the rooms that only serve them),
+            // unless the player wants the chests first
             const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-            const walkOrder = orderRouteFromStart(tiles, cols, path.route, standingIn, detour);
+            const walkOrder = orderRouteFromStart(tiles, cols, path.route, standingIn, detour, choices.order);
             this.storeShroudStepPlan(
                 cols,
                 walkOrder.filter((idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance),

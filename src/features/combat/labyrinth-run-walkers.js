@@ -75,6 +75,7 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
  * @property {'shroud'|'clearable'|'avoid'} [unknownMode='shroud'] - How a room not revealed yet is counted
  * @property {'time'|'reveals'} [pathTieBreak='time'] - What settles two routes that cost and collect the same
  * @property {'all'|'near'|'none'} [pathChests='all'] - Which chests the route goes for
+ * @property {'exit'|'chests'} [pathOrder='exit'] - Whether the way out or the chests are taken first
  * @property {number} [beaconCount=0] - Beacons to place on each floor; 0 is the fewest that open a way
  * @property {Object<number, number>} [usualBeacons] - By floor, the player's usual count, used while `beaconCount` is 0
  * @property {number} [beaconPlanFor=0] - Beacons planned for a whole floor; 0 is the count
@@ -301,6 +302,7 @@ function readSettings(settings, floor) {
         base: settings ?? {},
         unknownMode: settings?.unknownMode ?? 'shroud',
         path: { tieBreak: settings?.pathTieBreak ?? 'time', chests: settings?.pathChests ?? 'all' },
+        order: settings?.pathOrder ?? 'exit',
         count: whole(settings?.beaconCount, 0, MAX_BEACON_COUNT),
         usual: usual > 0 ? Math.floor(usual) : null,
         planFor: whole(settings?.beaconPlanFor, 0, BEACON_PLAN_FOR_MAX),
@@ -377,7 +379,7 @@ function refreshRoute(ctx, notes, skipping) {
         return;
     }
     const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour);
+    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour, opts.order);
     drawn.shrouds = drawn.order.filter(
         (idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance
     );
@@ -664,7 +666,8 @@ function decideNext(ctx, notes) {
 }
 
 /**
- * The Next button's step: light the way with beacons, then the route to the exit, the exit, and the chest branches. Only the
+ * The Next button's step: light the way with beacons, then the route to the exit, the exit, and the chest branches (the
+ * chests before the way out with `pathOrder` 'chests'). Only the
  * route's own next room is shrouded; a hidden room that needs a shroud gets a beacon or a wait. A returned step is taken
  * to be carried out.
  * @param {WalkState} state

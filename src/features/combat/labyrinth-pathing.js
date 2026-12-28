@@ -1250,15 +1250,20 @@ export function computeApproachPath(tiles, cols, route, startIdx = LABYRINTH_ENT
  * the exit room itself is taken the moment it touches that ground: clearing it does not leave the floor, so the
  * chests can follow it. A room no growth reaches keeps its place at the end, in route order.
  *
+ * With `first` 'chests' the chests come first instead: the nearest one by rooms still to enter, after the planned rooms
+ * that lead to it, then the next from there. What is left of the way out follows, and the exit is last. A chest that can
+ * only be reached through the exit waits until the others are taken.
+ *
  * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
  * @param {number} cols - Grid width
  * @param {Set<number>|Iterable<number>} route - The planned rooms
  * @param {number} [startIdx] - Where you are standing, counted as ground too (it is in the game's path head);
  *   the entrance when missing or off the grid
  * @param {Set<number>|null} [detour] - Rooms that only serve a chest (the route less the exit line); none when null
+ * @param {'exit'|'chests'} [first='exit'] - What is taken first, the way out or the chests
  * @returns {number[]} Every room of `route`, in the order to queue them
  */
-export function orderRouteFromStart(tiles, cols, route, startIdx = LABYRINTH_ENTRANCE, detour = null) {
+export function orderRouteFromStart(tiles, cols, route, startIdx = LABYRINTH_ENTRANCE, detour = null, first = 'exit') {
     const list = [...(route || [])];
     const n = Array.isArray(tiles) ? tiles.length : 0;
     if (list.length < 2 || !n || !cols) return list;
@@ -1313,9 +1318,56 @@ export function orderRouteFromStart(tiles, cols, route, startIdx = LABYRINTH_ENT
     const far = (idx) => (dist[idx] === Infinity ? Number.MAX_SAFE_INTEGER : dist[idx]);
     // The exit as soon as it can be taken: clearing it no longer leaves the floor (leaving is a separate choice,
     // maintainer 2026-12-05), so it goes before the chests. A detour room only when no room on the way out can be taken
-    const rank = (idx) => (tiles[idx]?.isExit ? -1 : detour?.has(idx) ? 1 : 0);
+    const rank = (idx) => {
+        if (first === 'chests') return tiles[idx]?.isExit ? 1 : 0;
+        return tiles[idx]?.isExit ? -1 : detour?.has(idx) ? 1 : 0;
+    };
     const left = list.map((idx, order) => ({ idx, order }));
     const out = [];
+    const take = (at) => {
+        const [taken] = left.splice(at, 1);
+        // A cleared island beside the room just taken joins the ground with it
+        spread(taken.idx);
+        out.push(taken.idx);
+    };
+    /** The rooms still to take on the way to the nearest chest left, in order, the chest last; null with none left */
+    const toNearestChest = () => {
+        const waiting = new Set(left.map((e) => e.idx));
+        // The exit weighs more than every other room, so it is only walked through when nothing else leads there
+        const weight = (idx) => (!waiting.has(idx) || tiles[idx]?.cleared ? 0 : tiles[idx]?.isExit ? n : 1);
+        const cost = new Map();
+        const back = new Map();
+        const open = [];
+        for (let idx = 0; idx < n; idx++) {
+            if (!reached[idx]) continue;
+            cost.set(idx, 0);
+            open.push(idx);
+        }
+        while (open.length) {
+            let at = 0;
+            for (let i = 1; i < open.length; i++) if (cost.get(open[i]) < cost.get(open[at])) at = i;
+            const [cur] = open.splice(at, 1);
+            if (waiting.has(cur) && tiles[cur]?.isTreasure && !tiles[cur].cleared) {
+                // The chest is on the way even when it is ground already (the room being opened now)
+                const way = [cur];
+                for (let idx = back.get(cur); idx !== undefined && !reached[idx]; idx = back.get(idx)) way.push(idx);
+                return way.reverse().filter((idx) => waiting.has(idx));
+            }
+            for (const nb of neighborsOf(cur)) {
+                const next = cost.get(cur) + weight(nb);
+                if (!walkable(nb) || (cost.get(nb) ?? Infinity) <= next) continue;
+                cost.set(nb, next);
+                back.set(nb, cur);
+                open.push(nb);
+            }
+        }
+        return null;
+    };
+    if (first === 'chests') {
+        for (let way = toNearestChest(); way; way = toNearestChest()) {
+            for (const idx of way) take(left.findIndex((e) => e.idx === idx));
+        }
+    }
     while (left.length) {
         let best = -1;
         for (let i = 0; i < left.length; i++) {
@@ -1330,10 +1382,7 @@ export function orderRouteFromStart(tiles, cols, route, startIdx = LABYRINTH_ENT
             if (by < 0) best = i;
         }
         if (best < 0) break;
-        const [taken] = left.splice(best, 1);
-        // A cleared island beside the room just taken joins the ground with it
-        spread(taken.idx);
-        out.push(taken.idx);
+        take(best);
     }
     return out.concat(left.map((e) => e.idx));
 }

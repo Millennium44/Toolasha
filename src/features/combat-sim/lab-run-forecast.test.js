@@ -745,6 +745,10 @@ describe('loadouts', () => {
         expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time', pathChests: 'all' });
         game.settings = { ...game.settings, labyrinthPathTieBreak: 'reveals', labyrinthPathChests: 'near' };
         expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'reveals', pathChests: 'near' });
+        game.settings = { ...game.settings, labyrinthPathOrder: 'chests' };
+        expect((await readForecastInputs()).inputs.next.pathOrder).toBe('chests');
+        game.settings = { ...game.settings, labyrinthPathOrder: 'x' };
+        expect((await readForecastInputs()).inputs.next.pathOrder).toBe('exit');
         // A value that is no choice reads as the default
         game.settings = { ...game.settings, labyrinthPathTieBreak: 'x', labyrinthPathChests: 'x' };
         expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time', pathChests: 'all' });

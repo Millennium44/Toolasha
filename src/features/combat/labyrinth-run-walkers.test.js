@@ -686,6 +686,20 @@ describe('nextStep and the chests', () => {
     });
 });
 
+describe('nextStep and the order', () => {
+    test('queues the way out first, or the chests, over the same rooms', () => {
+        const floor = draw(`x s s
+                            s u s
+                            t u d`);
+        const settings = { ...NEXT, unknownMode: 'shroud' };
+        const orderOf = (pathOrder) => nextStep(floor, { ...settings, pathOrder }).notes.route.order;
+        expect(orderOf(undefined)).toEqual([1, 2, 5, 8, 3, 6]);
+        expect(orderOf('chests')).toEqual([3, 6, 1, 2, 5, 8]);
+        expect(nextStep(floor, settings)).toMatchObject({ action: 'enter', idx: 1 });
+        expect(nextStep(floor, { ...settings, pathOrder: 'chests' })).toMatchObject({ action: 'enter', idx: 3 });
+    });
+});
+
 describe('nextStep against recorded presses', () => {
     /** Presses the walker answers differently, each with its reason */
     const MISSES = [
