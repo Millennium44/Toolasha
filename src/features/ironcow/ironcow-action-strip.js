@@ -2,9 +2,12 @@
  * The Iron Bell cycle on the action bar.
  *
  * While a leg of the Iron Bell loop is the running action (the Star Fruit forage, its decompose,
- * or the essence's coinify), a few lines under the game's action bar say what the panel would:
+ * or the essence's coinify), a line under the game's action bar says what the panel would:
  * how many bells the coins on hand buy without starving the queue, what is left of the queued
  * cycle and when it ends, what it earns by then, and where the gold runs out if it does.
+ *
+ * One line shows. The rest is its hover text (a tap shows and hides it where nothing hovers), marked
+ * with ⓘ. A warning, a line in the warning color that the player has to act on, is never folded away.
  *
  * Shown only to an Iron Cow character, only while Iron Bell Farming is on (this is started and
  * stopped by the panel's own feature lifetime), and only while a loop leg is running. Every number
@@ -17,6 +20,7 @@ import domObserver from '../../core/dom-observer.js';
 import { formatDateTime, formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
+import { lacksHover } from '../../utils/mobile.js';
 import { isIronCowMode, readCharacterState } from './ironcow-plan.js';
 import { resolveLoopItems } from './loop-items.js';
 import { cowbellPricing } from './starfruit-loop.js';
@@ -204,10 +208,27 @@ export function stripLines() {
     return lines;
 }
 
+/**
+ * Which lines of the strip show and which fold under the one that does.
+ * @param {Array<{text: string, color: string, title: string}>} lines - From stripLines
+ * @returns {{shown: Array<Object>, lead: Object|null, folded: Array<Object>}} `lead` is the shown line
+ *     that carries the folded ones: the first that is not a warning
+ */
+export function foldLines(lines) {
+    const lead = lines.find((line) => line.color !== COLORS.warn) || null;
+    return {
+        shown: lines.filter((line) => line === lead || line.color === COLORS.warn),
+        lead,
+        folded: lines.filter((line) => line !== lead && line.color !== COLORS.warn),
+    };
+}
+
 class IronBellStrip {
     constructor() {
         this.node = null;
         this.active = false;
+        /** Whether a tap has opened the folded lines */
+        this.expanded = false;
         this._timer = null;
         this._tick = null;
         this._schedule = () => {
@@ -244,6 +265,7 @@ class IronBellStrip {
         clearInterval(this._tick);
         this._timer = null;
         this._tick = null;
+        this.expanded = false;
         this._removeNode();
     }
 
@@ -278,15 +300,41 @@ class IronBellStrip {
             this.node.style.cssText = 'font-size: 0.85em; line-height: 1.4; text-align: left; white-space: pre-wrap;';
         }
         if (anchor.nextSibling !== this.node) anchor.parentNode.insertBefore(this.node, anchor.nextSibling);
-        this.node.replaceChildren(
-            ...lines.map(({ text, color, title }) => {
-                const row = document.createElement('div');
-                row.textContent = text;
-                row.style.color = color;
-                if (title) row.title = title;
-                return row;
-            })
-        );
+        const { shown, lead, folded } = foldLines(lines);
+        const touch = lacksHover();
+        const rows = [];
+        for (const line of shown) {
+            const row = this._row(line);
+            rows.push(row);
+            if (line !== lead || !folded.length) continue;
+            row.textContent = `${line.text} ⓘ`;
+            row.title = [line, ...folded]
+                .map((each) => (each === line ? each.title : `${each.text}\n${each.title}`))
+                .filter(Boolean)
+                .join('\n\n');
+            row.style.cursor = touch ? 'pointer' : 'help';
+            if (!touch) continue;
+            row.setAttribute('role', 'button');
+            row.setAttribute('aria-expanded', String(this.expanded));
+            row.addEventListener('click', () => {
+                this.expanded = !this.expanded;
+                this.render();
+            });
+            if (this.expanded) rows.push(...folded.map((each) => this._row(each)));
+        }
+        this.node.replaceChildren(...rows);
+    }
+
+    /**
+     * @param {{text: string, color: string, title: string}} line - One line of the strip
+     * @returns {HTMLDivElement}
+     */
+    _row({ text, color, title }) {
+        const row = document.createElement('div');
+        row.textContent = text;
+        row.style.color = color;
+        if (title) row.title = title;
+        return row;
     }
 }
 
