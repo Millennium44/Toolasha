@@ -1164,6 +1164,7 @@ class CraftingPlanWalk {
 
     /** @private */
     _removeStrip() {
+        document.documentElement?.removeAttribute('data-mwi-walk-buying');
         // Listeners (drag, resize, z-order) go with the bar
         this._stripCleanup?.();
         this._stripCleanup = null;
@@ -1173,6 +1174,10 @@ class CraftingPlanWalk {
     /** @private */
     _render() {
         if (typeof document === 'undefined') return;
+
+        // Other rows with a Next of their own step aside while this walk is buying
+        const buying = this.active && this.steps[this.index]?.kind === 'buy';
+        document.documentElement?.toggleAttribute('data-mwi-walk-buying', Boolean(buying));
 
         if (!this.active) {
             if (!this.message) {
