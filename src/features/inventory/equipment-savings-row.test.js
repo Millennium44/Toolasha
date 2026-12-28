@@ -1242,12 +1242,13 @@ describe('the combat income is priced once, not once per part of the tile', () =
         expect(calls).toBe(1);
     });
 
-    test('a price update prices it again and the figure follows', () => {
+    test('a price update prices it again and the figure follows', async () => {
         draw();
         daily = 130_000_000;
         game.priceListeners.forEach((handler) => handler());
         draw();
-        expect(calls).toBe(2);
+        // The tile prices it over the next tasks
+        await vi.waitFor(() => expect(calls).toBe(2));
         expect(incomePerDay()).toBe(130_000_000);
     });
 
