@@ -13,6 +13,7 @@ After picking a loadout and pressing Reset to Me, the Loadout box kept naming th
 ### Best build for this fight
 
 At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
+
 ### Notices, Build Score and popups
 
 - The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
