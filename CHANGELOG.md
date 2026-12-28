@@ -6,10 +6,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Coffees last through a death in the Combat Sim
-
-A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
-
 ### Prices are the real offers, with price checks as a switch
 
 While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
@@ -20,6 +16,10 @@ While the game's price ranges are off, a few cheap sales could make Toollennium 
 ### The own use line says what an hour of crafting saves
 
 When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
+
+### Coffees last through a death in the Combat Sim
+
+A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
 ### Abundance in luck figures
 

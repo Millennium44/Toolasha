@@ -66,6 +66,9 @@ vi.mock('./profit-display.js', () => ({
 }));
 
 const { default: actionFilter } = await import('./action-filter.js');
+// A module it imports may follow the settings for as long as the page lives (market-values.js does)
+const pageLong = [...settingsLoadedListeners];
+const addedListeners = () => settingsLoadedListeners.filter((callback) => !pageLong.includes(callback));
 
 describe('cleanup unregisters the config listeners it registered', () => {
     afterEach(() => {
@@ -85,6 +88,6 @@ describe('cleanup unregisters the config listeners it registered', () => {
 
         expect(settingListeners.profitCalc_pricingMode).toHaveLength(1);
         expect(settingListeners.profitCalc_craftUpgradeItems).toHaveLength(1);
-        expect(settingsLoadedListeners).toHaveLength(1);
+        expect(addedListeners()).toHaveLength(1);
     });
 });
