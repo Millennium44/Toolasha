@@ -1221,12 +1221,27 @@ describe('own-use make vs buy', () => {
 
     test('the line carries the saving and the percent of the price avoided', () => {
         expect(ownUseLine(ownUseCompare(data())).text).toBe(
-            'Own use: make ≈40.0K vs buy 50.0K (ask) — make saves 10.0K (20%)'
+            'Own use: make ≈40.0K vs buy 50.0K (ask) — make saves 10.0K (20%), 1.0M/hr'
         );
         // Buying at 50K instead of making at 80K avoids the 80K — the saving
         // is measured against what the cheaper choice spares you
         const buyingWins = ownUseCompare(data({ materialCostPerHour: 7_500_000 }));
         expect(ownUseLine(buyingWins).text).toContain('saves 30.0K (38%)');
+    });
+
+    test('the hourly figure is the saving over the whole hourly output, Gourmet and efficiency included', () => {
+        // Their charm: 531.8K saved on each of about 723 an hour
+        const charm = ownUseCompare(
+            data({
+                totalItemsPerHour: 723.4,
+                materialCostPerHour: 723.4 * 3_600_000,
+                totalTeaCostPerHour: 0,
+                itemPrice: { ask: 4_131_800, bid: 3_360_000 },
+            })
+        );
+        expect(ownUseLine(charm).text).toMatch(/make saves 531\.8K \(13%\), 384\.7M\/hr$/);
+        // Buying takes no time at the bench, so it has no hourly side
+        expect(ownUseLine(ownUseCompare(data({ materialCostPerHour: 7_500_000 }))).text).not.toContain('/hr');
     });
 
     test('a line where the bench wins names making and takes the profit color', () => {
@@ -1259,7 +1274,7 @@ describe('own-use make vs buy', () => {
 
     test('the bid basis still qualifies the buy figure on a directed line', () => {
         const line = ownUseLine(ownUseCompare(data({ pricingMode: 'optimistic' })));
-        expect(line.text).toBe('Own use: make ≈40.0K vs buy 45.0K (bid) — make saves 5.0K (11%)');
+        expect(line.text).toBe('Own use: make ≈40.0K vs buy 45.0K (bid) — make saves 5.0K (11%), 500.0K/hr');
         expect(line.color).toBe('#0f0');
         const buyWins = ownUseLine(ownUseCompare(data({ pricingMode: 'optimistic', materialCostPerHour: 7_500_000 })));
         expect(buyWins.text).toBe('Own use: make ≈80.0K vs buy 45.0K (bid) — buy saves 35.0K (44%)');
