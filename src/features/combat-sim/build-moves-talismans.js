@@ -41,8 +41,9 @@ const coveredBy = (record, lines) =>
  * Which lists of talismans a character can wear.
  *
  * A record that is in the build searched from may be covered by an owned talisman with the same lines at higher
- * grades (grades lowered on Configure are still the player's talisman), once for each such record. Any other record
- * needs an owned talisman with exactly its lines. A line with a `share` (the Upgrade tab's average rolls) is nobody's.
+ * grades (grades lowered on Configure are still the player's talisman): only as many such records as the build holds
+ * beyond the owned talismans with exactly those lines. Any other record needs an owned talisman with exactly its
+ * lines. A line with a `share` (the Upgrade tab's average rolls) is nobody's.
  *
  * @param {Array<Object>|null|undefined} startTalismans - The build searched from
  * @param {Array<Object>|null|undefined} owned - `dataManager.getCharacterTalismans()`, both types
@@ -50,7 +51,15 @@ const coveredBy = (record, lines) =>
  */
 export function createTalismanOwnership(startTalismans, owned) {
     const pieces = lined(owned).map((t) => ({ sig: lineSignature(t.modifiers), modifiers: t.modifiers }));
-    const starts = lined(startTalismans);
+    // The starting records that no owned talisman matches exactly: only these may be covered by a better one
+    const exactLeft = new Map();
+    for (const { sig } of pieces) exactLeft.set(sig, (exactLeft.get(sig) || 0) + 1);
+    const starts = lined(startTalismans).filter((t) => {
+        const sig = lineSignature(t.modifiers);
+        const left = exactLeft.get(sig) || 0;
+        exactLeft.set(sig, left - 1);
+        return left <= 0;
+    });
     const covers = (talismans) => {
         const wanted = lined(talismans);
         if (wanted.some((t) => t.modifiers.some((m) => m?.share !== undefined))) return false;
@@ -143,8 +152,9 @@ function put(build, record, slots, ownership) {
  * Add the talisman moves to a move list.
  *
  * Single moves put a talisman into a slot of the belt the build wears, or put the starting one back. A pair move is a
- * belt with another number of slots together with one talisman, for the two changes that only pay together: a slot the
- * belt before did not have, or a place for a talisman the smaller belt would leave out.
+ * belt with another number of slots together with one talisman, for the two changes that only pay together: a bigger
+ * belt with a talisman for a slot the belt before did not have, or a smaller one with a talisman the build holds in a
+ * slot it would cut.
  *
  * @param {Object} params
  * @param {Object} params.start - The build searched from
@@ -198,7 +208,12 @@ export function addTalismanMoves({ start, gameData, pieces, ownership, belts, ad
                 add(`${belt.name}&talisman_${slot}=${short(sig)}`, 'belt', (build) => {
                     const before = beltSlotsOf(build, gameData);
                     if (count === before || sigAt(build.talismans, slot) === sig) return false;
-                    if (count > before) {
+                    const cut = (t) => t.slotIndex > count && t.slotIndex <= before;
+                    if (count < before) {
+                        if (!lined(build.talismans).some((t) => cut(t) && lineSignature(t.modifiers) === sig)) {
+                            return false;
+                        }
+                    } else {
                         if (slot <= before) return false;
                         // The first empty new slot stands for all of them
                         for (let other = before + 1; other <= count; other++) {
@@ -217,6 +232,14 @@ export function addTalismanMoves({ start, gameData, pieces, ownership, belts, ad
             }
         }
     }
+}
+
+const SKILLING = '/talisman_types/skilling';
+
+/** A talisman's lines, named as a skilling one when that is what they are: it does nothing in a fight */
+function talismanText({ modifiers }, map) {
+    const skilling = modifiers.every((m) => map?.[m.hrid]?.talismanTypeHrid === SKILLING);
+    return `${linesText(modifiers, map)}${skilling ? ' (skilling)' : ''}`;
 }
 
 const slotsWords = (count) => (count ? `it has ${count} slot${count === 1 ? '' : 's'}` : 'there is none');
@@ -240,16 +263,16 @@ export function talismanChanges(from, to, gameData, sharedWith = []) {
         const [wasSig, nowSig] = [was, now].map((t) => lineSignature(t?.modifiers));
         const idle = slot > after ? `does nothing with this belt (${slotsWords(after)})` : '';
         if (wasSig !== nowSig) {
-            const [wasText, nowText] = [was, now].map((t) => (t ? linesText(t.modifiers, map) : 'empty'));
+            const [wasText, nowText] = [was, now].map((t) => (t ? talismanText(t, map) : 'empty'));
             const at = borrowed.findIndex((piece) => piece.sig === nowSig);
             const [shared] = at >= 0 ? borrowed.splice(at, 1) : [];
             const source = now ? ` (you have it${shared ? `, also worn by ${shared.names.join(', ')}` : ''})` : '';
             const nothing = now && idle ? `, ${idle}` : '';
             lines.push(`Talisman slot ${slot}: ${wasText} → ${nowText}${source}${nothing}`);
         } else if (idle && slot <= before) {
-            lines.push(`Talisman slot ${slot}: ${linesText(now.modifiers, map)} ${idle}`);
+            lines.push(`Talisman slot ${slot}: ${talismanText(now, map)} ${idle}`);
         } else if (!idle && slot > before) {
-            lines.push(`Talisman slot ${slot}: ${linesText(now.modifiers, map)} counts with this belt`);
+            lines.push(`Talisman slot ${slot}: ${talismanText(now, map)} counts with this belt`);
         }
     }
     return lines;

@@ -59,6 +59,7 @@ import {
 import { addTalismanMoves, createTalismanOwnership, movablePieces, tidyTalismans } from './build-moves-talismans.js';
 import { buildBuffDrinkPools, buildConsumablePools, restoreSignature } from './food-optimizer.js';
 import { heldCopies, isSelfEnhancedItem } from './self-enhance-ladder.js';
+import { beltRequirement } from '../talismans/try-belt.js';
 
 const MAIN_HAND = '/equipment_types/main_hand';
 const OFF_HAND = '/equipment_types/off_hand';
@@ -259,8 +260,9 @@ const castOrder = (abilities) =>
  * @param {boolean} [params.isSelf=true] - False for a build that is not the live character's: nothing is owned
  * @param {Array<Object>} [params.talismans] - Talismans owned; the live character's when omitted
  * @returns {{moves: Array<Object>, costOf: (build: Object) => number, explainCost: (build: Object) => Object,
- *   dropped: string[], talismansSearched: boolean}} `dropped` names the gear moves the drop rule left out;
- *   `talismansSearched` says whether the belt and talismans are part of the moves
+ *   dropped: string[], talismansSearched: boolean, mayWear: (build: Object) => boolean}} `dropped` names the gear moves the drop rule left out;
+ *   `talismansSearched` says whether the belt and talismans are part of the moves; `mayWear` whether the character's
+ *   levels allow the belt a build puts on
  */
 export function buildMoves({
     base,
@@ -289,6 +291,15 @@ export function buildMoves({
     const pieces = movablePieces(ownTalismans, gameData);
     const talismansSearched = pieces.size > 0;
     const ownership = createTalismanOwnership(start.talismans, ownTalismans);
+
+    // A belt asks for a total level, which no build carries: the character's own, and unknown is not met
+    const skills = isSelf ? dataManager.getSkills?.() || [] : [];
+    const levels = Object.fromEntries(skills.map((skill) => [skill.skillHrid, skill.level]));
+    const isBelt = (hrid) => items[hrid]?.equipmentDetail?.type === BELT;
+    const beltAllowed = (hrid) => beltRequirement(hrid, items, levels).usable === true;
+    /** The belt the start wears is never refused */
+    const mayWearBelt = (hrid) => !hrid || hrid === start.equipment[BELT]?.hrid || beltAllowed(hrid);
+    const mayWear = (build) => mayWearBelt(build?.equipment?.[BELT]?.hrid);
 
     // ---- Ledger -----------------------------------------------------------------------------------------------
 
@@ -343,6 +354,10 @@ export function buildMoves({
             wanted.set(key, entry);
         }
         for (const { hrid, level, count } of wanted.values()) {
+            if (isBelt(hrid) && !mayWearBelt(hrid)) {
+                unpriced.push(`${hrid}@${level}`);
+                continue;
+            }
             const bought = count - Math.min(count, spareOf(hrid, level));
             if (!bought) continue;
             const price = canBuy ? listedPrice(hrid, level, gameData) : null;
@@ -414,7 +429,8 @@ export function buildMoves({
     const weapon = start.equipment[TWO_HAND] || start.equipment[MAIN_HAND];
     const wearable = (hrid) => {
         const item = items[hrid];
-        return Boolean(item?.equipmentDetail) && meetsLevelRequirements(item, start);
+        if (!item?.equipmentDetail) return false;
+        return isBelt(hrid) ? mayWearBelt(hrid) : meetsLevelRequirements(item, start);
     };
 
     const listedLevels = new Map();
@@ -602,10 +618,6 @@ export function buildMoves({
             return true;
         });
     }
-
-    // ---- Talismans ----
-
-    if (talismansSearched) addTalismanMoves({ start, gameData, pieces, ownership, belts, add });
 
     // ---- Abilities ----
 
@@ -827,5 +839,11 @@ export function buildMoves({
         }
     }
 
-    return { moves: [...moves.values()], costOf, explainCost, dropped, talismansSearched };
+    // ---- Talismans ----
+
+    // Last, and their pairs after them: a short search screens the front of the list, and gear, abilities, food and
+    // coffee must not lose their place to a large talisman collection
+    if (talismansSearched) addTalismanMoves({ start, gameData, pieces, ownership, belts, add });
+
+    return { moves: [...moves.values()], costOf, explainCost, dropped, talismansSearched, mayWear };
 }

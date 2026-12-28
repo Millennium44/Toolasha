@@ -6,14 +6,14 @@
 
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 
-const world = vi.hoisted(() => ({ inventory: [], talismans: [], loaded: true, asks: {} }));
+const world = vi.hoisted(() => ({ inventory: [], talismans: [], loaded: true, asks: {}, total: 420 }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => world.inventory,
         getCharacterTalismans: () => world.talismans,
         hasTalismansLoaded: () => world.loaded,
-        getSkills: () => [],
+        getSkills: () => (world.total ? [{ skillHrid: '/skills/total_level', level: world.total }] : []),
         getCurrentCharacterId: () => 1,
         getGuildBuildingLevel: () => 0,
         getInitClientData: () => ({ itemDetailMap: {} }),
@@ -48,7 +48,7 @@ const { searchBuild } = await import('./build-search.js');
 const { COMBAT_MODIFIER_DETAILS } = await import('../../__fixtures__/talisman-combat-modifiers.js');
 
 const BELT = '/equipment_types/belt';
-const belt = (name, talismanSlots) => [
+const belt = (name, talismanSlots, totalLevel = 100) => [
     `/items/${name}`,
     {
         name,
@@ -57,7 +57,7 @@ const belt = (name, talismanSlots) => [
         categoryHrid: '/item_categories/equipment',
         equipmentDetail: {
             type: BELT,
-            levelRequirements: [],
+            levelRequirements: [{ skillHrid: '/skills/total_level', level: totalLevel }],
             combatStats: { talismanSlots, talismanPower: 0.1 },
             combatEnhancementBonuses: { talismanPower: 0.002 },
         },
@@ -70,7 +70,12 @@ const gameData = {
         ...COMBAT_MODIFIER_DETAILS,
         '/talisman_modifiers/abundance': { name: 'Abundance', talismanTypeHrid: '/talisman_types/skilling' },
     },
-    itemDetailMap: Object.fromEntries([belt('one_belt', 1), belt('two_belt', 2), belt('three_belt', 3)]),
+    itemDetailMap: Object.fromEntries([
+        belt('one_belt', 1),
+        belt('two_belt', 2),
+        belt('three_belt', 3),
+        belt('high_belt', 3, 1500),
+    ]),
     enhancementLevelTotalBonusMultiplierTable: [0, 1, 2.1],
     abilityDetailMap: {},
     abilitySlotsLevelRequirementList: [0, 1, 1, 20, 50, 90],
@@ -130,6 +135,7 @@ beforeEach(() => {
     world.talismans = [];
     world.loaded = true;
     world.asks = {};
+    world.total = 420;
 });
 
 describe('without talismans', () => {
@@ -195,6 +201,42 @@ describe('a talisman is one piece', () => {
         expect(seen.length).toBeGreaterThan(5);
     });
 
+    test('a talisman that matches its piece exactly has no second one from a better talisman', () => {
+        const low = [line('armor', 2)];
+        const high = [line('armor', 4), line('attack_speed', 3)];
+        world.talismans = [owns(low, 2), owns(high)];
+        const base = build('two_belt', slotted(2, low));
+        const ledger = make(base);
+        const twice = build('two_belt', slotted(1, low), slotted(2, low));
+        expect(ledger.costOf(twice)).toBe(Infinity);
+        expect(run(ledger, base, 'talisman_1=armor@2')).toBeNull();
+        // The same for a reroll row whose target is what the other slot wears
+        expect(createTalismanOwnership(base.talismans, world.talismans).missing(twice.talismans)).toHaveLength(1);
+    });
+
+    test('a random walk over the moves never holds more of a talisman than is owned', () => {
+        const low = [line('armor', 2)];
+        const high = [line('armor', 4), line('attack_speed', 3)];
+        world.talismans = [owns(low, 2), owns(high), owns(A, 1), owns(B), owns(B), owns(C)];
+        world.inventory = [bag('one_belt'), bag('two_belt'), bag('three_belt')];
+        const base = build('two_belt', slotted(1, A), slotted(2, low));
+        const ledger = make(base);
+        const moves = ledger.moves.filter((move) => /talisman|^belt/.test(move.name));
+        const key = (t) => t.modifiers.map((m) => `${m.hrid}@${m.grade}`).join();
+        const count = (list, sig) => list.filter((t) => key(t) === sig).length;
+        let state = 7;
+        const random = (n) => (state = (state * 48271) % 2147483647) % n;
+        let dto = base;
+        for (let step = 0; step < 400; step++) {
+            const next = structuredClone(dto);
+            if (moves[random(moves.length)].apply(next) === false) continue;
+            dto = next;
+            for (const t of dto.talismans) {
+                expect(count(dto.talismans, key(t))).toBeLessThanOrEqual(count(world.talismans, key(t)));
+            }
+        }
+    });
+
     test('a talisman lowered on Configure is its own piece, once', () => {
         world.talismans = [owns(A, 1)];
         const weak = [line('ability_damage', 1)];
@@ -248,6 +290,33 @@ describe('the belt', () => {
         expect(bought.costOf(run(bought, base, 'belt=two_belt+0'))).toBe(500);
         expect(names(bought).filter((name) => name.startsWith('belt=three'))).toEqual([]);
         expect(bought.costOf(build('three_belt', slotted(1, A)))).toBe(Infinity);
+    });
+
+    test.each([
+        ['under the total level it asks', 420],
+        ['with a total level that is not known', 0],
+    ])('a belt is refused %s: no move, no pair, no price', (_what, total) => {
+        world.total = total;
+        world.talismans = [owns(A, 1), owns(B)];
+        world.inventory = [bag('one_belt'), bag('high_belt')];
+        world.asks = { '/items/high_belt@1': 500 };
+        const base = build('one_belt', slotted(1, A));
+        const ledger = make(base, { mode: 'budget', budget: 1000 });
+        expect(names(ledger).filter((name) => name.includes('high_belt'))).toEqual([]);
+        const high = build('high_belt', slotted(1, A));
+        expect(ledger.costOf(high)).toBe(Infinity);
+        expect(ledger.mayWear(high)).toBe(false);
+        // The belt already worn is never refused
+        expect(ledger.mayWear(base)).toBe(true);
+        expect(make(high).mayWear(high)).toBe(true);
+    });
+
+    test('a belt whose total level is met is offered', () => {
+        world.total = 1500;
+        world.talismans = [owns(A, 1)];
+        world.inventory = [bag('one_belt'), bag('high_belt')];
+        const ledger = make(build('one_belt', slotted(1, A)));
+        expect(names(ledger)).toContain('belt=high_belt+0');
     });
 
     test('a smaller belt leaves talismans where they are, and can take the one it would cut', () => {
@@ -336,6 +405,12 @@ describe('what changes, in words', () => {
             'Talisman slot 2: empty → Critical Damage G4 (you have it)',
             'Talisman slot 1: Ability Damage G3 does nothing with this belt (there is none)',
         ]);
+    });
+
+    test('a skilling talisman is named as one', () => {
+        expect(
+            talismanChanges(build('one_belt', slotted(1, SKILL)), build('one_belt', slotted(1, B)), gameData)
+        ).toEqual(['Talisman slot 1: Abundance G2 (skilling) → Critical Damage G4 (you have it)']);
     });
 
     test('a piece no loadout wears is taken first', () => {

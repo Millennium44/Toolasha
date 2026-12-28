@@ -74,11 +74,14 @@ export const BEST_BUILD_INPUTS_KEY = 'toolasha_local_combatBestBuildInputs';
 /** Of the two pickers' record */
 const VERSION = 2;
 /**
- * Of the kept answers. 3 may change talismans, which a build reading 2 would load without listing, so it ignores 3.
- * A 2 is still read; 1 kept today's plan at its cost less the resale, and never left the test server.
+ * Of the kept answers. The store is 3 while any of them changes a talisman, which a build reading 2 would load without
+ * listing (it then ignores them all, and does not write over them), else 2. 1 kept today's plan at its cost less the
+ * resale, and never left the test server.
  */
 const ANSWER_VERSION = 3;
 const READABLE_ANSWERS = [2, ANSWER_VERSION];
+const changesTalismans = ({ base, build }) =>
+    talismanListSignature(base.talismans) !== talismanListSignature(build.talismans);
 /** Fights whose last answer is kept */
 const KEPT_FIGHTS = 12;
 /** A figure of a kept answer that today's prices would move by more than this share makes it out of date */
@@ -751,6 +754,15 @@ function priceMove(record, data) {
     return null;
 }
 
+/** Whether the character's levels allow the belt a row would put on; a row that does not apply is left to fail later */
+function wearsAllowedBelt(base, candidate, ledger, data) {
+    try {
+        return ledger.mayWear(applyCandidateToDTO(base, candidate, data));
+    } catch {
+        return true;
+    }
+}
+
 /**
  * The analysis rows as builds this search could reach, at the ledger's own cost.
  * @returns {Promise<Array<Object>>} Rows within the budget, `cost` as the ledger has it
@@ -1277,8 +1289,12 @@ export class BestBuildSection {
         if (!analysis.results) return none(analysis.why);
         const { results: rows, baseline, context } = analysis.results;
         // A community buff is not part of a build, and a combat level is not something to put on
+        // Nor is a row with a belt over the character's level: a plan is shown even when it has no price here
         const usable = rows.filter(
-            (r) => r?.candidate && !['community_buff', 'combat_level'].includes(r.candidate.type)
+            (r) =>
+                r?.candidate &&
+                !['community_buff', 'combat_level'].includes(r.candidate.type) &&
+                wearsAllowedBelt(base, r.candidate, ledger, data)
         );
         const onHand = new Set([
             ...(dataManager.getInventory?.() || []).map((item) => item.itemHrid),
@@ -1373,7 +1389,9 @@ export class BestBuildSection {
                     const fights = keptAnswers(stored, data).filter(([key]) => key !== fightKey(record.fight));
                     fights.push([fightKey(record.fight), record]);
                     fights.sort(([, a], [, b]) => b.at - a.at);
-                    return { v: ANSWER_VERSION, fights: Object.fromEntries(fights.slice(0, KEPT_FIGHTS)) };
+                    const held = fights.slice(0, KEPT_FIGHTS);
+                    const v = held.some(([, answer]) => changesTalismans(answer)) ? ANSWER_VERSION : 2;
+                    return { v, fights: Object.fromEntries(held) };
                 },
                 'settings'
             );

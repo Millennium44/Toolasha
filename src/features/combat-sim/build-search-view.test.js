@@ -96,6 +96,7 @@ import {
     answerLines,
     buildChanges,
     isKeptAnswer,
+    noLongerHeld,
     notYours,
 } from './build-search-view.js';
 import {
@@ -173,6 +174,10 @@ const ability = (name, special = false) => [
     },
 ];
 
+function asksTotal(level) {
+    return { levelRequirements: [{ skillHrid: '/skills/total_level', level }] };
+}
+
 const ZONES = ['alpha', 'beta', 'vault'];
 const CLIENT = {
     ...GAME_DATA,
@@ -219,7 +224,9 @@ const CLIENT = {
         gear('gloves', 'hands', 20, { armor: 1 }),
         gear('crown', 'head', 90, { armor: 9 }, { levelRequirements: [{ skillHrid: '/skills/defense', level: 90 }] }),
         gear('pouch', 'pouch', 30, { maxHitpoints: 1, foodSlots: 2, drinkSlots: 2 }),
-        gear('belt', 'belt', 20, { talismanSlots: 1 }),
+        gear('belt', 'belt', 20, { talismanSlots: 1 }, asksTotal(100)),
+        gear('wide_belt', 'belt', 20, { talismanSlots: 2 }, asksTotal(100)),
+        gear('high_belt', 'belt', 20, { talismanSlots: 2 }, asksTotal(1500)),
         consumable('donut', 'food', { hitpointRestore: 40 }, missing('hp', 100)),
         consumable('cake', 'food', { hitpointRestore: 100 }, missing('hp', 100)),
         coffee('power_coffee', 'power', '/buff_types/melee_level'),
@@ -310,7 +317,11 @@ function become({
     dataManager.initClientData = CLIENT;
     dataManager.characterItems = [...equipped, ...bag];
     dataManager.characterEquipment = new Map(equipped.map((piece) => [piece.itemLocationHrid, piece]));
-    dataManager.characterSkills = NAMES.map((name) => ({ skillHrid: `/skills/${name}`, level, experience: 0 }));
+    dataManager.characterSkills = [...NAMES, 'total_level'].map((name) => ({
+        skillHrid: `/skills/${name}`,
+        level: name === 'total_level' ? 420 : level,
+        experience: 0,
+    }));
     dataManager.currentCharacterGameMode = gameMode;
     dataManager.currentCharacterId = id;
     dataManager.characterData = {
@@ -1800,7 +1811,10 @@ describe('talismans', () => {
     const OLD_NOTE = 'Your belt, talismans, house rooms and shrines are taken as they are.';
 
     beforeEach(() => {
-        CLIENT.talismanModifierDetailMap = COMBAT_MODIFIER_DETAILS;
+        CLIENT.talismanModifierDetailMap = {
+            ...COMBAT_MODIFIER_DETAILS,
+            '/talisman_modifiers/abundance': { name: 'Abundance', talismanTypeHrid: '/talisman_types/skilling' },
+        };
         become({ worn: { belt: ['belt', 0] } });
         own(talisman(1, 1, A), talisman(2, 0, B));
         io.loadouts = [{ id: 9, name: 'Boss', actionTypeHrid: COMBAT, equipment: [], talismanIdMap: { 1: 2 } }];
@@ -1869,6 +1883,93 @@ describe('talismans', () => {
         own(talisman(1, 0, A), talisman(2, 1, B));
         await search();
         expect(line('worn')).toMatch(/^Worn now: 13\.0K/);
+    });
+
+    test.each([
+        ['held', 'owned', [row('high_belt')]],
+        ['listed', 'budget', []],
+    ])('a %s belt over the total level is not recommended', async (_how, mode, bag) => {
+        become({ worn: { belt: ['belt', 0] }, bag });
+        own(talisman(1, 1, A), talisman(2, 0, B));
+        list('high_belt', 0, 500);
+        world.xp = { high_belt: 5000, 'critical_damage@4': 3000 };
+        await openPanel();
+        setBudget(mode === 'budget' ? '1M' : '', 'xp');
+        pick('mode', mode);
+        await search();
+        expect(lines('change')).toHaveLength(1);
+        expect(lines('change')[0]).toMatch(/^Talisman slot 1: /);
+    });
+
+    test('an Analyze row with a belt over the total level does not reach today’s plan', async () => {
+        become({ worn: { belt: ['belt', 0] } });
+        await openPanel();
+        list('wide_belt', 0, 500);
+        list('high_belt', 0, 500);
+        setBudget('1M', 'xp');
+        pick('mode', 'budget');
+        await analyze();
+        const rows = combatSimUI._upgradeResultsData.results;
+        const beltRow = (name) => ({
+            ...rows[0],
+            cost: 500,
+            candidate: { type: 'tier', slot: slot('belt'), upgradeHrid: item(name), upgradeLevel: 0 },
+        });
+        rows.push(beltRow('wide_belt'), beltRow('high_belt'));
+        const plan = vi.spyOn(combatSimUI, '_bestBuildPlan');
+        await search();
+        const offered = plan.mock.calls[0][0].map((each) => each.candidate.upgradeHrid);
+        expect(offered).toContain(item('wide_belt'));
+        expect(offered).not.toContain(item('high_belt'));
+    });
+
+    test('a talisman worn in one slot is not offered again in another', async () => {
+        const low = modifier('armor', 2);
+        become({ worn: { belt: ['wide_belt', 0] } });
+        own(talisman(1, 2, low), talisman(2, 0, modifier('armor', 4), modifier('attack_speed', 3)));
+        io.loadouts = [];
+        world.xp = { 'armor@2': 3000 };
+        await searched();
+        expect(lines('change')).toEqual([]);
+        const record = {
+            mode: 'owned',
+            bought: [],
+            base: structuredClone(combatSimUI._editor.getEditedDTOs().player1),
+        };
+        record.build = structuredClone(record.base);
+        record.build.talismans.unshift({ slotIndex: 1, modifiers: [low] });
+        expect(noLongerHeld(record)).toEqual(['Talisman (Armor G2)']);
+    });
+
+    test('a worn skilling talisman that is swapped out is named as one', async () => {
+        own(talisman(1, 1, modifier('abundance', 2)), talisman(2, 0, B));
+        dataManager.characterData.characterTalismans[0].talismanTypeHrid = '/talisman_types/skilling';
+        await searched();
+        expect(lines('change')).toEqual([
+            'Talisman slot 1: Abundance G2 (skilling) → Critical Damage G4 (you have it, also worn by Boss)',
+        ]);
+    });
+
+    test('the store is version 3 only while a kept answer changes a talisman', async () => {
+        const version = () => io.store.get(`${BEST_BUILD_KEY}_7`).v;
+        const kept = () => Object.keys(io.store.get(`${BEST_BUILD_KEY}_7`).fights).length;
+        const searchIn = async (name, xp) => {
+            world.xp = xp;
+            chooseZone(name);
+            fought.length = 0;
+            await search();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        await openPanel();
+        setBudget('', 'xp');
+        await searchIn('alpha', {});
+        expect(version()).toBe(2);
+        await searchIn('beta', { 'critical_damage@4': 3000 });
+        expect(version()).toBe(3);
+        await searchIn('alpha', {});
+        expect([version(), kept()]).toEqual([3, 2]);
+        await searchIn('beta', {});
+        expect([version(), kept()]).toEqual([2, 2]);
     });
 
     test('a character with no talismans searches as before and is told the same', async () => {
