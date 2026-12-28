@@ -1473,35 +1473,30 @@ class DungeonTrackerUI {
     }
 
     /**
-     * Refresh the run list plus filter-dependent stats (full update when a run is active)
+     * Refresh the run list plus the header's filter-dependent stats, in a run or between runs
      */
     async refreshHistoryAndStats() {
         const currentRun = dungeonTracker.getCurrentRun();
         if (currentRun) {
             await this.update(currentRun);
-        } else {
-            await this.updateRunHistory();
+            return;
         }
+        const ticket = captureOwner(this);
+        const character = currentCharacter();
+        await this.updateRunHistory(ticket, character);
+        if (!stillOurs(ticket)) return;
+        // updateRunHistory redraws these only when it reset a stale filter, and a picked filter narrows them too
+        await this.drawHistoryStats(ticket, character);
     }
 
     /**
-     * Refresh after a delete or a JSON backup import: the run list, and —
-     * unconditionally — the header's Last/Avg/Runs figures and an open chart.
-     *
-     * `refreshHistoryAndStats()` alone is not enough here. With a run active
-     * it calls `update()`, which always redraws those; but with none active
-     * it calls `updateRunHistory()`, which only redraws them when rebuilding
-     * the list also reset a stale dungeon/tier/team filter — which a delete or
-     * an import usually does not. Left to `refreshHistoryAndStats()` alone, the
-     * list below would show the change while the header above and any open
-     * chart kept showing whatever they held before it.
+     * Refresh after a delete or a JSON backup import: the run list, the header's Last/Avg/Runs figures
+     * and an open chart, with or without a run active.
      * @returns {Promise<void>}
      */
     async refreshAfterStoredRunsChange() {
-        await this.refreshHistoryAndStats();
         const ticket = captureOwner(this);
-        if (!stillOurs(ticket)) return;
-        await this.drawHistoryStats(ticket, currentCharacter());
+        await this.refreshHistoryAndStats();
         if (!stillOurs(ticket)) return;
         await this.updateChart();
     }

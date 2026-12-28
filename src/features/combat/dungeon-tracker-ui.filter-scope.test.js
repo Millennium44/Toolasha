@@ -560,6 +560,28 @@ describe('the header figures with no run on', () => {
 
         expect(runs()).toBe('1');
     });
+
+    test('move with each filter as it is picked, like the list', async () => {
+        world.saved[RUNS_STORE][RUNS_KEY].push(
+            storedRun({ dungeonName: 'Constellation Temple', teamKey: TEAM, timestamp: '2026-10-03T10:00:00Z' }),
+            storedRun({ timestamp: '2026-10-04T10:00:00Z', recordedBy: '999', duration: 900_000 })
+        );
+        dungeonTrackerStorage._resetCache();
+        await tick();
+        await idle();
+        expect(runs()).toBe('2');
+
+        await pick('team', OLD_TEAM);
+        expect(runs()).toBe('1');
+        await pick('dungeon', 'Pirate Cove');
+        expect(runs()).toBe('1');
+        await pick('character', 'all');
+        expect(runs()).toBe('2');
+        expect(find('#mwi-dt-last-time').textContent).toContain('15:00');
+        await pick('team', 'all');
+        await pick('dungeon', 'all');
+        expect(runs()).toBe('4');
+    });
 });
 
 describe('another character', () => {
