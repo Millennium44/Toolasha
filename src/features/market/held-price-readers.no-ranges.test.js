@@ -19,7 +19,7 @@ vi.mock('./network-alert.js', () => ({ default: { hide: () => {}, show: () => {}
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => false,
+        getSetting: (key) => key === 'market_priceChecks',
         isFeatureEnabled: () => false,
         getSettingValue: (key, fallback) => game.settings[key] ?? fallback,
         onSettingChange: () => () => {},

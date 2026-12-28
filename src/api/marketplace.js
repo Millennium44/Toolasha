@@ -777,8 +777,10 @@ class MarketAPI {
      *
      * Two callers ask two things. One values something with the answer, which is the default; the other compares
      * an order with what stands on the board, and passes `quote`. They differ only while the game has its price
-     * ranges off: a value is then held to what the item really trades at (`holdToTrades` in market-values.js) and
-     * the side it moved is marked `askEstimated`/`bidEstimated`, since nobody offers that price, where a quote is the price on the board however far out, so a rival's order is never read as another price.
+     * ranges off and the player has price checks on: a value is then held to what the item is really worth
+     * (`holdToTrades` in market-values.js) and the side it moved is marked `askEstimated`/`bidEstimated`, since nobody
+     * offers that price, where a quote is the price on the board however far out, so a rival's order is never read as
+     * another price.
      * @param {string} itemHrid - Item HRID (e.g., "/items/cheese")
      * @param {number} enhancementLevel - Enhancement level (default: 0)
      * @param {{quote?: boolean}} [options] - `quote` for the order on the board rather than a value

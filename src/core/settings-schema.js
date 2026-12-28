@@ -2125,6 +2125,14 @@ export const settingsGroups = {
                 ],
                 help: 'For new sell listings: match or undercut the best sell price. Your own best listing is matched, not undercut. Follow undercuts by 1 while the Sell pricing dropdown is on Patient −1, else matches. Only the listing form uses this; profit estimates never change.',
             },
+            market_priceChecks: {
+                id: 'market_priceChecks',
+                needsPrices: true,
+                label: 'Check offers against the usual price',
+                type: 'checkbox',
+                default: false,
+                help: 'Only while the game’s price ranges are off. An absurd offer then no longer sets a tooltip price, profit or your net worth (an estimate stands in), sell forms warn you, and Bulk Sell refuses far too low buy offers. Off: the best offers are used as they are, with no warnings.',
+            },
             market_skipLowSellOffers: {
                 id: 'market_skipLowSellOffers',
                 needsPrices: true,
@@ -2132,6 +2140,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Only while the game’s price ranges are off. New sell listings (not with the fill set to Match) and Bulk Sell pass over a few stray offers far below the usual price and list beside the next one. A group of five or more is followed. A button can fill the skipped offer anyway.',
+                requires: 'market_priceChecks',
             },
             market_autoFillBuyStrategy: {
                 id: 'market_autoFillBuyStrategy',

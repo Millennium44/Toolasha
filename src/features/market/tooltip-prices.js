@@ -341,7 +341,7 @@ export function estimatedPriceNote(profit, nameOf) {
     return {
         text: `Estimated price: ${named.join(', ')}`,
         title:
-            'No usable market order (none, or one far from the usual price), so a usual or official value stands ' +
+            'No usable market order (none, or with price checks on, one far from the usual price), so a usual or official value stands ' +
             `in and the profit may not be reached: ${hrids.map(nameOf).join(', ')}`,
     };
 }
@@ -519,7 +519,7 @@ export function ownUseCompare(profitData, actionDetail = null) {
     // not have. The band tracks the buy side deliberately: on a bid basis the
     // reference is lower, so the band narrows with the number it qualifies.
     const cheaper = saves < buy * 0.01 ? 'even' : make < buy ? 'make' : 'buy';
-    return { make, buy, saves, cheaper, priceBasis, ...(custom ? { custom } : {}) };
+    return { make, buy, saves, cheaper, priceBasis, madePerHour, ...(custom ? { custom } : {}) };
 }
 
 /**
@@ -556,8 +556,12 @@ export function ownUseLine(comparison) {
     const wins = comparison.cheaper === 'make' ? 'make' : 'buy';
     const avoided = comparison.cheaper === 'make' ? comparison.buy : comparison.make;
     const pct = ((comparison.saves / avoided) * 100).toFixed(0);
+    // What an hour at the bench is worth, so it can be weighed against other actions. Buying takes no time, so a
+    // line that says to buy has no hourly side
+    const perHour = wins === 'make' ? comparison.saves * comparison.madePerHour : 0;
+    const rate = perHour > 0 ? `, ${formatKMB(perHour)}/hr` : '';
     return {
-        text: `Own use: make ≈${make} vs buy ${buy} — ${wins} saves ${formatKMB(comparison.saves)} (${pct}%)`,
+        text: `Own use: make ≈${make} vs buy ${buy} — ${wins} saves ${formatKMB(comparison.saves)} (${pct}%)${rate}`,
         color: comparison.cheaper === 'make' ? config.COLOR_TOOLTIP_PROFIT : config.COLOR_TOOLTIP_LOSS,
     };
 }

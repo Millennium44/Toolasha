@@ -56,6 +56,8 @@ export const VALUATION_SETTINGS = [
     'untradableCapeBaseValue',
     // Which side seals are priced at. A state stored without it says nothing about it (see diffSignatures)
     'expectedValue_respectPricingMode',
+    // Whether an offer far from the usual price is valued as it is or held near that price
+    'market_priceChecks',
 ];
 
 /**
@@ -243,6 +245,7 @@ const LABELS = {
     [IRONCOW_VALUATION_SETTING]: 'Iron Cow valuation',
     untradableCapeBaseValue: 'Untradable cape base value',
     expectedValue_respectPricingMode: 'Use pricing mode for token valuation',
+    market_priceChecks: 'Check offers against the usual price',
     [PRICE_SOURCE]: 'Live-server prices on the test server',
 };
 
