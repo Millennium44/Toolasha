@@ -17,7 +17,7 @@ import * as guildTokenValue from '../features/guild/guild-token-value.js';
 import * as guildTrialStore from '../features/guild/guild-trials-store.js';
 import * as guildTrialsModule from '../features/guild/guild-trials.js';
 import guildXPDisplay from '../features/guild/guild-xp-display.js';
-import guildCreditValue from '../features/guild/guild-credit-value.js';
+import guildCreditValue, { shrinePlanner } from '../features/guild/guild-credit-value.js';
 import guildRosterView from '../features/guild/guild-roster-view.js';
 import guildProfileBack from '../features/guild/guild-profile-back.js';
 import guildTrials, { guildTrials as guildTrialsStore } from '../features/guild/guild-trials.js';
@@ -74,6 +74,8 @@ toolashaRoot.Guild = {
     guildXPTrackerInstance,
     guildXPDisplay,
     guildCreditValue,
+    // The live planner's two calls for the sims' shrine rows: guildCreditValue above is only its registration record
+    shrinePlanner,
     guildRosterView,
     guildProfileBack,
     guildTrials,

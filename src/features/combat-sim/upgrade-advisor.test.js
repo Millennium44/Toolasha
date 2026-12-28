@@ -41,6 +41,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getGuildBuildingLevel: (hrid) => guild.shrineLevels[hrid] || 0,
         // What the forced armor candidates read to price a piece at the level
         // you already own it at, and what merged skilling rows cap resale at
+        getCurrentCharacterId: () => character.currentId,
         getInventory: () => held.items,
         // The live character's XP, which a combat level's grind time starts from when it is theirs
         getSkills: () => liveSkills.list,
@@ -9396,6 +9397,35 @@ describe('the skilling analysis prices another player at their own sale tax', ()
     test('an imported market player is taxed at the market rate, the same as the combat analysis', async () => {
         const imported = await costOfPhilo({}, { isSelf: false });
         expect(imported.candidate.saleTaxRate).toBe(MARKET_TAX);
+    });
+
+    test("only the live character's skilling shrine rows carry their id, which their Shrine walk button needs", async () => {
+        guild.detailMap = {
+            '/guild_buffs/force_skilling': {
+                shrineHrid: '/guild_shrines/force',
+                isCombat: false,
+                buffs: [{ typeHrid: '/buff_types/efficiency' }],
+                levelCosts: { 1: { guildTokenCost: 10, creditCosts: [] } },
+            },
+        };
+        character.currentId = 'char1';
+        const shrineRow = async (isSelf) => {
+            const { results } = await runSkillingUpgradeAnalysis({
+                editorDTO: { equipment: {}, houseRooms: {}, tokenUpgrades: {}, guildShrineLevels: {} },
+                roomLevel: 100,
+                crateHrids: [],
+                isSelf,
+            });
+            return results.find((r) => r.candidate.type === 'guild_shrine').candidate;
+        };
+
+        try {
+            expect((await shrineRow(true)).ownerCharacterId).toBe('char1');
+            expect(await shrineRow(false)).not.toHaveProperty('ownerCharacterId');
+        } finally {
+            delete character.currentId;
+            guild.detailMap = {};
+        }
     });
 });
 

@@ -1883,6 +1883,7 @@ export function generateCandidates(
                 capToGuildLevel: Boolean(options?.guildShrineCapToGuild),
                 steps: options?.guildShrineSteps,
                 sameGuild: inLocalGuild(playerDTO, options?.isSelf !== false),
+                ownerCharacterId: options?.isSelf !== false ? dataManager.getCurrentCharacterId?.() : null,
             })
         );
     }
@@ -2483,11 +2484,21 @@ export function inLocalGuild(playerDTO, isSelf) {
  *   character, or a guild-mate: see {@link inLocalGuild}). The shrine building levels read here
  *   (`getGuildBuildingLevel`) are that guild's, so for anyone else the cap and the `needsShrineLevel` note are
  *   not applied and `shrineLevelKnown` is false: their guild's buildings are unknown, not the local guild's
+ * @param {string|number|null} [options.ownerCharacterId=null] - The live character's id when the DTO is theirs,
+ *   stamped on each row so its Shrine walk button is offered to that character alone
  * @returns {Array<Object>} Candidates of type 'guild_shrine'
  */
 export function generateGuildShrineCandidates(
     playerDTO,
-    { combat = true, targetLevel = 0, perBuffTargets = null, capToGuildLevel = false, steps = 1, sameGuild = true } = {}
+    {
+        combat = true,
+        targetLevel = 0,
+        perBuffTargets = null,
+        capToGuildLevel = false,
+        steps = 1,
+        sameGuild = true,
+        ownerCharacterId = null,
+    } = {}
 ) {
     const detailMap = getGuildBuffDetailMap();
     const levels = playerDTO?.guildShrineLevels;
@@ -2566,6 +2577,7 @@ export function generateGuildShrineCandidates(
                 shrineLevelKnown: shrineLevel > 0,
                 needsShrineLevel: shrineLevel > 0 && upgradeLevel > shrineLevel ? upgradeLevel : null,
                 description: `${label} Shrine Lv${currentLevel} → Lv${upgradeLevel}`,
+                ...(ownerCharacterId ? { ownerCharacterId } : {}),
             });
         }
     }
@@ -14249,6 +14261,7 @@ export async function runSkillingUpgradeAnalysis(params, onProgress, options = {
         combat: false,
         capToGuildLevel: Boolean(guildShrineCapToGuild),
         sameGuild: inLocalGuild(editorDTO, isSelf),
+        ownerCharacterId: isSelf ? dataManager.getCurrentCharacterId?.() : null,
     }).map((candidate) => {
         const c = saleTaxRate == null ? candidate : { ...candidate, saleTaxRate };
         return { ...c, cost: calculateUpgradeCost(c, gameData, isSelf) };

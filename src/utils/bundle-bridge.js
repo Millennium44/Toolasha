@@ -492,6 +492,14 @@ export function guildMemberSkills() {
 }
 
 /**
+ * The shrine upgrade planner's hand-off (`isAvailable(buffHrid)`, `openFor(buffHrid, level)`), guild-owned.
+ * @returns {Object|null} The hand-off, or null when the guild bundle is absent
+ */
+export function shrinePlanner() {
+    return toolashaRoot()?.Guild?.shrinePlanner || null;
+}
+
+/**
  * The guild-trial export builder module (buildTrialExport/downloadTrialExport);
  * its data-gathering reads the trial singletons live only in the guild bundle.
  * @returns {Object|null} The module namespace, or null when guild is absent

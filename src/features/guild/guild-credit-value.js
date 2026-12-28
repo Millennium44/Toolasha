@@ -59,6 +59,7 @@ import {
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
 import { openShrinePlannerPopout } from './guild-shrine-popout.js';
+import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
 /** The Ctrl+K entry that opens the planner's pop-out */
@@ -1971,6 +1972,69 @@ class GuildCreditValue {
     }
 
     /**
+     * The character's level in a shrine buff and the highest level a target for it may be, as the planner reads them.
+     * A level not read yet comes out as 0, so only a level at or above a target says anything.
+     * @param {string} buffHrid - Guild buff hrid
+     * @param {Object} buff - Its `guildBuffDetailMap` entry
+     * @returns {{currentLevel: number, capLevel: number}}
+     * @private
+     */
+    _shrineLevels(buffHrid, buff) {
+        // The stored map can lag a level the walker saw the game confirm this session
+        const currentLevel = this._walker.levelOf(buffHrid, dataManager.getCharacterGuildBuffLevel(buffHrid));
+        const maxLevel = Math.max(...Object.keys(buff.levelCosts).map(Number));
+        // Buildings and shrines cap at level 20 in-game (Buildings tab: "Lv. x / 20") — a different ladder from
+        // the 21 trial tiers, and a shrine level or levelCosts table that claims more than that is not one to
+        // plan an upgrade past.
+        return { currentLevel, capLevel: Math.min(maxLevel, maxGuildShrineLevel()) };
+    }
+
+    /**
+     * Whether the planner can take a target for this shrine buff right now.
+     * @param {string} buffHrid - Guild buff hrid
+     * @returns {boolean}
+     */
+    canPlan(buffHrid) {
+        return Boolean(
+            this.initialized &&
+            config.getSetting('guildCreditValue', true) &&
+            config.getSetting('guildShrineUpgradePlanner', true) &&
+            dataManager.getInitClientData()?.guildBuffDetailMap?.[buffHrid]?.levelCosts
+        );
+    }
+
+    /**
+     * Set one shrine buff's target (every other saved target is kept) and open the planner on it, for a button
+     * outside the guild screens. A local plan edit and a panel: nothing is sent to the game.
+     * @param {string} buffHrid - Guild buff hrid
+     * @param {number} targetLevel - Wanted level, clamped to the cap as the planner's own input does
+     * @returns {{status: 'opened'|'already'|'failed', level?: number}} 'already' when the live level is at or
+     *   above the target; the plan is untouched then and on 'failed'
+     */
+    openPlannerFor(buffHrid, targetLevel) {
+        // Mid-switch the plan record is being written out and reset for the departing character
+        if (!this.canPlan(buffHrid) || dataManager.isCharacterSwitching) return { status: 'failed' };
+        const buff = dataManager.getInitClientData().guildBuffDetailMap[buffHrid];
+        const { currentLevel, capLevel } = this._shrineLevels(buffHrid, buff);
+        const level = Math.min(Math.floor(Number(targetLevel)), capLevel);
+        if (!(level > 0)) return { status: 'failed' };
+        if (currentLevel >= level) return { status: 'already', level };
+
+        // Opened before the write, so a pop-out that cannot open leaves the targets as they were
+        this.openPlannerPopout();
+        if (!this._popout?.isOpen()) return { status: 'failed' };
+        planState().targets[buffHrid] = level;
+        this._savePlanSoon();
+        if (!this._plannerHooks.popout) this._renderShrinePlanner(null, { host: this._popout.body });
+        for (const hook of Object.values(this._plannerHooks)) {
+            if (hook?.rebuild && hook.wrapper?.isConnected) hook.rebuild();
+        }
+        // A new pop-out opens at the floating panels' base depth, under the panel the button was pressed in
+        bringPanelToFront(this._popout.panel);
+        return { status: 'opened', level };
+    }
+
+    /**
      * Open the planner in its own panel (or raise it). The copy in the exchange window stays.
      * @returns {void}
      */
@@ -2829,14 +2893,7 @@ class GuildCreditValue {
             for (const { buffHrid, buff } of buffs.sort((a, b) => a.buffHrid.localeCompare(b.buffHrid))) {
                 const isCombat = buff.isCombat;
                 const buffLabel = isCombat ? 'Combat' : 'Skilling';
-                // The stored map can lag a level the walker saw the game confirm this session
-                const currentLevel = this._walker.levelOf(buffHrid, dataManager.getCharacterGuildBuffLevel(buffHrid));
-                const maxLevel = Math.max(...Object.keys(buff.levelCosts).map(Number));
-                // Buildings and shrines cap at level 20 in-game (Buildings tab:
-                // "Lv. x / 20") — a different ladder from the 21 trial tiers, and a
-                // shrine level or levelCosts table that claims more than that is
-                // not one to plan an upgrade past.
-                const capLevel = Math.min(maxLevel, maxGuildShrineLevel());
+                const { currentLevel, capLevel } = this._shrineLevels(buffHrid, buff);
                 // What the guild's shrine lets a member buy today. A target may go past it — the plan
                 // then says which shrine the guild has to build first — but a next buy may not.
                 let builtLevel = capLevel;
@@ -4353,6 +4410,12 @@ const guildCreditValue = new GuildCreditValue();
  * drive. Everything else goes through the planner.
  */
 export { shrinePlanRecord };
+
+/** What the sims' shrine rows reach the planner through (`Toolasha.Guild.shrinePlanner`, via bundle-bridge) */
+export const shrinePlanner = {
+    isAvailable: (buffHrid) => guildCreditValue.canPlan(buffHrid),
+    openFor: (buffHrid, targetLevel) => guildCreditValue.openPlannerFor(buffHrid, targetLevel),
+};
 
 /**
  * The planner's shared walker, for tests that drive a confirmed shrine level through it.
