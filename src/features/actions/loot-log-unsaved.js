@@ -11,6 +11,10 @@
  * hover says "at least". The queued ids are kept too: one that left the queue while nothing was listening is counted,
  * since a queue that drained with the page closed would otherwise count as one run or none.
  *
+ * A run that ends with no completed action leaves no row. So a skilling run this tab watched from a count of 0 is
+ * counted when it starts and taken back if it stops running without a completion. Combat, dungeon and labyrinth
+ * completions were not measured, and a resumed or unwatched run's are unknown: those stay counted.
+ *
  * The record keeps the start times rather than a number, because another device can prove an opening that happened
  * hours ago (its saved rows arrive by sync): only the starts that log had seen are dropped. It is device-local
  * (`toolasha_local_`): it is what this device watched, and synced history is what carries an opening between devices.
@@ -33,6 +37,13 @@ export const GAME_LOG_ROWS = 20;
 /** From here the badge turns orange */
 export const WARN_AT = 15;
 
+/** One more than the game holds, so taking back the running start cannot bring a full log under 20 */
+const MAX_STARTS = GAME_LOG_ROWS + 1;
+/** Taken-back start times kept, so another copy of the record cannot bring one back */
+const MAX_DROPPED = 40;
+/** Action types whose completions were not measured: never taken back */
+const KEEP_ALWAYS = ['/actions/combat/', '/actions/labyrinth/'];
+
 const KEY_PREFIX = 'toolasha_local_lootLogUnsaved_';
 const HISTORY_STORE = 'lootLogHistory';
 const BADGE_CLASS = 'mwi-loot-unsaved';
@@ -46,15 +57,30 @@ const RETRY_DELAYS_MS = [2000, 10000, 60000];
 const CSS = `
     .${BADGE_CLASS} {
         display: inline-block;
+        flex-shrink: 0;
+        box-sizing: border-box;
+        min-width: 20px;
+        height: 20px;
         margin-left: auto;
-        padding: 0 6px;
-        border-radius: 9px;
+        padding: 0 4px;
+        border-radius: 10px;
         background: #5a6178;
         color: #fff;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 600;
-        line-height: 18px;
+        line-height: 20px;
+        text-align: center;
         white-space: nowrap;
+    }
+    @media only screen and (max-width: 48rem) {
+        .${BADGE_CLASS} {
+            min-width: 14px;
+            height: 14px;
+            padding: 0 3px;
+            border-radius: 7px;
+            font-size: 10px;
+            line-height: 14px;
+        }
     }
     .${BADGE_CLASS}.mwi-loot-unsaved-warn {
         background: #d97d0d;
@@ -76,6 +102,7 @@ function readRecord(value) {
         queue: Array.isArray(value.queue) ? value.queue.map(String) : [],
         starts: value.starts.filter(Number.isFinite),
         guessed: Array.isArray(value.guessed) ? value.guessed.filter(Number.isFinite) : [],
+        dropped: Array.isArray(value.dropped) ? value.dropped.filter(Number.isFinite) : [],
         savedThrough: Number(value.savedThrough) || 0,
         opened: Boolean(value.opened),
     };
@@ -92,16 +119,21 @@ function mergeRecords(stored, held) {
     if (!stored || !held) return stored || held;
     const savedThrough = Math.max(stored.savedThrough, held.savedThrough);
     const latest = held.runAt > stored.runAt ? held : stored;
-    const starts = [...new Set([...stored.starts, ...held.starts])]
+    const dropped = [...new Set([...stored.dropped, ...held.dropped])]
         .filter((t) => t > savedThrough)
         .sort((a, b) => a - b)
-        .slice(-GAME_LOG_ROWS);
+        .slice(-MAX_DROPPED);
+    const starts = [...new Set([...stored.starts, ...held.starts])]
+        .filter((t) => t > savedThrough && !dropped.includes(t))
+        .sort((a, b) => a - b)
+        .slice(-MAX_STARTS);
     return {
         runId: latest.runId,
         runAt: latest.runAt,
         queue: latest.queue,
         starts,
         guessed: [...new Set([...stored.guessed, ...held.guessed])].filter((t) => starts.includes(t)),
+        dropped,
         savedThrough,
         opened: stored.opened || held.opened,
     };
@@ -125,11 +157,12 @@ function noteQueue({ id, queue }, at, unwatched) {
         const guessed = [...record.guessed];
         for (let i = 0; i < gone + (switched ? 1 : 0); i += 1) {
             // Strictly later than everything already there, so a clock that stepped back cannot lose a start
-            starts.push(Math.max(at, record.savedThrough + 1, (starts.at(-1) ?? 0) + 1));
+            const after = Math.max(record.savedThrough, starts.at(-1) ?? 0, record.dropped.at(-1) ?? 0);
+            starts.push(Math.max(at, after + 1));
             // Only that the id left the queue, not that anyone saw it run: the hover says "about"
             if (i < gone) guessed.push(starts.at(-1));
         }
-        const kept = starts.slice(-GAME_LOG_ROWS);
+        const kept = starts.slice(-MAX_STARTS);
         return {
             ...record,
             runId: switched ? id : record.runId,
@@ -138,6 +171,25 @@ function noteQueue({ id, queue }, at, unwatched) {
             starts: kept,
             guessed: guessed.filter((t) => kept.includes(t)),
         };
+    };
+}
+
+/**
+ * @param {Object} record - The record, with the switch away already noted
+ * @param {{t: number|null}|null} ended - A run that stopped with no completed action; `t` is the start this tab
+ *   added for it, null when it added none (another tab's start is never removed)
+ * @param {string|null} runningNow - The running action
+ * @returns {Object}
+ */
+function takeBack(record, ended, runningNow) {
+    if (ended?.t == null || !record.starts.includes(ended.t)) return record;
+    return {
+        ...record,
+        // Idle: should the same id run again, it is a new start
+        runId: runningNow,
+        starts: record.starts.filter((t) => t !== ended.t),
+        guessed: record.guessed.filter((t) => t !== ended.t),
+        dropped: [...record.dropped, ended.t].sort((a, b) => a - b).slice(-MAX_DROPPED),
     };
 }
 
@@ -217,6 +269,7 @@ const lootLogUnsaved = {
             seenId: null,
             seenQueue: '',
             seenOrdinal: undefined,
+            tentative: null,
             pending: [],
             retry: null,
             failures: 0,
@@ -247,6 +300,8 @@ const lootLogUnsaved = {
         // it was requeued, which can hand the front to another action with no other message
         onData('action_completed', (data) => {
             const action = data?.endCharacterAction;
+            // It completed something, so it has a row
+            if (session.tentative && String(action?.id) === session.tentative.id) session.tentative = null;
             if (action?.id != null && String(action.id) === session.seenId && action.ordinal === session.seenOrdinal) {
                 return;
             }
@@ -255,6 +310,8 @@ const lootLogUnsaved = {
         });
         // A reconnect: the queue may have moved while the socket was away, and another tab may have written
         onData('character_initialized', () => {
+            // What completed while the socket was away is unknown, so the running start stays counted
+            session.tentative = null;
             this._noteRunningNow(session, true);
             this._checkHistory(session);
         });
@@ -294,7 +351,34 @@ const lootLogUnsaved = {
         const seen = (now.id === null || now.id === session.seenId) && now.queue.join() === session.seenQueue;
         if (!unwatched && seen) return;
         this._remember(session, now);
-        this._apply(session, noteQueue(now, serverNow(), unwatched), now);
+
+        const actions = dataManager.getCurrentActions() || [];
+        const find = (id) => actions.find((a) => a && String(a.id) === id);
+        let ended = null;
+        if (session.tentative && session.tentative.id !== now.id) {
+            // One still queued says itself whether it completed anything
+            const queued = find(session.tentative.id);
+            if (!queued || queued.currentCount === 0) ended = session.tentative;
+            session.tentative = null;
+        }
+        const running = !unwatched && now.id !== null ? find(now.id) : null;
+        const watched =
+            running?.currentCount === 0 && !KEEP_ALWAYS.some((prefix) => String(running.actionHrid).startsWith(prefix));
+        const started = watched && session.tentative?.id !== now.id ? { id: now.id, t: null } : null;
+        if (started) session.tentative = started;
+
+        const note = noteQueue(now, serverNow(), unwatched);
+        this._apply(
+            session,
+            (record) => {
+                const next = note(record);
+                if (started && record.runId !== started.id && next.runId === started.id) {
+                    started.t = next.starts.at(-1);
+                }
+                return takeBack(next, ended, now.id);
+            },
+            now
+        );
     },
 
     /** @private */
@@ -315,6 +399,8 @@ const lootLogUnsaved = {
 
         const now = readQueue();
         this._remember(session, now);
+        // The running row is in what was sent, completed or not
+        session.tentative = null;
         const at = serverNow();
         // The rows' own stamps too: the game's clock can be ahead of this one, and these rows must not read later
         // as somebody else's opening
@@ -399,7 +485,7 @@ const lootLogUnsaved = {
      * @private
      */
     async _write(session, change, first = { runId: null, runAt: 0, queue: [] }) {
-        const fresh = { ...first, starts: [], guessed: [], savedThrough: first.runAt, opened: false };
+        const fresh = { ...first, starts: [], guessed: [], dropped: [], savedThrough: first.runAt, opened: false };
         const batch = [...session.pending, { change, fresh }];
         const next = (stored) =>
             batch.reduce(
@@ -483,7 +569,7 @@ const lootLogUnsaved = {
             }
             const text = count >= GAME_LOG_ROWS ? `${GAME_LOG_ROWS}+` : String(count);
             if (badge.textContent !== text) badge.textContent = text;
-            const title = hoverText(count, session.record.opened, estimated);
+            const title = hoverText(Math.min(count, GAME_LOG_ROWS), session.record.opened, estimated);
             if (badge.title !== title) badge.title = title;
             badge.classList.toggle('mwi-loot-unsaved-warn', count >= WARN_AT);
         }

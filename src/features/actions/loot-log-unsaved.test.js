@@ -263,7 +263,7 @@ describe('counting runs', () => {
             'At least 20 runs since counting started. The game keeps only the last 20, so older ones may ' +
                 'already be lost. Open this to save the rest.'
         );
-        expect(game.store.get(KEY).starts).toHaveLength(20);
+        expect(game.store.get(KEY).starts).toHaveLength(21);
     });
 
     test('still counts when the write fails, and keeps those starts once it works', async () => {
@@ -298,7 +298,7 @@ describe('a record that cannot be read at login', () => {
         expect(game.store.get(KEY).starts).toHaveLength(18);
         game.failWrites = false;
         await run(103);
-        expect(game.store.get(KEY).starts).toHaveLength(20);
+        expect(game.store.get(KEY).starts).toHaveLength(21);
         expect(game.store.get(KEY)).toMatchObject({ runId: '103', queue: ['103'] });
         expect(badge().textContent).toBe('20+');
     });
@@ -367,6 +367,99 @@ describe('a requeued action', () => {
         expect(badge().textContent).toBe('1');
         await tick(200, 4);
         expect(badge().textContent).toBe('2');
+    });
+});
+
+describe('runs that complete nothing', () => {
+    const milk = (id, currentCount = 0, extra = {}) =>
+        action(id, 1, { actionHrid: '/actions/milking/cow', currentCount, ...extra });
+    const queue = async (...actions) => {
+        vi.setSystemTime(Date.now() + 60_000);
+        game.actions = actions;
+        emit('actions_updated', {});
+        await flush();
+    };
+
+    beforeEach(async () => {
+        game.actions = [];
+        await start();
+    });
+
+    test('start, cancel, start, cancel counts none, with one write per change', async () => {
+        const before = game.updates;
+        await queue(milk(101));
+        expect(badge().textContent).toBe('1');
+        await queue();
+        await queue(milk(102));
+        await queue();
+        expect(badge()).toBeNull();
+        expect(game.store.get(KEY).starts).toEqual([]);
+        expect(game.updates).toBe(before + 4);
+    });
+
+    test('a switch from one empty run to another counts only the running one', async () => {
+        await queue(milk(101));
+        await queue(milk(102));
+        await queue(milk(103));
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a run with a completion stays after the switch', async () => {
+        await queue(milk(101));
+        emit('action_completed', { endCharacterAction: milk(101, 1, { isDone: true }) });
+        await queue(milk(102));
+        await queue();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a run whose queued copy shows a count stays', async () => {
+        await queue(milk(101));
+        await queue(milk(102, 0, { ordinal: 0 }), milk(101, 2));
+        expect(badge().textContent).toBe('2');
+    });
+
+    test('a resumed run with no new completion stays', async () => {
+        await queue(milk(101, 4));
+        await queue();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test.each(['/actions/combat/fly', '/actions/labyrinth/explore'])('a %s run with none seen stays', async (hrid) => {
+        await queue(milk(101, 0, { actionHrid: hrid }));
+        await queue();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a run stays after a reconnect or a reload', async () => {
+        await queue(milk(101));
+        emit('character_initialized', {});
+        await queue();
+        await queue(milk(102));
+        lootLogUnsaved.disable();
+        game.actions = [];
+        await start();
+        expect(badge().textContent).toBe('2');
+    });
+
+    test("another tab's start is left alone, and a taken-back one does not return from a stale copy", async () => {
+        await queue(milk(101));
+        const stale = structuredClone(game.store.get(KEY));
+        const theirs = Date.now() + 1000;
+        game.store.set(KEY, { ...stale, starts: [...stale.starts, theirs] });
+        await queue();
+        expect(game.store.get(KEY).starts).toEqual([theirs]);
+        game.store.set(KEY, stale);
+        storageWrite({ storeName: 'settings', keys: [KEY], origin: 'remote' });
+        await flush();
+        expect(game.store.get(KEY).starts).toEqual([theirs]);
+    });
+
+    test('a start another tab had already added is not removed', async () => {
+        const at = Date.now() + 60_000;
+        game.store.set(KEY, { ...game.store.get(KEY), runId: '101', runAt: at, queue: ['101'], starts: [at] });
+        await queue(milk(101));
+        await queue();
+        expect(badge().textContent).toBe('1');
     });
 });
 
