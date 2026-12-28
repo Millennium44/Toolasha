@@ -559,8 +559,6 @@ const SALE_WARNINGS = {
     sides: 'the buy and sell offers are far apart, and nothing else says what is usual: check the price before you sell',
     unknown: 'nothing says what this usually sells for: check the price before you sell',
     skipped: 'a far lower sell offer was skipped: check the price before you sell',
-    skippedToHigh:
-        'a far lower sell offer was skipped, and the next is far above the usual price: check the price before you sell',
 };
 
 /**
@@ -655,7 +653,7 @@ export function ordersAreOwn(rows, price, isSell) {
 /**
  * What a new sell listing goes in at when the lowest sell offer is too far below the usual price to follow, which only
  * happens while the game has its ranges off. Such offers are passed over, the player's own included: the listing
- * goes in beside the first one that is not, or at the usual price when there is none.
+ * goes in beside the first one near the usual price, or at the usual price when there is none.
  * @param {Object|null|undefined} book - The order book at the item's level
  * @param {string} itemHrid - Item HRID
  * @param {number} [enhancementLevel=0] - Enhancement level
@@ -671,7 +669,7 @@ export function listingPastLowAsk(book, itemHrid, enhancementLevel = 0, undercut
     const bounds = usualPriceBounds(lowest, book.bids?.[0]?.price ?? null, itemHrid, enhancementLevel);
     if (!bounds?.usual || lowest >= bounds.floor) return null;
     const { usual, floor, ceiling } = bounds;
-    const beside = asks.find((row) => row.price >= floor) ?? null;
+    const beside = asks.find((row) => row.price >= floor && row.price <= ceiling) ?? null;
     if (!beside) {
         // The highest price an order can carry that is not above the usual one
         const price = nextPriceDown(Math.floor(usual) + 1, enhancementLevel);
@@ -683,7 +681,7 @@ export function listingPastLowAsk(book, itemHrid, enhancementLevel = 0, undercut
         price: steps ? below : beside.price,
         floor,
         beside,
-        warning: beside.price > ceiling ? SALE_WARNINGS.skippedToHigh : SALE_WARNINGS.skipped,
+        warning: SALE_WARNINGS.skipped,
     };
 }
 

@@ -354,12 +354,15 @@ describe('listingPastLowAsk', () => {
         expect(past([3, 990], 0, true, '/items/unknown_thing')).toBeNull();
     });
 
-    test('the first offer at or above the floor decides, else the usual price', () => {
+    test('the first offer near the usual price decides, else the usual price', () => {
         goOff();
         expect(past([3, 555, 556, 990])).toMatchObject({ price: 556 });
         expect(past([3, 990], 0, true).price).toBe(marketValues.nextPriceDown(990));
         // One step under it would be under the floor
         expect(past([3, 556], 0, true).price).toBe(556);
         expect(past([3, 4])).toMatchObject({ price: 1000, beside: null });
+        // The next offer is as far out the other way: nobody pays that either
+        expect(past([3, 1_000_000], 0, true)).toMatchObject({ price: 1000, beside: null });
+        expect(past([3, 1_000_000, 2_000_000])).toMatchObject({ price: 1000, beside: null });
     });
 });
