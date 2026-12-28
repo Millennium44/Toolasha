@@ -7,7 +7,7 @@
  * the volumes already cached. Nothing is looked up and no result is mutated.
  */
 
-import { capProfitRateCached, sellsFromProfitData } from '../../utils/liquidity-cap.js';
+import { capProfitRateCached, sellsFromProfitData, liquidityCapEnabled } from '../../utils/liquidity-cap.js';
 import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 import { retransmutePlanSells } from '../../utils/retransmute-value.js';
 import { bookPrice, liveSellRoutes, sourceSupply } from './alchemy-instead-of-buying.js';
@@ -162,12 +162,14 @@ export function boundHeldHour({ full, premium = 0, copies, held, ...figure }) {
     const stock = held === undefined ? effectiveInventory(figure.itemHrid, figure.level ?? 0) : held;
     const taken = copies ?? figure.used ?? 0;
     const boughtAt = (pace) => Math.max(0, taken * pace - stock / HELD_STOCK_HOURS);
+    // With the cap off (or for an Iron Cow) nothing is assumed bought
+    const charged = liquidityCapEnabled() ? premium : 0;
     const bound = boundAlchemyHour({
         ...figure,
         held: stock,
-        perHourAt: (pace) => full * pace - premium * boughtAt(pace),
+        perHourAt: (pace) => full * pace - charged * boughtAt(pace),
     });
-    return { ...bound, buysCopies: premium > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 };
+    return { ...bound, buysCopies: charged > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 };
 }
 
 /** What buying a +0 copy costs over `value`; 0 where there is no buy price or value to compare */

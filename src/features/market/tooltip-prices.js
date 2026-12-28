@@ -3382,10 +3382,7 @@ class TooltipPrices {
         const selfUseItems = selfUseLines.flatMap((line) =>
             line.hour ? [{ itemHrid: line.hour.itemHrid }, ...line.hour.sells, ...line.hour.buys] : []
         );
-        const items = [
-            ...volumeItemsOf(figures),
-            ...selfUseItems.map((entry) => ({ itemHrid: entry.itemHrid, level: entry.enhancementLevel || 0 })),
-        ];
+        const items = [...volumeItemsOf(figures), ...selfUseItems];
         this.warmVolumes(tooltipElement, profitDiv, items, () => {
             profitDiv.innerHTML = render();
         });
@@ -3500,6 +3497,10 @@ class TooltipPrices {
 
             if (decompose && itemDetails) {
                 const { ownUseCost, chain } = await this.computeSelfUseChain(itemHrid, env, decompose, craftProfitData);
+                // Where making it is cheaper the lines charge that, so what the market supplies does not limit them
+                const { make, buy } = await this.selfUseCostSources(itemHrid, decompose, craftProfitData);
+                const made = make !== null && (buy === null || make < buy);
+                const supplied = (hour) => (made ? { ...hour, used: 0 } : hour);
 
                 const stepPick = bestSelfUseCandidate(
                     candidatesFor('decompose', itemHrid, () => decompose),
@@ -3510,7 +3511,7 @@ class TooltipPrices {
                 if (step) {
                     const lowerBound = step.partlyUnpriced ? '≥' : '';
                     // Charged at what one costs to get, so no buy premium on top
-                    const hour = this.selfUseHour(itemHrid, stepPick.result, step);
+                    const hour = supplied(this.selfUseHour(itemHrid, stepPick.result, step));
                     lines.push({
                         hour,
                         print: (bound) => ({
@@ -3531,7 +3532,7 @@ class TooltipPrices {
                         const text = `Full decompose chain (${keepTag(chain.kept)}): ${chain.partial ? '≥' : ''}${formatKMB(chain.net)}/item`;
                         const crate = chain.partial ? ', a bonus crate partly unpriced' : '';
                         lines.push({
-                            hour: this.selfUseChainHour(itemHrid, chain),
+                            hour: supplied(this.selfUseChainHour(itemHrid, chain)),
                             print: (bound) => ({
                                 text,
                                 detail: `(${time}, ${selfUseHourText(bound, chain.partial ? '≥' : '')}${crate})`,
@@ -3896,6 +3897,17 @@ class TooltipPrices {
      * @returns {Promise<number|null>}
      */
     async selfUseOwnUseCost(itemHrid, decompose, craftProfitData) {
+        return ownUseUnitCost(await this.selfUseCostSources(itemHrid, decompose, craftProfitData));
+    }
+
+    /**
+     * What one unit costs made and bought, the two {@link selfUseOwnUseCost} takes the cheaper of.
+     * @param {string} itemHrid
+     * @param {Object} decompose - The decompose result
+     * @param {Object|null|undefined} craftProfitData - Craft profit already computed, if any
+     * @returns {Promise<{make: number|null, buy: number|null}>}
+     */
+    async selfUseCostSources(itemHrid, decompose, craftProfitData) {
         let profitData = craftProfitData;
         if (profitData === undefined) {
             profitData = profitCalculator.findProductionAction?.(itemHrid)
@@ -3910,10 +3922,10 @@ class TooltipPrices {
         const buyCandidates = [comparison?.buy ?? null, decomposeBuy > 0 ? decomposeBuy : null].filter(
             (v) => v !== null
         );
-        return ownUseUnitCost({
+        return {
             make: comparison?.make ?? null,
             buy: buyCandidates.length > 0 ? Math.min(...buyCandidates) : null,
-        });
+        };
     }
 
     /**

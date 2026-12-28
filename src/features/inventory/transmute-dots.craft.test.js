@@ -27,6 +27,7 @@ const world = vi.hoisted(() => ({
     books: {},
     alchemy: {},
     onProfit: null,
+    bounded: [],
     providers: new Map(),
     anySettingListeners: new Set(),
     priceListeners: new Set(),
@@ -78,6 +79,13 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     pricingSignature: () => world.mode,
     itemAlchemyActions: (hrid) => (world.alchemy[hrid] ? ['transmute'] : []),
     alchemySetupSignature: () => 'setup',
+}));
+vi.mock('../market/alchemy-hour-bound.js', () => ({
+    beatsSellingHourText: () => '',
+    boundCraftRouteHour: (hrid) => {
+        world.bounded.push(hrid);
+        return { perHour: null, label: 'rarely sold' };
+    },
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) =>
@@ -284,6 +292,17 @@ afterEach(() => {
 });
 
 describe('orange dot', () => {
+    test('drawing holds nothing to supply; a hover does', async () => {
+        world.bounded = [];
+        const ore = tile(ORE);
+        await start(ore);
+        world.providers.get('transmute-dots')(ore);
+        expect(world.bounded).toEqual([]);
+        dotOf(ore).dispatchEvent(new Event('pointerenter'));
+        expect(world.bounded).toEqual([ORE]);
+        expect(dotOf(ore).title).toMatch(/^Craft into Azure Blade \(rarely sold\)\n/);
+    });
+
     test('a craft that beats selling, with the route and what the held stack earns', async () => {
         const ore = tile(ORE);
         const rock = tile(ROCK);

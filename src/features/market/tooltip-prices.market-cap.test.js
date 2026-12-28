@@ -554,6 +554,60 @@ describe('"Instead of selling", the dot and the Bulk Sell hint', () => {
     });
 });
 
+describe('with no limit, no copy is assumed bought', () => {
+    beforeEach(() => {
+        state.books[CRATE] = { ask: 100, bid: 90 };
+        state.settings[GOLD] = 1000;
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+    });
+
+    test.each(['setting off', 'Iron Cow'])('%s: nothing held reads the full figure everywhere', async (how) => {
+        if (how === 'Iron Cow') state.gameMode = 'ironcow';
+        else state.settings.profitCalc_liquidityCap = false;
+        const choices = lookupTransmute().choices;
+        expect(choices.buysCopies).toBeUndefined();
+        expect(choices.netPerHour).toBeCloseTo(choices.netPerAction * choices.actionsPerHour, -1);
+        state.settings.itemTooltip_selfUseAlchemy = true;
+        const rows = await rowsOf(EYE);
+        expect(rows.find((row) => row.includes('Transmute held item'))).toContain(
+            `${formatKMB(choices.netPerHour)}/hr`
+        );
+        clearInsteadCache();
+        const one = liveSellRoutes(EYE).routes.find((route) => route.actionType === 'transmute');
+        const full = (one.margin * 3600) / one.secondsPerUnit;
+        expect(boundSellRouteHour(EYE, one)).toMatchObject({ buysCopies: false, supply: null });
+        expect(boundSellRouteHour(EYE, one).perHour).toBeCloseTo(full, 3);
+    });
+});
+
+describe('a self-use item that is made', () => {
+    const BLADE = '/items/blade';
+
+    test('is not held to what the market supplies of it, only by what the outputs sell', async () => {
+        state.game.itemDetailMap[BLADE] = {
+            name: 'Blade',
+            isTradable: true,
+            equipmentDetail: {},
+            alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: CHEESE, count: 6 }] },
+        };
+        state.books[BLADE] = { ask: 1000, bid: 900 };
+        state.books[CRATE] = { ask: 100, bid: 90 };
+        state.settings.itemTooltip_selfUseAlchemy = true;
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+        vi.spyOn(tooltipPrices, 'selfUseCostSources').mockResolvedValue({ make: 10, buy: 1000 });
+        volumes = { [BLADE]: 1, [CHEESE]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const line = async () => (await rowsOf(BLADE)).find((row) => row.startsWith('• Decompose (self-use'));
+        expect(await line()).toContain('/hr');
+        expect(await line()).not.toMatch(/capped|rarely|not known/);
+        volumes[CHEESE] = 960;
+        expect(await line()).toContain('(vol-capped)');
+    });
+});
+
 describe('the craft dot per hour', () => {
     const route = (over = {}) => ({
         kind: 'craft',
