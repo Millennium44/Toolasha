@@ -1,0 +1,47 @@
+<!-- The little of the game page the script looks for on every screen. A class written @Name gets the hash the cached
+     stylesheet has for it. serve.mjs puts the scene's own stand-ins at the marker. -->
+<div id="root">
+    <div class="@GamePage_gamePage">
+        <div class="@GamePage_gamePanel">
+            <div class="@GamePage_headerPanel">
+                <div class="@Header_header">
+                    <div class="@Header_leftHeader">
+                        <div class="@Header_communityBuffs"></div>
+                        <div class="@Header_actionInfo"><div class="@Header_actionName"></div></div>
+                    </div>
+                    <div class="@Header_rightHeader">
+                        <div class="@Header_info">
+                            <div class="@Header_name"></div>
+                            <div class="@Header_totalLevel">Total Level: 0</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="@GamePage_contentPanel">
+                <div class="@GamePage_navPanel">
+                    <div class="@NavigationBar_navigationBar">
+                        <div class="@NavigationBar_navigationLinks">
+                            <div class="@NavigationBar_navigationLink">
+                                <div class="@NavigationBar_nav">
+                                    <div class="@NavigationBar_contentContainer">
+                                        <span class="@NavigationBar_label">Milking</span>
+                                        <span class="@NavigationBar_level">1</span>
+                                    </div>
+                                    <div class="@NavigationBar_experienceBar">
+                                        <div class="@NavigationBar_currentExperience" style="width: 0%"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="@GamePage_mainPanel"><!-- scene --></div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    // The game's React tree, with nothing in it: what the script looks up there it does not find
+    document.getElementById('root')._reactRootContainer = { current: { stateNode: null, child: null, sibling: null } };
+    replayLab.start();
+</script>
