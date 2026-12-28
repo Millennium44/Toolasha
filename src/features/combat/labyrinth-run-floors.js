@@ -34,6 +34,16 @@
  *   Left off when the tally was unreadable, went down, or could not be split from the exit's reward, and when a beacon
  *   and the first clear came in one message: no gain recorded is not a gain of nothing. Recorded since the release after 3.105.0; earlier records have none.
  *
+ * - `rooms` (optional, only on a whole floor): `{ entered, cleared, seenCombat, seenSkilling }`.
+ *   - `entered`: rooms gone into at least once, of any kind (fight, skilling, chest, exit): the first entry is what
+ *     costs a torch. A room lost and entered again counts once, a shrouded one not at all.
+ *   - `cleared`: rooms cleared, the shrouded ones, the chests and the exit among them, the entrance not.
+ *   - `seenCombat`, `seenSkilling`: fight and skilling rooms revealed, entered or not.
+ * - `ms` (optional, only on a whole floor): how long the floor took on the server's own clock, from the run's start
+ *   (floor 1) or the descent onto it to the descent off it, time away from the game included. Left off when this page did
+ *   not see the descent onto it, a reload at its door included.
+ *   Both are left off when a message that would say them was missed. Recorded since the release after 3.108.0.
+ *
  * Bias, stated once: a floor cleared with beacons lets the route avoid rooms it would otherwise shroud, so its
  * `shrouds` is a lower bound of what the floor needs without beacons. Readers keep `beacons` beside `shrouds` and
  * the decision uses beacon-free floors when it has enough of them (see labyrinth-run-ledger-math.js).
@@ -48,6 +58,8 @@
 /** Room types a shroud can clear (the rest are chests, the exit, rest rooms) */
 const COMBAT = '/labyrinth_room_types/combat';
 const SKILLING = '/labyrinth_room_types/skilling';
+const TREASURE = '/labyrinth_room_types/treasure';
+const DESCEND = '/labyrinth_room_types/descend';
 
 /** Paid by the floor exit only, so a room's loot that holds one is the exit's reward come in at another time */
 export const EXIT_ONLY_HRID = '/items/labyrinth_refinement_chest';
@@ -82,6 +94,20 @@ export function gridCodes(roomData) {
     }
     return rows;
 }
+
+/**
+ * What a room in sight is, for counting. A cleared room says nothing: the game wipes its type.
+ * @param {Object|null} cell
+ * @returns {'combat'|'skilling'|'other'|null} Null for a chest, the exit, and anything the cell does not say
+ */
+function roomKind(cell) {
+    if (!cell || cell.isCleared === true || typeof cell.roomType !== 'string' || !cell.roomType) return null;
+    if (cell.roomType === COMBAT) return 'combat';
+    if (cell.roomType === SKILLING) return 'skilling';
+    return cell.roomType === TREASURE || cell.roomType === DESCEND ? null : 'other';
+}
+
+const isMap = (thing) => !!thing && typeof thing === 'object' && !Array.isArray(thing);
 
 const isCleared = (code) => code === 'x' || code === 'X';
 
@@ -126,7 +152,7 @@ function withSpent(entry, falls) {
  * @param {Object} labyrinth
  * @returns {Object|null} Null when the message does not say or cannot be read
  */
-function lootTally(labyrinth) {
+export function lootTally(labyrinth) {
     let tally = labyrinth?.lootedItemsData;
     if (typeof tally === 'string') {
         try {
@@ -163,6 +189,22 @@ function withoutGain(entry) {
     return rest;
 }
 
+/**
+ * A floor entry's copy that was not watched through, without what only a whole floor may say.
+ * @param {Object} entry
+ * @returns {Object}
+ */
+export function cutFloor(entry) {
+    const { gain: _gain, rooms: _rooms, ms: _ms, ...rest } = entry;
+    return { ...rest, partial: true };
+}
+
+/** A server time in ms; null when there is none */
+function serverMs(text) {
+    const ms = Date.parse(text);
+    return Number.isFinite(ms) ? ms : null;
+}
+
 /** An entry's copy with loot and torches added to its gain; an entry with no gain stays without one */
 function withGain(entry, loot, torch) {
     if (!entry.gain) return entry;
@@ -176,9 +218,10 @@ function withGain(entry, loot, torch) {
  * Fold one sighting into the per-floor figures, pure.
  *
  * @param {Object|null} floors - The run's `floors` so far
- * @param {{floor: number, codes: string[], loot: Object|null, exitPaid: boolean}|null} grid - The last grid seen, with
- *   its floor, the loot tally then and whether the exit's reward was seen (kept in the tracker's state, never in the
- *   saved record)
+ * @param {{floor: number, codes: string[], loot: Object|null, exitPaid: boolean, rooms: Object|null,
+ *   sinceMs: number|null}|null} grid - The last grid seen, with its floor, the loot tally then, whether the exit's
+ *   reward was seen, the floor's `rooms` so far and when the floor began (kept in the tracker's state, never in the
+ *   saved record: the floor gets its `rooms` and `ms` as it closes)
  * @param {Object} labyrinth - The payload's labyrinth object
  * @param {{torch: number, shroud: number, beacon: number}} falls - How far each supply count fell since the last
  *   sighting (0 for a rise or no change)
@@ -199,7 +242,9 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             // A beacon spent before the first clear, with no grid to say whether that clear came first
             const unsure = spend.beacon > 0 && clearedCount(grid.codes) <= 1;
             const entry = withGain(withSpent(held[grid.floor], spend), unsure ? null : {}, torch);
-            return { floors: { ...held, [grid.floor]: entry }, grid };
+            // Nor does it say which room a torch went on
+            const rooms = torch > 0 ? null : grid.rooms;
+            return { floors: { ...held, [grid.floor]: entry }, grid: { ...grid, rooms } };
         }
         return { floors: held, grid };
     }
@@ -211,11 +256,17 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             // A rise in the message that changes floor is the exit's reward, unless the exit already paid: then
             // a room's payout went by unseen
             const rise = lootRise(grid.loot, loot);
-            const missed = !rise || (grid.exitPaid && Object.keys(rise).length > 0);
+            const unseenRoom = grid.exitPaid && !!rise && Object.keys(rise).length > 0;
+            const missed = !rise || unseenRoom;
             let closed = withGain(withSpent(next[grid.floor], spend), missed ? null : {}, torch);
             // A descent without the exit seen cleared is a skip or a gap: the floor was not watched through. Nor was it
             // when a whole floor went by unseen (played in another tab), whose supplies all fall in this message
             if (floorNow !== grid.floor + 1 || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
+            if (!closed.partial) {
+                if (grid.rooms && !unseenRoom && torch === 0) closed = { ...closed, rooms: grid.rooms };
+                const until = serverMs(labyrinth?.updatedAt);
+                if (grid.sinceMs != null && until >= grid.sinceMs) closed = { ...closed, ms: until - grid.sinceMs };
+            }
             next[grid.floor] = closed;
         }
         // Fresh only when nothing but the entrance is cleared, no more than its two neighbours are revealed and no room
@@ -229,7 +280,18 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             opened.gain = { loot: {}, torch: 0, chests, planned: 0 };
         }
         next[floorNow] = opened;
-        return { floors: next, grid: { floor: floorNow, codes, loot, exitPaid: false } };
+        const kinds = opened.partial ? [] : labyrinth.roomData.flat().map(roomKind);
+        const rooms = {
+            entered: 0,
+            cleared: 0,
+            seenCombat: kinds.filter((kind) => kind === 'combat').length,
+            seenSkilling: kinds.filter((kind) => kind === 'skilling').length,
+        };
+        let sinceMs = null;
+        if (floorNow === 1) sinceMs = serverMs(labyrinth?.startedAt);
+        else if (grid?.floor === floorNow - 1) sinceMs = serverMs(labyrinth?.updatedAt);
+        const watched = opened.partial ? { rooms: null, sinceMs: null } : { rooms, sinceMs };
+        return { floors: next, grid: { floor: floorNow, codes, loot, exitPaid: false, ...watched } };
     }
 
     // The same floor: read what the change between the two grids means
@@ -237,7 +299,11 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     const before = grid.codes;
     if (before.length !== codes.length || before.some((row, y) => row.length !== codes[y].length)) {
         const cut = { ...withoutGain(entry), partial: true };
-        return { floors: { ...held, [floorNow]: cut }, grid: { floor: floorNow, codes, loot, exitPaid: false } };
+        const watched = { rooms: null, sinceMs: null };
+        return {
+            floors: { ...held, [floorNow]: cut },
+            grid: { floor: floorNow, codes, loot, exitPaid: false, ...watched },
+        };
     }
     let candidates = 0;
     let missed = 0;
@@ -245,11 +311,18 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     let entered = 0;
     let enteredBefore = 0;
     let revealed = 0;
+    let firstEntries = 0;
+    const shown = { combat: 0, skilling: 0, other: 0 };
     for (let y = 0; y < codes.length; y++) {
         for (let x = 0; x < codes[y].length; x++) {
             const was = before[y][x];
             const now = codes[y][x];
-            if (was === '.' && now !== '.') revealed++;
+            if (was === '.' && now !== '.') {
+                revealed++;
+                const kind = roomKind(labyrinth.roomData[y][x]);
+                if (kind) shown[kind]++;
+            }
+            if (now === 'e' && was !== 'e') firstEntries++;
             if (!isCleared(now) || isCleared(was)) continue;
             // The exit is hidden until it is reached, and is no room a shroud clears: revealed and cleared in one
             // message is the floor ending, not a gap
@@ -259,7 +332,10 @@ export function foldFloors(floors, grid, labyrinth, falls) {
                 else missed++;
             } else if (was === 'c') {
                 if (now === 'x') candidates++;
-                else entered++;
+                else {
+                    entered++;
+                    firstEntries++;
+                }
             } else if (was === 'e') {
                 entered++;
                 enteredBefore++;
@@ -269,8 +345,11 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     let { shrouds, beacons, partial } = entry;
     let shroudRooms = 0;
     if (missed > 0) partial = true;
+    // A chest or the exit is cleared by going in
+    firstEntries += other;
     if (candidates > 0) {
         if (falls.torch > 0) {
+            firstEntries += candidates;
             // A torch went down with the clear: the room was entered (a first-try win), unless a shroud also
             // moved, which says two things happened and the update cannot be told apart
             if (spend.shroud > 0) partial = true;
@@ -313,7 +392,19 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     if (early && next.gain) next.gain.planned += placed;
     return {
         floors: { ...held, [floorNow]: { ...next, shrouds, beacons, partial, ...(gaveUp ? { gaveUp: true } : {}) } },
-        grid: { floor: floorNow, codes, loot, exitPaid: grid.exitPaid || exitRise },
+        grid: {
+            floor: floorNow,
+            codes,
+            loot,
+            exitPaid: grid.exitPaid || exitRise,
+            rooms: grid.rooms && {
+                entered: grid.rooms.entered + firstEntries,
+                cleared: grid.rooms.cleared + clears,
+                seenCombat: grid.rooms.seenCombat + shown.combat,
+                seenSkilling: grid.rooms.seenSkilling + shown.skilling,
+            },
+            sinceMs: grid.sinceMs ?? null,
+        },
     };
 }
 
@@ -327,7 +418,7 @@ export function closeFloors(floors, grid) {
     if (!floors || typeof floors !== 'object') return undefined;
     const out = { ...floors };
     if (grid && out[grid.floor]) out[grid.floor] = { ...out[grid.floor], partial: true };
-    for (const [floor, entry] of Object.entries(out)) if (entry?.partial) out[floor] = withoutGain(entry);
+    for (const [floor, entry] of Object.entries(out)) if (entry?.partial) out[floor] = cutFloor(entry);
     return Object.keys(out).length ? out : undefined;
 }
 
@@ -335,13 +426,12 @@ export function closeFloors(floors, grid) {
  * Two copies of one run's `floors` (the same run recorded by two tabs or two devices) as one. Per floor: a floor
  * watched through beats a partial one, and otherwise the copy in hand (`memory`) stands. A floor either copy
  * carries is kept, so a copy that never saw it cannot erase it. A `gain` only one whole copy has (the other came from
- * an older build) is kept too, when both counted the same beacons.
+ * an older build) is kept too, when both counted the same beacons, and so are its `rooms` and `ms`, whatever the beacons.
  * @param {Object|null|undefined} stored
  * @param {Object|null|undefined} memory
  * @returns {Object|undefined} Undefined when neither copy has any
  */
 export function mergeFloors(stored, memory) {
-    const isMap = (value) => value && typeof value === 'object' && !Array.isArray(value);
     if (!isMap(stored)) return isMap(memory) ? memory : undefined;
     if (!isMap(memory)) return stored;
     const out = { ...stored };
@@ -356,9 +446,99 @@ export function mergeFloors(stored, memory) {
         if (!keep.gain && other.gain && !keep.partial && !other.partial && keep.beacons === other.beacons) {
             keep = { ...keep, gain: other.gain };
         }
+        for (const field of ['rooms', 'ms']) {
+            if (keep[field] == null && other[field] != null && !keep.partial && !other.partial) {
+                keep = { ...keep, [field]: other[field] };
+            }
+        }
         // The flag of a copy that saw the beacon come after a shroud survives whichever copy stands
         const flagged = held.gaveUp === true || entry.gaveUp === true;
         out[floor] = flagged && keep.gaveUp !== true ? { ...keep, gaveUp: true } : keep;
     }
     return out;
+}
+
+/**
+ * What one message shows of a floor, for the tally of rooms seen, pure. The caller has checked the run is going: an
+ * ended run sends no grid and a chest count of 0, and neither says anything about a floor.
+ * @param {Object} labyrinth - The payload's labyrinth object
+ * @param {string} run - The run's stamp (`labyrinthRunStamp`)
+ * @param {number} minLevel - The lowest room level of the floor, which levels are counted from
+ * @returns {{run: string, floor: number, cols: number, chests: number|null, size: number,
+ *   cells: Array<{i: number, cleared: boolean, kind: string|null, offset: number|null}>}|null} The rooms in sight, cells
+ *   row by row; null when there is no floor or no even grid in the message
+ */
+export function roomSighting(labyrinth, run, minLevel) {
+    const floor = Math.floor(Number(labyrinth?.currentFloor) || 0);
+    const codes = gridCodes(labyrinth?.roomData);
+    if (floor < 1 || !run || !codes || !codes[0] || codes.some((row) => row.length !== codes[0].length)) return null;
+    const cols = codes[0].length;
+    const cells = [];
+    labyrinth.roomData.flat().forEach((cell, i) => {
+        if (!cell || typeof cell !== 'object') return;
+        const level = Number(cell.recommendedLevel);
+        const offset = level > 0 && Number.isFinite(minLevel) ? level - minLevel : null;
+        cells.push({ i, cleared: cell.isCleared === true, kind: roomKind(cell), offset });
+    });
+    const total = labyrinth.totalTreasureRooms;
+    const chests = Number.isInteger(total) && total >= 0 ? total : null;
+    return { run, floor, cols, chests, size: cols * codes.length, cells };
+}
+
+const countOf = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+
+/**
+ * The tally of rooms seen, with some sightings added, pure. One per character, kept across runs:
+ *
+ *   { floors: { '6': { cols: [8], chests: [6], combat: 30, skilling: 28, other: 1, levels: { '0': 3 } } },
+ *     at: { run: '1767000000123', floor: 6, cells: '1100...' } }
+ *
+ * `cols` and `chests` are the distinct grid sides and `totalTreasureRooms` seen, `levels` counts fight and skilling rooms
+ * by level above the floor's lowest, `other` rooms of a kind this build does not know. What was never seen is absent.
+ *
+ * `at` is what makes a room count once: the floor counted last and which of its cells are done ('1'). It is read and
+ * written with the counts, so a second tab, a reload and a message sent twice find their rooms done; a sighting of an
+ * earlier floor or run than `at` is dropped, since its rooms may have been counted.
+ *
+ * Rooms cleared before anyone here saw them are of no known kind, and the ones left standing beside them are not a fair
+ * sample (the walk passes over the hard ones): when a sighting shows such a room, the others it shows for the first time
+ * are marked done and not counted. Rooms revealed after that are counted as usual.
+ *
+ * @param {*} stored - The record as stored
+ * @param {Array<Object>} sightings - From `roomSighting`, oldest first
+ * @returns {Object|undefined} The record to store; undefined when the sightings add nothing
+ */
+export function foldRoomTally(stored, sightings) {
+    const record = isMap(stored) ? stored : {};
+    const floors = isMap(record.floors) ? { ...record.floors } : {};
+    let at = isMap(record.at) ? record.at : null;
+    let changed = false;
+    for (const { run, floor, cols, chests, size, cells } of sightings) {
+        const same = !!at && at.run === run && at.floor === floor;
+        if (!same && at && (Number(at.run) > Number(run) || (at.run === run && at.floor > floor))) continue;
+        const marks = same ? String(at.cells ?? '') : '0'.repeat(size);
+        // The same floor at another size cannot be matched cell by cell
+        if (marks.length !== size) continue;
+        const fresh = cells.filter(({ i }) => marks[i] !== '1');
+        const entry = isMap(floors[floor]) ? { ...floors[floor] } : {};
+        const known = (field, value) => value === null || (Array.isArray(entry[field]) && entry[field].includes(value));
+        if (same && !fresh.length && known('cols', cols) && known('chests', chests)) continue;
+        for (const [field, value] of Object.entries({ cols, chests })) {
+            if (!known(field, value)) entry[field] = [...(Array.isArray(entry[field]) ? entry[field] : []), value];
+        }
+        // The entrance starts cleared, and the exit can be revealed and cleared in one message
+        const leftOver = fresh.some(({ i, cleared }) => cleared && i !== 0 && i !== size - 1);
+        for (const { kind, offset } of leftOver ? [] : fresh) {
+            if (!kind) continue;
+            entry[kind] = countOf(entry[kind]) + 1;
+            if (kind === 'other' || offset === null) continue;
+            const levels = isMap(entry.levels) ? entry.levels : {};
+            entry.levels = { ...levels, [offset]: countOf(levels[offset]) + 1 };
+        }
+        const done = new Set(fresh.map(({ i }) => i));
+        at = { run, floor, cells: [...marks].map((mark, i) => (done.has(i) ? '1' : mark)).join('') };
+        floors[floor] = entry;
+        changed = true;
+    }
+    return changed ? { ...record, floors, at } : undefined;
 }
