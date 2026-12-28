@@ -399,6 +399,8 @@ class AutoFillPrice {
             button = document.createElement('button');
             button.type = 'button';
             styleGameButton(button, 'quiet', true);
+            button.style.fontSize = '13px';
+            button.style.maxWidth = '100%';
             button.style.display = 'block';
             button.style.margin = '4px auto 0';
             if (hasCoarsePointer()) button.style.minHeight = '32px';

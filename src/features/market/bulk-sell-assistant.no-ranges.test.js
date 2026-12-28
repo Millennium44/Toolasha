@@ -396,7 +396,10 @@ describe('Bulk Sell while the price ranges are off', () => {
 
         describe('in the form', () => {
             /** The game's listing form: the price is text until clicked, and Enter is what makes a draft the price */
-            const gameForm = (kind = 'Sell Listing', { best = 3, level = null, short = false } = {}) => {
+            const gameForm = (
+                kind = 'Sell Listing',
+                { best = 3, level = null, short = false, snap = 1, wakeMs = 0 } = {}
+            ) => {
                 const modal = document.createElement('div');
                 modal.className = 'Modal_modalContainer__1';
                 modal.innerHTML = `<div class="MarketplacePanel_header__1">${kind}</div>
@@ -412,23 +415,37 @@ describe('Bulk Sell while the price ranges are off', () => {
                     <button class="Button_sell__1">Post Sell Listing</button>`;
                 const cell = modal.querySelector('.MarketplacePanel_input__1');
                 const form = { modal, price: best, sold: [] };
+                form.setBest = (value) => {
+                    best = value;
+                };
+                form.setPrice = (value) => {
+                    form.price = value;
+                    draw();
+                };
                 const draw = () => {
                     // The sleeping control abbreviates the price; only the woken input has it exactly
                     const text = short ? `${(form.price / 1e6).toFixed(2)}M` : form.price;
                     cell.innerHTML = `<div class="MarketplacePanel_priceDisplay__1">${text}</div>`;
-                    cell.firstChild.addEventListener('click', () => {
-                        cell.innerHTML = `<input value="${form.price}">`;
+                    const display = cell.firstChild;
+                    display.addEventListener('click', () => {
+                        const wake = () => {
+                            if (display.isConnected) cell.innerHTML = `<input value="${form.price}">`;
+                        };
+                        // Infinity: a control that never gives its input up
+                        if (!wakeMs) wake();
+                        else if (Number.isFinite(wakeMs)) setTimeout(wake, wakeMs);
                     });
                 };
                 cell.addEventListener('keydown', (event) => {
                     if (event.key !== 'Enter') return;
                     form.price = Number(cell.querySelector('input').value);
+                    form.price -= form.price % snap;
                     // The game may work the quantity out again for a new price
                     modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '1';
                     draw();
                 });
                 modal.querySelector('.MarketplacePanel_bestPrice__1').addEventListener('click', () => {
-                    form.price = best;
+                    form.price = best - (best % snap);
                     draw();
                 });
                 modal
@@ -636,7 +653,7 @@ describe('Bulk Sell while the price ranges are off', () => {
 
             describe('the form posts what the strip says, or nothing', () => {
                 /** The step decided on one book, with its form opening when the game's newest offer is `best` */
-                const start = async (rows, { count = 25, level = 0, best, short, later } = {}) => {
+                const start = async (rows, { count = 25, level = 0, best, later, ...look } = {}) => {
                     bulkSell.current = { itemHrid: CHEESE, enhancementLevel: level, count, name: 'Cheese' };
                     const decided = book(rows.asks, rows.bids ?? []);
                     const orderBooks = [];
@@ -648,7 +665,7 @@ describe('Bulk Sell while the price ranges are off', () => {
                     const form = gameForm('Sell Listing', {
                         best: best ?? (later ?? rows.asks)[0][0],
                         level: level || null,
-                        short,
+                        ...look,
                     });
                     autoFillPrice.handleOrderModal(form.modal);
                     bulkSell._onModal(form.modal);
@@ -688,10 +705,11 @@ describe('Bulk Sell while the price ranges are off', () => {
                     'an ask of %i under the vendor’s 500 (check %s, +%i) is never posted',
                     async (ask, checked, level) => {
                         vendorPays(500, checked);
+                        setTradedAverageSource(() => 1000);
                         const form = await start({ asks: [[ask, 1]] }, { level });
                         await settle();
                         expect(bulkSell._statusParts()).toMatchObject({
-                            headline: '⚠ Cheese: the lowest sell offer is below what the vendor pays',
+                            headline: '⚠ Cheese: the lowest sell offer, after tax, is below what the vendor pays',
                             detail: expect.stringContaining('Type a price in the form, or press Skip.'),
                             urgent: true,
                         });
@@ -700,7 +718,7 @@ describe('Bulk Sell while the price ranges are off', () => {
                         await confirm();
                         expect(form.sold).toEqual([]);
                         expect(bulkSell.confirmNote).toContain(
-                            'below what the vendor pays; type a price in the form, or Skip'
+                            'after tax, is below what the vendor pays; type a price in the form, or Skip'
                         );
                         await type(form, 900);
                         await confirm();
@@ -857,6 +875,122 @@ describe('Bulk Sell while the price ranges are off', () => {
                     await settle();
                     await confirm();
                     expect(form.sold).toEqual([[25, 4_032_000]]);
+                });
+
+                test.each([
+                    ['+3, ask at the usual 930', 930, 930, 900, 3],
+                    ['+3, ask under the usual but not under its floor', 930, 600, 900, 3],
+                    ['an ask whose after-tax price equals the vendor’s', 1000, 100, 96, 0],
+                    ['after tax exactly the vendor’s, at the usual', 100, 100, 96, 0],
+                ])('a junk sale posts on the first press: %s', async (label, usual, ask, vendor, level) => {
+                    vendorPays(vendor, false);
+                    setTradedAverageSource(() => usual);
+                    const form = await start({ asks: [[ask, 40]] }, { level, count: 7 });
+                    await settle();
+                    form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '7';
+                    await confirm();
+                    // The third book is under the floor, and equal to the vendor is not below it
+                    expect(form.sold).toEqual([[7, ask]]);
+                });
+
+                /** A click the player made, which a test cannot otherwise raise */
+                const realClick = (element) => {
+                    const event = new MouseEvent('click', { bubbles: true });
+                    Object.defineProperty(event, 'isTrusted', { get: () => true });
+                    element.dispatchEvent(event);
+                };
+
+                test.each([
+                    ['the player’s click', true, 3],
+                    ['a script’s click', false, 990],
+                ])('the game’s Best Sell price after %s', async (_label, trusted, price) => {
+                    const form = await start({ asks: [[990, 10]] });
+                    await settle();
+                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[990, 10]], []);
+                    const best = form.modal.querySelector('.MarketplacePanel_bestPrice__1');
+                    // The newest offer by the time of the click
+                    form.setBest(3);
+                    if (trusted) realClick(best);
+                    else best.click();
+                    await settle();
+                    expect(form.price).toBe(price);
+                    await confirm();
+                    expect(form.sold).toEqual([[25, price]]);
+                });
+
+                test('"Use N" shows under the vendor’s pay, and only its press posts it', async () => {
+                    settings.market_skipLowSellOffers = true;
+                    vendorPays(500, false);
+                    const form = await start({
+                        asks: [
+                            [3, 1],
+                            [400, 1],
+                            [401, 1],
+                            [402, 1],
+                            [403, 1],
+                            [404, 1],
+                        ],
+                    });
+                    await settle();
+                    await confirm();
+                    await settle();
+                    await confirm();
+                    expect(form.sold).toEqual([]);
+                    expect(useButton().textContent).toBe('Use 3');
+                    useButton().click();
+                    await settle();
+                    expect(bulkSell._statusParts().detail).toContain('after tax, is below what the vendor pays');
+                    form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '25';
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 3]]);
+                });
+
+                test('an ask off the price grid is held at the price the game takes', async () => {
+                    const form = await start({ asks: [[1001, 3]] }, { snap: 4 });
+                    await settle();
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 1000]]);
+                });
+
+                test.each([
+                    ['wakes late on another price its short text hides', 100, []],
+                    ['never wakes', Infinity, [[25, 4_030_000]]],
+                ])('an abbreviated price field that %s', async (_label, wakeMs, sold) => {
+                    const form = await start({ asks: [[4_032_000, 3]] }, { short: true, wakeMs });
+                    await settle();
+                    // Within the last shown digit of the strip's price, and not it
+                    form.setPrice(4_030_000);
+                    await confirm();
+                    expect(form.sold).toEqual([]);
+                    await vi.advanceTimersByTimeAsync(600);
+                    expect(form.sold).toEqual(sold);
+                    if (!sold.length) {
+                        expect(bulkSell.confirmNote).toContain('the form still says 4,030,000, not 4,032,000');
+                    }
+                });
+
+                test('the buttons are readable, and big enough for a finger', async () => {
+                    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+                    window.matchMedia = () => ({ matches: true });
+                    bulkSell._overrideButton = null;
+                    settings.market_skipLowSellOffers = true;
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    const form = await start({
+                        asks: [
+                            [300, 1],
+                            [990, 10],
+                        ],
+                    });
+                    await settle();
+                    const strip = useButton();
+                    bulkSell._clearTransient();
+                    bulkSell.state = 'idle';
+                    await settle();
+                    for (const button of [strip, form.modal.querySelector('.mwi-sell-price-note button')]) {
+                        expect(button.style.fontSize).toBe('13px');
+                        expect(button.style.minHeight).toBe('32px');
+                    }
+                    vi.unstubAllGlobals();
                 });
 
                 test.each([

@@ -37,7 +37,13 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { clampToBand, followedSellPrice, listingPastLowAsk, usualPriceBounds } from '../../utils/market-values.js';
+import {
+    clampToBand,
+    followedSellPrice,
+    listingPastLowAsk,
+    priceIncrement,
+    usualPriceBounds,
+} from '../../utils/market-values.js';
 import {
     commitPriceInput,
     isPlayerPriceEdit,
@@ -254,6 +260,31 @@ function formShows(modal, price) {
 }
 
 /**
+ * Whether an event is the player pressing the game's own best price in a sell form. Toolasha's presses of it are
+ * not trusted events.
+ * @param {Event} event - An event caught on the form
+ * @returns {boolean}
+ */
+function isBestPricePress(event) {
+    return (
+        event.type === 'click' &&
+        event.isTrusted &&
+        Boolean(event.target?.closest?.('[class*="MarketplacePanel_bestPrice"]'))
+    );
+}
+
+/**
+ * Whether the form's price control has only a shortened figure to read.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {boolean}
+ */
+function priceIsAbbreviated(modal) {
+    const row = modal.querySelector('div[class*="MarketplacePanel_priceInputs"]');
+    if (!row || row.querySelector('input')) return false;
+    return /[KMBT]/i.test(row.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent || '');
+}
+
+/**
  * Wake a price control that shows its price abbreviated, so the exact one can be read.
  * @param {HTMLElement} modal - Modal container element
  */
@@ -263,6 +294,13 @@ function wakeAbbreviatedPrice(modal) {
     const display = row.querySelector('div[class*="MarketplacePanel_priceDisplay"]');
     if (/[KMBT]/i.test(display?.textContent || '')) display.click();
 }
+
+/** How long a Confirm waits for the price field to give its exact figure, and how often it looks */
+const EXACT_PRICE_WAIT_MS = 500;
+const EXACT_PRICE_POLL_MS = 50;
+
+/** Said of a listing that pays less than the vendor while its offer is far below the usual price */
+const BELOW_VENDOR = 'the lowest sell offer, after tax, is below what the vendor pays';
 
 /**
  * What the game's confirming button in a sell modal says. Matched only after
@@ -565,6 +603,9 @@ class BulkSellAssistant {
         /** The step, by `_opSeq`, whose player asked for the skipped offer back */
         this._overrideSeq = null;
         this._overrideButton = null;
+        /** A Confirm held while the price field wakes, and whether the press going on has had its wait */
+        this._priceWait = null;
+        this._priceWaited = false;
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
@@ -1655,6 +1696,7 @@ class BulkSellAssistant {
             const button = document.createElement('button');
             button.type = 'button';
             styleGameButton(button, 'quiet', true);
+            button.style.fontSize = '13px';
             button.style.display = 'block';
             button.style.marginTop = '4px';
             if (hasCoarsePointer()) button.style.minHeight = TOUCH_MIN_SIZE;
@@ -1942,16 +1984,17 @@ class BulkSellAssistant {
         }
         // While the ranges are off only the price on the strip is posted, or one the player typed
         if (this._listingPriceIsOurs(modal)) {
-            wakeAbbreviatedPrice(modal);
             const bid = this._refusedBid(this._latestBook());
-            if (bid >= this.decision.price) {
-                return { why: `a buy offer of ${formatKMB(bid)} is at or over this price; Retry, or type a price` };
+            if (bid >= this._onGrid(this.decision.price)) {
+                return {
+                    why: `a buy offer of ${formatWithSeparator(bid)} is at or over this price; Retry, or type a price`,
+                };
             }
-            if (!formShows(modal, this.decision.price)) {
+            if (!this._formShowsPrice(modal)) {
                 return {
                     why:
-                        `the form still says ${formatKMB(shownFormPrice(modal))}, not ` +
-                        `${formatKMB(this.decision.price)}; press again, or type a price in it`,
+                        `the form still says ${formatWithSeparator(shownFormPrice(modal))}, not ` +
+                        `${formatWithSeparator(this.decision.price)}; press again, or type a price in it`,
                     unpriced: modal,
                 };
             }
@@ -2311,7 +2354,7 @@ class BulkSellAssistant {
             opSeq === this._opSeq &&
             this._listingPriceIsOurs(modal) &&
             !this._modalIdentityProblem(modal) &&
-            !formShows(modal, this.decision.price);
+            !this._formShowsPrice(modal);
         if (mayWrite()) setFormPrice(modal, this.decision.price, mayWrite);
     }
 
@@ -2328,7 +2371,7 @@ class BulkSellAssistant {
                 this._stopHoldingListingPrice();
                 return;
             }
-            if (this._listingPriceIsOurs(modal) && !formShows(modal, this.decision.price)) {
+            if (this._listingPriceIsOurs(modal) && !this._formShowsPrice(modal)) {
                 this._writeListingPrice(modal);
             }
         }, 300);
@@ -2369,7 +2412,37 @@ class BulkSellAssistant {
     _followedPrice(book) {
         const price = followedSellPrice(book, this.current.enhancementLevel || 0, this._undercuts());
         const lowest = book?.asks?.[0]?.price;
-        return price < lowest && price <= (book.bids?.[0]?.price ?? 0) ? lowest : price;
+        const stepped = price < lowest && price <= (book.bids?.[0]?.price ?? 0) ? lowest : price;
+        return stepped;
+    }
+
+    /**
+     * The price a form takes for this one: an offer off the price grid is snapped down when written into a form.
+     * @param {number} price - A price above 0
+     * @returns {number}
+     */
+    _onGrid(price) {
+        return Math.max(2, price - (price % priceIncrement(price, this.current.enhancementLevel || 0)));
+    }
+
+    /** Whether the open form shows the step's price, as typed or as the form takes it */
+    _formShowsPrice(modal) {
+        return formShows(modal, this.decision.price) || formShows(modal, this._onGrid(this.decision.price));
+    }
+
+    /**
+     * Whether a listing would leave the vendor's price on the table: the lowest offer is far below the usual price,
+     * and what it pays after tax is less than the vendor pays. An item simply worth about that much is not.
+     * @param {Object|null} book - The item's order book
+     * @param {number} price - The listing price
+     * @returns {boolean}
+     */
+    _belowVendor(book, price) {
+        const usual = this._usualBounds(book);
+        if (!usual || !(book?.asks?.[0]?.price < usual.floor)) return false;
+        const vendor = dataManager.getInitClientData?.()?.itemDetailMap?.[this.current.itemHrid]?.sellPrice || 0;
+        const tax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
+        return floorPriceAfterTax(price, tax) < vendor;
     }
 
     /**
@@ -2380,11 +2453,8 @@ class BulkSellAssistant {
      */
     _listingBlock(book, price) {
         if (!(price > 0)) return null;
-        const vendor = dataManager.getInitClientData?.()?.itemDetailMap?.[this.current.itemHrid]?.sellPrice || 0;
-        const tax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-        if (vendor > 0 && floorPriceAfterTax(price, tax) <= vendor) {
-            return 'the lowest sell offer is below what the vendor pays';
-        }
+        // Taking the skipped offer back is the player's own choice, so only the warning stays for it
+        if (!this._overridden() && this._belowVendor(book, price)) return BELOW_VENDOR;
         return this._refusedBid(book) >= price
             ? 'the lowest sell offer is at or under a buy offer far below the usual price'
             : null;
@@ -2412,8 +2482,8 @@ class BulkSellAssistant {
         const book = this._latestBook();
         if (!listingPastLowAsk(book, itemHrid, level, this._undercuts())) return null;
         const price = this._followedPrice(book);
-        // Not an offer to take when it would not be posted anyway
-        return price > 0 && !this._listingBlock(book, price) ? { book, price } : null;
+        // An override never sells into a far too low buy offer
+        return price > 0 && !(this._refusedBid(book) >= price) ? { book, price } : null;
     }
 
     /**
@@ -2432,8 +2502,10 @@ class BulkSellAssistant {
         this._overrideSeq = opSeq;
         this._book = offer.book;
         this.confirmNote = '';
-        const { listFloor: _floor, warning: _warning, ...kept } = this.decision;
-        const warning = this._usualBounds(offer.book)?.warning;
+        const { listFloor: _floor, warning: _warning, blocked: _blocked, ...kept } = this.decision;
+        const warning = this._belowVendor(offer.book, offer.price)
+            ? BELOW_VENDOR
+            : this._usualBounds(offer.book)?.warning;
         this.decision = { ...kept, price: offer.price, exact: true, ...(warning ? { warning } : {}) };
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
         if (modal && !this._modalIdentityProblem(modal)) {
@@ -2443,6 +2515,41 @@ class BulkSellAssistant {
             setFormPrice(modal, offer.price, () => opSeq === this._opSeq && !this._modalIdentityProblem(modal));
         }
         this._render();
+    }
+
+    /**
+     * Hold a Confirm while the open form's price control, showing its price abbreviated, gives up the exact one, then
+     * go on with the same press. After {@link EXACT_PRICE_WAIT_MS} the press goes on anyway, judged on the digits
+     * the form shows.
+     * @returns {boolean} True when the press is being held
+     */
+    _awaitExactPrice() {
+        if (this._priceWait) return true;
+        if (this._priceWaited) return false;
+        const modal = document.querySelector('[class*="Modal_modalContainer"]');
+        if (!modal || !this._listingPriceIsOurs(modal) || this._modalIdentityProblem(modal)) return false;
+        wakeAbbreviatedPrice(modal);
+        if (!priceIsAbbreviated(modal)) return false;
+        const opSeq = this._opSeq;
+        let waited = 0;
+        this._priceWait = setInterval(() => {
+            waited += EXACT_PRICE_POLL_MS;
+            if (opSeq === this._opSeq && priceIsAbbreviated(modal) && waited < EXACT_PRICE_WAIT_MS) return;
+            this._stopAwaitingPrice();
+            if (opSeq !== this._opSeq) return;
+            this._priceWaited = true;
+            try {
+                this._onConfirmClick();
+            } finally {
+                this._priceWaited = false;
+            }
+        }, EXACT_PRICE_POLL_MS);
+        return true;
+    }
+
+    _stopAwaitingPrice() {
+        clearInterval(this._priceWait);
+        this._priceWait = null;
     }
 
     _onConfirmClick() {
@@ -2467,6 +2574,7 @@ class BulkSellAssistant {
             return;
         }
         if (!this._syncLiveCountForConfirm()) return;
+        if (this._awaitExactPrice()) return;
         const target = this._confirmTarget();
         if (target.why) {
             // Said on the strip rather than swallowed: a button that does
@@ -3596,7 +3704,7 @@ class BulkSellAssistant {
             else if (price < past.beside?.price && price <= (book.bids?.[0]?.price ?? 0)) price = past.beside.price;
             blocked = this._listingBlock(book, price);
         }
-        const warning = blocked || listWarning;
+        const warning = blocked || (overridden && this._belowVendor(book, price) ? BELOW_VENDOR : listWarning);
         const listing = {
             price,
             ...(warning ? { warning } : {}),
@@ -3768,7 +3876,7 @@ class BulkSellAssistant {
                 markSellSkipOverridden(modal, this.current.itemHrid, this.current.enhancementLevel || 0);
             }
             const mark = (event) => {
-                if (isPlayerPriceEdit(event, modal)) this._playerPricedForms.add(modal);
+                if (isPlayerPriceEdit(event, modal) || isBestPricePress(event)) this._playerPricedForms.add(modal);
             };
             for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
             setTimeout(() => {
@@ -4044,6 +4152,7 @@ class BulkSellAssistant {
 
     _clearTransient() {
         this._stopHoldingListingPrice();
+        this._stopAwaitingPrice();
         // A form left open is the player's again
         for (const form of globalThis.document?.querySelectorAll('[data-mwi-bulk-sell]') ?? []) {
             delete form.dataset.mwiBulkSell;
