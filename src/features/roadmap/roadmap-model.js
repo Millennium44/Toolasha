@@ -99,7 +99,7 @@ export function createWorld(
         cuts: [...cuts].sort((a, b) => a.at - b.at),
         ownedGear: adapters.ownedGear || [],
         // What the adapter said, before the sale cut: the same for another world that asks at the same prices
-        read: sameAs?.run === run ? sameAs.read : { rows: new Map(), sharedPrices: {}, calls: 0 },
+        read: sameAs?.run === run ? sameAs.read : { rows: new Map(), labels: new Map(), sharedPrices: {}, calls: 0 },
         rates: newRates(),
         rough: false,
         purchases: new WeakMap(),
@@ -174,13 +174,45 @@ function rowsAt(world, account, skill, table, level) {
         world.read.calls++;
         const held = account.skills[skill.skillHrid];
         const at = { ...account, skills: { ...account.skills, [skill.skillHrid]: { ...held, level } } };
-        rows.set(
-            key,
-            world.run(() => world.adapters.rates(at, skill.actionType, { sharedPrices }))
-        );
+        const read = world.run(() => world.adapters.rates(at, skill.actionType, { sharedPrices }));
+        rows.set(key, packed(world.read.labels, read));
     }
-    return rows.get(key);
+    return unpacked(rows.get(key));
 }
+
+/** The figures of a row, in the order they are packed */
+const FIGURES = ['goldPerHour', 'xpPerHour', 'salesPerHour', 'saleCapPerHour'];
+
+/**
+ * Rows as one list of numbers beside what they are numbers of, which most readings share. A plan reads tens of
+ * thousands of accounts, and a production skill has two hundred actions: as objects that is a gigabyte.
+ */
+function packed(labels, rows) {
+    const key = rows.map((row) => [row.actionHrid, row.known, row.countsUpgradeCrafts, row.unpriced]).join('|');
+    if (!labels.has(key)) {
+        const label = ({ actionHrid, requiredLevel, known, unpriced, countsUpgradeCrafts }) => ({
+            actionHrid,
+            requiredLevel,
+            known,
+            unpriced,
+            countsUpgradeCrafts,
+        });
+        labels.set(key, rows.map(label));
+    }
+    const numbers = new Float64Array(rows.length * FIGURES.length);
+    // Not a number is not 0: a missing figure stays missing
+    rows.forEach((row, i) =>
+        FIGURES.forEach((name, j) => (numbers[i * FIGURES.length + j] = Number.isFinite(row[name]) ? row[name] : NaN))
+    );
+    return { labels: labels.get(key), numbers };
+}
+
+const unpacked = ({ labels, numbers }) =>
+    labels.map((label, i) => {
+        const row = { ...label };
+        FIGURES.forEach((name, j) => (row[name] = numbers[i * FIGURES.length + j]));
+        return row;
+    });
 
 /**
  * The best action at each level between two readings, from the readings on both sides, or from the two above for an
