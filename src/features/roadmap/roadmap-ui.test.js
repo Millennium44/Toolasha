@@ -1,0 +1,636 @@
+/** @vitest-environment happy-dom
+ *
+ * The Roadmap view, through its own buttons and the real planner. The game is made up: a skill makes 1,000,000 an hour,
+ * and each piece adds a share to that. What is faked is what the view reads (the character, the prices, storage and the
+ * net worth history), so each ending, a stop, a character switch and a login are reached the way a player reaches them.
+ */
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({
+    id: 900001,
+    state: null,
+    ambient: 'calm',
+    prices: 'today',
+    records: {},
+    readFails: false,
+    writeFails: false,
+    points: [],
+    game: null,
+    ready: null,
+    listeners: {},
+    pricings: null,
+}));
+
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        tryGet: async (key) => {
+            if (world.readFails) return null;
+            const value = world.records[key];
+            return value === undefined ? { found: false, value: null } : { found: true, value };
+        },
+        update: async (key, change) => {
+            const value = change(world.records[key] ?? null);
+            if (value === undefined || world.writeFails) return { written: false };
+            world.records[key] = value;
+            return { written: true, value };
+        },
+    },
+}));
+vi.mock('../networth/networth-history.js', () => ({
+    default: {
+        get characterId() {
+            return world.id;
+        },
+        getGrowthHistory: () => world.points,
+    },
+}));
+vi.mock('../planner/pricing-inputs.js', () => ({ pricingInputs: () => world.prices }));
+vi.mock('../combat/loadout-snapshot.js', () => ({
+    default: { whenReady: () => world.ready || Promise.resolve(true) },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    loadoutSnapshot: () => null,
+}));
+vi.mock('../../utils/account-state.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    captureAccountState: () => world.state,
+    ambientKey: () => world.ambient,
+}));
+vi.mock('./skilling-adapter.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    skillingRates: () => [{ actionHrid: '/actions/milking/cow', goldPerHour: 1_000_000, known: true }],
+}));
+vi.mock('./roadmap-planner.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    liveAdapters: () => world.game,
+    livePricings: () => world.pricings || [{ id: 'player' }],
+}));
+
+import dataManager from '../../core/data-manager.js';
+import {
+    ACCOUNT_CLIENT_DATA,
+    buildBenchAccounts,
+    buildHardAccounts,
+    gearPurchase,
+} from '../../__fixtures__/account-states.js';
+import { createRoadmapView } from './roadmap-ui.js';
+
+const M = 1_000_000;
+const MILKING = '/action_types/milking';
+const NECK = 'necklace_of_efficiency';
+const neck = (coins = 10 * M, overrides = {}) => gearPurchase(NECK, 'neck', coins, overrides);
+const KEY = 'roadmapInputs_900001';
+
+/** Adapters over a made-up game: `adds` is what each piece adds to the income, `sells` what a buyer pays for it */
+function gameOf({ offers = [], adds = {}, sells = {}, rate = {}, ...rest } = {}) {
+    return {
+        rates: (state, actionType) => {
+            let share = 0;
+            for (const piece of Object.values(state.kits[actionType].equipment)) {
+                share += adds[piece.itemHrid.replace('/items/', '')] || 0;
+            }
+            return [
+                {
+                    actionHrid: '/actions/milking/cow',
+                    requiredLevel: 1,
+                    goldPerHour: 1_000_000 * (1 + share),
+                    xpPerHour: 0,
+                    known: true,
+                    unpriced: [],
+                    saleCapPerHour: null,
+                    countsUpgradeCrafts: false,
+                    ...rate,
+                },
+            ];
+        },
+        purchases: () => offers,
+        levelXp: [0, 0],
+        salePrice: ({ itemHrid }) => {
+            const name = itemHrid.replace('/items/', '');
+            return name in sells ? sells[name] : 9 * M;
+        },
+        ...rest,
+    };
+}
+
+const account = (overrides = {}) =>
+    structuredClone({ ...buildBenchAccounts(0)[1], characterId: world.id, coins: 10 * M, ...overrides });
+
+const record = (fields = {}) => ({
+    v: 1,
+    characterId: 900001,
+    horizonDays: { value: null, at: 0 },
+    shares: { value: { [MILKING]: 1 }, at: 1 },
+    otherIncomePerDay: { value: null, at: 0 },
+    excluded: {},
+    ...fields,
+});
+
+let container;
+let view;
+
+const text = () => container.textContent;
+const buttons = () => [...container.querySelectorAll('button')];
+const press = (label) => {
+    const found = buttons().find((node) => node.textContent.startsWith(label));
+    if (!found) throw new Error(`No button "${label}" in: ${text()}`);
+    found.click();
+};
+const open = async () => {
+    view = createRoadmapView(container);
+    await vi.waitFor(() => expect(text()).not.toContain('Reading your choices'));
+};
+/** Press Plan and wait for the run to end */
+const plan = async () => {
+    press('Plan');
+    await vi.waitFor(() => expect(view.running).toBe(false));
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** A ready() that holds the run until it is let go */
+const hold = () => {
+    let release;
+    world.ready = new Promise((resolve) => (release = resolve));
+    return () => release(true);
+};
+const simple = (overrides = {}) => gameOf({ offers: [neck()], adds: { [NECK]: 0.1 }, ...overrides });
+
+beforeEach(() => {
+    Object.assign(world, {
+        id: 900001,
+        ambient: 'calm',
+        prices: 'today',
+        records: { [KEY]: record() },
+        readFails: false,
+        writeFails: false,
+        points: [],
+        ready: null,
+        listeners: {},
+        pricings: null,
+        game: simple(),
+    });
+    world.state = account();
+    vi.spyOn(dataManager, 'getInitClientData').mockReturnValue(ACCOUNT_CLIENT_DATA);
+    vi.spyOn(dataManager, 'getCurrentCharacterId').mockImplementation(() => world.id);
+    vi.spyOn(dataManager, 'getCurrentActions').mockReturnValue([]);
+    vi.spyOn(dataManager, 'getInventory').mockReturnValue([]);
+    vi.spyOn(dataManager, 'getSkills').mockReturnValue([{ skillHrid: '/skills/milking', level: 55 }]);
+    vi.spyOn(dataManager, 'on').mockImplementation((event, fn) => (world.listeners[event] = fn));
+    vi.spyOn(dataManager, 'off').mockImplementation((event) => delete world.listeners[event]);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+});
+
+afterEach(() => {
+    view?.destroy();
+    view = null;
+    container.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+describe('before a plan', () => {
+    test('nothing runs until the button is pressed', async () => {
+        const rates = vi.spyOn(world.game, 'rates');
+        await open();
+        await settle();
+        expect(rates).not.toHaveBeenCalled();
+        expect(text()).toContain('Plan the next 30 days');
+        expect(text()).toContain('Skills (your choice): Milking 100%');
+        expect(text()).toContain('from your net worth history (last 14 days)');
+    });
+
+    test('an unreadable record is said, and pressing Plan plans nothing', async () => {
+        world.readFails = true;
+        const rates = vi.spyOn(world.game, 'rates');
+        await open();
+        expect(text()).toContain('could not be read');
+        await plan();
+        expect(text()).toContain('nothing was planned');
+        expect(rates).not.toHaveBeenCalled();
+    });
+});
+
+describe('a plan', () => {
+    test('says what to buy next, what it costs, how much further ahead and what is left out', async () => {
+        await open();
+        await plan();
+        expect(text()).toContain('By day 30 the plan ends +70.6M ahead of carrying on.');
+        const step = container.querySelector(`[data-roadmap-step="gear:${NECK}"]`);
+        expect(step.textContent).toContain('cost 10.0M');
+        expect(step.textContent).toContain('today');
+        expect(step.textContent).toContain('Earns back its price before the plan ends.');
+        expect(text()).toContain('Buy next');
+        expect(text()).toContain('Every order of the 1 choices was checked.');
+        expect(text()).toContain('gear nobody bids on counts as nothing');
+        expect(text()).toContain('there are fewer than 5 days of net worth history');
+        expect(text()).toContain('No limit on sales is applied');
+        expect(text()).not.toContain('could not be drawn');
+        const chart = container.querySelector('[data-roadmap-chart] svg');
+        expect(chart.querySelectorAll('polygon')).toHaveLength(2);
+        expect(text()).toContain('With the plan: ');
+        expect(text()).toContain('Carrying on as now: +720.0M');
+    });
+
+    test('a fresh plan is not old; it says so once the prices move, and once the character does', async () => {
+        vi.useFakeTimers();
+        view = createRoadmapView(container);
+        await vi.advanceTimersByTimeAsync(10);
+        press('Plan');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(text()).toContain('Buy next');
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(text()).not.toContain('have changed since this plan');
+
+        world.prices = 'tomorrow';
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(text()).toContain('have changed since this plan');
+    });
+
+    test('gear bought since makes it old, though nothing is put on', async () => {
+        vi.useFakeTimers();
+        view = createRoadmapView(container);
+        await vi.advanceTimersByTimeAsync(10);
+        press('Plan');
+        await vi.advanceTimersByTimeAsync(1000);
+        dataManager.getInventory.mockReturnValue([{ itemHrid: `/items/${NECK}`, count: 1 }]);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(text()).toContain('have changed since this plan');
+    });
+
+    test('a running buff that ends is named', async () => {
+        const base = account();
+        world.state = account({
+            ambient: {
+                ...base.ambient,
+                expiring: [
+                    {
+                        what: 'Seal of Efficiency',
+                        endsAt: base.takenAt + 6 * 3_600_000,
+                        actionTypes: [MILKING],
+                        buffs: [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.1 }],
+                    },
+                ],
+            },
+        });
+        await open();
+        await plan();
+        expect(text()).toContain('The figures count Seal of Efficiency');
+    });
+
+    test('everything that was left out has its sentence', async () => {
+        const base = account();
+        world.state = account({
+            ambient: {
+                ...base.ambient,
+                expiring: [{ what: 'Seal of Wisdom', endsAt: null, actionTypes: [MILKING], buffs: [] }],
+            },
+        });
+        world.game = simple({
+            rate: { countsUpgradeCrafts: true },
+            notCounted: () => [
+                { kind: 'belt' },
+                { kind: 'skill', actionType: '/action_types/alchemy' },
+                { kind: 'missing', actionType: MILKING, itemHrid: '/items/rainbow_brush', enhancementLevel: 3 },
+                { kind: 'missingDrink', actionType: MILKING, itemHrid: '/items/gathering_tea' },
+            ],
+        });
+        await open();
+        await plan();
+        expect(text()).toContain('No belt is suggested');
+        expect(text()).toContain('Alchemy is not planned yet.');
+        expect(text()).toMatch(/Your Milking loadout names Rainbow Brush \+3, which you do not have\./);
+        expect(text()).toContain('Out of stock for Milking: Gathering tea.');
+        expect(text()).toContain('upgrade crafts of other skills');
+        expect(text()).toContain('Seal of Wisdom, whose end is not stated');
+        expect(text()).toContain('Gear is counted at what buyers bid now');
+    });
+
+    test('a skill with no known income is named with what has no price', async () => {
+        const FORAGING = '/action_types/foraging';
+        world.state = structuredClone({ ...buildHardAccounts().sharedEarrings, characterId: world.id });
+        world.records[KEY] = record({ shares: { value: { [MILKING]: 0.5, [FORAGING]: 0.5 }, at: 1 } });
+        const game = simple();
+        world.game = {
+            ...game,
+            rates: (state, actionType) =>
+                actionType === FORAGING
+                    ? [
+                          {
+                              actionHrid: '/actions/foraging/egg',
+                              known: false,
+                              unpriced: ['/items/egg'],
+                              goldPerHour: null,
+                          },
+                      ]
+                    : game.rates(state, actionType),
+        };
+        await open();
+        await plan();
+        expect(text()).toMatch(/Foraging: income unknown \(no price for Egg\), so nothing for it is planned\./);
+    });
+
+    test('an Iron Cow is told bought gear cannot be sold', async () => {
+        world.state = account({ gameMode: 'ironcow' });
+        await open();
+        await plan();
+        expect(text()).toContain('An Iron Cow cannot sell');
+    });
+
+    test('what has no price is listed as not planned, never at 0', async () => {
+        const unpriced = gearPurchase('earrings_of_gathering', 'earrings', 0, {
+            cost: { coins: null, known: false, lines: [] },
+        });
+        world.game = simple({ offers: [neck(), unpriced] });
+        await open();
+        await plan();
+        expect(text()).toContain('Could not price, so not planned: ');
+        expect(text()).toMatch(/Could not price, so not planned: [^.]*Earrings Of Gathering/i);
+        expect(container.querySelector('[data-roadmap-step="gear:earrings_of_gathering"]')).toBeNull();
+    });
+
+    test('gear nobody bids on is said to count as nothing', async () => {
+        world.game = simple({ adds: { [NECK]: 0.5 }, sells: { [NECK]: null } });
+        await open();
+        await plan();
+        expect(text()).toContain('counted as worth nothing');
+    });
+
+    test('figures up to 10^13 and a very long name are written out and wrap', async () => {
+        const long = 'Necklace of '.repeat(20);
+        dataManager.getInitClientData.mockReturnValue({
+            ...ACCOUNT_CLIENT_DATA,
+            itemDetailMap: {
+                ...ACCOUNT_CLIENT_DATA.itemDetailMap,
+                [`/items/${NECK}`]: { ...ACCOUNT_CLIENT_DATA.itemDetailMap[`/items/${NECK}`], name: long },
+            },
+        });
+        world.state = account({ coins: 1e13 });
+        world.game = gameOf({ offers: [neck(1e13)], adds: { [NECK]: 1e7 }, sells: { [NECK]: 9e12 } });
+        await open();
+        await plan();
+        const step = container.querySelector(`[data-roadmap-step="gear:${NECK}"]`);
+        expect(step.textContent).toContain('cost 10.0T');
+        expect(step.textContent).toContain(long);
+        expect(step.querySelector('span').style.overflowWrap).toBe('anywhere');
+        expect(text()).not.toMatch(/NaN|Infinity|undefined|null/);
+    });
+});
+
+describe('every ending has its words', () => {
+    const endings = [
+        ['nothing to buy', () => ({ offers: [] }), 'There is nothing to buy for these skills'],
+        [
+            'purchases unpriced',
+            () => ({ offers: [neck(0, { cost: { coins: null, known: false, lines: [] } })] }),
+            'none of it has a price',
+        ],
+        ['out of reach', () => ({ offers: [neck(1e12)] }), '1 wait for coins'],
+        ['rates unpriced', () => ({ offers: [neck()], rate: { known: false, goldPerHour: null } }), 'known income'],
+        ['skills not planned', () => ({ offers: [neck()], plans: () => false }), 'not ones the roadmap plans'],
+        [
+            'changed',
+            () => ({
+                offers: [neck()],
+                inputs: (() => {
+                    let calls = 0;
+                    return () => String(calls++);
+                })(),
+            }),
+            'the result was thrown away',
+        ],
+        [
+            'a failure',
+            () => ({
+                offers: [neck()],
+                purchases: () => {
+                    throw new Error('boom');
+                },
+            }),
+            'Planning failed',
+        ],
+    ];
+    test.each(endings)('%s', async (_name, game, words) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        world.game = gameOf(game());
+        await open();
+        await plan();
+        expect(text()).toContain(words);
+        expect(text()).toContain('Plan again');
+    });
+
+    test('no clear gain: compared, and nothing advised', async () => {
+        // Under the second set of prices the piece costs more than it can ever bring
+        world.pricings = [{ id: 'player' }, { id: 'worse', gearPrice: () => 1e12 }];
+        await open();
+        await plan();
+        expect(text()).toContain('No clear gain in 30 days.');
+        expect(text()).toContain('Nothing yet. Under some prices the plan ends no better than carrying on.');
+        expect(text()).toContain('Compared, not advised');
+        // Never bought under the second prices: what is not known there is said, not counted as 0
+        expect(text()).toContain('cost about 10.0M (unknown under some prices)');
+        expect(text()).toContain('Close call:');
+        expect(text()).not.toContain('Then, in any order');
+    });
+
+    test('nothing worth buying', async () => {
+        world.game = gameOf({ offers: [neck()], sells: { [NECK]: null } });
+        await open();
+        await plan();
+        expect(text()).toContain('Carrying on is the plan.');
+    });
+
+    test('no schedule', async () => {
+        world.records[KEY] = record({ shares: { value: null, at: 0 } });
+        await open();
+        await plan();
+        expect(text()).toContain('choose skills above');
+    });
+
+    test('a character that is not loaded', async () => {
+        world.state = null;
+        await open();
+        await plan();
+        expect(text()).toContain('not fully loaded yet');
+    });
+});
+
+describe('leaving a run', () => {
+    test('Stop says so, and the dropped run never draws', async () => {
+        const release = hold();
+        await open();
+        press('Plan');
+        await settle();
+        expect(text()).toContain('Planning…');
+        press('Stop');
+        expect(text()).toContain('Stopped. Nothing was drawn.');
+        release();
+        await settle();
+        expect(text()).toContain('Stopped. Nothing was drawn.');
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+    });
+
+    test('Stop reaches the planner itself', async () => {
+        let asked = 0;
+        world.pricings = [{ id: 'player' }, { id: 'second' }];
+        const game = simple({
+            purchases: () => {
+                // The press lands while the planner is working
+                if (!asked++) queueMicrotask(() => press('Stop'));
+                return [neck()];
+            },
+            rates: (...args) => {
+                const until = performance.now() + 15;
+                while (performance.now() < until);
+                return simple().rates(...args);
+            },
+        });
+        world.game = game;
+        await open();
+        press('Plan');
+        await vi.waitFor(() => expect(text()).toContain('Stopped.'));
+        await settle();
+        await settle();
+        // The second set of prices was never opened
+        expect(asked).toBe(1);
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+    });
+
+    test('a character switch in the middle draws nothing of the first', async () => {
+        const release = hold();
+        await open();
+        press('Plan');
+        await settle();
+        world.id = 900002;
+        release();
+        await settle();
+        expect(view.running).toBe(false);
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+        expect(text()).toContain('Plan the next 30 days');
+    });
+
+    test('a login again stops the run and clears the plan', async () => {
+        await open();
+        await plan();
+        expect(container.querySelector('[data-roadmap-step]')).not.toBeNull();
+        world.listeners.character_initialized();
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+
+        const release = hold();
+        press('Plan');
+        await settle();
+        world.listeners.character_initialized();
+        release();
+        await settle();
+        expect(view.running).toBe(false);
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+    });
+
+    test('destroy empties the view, stops listening, and a late run draws nothing; a new view starts clean', async () => {
+        const release = hold();
+        await open();
+        press('Plan');
+        await settle();
+        view.destroy();
+        expect(world.listeners.character_initialized).toBeUndefined();
+        release();
+        await settle();
+        expect(container.children).toHaveLength(0);
+
+        world.ready = null;
+        await open();
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+        await plan();
+        expect(container.querySelector('[data-roadmap-step]')).not.toBeNull();
+    });
+});
+
+describe('the saved choices', () => {
+    test('a typed other income is saved and used, and clearing it goes back to the history', async () => {
+        await open();
+        press('Edit');
+        const input = container.querySelector('[data-roadmap-income]');
+        input.value = '1.2M';
+        press('Save income');
+        await vi.waitFor(() => expect(text()).toContain('1.2M a day (typed by you)'));
+        expect(world.records[KEY].otherIncomePerDay.value).toBe(1_200_000);
+        await plan();
+        expect(text()).toContain('Other income: 1.2M a day, typed by you.');
+
+        press('Edit');
+        press('Use my history');
+        await vi.waitFor(() => expect(text()).toContain('from your net worth history'));
+        expect(world.records[KEY].otherIncomePerDay.value).toBeNull();
+        expect(text()).toContain('You changed what goes into the plan.');
+    });
+
+    test('0 is a typed income of its own, and nonsense is refused', async () => {
+        await open();
+        press('Edit');
+        container.querySelector('[data-roadmap-income]').value = 'lots';
+        press('Save income');
+        expect(text()).toContain('Type an amount');
+        expect(world.records[KEY].otherIncomePerDay.value).toBeNull();
+        container.querySelector('[data-roadmap-income]').value = '0';
+        press('Save income');
+        await vi.waitFor(() => expect(world.records[KEY].otherIncomePerDay.value).toBe(0));
+    });
+
+    test('a choice saved while a plan runs makes that plan old', async () => {
+        const release = hold();
+        await open();
+        press('Plan');
+        await settle();
+        press('Edit');
+        container.querySelector('[data-roadmap-income]').value = '5M';
+        press('Save income');
+        await vi.waitFor(() => expect(text()).toContain('typed by you'));
+        release();
+        await vi.waitFor(() => expect(view.running).toBe(false));
+        expect(text()).toContain('You changed what goes into the plan.');
+    });
+
+    test('a save that does not reach storage is said', async () => {
+        world.writeFails = true;
+        await open();
+        press('Edit');
+        container.querySelector('[data-roadmap-income]').value = '5M';
+        press('Save income');
+        await vi.waitFor(() => expect(text()).toContain('could not be saved'));
+    });
+
+    test('a piece not to be suggested is left out of the next plan, and can be brought back', async () => {
+        await open();
+        await plan();
+        press("Don't suggest this");
+        await vi.waitFor(() => expect(text()).toContain('Never suggested, by your choice (1)'));
+        expect(world.records[KEY].excluded[`gear:${NECK}`].x).toBe(true);
+        press('Plan again');
+        await vi.waitFor(() => expect(view.running).toBe(false));
+        expect(container.querySelector('[data-roadmap-step]')).toBeNull();
+        expect(text()).toContain('nothing to buy');
+
+        press('Suggest again');
+        await vi.waitFor(() => expect(world.records[KEY].excluded[`gear:${NECK}`].x).toBe(false));
+        press('Plan again');
+        await vi.waitFor(() => expect(container.querySelector('[data-roadmap-step]')).not.toBeNull());
+    });
+
+    test('picked skills are saved as shares, more than a day is refused', async () => {
+        await open();
+        press('Change');
+        const share = (skill) => container.querySelector(`[data-roadmap-share="/action_types/${skill}"]`);
+        share('milking').value = '80';
+        share('foraging').value = '80';
+        press('Save skills');
+        expect(text()).toContain('100% at most together');
+        share('foraging').value = '20';
+        press('Save skills');
+        await vi.waitFor(() => expect(text()).toContain('Milking 80%, Foraging 20%'));
+        expect(world.records[KEY].shares.value).toEqual({ [MILKING]: 0.8, '/action_types/foraging': 0.2 });
+        press('Change');
+        press('Use my queue');
+        await vi.waitFor(() => expect(text()).toContain('from your queue'));
+    });
+});

@@ -1,0 +1,1094 @@
+/**
+ * The Roadmap view of the Goal Planner panel: what to buy next so that net worth grows the most.
+ *
+ * It draws what `roadmap-planner.js` says and does no planning arithmetic of its own. A plan runs only when the button
+ * is pressed, shows that it is running and can be stopped. A run belongs to the view that started it and to the
+ * character it read: closing the panel, switching character, turning the Goal Planner off or logging in again drops it
+ * and what it drew. A drawn plan is kept until then, and says so once the character or the prices have moved on.
+ *
+ * Nothing is bought, sold or queued here, and a figure that is not known is never written as 0.
+ */
+
+import dataManager from '../../core/data-manager.js';
+import networthHistory from '../networth/networth-history.js';
+import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
+import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
+import { ambientKey, captureAccountState } from '../../utils/account-state.js';
+import { formatKMB, parseKMB } from '../../utils/formatters.js';
+import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
+import { pricingInputs } from '../planner/pricing-inputs.js';
+import { liveAdapters, livePricings, planRoadmap } from './roadmap-planner.js';
+import { PLANNED_SKILLS, plannedSkillOf } from './skilling-adapter.js';
+import {
+    applyExclusions,
+    excludedIds,
+    HISTORY_DAYS,
+    loadRoadmapInputs,
+    MAX_SKILLS,
+    MIN_HISTORY_DAYS,
+    planInputs,
+    saveRoadmapInputs,
+    sharesFromQueue,
+} from './roadmap-inputs.js';
+
+const COLORS = {
+    hairline: 'rgba(255, 255, 255, 0.10)',
+    card: 'rgba(255, 255, 255, 0.04)',
+    text: GAME_COLORS.text,
+    textDim: GAME_COLORS.textDim,
+    plan: '#7fb0ff',
+    carry: '#b0b0b0',
+    good: '#7fd6a3',
+    bad: '#f0776c',
+    warn: '#ffb020',
+};
+
+/** How often a running plan's clock moves, and how many of those pass between looks at whether a drawn plan is old */
+const TICK_MS = 1000;
+const STALE_EVERY = 5;
+
+/** Why nothing is "Buy next" */
+const NEXT_HELD = {
+    'no-clear-gain': 'Under some prices the plan ends no better than carrying on.',
+    'close-call': 'The first step is a close call.',
+    'not-paid-back': 'The first step does not earn back its price before the plan ends.',
+    'prices-disagree': 'Different prices put a different step first.',
+};
+
+const DOUBTS = {
+    'crosses-zero': 'under some prices it adds nothing',
+    'not-priced': 'one set of prices has no price for it',
+    'not-reached': 'under some prices or incomes you never get to it',
+    buffs: 'not worth it once a running buff has ended',
+    'buff-unknown': 'a running buff ends whose effect cannot be worked out',
+};
+
+const KEPT = {
+    'not-owned': 'it is not in your items',
+    ironcow: 'Iron Cows cannot sell',
+    unsellable: 'it cannot be sold',
+    unpriced: 'nobody bids on it',
+    loadout: 'a saved loadout uses it',
+};
+
+const ENDINGS = {
+    'nothing-worth-buying': 'Nothing on offer adds to your net worth before the plan ends. Carrying on is the plan.',
+    'nothing-to-buy':
+        'There is nothing to buy for these skills: nothing on offer that you do not already have or have not ruled out.',
+    'purchases-unpriced': 'Something could be bought, but none of it has a price right now, so nothing was planned.',
+    'rates-unpriced': 'None of your planned skills has a known income right now, so nothing could be compared.',
+    'no-schedule':
+        'No gathering or production skill to plan. Put one in your action queue, or choose skills above, then plan.',
+    'skills-not-planned':
+        'The skills chosen are not ones the roadmap plans yet. It plans gathering and production skills, not combat, ' +
+        'alchemy or enhancing.',
+    stopped: 'Stopped. Nothing was drawn.',
+    changed:
+        'Your character, your buffs or the prices changed while it was planning, so the result was thrown away. ' +
+        'Plan again.',
+    'not-loaded': 'Your character is not fully loaded yet. Try again in a moment.',
+    'no-inputs': 'Your saved roadmap choices could not be read, so nothing was planned. Reload the page to try again.',
+    error: 'Planning failed. See the console.',
+};
+
+const STALE = {
+    moved: 'Your character or the prices have changed since this plan. Plan again before acting on it.',
+    choices: 'You changed what goes into the plan. Plan again to see its effect.',
+};
+
+// --- Words -----------------------------------------------------------------------------------------------------------
+
+const known = (value) => Number.isFinite(value);
+
+/** Coins as text; anything that is not a number is said to be unknown, never 0 */
+const coins = (value) => (known(value) ? formatKMB(value) : 'unknown');
+
+const signed = (value) => (known(value) ? `${value > 0 ? '+' : ''}${formatKMB(value)}` : 'unknown');
+
+/** "a to b", one figure when both read the same, and what is missing said */
+function spread(range, format = coins) {
+    if (!range || !known(range.mid)) return 'unknown';
+    if (!known(range.low) || !known(range.high)) return `about ${format(range.mid)} (unknown under some prices)`;
+    const low = format(range.low);
+    const high = format(range.high);
+    return low === high ? low : `${low} to ${high}`;
+}
+
+const cap = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+const lastPart = (hrid) => cap(String(hrid).split('/').pop().replace(/_/g, ' '));
+const gameData = () => dataManager.getInitClientData() || {};
+
+function itemName(itemHrid, enhancementLevel = 0) {
+    const name = gameData().itemDetailMap?.[itemHrid]?.name || lastPart(itemHrid);
+    return enhancementLevel > 0 ? `${name} +${enhancementLevel}` : name;
+}
+
+const roomName = (roomHrid) => gameData().houseRoomDetailMap?.[roomHrid]?.name || lastPart(roomHrid);
+const actionName = (actionHrid) => gameData().actionDetailMap?.[actionHrid]?.name || lastPart(actionHrid);
+const skillName = (actionTypeOrSkill) => lastPart(actionTypeOrSkill);
+
+function purchaseName(purchase) {
+    return purchase.kind === 'room'
+        ? `${roomName(purchase.roomHrid)} level ${purchase.toLevel}`
+        : itemName(purchase.itemHrid, purchase.enhancementLevel);
+}
+
+/** A purchase id (`gear:<item>:<level>`, `room:<room>:<level>`) as a name */
+function idName(id) {
+    const [kind, hrid, level] = String(id).split(':');
+    if (kind === 'gear') return itemName(hrid, Number(level));
+    if (kind === 'room') return `${roomName(hrid)} level ${level}`;
+    return id;
+}
+
+function dayText(day, days) {
+    const one = (value) => (value < 1 ? 'today' : `day ${Math.round(value)}`);
+    if (!known(day?.mid)) return `not within ${days} days`;
+    if (!known(day.high)) return `${one(day.low)} at the earliest, under some prices not within ${days} days`;
+    const low = one(day.low);
+    const high = one(day.high);
+    return low === high ? low : `${low} to ${high}`;
+}
+
+function agoText(since, now = Date.now()) {
+    const minutes = Math.floor(Math.max(0, now - since) / 60_000);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes} min ago`;
+    return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
+}
+
+// --- Elements --------------------------------------------------------------------------------------------------------
+
+function el(tag, text = '', style = {}) {
+    const element = document.createElement(tag);
+    if (text) element.textContent = text;
+    Object.assign(element.style, style);
+    return element;
+}
+
+const line = (text, style = {}) =>
+    el('div', text, { marginTop: '3px', minWidth: '0', overflowWrap: 'anywhere', ...style });
+const dim = (text, style = {}) => line(text, { color: COLORS.textDim, fontSize: '11px', ...style });
+const warn = (text) => line(text, { color: COLORS.warn, fontSize: '11px' });
+const heading = (text) => line(text, { fontWeight: 'bold', marginTop: '10px' });
+
+function button(label, onClick, variant = 'quiet') {
+    const element = el('button', label);
+    element.type = 'button';
+    styleGameButton(element, variant, true);
+    Object.assign(element.style, { height: 'auto', minHeight: hasCoarsePointer() ? '32px' : '' });
+    element.addEventListener('click', (event) => {
+        event.stopPropagation();
+        onClick();
+    });
+    return element;
+}
+
+function field(value, width, placeholder = '') {
+    const element = el('input', '', {
+        width,
+        background: 'rgba(0, 0, 0, 0.35)',
+        border: `1px solid ${COLORS.hairline}`,
+        borderRadius: '3px',
+        color: COLORS.text,
+        fontSize: hasCoarsePointer() ? '16px' : '11px',
+        padding: '2px 6px',
+    });
+    element.type = 'text';
+    element.value = value;
+    element.placeholder = placeholder;
+    return element;
+}
+
+const rowOf = (...children) => {
+    const row = el('div', '', {
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '6px',
+        alignItems: 'center',
+        marginTop: '5px',
+    });
+    row.append(...children);
+    return row;
+};
+
+// --- The chart -------------------------------------------------------------------------------------------------------
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+function shape(tag, attributes) {
+    const element = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    return element;
+}
+
+/** The two bands of net worth gained from now, day by day */
+function chart(result) {
+    const days = result.days || [];
+    if (days.length < 2) return null;
+    const planned = result.steps?.length > 0;
+    const sides = planned ? ['carry', 'plan'] : ['carry'];
+    const low = (band) => (known(band.low) ? band.low : band.mid);
+    const values = days.flatMap((row) => sides.flatMap((side) => [low(row[side]), row[side].mid, row[side].high]));
+    if (!values.every(known)) return null;
+    const top = Math.max(0, ...values);
+    const bottom = Math.min(0, ...values);
+    const span = top - bottom || 1;
+    const last = days.at(-1).day || 1;
+    const x = (day) => ((day / last) * 320).toFixed(1);
+    const y = (value) => (4 + ((top - value) / span) * 112).toFixed(1);
+
+    const svg = shape('svg', { viewBox: '0 0 320 120', width: '100%', preserveAspectRatio: 'none', role: 'img' });
+    svg.style.display = 'block';
+    svg.style.background = COLORS.card;
+    svg.setAttribute('aria-label', 'Net worth gained from today, with the plan and carrying on');
+    svg.appendChild(shape('line', { x1: 0, x2: 320, y1: y(0), y2: y(0), stroke: COLORS.hairline }));
+    for (const side of sides) {
+        const color = side === 'plan' ? COLORS.plan : COLORS.carry;
+        const upper = days.map((row) => `${x(row.day)},${y(row[side].high)}`);
+        const lower = days.map((row) => `${x(row.day)},${y(low(row[side]))}`).reverse();
+        svg.appendChild(shape('polygon', { points: [...upper, ...lower].join(' '), fill: color, opacity: '0.22' }));
+        svg.appendChild(
+            shape('polyline', {
+                points: days.map((row) => `${x(row.day)},${y(row[side].mid)}`).join(' '),
+                fill: 'none',
+                stroke: color,
+                'stroke-width': '1.5',
+                'vector-effect': 'non-scaling-stroke',
+            })
+        );
+    }
+
+    const wrap = el('div', '', { marginTop: '6px' });
+    wrap.dataset.roadmapChart = '1';
+    const edge = (left, right) => {
+        const row = el('div', '', {
+            display: 'flex',
+            justifyContent: 'space-between',
+            color: COLORS.textDim,
+            fontSize: '10px',
+        });
+        row.append(el('span', left), el('span', right));
+        return row;
+    };
+    wrap.append(
+        dim('Net worth gained from today'),
+        edge(signed(top), ''),
+        svg,
+        edge(signed(bottom), ''),
+        edge('today', `day ${Math.round(last)}`)
+    );
+    const end = days.at(-1);
+    if (planned) wrap.appendChild(line(`With the plan: ${spread(end.plan, signed)}`, { color: COLORS.plan }));
+    wrap.appendChild(line(`Carrying on as now: ${spread(end.carry, signed)}`, { color: COLORS.carry }));
+    return wrap;
+}
+
+// --- The view --------------------------------------------------------------------------------------------------------
+
+/** Gear owned, by piece: buying or selling one makes a plan old even when nothing is put on */
+function ownedGearKey() {
+    const items = gameData().itemDetailMap || {};
+    return (dataManager.getInventory() || [])
+        .filter((row) => row.count > 0 && items[row.itemHrid]?.equipmentDetail)
+        .map((row) => `${row.itemHrid}+${row.enhancementLevel || 0}`)
+        .sort()
+        .join(',');
+}
+
+/** What a drawn plan rests on, as one string */
+function fingerprint() {
+    return [ambientKey(), pricingInputs(), ownedGearKey()].join('\n');
+}
+
+class RoadmapView {
+    constructor(container) {
+        this.container = container;
+        this.token = 0;
+        this.destroyed = false;
+        this.timer = null;
+        this.ticks = 0;
+        /** Choices saved so far, so a run knows one was saved after it read them */
+        this.saves = 0;
+        this.onLogin = () => this.reset();
+        dataManager.on('character_initialized', this.onLogin);
+
+        this.controlsEl = el('div');
+        this.runEl = el('div');
+        this.outputEl = el('div');
+        container.replaceChildren(this.controlsEl, this.runEl, this.outputEl);
+        this.reset();
+    }
+
+    /** Drop everything shown and running, and read the saved choices again */
+    reset() {
+        if (this.destroyed) return;
+        this.token += 1;
+        this._stopTimer();
+        this.running = false;
+        this.progress = null;
+        this.ending = null;
+        this.result = null;
+        this.run = null;
+        this.stale = null;
+        this.inputs = null;
+        this.inputsState = 'reading';
+        this.saveNotice = null;
+        this.editing = null;
+        this.owner = dataManager.getCurrentCharacterId();
+        this._draw();
+        this._readInputs();
+    }
+
+    destroy() {
+        this.destroyed = true;
+        this.token += 1;
+        this._stopTimer();
+        dataManager.off('character_initialized', this.onLogin);
+        this.container.replaceChildren();
+    }
+
+    _current(token) {
+        return !this.destroyed && token === this.token && dataManager.getCurrentCharacterId() === this.owner;
+    }
+
+    async _readInputs() {
+        const token = this.token;
+        let inputs = null;
+        try {
+            inputs = await loadRoadmapInputs(this.owner);
+        } catch (error) {
+            console.error('[Roadmap] Reading the saved choices failed:', error);
+        }
+        if (!this._current(token)) return;
+        this.inputs = inputs;
+        this.inputsState = inputs ? 'read' : 'unread';
+        this._drawControls();
+    }
+
+    // --- Running -----------------------------------------------------------------------------------------------------
+
+    async plan() {
+        if (this.running) return;
+        // A character that arrived without the view being told starts clean
+        if (dataManager.getCurrentCharacterId() !== this.owner) this.reset();
+        const token = ++this.token;
+        this.running = true;
+        this.startedAt = Date.now();
+        this.progress = null;
+        this.ending = null;
+        this.result = null;
+        this.stale = null;
+        this.run = null;
+        this._draw();
+        this._startTimer();
+        try {
+            const outcome = await this._plan(token);
+            if (!outcome) return;
+            if (!this._current(token)) {
+                // The character moved under the run with nobody telling the view
+                if (!this.destroyed && token === this.token) this.reset();
+                return;
+            }
+            if (outcome.result.status === 'stopped' || outcome.result.status === 'changed') {
+                this.ending = outcome.result.status;
+            } else {
+                this.result = outcome.result;
+                this.run = outcome.run;
+                if (this.saves !== outcome.run.saves) this.stale = 'choices';
+            }
+        } catch (error) {
+            if (!this._current(token)) return;
+            console.error('[Roadmap] Planning failed:', error);
+            this.ending = 'error';
+        }
+        this.running = false;
+        if (!this.result) this._stopTimer();
+        this._drawRun();
+        this._drawOutput();
+    }
+
+    /**
+     * @returns {Promise<{result: Object, run?: Object}|null>} Null when the run was dropped on the way
+     */
+    async _plan(token) {
+        const saves = this.saves;
+        const inputs = await loadRoadmapInputs(this.owner);
+        if (!this._current(token)) return this._dropped(token);
+        if (!inputs) {
+            this.inputsState = 'unread';
+            this._drawControls();
+            return this._end('no-inputs');
+        }
+        this.inputs = inputs;
+        this.inputsState = 'read';
+        this._drawControls();
+        await (loadoutSnapshot() || bundledLoadoutSnapshot).whenReady();
+        // The button's press has painted before the first long stretch of work
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (!this._current(token)) return this._dropped(token);
+
+        // From here to the first pause inside the planner is one tick: the state, the buffs and the prices agree
+        const state = captureAccountState();
+        const stamp = ambientKey();
+        if (!state || state.characterId !== this.owner) return this._end('not-loaded');
+        const points = networthHistory.characterId === this.owner ? networthHistory.getGrowthHistory() : null;
+        const planned = planInputs(state, inputs, { points });
+        const basis = fingerprint();
+        const result = await planRoadmap(planned.state, liveAdapters(), {
+            horizonHours: planned.horizonHours,
+            pricings: livePricings(),
+            stamp,
+            filter: (purchases) => applyExclusions(purchases, planned.excluded),
+            stopped: () => token !== this.token,
+            onProgress: (progress) => {
+                if (token !== this.token) return;
+                this.progress = progress;
+                this._drawProgress();
+            },
+        });
+        return {
+            result,
+            run: {
+                basis,
+                saves,
+                at: Date.now(),
+                income: planned.state.otherIncomePerDay,
+                incomeWhy: planned.incomeWhy,
+                shares: planned.state.schedule.shares,
+                sharesFrom: planned.sharesFrom,
+                ironcow: String(state.gameMode || '').includes('ironcow'),
+            },
+        };
+    }
+
+    /** A run whose character left without anybody telling the view */
+    _dropped(token) {
+        if (!this.destroyed && token === this.token) this.reset();
+        return null;
+    }
+
+    /** Finish a run on an ending of the view's own */
+    _end(ending) {
+        this.ending = ending;
+        this.running = false;
+        this._stopTimer();
+        this._drawRun();
+        this._drawOutput();
+        return null;
+    }
+
+    stop() {
+        if (!this.running) return;
+        this.token += 1;
+        this._end('stopped');
+    }
+
+    _startTimer() {
+        this._stopTimer();
+        this.ticks = 0;
+        this.timer = setInterval(() => this._tick(), TICK_MS);
+    }
+
+    _stopTimer() {
+        if (this.timer !== null) clearInterval(this.timer);
+        this.timer = null;
+    }
+
+    _tick() {
+        if (this.running) {
+            this._drawProgress();
+            return;
+        }
+        this.ticks += 1;
+        if (this.ticks % STALE_EVERY) return;
+        if (dataManager.getCurrentCharacterId() !== this.owner) {
+            this.reset();
+            return;
+        }
+        this._drawAge();
+        this._checkStale();
+    }
+
+    _checkStale() {
+        if (!this.run || this.stale === 'moved') return;
+        let now = null;
+        try {
+            now = fingerprint();
+        } catch (error) {
+            console.error('[Roadmap] Looking at whether the plan is old failed:', error);
+            return;
+        }
+        if (now === this.run.basis) return;
+        this.stale = 'moved';
+        this._drawStale();
+    }
+
+    // --- Saved choices -----------------------------------------------------------------------------------------------
+
+    async _save(changes) {
+        const token = this.token;
+        const owner = this.owner;
+        let stored = null;
+        try {
+            stored = await saveRoadmapInputs(owner, changes);
+        } catch (error) {
+            console.error('[Roadmap] Saving the choices failed:', error);
+        }
+        // A run pressed meanwhile has its own reading; only another character or a closed view drops this one
+        if (this.destroyed || owner !== this.owner || dataManager.getCurrentCharacterId() !== owner) return false;
+        if (!stored) {
+            this.saveNotice = 'That could not be saved, so nothing was changed.';
+        } else {
+            this.saveNotice = null;
+            this.saves += 1;
+            this.inputs = stored;
+            this.inputsState = 'read';
+            this.editing = null;
+            if (this.result && token === this.token) this.stale ??= 'choices';
+        }
+        this._drawControls();
+        this._drawStale();
+        this._drawExcluded();
+        return Boolean(stored);
+    }
+
+    exclude(id) {
+        return this._save({ exclude: [id] });
+    }
+
+    include(id) {
+        return this._save({ include: [id] });
+    }
+
+    // --- Drawing -----------------------------------------------------------------------------------------------------
+
+    _draw() {
+        this._drawControls();
+        this._drawRun();
+        this._drawOutput();
+    }
+
+    _drawControls() {
+        const root = this.controlsEl;
+        root.replaceChildren();
+        root.appendChild(dim('What to buy so your net worth grows the most. It only suggests: nothing is bought.'));
+        if (this.inputsState === 'reading') {
+            root.appendChild(dim('Reading your choices…'));
+            return;
+        }
+        if (this.inputsState === 'unread') {
+            root.appendChild(warn('Your saved roadmap choices could not be read. They are not lost.'));
+            return;
+        }
+        try {
+            this._drawSkillsControl(root);
+            this._drawIncomeControl(root);
+        } catch (error) {
+            console.error('[Roadmap] Drawing the choices failed:', error);
+            root.appendChild(warn('The choices could not be drawn.'));
+        }
+        if (this.saveNotice) root.appendChild(line(this.saveNotice, { color: COLORS.bad }));
+    }
+
+    _drawSkillsControl(root) {
+        const picked = this.inputs.shares?.value;
+        const shares = picked ?? sharesFromQueue(dataManager.getCurrentActions());
+        const names = Object.entries(shares)
+            .filter(([, share]) => share > 0)
+            .map(([type, share]) => `${skillName(type)} ${Math.round(share * 100)}%`);
+        const label = el('span', '', { minWidth: '0', overflowWrap: 'anywhere' });
+        label.textContent =
+            `Skills (${picked ? 'your choice' : 'from your queue'}): ` +
+            (names.length ? names.join(', ') : 'none to plan');
+        root.appendChild(
+            rowOf(
+                label,
+                button(this.editing === 'shares' ? 'Cancel' : 'Change', () => {
+                    this.editing = this.editing === 'shares' ? null : 'shares';
+                    this._drawControls();
+                })
+            )
+        );
+        if (this.editing !== 'shares') return;
+
+        const boxes = [];
+        const grid = el('div', '', {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+            gap: '4px',
+            marginTop: '5px',
+        });
+        for (const skill of PLANNED_SKILLS) {
+            const type = `/action_types/${skill}`;
+            const share = shares[type];
+            const input = field(share > 0 ? String(Math.round(share * 100)) : '', '48px', '0');
+            input.inputMode = 'decimal';
+            input.dataset.roadmapShare = type;
+            boxes.push([type, input]);
+            const cell = el('label', '', { display: 'flex', gap: '4px', alignItems: 'center' });
+            cell.append(input, el('span', `% ${cap(skill)}`));
+            grid.appendChild(cell);
+        }
+        root.appendChild(grid);
+        root.appendChild(dim(`Share of the day for up to ${MAX_SKILLS} skills.`));
+        const problem = el('div', '', { color: COLORS.bad, fontSize: '11px' });
+        const save = button('Save skills', () => {
+            const value = {};
+            for (const [type, input] of boxes) {
+                const text = input.value.trim();
+                if (!text) continue;
+                const percent = Number(text);
+                if (!(percent >= 0 && percent <= 100)) {
+                    problem.textContent = 'Each share is a number from 0 to 100.';
+                    return;
+                }
+                if (percent > 0 && plannedSkillOf(type)) value[type] = percent / 100;
+            }
+            const count = Object.keys(value).length;
+            const total = Object.values(value).reduce((sum, share) => sum + share, 0);
+            if (!count || count > MAX_SKILLS || total > 1.001) {
+                problem.textContent = `Give 1 to ${MAX_SKILLS} skills a share, 100% at most together.`;
+                return;
+            }
+            this._save({ shares: value });
+        });
+        root.appendChild(
+            rowOf(
+                save,
+                button('Use my queue', () => this._save({ shares: null }))
+            )
+        );
+        root.appendChild(problem);
+    }
+
+    _drawIncomeControl(root) {
+        const typed = this.inputs.otherIncomePerDay?.value;
+        const label = el('span', '', { minWidth: '0', overflowWrap: 'anywhere' });
+        if (known(typed)) label.textContent = `Other income: ${coins(typed)} a day (typed by you)`;
+        else label.textContent = `Other income: from your net worth history (last ${HISTORY_DAYS} days)`;
+        root.appendChild(
+            rowOf(
+                label,
+                button(this.editing === 'income' ? 'Cancel' : 'Edit', () => {
+                    this.editing = this.editing === 'income' ? null : 'income';
+                    this._drawControls();
+                })
+            )
+        );
+        if (this.editing !== 'income') return;
+
+        root.appendChild(dim('What comes in besides the planned skills: combat, tasks, trading. Coins a day.'));
+        const input = field(known(typed) ? formatKMB(typed) : '', '110px', '1.2M');
+        input.dataset.roadmapIncome = '1';
+        const problem = el('div', '', { color: COLORS.bad, fontSize: '11px' });
+        const save = button('Save income', () => {
+            const value = parseKMB(input.value);
+            if (!(value >= 0) || !known(value)) {
+                problem.textContent = 'Type an amount such as 0, 250k or 1.2M.';
+                return;
+            }
+            this._save({ otherIncomePerDay: value });
+        });
+        root.appendChild(
+            rowOf(
+                input,
+                save,
+                button('Use my history', () => this._save({ otherIncomePerDay: null }))
+            )
+        );
+        root.appendChild(problem);
+    }
+
+    _drawRun() {
+        const root = this.runEl;
+        root.replaceChildren();
+        this.progressEl = null;
+        if (this.running) {
+            this.progressEl = el('span', '', { color: COLORS.textDim, minWidth: '0' });
+            root.appendChild(
+                rowOf(
+                    button('Stop', () => this.stop()),
+                    this.progressEl
+                )
+            );
+            this._drawProgress();
+            return;
+        }
+        const days = this.inputs?.horizonDays?.value > 0 ? this.inputs.horizonDays.value : 30;
+        const again = this.result || this.ending ? 'Plan again' : `Plan the next ${days} days`;
+        const press = button(again, () => this.plan());
+        setButtonVariant(press, 'primary');
+        root.appendChild(rowOf(press));
+    }
+
+    _drawProgress() {
+        if (!this.progressEl) return;
+        const seconds = Math.floor((Date.now() - this.startedAt) / 1000);
+        const done = this.progress ? `, ${this.progress.done} of ${this.progress.of} sets of prices done` : '';
+        this.progressEl.textContent = `Planning… ${seconds}s${done}`;
+    }
+
+    _drawOutput() {
+        const root = this.outputEl;
+        root.replaceChildren();
+        this.staleEl = null;
+        this.ageEl = null;
+        this.excludedEl = el('div');
+        if (this.running) return;
+        if (this.ending) {
+            const bad = this.ending === 'error' || this.ending === 'no-inputs';
+            root.appendChild(line(ENDINGS[this.ending], { marginTop: '8px', color: bad ? COLORS.bad : COLORS.warn }));
+        }
+        if (this.result) {
+            try {
+                this._drawResult(root);
+            } catch (error) {
+                console.error('[Roadmap] Drawing the plan failed:', error);
+                root.appendChild(line('The plan could not be drawn. See the console.', { color: COLORS.bad }));
+            }
+        }
+        root.appendChild(this.excludedEl);
+        this._drawExcluded();
+    }
+
+    _drawStale() {
+        if (!this.staleEl) return;
+        this.staleEl.textContent = this.stale ? STALE[this.stale] : '';
+    }
+
+    _drawAge() {
+        if (this.ageEl && this.run) this.ageEl.textContent = `Planned ${agoText(this.run.at)}.`;
+    }
+
+    _drawExcluded() {
+        const root = this.excludedEl;
+        if (!root) return;
+        root.replaceChildren();
+        const ids = [...excludedIds(this.inputs)].sort();
+        if (!ids.length) return;
+        root.appendChild(heading(`Never suggested, by your choice (${ids.length})`));
+        for (const id of ids) {
+            const name = el('span', idName(id), { minWidth: '0', overflowWrap: 'anywhere' });
+            root.appendChild(
+                rowOf(
+                    name,
+                    button('Suggest again', () => this.include(id))
+                )
+            );
+        }
+    }
+
+    _drawResult(root) {
+        const { result, run } = this;
+        const days = Math.round(result.horizonHours / 24);
+
+        this.staleEl = line('', { color: COLORS.warn, marginTop: '6px', fontWeight: 'bold' });
+        root.appendChild(this.staleEl);
+        this._drawStale();
+        this.ageEl = dim('');
+        root.appendChild(this.ageEl);
+        this._drawAge();
+
+        this._drawHeadline(root, result, days);
+        this._drawBuffs(root, result);
+        const drawn = chart(result);
+        if (drawn) root.appendChild(drawn);
+        if (known(result.shortAt)) {
+            root.appendChild(
+                warn(
+                    `A skill that loses coins runs out of them around day ${Math.ceil(result.shortAt / 24)}. ` +
+                        'The chart stops counting its losses there; the gain figures go on counting them.'
+                )
+            );
+        }
+        if (result.steps?.length) this._drawSteps(root, result, days);
+        this._drawSkills(root, result, days);
+        this._drawCounted(root, result, run);
+    }
+
+    _drawHeadline(root, result, days) {
+        const { status, gain } = result;
+        if (status === 'plan') {
+            root.appendChild(
+                line(`By day ${days} the plan ends ${spread(gain.netWorth, signed)} ahead of carrying on.`, {
+                    fontWeight: 'bold',
+                    fontSize: '13px',
+                    color: COLORS.good,
+                    marginTop: '8px',
+                })
+            );
+            root.appendChild(dim(`At your prices ${signed(gain.netWorth.mid)}. Ahead under every set of prices.`));
+            root.appendChild(
+                dim(`Leaving out what goes into house rooms, which cannot be sold: ${spread(gain.sellable, signed)}.`)
+            );
+            if (gain.bandsOverlap) {
+                root.appendChild(
+                    dim(
+                        'The two bands overlap because a week of low prices lowers both lines. Compared price for ' +
+                            'price, the plan is ahead.'
+                    )
+                );
+            }
+        } else if (status === 'no-clear-gain') {
+            root.appendChild(
+                line(`No clear gain in ${days} days.`, { fontWeight: 'bold', color: COLORS.warn, marginTop: '8px' })
+            );
+            root.appendChild(
+                dim(`Against carrying on, the plan ends ${spread(gain.netWorth, signed)} across the prices tried.`)
+            );
+        } else if (status === 'out-of-reach') {
+            const { coins: forCoins = 0, level = 0 } = result.outOfReach || {};
+            const waits = [];
+            if (forCoins) waits.push(`${forCoins} wait for coins`);
+            if (level) waits.push(`${level} wait for a skill level`);
+            root.appendChild(
+                line(`Nothing can be bought within ${days} days: ${waits.join(', ') || 'out of reach'}.`, {
+                    color: COLORS.warn,
+                    marginTop: '8px',
+                })
+            );
+        } else {
+            root.appendChild(line(ENDINGS[status] || `No plan (${status}).`, { color: COLORS.warn, marginTop: '8px' }));
+        }
+    }
+
+    _drawBuffs(root, result) {
+        for (const row of result.ending || []) {
+            let when = 'whose end is not stated';
+            if (known(row.endsAt)) {
+                const hours = (row.endsAt - Date.now()) / 3_600_000;
+                if (hours <= 0) when = 'which has ended';
+                else if (hours < 48) when = `which ends in ${Math.max(1, Math.round(hours))} h`;
+                else when = `which ends in ${Math.round(hours / 24)} days`;
+            }
+            root.appendChild(warn(`The figures count ${row.what}, ${when}: plan again after.`));
+        }
+    }
+
+    _drawSteps(root, result, days) {
+        const groups = { next: [], then: [], later: [] };
+        for (const step of result.steps) (groups[step.group] || groups.later).push(step);
+        const clear = result.status === 'plan';
+
+        root.appendChild(heading('Buy next'));
+        if (groups.next.length) {
+            for (const step of groups.next) root.appendChild(this._step(step, result, days));
+        } else {
+            const why = NEXT_HELD[result.nextHeld] || 'No step is sure enough.';
+            root.appendChild(warn(`Nothing yet. ${why}`));
+        }
+        if (groups.then.length) {
+            root.appendChild(heading(clear ? 'Then, in any order' : 'Compared, not advised: any order'));
+            root.appendChild(dim('Their order changes the result by 1% at most.'));
+            for (const step of groups.then) root.appendChild(this._step(step, result, days));
+        }
+        if (groups.later.length) {
+            root.appendChild(heading(clear ? 'Later, if prices hold' : 'Compared, not advised'));
+            for (const step of groups.later) root.appendChild(this._step(step, result, days));
+        }
+    }
+
+    _step(step, result, days) {
+        const { purchase } = step;
+        const card = el('div', '', {
+            background: COLORS.card,
+            borderRadius: '4px',
+            padding: '5px 7px',
+            marginTop: '5px',
+            minWidth: '0',
+            borderLeft: step.group === 'next' ? `3px solid ${COLORS.good}` : `3px solid ${COLORS.hairline}`,
+        });
+        card.dataset.roadmapStep = step.id;
+
+        const title = el('div', '', { display: 'flex', flexWrap: 'wrap', gap: '2px 10px' });
+        title.appendChild(
+            el('span', purchaseName(purchase), { fontWeight: 'bold', minWidth: '0', overflowWrap: 'anywhere' })
+        );
+        const cost = step.netCost;
+        let costText = `cost ${spread(cost)}`;
+        if (known(cost?.mid) && cost.mid < 0) costText = `brings in ${coins(-cost.mid)} once the old one is sold`;
+        else if (!known(cost?.mid)) costText = `price ${coins(purchase.cost?.coins)}`;
+        title.appendChild(el('span', costText));
+        title.appendChild(el('span', dayText(step.day, days), { color: COLORS.textDim }));
+        card.appendChild(title);
+
+        // Why
+        const wearers = purchase.kind === 'room' ? gameData().houseRoomDetailMap?.[purchase.roomHrid]?.skillHrid : null;
+        const serves = wearers ? skillName(wearers) : (purchase.wearers || []).map(skillName).join(', ');
+        const what = purchase.kind === 'room' ? 'House room' : 'Gear';
+        card.appendChild(dim(`${what} for ${serves || 'your skills'}.`));
+        const better = known(step.worth?.mid) && step.worth.mid >= 0;
+        card.appendChild(
+            line(`Worth ${spread(step.worth, signed)} net worth by day ${days}, compared with leaving it out.`, {
+                color: better ? COLORS.good : COLORS.warn,
+                fontSize: '11px',
+            })
+        );
+        card.appendChild(
+            dim(
+                step.paysBack
+                    ? 'Earns back its price before the plan ends.'
+                    : `Does not earn back its price in ${days} days.` +
+                          (purchase.kind === 'room' ? ' A room still counts in net worth at what it cost.' : '')
+            )
+        );
+
+        const level = (skillHrid) => dataManager.getSkills()?.find((skill) => skill.skillHrid === skillHrid)?.level;
+        for (const need of purchase.requires || []) {
+            const have = level(need.skillHrid);
+            if (!known(have) || have < need.level) {
+                card.appendChild(dim(`Waits for ${skillName(need.skillHrid)} ${need.level}.`));
+            }
+        }
+        if (step.sold?.length) {
+            const names = step.sold.map(
+                (piece) => `${itemName(piece.itemHrid, piece.enhancementLevel)} (${coins(piece.coins)})`
+            );
+            card.appendChild(dim(`Counts selling your ${names.join(', ')}.`));
+        }
+        for (const piece of step.kept || []) {
+            const why = KEPT[piece.why] || 'it is still in use';
+            card.appendChild(dim(`Keeps ${itemName(piece.itemHrid, piece.enhancementLevel)}: ${why}.`));
+        }
+        if (step.used?.length) {
+            const names = step.used.map(
+                (piece) => `${piece.count} ${itemName(piece.itemHrid, piece.enhancementLevel)}`
+            );
+            card.appendChild(dim(`Uses what you hold: ${names.join(', ')}.`));
+        }
+        if (step.resaleUnknown) {
+            card.appendChild(warn('Cannot be sold, or nobody bids on it under some prices: counted as worth nothing.'));
+        }
+        if (step.thin) card.appendChild(warn('Barely trades: the price may jump.'));
+        if (step.doubts?.length) {
+            card.appendChild(warn(`Close call: ${step.doubts.map((code) => DOUBTS[code] || code).join('; ')}.`));
+        }
+        card.appendChild(rowOf(button("Don't suggest this", () => this.exclude(step.id))));
+        return card;
+    }
+
+    _drawSkills(root, result, days) {
+        const rows = [];
+        for (const skill of result.skills || []) {
+            const name = skillName(skill.actionType);
+            if (!skill.known) {
+                const items = [...new Set((skill.unpriced || []).flatMap((row) => row.items || []))];
+                const missing = items.length ? ` (no price for ${items.map((h) => itemName(h)).join(', ')})` : '';
+                rows.push(warn(`${name}: income unknown${missing}, so nothing for it is planned.`));
+                continue;
+            }
+            const [first, ...later] = skill.switches || [];
+            if (first?.actionHrid) {
+                const moves = later
+                    .filter((row) => row.actionHrid)
+                    .map((row) => `, then ${actionName(row.actionHrid)} about day ${Math.ceil(row.day)}`);
+                rows.push(dim(`${name}: does ${actionName(first.actionHrid)}${moves.join('')}.`));
+            }
+            if (skill.losesGold) rows.push(warn(`${name} loses coins at these prices.`));
+            const { now, carry, plan } = skill.levels || {};
+            if (known(now) && known(plan) && (plan !== now || carry !== now)) {
+                rows.push(dim(`${name} level ${now} now, ${plan} by day ${days} (${carry} carrying on).`));
+            }
+        }
+        if (rows.length) {
+            root.appendChild(heading('What both lines assume (free, no purchase)'));
+            root.append(...rows);
+        }
+        if (result.wearFirst?.length) {
+            const names = result.wearFirst.map(
+                (row) => `${itemName(row.itemHrid, row.enhancementLevel)} for ${skillName(row.actionType)}`
+            );
+            root.appendChild(line(`Put on what you already own: ${names.join(', ')}.`, { fontSize: '11px' }));
+        }
+    }
+
+    _drawCounted(root, result, run) {
+        const days = Math.round(result.horizonHours / 24);
+        root.appendChild(heading('How sure, and what is left out'));
+        if (result.steps?.length) {
+            const orders = result.orders || {};
+            root.appendChild(
+                dim(
+                    orders.checked
+                        ? `Every order of the ${orders.choices} choices was checked.`
+                        : `Too many choices to check every order (${orders.choices}).`
+                )
+            );
+            root.appendChild(
+                dim('Checked at three sets of prices: yours; buying at ask and selling at bid; sales 15% lower.')
+            );
+        }
+        const income = run.income || {};
+        if (income.from === 'typed') {
+            root.appendChild(dim(`Other income: ${coins(income.value)} a day, typed by you.`));
+        } else if (income.from === 'history') {
+            root.appendChild(
+                dim(
+                    `Other income: about ${coins(income.value)} a day, from your last ${HISTORY_DAYS} days of net ` +
+                        'worth.'
+                )
+            );
+        } else {
+            const why =
+                run.incomeWhy === 'unpriced'
+                    ? 'a planned skill has no known income'
+                    : `there are fewer than ${MIN_HISTORY_DAYS} days of net worth history`;
+            root.appendChild(warn(`No other income counted, because ${why}. You can type it above.`));
+        }
+        root.appendChild(
+            dim(
+                run.ironcow
+                    ? 'An Iron Cow cannot sell, so bought gear counts as nothing.'
+                    : 'Gear is counted at what buyers bid now, after tax; gear nobody bids on counts as nothing.'
+            )
+        );
+
+        const names = (rows) => rows.map(purchaseName).join(', ');
+        if (result.notPriced?.length) {
+            root.appendChild(warn(`Could not price, so not planned: ${names(result.notPriced)}.`));
+        }
+        if (result.notJudged?.length) {
+            root.appendChild(warn(`Not judged, for skills with unknown income: ${names(result.notJudged)}.`));
+        }
+        for (const row of result.notCounted || []) {
+            const text = notCountedText(row, days);
+            if (text) root.appendChild(dim(text));
+        }
+        root.appendChild(dim('Never counted: combat, alchemy, enhancing your own gear, changing teas.'));
+    }
+}
+
+function notCountedText(row, days) {
+    switch (row.kind) {
+        case 'skill':
+            return `${skillName(row.actionType)} is not planned yet.`;
+        case 'belt':
+            return 'No belt is suggested; yours stays as it is.';
+        case 'missing':
+            return (
+                `Your ${skillName(row.actionType)} loadout names ` +
+                `${itemName(row.itemHrid, row.enhancementLevel)}, which you do not have.`
+            );
+        case 'missingDrink':
+            return `Out of stock for ${skillName(row.actionType)}: ${itemName(row.itemHrid)}. It is not counted.`;
+        case 'saleCap':
+            return `No limit on sales is applied: it assumes everything made sells, for all ${days} days.`;
+        case 'upgradeCrafts':
+            return `${skillName(row.actionType)} upgrade crafts of other skills use your gear and level as they are now.`;
+        case 'saleCut':
+            return 'The lower-price check takes 15% off profit where sales are not known.';
+        default:
+            return null;
+    }
+}
+
+/**
+ * Draw the roadmap into an element of the Goal Planner's panel.
+ * @param {HTMLElement} container - Emptied and filled
+ * @returns {RoadmapView} With `destroy()`, which the panel must call when it is put away
+ */
+export function createRoadmapView(container) {
+    return new RoadmapView(container);
+}
