@@ -490,7 +490,8 @@ class QueueMonitorUI {
             }
 
             html += `<div style="margin-bottom:6px;">`;
-            html += `<div style="display:flex; align-items:center; gap:6px; cursor:pointer;" data-char-id="${snap.characterId}">`;
+            const confirming = String(this._confirmHideId) === String(snap.characterId);
+            html += `<div style="display:flex; ${confirming ? 'flex-wrap:wrap; ' : ''}align-items:center; gap:6px; cursor:pointer;" data-char-id="${snap.characterId}">`;
             html += `<span style="width:8px; height:8px; border-radius:50%; background:${dotColor}; flex-shrink:0;"></span>`;
             html += `<span style="font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._escapeHtml(snap.characterName)}</span>`;
             const capTitle = stopsAtOfflineCap
@@ -503,8 +504,9 @@ class QueueMonitorUI {
             html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;"${capTitle}>${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
             // Hiding is by hand, in two presses, and deletes nothing; the live character is never listed here
-            if (String(this._confirmHideId) === String(snap.characterId)) {
-                html += `<span style="font-size:10px; white-space:nowrap;">`;
+            if (confirming) {
+                // A line of its own: on one line the question pushed Yes and No past the panel's edge
+                html += `<span style="font-size:10px; flex-basis:100%; text-align:right;">`;
                 html += `Hide it? History is kept; it returns when played. `;
                 html += `<a data-qm-hide-yes="${snap.characterId}" style="color:#e74c3c; cursor:pointer;">Yes</a> / `;
                 html += `<a data-qm-hide-no="${snap.characterId}" style="color:#aaa; cursor:pointer;">No</a></span>`;

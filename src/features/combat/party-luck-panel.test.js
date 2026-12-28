@@ -188,6 +188,15 @@ describe('the panel renders', () => {
         expect(geared.items.filter((item) => item.itemHrid === '/items/a')).toHaveLength(1);
     });
 
+    test('a haul of millions is shortened in its column and exact in the tooltip', () => {
+        game.players[0].loot = { a: { itemHrid: '/items/a', count: 25_000_000 } };
+        partyLuckPanel.show();
+
+        expect(text()).toContain('25.0M');
+        expect(text()).not.toContain('25,000,000');
+        expect(partyLuckPanel.panel.innerHTML).toContain('25,000,000 dropped');
+    });
+
     test('a drop that was owed and never came is still a row', () => {
         // Those are the interesting ones — a run reads as unlucky because one
         // thing did not turn up, and a silence cannot say that
