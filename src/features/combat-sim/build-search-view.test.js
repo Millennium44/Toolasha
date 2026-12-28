@@ -1406,6 +1406,40 @@ describe('a build that is not the one worn', () => {
         dataManager.characterHouseRooms = new Map();
     });
 
+    test('the player’s own talismans, house rooms and shrines, as the game sends them, are searched with', async () => {
+        CLIENT.guildBuffDetailMap = { '/guild_buffs/force': { name: 'Force' } };
+        const realRooms = dataManager.characterHouseRooms;
+        const realBuffs = dataManager.characterGuildBuffMap;
+        try {
+            become({ bag: [row('gloves')] });
+            dataManager.characterHouseRooms = new Map([
+                ['/house_rooms/gym', { houseRoomHrid: '/house_rooms/gym', level: 2 }],
+            ]);
+            dataManager.characterGuildBuffMap = { '/guild_buffs/force': { level: 3 } };
+            const talisman = (id, slotIndex, grade) => ({
+                id,
+                characterID: 7,
+                talismanTypeHrid: '/talisman_types/combat',
+                modifiers: [{ hrid: '/talisman_modifiers/made_up', grade }],
+                slotIndex,
+            });
+            dataManager.characterData.characterTalismans = [talisman(1, 1, 2), talisman(2, 2, 4), talisman(3, 0, 5)];
+            world.xp = { gloves: 4000 };
+            await openPanel();
+            setBudget('', 'xp');
+            const dto = combatSimUI._editor.getEditedDTOs().player1;
+            expect(dto.talismans).toHaveLength(2);
+            expect(dto.houseRooms['/house_rooms/gym']).toBe(2);
+            expect(dto.guildShrineLevels).toEqual({ '/guild_buffs/force': 3 });
+            await search();
+            expect(line('verdict')).toMatch(/^Better than what you have now/);
+        } finally {
+            delete CLIENT.guildBuffDetailMap;
+            dataManager.characterHouseRooms = realRooms;
+            dataManager.characterGuildBuffMap = realBuffs;
+        }
+    });
+
     test('talismans the player owns are theirs, each once and up to its own grades', () => {
         become();
         const line = (name, grade) => ({ hrid: `/talisman_modifiers/${name}`, grade });
