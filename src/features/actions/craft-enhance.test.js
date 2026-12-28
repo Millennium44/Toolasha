@@ -11,6 +11,12 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     priceVersion: 0,
+    buyMode: 'ask',
+    sellMode: 'ask',
+    /** `${hrid}:${level}` -> what getItemPrices answers */
+    books: {},
+    /** When each item's price was read */
+    priceAt: {},
     gameData: null,
     recipes: [],
     profits: {},
@@ -62,6 +68,7 @@ vi.mock('../../api/marketplace.js', () => ({
         get priceVersion() {
             return game.priceVersion;
         },
+        getPriceTimestamp: (hrid, level = 0) => game.priceAt[`${hrid}:${level}`] ?? null,
     },
 }));
 vi.mock('../market/profit-calculator.js', () => ({
@@ -99,6 +106,8 @@ vi.mock('../../utils/experience-calculator.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    getPricingMode: (context, side) => (side === 'sell' ? game.sellMode : game.buyMode),
+    getItemPrices: (hrid, level) => game.books[`${hrid}:${level}`] ?? null,
     getItemPriceInfo: (hrid, { enhancementLevel = 0, side } = {}) =>
         game.quotes[`${hrid}:${enhancementLevel}`] ??
         (side === 'buy' && hrid in game.drinkPrices
@@ -137,6 +146,7 @@ vi.mock('../../utils/refined-item-cost.js', () => ({
 }));
 vi.mock('../../utils/background-work.js', () => ({ yieldToEventLoop: async () => {} }));
 vi.mock('./production-arbitrage.js', () => ({
+    STALE_PRICE_MS: 60 * 60 * 1000,
     productionRecipes: () => game.recipes,
     stateFingerprint: (stamp, priceVersion) => `fp${stamp}${game.fpExtra}:${priceVersion ?? game.priceVersion}`,
 }));
@@ -734,6 +744,133 @@ describe('crafting XP when the upgrade chain is crafted', () => {
         expect(row.base.craftXpPerHour).toBeCloseTo(145 * 100, 6);
     });
 
+    test('the crafts behind one item are the recipe and the chain, for the profit per action', async () => {
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.craftsPerItem).toBe(1);
+        clearCraftEnhanceCache();
+        game.profits[SWORD_ACTION].upgradeChainActions = [
+            { actionHrid: '/actions/cheesesmithing/blade', crafts: 1 },
+            { actionHrid: '/actions/cheesesmithing/ingot', crafts: 0.5 },
+        ];
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.craftsPerItem).toBe(2.5);
+    });
+
+    test('the row carries what buying it at +0 costs, on the buy side, and the all-bought craft cost', async () => {
+        game.quotes['/items/sword:0'] = { price: 700, source: 'book', estimated: false };
+        game.priceAt['/items/sword:0'] = 123;
+        game.buyMode = 'bid';
+        const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.baseQuote).toEqual({ price: 700, source: 'book', estimated: false, basis: 'bid', at: 123 });
+        expect(row.boughtCraftCost).toBeGreaterThan(0);
+        game.buyMode = 'ask';
+        game.priceAt = {};
+    });
+
+    describe('a level priced above a higher level’s offer', () => {
+        const book = (ask, over = {}) => ({ ask, bid: null, askEstimated: false, bidEstimated: true, ...over });
+        const quote = (price, over = {}) => ({ price, source: 'book', estimated: false, ...over });
+        const rank = async () => (await rankCraftEnhance({ targetLevel: 5, levels: [5, 7], ownedMode: 'market' }))[0];
+
+        beforeEach(() => {
+            clearCraftEnhanceCache();
+            game.priceAt = {};
+            // Celestial Hatchet as seen live: one dear +5 offer, a +7 below it, a +8 back up
+            game.books = {
+                '/items/sword:5': book(700e6),
+                '/items/sword:7': book(550e6),
+                '/items/sword:8': book(700e6),
+            };
+            game.quotes['/items/sword:5'] = quote(700e6);
+            game.quotes['/items/sword:7'] = quote(550e6);
+        });
+
+        test('is found with the cheapest higher offer, and changes no figure', async () => {
+            const row = await rank();
+            expect(row.outpriced).toEqual({
+                5: {
+                    price: 700e6,
+                    basis: 'ask',
+                    custom: false,
+                    at: null,
+                    higherLevel: 7,
+                    higherPrice: 550e6,
+                    higherAt: null,
+                },
+            });
+            expect(row.target.saleAfterTax).toBeGreaterThan(550e6);
+        });
+
+        test('a bid below the higher offer says nothing', async () => {
+            game.sellMode = 'bid';
+            game.quotes['/items/sword:5'] = quote(432e6);
+            game.quotes['/items/sword:7'] = quote(464e6);
+            expect((await rank()).outpriced).toEqual({});
+            game.sellMode = 'ask';
+        });
+
+        test.each([
+            ['missing', () => delete game.books['/items/sword:7']],
+            ['estimated', () => (game.books['/items/sword:7'] = book(550e6, { askEstimated: true }))],
+            ['old', () => (game.priceAt['/items/sword:7'] = 1)],
+            ['old on the priced level', () => (game.priceAt['/items/sword:5'] = 1)],
+            [
+                'estimated on the priced level',
+                () => (game.quotes['/items/sword:5'] = quote(900e6, { estimated: true })),
+            ],
+        ])('a price that is %s never triggers it', async (_name, change) => {
+            change();
+            expect((await rank()).outpriced[5]).toBeUndefined();
+        });
+
+        test('is costed again when a price moves', async () => {
+            expect((await rank()).outpriced[5]).toBeDefined();
+            game.books['/items/sword:7'] = book(800e6);
+            game.priceVersion++;
+            expect((await rank()).outpriced[5]).toBeUndefined();
+        });
+    });
+
+    test('a held drop counted at 0 that is priced only by an estimate leaves no all-bought cost', async () => {
+        const [material] = game.profits['/actions/cheesesmithing/sword'].materialCosts;
+        material.estimatedPrice = true;
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'sunk' });
+        expect(row.estimatedInputs).toEqual([]);
+        expect(row.boughtCraftCost).toBeNull();
+        clearCraftEnhanceCache();
+        Object.assign(material, { estimatedPrice: false, missingPrice: true, askPrice: 0, totalCost: 0 });
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'sunk' });
+        expect(row.boughtCraftCost).toBeNull();
+    });
+
+    test('the row says when its oldest input price was read, leaving out custom ones', async () => {
+        const [leather, cheese] = game.profits['/actions/cheesesmithing/sword'].materialCosts;
+        game.priceAt = { '/items/griffin_leather:0': 500, '/items/cheese:0': 900 };
+        let [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.inputsAt).toBe(500);
+        clearCraftEnhanceCache();
+        leather.customPrice = true;
+        cheese.customPrice = false;
+        [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.inputsAt).toBe(900);
+        game.priceAt = {};
+    });
+
+    test('names the buy price by where the patient tick leaves it', async () => {
+        game.buyMode = 'bid';
+        game.books = { '/items/sword:0': { ask: 800, bid: 700 } };
+        const basisAt = async (price) => {
+            clearCraftEnhanceCache();
+            game.quotes['/items/sword:0'] = { price, source: 'book', estimated: false };
+            return (await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' }))[0].baseQuote.basis;
+        };
+        expect(await basisAt(700)).toBe('bid');
+        expect(await basisAt(701)).toBe('tick');
+        expect(await basisAt(800)).toBe('ask');
+        game.buyMode = 'ask';
+        game.books = {};
+    });
+
     test('no chain charged, no chain XP', async () => {
         game.xp = { '/actions/cheesesmithing/blade': { modifiedXP: 40 } };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
@@ -863,6 +1000,14 @@ describe('enhancing the base before refining', () => {
         const row = await run();
         expect(row.route.offered).toBe(false);
         expect(toTarget().map((call) => call.itemHrid)).toEqual(['/items/ring_refined']);
+    });
+
+    test('the row says whether its recipe is a refinement, by the action data and not the name', async () => {
+        starFixture({ retain: false });
+        expect((await run()).refined).toBe(true);
+        clearCraftEnhanceCache();
+        delete game.refinements['/items/ring_refined'];
+        expect((await run()).refined).toBe(false);
     });
 
     test('another recipe that makes the same star item is not this recipe', async () => {

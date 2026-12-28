@@ -29,7 +29,7 @@ import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
-import { getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPriceInfo, getItemPrices, getPricingMode } from '../../utils/market-data.js';
 import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import {
@@ -49,7 +49,7 @@ import { findProducingAction } from '../../utils/production-index.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
 import { yieldToEventLoop } from '../../utils/background-work.js';
-import { productionRecipes, stateFingerprint } from './production-arbitrage.js';
+import { STALE_PRICE_MS, productionRecipes, stateFingerprint } from './production-arbitrage.js';
 import {
     OWNED_MODES,
     buildCraftEnhanceRow,
@@ -193,6 +193,97 @@ export function saleAfterTaxAt(itemHrid, level) {
     const info = getItemPriceInfo(itemHrid, { enhancementLevel: level, context: 'profit', side: 'sell' });
     if (!(info.price > 0) || info.estimated || !info.source) return null;
     return calculatePriceAfterTax(info.price);
+}
+
+/**
+ * The levels whose sale price is above the lowest offer for a HIGHER level of the same item: one dear offer can set a
+ * level's price while nobody would pay it, with a better piece listed for less. Only real, current prices count on
+ * both sides; a missing, estimated or old one says nothing. No figure changes: the window marks these.
+ *
+ * Built with the row, so it is cached with the ranking, whose fingerprint moves with every price change.
+ *
+ * @param {string} itemHrid - The item
+ * @param {number[]} levels - The levels the row rates, +0 included
+ * @param {number} [now] - The time, for a price's age
+ * @returns {Object<number, {price: number, basis: string, custom: boolean, at: number|null, higherLevel: number,
+ *   higherPrice: number, higherAt: number|null}>} By level; `price` is the pre-tax price its sale rests on
+ */
+function outpricedLevels(itemHrid, levels, now = Date.now()) {
+    const readAt = (level) => marketAPI.getPriceTimestamp?.(itemHrid, level) ?? null;
+    const old = (at) => at > 0 && now - at > STALE_PRICE_MS;
+    const offers = [];
+    for (let level = 1; level <= MAX_ENHANCEMENT_LEVEL; level++) {
+        const prices = getItemPrices(itemHrid, level);
+        if (!prices || prices.source || prices.askEstimated || !(prices.ask > 0)) continue;
+        const at = readAt(level);
+        if (!old(at)) offers.push({ level, price: prices.ask, at });
+    }
+    const found = {};
+    if (offers.length === 0) return found;
+    for (const level of levels) {
+        // The price saleAfterTaxAt takes, before tax
+        const sell = getItemPriceInfo(itemHrid, { enhancementLevel: level, context: 'profit', side: 'sell' });
+        if (!(sell.price > 0) || sell.estimated || !sell.source) continue;
+        const custom = sell.source === 'custom';
+        const at = custom ? null : readAt(level);
+        if (old(at)) continue;
+        let lowest = null;
+        for (const offer of offers) {
+            if (offer.level > level && (lowest === null || offer.price < lowest.price)) lowest = offer;
+        }
+        if (!lowest || !(lowest.price < sell.price)) continue;
+        found[level] = {
+            price: sell.price,
+            basis: getPricingMode('profit', 'sell'),
+            custom,
+            at,
+            higherLevel: lowest.level,
+            higherPrice: lowest.price,
+            higherAt: lowest.at,
+        };
+    }
+    return found;
+}
+
+/**
+ * What buying the unenhanced item ready-made costs, on the buy side the window prices every input at. Kept whole,
+ * with what kind of price it is: an estimate or an old one is shown as such, never read as a saving.
+ *
+ * @param {string} itemHrid - The item
+ * @returns {{price: number|null, source: string|null, estimated: boolean, basis: string, at: number|null}} `basis`
+ *   is the book side, 'ask' or 'bid', or 'tick' for one patient tick above the top buy order; `at` is when the market
+ *   data behind the price was read
+ */
+function baseBuyQuote(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    let basis = getPricingMode('profit', 'buy');
+    // The patient buy tick moves a bid price up a step, or onto the lowest offer where that leaves no room
+    const book = basis === 'bid' && info.source === 'book' ? getItemPrices(itemHrid, 0) : null;
+    if (book?.ask > 0 && info.price === book.ask) basis = 'ask';
+    else if (book?.bid > 0 && info.price > book.bid) basis = 'tick';
+    return {
+        price: info.price > 0 ? info.price : null,
+        source: info.source ?? null,
+        estimated: Boolean(info.estimated),
+        basis,
+        at: marketAPI.getPriceTimestamp?.(itemHrid, 0) ?? null,
+    };
+}
+
+/**
+ * When the oldest market price behind a crafting bill was read. Coins, custom prices and an upgrade item crafted on the
+ * way have no market reading to age.
+ *
+ * @param {Object} profit - The calculator's answer, for its material and drink lines
+ * @returns {number|null} A timestamp, or null when no line has one
+ */
+function oldestInputAt(profit) {
+    const times = [...(profit.materialCosts || []), ...(profit.teaCosts || [])]
+        .filter((line) => line.itemHrid !== '/items/coin' && !line.customPrice && !line.isCrafted)
+        .filter((line) => getItemPriceInfo(line.itemHrid, { context: 'profit', side: 'buy' }).source !== 'custom')
+        .map((line) => marketAPI.getPriceTimestamp?.(line.itemHrid, 0))
+        .filter((at) => at > 0);
+    return times.length ? Math.min(...times) : null;
 }
 
 /**
@@ -791,6 +882,10 @@ export function rankCraftEnhance({
                 if (tea.missingPrice) priced.unpriced.push({ itemHrid: tea.itemHrid, reason: 'tea' });
             }
 
+            // Crafts behind one item: the recipe's own and its upgrade item's, when that is made on the way
+            const craftsPerItem =
+                (profit.upgradeChainActions || []).reduce((sum, step) => sum + (Number(step.crafts) || 0), 1) /
+                ((Number(profit.outputAmount) || 1) * (1 + (Number(profit.gourmetBonus) || 0)));
             const craftXpPerUnit = craftXpPerUnitOf(recipe.action, recipe.actionHrid, profit);
             const xpKnown = craftXpPerUnit !== null;
             // One more copy of the item itself costs this to craft: a complete figure only, so an unpriced input or
@@ -1017,7 +1112,7 @@ export function rankCraftEnhance({
                 caveats.profit = true;
             }
 
-            return buildCraftEnhanceRow({
+            const row = buildCraftEnhanceRow({
                 recipe: {
                     itemHrid: recipe.itemHrid,
                     itemName: profit.itemName || gameData.itemDetailMap?.[recipe.itemHrid]?.name || recipe.itemHrid,
@@ -1053,6 +1148,21 @@ export function rankCraftEnhance({
                 notes,
                 caveats,
             });
+            // Whether this very recipe is a refinement, by the game's action data, for the window's filter
+            const refinement = findRefinementAction(recipe.itemHrid);
+            const refined =
+                Boolean(refinement) && (refinement === recipe.action || refinement.hrid === recipe.actionHrid);
+            return {
+                ...row,
+                craftsPerItem,
+                refined,
+                baseQuote: baseBuyQuote(recipe.itemHrid),
+                outpriced: outpricedLevels(recipe.itemHrid, [...new Set([0, targetLevel, ...rated])]),
+                // Crafting with every input bought, which the sunk mode's own figure is below. None where a line of
+                // that bill is only an estimate: held drops counted at 0 leave no trace of it in the row's flags
+                boughtCraftCost: bought.estimated.length ? null : (boughtFigures?.craftCostPerUnit ?? null),
+                inputsAt: oldestInputAt(profit),
+            };
         }
     })();
 

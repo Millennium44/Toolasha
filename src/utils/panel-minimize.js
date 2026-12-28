@@ -396,9 +396,10 @@ export function attachMinimize({
         get collapsed() {
             return collapsed;
         },
-        setCollapsed: (value) => {
+        // `persist: false` folds it for now without remembering it, for a caller getting the panel out of the way
+        setCollapsed: (value, options) => {
             interacted = true;
-            apply(Boolean(value));
+            apply(Boolean(value), options);
         },
         refreshSummary,
         destroy: () => {

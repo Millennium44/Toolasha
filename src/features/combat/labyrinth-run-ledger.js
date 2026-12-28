@@ -52,6 +52,24 @@
  * An ending goes to that record first, into its `pending` list (newest first, beside the run in progress), and leaves
  * it once the ring has the run: endings the ring refuses outlive the page and the run that comes after them.
  *
+ * ## What the run came to
+ *
+ * Beside its supplies a run says what it brought and how it was entered, every field optional and absent when unknown:
+ *
+ * - `loot`: the last `lootedItemsData` seen, `{ [itemHrid]: count }`. `{}` is a run seen to have found nothing yet.
+ * - `crates`: `{ tea, coffee, food }`, the crate hrids it was entered with; '' as the game sends it, a side it did not
+ *   say is left out.
+ * - `startedMs`: the server's start stamp in epoch ms.
+ * - `endedOn`: `{ floor, torch, shroud, beacon }`, the floor and the counts held just before the ending. Only on a run
+ *   whose end was watched: one closed by inference has it only when another copy of the run saw the end.
+ *
+ * They are read only from messages with `isActive: true`: the ending empties them, and a post-run re-send leaves
+ * `isActive` out. Older builds keep them on a run they only pass along, and drop them from a copy of the run they
+ * recorded themselves. Two copies of one run fill each other's gaps (`summaryFrom`), and never touch the supplies.
+ *
+ * The rooms seen on each floor are counted for good, per character, in a device-only record of their own
+ * (`labyrinthRoomTally`, see `foldRoomTally`).
+ *
  * ## The grid arithmetic
  *
  * From the game's own guide: floor 1 is a 4×4 grid, each floor one wider, to
@@ -72,12 +90,26 @@ import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { characterKey } from '../../utils/character-key.js';
 import { labyrinthRunState } from '../notifications/notification-predicates.js';
-import { foldFloors, closeFloors, mergeFloors, gridCodes } from './labyrinth-run-floors.js';
+import {
+    foldFloors,
+    closeFloors,
+    mergeFloors,
+    cutFloor,
+    gridCodes,
+    lootTally,
+    roomSighting,
+    foldRoomTally,
+} from './labyrinth-run-floors.js';
+import { labyrinthFloorLevelBand } from './labyrinth-formulas.js';
 import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
 
 const STORAGE_KEY = 'labyrinthRunLedger';
 /** The run being walked, one record per character; stays on the device (sync-ownership.js) */
 const OPEN_RUN_KEY = 'labyrinthRunInProgress';
+/** Rooms seen by floor, one record per character; stays on the device (sync-ownership.js) */
+const ROOM_TALLY_KEY = 'labyrinthRoomTally';
+/** Sightings of rooms held while the tally cannot be written; past it the oldest go uncounted */
+const MAX_TALLY_WAITING = 200;
 const STORE = 'labyrinth';
 /** Endings kept, and pending ones too: the ring would cut the oldest of a longer list anyway */
 const MAX_RUNS = 30;
@@ -93,9 +125,79 @@ const newestFirst = (a, b) => (Number(b?.endedAt) || 0) - (Number(a?.endedAt) ||
  */
 const mergeRuns = mergeById((run) => run?.key, newestFirst);
 
+const isMap = (thing) => !!thing && typeof thing === 'object' && !Array.isArray(thing);
+
+const SUMMARY_FIELDS = ['loot', 'crates', 'startedMs', 'endedOn'];
+
+/**
+ * The loot tallies of two copies of one run as one, for copies nothing says the order of: the larger count of an item is
+ * taken for the later one. A count that fell in between would read high (never seen, and not ruled out). Two sightings of
+ * one page do not come here: the later one stands.
+ * @param {*} mine
+ * @param {*} theirs
+ * @returns {Object|null} `mine` itself when `theirs` adds nothing
+ */
+function mergeLoot(mine, theirs) {
+    const held = lootTally({ lootedItemsData: mine });
+    const other = lootTally({ lootedItemsData: theirs });
+    if (!held || !other) return held || other;
+    if (Object.keys(other).every((hrid) => other[hrid] <= (held[hrid] ?? -1))) return held;
+    const hrids = [...new Set([...Object.keys(held), ...Object.keys(other)])].sort();
+    return Object.fromEntries(hrids.map((hrid) => [hrid, Math.max(held[hrid] || 0, other[hrid] || 0)]));
+}
+
+/**
+ * What another copy of a run adds to its summary (`loot`, `crates`, `startedMs`, `endedOn`). Nothing else of the run is
+ * ever taken from the other copy here.
+ * @param {Object|null|undefined} run - The copy that stands
+ * @param {Object|null|undefined} other
+ * @returns {Object} The fields to put on `run`; empty when there is nothing to add
+ */
+function summaryFrom(run, other) {
+    const add = {};
+    const loot = mergeLoot(run?.loot, other?.loot);
+    if (loot && loot !== run?.loot) add.loot = loot;
+    if (isMap(other?.crates)) {
+        const held = isMap(run?.crates) ? run.crates : {};
+        const crates = { ...other.crates, ...held };
+        if (Object.keys(crates).length > Object.keys(held).length) add.crates = crates;
+    }
+    if (!Number.isFinite(run?.startedMs) && Number.isFinite(other?.startedMs)) add.startedMs = other.startedMs;
+    if (!isMap(run?.endedOn) && isMap(other?.endedOn)) add.endedOn = other.endedOn;
+    return add;
+}
+
+/**
+ * The summary one message gives of a run that is going; empty for any other message.
+ * @param {Object} labyrinth
+ * @returns {Object}
+ */
+function sightedSummary(labyrinth) {
+    if (labyrinth?.isActive !== true) return {};
+    const out = {};
+    const loot = lootTally(labyrinth);
+    if (loot) out.loot = loot;
+    const crates = Object.fromEntries(
+        ['tea', 'coffee', 'food']
+            .map((kind) => [kind, labyrinth[`${kind}CrateItemHrid`]])
+            .filter(([, hrid]) => typeof hrid === 'string')
+    );
+    if (Object.keys(crates).length) out.crates = crates;
+    const stamp = labyrinthRunStamp(labyrinth.startedAt);
+    if (/^\d+$/.test(stamp)) out.startedMs = Number(stamp);
+    return out;
+}
+
+/** The summary fields a run has */
+const summaryOf = (run) =>
+    Object.fromEntries(
+        SUMMARY_FIELDS.filter((field) => run?.[field] !== undefined).map((field) => [field, run[field]])
+    );
+
 /**
  * The same run recorded twice (two tabs, two devices) keeps the copy in hand, but its per-floor figures are folded
- * from both copies: a copy that never saw a floor, or saw it only in part, must not erase what the other measured.
+ * from both copies: a copy that never saw a floor, or saw it only in part, must not erase what the other measured. So are
+ * the summary fields, which a copy from an older build does not have.
  */
 const mergeLedgers = (base, fresh) => {
     const held = new Map();
@@ -105,7 +207,7 @@ const mergeLedgers = (base, fresh) => {
             const other = held.get(run?.key);
             if (!other || other === run) return run;
             const floors = mergeFloors(other.floors, run.floors);
-            return floors ? { ...run, floors } : run;
+            return { ...run, ...summaryFrom(run, other), ...(floors ? { floors } : {}) };
         })
         .slice(0, MAX_RUNS);
 };
@@ -249,6 +351,11 @@ export function foldSighting(state, labyrinth, nowMs) {
         // entered (a reload there; a lost fight clears nothing but costs a
         // torch), was joined mid-way and its start is just "wherever we came in"
         const firstFloor = Math.floor(Number(labyrinth?.currentFloor) || 0);
+        const told = sightedSummary(labyrinth);
+        // What `endedOn` says if this turns out to be the last the run is seen going
+        const known = Object.entries({ floor: firstFloor || null, ...left }).filter(([, n]) => n !== null);
+        const lastGoing =
+            labyrinth.isActive === true ? Object.fromEntries(known) : previous ? (state.lastGoing ?? null) : null;
         const startTrusted = previous
             ? (previous.startTrusted ?? false)
             : firstFloor <= 1 && !floorFold.floors[firstFloor]?.partial && !anyRoomEntered(labyrinth?.roomData);
@@ -257,7 +364,11 @@ export function foldSighting(state, labyrinth, nowMs) {
                 phase: 'active',
                 endedKey: state.endedKey ?? null,
                 grid: floorFold.grid,
+                lastGoing,
                 run: {
+                    ...summaryOf(previous),
+                    ...summaryFrom(previous, told),
+                    ...(told.loot ? { loot: told.loot } : {}),
                     floors: floorFold.floors,
                     key,
                     startTrusted,
@@ -282,7 +393,10 @@ export function foldSighting(state, labyrinth, nowMs) {
     }
     return {
         state: { phase: 'ended', run: null, endedKey: state.run.key },
-        ended: withFloors({ ...state.run, endedAt: nowMs }, state.grid),
+        ended: withFloors(
+            { ...state.run, endedAt: nowMs, ...(state.lastGoing ? { endedOn: state.lastGoing } : {}) },
+            state.grid
+        ),
     };
 }
 
@@ -327,9 +441,15 @@ function foldEnding(runs, ended) {
     // Its totals stand, but this ending may have watched a floor the first one joined part-way. The held copy
     // wins a tie, so a re-send can only fill in a floor, never change one already measured
     const floors = mergeFloors(ended.floors, held.floors);
-    if (!floors || JSON.stringify(floors) === JSON.stringify(held.floors)) return null;
-    return runs.map((run) => (run === held ? { ...run, floors } : run));
+    const add = summaryFrom(held, ended);
+    if (floors && JSON.stringify(floors) !== JSON.stringify(held.floors)) add.floors = floors;
+    if (!Object.keys(add).length) return null;
+    return runs.map((run) => (run === held ? { ...run, ...add } : run));
 }
+
+/** A run's floors as text, without what only its summary has: whether two copies say the same of what was spent */
+const measuredFloors = (run) =>
+    JSON.stringify(run?.floors, (field, value) => (field === 'rooms' || field === 'ms' ? undefined : value));
 
 const SUPPLIES = ['torch', 'shroud', 'beacon'];
 
@@ -338,8 +458,6 @@ function sameStamp(a, b) {
     const stamp = labyrinthRunStamp(a);
     return !!stamp && stamp === labyrinthRunStamp(b);
 }
-
-const isMap = (thing) => !!thing && typeof thing === 'object' && !Array.isArray(thing);
 
 /**
  * The stored record taken apart. One with no `pending` is the run in progress alone.
@@ -372,7 +490,7 @@ function joinRecord(open, pending) {
 function withHeld(ended, held, takenIn) {
     if (!held || !sameStamp(held.key, ended.key)) return ended;
     if (!takenIn) return resumeRun(ended, held);
-    return { ...ended, floors: mergeFloors(held.floors, ended.floors) };
+    return { ...ended, ...summaryFrom(ended, held), floors: mergeFloors(held.floors, ended.floors) };
 }
 
 /**
@@ -399,12 +517,11 @@ function rejoinFloor(entry, walking, fell) {
     const both = (field) => (Number(walking[field]) || 0) + (Number(entry[field]) || 0);
     const spent = (kind) => (walking.spent?.[kind] || 0) + fell[kind] + (entry.spent?.[kind] || 0);
     return {
-        ...entry,
+        ...cutFloor(entry),
         shrouds: both('shrouds'),
         beacons: both('beacons') + fell.beacon,
         spent: { shroud: spent('shroud'), beacon: spent('beacon') },
         ...(walking.gaveUp || entry.gaveUp ? { gaveUp: true } : {}),
-        partial: true,
     };
 }
 
@@ -438,10 +555,11 @@ function resumeRun(run, kept) {
         const untouched = !was || (!was.partial && !was.beacons && !was.shrouds && was.gain?.torch === 0);
         if (was && !(untouched && SUPPLIES.every((kind) => !fell[kind]))) {
             floors[joined] = rejoinFloor(floors[joined], was, fell);
-        } else if (SUPPLIES.some((kind) => fell[kind])) floors[joined] = { ...floors[joined], partial: true };
+        } else if (SUPPLIES.some((kind) => fell[kind])) floors[joined] = cutFloor(floors[joined]);
     }
     return {
         ...run,
+        ...summaryFrom(run, kept),
         key: kept.key,
         startTrusted: measured,
         floor: Math.max(Number(kept.floor) || 0, run.floor),
@@ -460,6 +578,8 @@ class LabyrinthRunLedger {
         this.unfiled = new Set();
         /** Stamps of runs filed while the kept record could not be read: it may still hold floors of theirs */
         this.unfolded = new Set();
+        /** Rooms seen that the tally on disk may not have yet (see `_tallyRooms`) */
+        this.tally = null;
         this.unregister = null;
         this.recorded = new Set();
         /** Whose endings the record in memory holds; a change means forget them first */
@@ -509,6 +629,7 @@ class LabyrinthRunLedger {
         this.unregister = null;
         this.state = { phase: 'unknown', run: null };
         this.kept = null;
+        this.tally = null;
         this.stateOwner = null;
         this.recorded.clear();
         this.unfiled.clear();
@@ -541,6 +662,7 @@ class LabyrinthRunLedger {
         if (owner !== this.stateOwner) {
             this.state = { phase: 'unknown', run: null };
             this.kept = null;
+            this.tally = null;
             this.recorded.clear();
             this.unfiled.clear();
             this.unfolded.clear();
@@ -557,7 +679,56 @@ class LabyrinthRunLedger {
             this._queue({ ended, takenIn, owned: this._owned(owner) });
         }
         this._fileOldest();
-        if (owner) this._followKept(before);
+        if (owner) {
+            this._followKept(before);
+            this._tallyRooms(labyrinth);
+        }
+    }
+
+    /**
+     * Count the rooms a message of the run in hand shows for the first time. What could not be written waits for the
+     * next sighting; a wait the page does not outlive costs those rooms' count and nothing else.
+     * @param {Object|null} labyrinth - The payload's labyrinth object
+     */
+    _tallyRooms(labyrinth) {
+        const run = labyrinthRunStamp(this.state.run?.key);
+        if (!run || labyrinth?.isActive !== true || typeof storage.update !== 'function') return;
+        const minLevel = labyrinthFloorLevelBand(labyrinth.currentFloor)?.minLevel;
+        const sighting = roomSighting(labyrinth, run, minLevel);
+        // Its key is resolved now, while the character who saw the rooms is the current one
+        this.tally ??= { key: characterKey(ROOM_TALLY_KEY), seen: '', waiting: [], busy: false };
+        const { tally } = this;
+        const seen =
+            sighting && JSON.stringify([run, sighting.floor, sighting.chests, sighting.cells.map(({ i }) => i)]);
+        if (seen && seen !== tally.seen) {
+            tally.seen = seen;
+            tally.waiting.push(sighting);
+        }
+        this._saveTally(tally);
+    }
+
+    /**
+     * Write the waiting sightings into the tally, in one transaction that leaves out every room it has already. Never
+     * rejects.
+     * @param {Object} tally - `this.tally` when asked; it is written to its own character's key whoever is current
+     */
+    async _saveTally(tally) {
+        if (tally.busy || !tally.waiting.length) return;
+        tally.busy = true;
+        const due = tally.waiting;
+        tally.waiting = [];
+        let done = false;
+        try {
+            const add = (stored) => foldRoomTally(stored, due);
+            done =
+                !!(await storage.update(tally.key, add, STORE)) ||
+                (await this._replaceDamaged(tally.key, add(null) ?? null));
+        } catch (error) {
+            console.error('[LabyrinthRunLedger] Counting the rooms seen failed:', error);
+        }
+        tally.busy = false;
+        if (!done) tally.waiting = [...due, ...tally.waiting].slice(-MAX_TALLY_WAITING);
+        else await this._saveTally(tally);
     }
 
     /**
@@ -809,7 +980,8 @@ class LabyrinthRunLedger {
                 // Another tab is already on a later run
                 if (Number(stamp) > Number(kept.stamp)) return undefined;
                 const merged = stamp === kept.stamp ? mergeFloors(held.floors, floors) : floors;
-                return joinRecord({ ...record, floors: merged }, pending);
+                const add = stamp === kept.stamp ? summaryFrom(record, held) : {};
+                return joinRecord({ ...record, ...add, floors: merged }, pending);
             },
             STORE
         );
@@ -905,6 +1077,10 @@ class LabyrinthRunLedger {
      * Append one ending to the ring. Loaded first, so a read that could not be
      * made keeps what is in memory rather than truncating the ring to this
      * one run; the save itself folds in what another tab stored meanwhile.
+     *
+     * That save puts this page's copy of every run over the stored one, which another tab or a sync may have corrected
+     * since. A run already held that would gain no more than a summary is no reason for it: false is answered, and
+     * `_ensureUnder` fills in the stored copy alone.
      * @param {Object} ended - The ending
      * @returns {Promise<boolean>} Whether a write landed
      */
@@ -923,8 +1099,12 @@ class LabyrinthRunLedger {
         if ((dataManager.getCurrentCharacterId?.() || null) !== owner || this.ledgerEpoch !== epoch) {
             return this._appendUnder(ownerKey, ended);
         }
-        const next = foldEnding(ledger.get(), ended);
+        const ring = ledger.get();
+        const next = foldEnding(ring, ended);
         if (!next) return false;
+        // An ending folded into a run already held leaves it where it was
+        const at = ring.findIndex((run) => run?.key === ended.key || sameStamp(run?.key, ended.key));
+        if (at !== -1 && measuredFloors(next[at]) === measuredFloors(ring[at])) return false;
         return ledger.update(() => next);
     }
 
@@ -948,7 +1128,7 @@ class LabyrinthRunLedger {
 
     /**
      * `_appendUnder` told apart from a failure when the stored ring already has the run. `_append` answers false for
-     * both, and after a failed write its memory holds a run the store does not.
+     * both and for a run that only gains a summary, and after a failed write its memory holds a run the store does not.
      * @param {string} key - The ring's storage key
      * @param {Object} ended - The ending
      * @returns {Promise<boolean>} Whether the stored ring has the run

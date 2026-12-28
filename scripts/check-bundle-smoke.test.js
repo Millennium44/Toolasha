@@ -173,6 +173,11 @@ describe('ledgerHelperFailures', () => {
         expect(ledgerHelperFailures(root, 'const bars=["▁"]')).toEqual([]);
     });
 
+    test('finds the spark glyph written as an escape, as the ASCII build writes it', () => {
+        expect(ledgerHelperFailures(root, String.raw`const bars=["\u2581"]`)).toEqual([]);
+        expect(ledgerHelperFailures(root, String.raw`const bars=["\u2582"]`)).toHaveLength(1);
+    });
+
     test('fails when the ui bundle has dropped the math, or the instance gained the helpers', () => {
         expect(ledgerHelperFailures(root, 'nothing here')).toHaveLength(1);
         const withHelper = { Combat: { labyrinthRunLedger: { sparkText() {} } } };

@@ -41,6 +41,11 @@ class LabSim {
             hint: 'Simulate a labyrinth run',
             run: () => this._toggle(),
         });
+        registerCommand({
+            name: 'Labyrinth Run Forecast',
+            hint: 'Forecast a whole labyrinth run on your setup (Lab Sim, Run tab)',
+            run: () => this._openForecast(),
+        });
 
         const unregister = domObserver.onClass('LabSimButton', 'LabyrinthPanel_tabsComponentContainer', (node) => {
             this._injectButton(node);
@@ -92,6 +97,12 @@ class LabSim {
         }
     }
 
+    /** Open the panel on its Run tab */
+    _openForecast() {
+        labSimUI.buildPanel();
+        labSimUI.showForecast();
+    }
+
     /** Show or hide the panel, building it on first use. */
     _toggle() {
         labSimUI.buildPanel();
@@ -109,6 +120,7 @@ class LabSim {
     disable() {
         try {
             unregisterCommand('Lab Simulator');
+            unregisterCommand('Labyrinth Run Forecast');
             for (const unregister of this.unregisterHandlers) {
                 unregister();
             }

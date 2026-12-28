@@ -809,6 +809,8 @@ const devHeader =
  * each a comment of its own to terser, so one that is passed in as Rollup's
  * `banner` comes out as just its `@license` line; it goes in as terser's
  * `preamble` instead, which is emitted first and untouched.
+ *
+ * Output is ASCII (non-ASCII characters are escaped). Terser leaves a tagged template's raw text as written.
  * @param {string} [preamble] - Text to emit verbatim ahead of the minified code
  * @returns {Object} Options for @rollup/plugin-terser
  */
@@ -818,6 +820,7 @@ function terserOptions(preamble) {
         keep_fnames: true,
         format: {
             comments: /@preserve|@license/,
+            ascii_only: true,
             ...(preamble ? { preamble } : {}),
         },
     };
@@ -1048,6 +1051,12 @@ export const singletonOwnership = new Map([
     [
         normalize(join(__dirname, 'src/features/combat/labyrinth-clear-rate.js')),
         { global: 'Toolasha.Combat.labyrinthClearRate' },
+    ],
+    // The Lab Sim's Run tab (simui) reaches the run forecast and the labyrinth records through this one object,
+    // so none of them are compiled a second time into that library
+    [
+        normalize(join(__dirname, 'src/features/combat/labyrinth-run-engine.js')),
+        { global: 'Toolasha.Combat.labyrinthRunEngine' },
     ],
     [
         normalize(join(__dirname, 'src/features/combat-stats/combat-stats-data-collector.js')),

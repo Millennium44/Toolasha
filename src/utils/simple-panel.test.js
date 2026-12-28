@@ -795,6 +795,14 @@ describe('what a panel can say about itself', () => {
         expect(minimize.setCollapsed).toHaveBeenCalledWith(false);
     });
 
+    test('minimize folds an open, unfolded panel without remembering it', () => {
+        const panel = createPanel({ id: 'fold', title: 'Fold', size: SIZE, draw: () => {} });
+        panel.show();
+        minimize.collapsed = false;
+        panel.minimize();
+        expect(minimize.setCollapsed).toHaveBeenCalledWith(true, { persist: false });
+    });
+
     test('a closed panel is neither minimized nor in front', () => {
         const panel = createPanel({ id: 'shut', title: 'Shut', size: SIZE, draw: () => {} });
 

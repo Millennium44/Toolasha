@@ -6,6 +6,29 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Forecast a whole labyrinth run
+
+The Lab Sim has a new Run tab that forecasts how deep a run on your current setup goes, what it earns and what it uses, and compares crates, rush floor and supply amounts. It says when it cannot be checked against your own runs.
+
+### Less memory held after new game data arrives
+
+Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
+
+### Trade stats no longer cover the buttons above the item
+
+On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+
+### Craft & Enhance: market links, profit per item and cost limits
+
+- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
+- A Profit/item column sits after Profit/h.
+- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
+
+### Craft & Enhance says when a price is not what it seems
+
+- An opened row says when buying the item at +0 costs less than crafting it, with a button to work it out in Enhance Calc.
+- When a higher level is offered for less than the price a level is counted at, its figures carry a mark and the row says why.
+
 <!-- shipped in 3.108.0 -->
 
 ### The sell form follows the real sell offers again

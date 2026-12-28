@@ -51,7 +51,7 @@ vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => (
 vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 vi.mock('./mooket/market-history-api.js', () => ({ default: historyApi }));
 
-const { default: marketVolumeStats } = await import('./market-volume-stats.js');
+const { default: marketVolumeStats, isVolumeStatsCompact } = await import('./market-volume-stats.js');
 const { default: domObserver } = await import('../../core/dom-observer.js');
 const { getCleanupRegistryCensus } = await import('../../utils/cleanup-registry.js');
 
@@ -1074,5 +1074,249 @@ describe('phone stats placement', () => {
         expect(scroller.hasAttribute('tabindex')).toBe(false);
         marketVolumeStats.disable();
         media.mockRestore();
+    });
+});
+
+describe('clearing the button row above the card', () => {
+    const rect = (left, top, width, height) => ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+    });
+
+    // The card sits at y=100, so the pinned table starts at y=80 and the row above ends at y=94.
+    // The table is 300x113 from x=400; the order book starts at y=195.
+    let proto;
+    let layout;
+
+    const stub = () => {
+        proto = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (this.classList.contains('mwi-volume-stats')) {
+                // Follows the inline offset and scale, so a pass measuring a shifted table would show
+                const top = 100 + parseFloat(this.style.top || '0');
+                const scale = Number(/scale\((.+)\)/.exec(this.style.transform)?.[1] ?? 1);
+                return rect(400, top, 300 * scale, layout.panelHeight * scale);
+            }
+            return this.testRect ? this.testRect() : rect(0, 0, 0, 0);
+        });
+    };
+
+    const place = (element, ...box) => {
+        element.testRect = () => rect(...box);
+        return element;
+    };
+
+    function buildMarket() {
+        document.body.innerHTML = `
+            <div class="MarketplacePanel_marketListings__a">
+                <div class="MarketplacePanel_marketNavButtonContainer__a"><div class="spacer"></div></div>
+                <div class="MarketplacePanel_infoContainer__a">
+                    <div class="MarketplacePanel_currentItem__abc"><svg><use href="#coin"></use></svg></div>
+                </div>
+                <div class="MarketplacePanel_orderBooksContainer__a"></div>
+            </div>`;
+        const use = document.querySelector('use');
+        Object.defineProperty(use, 'href', { value: { baseVal: '#coin' } });
+        const row = document.querySelector('[class*="marketNavButtonContainer"]');
+        place(row, 0, 60, 900, 34);
+        place(row.querySelector('.spacer'), 0, 60, 900, 34);
+        place(document.querySelector('[class*="orderBooksContainer"]'), 0, 195, 900, 400);
+        return row;
+    }
+
+    function addChip(row, left, width, text = 'short') {
+        const chip = document.createElement('div');
+        chip.textContent = text;
+        place(chip, left, 62, width, 30);
+        row.appendChild(chip);
+        return chip;
+    }
+
+    async function open() {
+        const card = document.querySelector('.MarketplacePanel_currentItem__abc');
+        await marketVolumeStats.initialize();
+        marketVolumeStats.currentKey = '/items/coin:0';
+        await marketVolumeStats.fetchAndRender(card, '/items/coin', 0, '/items/coin:0', false);
+        await vi.advanceTimersByTimeAsync(500);
+        return document.querySelector('.mwi-volume-stats');
+    }
+
+    const settle = () => vi.advanceTimersByTimeAsync(200);
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        layout = { panelHeight: 113 };
+        historyApi.rows = [{ a: 110, b: 90, p: 100, v: 10, time: Math.floor(Date.now() / 1000) - 3600 }];
+        stub();
+    });
+
+    afterEach(() => {
+        marketVolumeStats.disable();
+        proto.mockRestore();
+        vi.useRealTimers();
+    });
+
+    test('starts below the row, and fits above the order book, when something in the row is under it', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        const panel = await open();
+
+        // Row ends at 94, so the table starts at 96: 16 px lower; 195 - 2 - 96 = 97 px of its 113 fit
+        expect(panel.style.top).toBe('-4px');
+        expect(panel.style.transform).toBe('scale(0.858)');
+        expect(panel.style.transformOrigin).toBe('top left');
+    });
+
+    test('stays where it was when nothing visible in the row reaches it', async () => {
+        const row = buildMarket();
+        addChip(row, 100, 200);
+        addChip(row, 500, 300).style.visibility = 'hidden';
+        const panel = await open();
+
+        // The full-width row and its empty spacer do not count
+        expect(panel.style.top).toBe('-20px');
+        expect(panel.style.transform).toBe('');
+    });
+
+    test("counts Toolasha's own items in the row, and ignores zero-size ones", async () => {
+        const row = buildMarket();
+        addChip(row, 500, 0);
+        const panel = await open();
+        expect(panel.style.top).toBe('-20px');
+
+        const ours = addChip(row, 500, 200, 'Last: Buy 5');
+        ours.className = 'mwi-trade-history';
+        await settle();
+        expect(panel.style.top).toBe('-4px');
+    });
+
+    test('moves when a chip grows over it later, holds there, and moves back when it leaves', async () => {
+        const row = buildMarket();
+        const chip = addChip(row, 100, 200);
+        const panel = await open();
+        expect(panel.style.top).toBe('-20px');
+
+        place(chip, 100, 62, 500, 30);
+        chip.textContent = 'a much longer state';
+        await settle();
+        expect(panel.style.top).toBe('-4px');
+
+        // A second pass over the same page must not move it back
+        chip.textContent = 'a much longer state still';
+        await settle();
+        expect(panel.style.top).toBe('-4px');
+        expect(panel.style.transform).toBe('scale(0.858)');
+
+        chip.remove();
+        await settle();
+        expect(panel.style.top).toBe('-20px');
+        expect(panel.style.transform).toBe('');
+    });
+
+    test('notices a button row that is replaced', async () => {
+        const row = buildMarket();
+        const panel = await open();
+        const next = row.cloneNode(false);
+        place(next, 0, 60, 900, 34);
+        row.replaceWith(next);
+        await settle();
+        addChip(next, 500, 300);
+        await settle();
+        expect(panel.style.top).toBe('-4px');
+    });
+
+    test('fits above an order book that arrives after the table', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        const book = document.querySelector('[class*="orderBooksContainer"]');
+        book.remove();
+        const panel = await open();
+        expect(panel.style.top).toBe('-4px');
+        expect(panel.style.transform).toBe('');
+
+        document.querySelector('[class*="marketListings"]').appendChild(book);
+        marketVolumeStats.update();
+        await settle();
+        expect(panel.style.transform).toBe('scale(0.858)');
+    });
+
+    test('takes the smaller of the Buy button scale and the height scale', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 100);
+        const buttons = document.createElement('div');
+        buttons.className = 'MarketplacePanel_newListingButtonsContainer__a';
+        const buy = document.createElement('button');
+        buttons.appendChild(buy);
+        document.querySelector('[class*="infoContainer"]').appendChild(buttons);
+        // 200 of 300 px before the Buy button: 0.667, under the 0.858 the height needs
+        place(buy, 608, 150, 100, 30);
+        const panel = await open();
+
+        expect(panel.style.top).toBe('-4px');
+        expect(panel.style.transform).toBe('scale(0.667)');
+        expect(isVolumeStatsCompact()).toBe(true);
+    });
+
+    test('a height-only scale leaves the Ask/Bid counts at full size', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        const panel = await open();
+
+        expect(panel.style.transform).toBe('scale(0.858)');
+        expect(isVolumeStatsCompact()).toBe(false);
+    });
+
+    test('never shrinks below the readable minimum for height', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        layout.panelHeight = 400;
+        const panel = await open();
+        expect(panel.style.transform).toBe('scale(0.550)');
+    });
+
+    test('a status line under the row is moved clear too', async () => {
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        historyApi.rows = null;
+        layout.panelHeight = 20;
+        const panel = await open();
+        expect(panelText()).toContain('could not reach');
+        expect(panel.style.top).toBe('-4px');
+        expect(panel.style.transform).toBe('');
+    });
+
+    test('the phone layout is left alone', async () => {
+        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true });
+        const row = buildMarket();
+        addChip(row, 500, 300);
+        const panel = await open();
+
+        expect(document.querySelector('.mwi-volume-stats-mobile-host').contains(panel)).toBe(true);
+        expect(panel.style.top).toBe('-20px');
+        expect(panel.style.transform).toBe('');
+        media.mockRestore();
+    });
+
+    test('disable() stops watching the row and drops a queued re-fit', async () => {
+        const row = buildMarket();
+        await open();
+        addChip(row, 500, 300);
+        await Promise.resolve();
+        expect(marketVolumeStats.fitTimer).not.toBeNull();
+        const fit = vi.spyOn(marketVolumeStats, 'fitPanel');
+
+        marketVolumeStats.disable();
+        addChip(row, 500, 300);
+        await settle();
+
+        expect(marketVolumeStats.rowObserver).toBeNull();
+        expect(marketVolumeStats.fitTimer).toBeNull();
+        expect(fit).not.toHaveBeenCalled();
+        fit.mockRestore();
     });
 });
