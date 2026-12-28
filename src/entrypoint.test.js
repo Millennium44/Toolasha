@@ -451,6 +451,16 @@ describe('the registry the entrypoint builds', () => {
     });
 });
 
+describe('the notice log', () => {
+    // Unregistered, its stored log was never read until a new notice arrived: the panel opened empty after a reload
+    test('is started at startup, ahead of the session briefing that reads its count', () => {
+        const keys = registered.map((feature) => feature.key);
+
+        expect(keys).toContain('noticeLogPanel');
+        expect(keys.indexOf('noticeLogPanel')).toBeLessThan(keys.indexOf('sessionBriefing'));
+    });
+});
+
 /**
  * `storagePersistence.requestPersistence()` used to fire unprompted from this
  * same startup block, right after `config.initialize()`. Silent on Chrome,

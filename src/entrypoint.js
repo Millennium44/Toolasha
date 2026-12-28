@@ -3325,6 +3325,18 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            // Reads the stored notices for this character, so the panel, the tile and the Welcome Back
+            // count show them after a reload rather than only once a new notice arrives. Ahead of the
+            // session briefing, which reads the count, so not `concurrent`.
+            key: 'noticeLogPanel',
+            name: 'Notice Log',
+            category: 'Notifications',
+            module: UI.noticeLogPanel,
+            async: true,
+            // The log has no switch: notices are recorded and the panel is always reachable
+            customCheck: () => true,
+        },
+        {
             key: 'queueMonitor',
             name: 'Queue Monitor',
             category: 'General',
