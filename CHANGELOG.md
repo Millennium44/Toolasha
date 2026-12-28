@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim can open with only you, and remembers your zone
+
+- New setting "Open with only you, not your party" (off by default): the simulator loads just your character, and your party only when you press Reset to Party.
+- When you aren't fighting, it opens on the zone and tier you last picked instead of the first zone in the list. A fight you're in still wins.
+
 ### Prices stay right while the game's price ranges are off
 
 The game can switch its tradable price ranges off, and then anyone can post an order at any price.
