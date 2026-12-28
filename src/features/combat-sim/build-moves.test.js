@@ -179,7 +179,9 @@ const gameData = {
         gear('other_belt', 'belt', 20, { talismanSlots: 2 }),
         untradable(gear('cape', 'back', 20, { armor: 1 })),
         food('donut', { hitpointRestore: 40 }),
-        food('cake', { hitpointRestore: 100 }),
+        food('big_donut', { hitpointRestore: 80 }),
+        food('cake', { hitpointRestore: 100, recoveryDuration: 30_000_000_000 }),
+        food('big_cake', { hitpointRestore: 200, recoveryDuration: 30_000_000_000 }),
         food('gummy', { manapointRestore: 40 }),
         coffee('power_coffee', 'power', '/buff_types/melee_level'),
         coffee('super_power_coffee', 'power', '/buff_types/melee_level'),
@@ -648,6 +650,45 @@ describe('food and coffee', () => {
         move(built, 'drink_0=power_coffee').apply(big);
         expect(applied(built, 'drink_1=super_power_coffee', big)).toBeNull();
         expect(applied(built, 'drink_0=super_power_coffee', big)).not.toBeNull();
+    });
+
+    test('two foods of one kind never share the bar, as the game pushes the first one off', () => {
+        world.inventory.push(row('big_pouch'), row('big_donut'), row('cake'), row('big_cake'));
+        const built = run();
+        const big = applied(built, 'pouch=big_pouch+0');
+        // The donut in slot 0 heals at once like the big one; a cake heals over time and may join it
+        expect(applied(built, 'food_1=big_donut', big)).toBeNull();
+        expect(applied(built, 'food_2=big_donut', big)).toBeNull();
+        expect(applied(built, 'food_0=big_donut', big).food[0].hrid).toBe(item('big_donut'));
+        const withCake = applied(built, 'food_2=cake', big);
+        expect(withCake).not.toBeNull();
+        expect(applied(built, 'food_1=big_cake', withCake)).toBeNull();
+        expect(applied(built, 'food_2=big_cake', withCake).food[2].hrid).toBe(item('big_cake'));
+    });
+
+    test('a worn food comes back past another of its kind', () => {
+        world.inventory.push(row('big_donut'), row('cake'));
+        const built = run();
+        const changed = applied(built, 'food_1=big_donut', applied(built, 'food_0=cake'));
+        const back = applied(built, 'food_0=worn', changed);
+        expect(back.food.map((f) => f?.hrid ?? null)).toEqual([item('donut'), item('cake'), null]);
+    });
+
+    test('a start that already holds two of one kind is kept, and either one can be swapped out or emptied', () => {
+        world.inventory.push(row('cake'), row('big_cake'));
+        const food = [{ hrid: item('donut'), triggers: null }, { hrid: item('big_donut'), triggers: null }, null];
+        const base = makeBase({ food });
+        const built = run({ base });
+        const bar = (build) => build.food.map((f) => f?.hrid?.replace('/items/', '') ?? null);
+        expect(built.explainCost(base)).toMatchObject({ known: true, coins: 0 });
+        expect(bar(applied(built, 'food_0=cake', base))).toEqual(['cake', 'big_donut', null]);
+        expect(bar(applied(built, 'food_1=none', base))).toEqual(['donut', null, null]);
+        // Going back never makes a second pair
+        expect(bar(applied(built, 'food_0=worn', applied(built, 'food_0=cake', base)))).toEqual([
+            'donut',
+            'cake',
+            null,
+        ]);
     });
 
     test('an unheld food or coffee with no price is not offered in either mode; priced only in budget mode', () => {
