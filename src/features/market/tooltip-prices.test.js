@@ -1696,6 +1696,7 @@ describe('self-use alchemy lines', () => {
         expect(alchemyState.transmuteCalls).toEqual([]);
         expect(retState.calls[0].setup).toEqual({});
         expect(block.innerHTML).toContain('policy hover');
+        expect(block.innerHTML).toContain('Per action: per transmute, the extra ones counted too.');
     });
 
     test('Retransmute is asked about the best-combo transmute the Transmute line shows, not the equipped one', async () => {

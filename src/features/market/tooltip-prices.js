@@ -3115,7 +3115,7 @@ class TooltipPrices {
                 perHour: result.clockPerHour,
                 perAction: result.clockPerAction,
                 partial: Boolean(result.partial),
-                title: describeRetransmutePolicy(result),
+                title: `${describeRetransmutePolicy(result)}\nPer action: per transmute, the extra ones counted too.`,
                 plain,
             };
         } catch (error) {
