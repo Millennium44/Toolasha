@@ -3575,8 +3575,8 @@ export const settingsGroups = {
                 label: 'Labyrinth: Warn when torches run short for the usual depth',
                 type: 'checkbox',
                 default: true,
-                help: 'A line in the labyrinth bar while full automation clears floors, when clearing them all would leave fewer torches than your last floors usually need. It says where to stop. Needs the run ledger on and 2 whole recorded runs that went past those floors. Never changes anything in the game.',
-                requires: 'labyrinthClearRate',
+                help: 'A line in the labyrinth bar while full automation clears floors, when finishing them would leave fewer torches than your last floors usually need: where to stop and what to set. Needs the clear rate calculator (its bar), the run ledger, and 2 recorded runs that went past those floors.',
+                requires: 'labyrinthRunLedger',
             },
             labyrinthTracker: {
                 id: 'labyrinthTracker',

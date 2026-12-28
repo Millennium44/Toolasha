@@ -103,6 +103,19 @@ describe('entries left on the floor', () => {
         expect(entriesLeft(cells, never, 0.5)).toEqual({ all: 2, exit: 2 });
     });
 
+    test('rooms only reached through skipped ones are not counted, chests among them; a lost room is no wall', () => {
+        // The last two columns lie behind a column of rooms over the skip level
+        const cells = grid((x, y) => (x < 5 ? CLEARED : x === 5 ? room(219) : x === 6 && y === 2 ? CHEST : room(205)));
+        expect(entriesLeft(cells, skipOver(210), 0).all).toBe(0);
+        // One gap in the wall opens all of it: the gap itself and the sixteen rooms behind
+        cells[4][5] = room(205);
+        expect(entriesLeft(cells, skipOver(210), 0).all).toBe(17);
+        cells[4][5] = room(219, { entryCount: 1 });
+        expect(entriesLeft(cells, skipOver(210), 0).all).toBe(16);
+        // By hand the exit is the wall and two rooms away
+        expect(entriesLeft(cells, skipOver(210), 0).exit).toBe(3);
+    });
+
     test('the way to the exit starts at the nearest cleared room', () => {
         const cells = grid((x, y) => (y === 0 ? CLEARED : x === 7 && y === 7 ? EXIT : room()));
         expect(entriesLeft(cells, never, 0).exit).toBe(7);
@@ -182,8 +195,26 @@ describe('what past runs used after their whole floors', () => {
     });
 });
 
+describe('how many rooms past runs went into', () => {
+    const withRooms = (n, entered) => {
+        const run = ledgerRun(day(n), {});
+        run.floors[10].rooms = { entered, cleared: entered, seenCombat: 30, seenSkilling: 25 };
+        return run;
+    };
+
+    test('is the middle share by floor, for floors two runs counted', () => {
+        const runs = [withRooms(3, 57), withRooms(2, 55), ledgerRun(day(1), {})];
+        const { entered } = usualReserve(runs, plan);
+        expect(entered[10]).toBeCloseTo(56 / 63);
+        // Older records count no rooms: nothing is said of their floors
+        expect(Object.keys(entered)).toEqual(['10']);
+        expect(usualReserve([withRooms(2, 57), ledgerRun(day(1), {})], plan).entered).toEqual({});
+    });
+});
+
 describe('the verdict', () => {
-    const base = { keep: 0.2, floor: 10, rush: 3, full: 10, skipShareOf: () => 0, reserve: 40 };
+    const entered = { 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1 };
+    const base = { keep: 0.2, floor: 10, rush: 3, full: 10, skipShareOf: () => 0, reserve: 40, entered };
     const at = (more) => judgeTorches({ ...base, left: { all: 63, exit: 14 }, ...more });
 
     test('enough for the floor and the reserve: silent', () => {
@@ -230,6 +261,30 @@ describe('the verdict', () => {
         expect(at({ ...tight, held: 125, skipShareOf: (f) => (f === 10 ? 0.3 : 0) })).toBeNull();
     });
 
+    test('a floor ahead counts no more rooms than past runs went into', () => {
+        const tight = { floor: 9, held: 125, left: { all: 63, exit: 14 } };
+        expect(at(tight)).not.toBeNull();
+        expect(at({ ...tight, entered: { 10: 45 / 63 } })).toBeNull();
+    });
+
+    test('with no past figure for a floor ahead the shortfall must be half as large again', () => {
+        // Expected to end 10 short of 40: enough with the figure, not without
+        const tight = { keep: 0, floor: 9, held: 156, left: { all: 63, exit: 14 } };
+        expect(at(tight)).toMatchObject({ after: 30 });
+        expect(at({ ...tight, entered: {} })).toBeNull();
+        expect(at({ ...tight, entered: {}, held: 152 })).toMatchObject({ after: 26 });
+        // The floor being walked is counted room by room and needs none
+        expect(at({ keep: 0, held: 93, entered: {} })).toMatchObject({ after: 30 });
+    });
+
+    test('shrouds the game may use by itself each save an entry', () => {
+        expect(at({ held: 70 })).toMatchObject({ after: 20 });
+        expect(at({ held: 70, shrouds: 10 })).toMatchObject({ after: 28, stopAt: 40 });
+        expect(at({ held: 70, shrouds: 20 })).toBeNull();
+        // More shrouds than rooms is no gain of torches
+        expect(at({ held: 30, left: { all: 12, exit: 0 }, shrouds: 50 })).toBeNull();
+    });
+
     test('names the floor to stop on: the deepest one first, an earlier one only when that is not enough', () => {
         const on8 = { floor: 8, left: { all: 63, exit: 14 } };
         expect(at({ ...on8, held: 175 })).toMatchObject({ stopFloor: 10, stopAt: 40, phase: 'later' });
@@ -264,26 +319,32 @@ describe('the verdict', () => {
 describe('the words', () => {
     const verdict = { phase: 'now', floor: 10, full: 10, stopFloor: 10, stopAt: 40, held: 40, after: 12, reserve: 40 };
 
-    test('stop now', () => {
+    test('stop now: what to set and what to put it back to', () => {
         const words = torchWords(verdict, { rush: 3 });
         expect(words.text).toBe(
-            '⚠ Torches: 40 left. Clearing all of Floor 10 leaves about 12; your last floors usually need 40. ' +
-                'Stop clearing everything and head for the exit.'
+            '⚠ Torches: 40 left. Clearing Floor 10 leaves about 12; your last floors usually need 40. Stop clearing ' +
+                'and head for the exit: set "Rush for exit up to floor" to 10, and back to 3 before the next run.'
         );
-        expect(words.short).toBe('⚠ Stop clearing: 40 torches left');
-        expect(words.how).toContain('set "Rush for exit up to floor" to 10 (it is 3 now; set it back');
+        expect(words.short).toBe('⚠ Rush to 10 now, back to 3 next run');
+        expect(torchWords(verdict, { rush: 0 }).text).toContain('and back to Disabled before the next run.');
+        expect(torchWords(verdict, { rush: 0 }).short).toContain('back to Disabled');
     });
 
     test('ahead of time, with the floors and where to stop', () => {
         const later = { ...verdict, phase: 'later', floor: 8, held: 146, after: 0 };
-        const words = torchWords(later, { rush: 0 });
+        const words = torchWords(later, { rush: 3 });
         expect(words.text).toBe(
-            '⚠ Torches: 146 left. Clearing all of Floors 8 to 10 leaves none; your last floors usually need 40. ' +
-                'On Floor 10, stop at about 40 torches and head for the exit.'
+            '⚠ Torches: 146 left. Clearing Floors 8 to 10 leaves none; your last floors usually need 40. On Floor 10, ' +
+                'at about 40 torches, head for the exit: set "Rush for exit up to floor" to 10, and back to 3 before ' +
+                'the next run.'
         );
-        expect(words.short).toBe('⚠ Stop at 40 torches on Floor 10');
-        expect(words.how).toContain('it is Disabled now');
+        expect(words.short).toBe('⚠ Torches short: stop at 40 on Floor 10');
         expect(torchWords({ ...later, floor: 9 }, { rush: 0 }).text).toContain('Floors 9 and 10');
-        expect(torchWords({ ...later, floor: 10 }, { rush: 0 }).text).toContain('On this floor, stop at about 40');
+    });
+
+    test('never tell the player to buy: a run keeps the supplies it was entered with', () => {
+        for (const phase of ['now', 'later']) {
+            expect(Object.values(torchWords({ ...verdict, phase }, { rush: 3 })).join(' ')).not.toMatch(/buy|shop/i);
+        }
     });
 });

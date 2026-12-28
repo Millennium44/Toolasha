@@ -11,7 +11,9 @@
  * the floor to stop on and the torch count to stop at.
  *
  * A wrong warning costs the player rooms they could have cleared, a late one costs a few torches, so:
- * - rooms the automation will skip are not counted as torches to be spent;
+ * - rooms the automation will skip, or cannot get to past the ones it skips, are not counted as torches to be spent;
+ * - a floor ahead counts no more rooms than past runs went into there; without such a figure the shortfall must be larger;
+ * - while the game may use shrouds by itself, each one held is taken to save a torch (what it does with them is not known);
  * - a shortfall must be a real one (`MIN_SHORT`, `SHORT_SHARE`) and one that ordinary luck would not close (`LUCK_Z`);
  * - "stop now" is said only once the torches held are down to what the rest needs: until then nothing is lost.
  *
@@ -29,6 +31,8 @@ const MIN_SHORT = 5;
 const SHORT_SHARE = 0.2;
 /** How sure the shortfall must be before it is first shown: one-sided 95% of the luck still to come */
 const LUCK_Z = 1.65;
+/** How much larger the shortfall must be while a floor ahead has no past run to say how many of its rooms are entered */
+const UNSEEN_FLOOR = 1.5;
 /** Share of a floor's rooms cleared from which the floor counts as cleared whole (measured: 0.87 and up; by hand 0.43) */
 const WHOLE_SHARE = 0.6;
 
@@ -55,11 +59,13 @@ export function automationFloors(setting, info) {
 }
 
 /**
- * Entries still to be paid for on the floor on screen.
+ * Entries still to be paid for on the floor on screen. A room counts when the automation can get to it: a skipped room is
+ * a wall, and what is only reached through it is never entered.
  * @param {Array<Array<Object|null>>|null|undefined} roomData - The grid as the game sends it
  * @param {function(Object): boolean} isSkipped - Whether the automation passes a fight or skilling room over
  * @param {number} skipShare - Share of the rooms not revealed yet that it will pass over, 0..1
- * @returns {{all: number, exit: number}|null} Every room left, and only those on the shortest way to the exit; null
+ * @returns {{all: number, exit: number}|null} Every room left, and only those on the shortest way to the exit, which the
+ *   player may walk by hand and so through skipped rooms too; null
  *   when there is no whole grid to read
  */
 export function entriesLeft(roomData, isSkipped, skipShare) {
@@ -69,27 +75,33 @@ export function entriesLeft(roomData, isSkipped, skipShare) {
     const cells = roomData.flat();
     const last = cells.length - 1;
     const share = Math.min(1, Math.max(0, skipShare || 0));
+    const paid = (cell) => cell?.isCleared === true || Number(cell?.entryCount) > 0;
+    const isWall = (cell) => !!cell && !paid(cell) && SKIPPABLE.has(cell.roomType) && isSkipped(cell);
+    // Fewest uncleared rooms from any cleared room to each other one
+    const walk = (blocked) => {
+        const steps = cells.map((cell) => (cell?.isCleared === true ? 0 : Infinity));
+        let wave = steps.flatMap((n, i) => (n === 0 ? [i] : []));
+        while (wave.length) {
+            const next = [];
+            for (const i of wave) {
+                const x = i % cols;
+                for (const to of [i - cols, i + cols, x > 0 ? i - 1 : -1, x < cols - 1 ? i + 1 : -1]) {
+                    if (to < 0 || to > last || steps[to] <= steps[i] + 1 || blocked(cells[to])) continue;
+                    steps[to] = steps[i] + 1;
+                    next.push(to);
+                }
+            }
+            wave = next;
+        }
+        return steps;
+    };
+    const reached = walk(isWall);
     let all = 0;
     cells.forEach((cell, i) => {
-        if (cell?.isCleared === true || Number(cell?.entryCount) > 0) return;
-        if (!cell) all += i === last ? 1 : 1 - share;
-        else if (!SKIPPABLE.has(cell.roomType) || !isSkipped(cell)) all += 1;
+        if (paid(cell) || !Number.isFinite(reached[i])) return;
+        all += cell || i === last ? 1 : 1 - share;
     });
-    // Fewest uncleared rooms between any cleared room and the exit, itself included
-    const steps = cells.map((cell) => (cell?.isCleared === true ? 0 : Infinity));
-    let wave = steps.flatMap((n, i) => (n === 0 ? [i] : []));
-    while (wave.length) {
-        const next = [];
-        for (const i of wave) {
-            const x = i % cols;
-            for (const to of [i - cols, i + cols, x > 0 ? i - 1 : -1, x < cols - 1 ? i + 1 : -1]) {
-                if (to < 0 || to > last || steps[to] <= steps[i] + 1) continue;
-                steps[to] = steps[i] + 1;
-                next.push(to);
-            }
-        }
-        wave = next;
-    }
+    const steps = walk(() => false);
     return { all, exit: Number.isFinite(steps[last]) ? steps[last] : roomsRush(cols - 3) };
 }
 
@@ -134,6 +146,13 @@ function entriesAfterWholeFloors(run, full, keep) {
     return unread > 1 ? null : Math.max(0, total - before) / (1 - keep);
 }
 
+/** The median */
+function middle(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 /**
  * The torches the character's runs usually go on to use after their whole floors.
  * @param {Array<Object>} runs - Ledger records, newest first
@@ -142,23 +161,33 @@ function entriesAfterWholeFloors(run, full, keep) {
  * @param {number} plan.keep - The torch now carried's chance to be kept
  * @param {function(string): (number|null)} plan.keepOf - The same for a past run's torch; null when unknown
  * @param {string} [plan.current] - The run being walked, never its own yardstick
- * @returns {{torches: number, runs: number}|null} Null with fewer than `MIN_RUNS` runs that can say
+ * @returns {{torches: number, runs: number, entered: Object<number, number>}|null} `entered`: by floor, the share of its
+ *   rooms those runs went into (the middle one), only for floors at least `MIN_RUNS` of them counted. Null with fewer
+ *   than `MIN_RUNS` runs that can say
  */
 export function usualReserve(runs, { full, keep, keepOf, current = '' }) {
     const found = [];
+    const shares = {};
     for (const run of measuredRuns(runs)) {
         if (found.length === MAX_RUNS) break;
         if (current && labyrinthRunStamp(run.key) === current) continue;
         const chance = run.itemHrids?.torch ? keepOf(run.itemHrids.torch) : null;
         if (!isKeepChance(chance)) continue;
         const entries = entriesAfterWholeFloors(run, full, chance);
-        if (entries !== null) found.push(entries);
+        if (entries === null) continue;
+        found.push(entries);
+        for (const [floor, entry] of Object.entries(run.floors)) {
+            const share = entry?.partial === false ? Number(entry.rooms?.entered) / roomsFullClear(Number(floor)) : NaN;
+            if (share >= WHOLE_SHARE) (shares[floor] ??= []).push(Math.min(1, share));
+        }
     }
     if (found.length < MIN_RUNS) return null;
-    found.sort((a, b) => a - b);
-    const mid = found.length >> 1;
-    const median = found.length % 2 ? found[mid] : (found[mid - 1] + found[mid]) / 2;
-    return { torches: median * (1 - keep), runs: found.length };
+    const counted = Object.entries(shares).filter(([, seen]) => seen.length >= MIN_RUNS);
+    return {
+        torches: middle(found) * (1 - keep),
+        runs: found.length,
+        entered: Object.fromEntries(counted.map(([floor, seen]) => [floor, middle(seen)])),
+    };
 }
 
 /**
@@ -172,42 +201,66 @@ export function usualReserve(runs, { full, keep, keepOf, current = '' }) {
  * @param {{all: number, exit: number}} now.left - `entriesLeft`
  * @param {function(number): number} now.skipShareOf - Share of a floor's rooms the automation passes over
  * @param {number} now.reserve - `usualReserve().torches`
+ * @param {Object<number, number>} [now.entered] - `usualReserve().entered`
+ * @param {number} [now.shrouds] - Shrouds the game may use by itself, each taken to save an entry
  * @param {boolean} [now.shown] - Whether the warning is up already: it then stays until half the shortfall is gone, so a
  *   lucky room does not blink it
  * @returns {{phase: 'now'|'later', floor: number, full: number, stopFloor: number, stopAt: number, held: number,
  *   after: number, reserve: number}|null} Null when there is nothing to warn of. `now`: stop here. `later`: clear on
  *   until `stopAt` torches are left on `stopFloor`
  */
-export function judgeTorches({ held, keep, floor, rush, full, left, skipShareOf, reserve, shown = false }) {
+export function judgeTorches({
+    held,
+    keep,
+    floor,
+    rush,
+    full,
+    left,
+    skipShareOf,
+    reserve,
+    entered = {},
+    shrouds = 0,
+    shown = false,
+}) {
     if (!Number.isFinite(held) || !isKeepChance(keep) || !(reserve > 0) || !left) return null;
     if (!(floor >= 1) || floor <= rush || floor > full) return null;
     const cost = 1 - keep;
-    const rooms = (f) => (f === floor ? left.all : roomsFullClear(f) * (1 - skipShareOf(f)));
-    let entries = 0;
-    for (let f = floor; f <= full; f++) entries += rooms(f);
+    const rooms = (f) => (f === floor ? left.all : roomsFullClear(f) * Math.min(1 - skipShareOf(f), entered[f] ?? 1));
+    let entries = -shrouds;
+    let unseen = false;
+    for (let f = floor; f <= full; f++) {
+        entries += rooms(f);
+        if (f > floor && entered[f] === undefined) unseen = true;
+    }
+    entries = Math.max(0, entries);
     const after = Math.max(0, held - entries * cost);
     const short = reserve - after;
-    const enough = Math.max(MIN_SHORT, SHORT_SHARE * reserve) * (shown ? 0.5 : 1);
+    const enough = Math.max(MIN_SHORT, SHORT_SHARE * reserve) * (unseen ? UNSEEN_FLOOR : 1) * (shown ? 0.5 : 1);
     if (short < enough) return null;
     if (!shown && held - entries * cost + LUCK_Z * Math.sqrt(entries * keep * cost) >= reserve) return null;
 
     // Clear whole for as long as the rest can still be crossed with the reserve in hand
+    const exit = Math.max(0, left.exit - shrouds);
     let arrive = held;
+    let spare = shrouds;
     let stopFloor = full;
     let need = reserve;
     for (let f = floor; f <= full; f++) {
-        need = reserve;
-        for (let on = f + 1; on <= full; on++) need += roomsRush(on) * cost;
+        let crossing = -shrouds;
+        for (let on = f + 1; on <= full; on++) crossing += roomsRush(on);
+        need = reserve + Math.max(0, crossing) * cost;
         stopFloor = f;
-        if (arrive - rooms(f) * cost < need) break;
-        arrive -= rooms(f) * cost;
+        const cleared = Math.max(0, rooms(f) - spare);
+        if (arrive - cleared * cost < need) break;
+        arrive -= cleared * cost;
+        spare = Math.max(0, spare - rooms(f));
     }
     // On the way to the exit those torches are spent either way; the count told is the one to stop at once it is reached
     const stopAt = Math.round(need);
-    const phase = stopFloor === floor && held <= Math.round(need + left.exit * cost) ? 'now' : 'later';
+    const phase = stopFloor === floor && held <= Math.round(need + exit * cost) ? 'now' : 'later';
     if (phase === 'now') {
         // What stopping saves must be worth it: with a handful of rooms or torches left the floor may as well be finished
-        const crossed = left.exit * cost + need - reserve;
+        const crossed = exit * cost + need - reserve;
         if (Math.min(held, entries * cost) - crossed < enough) return null;
     }
     return { phase, floor, full, stopFloor, stopAt, held, after: Math.round(after), reserve: Math.round(reserve) };
@@ -220,32 +273,30 @@ function floorsText(from, to) {
 }
 
 /**
- * The warning in words.
+ * The warning in words. Stopping is done by the player with the game's own "Rush for exit up to floor", which outlives the
+ * run: whatever says to raise it says what to put it back to, or the next run would rush every floor.
  * @param {Object} verdict - From `judgeTorches`
- * @param {{rush: number}} settings - The rush floor now set, for the hint on how to stop
- * @returns {{text: string, short: string, how: string}} The whole line, one that fits a phone, and how to do it
+ * @param {{rush: number}} settings - The rush floor now set
+ * @returns {{text: string, short: string, how: string}} The whole warning, one that fits a phone, and where to do it
  */
 export function torchWords(verdict, { rush }) {
     const { phase, floor, full, stopFloor, stopAt, held, after, reserve } = verdict;
-    const all = floorsText(floor, full);
+    const back = `back to ${rush > 0 ? rush : 'Disabled'}`;
+    const set = `set "Rush for exit up to floor" to ${full}, and ${back} before the next run.`;
     const forecast =
-        `⚠ Torches: ${held} left. Clearing all of ${all} leaves ${after > 0 ? `about ${after}` : 'none'}; ` +
+        `⚠ Torches: ${held} left. Clearing ${floorsText(floor, full)} leaves ${after > 0 ? `about ${after}` : 'none'}; ` +
         `your last floors usually need ${reserve}.`;
-    const setBack = rush > 0 ? `it is ${rush} now` : 'it is Disabled now';
-    const how =
-        `In the Labyrinth's Automation tab, set "Rush for exit up to floor" to ${full} (${setBack}; set it back before ` +
-        'the next run), or go down yourself once the exit is reached.';
+    const how = "It is in the Labyrinth's Automation tab. Or go down yourself once the exit is reached.";
     if (phase === 'now') {
         return {
-            text: `${forecast} Stop clearing everything and head for the exit.`,
-            short: `⚠ Stop clearing: ${held} torches left`,
+            text: `${forecast} Stop clearing and head for the exit: ${set}`,
+            short: `⚠ Rush to ${full} now, ${back} next run`,
             how,
         };
     }
-    const where = stopFloor === floor ? 'this floor' : `Floor ${stopFloor}`;
     return {
-        text: `${forecast} On ${where}, stop at about ${stopAt} torches and head for the exit.`,
-        short: `⚠ Stop at ${stopAt} torches on Floor ${stopFloor}`,
-        how: `When it is time: ${how.charAt(0).toLowerCase()}${how.slice(1)}`,
+        text: `${forecast} On Floor ${stopFloor}, at about ${stopAt} torches, head for the exit: ${set}`,
+        short: `⚠ Torches short: stop at ${stopAt} on Floor ${stopFloor}`,
+        how,
     };
 }

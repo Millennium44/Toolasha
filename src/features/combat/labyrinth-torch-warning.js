@@ -3,7 +3,15 @@
  * torches to reach its usual depth. What is judged and how is in `labyrinth-torch-watch.js`; this follows the run.
  *
  * Everything is read from the game's messages and the character data, never from the drawn panel, so the notification
- * works with the panel shut. Nothing here presses or changes anything in the game.
+ * works with the panel shut. Nothing here presses or changes anything in the game. Only a message that says
+ * `isActive: true` is a run going: after a run ends the server sends it again without that field, with the supplies
+ * already filled up.
+ *
+ * ## Where the line goes
+ *
+ * A row of the bar is kept for it, empty until there is something to say, on every floor that can be judged. The map is
+ * under the bar, so a row that came and went with the warning would move the rooms under the player's finger. The row
+ * itself comes and goes only when the floor or the player's settings change. Opened, the text lies over what is below.
  *
  * The past runs come from the run ledger's stored record, read once per character, run and floor. A run being walked is
  * judged on its live counts alone, so one joined midway is judged like any other.
@@ -11,7 +19,7 @@
  * ## Told once
  *
  * At most two notices a run and one a floor: one ahead of time, when the floor to stop on is still to come, and one when
- * it is time to stop. Which floors were told is kept in `labyrinthTorchTold` (device-only, one record per character) and
+ * it is time to stop, also on the floor that was told ahead. What was told is kept in `labyrinthTorchTold` (device-only, one record per character) and
  * claimed there in one transaction before the notice goes out, so neither a reload nor a second tab repeats it.
  */
 
@@ -24,7 +32,6 @@ import { characterKey, readScopedChecked } from '../../utils/character-key.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { isMobileMode } from '../../utils/mobile.js';
 import { getLabyrinthMonsters } from '../combat-sim/combat-sim-adapter.js';
-import { labyrinthRunState } from '../notifications/notification-predicates.js';
 import notificationService from '../notifications/notification-service.js';
 import { isFromActiveSocket } from './labyrinth-activity.js';
 import labyrinthClearRate from './labyrinth-clear-rate.js';
@@ -41,6 +48,8 @@ const MAX_NOTICES = 2;
 
 const BAR_CLASS = 'mwi-labyrinth-tile-controls';
 export const LINE_CLASS = 'mwi-labyrinth-torch-line';
+export const ROW_CLASS = 'mwi-labyrinth-torch-row';
+const OVER = '⚠ Torches are no longer short. Tap to close.';
 
 const SKILLS = [
     'milking',
@@ -112,6 +121,8 @@ class LabyrinthTorchWarning {
         this.labyrinth = null;
         /** What is up now: `{verdict, words, run, owner}`, or null */
         this.warning = null;
+        /** The run and floor that can be judged (`run|floor`), which the bar keeps a row for; '' for none */
+        this.following = '';
         /** Past runs as last read: `{owner, run, floor, runs}` */
         this.history = null;
         this.reading = null;
@@ -150,10 +161,9 @@ class LabyrinthTorchWarning {
             const off = config.onSettingChange(setting, () => this.refresh());
             if (typeof off === 'function') this.unregisterHandlers.push(off);
         }
-        // The bar is built anew with every visit to the panel
-        this.unregisterHandlers.push(
-            domObserver.onClass('LabyrinthTorchWarning', BAR_CLASS, () => this.draw(), { debounce: true })
-        );
+        // The bar is built anew with every visit to the panel. Not debounced: the row has to be in before the bar is
+        // first painted, or the map would move a moment later
+        this.unregisterHandlers.push(domObserver.onClass('LabyrinthTorchWarning', BAR_CLASS, () => this.draw()));
 
         this.update(dataManager.characterData?.labyrinth);
     }
@@ -186,23 +196,29 @@ class LabyrinthTorchWarning {
 
     /** @returns {{verdict: Object, words: Object, run: string, owner: *}|null} */
     _judge() {
+        this.following = '';
         const lab = this.labyrinth;
         const data = dataManager.characterData;
         const run = labyrinthRunStamp(lab?.startedAt);
-        if (labyrinthRunState(lab) !== 'active' || !run || !config.getSetting(LEDGER)) return null;
+        if (lab?.isActive !== true || !run || !config.getSetting(LEDGER)) return null;
         const owner = dataManager.getCurrentCharacterId?.() ?? null;
         const floor = Math.floor(Number(lab.currentFloor) || 0);
         const { rush, full } = automationFloors(data?.characterSetting, data?.characterInfo);
         if (floor < 1 || floor <= rush || floor > full) return null;
         const keep = keepOf(lab.torchItemHrid);
-        const left = entriesLeft(lab.roomData, isSkipped, skipShareOf(floor));
-        if (keep === null || !left) return null;
+        if (keep === null) return null;
 
         this._readHistory(owner, run, floor);
         // Another floor's reading serves until this one's is in
         const runs = this.history?.owner === owner ? this.history.runs : null;
         const reserve = runs && usualReserve(runs, { full, keep, keepOf, current: run });
         if (!reserve) return null;
+        this.following = `${run}|${floor}`;
+        const { entered } = reserve;
+        const left = entriesLeft(lab.roomData, isSkipped, Math.max(skipShareOf(floor), 1 - (entered[floor] ?? 1)));
+        // "When Stuck" is all the game says of its own shroud use, so any setting but off counts every shroud held
+        const auto = data?.characterSetting?.labyrinthShroudAutoUse;
+        const shrouds = auto && auto !== 'never' ? Math.max(0, Number(lab.shroudCount) || 0) : 0;
         const held = typeof lab.torchCount === 'number' ? lab.torchCount : NaN;
         const shown = this.warning?.run === run && this.warning.owner === owner;
         const verdict = judgeTorches({
@@ -214,6 +230,8 @@ class LabyrinthTorchWarning {
             left,
             skipShareOf,
             reserve: reserve.torches,
+            entered,
+            shrouds,
             shown,
         });
         return verdict && { verdict, words: torchWords(verdict, { rush }), run, owner };
@@ -238,47 +256,70 @@ class LabyrinthTorchWarning {
         this.refresh();
     }
 
-    /** Put the line in the bar, bring it up to date, or take it away */
+    /** Keep the bar's row for the warning, and in it the line: put there, brought up to date, or taken away */
     draw() {
-        const words = this.warning && config.getSetting(LINE_SETTING) ? this.warning.words : null;
-        const bar = words ? document.querySelector(`.${BAR_CLASS}`) : null;
-        let line = null;
-        for (const one of document.querySelectorAll(`.${LINE_CLASS}`)) {
-            if (bar && !line && one.parentElement === bar) line = one;
+        const wanted = !!this.following && config.getSetting(LINE_SETTING);
+        const bar = wanted ? document.querySelector(`.${BAR_CLASS}`) : null;
+        let row = null;
+        for (const one of document.querySelectorAll(`.${ROW_CLASS}`)) {
+            if (bar && !row && one.parentElement === bar && one.dataset.for === this.following) row = one;
             else one.remove();
         }
         if (!bar) return;
+        if (!row) {
+            row = document.createElement('div');
+            row.className = ROW_CLASS;
+            row.dataset.for = this.following;
+            // One line high whatever it holds, no wider than the bar (width 0), outside the part of the bar that folds away
+            row.style.cssText =
+                'position:relative; flex:1 1 100%; width:0; min-width:100%; height:15px; box-sizing:border-box;';
+            bar.appendChild(row);
+        }
+        this._drawLine(row, this.warning?.words ?? null);
+    }
+
+    /**
+     * @param {HTMLElement} row - The bar's row
+     * @param {{text: string, short: string, how: string}|null} words
+     */
+    _drawLine(row, words) {
+        let line = row.firstElementChild;
+        const open = line?.dataset.open === '1';
+        // An opened one is closed by the player: gone from under a finger, the tap would land on a room
+        if (!words && !open) {
+            line?.remove();
+            return;
+        }
         if (!line) {
             line = document.createElement('div');
             line.className = LINE_CLASS;
             line.setAttribute('role', 'status');
-            // Its text must not widen the bar (width 0), and it is outside the part of the bar that folds away
-            line.style.cssText =
-                'flex:1 1 100%; width:0; min-width:100%; box-sizing:border-box; font-size:11px; line-height:15px; ' +
-                'font-weight:700; color:#ffb74d; cursor:pointer;';
-            line.addEventListener('click', () => {
+            line.addEventListener('click', (event) => {
+                event.stopPropagation();
                 line.dataset.open = line.dataset.open === '1' ? '' : '1';
                 this.draw();
             });
-            bar.appendChild(line);
+            row.appendChild(line);
         }
-        const open = line.dataset.open === '1';
-        const whole = `${words.text}\n${words.how}`;
-        Object.assign(line.style, {
-            whiteSpace: open ? 'pre-line' : 'nowrap',
-            overflow: open ? 'visible' : 'hidden',
-            textOverflow: open ? '' : 'ellipsis',
-            overflowWrap: open ? 'anywhere' : '',
-        });
-        line.title = whole;
+        // Out of the flow in every state, so no text of it takes room; it may run on past a folded bar, up to the panel's edge
+        const panel = row.closest('[class*="LabyrinthPanel_labyrinthPanel"]')?.getBoundingClientRect();
+        const room = panel ? Math.floor(panel.right - row.getBoundingClientRect().left) : 0;
+        line.style.cssText =
+            'position:absolute; top:0; left:0; z-index:20; box-sizing:border-box; font-size:11px; line-height:15px; ' +
+            `font-weight:700; color:#ffb74d; cursor:pointer; max-width:${room > 0 ? `${room}px` : '100%'}; ` +
+            (open
+                ? 'width:max-content; white-space:pre-line; overflow-wrap:anywhere; padding:4px 6px; border-radius:6px; ' +
+                  'background:rgba(14,20,32,0.97); box-shadow:0 2px 8px rgba(0,0,0,0.45);'
+                : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;');
         const set = (text) => {
             if (line.textContent !== text) line.textContent = text;
         };
+        const whole = words ? `${words.text}\n${words.how}` : OVER;
+        line.title = whole;
         if (open) set(whole);
         else if (isMobileMode()) set(words.short);
         else {
             set(words.text);
-            // What to do comes last, so a line too narrow for all of it says that alone
             if (line.scrollWidth > line.clientWidth) set(words.short);
         }
     }
@@ -340,11 +381,12 @@ class LabyrinthTorchWarning {
         const result = await storage.update(
             key,
             (stored) => {
-                const told = stored?.run === run && Array.isArray(stored.floors) ? stored.floors : [];
-                if (told.includes(floor) || told.length >= MAX_NOTICES || (phase === 'later' && told.length)) {
+                const told = stored?.run === run && Array.isArray(stored.told) ? stored.told : [];
+                const notice = `${floor}|${phase}`;
+                if (told.includes(notice) || told.length >= MAX_NOTICES || (phase === 'later' && told.length)) {
                     return undefined;
                 }
-                return { run, floors: [...told, floor] };
+                return { run, told: [...told, notice] };
             },
             STORE
         );
