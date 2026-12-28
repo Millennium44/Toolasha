@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
+### Compare loadouts across planets
+
+With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts and Results shows a grid: one row per planet, one column per loadout, each with its best tier in XP/hr or Profit/day. Click a cell for that run's full results.
+
 ### Abundance in luck figures
 
 When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
