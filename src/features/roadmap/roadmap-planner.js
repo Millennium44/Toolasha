@@ -7,8 +7,9 @@
  * and what is told about it is the range over those walks:
  *
  * - `next`: one purchase, the first in the plan that nothing speaks against: it comes first (or within 1% of first)
- *   under every set of prices, leaving it out costs net worth under every one, it earns back in coins and sale value
- *   what it costs, and it still would without the buffs that end on the way. None when the whole plan has no clear gain
+ *   under every set of prices, leaving it out costs net worth under every one and every other income, it earns back in
+ *   coins and sale value what it costs, and it still would without the buffs that end on the way. None when the whole
+ *   plan does not add to net worth under all of them
  * - `then`: purchases whose order among themselves moves the gain by 1% at most
  * - `later`: the rest, if prices hold
  *
@@ -46,32 +47,55 @@
 
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
+import { resolveActionContext } from '../../utils/action-context.js';
 import { ambientKey, expiringWithin } from '../../utils/account-state.js';
 import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
-import { BELT_LOCATION } from '../../utils/talisman-bonuses.js';
+import { BELT_LOCATION, talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 import { withProfitPricingMode } from '../../utils/market-data.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
-import { calculateSlotUpgradeCost, helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
+import { helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
 import { pricingInputs } from '../planner/pricing-inputs.js';
 import {
     betterRule,
     createWorld,
     EVERY_ORDER_LIMIT,
     everyOrder,
+    meets,
     rateAt,
+    skillOf,
     startRun,
     trailOf,
     valueOf,
     variantOf,
     walkOrder,
+    walkTrail,
     whenBuyable,
 } from './roadmap-model.js';
-import { plannedSkillOf, skillingNotCounted, skillingPurchases, skillingRates } from './skilling-adapter.js';
+import {
+    gearCost,
+    isIronCow,
+    PLANNED_SKILLS,
+    plannedSkillOf,
+    skillingNotCounted,
+    skillingPurchases,
+    skillingRates,
+    skillingRateTable,
+} from './skilling-adapter.js';
 
 /** Orders this close to each other, as a share of the plan's gain, are the same */
 const TIE = 0.01;
 /** Purchases that may go into the "in any order" group: every order of it is walked */
 const TIE_GROUP = 4;
+/** How long a run goes on before it looks whether the prices moved */
+const LOOK_MS = 1000;
+/** Times the figures are read again because something moved while they were read */
+const STEADY_TRIES = 3;
+/**
+ * How many times what the account makes now {@link planBasis} looks at the market's limit for. The limit may only start
+ * to hold with a plan's gear on, and gear, rooms and drinks together do not make five times as much.
+ */
+const MADE_LATER = 5;
 const SLICE_MS = 12;
 const HOUR_MS = 3_600_000;
 /** How far sale prices moved in the four days of price files measured on 2026-12-27, until a longer measurement */
@@ -247,7 +271,7 @@ function* comesFirst(scene, id) {
 // --- The plan ------------------------------------------------------------------------------------------------------
 
 /** One set of prices, with the account at its start and everything on offer */
-function openScene(state, adapters, pricing, { horizonHours, actionTypes, filter }, sameAs = null) {
+function* openScene(state, adapters, pricing, { horizonHours, actionTypes, filter, excluded }, sameAs = null) {
     const world = createWorld(state, adapters, {
         hours: horizonHours,
         actionTypes,
@@ -256,15 +280,17 @@ function openScene(state, adapters, pricing, { horizonHours, actionTypes, filter
         sameAs,
     });
     const start = startRun(world, state);
-    const offered = filter(world.run(() => adapters.purchases(start.account, horizonHours))).map((purchase) =>
-        atPricing(purchase, pricing, world)
-    );
+    yield;
+    const offers = world.run(() => adapters.purchases(start.account, horizonHours, { excluded }));
+    yield;
+    const offered = filter(offers).map((purchase) => atPricing(purchase, pricing, world));
+    yield;
     return { pricing, world, start, offered, byId: new Map(offered.map((purchase) => [purchase.id, purchase])) };
 }
 
 /** What each skill does and makes, and what could not be read of it */
-function describeSkills({ world, start }, plan) {
-    const trail = trailOf(world, start);
+function* describeSkills({ world, start }, plan) {
+    const trail = yield* walkTrail(world, start);
     return world.skills.map((skill) => {
         const levels = [start, trail.at(-1).run, plan ?? trail.at(-1).run].map(
             (run) => run.levels.get(skill.skillHrid).level
@@ -276,7 +302,9 @@ function describeSkills({ world, start }, plan) {
             const { actionHrid } = at(run);
             if (actionHrid !== (switches.at(-1)?.actionHrid ?? null)) switches.push({ day: run.t / 24, actionHrid });
         }
-        const unpriced = new Map(trail.flatMap(({ run }) => at(run).unpriced).map((row) => [row.actionHrid, row]));
+        const namedIn = (name) => [
+            ...new Map(trail.flatMap(({ run }) => at(run)[name]).map((row) => [row.actionHrid, row])).values(),
+        ];
         return {
             actionType: skill.actionType,
             part: skill.part,
@@ -286,7 +314,9 @@ function describeSkills({ world, start }, plan) {
             losesGold: now.known && now.gold < 0,
             // Both lines move to a better action as levels come: free, and no purchase's doing
             switches,
-            unpriced: [...unpriced.values()],
+            unpriced: namedIn('unpriced'),
+            // What it makes has a price, and nobody bids on it or none was traded in the last hour
+            unsold: namedIn('unsold'),
             levels: { now: levels[0], carry: levels[1], plan: levels[2] },
             countsUpgradeCrafts: now.countsUpgradeCrafts,
         };
@@ -312,13 +342,12 @@ function emptyEnding(scene, priced, notPriced) {
     if (!priced.length) return { status: notPriced.length ? 'purchases-unpriced' : 'nothing-to-buy' };
     const trail = trailOf(scene.world, scene.start);
     if (priced.some((purchase) => whenBuyable(scene.world, trail, purchase))) return { status: 'nothing-worth-buying' };
-    // Whether coins or a level is missing: with the coins given, only the level is left
-    const rich = trail.map((leg) => ({ ...leg, run: { ...leg.run, coins: Number.MAX_SAFE_INTEGER } }));
-    const forCoins = priced.filter((purchase) => whenBuyable(scene.world, rich, purchase)).length;
-    return { status: 'out-of-reach', outOfReach: { coins: forCoins, level: priced.length - forCoins } };
+    // The levels it ends with are the highest there will be. A second room level has none to wait for, only the first
+    const forLevel = priced.filter(({ requires }) => !meets(trail.at(-1).run, requires)).length;
+    return { status: 'out-of-reach', outOfReach: { coins: priced.length - forLevel, level: forLevel } };
 }
 
-function* compute(state, adapters, { horizonHours, pricings, filter, onProgress }) {
+function* compute(state, adapters, { horizonHours, pricings, filter, excluded, onProgress }) {
     const wanted = scheduled(state);
     const actionTypes = wanted.filter((actionType) => adapters.plans?.(actionType) ?? true);
     const ending = expiringWithin(state, horizonHours);
@@ -334,20 +363,18 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
         days: [],
         notPriced: [],
         notJudged: [],
-        notCounted: [...(adapters.notCounted?.(state) || []), { kind: 'saleCap' }],
+        notCounted: [...(adapters.notCounted?.(state) || [])],
         ending,
         orders: { checked: false, choices: 0 },
     };
+    if (isIronCow(state)) return { ...result, status: 'ironCow' };
     if (!actionTypes.length) return { ...result, status: wanted.length ? 'skills-not-planned' : 'no-schedule' };
 
     const owned = { ...adapters, ownedGear: adapters.ownedGear?.(state) || [] };
-    const told = { horizonHours, actionTypes, filter };
-    const main = openScene(state, owned, pricings[0], told);
-    yield;
-    result.skills = describeSkills(main);
+    const told = { horizonHours, actionTypes, filter, excluded };
+    const main = yield* openScene(state, owned, pricings[0], told);
+    result.skills = yield* describeSkills(main);
     result.wearFirst = describeWorn(state, main.start);
-    const { rates } = main.world;
-    if (rates.capped) result.notCounted = result.notCounted.filter(({ kind }) => kind !== 'saleCap');
     for (const { actionType, countsUpgradeCrafts } of result.skills) {
         if (countsUpgradeCrafts) result.notCounted.push({ kind: 'upgradeCrafts', actionType });
     }
@@ -382,8 +409,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
     // The same plan at every set of prices, and the plan each would have given
     const scenes = [main];
     for (const pricing of pricings.slice(1)) {
-        const scene = openScene(state, owned, pricing, told, main.world);
-        yield;
+        const scene = yield* openScene(state, owned, pricing, told, main.world);
         const own = scene.offered.filter((purchase) => purchase.cost.known && judged(purchase));
         scene.order = (yield* bestOrder(scene, own)).order;
         for (const { id } of main.order) {
@@ -404,45 +430,43 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
     }
     if (scenes.some(({ world }) => world.rates.guessedSales)) result.notCounted.push({ kind: 'saleCut' });
 
+    // And with less or more coming in from elsewhere, which moves when each step can be paid for
     const { low, high, value } = state.otherIncomePerDay || {};
-    const incomes = [];
     for (const otherPerDay of new Set([low, high])) {
         if (!Number.isFinite(otherPerDay) || otherPerDay === value) continue;
-        const world = variantOf(main.world, { otherPerDay });
-        const run = yield* walkOrder(world, main.start, main.order, true);
-        const carry = yield* walkOrder(world, main.start, [], true);
-        incomes.push({ run, carry, start: main.start });
+        const scene = { ...main, world: variantOf(main.world, { otherPerDay }) };
+        verdicts.push({ ...(yield* judge(scene, main.order)), start: main.start });
     }
     const faded = cuts.length
         ? yield* judge({ ...main, world: variantOf(main.world, { cuts }) }, main.order)
         : verdicts[0];
 
     const gains = verdicts.map(({ plan, stay }) => plan.netWorth - stay.netWorth);
-    const days = bandsOf([...verdicts, ...incomes], horizonHours);
+    const sellable = range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable));
+    const grows = Math.min(...gains) > 0;
+    const days = bandsOf(verdicts, horizonHours);
     const gain = {
         netWorth: range(gains),
-        sellable: range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable)),
-        clear: Math.min(...gains) > 0,
+        sellable,
+        // Rooms count at cost in net worth, so a plan can add to that and never have the coins back
+        clear: grows && sellable.low > 0,
         bandsOverlap: days.at(-1).plan.low <= days.at(-1).carry.high,
     };
 
     const steps = main.order.map((purchase, i) => {
         const rows = verdicts.map((verdict) => verdict.steps[i]);
-        const reached =
-            rows.every(Boolean) && incomes.every(({ run }) => run.bought.some(({ id }) => id === purchase.id));
+        const reached = rows.every(Boolean);
         const of = (name) => range(rows.map((row) => (row ? row[name] : null)));
-        const times = [
-            ...rows.map((row) => row?.at),
-            ...incomes.map(({ run }) => run.bought.find(({ id }) => id === purchase.id)?.at),
-        ];
-        const known = times.filter(Number.isFinite).map((hours) => hours / 24);
+        const known = rows.filter(Boolean).map(({ at }) => at / 24);
         const worth = of('worth');
-        const sellable = of('sellable');
+        const back = of('sellable');
+        const paysBack = back.low > 0;
         const doubts = [];
         if (worth.low !== null && worth.low <= 0) doubts.push('crosses-zero');
         if (scenes.some(({ byId }) => !byId.has(purchase.id))) doubts.push('not-priced');
         else if (!reached) doubts.push('not-reached');
-        if (!(faded.steps[i]?.worth > 0)) doubts.push('buffs');
+        const after = faded.steps[i];
+        if (!(after?.worth > 0) || (paysBack && !(after.sellable > 0))) doubts.push('buffs');
         if (unknown.length) doubts.push('buff-unknown');
         const { sold, kept, used } = rows[0];
         return {
@@ -452,8 +476,8 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
             netCost: of('netCost'),
             day: { low: Math.min(...known), mid: known[0], high: reached ? Math.max(...known) : null },
             worth,
-            sellable,
-            paysBack: sellable.low > 0,
+            sellable: back,
+            paysBack,
             doubts,
             resaleUnknown: purchase.kind === 'gear' && rows.some((row) => row?.resale === null),
             thin: purchase.cost.lines.some((line) => line.thin === true),
@@ -465,7 +489,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
 
     // The first step that nothing speaks against, wherever it stands: a close call ahead of it does not hide it
     let next = null;
-    for (const step of gain.clear ? steps : []) {
+    for (const step of grows ? steps : []) {
         if (step.doubts.length || !step.paysBack) continue;
         let leads = true;
         for (const scene of scenes) leads &&= yield* comesFirst(scene, step.id);
@@ -475,18 +499,21 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
     }
     let nextHeld = null;
     if (next) next.group = 'next';
-    else if (!gain.clear) nextHeld = 'no-clear-gain';
+    else if (!grows) nextHeld = 'no-clear-gain';
     else if (steps[0].doubts.length) nextHeld = 'close-call';
     else nextHeld = steps[0].paysBack ? 'prices-disagree' : 'not-paid-back';
+    let status = 'plan';
+    if (!grows) status = 'no-clear-gain';
+    else if (!gain.clear) status = 'not-paid-back';
     const lead = main.order.filter(({ id }) => id === next?.id);
     const free = yield* anyOrder(main, [...lead, ...main.order.filter(({ id }) => id !== next?.id)], lead.length);
     for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {
         ...result,
-        status: gain.clear ? 'plan' : 'no-clear-gain',
+        status,
         rule: found.rule,
-        skills: describeSkills(main, verdicts[0].run),
+        skills: yield* describeSkills(main, verdicts[0].run),
         steps,
         nextHeld,
         gain,
@@ -494,6 +521,42 @@ function* compute(state, adapters, { horizonHours, pricings, filter, onProgress 
         shortAt: verdicts[0].run.shortAt ?? verdicts[0].carry.shortAt,
         rateCalls: calls(),
     };
+}
+
+/**
+ * The figures a plan is made from, a piece at a time: what every action of its skills makes at each set of prices, and
+ * what each purchase costs and brings back.
+ * @returns {Generator<undefined, string>} Compared for equality only
+ */
+function* figuresOf(state, adapters, { horizonHours, pricings, excluded }) {
+    const parts = [adapters.account?.() ?? null];
+    const types = scheduled(state).filter((actionType) => adapters.plans?.(actionType) ?? true);
+    for (const pricing of pricings) {
+        const world = { adapters, run: pricing.run ?? ((fn) => fn()), saleCut: pricing.saleCut || 0 };
+        const sharedPrices = {};
+        for (const actionType of types) {
+            const skillHrid = skillOf(actionType);
+            const held = state.skills[skillHrid];
+            // The highest level there is as well, where every action can start
+            for (const level of new Set([held?.level ?? 1, Math.max(1, adapters.levelXp.length - 1)])) {
+                const at = { ...state, skills: { ...state.skills, [skillHrid]: { ...held, level } } };
+                for (const limitSales of [1, 1 / MADE_LATER]) {
+                    const rows = world.run(() => adapters.rates(at, actionType, { sharedPrices, limitSales }));
+                    parts.push(rows.map((row) => [row.actionHrid, row.goldPerHour, row.xpPerHour, row.salesPerHour]));
+                    yield;
+                }
+            }
+        }
+        const offers = world.run(() => adapters.purchases(state, horizonHours, { excluded }));
+        yield;
+        for (const purchase of offers) {
+            const { id, kind, cost, replaces } = atPricing(purchase, pricing, world);
+            const resale = kind === 'gear' ? world.run(() => adapters.salePrice(purchase)) : null;
+            parts.push([id, cost.known, cost.coins, resale, replaces?.map(({ sellPrice }) => sellPrice)]);
+        }
+        yield;
+    }
+    return JSON.stringify(parts);
 }
 
 /** The two bands of the chart, day by day: the change in net worth since now, over every walk given */
@@ -508,43 +571,76 @@ function bandsOf(verdicts, hours) {
     }));
 }
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * What a plan rests on as it stands now, to compare with the `basis` of an earlier plan: the levels and gear of the
+ * character, and every price as far as it moves a figure of the plan. A new price file with the same prices, or with
+ * others the plan never looks at, gives the same. So does a volume well above what the plan could ever sell.
+ * @param {AccountState} state - The one the plan was made from
+ * @param {RoadmapAdapters} adapters
+ * @param {Object} options - `horizonHours`, `pricings` and `excluded` as {@link planRoadmap} got them
+ * @returns {Promise<string>}
+ * @throws {Error} With `problem: 'character'` when the live adapters see another character
+ */
+export async function planBasis(
+    state,
+    adapters,
+    { horizonHours, pricings = [{ id: 'player' }], excluded = new Set() } = {}
+) {
+    const search = figuresOf(state, adapters, { horizonHours, pricings, excluded });
+    for (;;) {
+        const { done, value } = search.next();
+        if (done) return value;
+        await yieldToBrowser();
+    }
+}
 
 /**
  * Plan the purchases of the next days.
  *
- * Works in slices and lets the page breathe between them. The calculators read live buffs and prices on every call, so
- * a run during which either moved is thrown away and says so.
+ * Works in slices and lets the page breathe between them. The calculators read live buffs and prices as they go, so a
+ * run during which either moved is thrown away. When only prices did, it starts over by itself, once; a new price file
+ * that moves nothing the plan rests on ({@link planBasis}) does not count.
  *
  * @param {AccountState} state - With its schedule and other income set; not changed
- * @param {RoadmapAdapters & {purchases: (state: AccountState, hours: number) => Purchase[],
+ * @param {RoadmapAdapters & {
+ *   purchases: (state: AccountState, hours: number, options: {excluded: Set<string>}) => Purchase[],
  *   plans?: (actionType: string) => boolean, notCounted?: (state: AccountState) => Array<Object>,
  *   ownedGear?: (state: AccountState) => Array<Object>, reprice?: (purchase: Purchase) => Purchase|null,
- *   stamp?: () => string|null, inputs?: () => string}} adapters - `stamp`: the live buffs, looked at after every pause.
- *   `inputs`: everything a price rests on, looked at before and after. `reprice`: a purchase at the prices in force
+ *   stamp?: () => string|null, inputs?: () => string, account?: () => string}} adapters - `stamp`: the live buffs,
+ *   looked at after every pause. `inputs`: moves whenever a figure might have, looked at every second and at the end.
+ *   `account`: the part of it the state was read from beside its buffs, a change of which no second try helps.
+ *   `reprice`: a purchase at the prices in force
  * @param {Object} options
  * @param {number} options.horizonHours
  * @param {Array<{id: string, run?: Function, saleCut?: number, gearPrice?: Function}>} [options.pricings] - The
  *   player's own first: the plan is made there. See {@link livePricings}
  * @param {string|null} [options.stamp] - `ambientKey()` taken in the tick the state was read
- * @param {(purchases: Purchase[]) => Purchase[]} [options.filter] - Takes out what the player does not want
+ * @param {Set<string>} [options.excluded] - Ids of what the player does not want. What such a piece beat is offered
+ * @param {(purchases: Purchase[]) => Purchase[]} [options.filter] - Takes out offers. Too late for `excluded`: what
+ *   they beat is gone by then
  * @param {() => boolean} [options.stopped]
- * @param {({done: number, of: number}) => void} [options.onProgress] - After each set of prices
+ * @param {({done: number, of: number}) => void} [options.onProgress] - After each set of prices, and `done: 0` when it
+ *   starts over
  * @param {number} [options.sliceMs]
+ * @param {number} [options.lookMs] - Between two looks at `inputs`
  * @returns {Promise<Object>} `status`, and what goes with it:
  *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (what speaks against the first step when nothing is "next", or null)
- *   - 'no-clear-gain': the same, and under some prices the plan ends no better than carrying on
+ *   - 'not-paid-back': the same, and it adds to net worth only because rooms count at what they cost: under some prices
+ *     the coins and what the gear would sell for end below carrying on. A step that does pay back can still be "next"
+ *   - 'no-clear-gain': the same, and under some prices or incomes the plan ends no better than carrying on
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
  *   - 'rates-unpriced': no scheduled skill has a known income
- *   - 'no-schedule', 'skills-not-planned' (only skills the roadmap does not plan)
- *   - 'stopped', 'changed' (another character, other buffs or other prices): nothing else is in it
+ *   - 'ironCow': nothing is planned for a character without a market
+ *   - 'no-schedule', 'skills-not-planned' (only skills the roadmap does not plan, named in `notCounted`)
+ *   - 'stopped', 'changed' (another character, other buffs, levels or gear, or prices that moved twice): nothing else
+ *     is in it
  *
- *   On all but the last two also `skills`, `wearFirst` (owned gear both lines put on first), `notPriced`, `notJudged`
- *   (gear only for skills whose income is unknown), `notCounted`, `ending` (counted buffs that end on the way),
- *   `orders.checked` (every order was walked) and `shortAt` (the hour a skill at a loss has used up the coins).
- *   Amounts are changes since the start. After `shortAt`, `gain` and `worth` go on counting what the skill at a loss
- *   would have lost, and `days` does not
+ *   On all but the last two also `basis` (see {@link planBasis}; null without `inputs`), `skills`, `wearFirst` (owned
+ *   gear both lines put on first), `notPriced`, `notJudged` (gear only for skills whose income is unknown),
+ *   `notCounted`, `ending` (counted buffs that end on the way), `orders.checked` (every order was walked) and `shortAt`
+ *   (the hour a skill at a loss has used up the coins). Amounts are changes since the start. After `shortAt`, `gain`
+ *   and `worth` go on counting what the skill at a loss would have lost, and `days` does not
  * @throws {RangeError} For a horizon that is not above 0
  */
 export async function planRoadmap(
@@ -555,26 +651,58 @@ export async function planRoadmap(
         pricings = [{ id: 'player' }],
         stamp = adapters.stamp?.() ?? null,
         filter = (purchases) => purchases,
+        excluded = new Set(),
         stopped = () => false,
         onProgress,
         sliceMs = SLICE_MS,
+        lookMs = LOOK_MS,
     }
 ) {
     if (!(horizonHours > 0)) throw new RangeError(`[Roadmap] Cannot plan ${horizonHours} hours`);
-    const inputs = adapters.inputs?.();
-    const moved = () => Boolean(adapters.stamp) && adapters.stamp() !== stamp;
-    if (moved()) return { status: 'changed' };
+    const buffsMoved = () => Boolean(adapters.stamp) && adapters.stamp() !== stamp;
+    const account = adapters.account?.();
+    const accountMoved = () => Boolean(adapters.account) && adapters.account() !== account;
+    if (buffsMoved()) return { status: 'changed' };
+    const endedBy = () => {
+        if (stopped()) return 'stopped';
+        return buffsMoved() ? 'changed' : null;
+    };
     try {
-        const search = compute(state, adapters, { horizonHours, pricings, filter, onProgress });
-        for (;;) {
-            const until = performance.now() + sliceMs;
-            let step = search.next();
-            while (!step.done && performance.now() < until) step = search.next();
-            if (!step.done) await pause();
-            if (stopped()) return { status: 'stopped' };
-            if (moved()) return { status: 'changed' };
-            if (!step.done) continue;
-            return adapters.inputs && adapters.inputs() !== inputs ? { status: 'changed' } : step.value;
+        const basisNow = () => planBasis(state, adapters, { horizonHours, pricings, excluded });
+        let inputs = adapters.inputs?.();
+        let basis = adapters.inputs ? await basisNow() : null;
+        for (let again = false; ; again = true) {
+            const search = compute(state, adapters, { horizonHours, pricings, filter, excluded, onProgress });
+            let looked = performance.now();
+            for (;;) {
+                const until = performance.now() + sliceMs;
+                let step = search.next();
+                while (!step.done && performance.now() < until) step = search.next();
+                if (!step.done) await yieldToBrowser();
+                let ended = endedBy();
+                if (ended) return { status: ended };
+                if (!step.done && performance.now() - looked < lookMs) continue;
+                looked = performance.now();
+                let restart = false;
+                for (let tries = 0; adapters.inputs && adapters.inputs() !== inputs; tries++) {
+                    if (accountMoved() || tries === STEADY_TRIES) return { status: 'changed' };
+                    inputs = adapters.inputs();
+                    const now = await basisNow();
+                    ended = endedBy();
+                    if (ended) return { status: ended };
+                    if (now === basis) continue;
+                    // The state still holds, so once it can be planned again. Not twice: prices that move this often
+                    // would keep it going for as long as they do
+                    if (again) return { status: 'changed' };
+                    basis = now;
+                    restart = true;
+                }
+                if (restart) {
+                    onProgress?.({ done: 0, of: pricings.length });
+                    break;
+                }
+                if (step.done) return accountMoved() ? { status: 'changed' } : { ...step.value, basis };
+            }
         }
     } catch (error) {
         // The adapter refuses a state that is no longer the character being played
@@ -624,21 +752,35 @@ function ownedGear(state) {
 /** A gear purchase at the prices in force, for one the offers of these prices leave out */
 function reprice(purchase) {
     if (purchase.kind !== 'gear') return null;
-    const coins = calculateSlotUpgradeCost(purchase.itemHrid, purchase.enhancementLevel, null);
-    const known = coins > 0;
     return {
         ...purchase,
-        cost: { coins, known, lines: known ? [{ ...purchase.cost.lines[0], unitPrice: coins }] : [] },
+        cost: gearCost(purchase),
         replaces: purchase.replaces.map((row) => ({ ...row, sellPrice: salePrice(row) })),
     };
 }
+
+/** The levels and the gear and drinks of each skill, which the state was read from and a new price leaves alone */
+const accountInputs = () =>
+    JSON.stringify([
+        (dataManager.getSkills() || []).map(({ skillHrid, level }) => [skillHrid, level]),
+        PLANNED_SKILLS.map((name) => {
+            const { equipment, drinks } = resolveActionContext(`/action_types/${name}`) || {};
+            const worn = [...(equipment || [])].map(([slot, piece]) => [
+                slot,
+                piece?.itemHrid,
+                piece?.enhancementLevel || 0,
+            ]);
+            return [worn, (drinks || []).map((drink) => drink?.itemHrid), talismanBonusesOf(equipment)];
+        }),
+    ]);
 
 /**
  * The adapters on the character being played: the skilling side of the account, priced by the live calculators.
  * @returns {Object} See {@link planRoadmap}
  */
 export const liveAdapters = () => ({
-    rates: skillingRates,
+    rates: (state, actionType, options) => skillingRates(state, actionType, { limitSales: true, ...options }),
+    rateTable: (state, actionType, options) => skillingRateTable(state, actionType, { limitSales: true, ...options }),
     purchases: skillingPurchases,
     notCounted: (state) => skillingNotCounted(state),
     plans: (actionType) => plannedSkillOf(actionType) !== null,
@@ -648,6 +790,7 @@ export const liveAdapters = () => ({
     reprice,
     stamp: ambientKey,
     inputs: pricingInputs,
+    account: accountInputs,
 });
 
 /**

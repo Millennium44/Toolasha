@@ -12,9 +12,9 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { calculateSkillPerformance, getDrinkSlotCount } from '../../utils/tea-optimizer.js';
+import { skillActionReader, getDrinkSlotCount } from '../../utils/tea-optimizer.js';
 import { calculateSlotUpgradeCost, helpsSkill } from '../skilling-optimizer/skilling-optimizer-engine.js';
-import { cachedDailyVolume } from '../planner/market-liquidity.js';
+import { cachedDailyVolume, liquidityShare } from '../planner/market-liquidity.js';
 import { purchaseOutcome } from '../../utils/account-state.js';
 import { attachTalismanBonuses, BELT_LOCATION } from '../../utils/talisman-bonuses.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
@@ -23,8 +23,8 @@ import { materialUnitPrice, vendorPricedNames } from '../../utils/house-cost-cal
 import { getEnhancementMultiplier } from '../../utils/enhancement-multipliers.js';
 import marketAPI from '../../api/marketplace.js';
 
-/** The skills the roadmap plans: alchemy, enhancing and combat are not among them */
-export const PLANNED_SKILLS = [
+/** The skills the calculators give a rate for; alchemy, enhancing and combat are not among them */
+const RATED_SKILLS = [
     'milking',
     'foraging',
     'woodcutting',
@@ -34,6 +34,12 @@ export const PLANNED_SKILLS = [
     'cooking',
     'brewing',
 ];
+/**
+ * The skills the roadmap plans. What the others make sells too unevenly for the one hour of trade the price data has:
+ * over 103 hours of price files, going by the hour made the best production action look more than a quarter better than
+ * the average hour did in up to one hour of three, and up to 100 times better. For these three it never did.
+ */
+export const PLANNED_SKILLS = ['milking', 'foraging', 'woodcutting'];
 
 const COIN = '/items/coin';
 const MAIN_HAND = '/item_locations/main_hand';
@@ -46,18 +52,25 @@ const ROOM_STEPS = 2;
 /** Fewer units a day than this is a book a price can jump in */
 const THIN_PER_DAY = 1;
 
+const nameIn = (skills, actionType) => {
+    const name = String(actionType || '').replace('/action_types/', '');
+    return skills.includes(name) ? name : null;
+};
 /**
  * @param {string} actionType
  * @returns {string|null} The skill name, when the roadmap plans it
  */
-export function plannedSkillOf(actionType) {
-    const name = String(actionType || '').replace('/action_types/', '');
-    return PLANNED_SKILLS.includes(name) ? name : null;
-}
+export const plannedSkillOf = (actionType) => nameIn(PLANNED_SKILLS, actionType);
+/**
+ * @param {string} actionType
+ * @returns {string|null} The skill name, when {@link skillingRates} knows it; not all of them are planned
+ */
+export const ratedSkillOf = (actionType) => nameIn(RATED_SKILLS, actionType);
 
 const skillHridOf = (name) => `/skills/${name}`;
 const pieceKey = (piece) => `${piece.itemHrid}|${piece.enhancementLevel || 0}`;
-const isIronCow = (state) => String(state.gameMode || '').includes('ironcow');
+/** Without a market nothing sells at its price, so a plan would count coins that never come */
+export const isIronCow = (state) => String(state.gameMode || '').includes('ironcow');
 
 /**
  * The calculators read live buffs on every call, so only a state of the character being played can be priced.
@@ -103,17 +116,77 @@ function unquoted(itemHrid, side) {
     return info.price === null || info.estimated === true;
 }
 
-/** The items of an action with no real price, as far as its own tables name them */
-function unpricedOf(action, teas) {
-    const bought = [...teas, ...(action.inputItems || []).map((row) => row.itemHrid), action.upgradeItemHrid];
+/** The items of an action with no real price, as far as its own tables name them; its drinks are not among them */
+function unpricedOf(action) {
+    const bought = [...(action.inputItems || []).map((row) => row.itemHrid), action.upgradeItemHrid];
     const sold = [...(action.dropTable || []), ...(action.outputItems || [])].map((row) => row.itemHrid);
     const bonus = [...(action.essenceDropTable || []), ...(action.rareDropTable || [])].map((row) => row.itemHrid);
     return [
-        ...new Set([
-            ...bought.filter((hrid) => hrid && unquoted(hrid, 'buy')),
-            ...[...sold, ...bonus].filter((hrid) => hrid && unquoted(hrid, 'sell')),
-        ]),
+        ...bought.filter((hrid) => hrid && unquoted(hrid, 'buy')),
+        ...[...sold, ...bonus].filter((hrid) => hrid && unquoted(hrid, 'sell')),
     ];
+}
+
+/**
+ * How many units of an item the player could sell an hour, going by the market file: `v`, the units traded in its last
+ * hour (`/items/holy_milk` had 1,030,183 on 2026-12-28), times the share of the trade that the player's own Traded
+ * Volume Share setting gives them, a quarter unless changed: they are not the only seller.
+ * @param {string} itemHrid
+ * @returns {number} 0 when nobody bids on it or none was traded
+ */
+function sellablePerHour(itemHrid) {
+    if (itemHrid === COIN) return Infinity;
+    const traded = marketAPI.marketData?.[itemHrid]?.[0]?.v;
+    if (!(traded > 0) || !(marketAPI.getPrice(itemHrid, 0)?.bid > 0)) return 0;
+    return traded * liquidityShare();
+}
+
+/** What an action makes to sell, its essence and rare drops aside, that does not sell */
+const unsoldOf = (action, takesOf) =>
+    [...(action.dropTable || []), ...(action.outputItems || [])]
+        .map(({ itemHrid }) => itemHrid)
+        .filter((itemHrid) => takesOf(itemHrid) === 0);
+
+/** Everything of a state that skill's figures depend on but the level, as one string */
+function setupKey(state, actionType) {
+    const { equipment, drinks } = state.kits[actionType];
+    let key = '';
+    for (const slot in equipment) key += `${slot}=${pieceKey(equipment[slot])};`;
+    for (const itemHrid of drinks || []) key += `${itemHrid || ''},`;
+    for (const room in state.houseRooms) key += `${room}=${state.houseRooms[room]};`;
+    return key + JSON.stringify(state.ambient?.talismanBonuses?.[actionType] ?? null);
+}
+
+/**
+ * The calculator set up for one skill of a state. A run asks for one gear set at many levels in a row, so the last one
+ * of each skill is kept, in the run's own object.
+ * @param {AccountState} state
+ * @param {string} actionType - One the state has a kit for
+ * @param {Object} sharedPrices
+ * @param {(function(string): number)|null} takesOf - {@link sellablePerHour} or a part of it, or null for no limit
+ * @param {number} limit - What stands for `takesOf` in the key
+ * @returns {{key: string, reader: Object|null, unpricedTeas: string[]}}
+ */
+function setupReader(state, actionType, sharedPrices, takesOf, limit) {
+    const readers = (sharedPrices.readers ??= new Map());
+    const key = `${limit};${setupKey(state, actionType)}`;
+    let setup = readers.get(actionType);
+    if (setup?.key !== key) {
+        const equipment = kitEquipment(state, actionType);
+        const slots = getDrinkSlotCount(equipment, dataManager.getInitClientData().itemDetailMap);
+        const teas = (state.kits[actionType].drinks || []).filter(Boolean).slice(0, slots);
+        setup = {
+            key,
+            unpricedTeas: teas.filter((hrid) => unquoted(hrid, 'buy')),
+            reader: skillActionReader(ratedSkillOf(actionType), equipment, teas, {
+                houseRoomLevels: state.houseRooms,
+                sharedPrices,
+                takesOf,
+            }),
+        };
+        readers.set(actionType, setup);
+    }
+    return setup;
 }
 
 /**
@@ -121,66 +194,112 @@ function unpricedOf(action, teas) {
  * drinks, level and rooms.
  *
  * Only actions the state can start are returned. `goldPerHour` is null, never 0, when something it rests on has no
- * price (`known: false`); it is below 0 for an action that loses money. `saleCapPerHour` is null: the calculator does
- * not say how many units an hour it made, so what the market absorbs cannot be worked out here yet.
+ * price (`known: false`); it is below 0 for an action that loses money.
+ *
+ * With `limitSales` no action is counted as selling more than the market takes ({@link sellablePerHour}), and one that
+ * makes nothing the market takes is not known either: `unsold` names it.
  *
  * @param {AccountState} state
  * @param {string} actionTypeHrid
  * @param {Object} [options]
  * @param {Object} [options.sharedPrices] - An empty object shared by the calls of one run; see
- *   `calculateSkillPerformance`. Never keep one across a price change
+ *   `skillActionReader`. Never keep one across a change of prices, settings, buffs, or the character or its gear
+ * @param {boolean|number} [options.limitSales] - A number holds them to that part of what the market takes: 1 is all of it,
+ *   as `true` is
  * @returns {Array<{actionHrid: string, skillHrid: string, requiredLevel: number, goldPerHour: number|null,
- *   xpPerHour: number, known: boolean, unpriced: string[], saleCapPerHour: null, countsUpgradeCrafts: boolean}>}
- *   Empty for a skill the roadmap does not plan
+ *   xpPerHour: number, salesPerHour: number|null, known: boolean, unpriced: string[], unsold: string[],
+ *   countsUpgradeCrafts: boolean}>} `salesPerHour`: coins an hour from everything sold, after tax. Empty for a skill
+ *   it has no rate for
  * @throws {Error} With `problem: 'character'` for a state of another character
  */
-export function skillingRates(state, actionTypeHrid, { sharedPrices = {} } = {}) {
+export function skillingRates(state, actionTypeHrid, options) {
+    const { labels, numbers } = skillingRateTable(state, actionTypeHrid, options);
+    return labels.rows.map((label, i) => ({
+        ...label,
+        goldPerHour: label.known ? numbers[i * TABLE_WIDTH] : null,
+        xpPerHour: numbers[i * TABLE_WIDTH + 1],
+        salesPerHour: label.known ? numbers[i * TABLE_WIDTH + 2] : null,
+    }));
+}
+
+/** Figures of a row in a {@link skillingRateTable} */
+const TABLE_WIDTH = 3;
+const NO_ROWS = Object.freeze({
+    labels: { rows: [], places: new Map() },
+    numbers: new Float64Array(0),
+    width: TABLE_WIDTH,
+});
+
+/**
+ * {@link skillingRates} for a caller that asks for tens of thousands of readings: the figures as one list of numbers,
+ * beside what they are of, which is one object for every reading of the run it is the same for.
+ * @param {AccountState} state
+ * @param {string} actionTypeHrid
+ * @param {Object} [options] - As {@link skillingRates} takes them
+ * @returns {{labels: {rows: Array<Object>, places: Map<string, number>}, numbers: Float64Array, width: number}} The
+ *   gold, the XP and the sales of each row in turn (`width` figures a row), gold NaN when not known; `places` by
+ *   `actionHrid`
+ * @throws {Error} With `problem: 'character'` for a state of another character
+ */
+export function skillingRateTable(state, actionTypeHrid, { sharedPrices = {}, limitSales = false } = {}) {
     assertLiveCharacter(state);
-    const skill = plannedSkillOf(actionTypeHrid);
+    const skill = ratedSkillOf(actionTypeHrid);
     const gameData = dataManager.getInitClientData();
     const kit = state.kits[actionTypeHrid];
-    if (!skill || !kit || !gameData?.actionDetailMap) return [];
+    if (!skill || !kit || !gameData?.actionDetailMap) return NO_ROWS;
 
     const skillHrid = skillHridOf(skill);
     const level = state.skills[skillHrid]?.level ?? 1;
-    const equipment = kitEquipment(state, actionTypeHrid);
-    const slots = getDrinkSlotCount(equipment, gameData.itemDetailMap);
-    const teas = (kit.drinks || []).filter(Boolean).slice(0, slots);
-    const teaUnpriced = teas.some((hrid) => unquoted(hrid, 'buy'));
+    const limit = Number(limitSales);
+    const takesOf = limit ? (itemHrid) => sellablePerHour(itemHrid) * limit : null;
+    const { reader, unpricedTeas } = setupReader(state, actionTypeHrid, sharedPrices, takesOf, limit);
+    if (!reader) return NO_ROWS;
+    // An action locked by level, or by the drinks' Action Level, is not in the list: not a rate of 0
+    const { actions, figures } = reader.at(level);
+    const labels = labelsOf(actions, skillHrid, unpricedTeas, sharedPrices, takesOf);
+    labels.rows.forEach(({ known }, i) => {
+        if (!known) figures[i * TABLE_WIDTH] = NaN;
+    });
+    return { labels, numbers: figures, width: TABLE_WIDTH };
+}
 
-    const rows = [];
-    for (const [actionHrid, action] of Object.entries(gameData.actionDetailMap)) {
-        if (action.type !== actionTypeHrid) continue;
-        const result = calculateSkillPerformance(skill, equipment, teas, level, new Set([actionHrid]), {
-            houseRoomLevels: state.houseRooms,
-            sharedPrices,
-            goldOfAll: true,
+/** What is said of these actions beside their figures: once a run for every list and set of teas with no price */
+function labelsOf(actions, skillHrid, unpricedTeas, sharedPrices, takesOf) {
+    const byList = (sharedPrices.labels ??= new Map());
+    if (!byList.has(actions)) byList.set(actions, new Map());
+    const byTeas = byList.get(actions);
+    // Which items sell at all is the same for every part of what the market takes
+    const teas = `${Boolean(takesOf)};${unpricedTeas.join()}`;
+    let labels = byTeas.get(teas);
+    if (!labels) {
+        const rows = actions.map(({ action, unpriced, countsUpgradeCrafts }) => {
+            const priced = !unpriced && !unpricedTeas.length;
+            const unsold = takesOf ? [...new Set(unsoldOf(action, takesOf))] : [];
+            const made = new Set([...(action.dropTable || []), ...(action.outputItems || [])].map((o) => o.itemHrid));
+            return {
+                actionHrid: action.hrid,
+                skillHrid,
+                requiredLevel: action.levelRequirement?.level || 1,
+                known: priced && !(takesOf && unsold.length === made.size),
+                unpriced: priced ? [] : [...new Set([...unpricedTeas, ...unpricedOf(action)])],
+                unsold,
+                countsUpgradeCrafts,
+            };
         });
-        // Locked by level, or by the drinks' Action Level: not a rate of 0
-        if (!result.actionsOffered || result.blockedActionCount) continue;
-        const known = !result.hasMissingPrices && !teaUnpriced;
-        rows.push({
-            actionHrid,
-            skillHrid,
-            requiredLevel: action.levelRequirement?.level || 1,
-            goldPerHour: known ? result.goldPerHour : null,
-            xpPerHour: result.xpPerHour,
-            known,
-            unpriced: known ? [] : unpricedOf(action, teas),
-            saleCapPerHour: null,
-            countsUpgradeCrafts: result.countsUpgradeCrafts === true,
-        });
+        labels = { rows, places: new Map(rows.map(({ actionHrid }, i) => [actionHrid, i])) };
+        byTeas.set(teas, labels);
     }
-    return rows;
+    return labels;
 }
 
 /**
  * What the figures for these action types do not count, for the panel to name.
  * @param {AccountState} state
  * @param {string[]} [actionTypes] - The scheduled ones when left out
- * @returns {Array<{kind: 'skill'|'belt'|'missing'|'missingDrink', actionType?: string, slot?: string,
- *   itemHrid?: string, enhancementLevel?: number}>} `skill`: a scheduled type the roadmap does not plan. `belt`: no belt
- *   is ever suggested. `missing`, `missingDrink`: what a kit names and the character does not have
+ * @returns {Array<{kind: 'skill'|'belt'|'missing'|'missingDrink', actionType?: string, why?: 'sales', slot?: string,
+ *   itemHrid?: string, enhancementLevel?: number}>} `skill`: a scheduled type the roadmap does not plan, `why: 'sales'`
+ *   when that is for want of knowing what it makes sells (see {@link PLANNED_SKILLS}). `belt`: no belt is ever
+ *   suggested. `missing`, `missingDrink`: what a kit names and the character does not have
  */
 export function skillingNotCounted(state, actionTypes) {
     const scheduled =
@@ -191,7 +310,7 @@ export function skillingNotCounted(state, actionTypes) {
     const out = [];
     for (const actionType of scheduled) {
         if (!plannedSkillOf(actionType)) {
-            out.push({ kind: 'skill', actionType });
+            out.push({ kind: 'skill', actionType, ...(ratedSkillOf(actionType) ? { why: 'sales' } : {}) });
             continue;
         }
         const kit = state.kits[actionType];
@@ -241,9 +360,9 @@ function shopCost(itemHrid) {
  * @returns {{coins: number, side: 'shop'|'market'}|null} Null with no real quote: an estimate, a crafting cost or the
  *   cost of enhancing it oneself is not an offer
  */
-function quotePiece(state, itemHrid, enhancementLevel, detail) {
+function quotePiece(itemHrid, enhancementLevel, detail, ironCow = false) {
     const shop = enhancementLevel === 0 ? shopCost(itemHrid) : null;
-    if (isIronCow(state)) return shop > 0 ? { coins: shop, side: 'shop' } : null;
+    if (ironCow) return shop > 0 ? { coins: shop, side: 'shop' } : null;
     if (detail.isTradable === true) {
         if (enhancementLevel > 0) {
             const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', enhancementLevel });
@@ -361,7 +480,7 @@ function gearCandidates(state, types, levels) {
         // +0 and every level the market lists
         const listed = Object.keys(marketAPI.marketData?.[itemHrid] || {}).map(Number);
         for (const enhancementLevel of new Set([0, ...listed])) {
-            const quote = quotePiece(state, itemHrid, enhancementLevel, detail);
+            const quote = quotePiece(itemHrid, enhancementLevel, detail, isIronCow(state));
             // Without a market an Iron Cow is offered only what a shop has
             if (!quote && (enhancementLevel > 0 || isIronCow(state))) continue;
             const candidate = { itemHrid, enhancementLevel, slot, requires, quote };
@@ -384,8 +503,30 @@ function dominates(other, candidate) {
     return !equal || pieceKey(other) < pieceKey(candidate);
 }
 
-function gearPurchases(state, types, levels) {
-    const all = gearCandidates(state, types, levels);
+/** A piece's bill, from {@link quotePiece} */
+function pieceCost(itemHrid, enhancementLevel, quote) {
+    if (!quote) return { coins: null, known: false, lines: [] };
+    const { coins, side } = quote;
+    const thin = side === 'market' && isThin(itemHrid, enhancementLevel);
+    return { coins, known: true, lines: [{ itemHrid, enhancementLevel, count: 1, unitPrice: coins, side, thin }] };
+}
+
+/**
+ * What a piece on offer costs at the prices in force, under the rules it was offered by: `known: false` when nobody
+ * sells one at them.
+ * @param {{itemHrid: string, enhancementLevel: number}} piece
+ * @returns {Object} A purchase's `cost`
+ */
+export function gearCost({ itemHrid, enhancementLevel = 0 }) {
+    const detail = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
+    return pieceCost(itemHrid, enhancementLevel, detail ? quotePiece(itemHrid, enhancementLevel, detail) : null);
+}
+
+const gearId = ({ itemHrid, enhancementLevel }) => `gear:${itemHrid}:${enhancementLevel}`;
+
+function gearPurchases(state, types, levels, excluded) {
+    // Taken out first: what an unwanted piece beats is then on offer in its place
+    const all = gearCandidates(state, types, levels).filter((candidate) => !excluded.has(gearId(candidate)));
     const kept = all.filter((candidate) => !all.some((other) => dominates(other, candidate)));
 
     return kept.map((candidate) => {
@@ -401,25 +542,8 @@ function gearPurchases(state, types, levels) {
         // Another candidate bought first is what would be worn by then
         for (const other of kept) if (other.slot === slot) add(other);
 
-        const cost = quote
-            ? {
-                  coins: quote.coins,
-                  known: true,
-                  lines: [
-                      {
-                          itemHrid,
-                          enhancementLevel,
-                          count: 1,
-                          unitPrice: quote.coins,
-                          side: quote.side,
-                          thin: quote.side === 'market' && isThin(itemHrid, enhancementLevel),
-                      },
-                  ],
-              }
-            : { coins: null, known: false, lines: [] };
-
         return {
-            id: `gear:${itemHrid}:${enhancementLevel}`,
+            id: gearId(candidate),
             kind: 'gear',
             itemHrid,
             enhancementLevel,
@@ -427,7 +551,7 @@ function gearPurchases(state, types, levels) {
             wearers,
             requires,
             after: null,
-            cost,
+            cost: pieceCost(itemHrid, enhancementLevel, quote),
             replaces: [...replaces.values()].map((piece) => ({
                 itemHrid: piece.itemHrid,
                 enhancementLevel: piece.enhancementLevel || 0,
@@ -462,7 +586,7 @@ function roomCost(state, materials) {
     return { coins, known: true, lines };
 }
 
-function roomPurchases(state, types) {
+function roomPurchases(state, types, excluded) {
     const rooms = dataManager.getInitClientData()?.houseRoomDetailMap || {};
     const skills = new Set(types.map((type) => skillHridOf(plannedSkillOf(type))));
     const out = [];
@@ -474,6 +598,8 @@ function roomPurchases(state, types) {
             const materials = detail.upgradeCostsMap?.[toLevel];
             if (!materials) break;
             const id = `room:${roomHrid}:${toLevel}`;
+            // The levels after it need it
+            if (excluded.has(id)) break;
             out.push({
                 id,
                 kind: 'room',
@@ -510,16 +636,18 @@ function offerable(state, purchase) {
  *
  * @param {AccountState} state - With its schedule set; no share, no purchases
  * @param {number} horizonHours
+ * @param {Object} [options]
+ * @param {Set<string>} [options.excluded] - Ids of what the player does not want: left out, and beating nothing
  * @returns {import('../../utils/account-state.js').Purchase[]} Sorted by id
  * @throws {Error} With `problem: 'character'` for a state of another character
  */
-export function skillingPurchases(state, horizonHours) {
+export function skillingPurchases(state, horizonHours, { excluded = new Set() } = {}) {
     assertLiveCharacter(state);
     const types = scheduledTypes(state);
     if (!types.length || !dataManager.getInitClientData()?.itemDetailMap) return [];
     const levels = reachableLevels(state, types, Math.max(0, horizonHours || 0), {});
 
-    return [...gearPurchases(state, types, levels), ...roomPurchases(state, types)]
+    return [...gearPurchases(state, types, levels, excluded), ...roomPurchases(state, types, excluded)]
         .filter((purchase) => offerable(state, purchase))
         .sort((a, b) => (a.id < b.id ? -1 : 1));
 }

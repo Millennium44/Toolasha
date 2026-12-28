@@ -131,7 +131,6 @@ function rates(state, actionType) {
         xpPerHour: xpBase * (1 + xp + 0.01 * (level - needed)),
         known: true,
         unpriced: [],
-        saleCapPerHour: null,
         countsUpgradeCrafts: false,
     }));
 }
@@ -417,16 +416,19 @@ describe('rates', () => {
         expect([exact, guessed].map((world) => world.rates.guessedSales)).toEqual([false, true]);
     });
 
-    test('a sale cap holds the pay down, and that is said', () => {
+    test('an action that does not sell is not the best one, and is told apart from one with no price', () => {
         const state = milker();
-        const world = worldOf(
-            state,
-            24,
-            {},
-            { rates: (s, t) => rates(s, t).map((row) => ({ ...row, saleCapPerHour: 5 })) }
-        );
-        expect(rateAt(world, state, world.skills[0], 55).gold).toBe(5);
-        expect(world.rates.capped).toBe(true);
+        const last = (s, t, extra) =>
+            rates(s, t).map((row, i, all) => (i === all.length - 1 ? { ...row, known: false, ...extra } : row));
+        const best = (extra) => {
+            const world = worldOf(state, 24, {}, { rates: (s, t) => last(s, t, extra) });
+            return rateAt(world, state, world.skills[0], 55);
+        };
+        const rows = [{ actionHrid: '/actions/milking/50', items: [item('milk')] }];
+        const unsold = best({ goldPerHour: null, unpriced: [], unsold: [item('milk')] });
+        expect(unsold).toMatchObject({ actionHrid: '/actions/milking/35', unsold: rows, unpriced: [] });
+        const both = best({ goldPerHour: null, unpriced: [item('milk')], unsold: [item('milk')] });
+        expect(both).toMatchObject({ unsold: [], unpriced: rows });
     });
 
     test('rough rates are the real ones where pay moves in a straight line, and ask far less', () => {

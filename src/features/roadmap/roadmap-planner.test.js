@@ -15,7 +15,7 @@ import {
 } from '../../__fixtures__/account-states.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { applyExclusions } from './roadmap-inputs.js';
-import { liveAdapters, livePricings, planRoadmap, SALE_CUT } from './roadmap-planner.js';
+import { liveAdapters, livePricings, planBasis, planRoadmap, SALE_CUT } from './roadmap-planner.js';
 
 const item = (name) => `/items/${name}`;
 const type = (name) => `/action_types/${name}`;
@@ -72,7 +72,6 @@ function gameOf({ offers = [], adds = {}, sells = {}, base = {}, rate = {}, ...r
             xpPerHour: 0,
             known: true,
             unpriced: [],
-            saleCapPerHour: null,
             countsUpgradeCrafts: false,
         };
         return [{ ...row, ...(typeof rate === 'function' ? rate(actionType) : rate) }];
@@ -277,6 +276,12 @@ describe('every way it can end', () => {
         expect(result).toMatchObject({ status: 'out-of-reach', outOfReach: { coins: 2, level: 1 } });
     });
 
+    test('out of reach: a second room level waits for coins like the first, not for a level', async () => {
+        const next = barn(2e12, { id: 'room:dairy_barn:3', toLevel: 3, after: 'room:dairy_barn:2' });
+        const result = await plan({ offers: [barn(1e12), next] });
+        expect(result).toMatchObject({ status: 'out-of-reach', outOfReach: { coins: 2, level: 0 } });
+    });
+
     test('no coins and no income: nothing is bought, and nothing hangs', async () => {
         const result = await plan(
             { offers: [neck()], adds: { [NECK]: 1 }, base: { [MILKING]: 0 } },
@@ -322,19 +327,20 @@ describe('every way it can end', () => {
         expect((await plan(adapters, { state: alchemy })).status).toBe('skills-not-planned');
     });
 
-    test('an Iron Cow is offered what a shop has and its house, never the market', async () => {
-        const state = account({ gameMode: 'ironcow', coins: 20 * M });
-        const shop = ears(5 * M);
-        shop.cost.lines[0].side = 'shop';
-        const offers = [neck(5 * M), shop, barn(5 * M)];
-        const result = await plan({ offers, adds: { [NECK]: 1, [EARS]: 0.1 } }, { state });
-        expect(idsOf(result.steps).sort()).toEqual([`gear:${EARS}`, 'room:dairy_barn:2']);
-        // It cannot sell the earrings again: 5M paid, and only what they earn counts
-        const ring = result.steps.find(({ id }) => id === `gear:${EARS}`);
-        expect(ring.resaleUnknown).toBe(true);
-        expect(ring.worth.mid).toBeLessThan(0.1 * INCOME * HOURS * 1.02 - 5 * M + 1);
-        expect((await plan({ offers: [] }, { state })).status).toBe('nothing-to-buy');
-    });
+    test.each(['ironcow', 'legacy_ironcow'])(
+        'an Iron Cow (%s) gets no plan, whatever is on offer',
+        async (gameMode) => {
+            const shop = ears(M);
+            shop.cost.lines[0].side = 'shop';
+            const adapters = gameOf({ offers: [shop, barn(5 * M)], adds: { [EARS]: 1 } });
+            const result = await planRoadmap(account({ gameMode }), adapters, { horizonHours: HOURS });
+            expect(result).toMatchObject({ status: 'ironCow', steps: [], gain: null, skills: [], days: [] });
+            // Nothing is read at prices it cannot sell at
+            expect(adapters.rates).not.toHaveBeenCalled();
+            const idle = account({ gameMode, schedule: { hoursPerDay: 24, shares: {} } });
+            expect((await plan({}, { state: idle })).status).toBe('ironCow');
+        }
+    );
 
     test('a skill at a loss is named, with the hour the coins run out', async () => {
         const result = await plan({ offers: [neck()], base: { [MILKING]: -100_000 } });
@@ -387,6 +393,152 @@ describe('every way it can end', () => {
         await expect(plan({ ...game, purchases: fail('slot') })).rejects.toThrow('no');
     });
 
+    test('a new price file with the same prices is no change, however often one comes', async () => {
+        const game = gameOf({ offers: [neck()], adds: { [NECK]: 0.1 } });
+        const still = await planRoadmap(account(), { ...game, inputs: () => 'one' }, { horizonHours: HOURS });
+        let looks = 0;
+        const told = [];
+        const result = await planRoadmap(
+            account(),
+            { ...game, inputs: () => String(Math.floor(++looks / 5)) },
+            { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
+        );
+        expect(looks).toBeGreaterThan(15);
+        expect(result).toEqual(still);
+        expect(result.status).toBe('plan');
+        expect(told).toEqual([1]);
+        expect(await planBasis(account(), game, { horizonHours: HOURS })).toBe(result.basis);
+    });
+
+    test('the basis moves with a price, a bill, a resale and the gear worn, and with nothing else', async () => {
+        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const basisOf = (changed = {}, options = {}) =>
+            planBasis(account(), gameOf({ ...game, ...changed }), { horizonHours: HOURS, pricings, ...options });
+        const basis = await basisOf();
+        expect(await basisOf()).toBe(basis);
+        for (const changed of [
+            { base: { [MILKING]: INCOME + 1 } },
+            { rate: { salesPerHour: 2 * M } },
+            { offers: [neck(10 * M + 1)] },
+            { offers: [neck(), ears()] },
+            { sells: { [NECK]: 9 * M - 1 } },
+            { account: () => 'other gear' },
+        ]) {
+            expect(await basisOf(changed), JSON.stringify(changed)).not.toBe(basis);
+        }
+    });
+
+    test('prices that moved once, on the way or at the end, are planned again from nothing', async () => {
+        const at = (version) => ({ offers: [neck()], adds: { [NECK]: 0.1 }, base: { [MILKING]: (1 + version) * M } });
+        const inputs = () => 'one';
+        const fresh = await plan({ ...at(1), inputs });
+        // Once the plan has read its first rates, and once it has an order
+        const moments = [(seen) => seen.size === 2, (seen, told) => told.includes(1)];
+        for (const moves of moments) {
+            const [before, later] = [gameOf(at(0)), gameOf(at(1))];
+            let now = before;
+            const seen = new Set();
+            const told = [];
+            const result = await planRoadmap(
+                account(),
+                {
+                    ...before,
+                    rates: (state, actionType, options) => {
+                        seen.add(options.sharedPrices);
+                        return now.rates(state, actionType, options);
+                    },
+                    inputs: () => {
+                        if (moves(seen, told)) now = later;
+                        return now === later ? 'later' : 'before';
+                    },
+                    account: () => null,
+                },
+                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
+            );
+            expect(result).toEqual(fresh);
+            expect(result.gain.netWorth.mid).not.toBe((await plan(at(0))).gain.netWorth.mid);
+            // The figures of both tries were read afresh, and so was each plan: nothing kept for a run is carried over
+            expect(seen.size).toBe(4);
+            expect(told.at(-1)).toBe(1);
+            expect(told.filter((done) => done === 0)).toHaveLength(1);
+        }
+    });
+
+    test('changed: prices that move again, or with the levels or gear the state was read from', async () => {
+        const run = async (versionOf, accountNow = () => 'mine') => {
+            let looks = 0;
+            let version = 0;
+            const game = gameOf({ offers: [neck()], adds: { [NECK]: 0.1 } });
+            const told = [];
+            const result = await planRoadmap(
+                account(),
+                {
+                    ...game,
+                    rates: (...args) => game.rates(...args).map((row) => ({ ...row, goldPerHour: INCOME + version })),
+                    inputs: () => String((version = versionOf(++looks))),
+                    account: accountNow,
+                },
+                { horizonHours: HOURS, sliceMs: 0, lookMs: 0, onProgress: ({ done }) => told.push(done) }
+            );
+            return [result, told.filter((done) => done === 0).length];
+        };
+        expect(await run((looks) => Math.floor(looks / 6))).toEqual([{ status: 'changed' }, 1]);
+        let reads = 0;
+        const levelled = () => String(++reads > 2);
+        expect(await run((looks) => (looks > 3 ? 1 : 0), levelled)).toEqual([{ status: 'changed' }, 0]);
+        // Levels alone, found at the end
+        reads = 0;
+        expect(await run(() => 0, levelled)).toEqual([{ status: 'changed' }, 0]);
+    });
+
+    test('stopped in the second try', async () => {
+        let looks = 0;
+        const told = [];
+        const result = await planRoadmap(
+            account(),
+            {
+                ...gameOf({ offers: [neck()] }),
+                salePrice: () => (looks > 2 ? 1 : 2),
+                inputs: () => String(++looks > 2),
+            },
+            {
+                horizonHours: HOURS,
+                sliceMs: 0,
+                lookMs: 0,
+                onProgress: (row) => told.push(row),
+                stopped: () => told.length > 0,
+            }
+        );
+        expect(result).toEqual({ status: 'stopped' });
+        expect(told).toEqual([{ done: 0, of: 1 }]);
+    });
+
+    test('the page gets a turn between any two readings of what is on offer', async () => {
+        const steps = [];
+        const game = gameOf({ offers: [neck(), ears()], adds: { [NECK]: 0.1, [EARS]: 0.05 } });
+        const offers = game.purchases;
+        await planRoadmap(
+            account(),
+            {
+                ...game,
+                purchases: (...args) => {
+                    steps.push('offers');
+                    return offers(...args);
+                },
+            },
+            {
+                horizonHours: HOURS,
+                sliceMs: 0,
+                pricings: [{ id: 'a' }, { id: 'b', run: (fn) => fn() }],
+                stopped: () => steps.push('turn') && false,
+            }
+        );
+        const [first, second] = [steps.indexOf('offers'), steps.lastIndexOf('offers')];
+        expect(second).toBeGreaterThan(first);
+        for (const at of [first, second]) expect([steps[at - 1], steps[at + 1]]).toEqual(['turn', 'turn']);
+    });
+
     test.each([0, -1, NaN, undefined])('a horizon of %s is refused', async (horizonHours) => {
         await expect(plan({}, { horizonHours })).rejects.toThrow(RangeError);
     });
@@ -402,7 +554,58 @@ describe('what is held back', () => {
         expect(step.worth.mid).toBeCloseTo(0.02 * INCOME * HOURS, 0);
         expect(step.sellable.mid).toBeCloseTo(0.02 * INCOME * HOURS - 15 * M, 0);
         expect(step).toMatchObject({ paysBack: false, group: 'later' });
-        expect(result).toMatchObject({ status: 'plan', nextHeld: 'not-paid-back' });
+        expect(result).toMatchObject({ status: 'not-paid-back', nextHeld: 'not-paid-back' });
+        expect(result.gain).toMatchObject({ clear: false });
+        expect(result.gain.netWorth.low).toBeGreaterThan(0);
+        expect(result.gain.sellable.low).toBeLessThan(0);
+
+        // 900M for 720,000: the smallest gain on paper there is
+        const huge = await plan(
+            { offers: [barn(900 * M)], base: { [MILKING]: 50_000 } },
+            { state: account({ coins: 900 * M }) }
+        );
+        expect(huge.gain.netWorth.mid).toBeCloseTo(720_000, 0);
+        expect(huge).toMatchObject({ status: 'not-paid-back', gain: { clear: false } });
+    });
+
+    test('a step that pays back is still "next" in a plan whose room does not', async () => {
+        const offers = [neck(5 * M), barn(300 * M)];
+        const result = await plan(
+            { offers, adds: { [NECK]: 0.3 }, sells: { [NECK]: 4 * M } },
+            { state: account({ coins: 400 * M }) }
+        );
+        expect(result.steps.map(({ id, group, paysBack }) => [id, group, paysBack])).toEqual([
+            [`gear:${NECK}`, 'next', true],
+            ['room:dairy_barn:2', 'later', false],
+        ]);
+        expect(result.status).toBe('not-paid-back');
+    });
+
+    test('a plan that only other income carries is doubted when that may be nothing', async () => {
+        // 100k an hour; the necklace takes 20M, brings nothing back and adds 35%
+        const game = {
+            offers: [neck(20 * M)],
+            adds: { [NECK]: 0.35 },
+            base: { [MILKING]: 100_000 },
+            sells: { [NECK]: 0 },
+        };
+        const income = (low, high = 10 * M) => ({ value: 10 * M, low, high, from: 'history' });
+        const poor = { coins: 0 };
+        const sure = await plan(game, { state: account({ ...poor, otherIncomePerDay: income(10 * M) }) });
+        expect(sure).toMatchObject({ status: 'plan', nextHeld: null });
+        const result = await plan(game, { state: account({ ...poor, otherIncomePerDay: income(0) }) });
+        // 70.2M against the 72M of carrying on
+        expect(result.gain.netWorth.low).toBeCloseTo(-1.8 * M, 0);
+        expect(result.gain.netWorth.mid).toBeGreaterThan(0);
+        expect(result).toMatchObject({ status: 'no-clear-gain', nextHeld: 'no-clear-gain' });
+        expect(result.steps[0]).toMatchObject({ group: 'later', paysBack: false, doubts: ['crosses-zero'] });
+        expect(result.steps[0].worth.low).toBeCloseTo(-1.8 * M, 0);
+        // Never reached when less comes in
+        const far = { ...game, offers: [neck(100 * M)], sells: { [NECK]: 100 * M } };
+        const late = await plan(far, { state: account({ ...poor, otherIncomePerDay: income(0) }) });
+        expect(late.steps[0].doubts).toContain('not-reached');
+        expect(late.steps[0].day.high).toBeNull();
+        expect(late.nextHeld).not.toBeNull();
     });
 
     test('a close call that comes first does not hide a sound step behind it', async () => {
@@ -464,6 +667,13 @@ describe('what is held back', () => {
         // No buffs in the row: it cannot be taken off, so it is not passed over
         const bare = await plan(strong, { state: withBuffs({ ...buff(0), buffs: [] }) });
         expect(bare.steps[0].doubts).toEqual(['buff-unknown']);
+        // A room that pays 6M back out of 7.2M, and would not at what is left without the buff. Its cost still counts
+        // in net worth, so only the coins say so
+        const room = { offers: [barn(6 * M)], base: { [MILKING]: 500_000 } };
+        const early = { ...buff(0.3), endsAt: TAKEN_AT + 3_600_000 };
+        const lost = await plan(room, { state: withBuffs(early) });
+        expect(lost.steps[0]).toMatchObject({ paysBack: true, doubts: ['buffs'], group: 'later' });
+        expect((await plan(room)).steps[0]).toMatchObject({ doubts: [], group: 'next' });
         const afterEnd = { ...buff(0.14), endsAt: TAKEN_AT + (HOURS + 1) * 3_600_000 };
         expect((await plan(strong, { state: withBuffs(afterEnd) })).ending).toEqual([]);
     });
@@ -546,17 +756,6 @@ describe('what is held back', () => {
 describe('what is said not to be counted', () => {
     const kinds = ({ notCounted }) => notCounted.map(({ kind }) => kind);
 
-    test('that no sale cap was applied, until one was', async () => {
-        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
-        expect(kinds(await plan(game))).toEqual(['saleCap']);
-        expect(kinds(await plan({ ...game, rate: { saleCapPerHour: 2 * M } }))).toEqual([]);
-        // It is said where there is no plan too
-        expect(kinds(await plan({ offers: [] }))).toEqual(['saleCap']);
-        expect(kinds(await plan({}, { state: account({ schedule: { hoursPerDay: 24, shares: {} } }) }))).toEqual([
-            'saleCap',
-        ]);
-    });
-
     test("the adapter's own list, upgrade crafts, and a sale cut taken off the profit", async () => {
         const game = {
             offers: [neck()],
@@ -565,13 +764,7 @@ describe('what is said not to be counted', () => {
             notCounted: () => [{ kind: 'belt' }, { kind: 'missingDrink', itemHrid: item('wisdom_tea') }],
         };
         const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.1 }];
-        expect(kinds(await plan(game, { pricings }))).toEqual([
-            'belt',
-            'missingDrink',
-            'saleCap',
-            'upgradeCrafts',
-            'saleCut',
-        ]);
+        expect(kinds(await plan(game, { pricings }))).toEqual(['belt', 'missingDrink', 'upgradeCrafts', 'saleCut']);
         const known = { ...game, rate: { salesPerHour: 2 * M } };
         expect(kinds(await plan(known, { pricings }))).not.toContain('saleCut');
     });
@@ -613,6 +806,18 @@ describe('the live adapters', () => {
         );
         book.mockReturnValue({ ask: 153 * M, bid: null });
         expect(salePrice(piece)).toBeNull();
+    });
+
+    test('a piece is priced again under the rules it was offered by: a lone bid or an estimate is no offer', async () => {
+        const book = vi.spyOn(marketAPI, 'getPrice');
+        const costAt = (price, pricing) => {
+            book.mockReturnValue(price);
+            return livePricings()[pricing].run((...args) => liveAdapters().reprice(neck(), ...args)).cost;
+        };
+        expect(costAt({ ask: 7 * M, bid: 5 * M }, 1)).toMatchObject({ coins: 7 * M, known: true });
+        expect(costAt({ ask: 7 * M, bid: 5 * M }, 1).lines).toMatchObject([{ side: 'market', unitPrice: 7 * M }]);
+        expect(costAt({ ask: null, bid: 5 * M }, 1)).toEqual({ coins: null, known: false, lines: [] });
+        expect(costAt(null, 1)).toEqual({ coins: null, known: false, lines: [] });
     });
 
     test('a piece that cannot be traded has no sale price', () => {
