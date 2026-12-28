@@ -147,7 +147,8 @@ function retransmuteEnabled() {
  * Retransmute is worth T, what one more transmute of the output earns ({@link retransmuteBookValue}),
  * in the setup of the run the output came from and at THIS lookup's gold rate. It is offered only with
  * a gold rate above 0 and a book that has a real sell order and priceable terms; `auto` takes it when
- * T beats the after-tax sell value, a forced `retransmute` takes it even when it loses.
+ * T beats the after-tax sell value, a forced `retransmute` takes it even when it loses. USE IT gives an `auto` that
+ * lowers the hourly figure back to Sell ({@link computeUseIt}).
  * @param {(hrid: string) => string} modeOf - 'keep', 'sell', 'ignore', 'retransmute' or 'auto'
  * @param {number} [goldPerHour=0] - The lookup's gold rate
  * @returns {{isWanted: Function, isIgnored: Function, retransmuteOf: Function}}
@@ -178,7 +179,7 @@ function modePricing(modeOf, goldPerHour = 0) {
                 mode === 'retransmute' ||
                 mode.startsWith(RETRANSMUTE_ELSE) ||
                 (mode === 'auto' && book.retransmute > book.sell);
-            return { value: book.retransmute, partial: book.partial, chosen };
+            return { value: book.retransmute, hours: book.hours, partial: book.partial, chosen };
         },
     };
     return pricing;
@@ -339,8 +340,10 @@ function bestRun(candidates, evaluate) {
  * - `market`: buy the item at its buy price, sell every output after tax (no what-ifs);
  * - `choices`: a held copy at its bid after tax (what selling it pays; the buy price when none is held
  *   or it has no bid), every output by its what-if mode.
- * Each way picks its own best setup. Per action and per hour; `belowGoldRate` when the choices figure
- * earns less per hour than the gold rate.
+ * Each way picks its own best setup. Per action and per hour of the clock, the time of retransmuting counted in the
+ * hour; `belowGoldRate` when the choices figure earns less per hour than the gold rate. Retransmuting can beat selling
+ * at the gold rate and still lower the hour where the action itself pays more, so the outputs on `auto` are all sold
+ * when that earns more an hour.
  * @param {string} itemHrid
  * @param {Object} deps - As {@link computeGetIt}, with `actions` (the item's alchemy actions)
  * @returns {{itemAsk: number|null, itemSell: number|null, held: number, actions: Array<Object>}}
@@ -364,7 +367,7 @@ export function computeUseIt(itemHrid, deps) {
     for (const actionType of deps.actions || []) {
         const candidates = candidatesOf(actionType, itemHrid);
         const run = (inputPrice, extra) => (result) =>
-            alchemyRunValue(result, details, { ...pricing, ...extra, actionType, inputPrice });
+            alchemyRunValue(result, details, { ...pricing, ...extra, actionType, inputPrice, goldPerHour });
         const market =
             itemAsk === null
                 ? null
@@ -385,10 +388,13 @@ export function computeUseIt(itemHrid, deps) {
                       });
                   }
                 : undefined;
-        const choices =
-            ownBasis === null
-                ? null
-                : bestRun(candidates, run(ownPrice, { ...modePricing(modeOf, goldPerHour), selfOutput }));
+        const chosenBy = (modes) =>
+            bestRun(candidates, run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput }));
+        let choices = ownBasis === null ? null : chosenBy(modeOf);
+        if (choices?.evaluation.lines.some((line) => line.retransmuted && modeOf(line.itemHrid) === 'auto')) {
+            const sold = chosenBy((hrid) => (modeOf(hrid) === 'auto' ? 'sell' : modeOf(hrid)));
+            if (sold && sold.evaluation.netPerHour >= choices.evaluation.netPerHour) choices = sold;
+        }
         const shape = (pick, inputPrice) =>
             pick
                 ? {

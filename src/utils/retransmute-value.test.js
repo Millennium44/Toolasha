@@ -51,11 +51,13 @@ vi.mock('./decompose-chain-value.js', () => ({ pricingSignature: () => engine.si
 
 const {
     retransmuteValue,
+    retransmuteClockPlan,
     retransmutePlanSells,
     clearRetransmuteCaches,
     describeRetransmutePolicy,
     RETRANSMUTE_SETTING,
     MAX_NODES,
+    MAX_RATE_ROUNDS,
 } = await import('./retransmute-value.js');
 
 const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
@@ -675,5 +677,280 @@ describe('what the whole plan sells per clock hour', () => {
     test('is null without a plan', () => {
         expect(retransmutePlanSells(plain, null)).toBeNull();
         expect(retransmutePlanSells(plain, { status: 'noGoldRate' })).toBeNull();
+    });
+});
+
+describe('the plan and the figure for an hour of the clock', () => {
+    const G = 3_300_000;
+    /**
+     * A root of 1000 attempts an hour that always succeeds, with outputs that each go through one more attempt into a
+     * payout nothing transmutes. `gain` is what that attempt adds to selling the output, its time left out.
+     * @param {Array<{name: string, rate: number, gain: number, sell?: number}>} outputs
+     * @param {number} perHour - The plain figure
+     */
+    function rootOf(outputs, perHour) {
+        engine.itemDetails[hridOf('root')] = {
+            alchemyDetail: {
+                transmuteSuccessRate: 1,
+                transmuteDropTable: outputs.map(({ name, rate }) => row(name, rate)),
+            },
+        };
+        for (const { name, gain, sell = 1000 } of outputs) {
+            engine.sells[hridOf(name)] = sell;
+            engine.sells[hridOf(`${name}_payout`)] = 2 * (sell + gain);
+            engine.itemDetails[hridOf(name)] = {
+                alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [row(`${name}_payout`, 1)] },
+            };
+            engine.itemDetails[hridOf(`${name}_payout`)] = { alchemyDetail: null };
+            engine.terms[hridOf(name)] = terms();
+        }
+        engine.settings[GOLD_RATE] = G;
+        return plainFor('root', { successRate: 1, profitPerHour: perHour });
+    }
+    /** An hour of the clock for a figure per hour of first attempts */
+    const onTheClock = (result) =>
+        (result.adjustedPerHour + result.goldRate * result.extraHours) / (1 + result.extraHours);
+    const again = (result) =>
+        result.policy.filter((entry) => entry.action === 'retransmute').map((entry) => entry.itemHrid);
+
+    // Read off a market character on 2026-12-28 at a gold rate of 3.3M an hour. `gain` is what gives the figure shown
+    // then; the extra hours are what its figure per hour of the clock implies
+    test.each([
+        { item: 'shield bash', plain: 13.0e6, shown: 15.7e6, clock: 12.7e6, hours: 0.319 },
+        { item: 'catalyst of decomposition', plain: 8.8e6, shown: 13.7e6, clock: 8.4e6, hours: 1.04 },
+    ])('$item: the gold-rate plan loses to a plain transmute by the clock, so none is shown', (real) => {
+        const { plain, shown, clock, hours } = real;
+        const gain = (shown - plain) / (1000 * hours) + G / 1000;
+        // Above one copy an attempt for the second case: a stack of two, half the time
+        const data = rootOf([{ name: 'mid', rate: hours > 1 ? hours / 2 : hours, gain }], plain);
+        if (hours > 1) {
+            const [drop] = engine.itemDetails[hridOf('root')].alchemyDetail.transmuteDropTable;
+            Object.assign(drop, { minCount: 1, maxCount: 3 });
+        }
+
+        // What the exported figure means is as it was: an hour of first attempts, at the gold rate
+        const first = retransmuteValue(data);
+        expect(first.adjustedPerHour).toBeCloseTo(shown, 0);
+        expect(first.extraHours).toBeCloseTo(hours, 6);
+        expect(first.goldRate).toBe(G);
+        expect(first.differs).toBe(true);
+        expect(onTheClock(first) / 1e6).toBeCloseTo(clock / 1e6, 1);
+        expect(onTheClock(first)).toBeLessThan(plain);
+
+        const plan = retransmuteClockPlan(data);
+        expect(plan.differs).toBe(false);
+        expect(plan.clockPerHour).toBe(plain);
+        expect(plan.clockPerAction).toBeCloseTo(plain / 1000, 6);
+        expect(again(plan)).toEqual([]);
+        // Asking for it leaves the other figure alone
+        expect(retransmuteValue(data)).toBe(first);
+        expect(first).not.toHaveProperty('clockPerHour');
+    });
+
+    test('only what beats the plan itself goes back in, in rounds that never lower the figure', () => {
+        const data = rootOf(
+            [
+                { name: 'a', rate: 0.3, gain: 20_000 },
+                { name: 'b', rate: 0.5, gain: 5_000 },
+                { name: 'c', rate: 0.2, gain: 11_000 },
+            ],
+            10_000_000
+        );
+        // At the gold rate all three go: (10 + 6 + 2.5 + 2.2) / 2 = 10.35M by the clock
+        expect(again(retransmuteValue(data))).toHaveLength(3);
+        expect(onTheClock(retransmuteValue(data))).toBeCloseTo(10_350_000, 0);
+        // At the plain 10M, c still goes: (10 + 6 + 2.2) / 1.5 = 12.13M. At 12.13M it does not: 16 / 1.3
+        const plan = retransmuteClockPlan(data);
+        expect(again(plan)).toEqual([hridOf('a')]);
+        expect(plan.clockPerHour).toBeCloseTo(16_000_000 / 1.3, 0);
+        expect(plan.differs).toBe(true);
+        expect(plan.clockPerAction).toBeCloseTo(16_000_000 / 1300, 4);
+        // The time is charged at what the plan earns, and every field is of that one plan
+        expect(plan.goldRate).toBeCloseTo(plan.clockPerHour, 0);
+        expect(plan.playerGoldRate).toBe(G);
+        expect(onTheClock(plan)).toBeCloseTo(plan.clockPerHour, 3);
+        expect(plan.extraHours).toBeCloseTo(0.3, 9);
+        expect(plan.sells.map((sale) => sale.itemHrid).sort()).toEqual(['a_payout', 'b', 'c'].map(hridOf).sort());
+    });
+
+    test('a gold rate above what the transmute earns stays the charge', () => {
+        // An hour elsewhere pays 3.3M: b's attempt adds 2,000 and is not worth 3,300 of time, though it beats the 1M here
+        const data = rootOf(
+            [
+                { name: 'a', rate: 0.5, gain: 5_000 },
+                { name: 'b', rate: 0.5, gain: 2_000 },
+            ],
+            1_000_000
+        );
+        const plan = retransmuteClockPlan(data);
+        expect(again(plan)).toEqual([hridOf('a')]);
+        expect(plan.goldRate).toBe(G);
+        expect(plan.clockPerHour).toBeCloseTo(3_500_000 / 1.5, 0);
+    });
+
+    test('a losing transmute can be lifted, and nothing to retransmute leaves it at its plain loss', () => {
+        const data = rootOf([{ name: 'a', rate: 0.5, gain: 5_000 }], -2_000_000);
+        expect(retransmuteClockPlan(data).clockPerHour).toBeCloseTo(500_000 / 1.5, 0);
+        clearRetransmuteCaches();
+        const none = rootOf([{ name: 'a', rate: 0.5, gain: -500 }], -2_000_000);
+        const plan = retransmuteClockPlan(none);
+        expect(plan).toMatchObject({ status: 'ok', differs: false, clockPerHour: -2_000_000, extraHours: 0 });
+    });
+
+    test('no gold rate, no table and an all-unpriced table answer as retransmuteValue does', () => {
+        const data = rootOf([{ name: 'a', rate: 0.5, gain: 5_000 }], 1_000_000);
+        expect(retransmuteClockPlan(data, {}, { goldRate: 0 })).toEqual({ status: 'noGoldRate' });
+        engine.settings[GOLD_RATE] = 0;
+        expect(retransmuteClockPlan(data)).toEqual({ status: 'noGoldRate' });
+        engine.settings[GOLD_RATE] = G;
+        expect(retransmuteClockPlan({ ...data, enhancementLevel: 3 }).status).toBe('noFigure');
+        expect(retransmuteClockPlan(null).status).toBe('noFigure');
+        engine.sells = {};
+        engine.signature = 'unpriced';
+        expect(retransmuteClockPlan(data).status).toBe('noFigure');
+    });
+
+    test('an unpriced output is left out and flagged, never counted as 0', () => {
+        const data = rootOf(
+            [
+                { name: 'a', rate: 0.3, gain: 20_000 },
+                { name: 'b', rate: 0.5, gain: 50_000 },
+            ],
+            10_000_000
+        );
+        delete engine.sells[hridOf('b')];
+        const plan = retransmuteClockPlan(data);
+        expect(plan.partial).toBe(true);
+        expect(plan.partialItems).toContain(hridOf('b'));
+        expect(plan.clockPerHour).toBeCloseTo(16_000_000 / 1.3, 0);
+    });
+
+    test('is worked out once for the same inputs, and again after a change of rate or prices', () => {
+        const data = rootOf([{ name: 'a', rate: 0.3, gain: 20_000 }], 10_000_000);
+        const plan = retransmuteClockPlan(data);
+        expect(retransmuteClockPlan(data)).toBe(plan);
+        // A gold rate above what the plan earns moves the choice: 20,000 an attempt no longer covers its time
+        expect(retransmuteClockPlan(data, {}, { goldRate: 25_000_000 }).differs).toBe(false);
+        engine.signature = 'b';
+        engine.sells[hridOf('a_payout')] *= 2;
+        expect(retransmuteClockPlan(data).clockPerHour).toBeGreaterThan(plan.clockPerHour);
+    });
+
+    test('says on hover what the time was charged at', () => {
+        const own = retransmuteClockPlan(rootOf([{ name: 'a', rate: 0.3, gain: 20_000 }], 10_000_000));
+        expect(describeRetransmutePolicy(own)).toContain(
+            'what this transmute itself earns, more than your gold rate (12,307,692/hr)'
+        );
+        expect(describeRetransmutePolicy(own)).toContain('Per hour of the clock');
+        // The figure per hour of first attempts never claims to be one
+        const first = retransmuteValue(rootOf([{ name: 'a', rate: 0.3, gain: 20_000 }], 10_000_000));
+        expect(describeRetransmutePolicy(first)).not.toContain('Per hour of the clock');
+        clearRetransmuteCaches();
+        const gold = retransmuteClockPlan(rootOf([{ name: 'a', rate: 0.5, gain: 5_000 }], 1_000_000));
+        expect(describeRetransmutePolicy(gold)).toContain('charged at your gold rate (3,300,000/hr)');
+    });
+
+    test('against every plan there is: the best by the clock, on tables that loop and return themselves', () => {
+        // A small fixed generator, so a failure is the same failure every time
+        let seed = 20261228;
+        const random = () => {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            return seed / 2147483648;
+        };
+        const names = ['root', 'x', 'y', 'z'];
+        let lifted = 0;
+        for (let round = 0; round < 150; round += 1) {
+            clearRetransmuteCaches();
+            for (const name of names) {
+                engine.itemDetails[hridOf(name)] = {
+                    alchemyDetail: {
+                        transmuteSuccessRate: 0.5,
+                        transmuteDropTable: names.map((drop) => ({ ...row(drop, 0.05 + random() * 0.2), maxCount: 3 })),
+                    },
+                };
+                engine.sells[hridOf(name)] = Math.round(random() ** 3 * 100_000);
+                engine.terms[hridOf(name)] = terms({
+                    actionsPerHour: 500 + Math.round(random() * 1000),
+                    coinCost: Math.round(random() * 2000),
+                    successRate: 0.3 + random() * 0.3,
+                    bulkMultiplier: 1 + Math.floor(random() * 3),
+                });
+            }
+            const goldRate = Math.round(random() * 4_000_000) + 1;
+            const buyPrice = engine.sells[hridOf('root')] + 500;
+            const table = engine.itemDetails[hridOf('root')].alchemyDetail.transmuteDropTable;
+            // What the calculator says: every output sold, a returned copy credited at the buy price
+            const made = table.reduce(
+                (sum, drop) =>
+                    sum +
+                    drop.dropRate * 2 * (drop.itemHrid === hridOf('root') ? buyPrice : engine.sells[drop.itemHrid]),
+                0
+            );
+            const perHour = 800 * (0.5 * made - buyPrice);
+            const data = plainFor('root', {
+                actionsPerHour: 800,
+                requirementCosts: [{ itemHrid: hridOf('root'), count: 1, price: buyPrice }],
+                profitPerHour: perHour,
+            });
+
+            // Every choice of books to retransmute, and whether the first attempts' returned copies go with them
+            let best = -Infinity;
+            for (let mask = 0; mask < 32; mask += 1) {
+                const goes = (hrid) => Boolean(mask & (1 << names.indexOf(hrid.split('/').pop())));
+                const returnsGo = Boolean(mask & 16);
+                if (returnsGo && !goes(hridOf('root'))) continue;
+                let earned = perHour;
+                let hours = 1;
+                let moving = new Map();
+                for (const drop of table) {
+                    if (drop.itemHrid === hridOf('root') && !returnsGo) continue;
+                    if (!goes(drop.itemHrid)) continue;
+                    const units = 800 * 0.5 * drop.dropRate * 2;
+                    const credited = drop.itemHrid === hridOf('root') ? buyPrice : engine.sells[drop.itemHrid];
+                    moving.set(drop.itemHrid, units);
+                    earned -= units * credited;
+                }
+                for (let pass = 0; pass < 400 && moving.size > 0; pass += 1) {
+                    const next = new Map();
+                    for (const [hrid, units] of moving) {
+                        const { bulkMultiplier, actionsPerHour, coinCost, successRate } = engine.terms[hrid];
+                        const attempts = units / bulkMultiplier;
+                        hours += attempts / actionsPerHour;
+                        earned -= attempts * coinCost;
+                        for (const drop of engine.itemDetails[hrid].alchemyDetail.transmuteDropTable) {
+                            const out = units * successRate * drop.dropRate * 2;
+                            if (goes(drop.itemHrid)) next.set(drop.itemHrid, (next.get(drop.itemHrid) || 0) + out);
+                            else earned += out * engine.sells[drop.itemHrid];
+                        }
+                    }
+                    moving = next;
+                }
+                best = Math.max(best, earned / hours);
+            }
+
+            const plan = retransmuteClockPlan(data, {}, { goldRate });
+            expect(plan.status).toBe('ok');
+            expect(plan.clockPerHour).toBeGreaterThanOrEqual(perHour - 1e-6 * Math.abs(perHour) - 1e-3);
+            expect(plan.clockPerHour).toBeLessThanOrEqual(best + Math.abs(best) * 1e-5 + 1);
+            if (best >= goldRate) {
+                expect(plan.clockPerHour).toBeCloseTo(best, -2 - Math.floor(Math.log10(Math.max(best, 1e6) / 1e6)));
+                if (plan.differs) lifted += 1;
+            }
+        }
+        expect(lifted).toBeGreaterThan(20);
+    });
+
+    test('settles in a few rounds, well inside the bound', () => {
+        const data = rootOf(
+            Array.from({ length: 12 }, (_, i) => ({ name: `s${i}`, rate: 0.08, gain: 10_000 * 1.12 ** i })),
+            10_000_000
+        );
+        engine.termsCalls = [];
+        const plan = retransmuteClockPlan(data);
+        // The terms are read once whatever the rounds
+        expect(engine.termsCalls).toHaveLength(12);
+        const settled = retransmuteClockPlan(data, {}, { goldRate: plan.clockPerHour });
+        expect(settled.clockPerHour).toBeCloseTo(plan.clockPerHour, 0);
+        expect(MAX_RATE_ROUNDS).toBeGreaterThanOrEqual(12);
     });
 });

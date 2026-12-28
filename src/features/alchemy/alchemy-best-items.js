@@ -87,7 +87,7 @@ import { decomposeChain, clearDecomposeChainCaches, describeChainPricing } from 
 import {
     RETRANSMUTE_SETTING,
     retransmutePlanSells,
-    retransmuteValue,
+    retransmuteClockPlan,
     clearRetransmuteCaches,
     describeRetransmutePolicy,
     retransmuteGoldRate,
@@ -985,22 +985,22 @@ class AlchemyBestItems {
     }
 
     /**
-     * A Transmute row with its profit counted with retransmuting, where that adds anything. `profitData` stays the
-     * calculator's plain result. A row with no such figure (no gold rate, nothing worth transmuting again) is kept as is.
+     * A Transmute row with its profit counted with retransmuting, per hour of the clock, where that adds anything.
+     * `retransmute` is the plan that figure belongs to; `profitData` stays the calculator's plain result. A row with no such figure (no gold rate, nothing worth transmuting again) is kept as is.
      * @param {Object} row - A ranking row
      * @returns {Object}
      */
     withRetransmute(row) {
         let outcome = null;
         try {
-            outcome = row.profitData ? retransmuteValue(row.profitData) : null;
+            outcome = row.profitData ? retransmuteClockPlan(row.profitData) : null;
         } catch (error) {
             console.error('[AlchemyBestItems] The retransmute figure failed:', error);
         }
-        if (outcome?.status !== 'ok' || !outcome.differs || !Number.isFinite(outcome.adjustedPerHour)) return row;
+        if (outcome?.status !== 'ok' || !outcome.differs || !Number.isFinite(outcome.clockPerHour)) return row;
         return {
             ...row,
-            profitPerHour: outcome.adjustedPerHour,
+            profitPerHour: outcome.clockPerHour,
             plainProfitPerHour: row.profitPerHour,
             retransmute: outcome,
         };
@@ -1028,13 +1028,17 @@ class AlchemyBestItems {
 
     /**
      * What a row sells per hour, for the volume cap. With retransmuting, what the whole plan ends up selling over the
-     * hour of first attempts and the extra attempts' own time.
+     * hour of first attempts and the extra attempts' own time, its earnings by the clock hour as Profit/hr is.
      * @param {Object} entry - A ranking row
      * @returns {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour: number}>}
      */
     rowSells(entry) {
         if (!entry.retransmute) return sellsFromProfitData(entry.profitData);
-        return retransmutePlanSells(entry.profitData, entry.retransmute);
+        const hours = 1 + entry.retransmute.extraHours;
+        return retransmutePlanSells(entry.profitData, entry.retransmute).map((sold) => ({
+            ...sold,
+            revenuePerHour: sold.revenuePerHour / hours,
+        }));
     }
 
     /**
@@ -2679,8 +2683,9 @@ class AlchemyBestItems {
         const retransmuteLabel = document.createElement('label');
         retransmuteLabel.setAttribute('data-mwi-include-retransmute-label', 'true');
         retransmuteLabel.title =
-            'Profit/hr counts transmuting the outputs again where that beats selling them, with the time of each extra ' +
-            'attempt charged at your gold rate (Settings). The Volume cap applies to it as to every other figure here.';
+            'Profit/hr counts transmuting the outputs again where that beats both selling them and your gold rate ' +
+            '(Settings), the time of each extra attempt included in the hour. The Volume cap applies to it as to every ' +
+            'other figure here.';
         retransmuteLabel.style.cssText = shopLabel.style.cssText;
         const retransmuteBox = document.createElement('input');
         retransmuteBox.type = 'checkbox';

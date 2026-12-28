@@ -231,6 +231,19 @@ describe('live-check.sh', { timeout: 120_000 }, () => {
         expect(live('pr/x --show').status).toBe(1);
     });
 
+    it('refuses to reuse a check when merging main conflicted in the code', () => {
+        branchWith({ 'src/a.js': edited() });
+        expect(live('pr/x "opened the panel on the test server"').status).toBe(0);
+        ok('git switch -q main');
+        commit('fix: same file', { 'src/a.js': 'export const other = 1;\n' });
+        ok('git push -q origin main && git switch -q pr/x');
+        expect(sh('git merge -q --no-edit main').status).not.toBe(0);
+        commit('merge', { 'src/a.js': 'export const both = 1;\n' });
+        const shown = live('pr/x --show');
+        expect(shown.stdout).toContain('no in-game check is recorded');
+        expect(shown.status).toBe(1);
+    });
+
     it('asks nothing of a branch that changes nothing in the game, and takes a reason when it cannot be checked', () => {
         branchWith({ 'scripts/tool.sh': 'true\n', 'src/a.test.js': 'export {};\n' }, 'pr/tool');
         expect(live('pr/tool --show').stdout).toContain('changes nothing in the game');

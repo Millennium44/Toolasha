@@ -2983,6 +2983,20 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
                 expect(modal.querySelector('.mwi-shrine-suggest-body .mwi-shrine-spend-mode')).not.toBeNull();
             });
 
+            test('the planner is drawn in the colors of the game, none of its old purple left', () => {
+                const modal = openModal();
+                modal.querySelector('.mwi-shrine-planner input[type="number"]').value = '2';
+                modal.querySelector('.mwi-shrine-planner input[type="number"]').dispatchEvent(new Event('input'));
+                const planner = modal.querySelector('.mwi-shrine-planner');
+
+                expect(modeButton(modal, 'auto').style.background).toContain('--color-primary');
+                expect(modeButton(modal, 'gold').style.background).toContain('--color-space-800');
+                expect(planner.querySelector('.mwi-shrine-next-buys').style.background).toContain(
+                    '--color-midnight-500'
+                );
+                expect(planner.outerHTML).not.toMatch(/c4b5fd|196, ?181, ?253|6b7280|9ca3af|4b5563|linear-gradient/);
+            });
+
             test('a legacy plan with no saved mode is auto', async () => {
                 game.storage['settings:guildShrinePlan_char1'] = { targets: { [TEMPO]: 4 }, collapsed: false };
                 const modal = await reopenFromStorage();
