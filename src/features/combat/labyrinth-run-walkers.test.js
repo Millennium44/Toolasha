@@ -751,6 +751,59 @@ describe('nextStep against recorded presses', () => {
     });
 });
 
+describe('nextStep on the recorded floors with the route choice left at its default', () => {
+    // The presses were recorded when Path took the route that uncovers more, so the default is not held to them
+    // press by press. It is held to what it promises beside that route
+
+    test('at every press its route opens no fewer chests, for no more shrouds and no more torches', () => {
+        /** What the route drawn afresh on this state collects and still has to spend */
+        const costOf = (state, settings) => {
+            const { order, shrouds } = nextStep({ ...state, notes: null }, settings).notes.route ?? {};
+            if (!order) return null;
+            const open = order.filter((idx) => idx !== 0 && !state.cells[idx].cleared);
+            return {
+                chests: open.filter((idx) => state.cells[idx].kind === 'treasure').length,
+                shrouds: shrouds.length,
+                torches: open.filter((idx) => !shrouds.includes(idx) && idx !== state.queue[0]).length,
+            };
+        };
+        const seen = { plans: 0, fewerTorches: 0 };
+        for (const walk of WALKS) {
+            replayWalk(walk, (state, settings) => {
+                const { pathTieBreak, ...rest } = settings;
+                expect(pathTieBreak).toBe('reveals');
+                const [usual, own] = [costOf(state, settings), costOf(state, rest)];
+                expect(own === null).toBe(usual === null);
+                if (own) {
+                    expect(own.chests).toBeGreaterThanOrEqual(usual.chests);
+                    expect(own.shrouds).toBeLessThanOrEqual(usual.shrouds);
+                    seen.plans++;
+                    // Torches compare between equal chests: on run a, with 6 torches, it opens one more
+                    if (own.chests === usual.chests) {
+                        expect(own.torches).toBeLessThanOrEqual(usual.torches);
+                        if (own.torches < usual.torches) seen.fewerTorches++;
+                    }
+                }
+                return nextStep(state, settings);
+            });
+        }
+        expect(seen.plans).toBeGreaterThan(100);
+        expect(seen.fewerTorches).toBeGreaterThan(0);
+    });
+
+    test('it presses something else only on the three floors where its route is another one', () => {
+        const byDefault = (state, { pathTieBreak: _recorded, ...settings }) => nextStep(state, settings);
+        const other = WALKS.flatMap((walk) => replayWalk(walk, byDefault)).filter(({ same }) => !same);
+        expect([...new Set(other.map(({ walk, floor }) => `${walk} F${floor}`))]).toEqual([
+            'run a F11',
+            'run c F1',
+            'run c F2',
+        ]);
+        // It has a room to enter there, and never stands still
+        expect(new Set(other.map(({ said }) => said.action))).toEqual(new Set(['enter']));
+    });
+});
+
 describe('nextStep skipping beacons', () => {
     const runs = [0, 1, 1].map((shrouds, i) => ({
         key: String(9 - i),
