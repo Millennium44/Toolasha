@@ -962,6 +962,34 @@ describe('the kept answer', () => {
         await vi.waitFor(() => expect(line('stale')).toContain(said));
     });
 
+    test('says so when a piece it counted as owned, or its food, is gone; what is to be bought is not missing', async () => {
+        world.xp = { 'ring_b+4': 5000, cake: 2000 };
+        const bag = [row('ring_b', 4), row('cake', 0, 5)];
+        become({ bag });
+        await openPanel();
+        setBudget('', 'xp');
+        await search();
+        expect(lines('change').join()).toMatch(/Ring B \+4 \(you have it\).*Cake/);
+        expect(line('stale')).toBeNull();
+        // Another level is not the piece; a listed copy is not held
+        dataManager.characterItems = [
+            ...dataManager.characterItems.filter((held) => !bag.includes(held)),
+            row('ring_b', 3),
+            { ...row('ring_b', 4), itemLocationHrid: '/item_locations/marketplace' },
+            { ...row('cake', 0, 5), itemLocationHrid: '/item_locations/marketplace' },
+        ];
+        section().onShow();
+        expect(line('stale')).toBe('You no longer have Ring B +4, Cake. Search again.');
+
+        become();
+        list('ring_b', 4, 300);
+        setBudget('500', 'xp');
+        pick('mode', 'budget');
+        await search();
+        expect(lines('change')).toContain('Ring: Ring A → Ring B +4 (buy for 300)');
+        expect(line('stale')).toBeNull();
+    });
+
     test('prices fetched again the same day are not another day', async () => {
         await findOne();
         io.fetchedAt += 3600e3;

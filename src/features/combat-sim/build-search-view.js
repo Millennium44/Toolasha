@@ -356,6 +356,44 @@ export function notYours(base) {
     return missing;
 }
 
+/**
+ * Gear, food and coffee an answer counted as owned and the character no longer has: sold, listed or used up since.
+ * What it names as bought is not theirs yet, and is left out.
+ * @param {Object} record - A kept answer
+ * @returns {string[]} In words
+ */
+export function noLongerHeld({ mode, base, build, bought }) {
+    const held = dataManager.getInventory?.();
+    if (!Array.isArray(held)) return [];
+    const wanted = new Map();
+    for (const piece of Object.values(build.equipment || {})) {
+        if (!piece?.hrid) continue;
+        const key = `${piece.hrid}@${piece.enhancementLevel || 0}`;
+        wanted.set(key, { piece, count: (wanted.get(key)?.count || 0) + 1 });
+    }
+    const missing = [];
+    for (const { piece, count } of wanted.values()) {
+        const level = piece.enhancementLevel || 0;
+        const line = bought.find((entry) => entry.hrid === piece.hrid && entry.level === level);
+        const buys = line ? line.count || 1 : 0;
+        const copies = heldCopies(piece.hrid, held)
+            .filter((copy) => copy.level === level)
+            .reduce((sum, copy) => sum + copy.weight, 0);
+        if (copies < count - buys) missing.push(pieceText(piece));
+    }
+    // Up to budget, food and coffee may be bought as they are used, and are priced so
+    return mode === 'owned' ? missing.concat(goneFromBar(base, build, held)) : missing;
+}
+
+/** New food and coffee of a build the character holds none of */
+function goneFromBar(base, build, held) {
+    const bar = ({ food, drinks }) => [...(food || []), ...(drinks || [])].map((e) => e?.hrid).filter(Boolean);
+    const had = new Set(bar(base));
+    return [...new Set(bar(build))]
+        .filter((hrid) => !had.has(hrid) && !heldCopies(hrid, held).length)
+        .map((hrid) => itemName(hrid));
+}
+
 /** The other combat loadouts as the move list wants them: a spare copy one of them wears is not free */
 function otherCombatLoadouts(store, { id, name }, data) {
     const wornNow = (saved) => (id ? String(saved.id) === String(id) : Boolean(name) && saved.name === name);
@@ -926,6 +964,12 @@ export class BestBuildSection {
         if (!same && !loaded) {
             stale.push('Your gear, levels, food or abilities on Configure changed since this search. Search again.');
         }
+        // A plan up to a budget can hold pieces still to be enhanced, which are nobody's yet
+        const gone =
+            record.shown === 'search' || (record.shown === 'plan' && record.mode === 'owned')
+                ? noLongerHeld(record)
+                : [];
+        if (gone.length) stale.push(`You no longer have ${names(gone)}. Search again.`);
         if (stamp.day !== record.stamp.day) stale.push('Prices are from another day than this search. Search again.');
         else if (stamp.pricing !== record.stamp.pricing) {
             stale.push('Your pricing mode changed since this search. Search again.');
