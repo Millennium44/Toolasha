@@ -395,6 +395,8 @@ describe('calculateSimRevenue estimated running costs (#1293)', () => {
             expect(first.unpricedConsumables).toEqual([]);
             expect(first.estimatedConsumables).toEqual(['/items/wisdom_coffee']);
             expect(first.estimatedRates).toEqual({ '/items/wisdom_coffee': 6 / HOURS });
+            const coffee = first.consumableEntries.find(({ countPerHour }) => countPerHour > 0);
+            expect(first.estimatedCosts).toEqual({ '/items/wisdom_coffee': coffee.totalCost });
             // The flag is held with the cached price: a book appearing mid-analysis does not unmark a later result
             mocks.estimated = new Set();
             const later = calculateSimRevenue(simResult, gameData, 'player1', HOURS, { priceCache: cache });
@@ -616,6 +618,8 @@ describe('calculateSimRevenue dungeon keys costed from estimated materials', () 
         expect(revenue.estimatedConsumables).toEqual([CHEST_KEY]);
         // 10 completions over HOURS, one chest key per chest at 0.2 chests per completion
         expect(revenue.estimatedRates[CHEST_KEY]).toBeCloseTo(0.2, 6);
+        // The entry key is the other half of the key cost, at a price of its own
+        expect(revenue.estimatedCosts).toEqual({ [CHEST_KEY]: 0.2 * 1000 });
         expect(revenue.keyCostPerHour).toBeCloseTo(0.2 * 2000, 6);
         expect(revenue.unpricedKeys).toEqual([]);
     });

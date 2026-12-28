@@ -270,6 +270,8 @@ const utilsExternalGlobals = new Map([
     // last won. The stateless ones are here for weight: the combat and ui
     // bundles both sit near the bundle-size ceiling.
     [normalize(join(__dirname, 'src/utils/action-context.js')), 'Toolasha.Utils.actionContext'],
+    // The account reading of the roadmap (actions) and of the combat route (simui)
+    [normalize(join(__dirname, 'src/utils/account-state.js')), 'Toolasha.Utils.accountState'],
     [normalize(join(__dirname, 'src/utils/craft-start-eligibility.js')), 'Toolasha.Utils.craftStartEligibility'],
     [normalize(join(__dirname, 'src/utils/adoption-consent.js')), 'Toolasha.Utils.adoptionConsent'],
     [normalize(join(__dirname, 'src/utils/alchemy-fees.js')), 'Toolasha.Utils.alchemyFees'],
@@ -454,6 +456,10 @@ export const simUiCrossingGlobals = new Map(
         ['src/features/guild/guild-token-value.js', 'guildTokenValue'],
         ['src/features/combat/labyrinth-formulas.js', 'labyrinthFormulas'],
         ['src/features/combat-sim/all-zones-runner.js', 'allZonesRunner'],
+        ['src/features/combat-sim/engine/extra-buffs.js', 'extraBuffs'],
+        ['src/features/combat-sim/engine/sim-result.js', 'simResult'],
+        ['src/features/combat-sim/same-fight.js', 'sameFight'],
+        ['src/utils/loadout-equipment.js', 'loadoutEquipment'],
         ['src/features/combat-sim/upgrade-fold.js', 'upgradeFold'],
         ['src/features/combat-sim/early-stop.js', 'earlyStop'],
         ['src/features/combat-sim/trigger-tuning.js', 'triggerTuning'],

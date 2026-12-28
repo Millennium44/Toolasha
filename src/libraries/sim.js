@@ -51,6 +51,10 @@ import * as guildTokenValue from '../features/guild/guild-token-value.js';
 import * as labyrinthFormulas from '../features/combat/labyrinth-formulas.js';
 import * as allZonesRunner from '../features/combat-sim/all-zones-runner.js';
 import * as upgradeFold from '../features/combat-sim/upgrade-fold.js';
+import * as extraBuffs from '../features/combat-sim/engine/extra-buffs.js';
+import * as simResult from '../features/combat-sim/engine/sim-result.js';
+import * as sameFight from '../features/combat-sim/same-fight.js';
+import * as loadoutEquipment from '../utils/loadout-equipment.js';
 import * as earlyStop from '../features/combat-sim/early-stop.js';
 import * as yieldToBrowser from '../utils/yield-to-browser.js';
 import * as triggerTuning from '../features/combat-sim/trigger-tuning.js';
@@ -110,6 +114,10 @@ toolashaRoot.Sim = {
     labyrinthFormulas,
     allZonesRunner,
     upgradeFold,
+    extraBuffs,
+    simResult,
+    sameFight,
+    loadoutEquipment,
     earlyStop,
     yieldToBrowser,
     triggerTuning,

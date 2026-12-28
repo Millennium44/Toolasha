@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Route tab in the Combat Sim
+
+Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
+
 ### Roadmap in the Goal Planner
 
 A new Roadmap view in the Goal Planner (also in Ctrl+K) says which gear and house rooms to buy next so your net worth grows most over 30 days, for milking, foraging and woodcutting. It says how far ahead of carrying on that ends and what it could not count. It only suggests and buys nothing.

@@ -14,9 +14,11 @@
  * calculators read those buffs from the live character, on every call. {@link ambientKey} tells a long run that they
  * moved under it. Keys this module does not know are carried along untouched.
  *
- * Fighting needs more than is here. Whoever adds the `combat` block captures in it the raw talisman records (`ambient`
- * has their summed bonuses only), the slot each drink sits in (`drinks` is closed up), token upgrades and shrine levels,
- * and checks the fighter built from it against the sim's own player DTO with the loadout applied, not the worn one.
+ * `combat` holds what a fighter needs and the rest of the state does not have. It comes from the default combat loadout,
+ * or from what is worn and slotted when there is none or a fight is running. Gear, levels, rooms and buffs are not
+ * repeated in it: the fighter takes those from the combat kit, `skills`, `houseRooms` and `ambient`, so a purchase or a
+ * level reaches it. `playerDtoFromState` (features/combat-sim/state-player-dto.js) turns a state into the sim's player.
+ * No plan step writes `combat`.
  *
  * @typedef {{itemHrid: string, enhancementLevel: number}} Piece
  *
@@ -46,6 +48,21 @@
  *   `actionTypes` null: all of them. `buffs`: what it adds, `{typeHrid, flatBoost, ratioBoost?}`
  * @property {{hoursPerDay: number, shares: Object<string, number>}} schedule - No shares until a plan sets them
  * @property {{value: number, low: number, high: number, from: string}} otherIncomePerDay
+ * @property {Combat} [combat] - Absent on a state built by hand
+ *
+ * @typedef {{hrid: string, triggers: Array<Object>|null}} Slotted - `triggers` null: none set, the game's default
+ *
+ * @typedef {Object} Combat
+ * @property {string} from - 'loadout:12' or 'worn'
+ * @property {Array<(Slotted & {level: number})|null>} abilities - Five slots: the special first, then the rest in order
+ * @property {Array<Slotted|null>} food - Three slots, by position
+ * @property {Array<Slotted|null>} drinks - Three slots, by position, in stock or not
+ * @property {Array<Object>} talismans - The slotted talisman records, as sent
+ * @property {Object<string, number>} tokenUpgrades - Labyrinth token upgrades
+ * @property {Object<string, number>} shrineLevels - Every guild shrine buff bought, 0 included
+ * @property {boolean} mooPass
+ * @property {string[]} taskMonsterHrids - What the combat tasks at `takenAt` name
+ * @property {Object<string, number>} taskMonsterRemaining - Kills each still asked for
  *
  * @typedef {Object} Purchase
  * @property {string} id
@@ -85,6 +102,7 @@ import {
     BELT_LOCATION,
     computeLoadoutTalismanBonuses,
     isEmptyTalismanBonuses,
+    resolveLoadoutTalismans,
     talismanBonusesOf,
     talismanIdsAfterLoadout,
 } from './talisman-bonuses.js';
@@ -95,6 +113,9 @@ const COMBAT = '/action_types/combat';
 const TOTAL_LEVEL = '/skills/total_level';
 const COMBAT_SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
 const DRINK_SLOTS = 3;
+const FOOD_SLOTS = 3;
+/** The special's slot and four more */
+const ABILITY_SLOTS = 5;
 const HOUR_MS = 3_600_000;
 /** Coins earned hour by hour carry floating-point dust; a shortfall this small is not one */
 const COIN_DUST = 1e-6;
@@ -239,6 +260,13 @@ function readLoadoutPieces(loadouts, characterId, kits, itemDetailMap) {
     return out;
 }
 
+/** The combat loadout the game's Start picker takes, as `[id, loadout]`; an All Skills one never fights */
+const defaultCombatLoadout = (loadouts, characterId) =>
+    Object.entries(loadouts || {}).findLast(
+        ([, loadout]) =>
+            loadout?.name && loadout.isDefault && loadout.actionTypeHrid === COMBAT && ownedBy(loadout, characterId)
+    );
+
 /** Whether a wire loadout is this character's; one that does not say is */
 const ownedBy = (loadout, characterId) => !loadout.characterID || String(loadout.characterID) === String(characterId);
 
@@ -348,6 +376,84 @@ function readAmbient(input, clientData) {
 }
 
 /**
+ * The `combat` block. The rules are the Combat Sim's own (`buildPlayerDTO`, `applyLoadoutSnapshotToDTO`): a loadout's
+ * abilities, food, drinks and triggers replace the slotted ones whole, blanks included.
+ * @param {Object} input - See {@link buildState}; `fight` is `[id, wire loadout]`, or nothing for what is slotted
+ * @param {Object} clientData
+ * @returns {Object} Holds nothing of `input` by reference
+ */
+function readCombat(input, clientData) {
+    const [id, loadout] = input.fight ?? [];
+    const triggers = loadout
+        ? { ...loadout.abilityCombatTriggersMap, ...loadout.consumableCombatTriggersMap }
+        : { ...input.abilityTriggers, ...input.consumableTriggers };
+    const triggersOf = (hrid) =>
+        Array.isArray(triggers[hrid])
+            ? triggers[hrid].map(({ dependencyHrid, conditionHrid, comparatorHrid, value }) => ({
+                  dependencyHrid,
+                  conditionHrid,
+                  comparatorHrid,
+                  value: value || 0,
+              }))
+            : null;
+    const slots = (count, hridAt) =>
+        Array.from({ length: count }, (_, index) => {
+            const hrid = hridAt(index);
+            return hrid ? { hrid, triggers: triggersOf(hrid) } : null;
+        });
+
+    // A loadout names its abilities; their levels are the ones learned now
+    const learned = new Map((input.learned || []).map((row) => [row?.abilityHrid, row?.level]));
+    const equipped = loadout
+        ? Object.values(loadout.abilityMap || {}).map((abilityHrid) => ({
+              abilityHrid,
+              level: learned.get(abilityHrid),
+          }))
+        : input.equipped || [];
+    const abilities = Array(ABILITY_SLOTS).fill(null);
+    let next = 1;
+    for (const ability of equipped) {
+        const hrid = ability?.abilityHrid;
+        if (!hrid) continue;
+        const entry = { hrid, level: ability.level || 1, triggers: triggersOf(hrid) };
+        if (clientData.abilityDetailMap?.[hrid]?.isSpecialAbility) abilities[0] = entry;
+        else if (next < ABILITY_SLOTS) abilities[next++] = entry;
+    }
+
+    const owned = input.talismans || [];
+    const slotted = owned
+        .filter((row) => Number.isInteger(row?.slotIndex) && row.slotIndex >= 1)
+        .sort((a, b) => a.slotIndex - b.slotIndex);
+    const talismans = loadout
+        ? resolveLoadoutTalismans(talismanIdsAfterLoadout(loadout.talismanIdMap, slotted), owned)
+        : slotted;
+
+    const info = input.characterInfo || {};
+    const token = (field) => Math.max(0, Math.floor(Number(info[field]) || 0));
+
+    return {
+        from: loadout ? `loadout:${id}` : 'worn',
+        abilities,
+        food: slots(FOOD_SLOTS, (i) => (loadout ? loadout.foodItemHrids?.[i] : input.foodSlots?.[i]?.itemHrid)),
+        drinks: slots(DRINK_SLOTS, (i) => (loadout ? loadout.drinkItemHrids?.[i] : input.drinkSlots?.[i]?.itemHrid)),
+        talismans: structuredClone(talismans),
+        tokenUpgrades: {
+            speed: token('labyrinthSkillActionSpeedLevel'),
+            efficiency: token('labyrinthSkillingEfficiencyLevel'),
+            success: token('labyrinthSkillingSuccessLevel'),
+            doubleProgress: token('labyrinthSkillingDoubleProgressLevel'),
+            experience: token('labyrinthExperienceLevel'),
+        },
+        shrineLevels: Object.fromEntries(
+            Object.keys(clientData.guildBuffDetailMap || {}).map((hrid) => [hrid, input.shrineLevel(hrid) || 0])
+        ),
+        mooPass: Array.isArray(input.mooPassBuffs) && input.mooPassBuffs.length > 0,
+        taskMonsterHrids: [...(input.taskMonsterHrids || [])],
+        taskMonsterRemaining: { ...input.taskMonsterRemaining },
+    };
+}
+
+/**
  * The state, from what either reader found. Copies every value out of `input`.
  * @param {Object} input
  * @param {Object} clientData - `initClientData`
@@ -391,6 +497,7 @@ function buildState(input, clientData) {
         ambient: { ...readAmbient(input, clientData), talismanBonuses },
         schedule: { hoursPerDay: 24, shares: {} },
         otherIncomePerDay: { value: 0, low: 0, high: 0, from: 'none' },
+        combat: readCombat(input, clientData),
     });
 }
 
@@ -416,6 +523,9 @@ export function captureAccountState() {
     if (data.character?.id != null && String(data.character.id) !== String(characterId)) return null;
 
     const store = loadoutSnapshot() || bundledLoadoutSnapshot;
+    // A running fight is on what is worn and slotted now; with loadouts turned off the store has none
+    const fights =
+        !describeActionContextSource(COMBAT).key.startsWith('running:') && store.getSnapshotInfoForSkill?.(COMBAT);
     return buildState(
         {
             takenAt: Date.now(),
@@ -448,6 +558,18 @@ export function captureAccountState() {
             mooPassBuffs: data.mooPassBuffs,
             // The server's clock onto this device's, which `takenAt` is on
             toLocal: localTimeOf,
+            fight: fights ? defaultCombatLoadout(data.characterLoadoutMap, characterId) : undefined,
+            foodSlots: data.actionTypeFoodSlotsMap?.[COMBAT],
+            drinkSlots: data.actionTypeDrinkSlotsMap?.[COMBAT],
+            equipped: dataManager.getEquippedAbilities(),
+            learned: data.characterAbilities,
+            abilityTriggers: data.abilityCombatTriggersMap,
+            consumableTriggers: data.consumableCombatTriggersMap,
+            talismans: dataManager.getCharacterTalismans(),
+            characterInfo: data.characterInfo,
+            shrineLevel: (hrid) => dataManager.getCharacterGuildBuffLevel(hrid),
+            taskMonsterHrids: dataManager.getActiveTaskMonsterHrids(),
+            taskMonsterRemaining: dataManager.getActiveTaskMonsterRemaining(),
         },
         clientData
     );
@@ -518,6 +640,7 @@ export function stateFromWire(
         const named = (loadout?.drinkItemHrids || []).filter(Boolean).map((itemHrid) => ({ itemHrid }));
         const drinks = named.length ? named : data.actionTypeDrinkSlotsMap?.[actionType] || [];
         return {
+            fight: actionType === COMBAT && loadout ? [id, loadout] : undefined,
             equipment: pieces.length
                 ? withTalismans(overlayLoadoutOnWorn(worn, pieces, clientData.itemDetailMap), loadout.talismanIdMap)
                 : worn,
@@ -532,6 +655,9 @@ export function stateFromWire(
             from: pieces.length ? `loadout:${id}` : 'worn',
         };
     };
+
+    // Data manager's own two task readers, over this message's rows
+    const tasks = { characterQuests: data.characterQuests };
 
     return buildState(
         {
@@ -554,6 +680,18 @@ export function stateFromWire(
             mooPassExpireTime: data.characterInfo?.mooPassExpireTime,
             mooPassBuffs: data.mooPassBuffs,
             toLocal: (ms) => ms,
+            fight: contextOf(COMBAT).fight,
+            foodSlots: data.actionTypeFoodSlotsMap?.[COMBAT],
+            drinkSlots: data.actionTypeDrinkSlotsMap?.[COMBAT],
+            equipped: data.combatUnit?.combatAbilities,
+            learned: data.characterAbilities,
+            abilityTriggers: data.abilityCombatTriggersMap,
+            consumableTriggers: data.consumableCombatTriggersMap,
+            talismans: data.characterTalismans,
+            characterInfo: data.characterInfo,
+            shrineLevel: (hrid) => data.characterGuildBuffMap?.[hrid]?.level,
+            taskMonsterHrids: dataManager.getActiveTaskMonsterHrids.call(tasks),
+            taskMonsterRemaining: dataManager.getActiveTaskMonsterRemaining.call(tasks),
         },
         clientData
     );
@@ -894,8 +1032,9 @@ const plannedTypes = (state) =>
 /**
  * What a rate depends on that a plan can change, as text: two states with the same key earn the same. Holds the levels
  * and kits of the action types asked about, every house room, since each one adds to every skill's XP, and the whole
- * `combat` block, if there is one. Coins, the XP inside a level and a tool in another skill's kit are not in it. The
- * character and the time of reading are, because `ambient` is not.
+ * `combat` block, which every state read off a character has. Coins, the XP inside a level and a tool in another skill's
+ * kit are not in it. The character and the time of reading are, because `ambient` is not. A fight's rate needs
+ * `[/action_types/combat]` among the types, for the seven levels and the gear.
  *
  * @param {AccountState} state
  * @param {string[]} [actionTypes] - The scheduled ones when left out, or every one when nothing is scheduled

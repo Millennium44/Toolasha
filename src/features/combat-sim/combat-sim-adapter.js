@@ -2483,8 +2483,9 @@ export function seedSimPriceCache(
  * @returns {{ revenuePerHour: number, costPerHour: number, keyCostPerHour: number, netPerHour: number,
  *             dropEntries: Array, consumableEntries: Array, unpricedDrops: string[], partialDrops: string[],
  *             unpricedConsumables: string[], unpricedKeys: string[], estimatedConsumables: string[],
- *             estimatedRates: Object }} `estimatedConsumables` names the consumables priced from the game's market
- *             value (an empty book), with how many a run uses per hour in `estimatedRates`. `unpricedDrops`,
+ *             estimatedRates: Object, estimatedCosts: Object }} `estimatedConsumables` names the consumables
+ *             priced from the game's market value (an empty book), with how many a run uses per hour in
+ *             `estimatedRates` and what they cost per hour in `estimatedCosts`. `unpricedDrops`,
  *             `unpricedConsumables` and `unpricedKeys` (dungeon keys) name the items nothing could
  *             price — they are counted at zero in the totals, so a drop total that has any is a
  *             floor and a cost total that has any is a lower bound on the cost. `partialDrops` names the
@@ -2545,6 +2546,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
     // Consumables priced from the official market value (an empty book): a figure, but an estimate, not a quote
     const estimatedConsumables = [];
     const estimatedRates = {};
+    const estimatedCosts = {};
     const consumablesUsed = simResult.consumablesUsed?.[playerHrid] || {};
     for (const [itemHrid, count] of Object.entries(consumablesUsed)) {
         const { unitCost, priced, estimated } = held(`buy|${itemHrid}`, () => consumableUnitCost(itemHrid));
@@ -2553,6 +2555,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         if (estimated && count > 0) {
             estimatedConsumables.push(itemHrid);
             estimatedRates[itemHrid] = count / hours;
+            estimatedCosts[itemHrid] = perHour;
         }
         if (unitCost > 0 || priced) {
             // The run's own data names it first: a test-server-rules run can meet an item live has never seen
@@ -2596,6 +2599,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
             ) {
                 estimatedConsumables.push(key.itemHrid);
                 estimatedRates[key.itemHrid] = key.count / hours;
+                estimatedCosts[key.itemHrid] = key.totalCost / hours;
             }
         }
         costPerHour += keyCostPerHour;
@@ -2615,6 +2619,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         unpricedRates,
         estimatedConsumables,
         estimatedRates,
+        estimatedCosts,
     };
 }
 

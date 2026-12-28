@@ -14,6 +14,7 @@ const CALLERS = {
     'features/combat-sim/combat-sim-ui.js': { calls: 1, shown: 1 }, // Simulate: Results, history, baseline, compare
     // The rest read rates off the result and drop it
     'features/combat-sim/food-optimizer.js': { calls: 1, shown: 0 },
+    'features/combat-sim/leveling-route-combat.js': { calls: 1, shown: 0 },
     'features/combat-sim/talisman-belt-run.js': { calls: 1, shown: 0 },
     'features/combat-sim/talisman-line-ranking.js': { calls: 1, shown: 0 },
     'features/combat-sim/trigger-optimizer.js': { calls: 1, shown: 0 },
@@ -26,6 +27,8 @@ const CALLERS = {
 /** Files that hand `runSimulation` on under another name, and none of whose runs is shown in full */
 const HANDED_ON = [
     'features/combat-sim/lab-talisman-rows.js',
+    'features/combat-sim/leveling-route-combat.js',
+    'features/combat-sim/route-stage-rates.js',
     'features/combat-sim/talisman-line-ranking-ui.js',
     'features/combat-sim/upgrade-advisor.js',
     'features/combat-sim/weapon-switch.js',

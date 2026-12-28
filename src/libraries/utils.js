@@ -146,6 +146,9 @@ import * as refinedItemCost from '../utils/refined-item-cost.js';
 // from two or more production bundles, so it must be exported here (and mapped
 // in utilsExternalGlobals) or every bundle silently carries its own copy.
 import * as actionContext from '../utils/action-context.js';
+// The account reading shared by the roadmap (actions) and the combat route (simui). Needs a matching
+// utilsExternalGlobals entry in rollup.config.js.
+import * as accountState from '../utils/account-state.js';
 import * as craftStartEligibility from '../utils/craft-start-eligibility.js';
 import * as adoptionConsent from '../utils/adoption-consent.js';
 import * as alchemyFees from '../utils/alchemy-fees.js';
@@ -342,6 +345,7 @@ toolashaRoot.Utils = {
     keyCost,
     refinedItemCost,
     actionContext,
+    accountState,
     craftStartEligibility,
     adoptionConsent,
     alchemyFees,
