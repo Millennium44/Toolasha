@@ -77,6 +77,8 @@ export const SIM_PHONE_CSS = `
         /* Zone takes a line of its own (label + select); Tier and Hours wrap onto the next, with Add to queue and
            Simulate after them, or together on a line of their own when they do not fit */
         #mwi-csim-zone { flex: 1 1 calc(100% - 60px) !important; }
+        /* Firefox hides that select and draws a button after it, which needs the same line */
+        #mwi-csim-zone + .toolasha-sim-entity-select-button { flex: 1 1 calc(100% - 60px) !important; }
     }
 `;
 

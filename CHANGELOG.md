@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Next to the listed profit, the Decompose, Transmute and Retransmute lines in item tooltips now show what you would make selling straight to buyers, such as "4.0M to buyers". If nobody is buying some of the results, the line says so instead.
 
+### Zone name and history filters fit on a phone
+
+On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
