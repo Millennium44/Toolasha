@@ -208,6 +208,8 @@ export const OWNED_KEY_PREFIXES = [
     // When each setting last changed on the device that changed it, which the
     // automatic sync merge reads (`sync-payload.js` SETTING_STAMPS_PREFIX)
     'settings_changedAt_',
+    // What the account roadmap plans with: days, split, other income, pieces ruled out
+    'roadmapInputs_',
     'known_character_ids',
     'accountCharacterNames',
     // id → {mode, at}: each character's game mode, which the Account panel splits its totals by
