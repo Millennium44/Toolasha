@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue alchemy looks after your catalysts
+
+- When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.
+- A step that uses up a catalyst another step needs goes after it, and says so. Where that cannot work, Queue it asks for a second press.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
