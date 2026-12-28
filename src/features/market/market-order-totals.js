@@ -28,6 +28,9 @@ import { formatKMB } from '../../utils/formatters.js';
 /** Clear space kept between the block and whatever is beside it, in px */
 const GAP = 6;
 
+/** How far the line's box may reach into a row above or below it, in px: the letters do not fill the box */
+const LINE_SLACK = 2;
+
 /** Set on phones while the totals fit on one line; the phone rules in market-mobile-layout.js read it */
 const ONE_LINE_ATTR = 'data-mwi-one-line';
 
@@ -509,8 +512,8 @@ class MarketOrderTotals {
         const line = element.getBoundingClientRect();
         const header = element.closest('[class*="Header_header"]');
         const occupied = occupiedRight(header?.querySelector('[class*="Header_leftHeader"]'), {
-            top: line.top - 1,
-            bottom: line.bottom + 1,
+            top: line.top + LINE_SLACK,
+            bottom: line.bottom - LINE_SLACK,
         });
         const before = info.previousElementSibling?.getBoundingClientRect();
         const limit = Math.max(

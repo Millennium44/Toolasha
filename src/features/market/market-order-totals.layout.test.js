@@ -502,13 +502,14 @@ describe('market order totals - phone', () => {
         expect(oneLine()).toBe(true);
     });
 
-    test('something above the line, however long, is not in its way', async () => {
-        layout.blockTop = 64;
+    test('something above the line, or touching its edge, is not in its way', async () => {
+        // The buffs end at 62. In a fight on a real phone the Flee row overlaps the line's box by 0.2 px
+        layout.blockTop = 60;
         layout.buffsRight = 120;
         await show();
         expect(oneLine()).toBe(true);
 
-        layout.blockTop = 62;
+        layout.blockTop = 59;
         buffsAt(120);
         expectWrapping();
     });

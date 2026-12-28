@@ -29,7 +29,7 @@ On a phone, the Combat Sim zone box in Firefox now takes its own line and shows 
 
 ### Order totals take one line on a phone
 
-Your buy order, sell order and unclaimed coin totals now fit on one line under your gold on a phone, so the top bar is shorter there. They stack as before when the line would cover something.
+Your buy order, sell order and unclaimed coin totals now fit on one line under your gold on a phone, so the top bar is shorter there. They stack as before when something is in the way, such as the queued actions box.
 
 <!-- shipped in 3.109.0 -->
 
