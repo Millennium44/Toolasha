@@ -532,7 +532,8 @@ describe('catalyst picker mark', () => {
         expect(state.events.has('market_item_values_updated')).toBe(false);
         expect(state.events.has('expected_value_initialized')).toBe(false);
         expect(state.bookListeners).toHaveLength(0);
-        expect(state.settingHandlers.size).toBe(0);
+        // market-values.js follows its own setting for as long as the page lives
+        expect([...state.settingHandlers.keys()].filter((key) => key !== 'market_priceChecks')).toEqual([]);
         expect(vi.getTimerCount()).toBe(0);
 
         mark.initialize();

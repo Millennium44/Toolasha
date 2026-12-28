@@ -34,8 +34,9 @@
  *
  *  - What will the game **accept**? Any price. {@link clampToBand} passes everything through.
  *  - What is a quote **believable** as, for valuing? The range also kept a lone listing at a hundred times the
- *    real price out of net worth and profit, so the market file's trades, or the last value, do that job instead: see
- *    {@link holdToTrades}.
+ *    real price out of net worth and profit, so the market file's trades and the last value can do that job instead:
+ *    see {@link holdToTrades}. That is the player's choice, off by default ({@link priceChecksOn}): off, the best
+ *    offers are the prices, and nothing warns or refuses.
  *
  * The map is reached through the game's own `localStorageUtil.getMarketItemValues()`
  * (via dataManager), which decompresses the localStorage blob for us — reading it
@@ -409,6 +410,39 @@ function isFilledObject(value) {
     return Boolean(value) && typeof value === 'object' && Object.keys(value).length > 0;
 }
 
+/** The one switch over every check of a price against the usual one; see {@link priceChecksOn} */
+const PRICE_CHECKS_SETTING = 'market_priceChecks';
+
+/**
+ * Whether the player wants offers checked against the usual price at all, which only happens while the game has its
+ * ranges off. Read here alone, by {@link holdToTrades} and {@link usualPriceBounds}, which every check goes through.
+ * @returns {boolean}
+ */
+function priceChecksOn() {
+    return config.getSetting?.(PRICE_CHECKS_SETTING) === true;
+}
+
+/** What the switch said when prices were last told to follow it */
+let checksFollowed = false;
+
+/**
+ * Reprice everything after the switch: every price reads differently then and no order book says so, as when the
+ * ranges go off or come back.
+ */
+function followPriceChecks() {
+    const before = checksFollowed;
+    checksFollowed = priceChecksOn();
+    // Left out only where checks are off on both sides. While a character's settings are on their way the switch
+    // reads off, so prices worked out in between are wrong for one who has it on, whoever came before
+    if (rangesOff !== true || !(before || checksFollowed)) return;
+    valuesEpoch += 1;
+    rangeStateListener?.({ off: true, at: rangesObservedAt ?? 0, changed: true, observed: false });
+}
+
+config.onSettingChange?.(PRICE_CHECKS_SETTING, followPriceChecks);
+// A character switch brings its own value and fires no change for it
+config.onSettingsLoaded?.(followPriceChecks);
+
 /**
  * Learn from an order book whether the ranges are on.
  *
@@ -509,6 +543,18 @@ function tradedAverage(itemHrid, enhancementLevel) {
 }
 
 /**
+ * What is known of an item's worth beside its order book: the average paid and the game's value, those there are.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {number[]}
+ */
+function knownWorth(itemHrid, enhancementLevel) {
+    return [tradedAverage(itemHrid, enhancementLevel), marketValueFor(itemHrid, enhancementLevel)].filter(
+        (price) => price !== null
+    );
+}
+
+/**
  * Whether two prices are within {@link WIDE_BAND_FACTOR} of each other.
  * @param {number} a - A price above 0
  * @param {number} b - A price above 0
@@ -519,16 +565,18 @@ function near(a, b) {
 }
 
 /**
- * Hold a book's quotes to what the item is worth elsewhere, for valuing while the game's ranges are off.
+ * Hold a book's quotes to what the item is worth elsewhere, for valuing while the game's ranges are off and the
+ * player has price checks on.
  *
- * A side more than {@link WIDE_BAND_FACTOR} away from the average paid in the market file, or from the last known
- * value when too little traded, is pulled to that distance and marked as an estimate: it is no longer a price
- * anyone offered. Two sides that agree get no pass: a few orders can put both at a false price. So a real move
- * past that distance shows late, as a marked estimate, until the next market file has its trades. With neither
- * figure to check against, both sides are left as quoted: a price is never invented.
+ * Two figures say what an item is worth: the average paid in the market file and the last known value. A side more
+ * than {@link WIDE_BAND_FACTOR} outside the span of the two is pulled to that distance and marked as an estimate:
+ * it is no longer a price anyone offered. Neither figure alone may call a real offer false: ten sold into one low buy
+ * offer put the average of an item worth 673K at 44,640 for an hour (live, 2026-12-28), and a value can lag a real
+ * move. Two sides that agree get no pass: a few orders can put both at a false price. With neither figure to check
+ * against, both sides are left as quoted: a price is never invented.
  *
- * Passes both through while the ranges are on or unknown (the band does this job), and for another server's
- * prices. A mark is only ever present when true, so the shape is unchanged for a side that is really on the book.
+ * Passes both through with the checks off, while the ranges are on or unknown (the band does this job), and for
+ * another server's prices. A mark is only ever present when true, so the shape is unchanged for a side that is really on the book.
  * @param {number|null} ask - Best ask, or null
  * @param {number|null} bid - Best bid, or null
  * @param {string} itemHrid - Item HRID
@@ -538,10 +586,12 @@ function near(a, b) {
  */
 export function holdToTrades(ask, bid, itemHrid, enhancementLevel = 0, options = {}) {
     const book = { ask, bid };
-    if (rangesOff !== true || options?.foreign) return book;
-    const usual = tradedAverage(itemHrid, enhancementLevel) ?? marketValueFor(itemHrid, enhancementLevel);
-    if (usual === null) return book;
-    const { min, max } = bandFromValue(usual, enhancementLevel, vendorPriceOf(itemHrid), WIDE_BAND_FACTOR);
+    if (rangesOff !== true || options?.foreign || !priceChecksOn()) return book;
+    const known = knownWorth(itemHrid, enhancementLevel);
+    if (known.length === 0) return book;
+    const around = (worth) => bandFromValue(worth, enhancementLevel, vendorPriceOf(itemHrid), WIDE_BAND_FACTOR);
+    const { min } = around(Math.min(...known));
+    const { max } = around(Math.max(...known));
     const hold = (price) => (price > 0 ? Math.min(Math.max(price, min), max) : price);
     book.ask = hold(ask);
     book.bid = hold(bid);
@@ -588,7 +638,7 @@ function saleDoubt(ask, bid, known) {
 
 /**
  * How far from an item's usual price a sale may go, and whether the player should look twice first, while the
- * ranges are off and the game itself stops nothing.
+ * ranges are off and the game itself stops nothing. Says nothing for a player with price checks off.
  *
  * The usual price is the higher of the average paid and the game's value, since either can be pushed down but a
  * sale made too low cannot be taken back. Two sides of a book that agree prove nothing against them. Only with
@@ -600,15 +650,13 @@ function saleDoubt(ask, bid, known) {
  * @param {number} [enhancementLevel=0] - Enhancement level
  * @returns {{usual: number|null, floor: number, ceiling: number, warning: string|null}|null} The usual price (null
  *   when only the book speaks), the lowest bid and the highest ask that are still usual, and what to tell the player
- *   when the average, the value and the book do not agree or nothing says what is usual; null while the ranges are
- *   on or unknown
+ *   when the average, the value and the book do not agree or nothing says what is usual; null with price checks
+ *   off, and while the ranges are on or unknown
  */
 export function usualPriceBounds(ask, bid, itemHrid, enhancementLevel = 0) {
-    if (rangesOff !== true) return null;
+    if (rangesOff !== true || !priceChecksOn()) return null;
     refreshMarketValues();
-    const known = [tradedAverage(itemHrid, enhancementLevel), marketValueFor(itemHrid, enhancementLevel)].filter(
-        (price) => price !== null
-    );
+    const known = knownWorth(itemHrid, enhancementLevel);
     const warning = SALE_WARNINGS[saleDoubt(ask, bid, known)] ?? null;
     if (known.length > 0) {
         const usual = Math.max(...known);
@@ -692,8 +740,8 @@ export function followedSellPrice(book, enhancementLevel = 0, undercut = false) 
 
 /**
  * What a new sell listing goes in at when the lowest sell offer is too far below the usual price to follow, which
- * only happens while the game has its ranges off, and only for a player who turned on "Skip sell offers far below the
- * usual price". The one place that setting is read, so the hand-opened form and Bulk Sell cannot disagree.
+ * only happens while the game has its ranges off, and only for a player who turned on price checks and, under it, "Skip
+ * sell offers far below the usual price". The one place that setting is read, so the hand-opened form and Bulk Sell cannot disagree.
  *
  * Offers under the usual range are passed over, the player's own included, unless a tight group starts there: at
  * least {@link GROUP_ROWS} listings within 10% of its lowest price, the player's own not counted, is the market
@@ -852,10 +900,10 @@ export function clampToBand(price, itemHrid, enhancementLevel = 0, options = {})
  * pushed band but no value, present sides are clamped and a missing side stays
  * missing.
  *
- * While the game has its ranges off a present side is held to the item's real trades or last value instead
- * ({@link holdToTrades}); a held side is an estimate, and is sourced as one. A missing side is still estimated: at the average paid when the market file has one
- * (the value map may no longer be refreshed), else at the value, and never on the wrong side of the quote that
- * is there.
+ * While the game has its ranges off a present side is taken as it is or, with price checks on, held to the item's
+ * real trades and last value ({@link holdToTrades}); a held side is an estimate, and is sourced as one. A missing side
+ * is still estimated, either way: at the average paid when the market file has one (the value map may no longer be
+ * refreshed), else at the value, and never on the wrong side of the quote that is there.
  *
  * @param {number|null} ask - Raw best ask
  * @param {number|null} bid - Raw best bid

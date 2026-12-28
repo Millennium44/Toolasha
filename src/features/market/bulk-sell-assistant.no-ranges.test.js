@@ -104,6 +104,7 @@ beforeEach(() => {
     settings.market_bulkSellVendorCheck = false;
     settings.fillMarketOrderPrice = true;
     settings.market_autoFillSellStrategy = 'match';
+    settings.market_priceChecks = true;
     settings.market_skipLowSellOffers = false;
     game.listings = [];
     game.lastBooks = null;
@@ -149,6 +150,31 @@ describe('Bulk Sell while the price ranges are off', () => {
         expect(bulkSell._evaluateBook(milkBook()).decision).toMatchObject({ insta: false, price: 84 });
         bulkSell._decideAndOpen(milkBook());
         expect(opened).toEqual(['list:+ New Sell Listing']);
+    });
+
+    test('with price checks off every offer is followed as it is, with no warning, and the skip setting does nothing', () => {
+        settings.market_priceChecks = false;
+        settings.market_skipLowSellOffers = true;
+        settings.market_autoFillSellStrategy = 'undercut';
+        bulkSell.current = { itemHrid: CHEESE, enhancementLevel: 0, count: 50 };
+        arrive(buildOrderBooksNoRanges());
+        setTradedAverageSource(() => 1000);
+        const listed = bulkSell._evaluateBook(
+            book(
+                [
+                    [3, 10],
+                    [990, 10],
+                ],
+                []
+            )
+        ).decision;
+        expect(listed).toMatchObject({ insta: false, price: 3 });
+        expect(listed.warning).toBeUndefined();
+
+        settings.market_bulkSellMinListingValue = 1_000_000;
+        const sold = bulkSell._evaluateBook(book([[1050, 10]], [[2, 1000]])).decision;
+        expect(sold).toMatchObject({ insta: true, price: 2 });
+        expect(sold.warning).toBeUndefined();
     });
 
     test('a bid at a sliver of the usual price is never sold into, and the walk down the book stops above it', () => {
