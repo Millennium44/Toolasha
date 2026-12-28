@@ -135,7 +135,7 @@ const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
 
 // Threat selection needs another living player, and Revive needs a dead ally. None can affect
 // a solo simulation, so spending workers on those candidates can only reproduce the baseline.
-const NO_SOLO_EFFECT_ABILITY_HRIDS = new Set(['/abilities/provoke', '/abilities/taunt', '/abilities/revive']);
+export const NO_SOLO_EFFECT_ABILITY_HRIDS = new Set(['/abilities/provoke', '/abilities/taunt', '/abilities/revive']);
 
 /** Philosopher's accessories are always offered from this enhancement level */
 const PHILO_START_LEVEL = 5;
@@ -269,7 +269,7 @@ function equivalentWeapon(plainHrid, wornRefined, details) {
  * @param {Object} b - Item detail
  * @returns {boolean}
  */
-function sameWeaponElement(a, b) {
+export function sameWeaponElement(a, b) {
     const x = a?.equipmentDetail?.combatStats?.damageType;
     const y = b?.equipmentDetail?.combatStats?.damageType;
     return !x || !y || x === y;
