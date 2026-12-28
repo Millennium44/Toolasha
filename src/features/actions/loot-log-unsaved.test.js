@@ -198,7 +198,19 @@ describe('counting runs', () => {
         game.actions = [action(100, 1), action(101, 2), action(102, 3)];
         emit('actions_updated', {});
         await flush();
-        expect(game.updates).toBe(writes);
+        // One write, to remember what is queued
+        expect(game.updates).toBe(writes + 1);
+        expect(badge()).toBeNull();
+    });
+
+    test('a queued action removed while watching is not a run', async () => {
+        game.actions = [action(100, 1), action(101, 2)];
+        await start();
+        game.actions = [action(100, 1)];
+        emit('actions_updated', {});
+        await flush();
+        lootLogUnsaved.disable();
+        await start();
         expect(badge()).toBeNull();
     });
 
@@ -308,6 +320,35 @@ describe('reloads, characters, other tabs and devices', () => {
         await start();
         expect(badge().textContent).toBe('2');
         expect(badge().title).toMatch(/^At least 2 runs/);
+    });
+
+    test.each([
+        ['on its last action', [action(104, 5)]],
+        ['idle', []],
+    ])('a queue of five that ran with the page closed counts four when reopened %s', async (_name, after) => {
+        game.actions = [1, 2, 3, 4, 5].map((ordinal) => action(99 + ordinal, ordinal));
+        await start();
+        lootLogUnsaved.disable();
+        game.actions = after;
+        vi.setSystemTime(Date.now() + 3_600_000);
+        await start();
+        expect(badge().textContent).toBe('4');
+        game.listeners.get('character_initialized').forEach((fn) => fn({}));
+        await flush();
+        expect(badge().textContent).toBe('4');
+    });
+
+    test('rows stamped ahead of this clock do not later drop a run started after the opening', async () => {
+        await start();
+        const serverAhead = row(100, Date.now(), Date.now() + 30_000);
+        openLog([serverAhead]);
+        await flush();
+        vi.setSystemTime(Date.now() - 55_000);
+        await run(101);
+        game.history = [serverAhead];
+        storageWrite({ storeName: 'lootLogHistory', keys: ['lootLogRec_c1_2026-12-27T10'], origin: 'commit' });
+        await flush();
+        expect(badge().textContent).toBe('1');
     });
 
     test('a reconnect compares the queue again', async () => {

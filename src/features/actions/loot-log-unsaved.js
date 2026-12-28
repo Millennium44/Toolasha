@@ -8,7 +8,8 @@
  *
  * A run starts when the running action's id changes. An action interrupted and resumed keeps its id but starts a new
  * row, so starts are counted, not distinct ids. Runs that began while nothing was listening cannot be seen, so the
- * number is a lower bound and the hover says "at least".
+ * hover says "at least". The queued ids are kept too: one that left the queue while nothing was listening is counted,
+ * since a queue that drained with the page closed would otherwise count as one run or none.
  *
  * The record keeps the start times rather than a number, because another device can prove an opening that happened
  * hours ago (its saved rows arrive by sync): only the starts that log had seen are dropped. It is device-local
@@ -67,6 +68,7 @@ function readRecord(value) {
     return {
         runId: value.runId ?? null,
         runAt: Number(value.runAt) || 0,
+        queue: Array.isArray(value.queue) ? value.queue.map(String) : [],
         starts: value.starts.filter(Number.isFinite),
         savedThrough: Number(value.savedThrough) || 0,
         opened: Boolean(value.opened),
@@ -87,6 +89,7 @@ function mergeRecords(stored, held) {
     return {
         runId: latest.runId,
         runAt: latest.runAt,
+        queue: latest.queue,
         starts: [...new Set([...stored.starts, ...held.starts])]
             .filter((t) => t > savedThrough)
             .sort((a, b) => a - b)
@@ -97,16 +100,31 @@ function mergeRecords(stored, held) {
 }
 
 /**
- * @param {string|null} id - The running action's id, null when idle
- * @param {number} at - Server time it was seen
- * @returns {(record: Object) => Object} Counts a start when the running action changed
+ * @param {{id: string|null, queue: string[]}} now - The running action (null when idle) and every queued id
+ * @param {number} at - Server time they were seen
+ * @param {boolean} unwatched - Nothing was listening since the record was written, so an id that has left the queue
+ *   counts as a run (it ran, or was removed elsewhere: too high is the mild side)
+ * @returns {(record: Object) => Object} Counts the starts
  */
-function noteRunning(id, at) {
+function noteQueue({ id, queue }, at, unwatched) {
     return (record) => {
-        if (id === null || id === record.runId) return record;
-        // Strictly later than everything already there, so a clock that stepped back cannot lose a start
-        const t = Math.max(at, record.savedThrough + 1, (record.starts.at(-1) ?? 0) + 1);
-        return { ...record, runId: id, runAt: at, starts: [...record.starts, t].slice(-GAME_LOG_ROWS) };
+        const switched = id !== null && id !== record.runId;
+        // The one that was running was counted when it started
+        const gone = unwatched ? record.queue.filter((q) => q !== record.runId && !queue.includes(q)).length : 0;
+        if (!switched && queue.join() === record.queue.join()) return record;
+
+        const starts = [...record.starts];
+        for (let i = 0; i < gone + (switched ? 1 : 0); i += 1) {
+            // Strictly later than everything already there, so a clock that stepped back cannot lose a start
+            starts.push(Math.max(at, record.savedThrough + 1, (starts.at(-1) ?? 0) + 1));
+        }
+        return {
+            ...record,
+            runId: switched ? id : record.runId,
+            runAt: at,
+            queue,
+            starts: starts.slice(-GAME_LOG_ROWS),
+        };
     };
 }
 
@@ -139,10 +157,29 @@ export function hoverText(count, opened) {
     );
 }
 
-/** @returns {string|null} The id of the action the game is running */
-function runningId() {
-    const action = runningAction(dataManager.getCurrentActions() || []);
-    return action?.id != null ? String(action.id) : null;
+/** @returns {{id: string|null, queue: string[]}} The id the game is running, and every unfinished queued id */
+function readQueue() {
+    const actions = dataManager.getCurrentActions() || [];
+    const running = runningAction(actions);
+    return {
+        id: running?.id != null ? String(running.id) : null,
+        queue: actions
+            .filter((a) => a && !a.isDone && a.id != null)
+            .map((a) => String(a.id))
+            .sort(),
+    };
+}
+
+/**
+ * @param {Array<Object>} entries - Loot log rows
+ * @returns {number} The latest time any of them carries, 0 for none
+ */
+function newestStamp(entries) {
+    let newest = 0;
+    for (const entry of entries) {
+        newest = Math.max(newest, Date.parse(entry?.endTime) || 0, Date.parse(entry?.startTime) || 0);
+    }
+    return newest;
 }
 
 const lootLogUnsaved = {
@@ -163,6 +200,7 @@ const lootLogUnsaved = {
             key: `${KEY_PREFIX}${charId}`,
             record: null,
             seenId: null,
+            seenQueue: '',
             chain: Promise.resolve(),
             checkQueued: false,
             unregister: [],
@@ -223,15 +261,23 @@ const lootLogUnsaved = {
 
     /**
      * @param {Object} session - The session
-     * @param {boolean} [always] - Compare with the stored record even if this tab has seen this id
+     * @param {boolean} [unwatched] - At start-up and on a reconnect: compare with the stored record whatever this
+     *   tab has seen, and count what left the queue
      * @private
      */
-    _noteRunningNow(session, always = false) {
+    _noteRunningNow(session, unwatched = false) {
         if (!this._isCurrent(session)) return;
-        const id = runningId();
-        if (!always && (id === null || id === session.seenId)) return;
+        const now = readQueue();
+        const seen = (now.id === null || now.id === session.seenId) && now.queue.join() === session.seenQueue;
+        if (!unwatched && seen) return;
+        this._remember(session, now);
+        this._apply(session, noteQueue(now, serverNow(), unwatched), now);
+    },
+
+    /** @private */
+    _remember(session, { id, queue }) {
         if (id !== null) session.seenId = id;
-        this._apply(session, noteRunning(id, serverNow()), id);
+        session.seenQueue = queue.join();
     },
 
     /**
@@ -244,18 +290,22 @@ const lootLogUnsaved = {
         // Nothing is saved while storage is full (`loot-log-history.js`), so nothing is cleared
         if (storage.isQuotaExceeded()) return;
 
-        const id = runningId();
-        if (id !== null) session.seenId = id;
+        const now = readQueue();
+        this._remember(session, now);
         const at = serverNow();
+        // The rows' own stamps too: the game's clock can be ahead of this one, and these rows must not read later
+        // as somebody else's opening
+        const through = Math.max(at, newestStamp(data.lootLog));
         this._apply(
             session,
             (record) => ({
-                ...savedUpTo(Math.max(at, record.starts.at(-1) ?? 0), record),
+                ...savedUpTo(Math.max(through, record.starts.at(-1) ?? 0), record),
                 // The running row is in the log, so it is not counted again
-                runId: id ?? record.runId,
+                runId: now.id ?? record.runId,
                 runAt: at,
+                queue: now.queue,
             }),
-            id
+            now
         );
     },
 
@@ -268,7 +318,7 @@ const lootLogUnsaved = {
             origin !== 'commit' &&
             (!keys || keys.includes(session.key))
         ) {
-            this._apply(session, (record) => record, session.seenId);
+            this._apply(session, (record) => record, readQueue());
         }
         // Rows written by a sync pull: another device opened the log
         const prefix = `lootLogRec_${session.charId}_`;
@@ -293,10 +343,7 @@ const lootLogUnsaved = {
             if (!this._isCurrent(session) || !session.record?.starts.length) return;
             const entries = await lootLogHistory.getHistoricalEntries(new Set());
             if (!this._isCurrent(session)) return;
-            let newest = 0;
-            for (const entry of entries) {
-                newest = Math.max(newest, Date.parse(entry?.endTime) || 0, Date.parse(entry?.startTime) || 0);
-            }
+            const newest = newestStamp(entries);
             if (!(newest > session.record.savedThrough)) return;
             await this._write(session, (record) =>
                 newest > record.savedThrough ? savedUpTo(newest + EVIDENCE_TOLERANCE_MS, record) : record
@@ -314,12 +361,12 @@ const lootLogUnsaved = {
     /**
      * @param {Object} session - The session
      * @param {(record: Object) => Object} change - The next record
-     * @param {string|null} id - The running action at the time, for a character with no record yet
+     * @param {{id: string|null, queue: string[]}} now - The queue at the time, for a character with no record yet
      * @private
      */
-    _apply(session, change, id) {
+    _apply(session, change, { id, queue }) {
         const at = serverNow();
-        this._queue(session, () => this._write(session, change, { runId: id, runAt: at }));
+        this._queue(session, () => this._write(session, change, { runId: id, runAt: at, queue }));
     },
 
     /**
@@ -327,7 +374,7 @@ const lootLogUnsaved = {
      * still moves this tab's copy, which is merged back in next time.
      * @private
      */
-    async _write(session, change, first = { runId: null, runAt: 0 }) {
+    async _write(session, change, first = { runId: null, runAt: 0, queue: [] }) {
         const fresh = { ...first, starts: [], savedThrough: first.runAt, opened: false };
         const next = (stored) => change(mergeRecords(readRecord(stored), session.record) ?? fresh);
         const result = await storage.update(
