@@ -6,7 +6,7 @@
 import { describe, test, expect } from 'vitest';
 
 import census from '../__fixtures__/dungeon-wave-rosters.js';
-import { LOWER_TABLE_RATE } from './zone.js';
+import { HIGHEST_TABLE_ONLY, LOWER_TABLE_RATE } from './zone.js';
 
 const factorial = (n) => (n < 2 ? 1 : n * factorial(n - 1));
 
@@ -67,6 +67,7 @@ function misfit(waves, rate) {
 const pirate = wavesOf('pirate_cove');
 const sinister = wavesOf('sinister_circus');
 const both = [...pirate, ...sinister];
+const temple = wavesOf('constellation_temple');
 const total = (waves) => waves.reduce((sum, { count }) => sum + count, 0);
 
 describe('the chance a dungeon wave comes from a lower table', () => {
@@ -83,5 +84,25 @@ describe('the chance a dungeon wave comes from a lower table', () => {
     test('a seventh, the rate used before, fits none of them', () => {
         for (const waves of [pirate, sinister]) expect(misfit(waves, 1 / 7)).toBeGreaterThan(6.6);
         expect(misfit(both, 1 / 7)).toBeGreaterThan(18);
+    });
+});
+
+describe('Constellation Temple never draws a lower table', () => {
+    test('every recorded wave with a choice can come from the highest table', () => {
+        expect(HIGHEST_TABLE_ONLY.has('/actions/combat/constellation_temple')).toBe(true);
+        expect(total(temple)).toBe(104);
+        expect(temple.filter(({ chances }) => chances.at(-1) === 0)).toEqual([]);
+    });
+
+    test('drawing none from a lower table fits best, and an eighth does not fit', () => {
+        const none = logLikelihood(temple, 0);
+        for (const rate of [0.001, 0.01, 0.05]) expect(logLikelihood(temple, rate)).toBeLessThan(none);
+        expect(2 * (none - logLikelihood(temple, LOWER_TABLE_RATE))).toBeGreaterThan(18);
+    });
+
+    test('the other dungeons keep their lower tables', () => {
+        for (const zone of ['pirate_cove', 'sinister_circus', 'chimerical_den', 'enchanted_fortress']) {
+            expect(HIGHEST_TABLE_ONLY.has(`/actions/combat/${zone}`)).toBe(false);
+        }
     });
 });

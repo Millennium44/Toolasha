@@ -51,6 +51,10 @@ On a phone, the Combat Sim zone box in Firefox now takes its own line and shows 
 
 Your buy order, sell order and unclaimed coin totals now fit on one line under your gold on a phone, so the top bar is shorter there. They stack as before when something is in the way, such as the queued actions box.
 
+### Constellation Temple sims fight the right monsters
+
+The Combat Sim sometimes gave a later Constellation Temple wave the easier monsters of an earlier one, which recorded runs never do, so its clears came out about 5% too fast. The Bestiary's kills per clear for this dungeon change with it; other dungeons are the same.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
