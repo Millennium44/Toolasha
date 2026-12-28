@@ -18,6 +18,14 @@ Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show 
 
 Opening a cost or chest table no longer stretches a player's card; a table too wide for it scrolls inside.
 
+### Dungeon Tracker filters follow your run
+
+Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
+
+### Switch between your Combat Sim runs
+
+With two or more runs saved, the top of Results has a "Showing" list and ‹ › arrows to move between them. The "Other runs" rows under Comparison open too, and your baseline stays where it is.
+
 ### The action bar slides at a third of the work in Firefox
 
 The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
@@ -54,6 +62,10 @@ On a phone, the Combat Sim zone box in Firefox now takes its own line and shows 
 ### Order totals take one line on a phone
 
 Your buy order, sell order and unclaimed coin totals now fit on one line under your gold on a phone, so the top bar is shorter there. They stack as before when something is in the way, such as the queued actions box.
+
+### Constellation Temple sims fight the right monsters
+
+The Combat Sim sometimes gave a later Constellation Temple wave the easier monsters of an earlier one, which recorded runs never do, so its clears came out about 5% too fast. The Bestiary's kills per clear for this dungeon change with it; other dungeons are the same.
 
 <!-- shipped in 3.109.0 -->
 

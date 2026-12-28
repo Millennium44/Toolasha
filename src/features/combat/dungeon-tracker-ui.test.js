@@ -53,6 +53,7 @@ vi.mock('./dungeon-tracker-ui-state.js', () => ({
         hasActiveFilters: () => false,
         isDungeonFilterManual: false,
         isTierFilterManual: false,
+        isTeamFilterManual: false,
         autoScopeToRun: vi.fn(() => false),
         save: vi.fn(async () => {}),
     },
@@ -807,7 +808,7 @@ describe('history filters auto-scope to the run being shown', () => {
 
         await ui.update(run(), true);
 
-        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1);
+        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1, null);
         expect(state.filterDungeon).toBe('Pirate Cove');
         expect(state.filterTier).toBe('1');
         expect(text('#mwi-dt-header-runs')).toBe('1');
@@ -826,7 +827,7 @@ describe('history filters auto-scope to the run being shown', () => {
 
         await ui.update(run(), true);
 
-        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1);
+        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1, null);
         expect(ui.chart.renderModalChart).toHaveBeenCalledWith(document.getElementById('mwi-dt-chart-modal-canvas'));
         delete ui.chart.closeModal;
     });
@@ -857,7 +858,7 @@ describe('history filters auto-scope to the run being shown', () => {
 
         ui.dungeonUpdateHandler(null, null);
 
-        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 2);
+        expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 2, null);
     });
 
     test('the between-runs card scopes to the run about to start', async () => {
@@ -872,7 +873,7 @@ describe('history filters auto-scope to the run being shown', () => {
 
         ui.dungeonUpdateHandler(null, { dungeonHrid: '/actions/combat/pirate_cove', totalTime: 300_000 });
 
-        await vi.waitFor(() => expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1));
+        await vi.waitFor(() => expect(state.autoScopeToRun).toHaveBeenCalledWith('Pirate Cove', 1, null));
     });
 
     test('a scope change redraws the expanded chart, like a manual filter change does', async () => {

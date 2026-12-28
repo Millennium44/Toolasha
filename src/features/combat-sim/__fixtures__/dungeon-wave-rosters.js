@@ -170,4 +170,92 @@ export default {
             2: 'aabe aacp aadj aadk aafg aahk aajo abej abfk abgi abhhl abhm abij2 abklq accmo acdep acdh2 aceg achik adfh adiq adlm ads aegii aehin aehqq aehr aellm afhl afjk afkk ahi ahj ahjlr ahk ahmoq ahpq aiir aijkm aimm ainp ajj ajko ajllo ajnq akkr akmp akop allp almnq almq amo anpq2 aoqr ap as bbcf bbdh bbii bbip bbmnn bcdg bcdjq bceh2 bcff bcgj bchk bchkq bchn bchp bcin bciq bckmq bcs bdimp bdin bdjk bdjkk bejkl bes bgim bhil bhjmn bhkmm bhlq bhnoq bhp2 bijjr binp biop2 bjkl bjm2 bjmmo bjop bjoq bkk bkkqr bkmp bkp bno bns boqr bs ccdek cces cdeh cdeno cdhlp cdkp ceik cejkn cennr cgh cgin cgk chijr chjkm chjnq chjp chs cikp cimnq cinp cior cirr cis cjkkk cjlqr cjmmq cjmp cjs cks2 copq cpp cqs ddhjp ddhk ddlq ddp deejr defg defk deijo dejk dejo dejq dekk deklp dffhl dfgh dfgj dfmm dgp dhhj diikm dijk dilo dis djklm djmp djp2 djs dklmr dkln dkmmn dkor dks dlop2 dmr dnnp dnnr dnop dns dooo dop ds eego eehj eejjo egh egil egll ehhi ehino ehiqq ehk ehkp ehop eijkq eik eimo ejjln ejklo ejlm ejlno ejnp ejp2 eknr ekp ekr elq els enp eooo epq eqs es fgj2 fij fip flp2 fmp ggi gij gik gjn hhir hhln hhs hiijj hiikq hiino hiioq hijno hikko hiklr hilmm hipr his3 hjjq hjkoq hjkp hjkq hjmp hjp hkkl hkkr hklmn hkp hkpq hks hlmm hlq hmno hmnp2 hno hnp hnq2 hnqr hoor hp3 hpp hq hr iiim iiklr iilr iimnq ijkkl ijkq ijno ijoq ijs2 iks2 ilmp ilp2 ilpq ilq imno imoo impq imqq ims inoo io ip is4 jjj jjlo jkklm jklp jkmnn jkn jkp jlnr jlp jlqr jls jmnp jmp jms2 joo jop jpq js5 kklq kkop kks2 klln klmq kln klnp klop klqr kmop kmpq kms kn ko kop3 kp kpp kr ks lmnq lmo lmoo lmp lmpq lmqr lno lo loqq lp ls2 mmn mno mnp mpq mpr ms5 npp2 ns oo op opr2 orr os3 pp3 pr2 prr ps10 qs2 rs6 s4',
         },
     },
+    // Constellation Temple tier 2 on the test server, 2026-12-28: one party's runs, read off its new_battle messages
+    constellation_temple: {
+        species: {
+            a: 'giant_shoebill',
+            b: 'marine_huntress',
+            c: 'luna_empress',
+            d: 'gobo_chieftain',
+            e: 'the_watcher',
+            f: 'chronofrost_sorcerer',
+            g: 'red_panda',
+            h: 'crystal_colossus',
+            i: 'dusk_revenant',
+            j: 'demonic_overlord',
+            k: 'frostfire_dragon',
+            l: 'evergreen_dragon',
+            m: 'sky_dragon',
+            n: 'elder_dragon',
+        },
+        tables: [
+            {
+                key: 0,
+                maxSpawnCount: 4,
+                maxTotalStrength: 270,
+                spawns: {
+                    a: [1, 20],
+                    b: [1, 30],
+                    c: [1, 40],
+                    d: [1, 45],
+                    e: [1, 50],
+                    f: [1, 55],
+                    g: [1, 55],
+                    h: [1, 60],
+                    i: [1, 70],
+                    j: [1, 75],
+                    k: [1, 120],
+                    l: [1, 125],
+                    m: [1, 130],
+                },
+            },
+            {
+                key: 15,
+                maxSpawnCount: 5,
+                maxTotalStrength: 350,
+                spawns: {
+                    a: [0.5, 20],
+                    b: [0.5, 30],
+                    c: [0.5, 40],
+                    d: [0.5, 45],
+                    e: [1, 50],
+                    f: [1, 55],
+                    g: [1, 55],
+                    h: [1, 60],
+                    i: [1, 70],
+                    j: [1, 75],
+                    k: [2, 120],
+                    l: [2, 125],
+                    m: [2, 130],
+                },
+            },
+            {
+                key: 30,
+                maxSpawnCount: 5,
+                maxTotalStrength: 450,
+                spawns: {
+                    e: [0.5, 50],
+                    f: [0.5, 55],
+                    g: [0.5, 55],
+                    h: [1, 60],
+                    i: [1, 70],
+                    j: [1, 75],
+                    k: [3, 120],
+                    l: [3, 125],
+                    m: [3, 130],
+                    n: [2, 200],
+                },
+            },
+        ],
+        rosters: {
+            1:
+                'aafkm acejm afhim aflm2 ahll aikk ajll alm bdgjm bfgm bill cfgl ckm clm djm dkm eehhm ' +
+                'eell effm eggm eghii fgil fgk fhjk fijl fjm fmm ggjl gkk gkl glm hik hkk iijl ikl jkm ' +
+                'kk2 km',
+            2:
+                'ehijk eiin ekn emn fgkl fgll fllm flmm fmn2 gkkm gklm gkm gkmm glmm hhikk hhjlm hikm hin ' +
+                'hkll hkn hllm3 hln ikkm2 ikl ikll iklm ikn illl illm2 iln jjkl jjlm jkkk jkl jkll jkn ' +
+                'jmm3 jmn3 kkk kkl kkn kll klm2 kln kmn lln lmm3 ln4 mn',
+        },
+    },
 };

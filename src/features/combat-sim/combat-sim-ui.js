@@ -4959,6 +4959,7 @@ class CombatSimUI {
         // redraw — see `_redisplayLastResults`. Set by whichever of
         // _displayResults / _displayAllZonesResults last actually drew.
         this._activeResultKind = null;
+        this._partyTab = null; // the tab last read in a saved party run
         // Session history for multi-scenario comparison
         this._simHistory = [];
         this._comparisonIndex = null;
@@ -10108,6 +10109,20 @@ class CombatSimUI {
                         : inputs.partyWarnings,
                 timestamp: Date.now(),
             };
+            // The footer a switch back to this run writes. A function, so it names the pricing in force then
+            const missingNote = missingMembers.length
+                ? ` | Missing: ${missingMembers.join(', ')} (open their profiles)`
+                : '';
+            const profileSummary = sharedProfileSummary(profileStatus);
+            const profileNote = profileSummary ? ` | ${profileSummary}` : '';
+            const rulesNote = isTestRulesData(gameData) ? ` · ${TEST_RULES_LABEL}` : '';
+            const completeLine = () => {
+                const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
+                const modeLabel = config.getPricingModeDisplayLabel(mode);
+                return `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`;
+            };
+            const queuedLine = queued ? `Queue run ${queued.number} · ${queued.missing || queued.text}` : null;
+            historyEntry.footer = queued ? () => queuedLine : completeLine;
             const shownId = queued ? (this._simHistory[this._activeDetailIndex]?.id ?? null) : null;
             this._pushHistoryEntry(historyEntry);
 
@@ -10124,17 +10139,7 @@ class CombatSimUI {
             this._activeDetailIndex = this._simHistory.length - 1;
             this._displayResults(simResult, hours, gameData);
             this._switchTab('results', { keepFolded: true });
-            const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
-            const modeLabel = config.getPricingModeDisplayLabel(mode);
-            const missingNote = missingMembers.length
-                ? ` | Missing: ${missingMembers.join(', ')} (open their profiles)`
-                : '';
-            const profileSummary = sharedProfileSummary(profileStatus);
-            const profileNote = profileSummary ? ` | ${profileSummary}` : '';
-            const rulesNote = isTestRulesData(gameData) ? ` · ${TEST_RULES_LABEL}` : '';
-            this._setStatus(
-                `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`
-            );
+            this._setStatus(completeLine());
             return { status: 'done', historyId: historyEntry.id };
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return { status: 'stale' };
@@ -10215,6 +10220,145 @@ class CombatSimUI {
         this._lastSimResult = activeEntry.simResult;
         this._lastSimHours = activeEntry.hours;
         this._lastGameData = activeEntry.gameData;
+    }
+
+    /**
+     * Show a saved run from the Results view: the picker, its arrows, the table rows and the "Other runs" rows.
+     * By the entry itself, not its index: entries are deleted and pushed out. Baseline and comparison are not touched.
+     * @param {Object} entry - The history entry drawn on the control pressed
+     * @param {string|null} [focusKey] - The picker control pressed (`prev`, `next` or `select`), focused again
+     * @private
+     */
+    _showHistoryRun(entry, focusKey = null) {
+        const index = this._simHistory.indexOf(entry);
+        if (index < 0) {
+            this._showWarning('That run is no longer kept in Results, which holds the last 10.');
+            return;
+        }
+        // Drawing would unhide the results beside the other run's progress
+        if (this.isRunning && !this._queuedRun) {
+            this._showWarning('Open it once the running simulation ends.');
+            return;
+        }
+        const shown = this._simHistory[this._activeDetailIndex];
+        // What was last read in a party run: a one-player run in between has no tab of its own to carry
+        const last = this._partyTab;
+        const tab = last?.hrid || historyEntryPlayer(shown)?.hrid || this._activePlayerTab;
+        const roster = last ? [last] : shown?.playerInfo?.length ? shown.playerInfo : this._playerInfo;
+        const rosterBefore = this._playerInfo;
+        this._selectHistoryEntry(index);
+        // An entry that kept no roster is read against the one already loaded
+        if (!entry.playerInfo?.length) this._playerInfo = rosterBefore;
+        if (!entry.playerHrid) this._activePlayerTab = tab;
+        // A one-player run is read for its own player. Elsewhere the same person may sit in another slot
+        if (!historyEntryPlayer(entry)) {
+            const name = roster?.find((player) => player.hrid === tab)?.name;
+            const same = name ? entry.playerInfo?.find((player) => player.name === name) : null;
+            if (same) this._activePlayerTab = same.hrid;
+            else if (this._baselineHasPlayer(entry, tab, roster)) this._activePlayerTab = tab;
+            if (last) this._resultsAllPlayers = last.all;
+        }
+        this._dropAllViewIfNoRoster(index);
+
+        const content = this.panel.querySelector('#mwi-csim-results-content');
+        const container = this.panel.querySelector('#mwi-csim-results');
+        const scroll = { content: content?.scrollTop || 0, container: container?.scrollTop || 0 };
+        // The Comparison fold lives only in the DOM the draw replaces
+        const folded = container?.querySelector('#mwi-csim-history-section')?.style.display === 'none';
+        this._displayResults(this._lastSimResult, this._lastSimHours, this._lastGameData);
+        const section = folded ? container?.querySelector('#mwi-csim-history-section') : null;
+        if (section) {
+            section.style.display = 'none';
+            const arrow = container.querySelector('[data-arrow="history-section"]');
+            if (arrow) arrow.innerHTML = '&#9654;';
+        }
+        if (content) content.scrollTop = scroll.content;
+        if (container) container.scrollTop = scroll.container;
+        if (focusKey) this._focusRunPicker(focusKey);
+        // A run or analysis under way owns the footer
+        if (!this._isBusy() && entry.footer) this._setStatus(entry.footer());
+    }
+
+    /**
+     * The "Showing" row: every saved run, with arrows that stop at the ends. Empty unless two or more are saved and
+     * one of them is what is drawn.
+     * @returns {string} HTML
+     * @private
+     */
+    _runPickerHtml() {
+        const history = this._simHistory;
+        const index = this._activeDetailIndex;
+        if (history.length < 2 || index === null || !history[index]) return '';
+        const control =
+            'background:' +
+            GAME_COLORS.raised +
+            '; color:#8ab4f8; border:1px solid ' +
+            GAME_COLORS.border +
+            '; border-radius:3px; padding:2px 8px; font-size:11px; font-family:inherit; flex-shrink:0;';
+        const arrow = (key, glyph, label, off) =>
+            `<button type="button" data-run-picker="${key}" title="${label}" aria-label="${label}" ` +
+            `style="${control} cursor:${off ? 'default; opacity:0.4' : 'pointer'};"${off ? ' disabled' : ''}>` +
+            `${glyph}</button>`;
+        const labels = history.map((entry) => this._historyEntryLabel(entry));
+        const options = history
+            .map(
+                (entry, i) =>
+                    `<option value="${i}"${i === index ? ' selected' : ''} ` +
+                    `title="${escapeAttribute(labels[i].title)}">${escapeAttribute(labels[i].short)}</option>`
+            )
+            .join('');
+        return (
+            '<div id="mwi-csim-run-picker" style="display:flex; align-items:center; gap:6px; margin:0 0 8px; ' +
+            'font-size:11px;">' +
+            '<span style="color:#888; flex-shrink:0;">Showing:</span>' +
+            arrow('prev', '&#8249;', 'Previous run', index === 0) +
+            '<select class="toolasha-select" data-run-picker="select" aria-label="Showing" ' +
+            `title="${escapeAttribute(labels[index].title)}" style="flex:1 1 0; min-width:0; background:` +
+            `${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; ` +
+            `border-radius:4px; padding:1px 4px; font-size:11px; font-family:inherit;">${options}</select>` +
+            arrow('next', '&#8250;', 'Next run', index === history.length - 1) +
+            '</div>'
+        );
+    }
+
+    /**
+     * @param {Element} container - The results container just drawn
+     * @private
+     */
+    _wireRunPicker(container) {
+        const select = container.querySelector('select[data-run-picker]');
+        if (!select) return;
+        // As drawn: a later delete or push-out must not turn a press into another run
+        const drawn = this._simHistory.slice();
+        const at = this._activeDetailIndex;
+        // Set on the node too: the arrows count from it, and the box must say the same run
+        select.selectedIndex = at;
+        select.addEventListener('change', () => {
+            const picked = drawn[Number(select.value)];
+            // A refused press draws nothing, so the box goes back to the run on screen first
+            select.selectedIndex = at;
+            this._showHistoryRun(picked, 'select');
+        });
+        for (const [key, offset] of [
+            ['prev', -1],
+            ['next', 1],
+        ]) {
+            container
+                .querySelector(`button[data-run-picker="${key}"]`)
+                .addEventListener('click', () => this._showHistoryRun(drawn[at + offset], key));
+        }
+    }
+
+    /**
+     * Focus a picker control without scrolling. An arrow that reached its end is disabled and cannot hold focus,
+     * so the select takes it.
+     * @param {string} key - `prev`, `next` or `select`
+     * @private
+     */
+    _focusRunPicker(key) {
+        const row = this.panel?.querySelector('#mwi-csim-run-picker');
+        const control = row?.querySelector(`[data-run-picker="${key}"]:not(:disabled)`);
+        (control || row?.querySelector('select'))?.focus({ preventScroll: true });
     }
 
     /**
@@ -11761,8 +11905,15 @@ class CombatSimUI {
         const labelStyle = 'color:#aaa;';
         const valueStyle = 'color:#e0e0e0; font-weight:600;';
 
+        // A redraw the user did not ask for (a queued run finishing) must not drop the picker's focus
+        const focusedPicker = container.contains(document.activeElement)
+            ? document.activeElement.dataset.runPicker
+            : null;
+
+        // A grid cell is no saved run, so it gets no picker
+        let html = gridEntry ? '' : this._runPickerHtml();
         // A kept run opened over a grid also leads back to it: the grid took a sweep to make
-        let html = this._gridRun
+        html += this._gridRun
             ? '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; font-size:11px;">' +
               '<button type="button" id="mwi-csim-grid-back" style="background:' +
               GAME_COLORS.raised +
@@ -11842,6 +11993,10 @@ class CombatSimUI {
         }
 
         // Player tabs (only shown for party sims)
+        if (!gridEntry && shownEntry && !entryPlayer && entryRoster && numberOfPlayers > 1) {
+            const name = entryRoster.find((player) => player.hrid === activeTab)?.name;
+            this._partyTab = { hrid: activeTab, name, all: this._resultsAllPlayers };
+        }
         // The All pill needs two players to compare; a run with fewer draws the single view whatever was chosen
         const allMode = this._resultsAllPlayers && numberOfPlayers > 1 && playerInfo.length > 1 && entryHasRoster;
         if (numberOfPlayers > 1) {
@@ -11855,7 +12010,7 @@ class CombatSimUI {
                     ${tabStyle}
                     padding:3px 10px; border-radius:5px; font-size:12px; cursor:pointer;
                     font-family:inherit; transition:all 0.1s;
-                ">${name}</button>`;
+                ">${escapeAttribute(name)}</button>`;
             }
             if (playerInfo.length > 1) {
                 const allStyle = allMode
@@ -12014,14 +12169,14 @@ class CombatSimUI {
                         prevPlayerDps = compResult.totalDamageDealt[hrid] / (compResult.simulatedTime / 1e9);
                     }
                     html += `<div style="${rowStyle}">`;
-                    html += `<span style="color:#888; padding-left:12px;">${name}</span>`;
+                    html += `<span style="color:#888; padding-left:12px;">${escapeAttribute(name)}</span>`;
                     html += `<span style="${valueStyle}"${exactTitleAttr(playerDps)}>${shortCount(playerDps)}${this._formatDelta(playerDps, prevPlayerDps)}</span>`;
                     html += '</div>';
                     if (hrid !== activeTab) continue;
                     const comparable = baselineHasActive ? compResult : null;
                     for (const row of this._effectiveDpsRows(simResult, [hrid], comparable)) {
                         html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
-                        html += `<span style="color:#888; padding-left:12px;">${name} (effective)</span>${row.cells[0]}</div>`;
+                        html += `<span style="color:#888; padding-left:12px;">${escapeAttribute(name)} (effective)</span>${row.cells[0]}</div>`;
                     }
                 }
             }
@@ -12584,6 +12739,8 @@ class CombatSimUI {
         container.style.display = 'block';
         this._enhanceResultsCollapsibles(container);
         container.querySelector('#mwi-csim-grid-back')?.addEventListener('click', () => this._closeGridCell());
+        this._wireRunPicker(container);
+        if (focusedPicker) this._focusRunPicker(focusedPicker);
 
         // Run charts: the Overlay box and the legend redraw just that block, so the panel keeps its scroll
         const bindRunCharts = () => {
@@ -12624,15 +12781,10 @@ class CombatSimUI {
             });
         });
 
-        // History row click handler — show detail view for that scenario
-        container.querySelectorAll('[data-history-idx]').forEach((row) => {
-            const idx = parseInt(row.dataset.historyIdx, 10);
-            row.addEventListener('click', () => {
-                this._gridDetailEntry = null;
-                this._activeDetailIndex = idx;
-                this._dropAllViewIfNoRoster(idx);
-                this._displayResults(this._lastSimResult, this._lastSimHours, this._lastGameData);
-            });
+        // Comparison rows and "Other runs" rows show their run (their own controls stop the click)
+        container.querySelectorAll('[data-history-idx], [data-other-run]').forEach((row) => {
+            const entry = this._simHistory[Number(row.dataset.historyIdx ?? row.dataset.otherRun)];
+            row.addEventListener('click', () => this._showHistoryRun(entry));
         });
 
         // Comparison: baseline selector
@@ -13823,6 +13975,7 @@ class CombatSimUI {
         this._comparisonIndex = null;
         this._comparisonSlots = [];
         this._activeDetailIndex = null;
+        this._partyTab = null;
         this._lastSimResult = null;
         this._lastSimHours = null;
         this._lastGameData = null;
@@ -14032,7 +14185,15 @@ class CombatSimUI {
             const sel = i === baseIdx ? ' selected' : '';
             const { short, title } = this._historyEntryLabel(history[i]);
             html +=
-                '<option value="' + i + '"' + sel + ' title="' + escapeAttribute(title) + '">' + short + '</option>';
+                '<option value="' +
+                i +
+                '"' +
+                sel +
+                ' title="' +
+                escapeAttribute(title) +
+                '">' +
+                escapeAttribute(short) +
+                '</option>';
         }
         html += '</select>';
         html +=
@@ -14088,7 +14249,7 @@ class CombatSimUI {
             '<td style="padding:2px 4px; color:#e8a87c; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' +
             escapeAttribute(baseLabel.title) +
             '">★ ' +
-            baseLabel.short +
+            escapeAttribute(baseLabel.short) +
             '</td>';
         html +=
             '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
@@ -14159,7 +14320,7 @@ class CombatSimUI {
                 escapeAttribute(rowLabel.title) +
                 '">' +
                 otherRulesMark +
-                rowLabel.short +
+                escapeAttribute(rowLabel.short) +
                 '</td>';
             html +=
                 '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
@@ -14238,12 +14399,13 @@ class CombatSimUI {
                 html +=
                     '<div data-other-run="' +
                     i +
-                    '" style="display:flex; align-items:center; gap:6px; padding:2px 4px; opacity:0.7;">';
+                    '" title="Show this run\'s results" style="display:flex; align-items:center; gap:6px; ' +
+                    'padding:2px 4px; opacity:0.7; cursor:pointer;">';
                 html +=
                     '<span style="flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#aaa;" title="' +
                     escapeAttribute(title) +
-                    '">' +
-                    short +
+                    '\nClick to show this run">' +
+                    escapeAttribute(short) +
                     '</span>';
                 html +=
                     '<span data-add-comparison="' +
@@ -14816,6 +14978,7 @@ class CombatSimUI {
         this._comparisonSlots = [];
         this._activeDetailIndex = null;
         this._activeResultKind = null;
+        this._partyTab = null; // the tab last read in a saved party run
         this._allZonesResults = null;
         this._dropGrid();
         this._gridTicks.clear();

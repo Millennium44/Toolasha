@@ -3068,6 +3068,25 @@ class DungeonTracker {
     }
 
     /**
+     * The team key the run in progress will be saved under, by the rule
+     * `completeDungeon` uses: a solo run is the character's own name, a party is
+     * its roster, which names the same players its key counts will. Key counts are
+     * used only while no roster is known.
+     * @returns {string|null} The key, or null while it is not known
+     */
+    currentTeamKey() {
+        const partyNames = this.currentRun?.partyNames;
+        if (this.isSoloRun()) {
+            const soloName = dataManager.getCurrentCharacterName?.();
+            return soloName ? dungeonTrackerStorage.getTeamKey([soloName]) : null;
+        }
+        // The roster is who is fighting now; counts can be missing, or a previous run's
+        if (Array.isArray(partyNames)) return dungeonTrackerStorage.getTeamKey([...partyNames]);
+        const names = Object.keys(this.currentRun?.keyCountsMap || {});
+        return names.length > 0 ? dungeonTrackerStorage.getTeamKey(names) : null;
+    }
+
+    /**
      * Get current run state
      * @returns {Object|null} Current run state or null
      */
@@ -3134,6 +3153,7 @@ class DungeonTracker {
             waveTimes: [...this.waveTimes],
             estimatedTimeRemaining,
             keyCountsMap: this.currentRun.keyCountsMap || {}, // Party member key counts
+            teamKey: this.currentTeamKey(),
             hibernationDetected: this.hibernationDetected || this.currentRun.hibernationDetected || false,
             // Whether the figure above really is measured from a party chat
             // timestamp. The "Chat:" label may only be shown when it is — a

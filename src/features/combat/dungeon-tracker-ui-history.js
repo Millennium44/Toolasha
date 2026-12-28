@@ -408,8 +408,11 @@ class DungeonTrackerUIHistory {
             }
 
             if (filteredRuns.length === 0) {
-                runList.innerHTML =
-                    '<div style="color: #888; font-style: italic; text-align: center; padding: 8px;">No runs match filters</div>';
+                // With nothing picked by hand, the empty list is the run being followed having no history yet
+                const message = this.state.hasActiveFilters()
+                    ? 'No runs match filters'
+                    : this.escapeHtml(this.noRunsYetMessage(allRuns));
+                runList.innerHTML = `<div style="color: #888; font-style: italic; text-align: center; padding: 8px;">${message}</div>`;
                 runList.prepend(this.historyBackupBar());
                 return;
             }
@@ -448,6 +451,23 @@ class DungeonTrackerUIHistory {
             runList.innerHTML =
                 '<div style="color: #ff6b6b; text-align: center; padding: 8px;">Error loading run history</div>';
         }
+    }
+
+    /**
+     * What an empty list says when only the followed run narrows it, worded so
+     * that runs at another tier or in another dungeon do not make it untrue.
+     * @param {Array<Object>} allRuns - The runs the list was filtered from
+     * @returns {string}
+     */
+    noRunsYetMessage(allRuns) {
+        const { filterDungeon: dungeon, filterTier: tier, filterTeam: team } = this.state;
+        const otherTiers = tier !== 'all' && allRuns.some((r) => r.dungeonName === dungeon && String(r.tier) !== tier);
+        let subject = dungeon === 'all' ? '' : ' of this dungeon';
+        if (team !== 'all') {
+            const elsewhere = dungeon !== 'all' && allRuns.some((r) => r.teamKey === team);
+            subject = elsewhere ? ' with this team in this dungeon' : ' with this team';
+        }
+        return `No finished runs${subject}${otherTiers ? ` at T${tier}` : ''} yet`;
     }
 
     /**
@@ -537,17 +557,21 @@ class DungeonTrackerUIHistory {
             // From state, like the dungeon and tier above: the select is rebuilt to
             // "All Teams" on every render, so its own value lost a saved team on reload
             const desired = this.state.filterTeam;
+            // An auto-set team with no saved runs yet is offered, like the dungeon and tier above
+            const isAutoScoped = desired !== 'all' && !this.state.isTeamFilterManual;
+            const options = isAutoScoped && !teams.includes(desired) ? [...teams, desired].sort() : teams;
             teamFilter.innerHTML =
                 '<option value="all">All Teams</option>' +
-                teams
+                options
                     .map((team) => `<option value="${this.escapeHtml(team)}">${this.escapeHtml(team)}</option>`)
                     .join('');
             // Restore selection if still valid
-            if (desired === 'all' || teams.includes(desired)) {
+            if (desired === 'all' || options.includes(desired)) {
                 teamFilter.value = desired;
             } else {
                 this.state.filterTeam = 'all';
                 reset = true;
+                this.state.isTeamFilterManual = false;
                 teamFilter.value = 'all';
             }
         }

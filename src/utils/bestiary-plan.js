@@ -499,7 +499,7 @@ export function dungeonRatesFromRuns({ runs = [], tier = null, partySize = 1, ac
     if (!(clearSeconds > 0)) return null;
     const clearsPerHour = 3600 / clearSeconds;
 
-    const spawns = expectedSpawnsPerClear(dungeonInfo || dungeonInfoFor(actionHrid));
+    const spawns = expectedSpawnsPerClear(dungeonInfo || dungeonInfoFor(actionHrid), actionHrid);
     const rates = {};
     const perKill = {};
     for (const [hrid, bySpawnTier] of Object.entries(spawns)) {

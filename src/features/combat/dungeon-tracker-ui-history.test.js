@@ -78,6 +78,8 @@ function freshState(groupBy = 'team') {
         filterCharacter: 'all',
         isDungeonFilterManual: false,
         isTierFilterManual: false,
+        isTeamFilterManual: false,
+        hasActiveFilters: () => false,
         expandedGroups: new Set(),
     };
 }
@@ -1223,7 +1225,9 @@ describe('filter dropdowns and an auto-scoped run with no history yet', () => {
         ).toBe(true);
         expect([...container.querySelector('#mwi-dt-filter-tier').options].some((o) => o.value === '2')).toBe(true);
         // No runs match yet — the empty state, not a silent fall-back to 'all'
-        expect(container.querySelector('#mwi-dt-run-list').textContent).toContain('No runs match filters');
+        expect(container.querySelector('#mwi-dt-run-list').textContent).toContain(
+            'No finished runs of this dungeon yet'
+        );
     });
 
     test('a saved team filter survives the first render after a reload', async () => {
