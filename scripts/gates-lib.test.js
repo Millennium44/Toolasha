@@ -404,9 +404,9 @@ describe('live_check_require after main is merged in', { timeout: 120_000 }, () 
             const sha = ok('git rev-parse HEAD');
             const key = () => ok(`. "${LIB}"; live_check_key main pr`);
             const first = key();
-            const record = (at) => {
+            const record = (at, name = first) => {
                 mkdirSync(join(dir, '.git/live-checked'), { recursive: true });
-                writeFileSync(join(dir, '.git/live-checked', first), `2026-01-01T00:00:00Z ${label} ${at}\n${NOTE}\n`);
+                writeFileSync(join(dir, '.git/live-checked', name), `2026-01-01T00:00:00Z ${label} ${at}\n${NOTE}\n`);
             };
             record(sha);
             const onMain = (changes) => {
@@ -525,6 +525,82 @@ describe('live_check_require after main is merged in', { timeout: 120_000 }, () 
             slide(repo);
             repo.record('f'.repeat(40));
             refused(repo);
+        });
+    });
+
+    /** The branch is edited after its check in a way the key cannot see. */
+    const sameKeyRefused = (path, before, after) => {
+        withChecked(
+            (repo) => {
+                repo.commit({ [path]: after });
+                expect(repo.key()).toBe(repo.first);
+                refused(repo);
+            },
+            { files: { [path]: before } }
+        );
+    };
+
+    it('refuses the same added line moved elsewhere in the file', () => {
+        sameKeyRefused('src/b.js', 'one\nadded();\ntwo\nthree\n', 'one\ntwo\nthree\nadded();\n');
+    });
+
+    it('refuses a whitespace change inside a string', () => {
+        sameKeyRefused('src/b.js', 'one\nsay("x y");\ntwo\nthree\n', 'one\nsay("xy");\ntwo\nthree\n');
+    });
+
+    it('refuses a whole block moved', () => {
+        sameKeyRefused('src/a.js', registry(...ADDED), registry('k0', 'k1', 'new', 'k2'));
+    });
+
+    it("applies the same test to another PR's record with the same key", () => {
+        withChecked(
+            (repo) => {
+                expect(repo.require().status).toBe(0);
+                repo.commit({ 'src/a.js': registry('k0', 'k1', 'new', 'k2') });
+                refused(repo);
+            },
+            { label: 'PR #169' }
+        );
+    });
+
+    it('tries the earlier records when the one with the key no longer holds', () => {
+        withChecked((repo) => {
+            repo.commit({ 'src/a.js': registry('k0', 'k1', 'new', 'k2') });
+            const moved = repo.ok('git rev-parse HEAD');
+            repo.record(moved, '0'.repeat(40));
+            const r = repo.require();
+            expect(r.status, r.stdout + r.stderr).toBe(0);
+            expect(r.stdout).toContain(`(checked at ${moved.slice(0, 9)};`);
+        });
+    });
+
+    const passesByKey = (repo) => {
+        expect(repo.key()).toBe(repo.first);
+        const r = repo.require();
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        expect(r.stdout.trim()).toBe(`PR #16: ${NOTE}`);
+    };
+
+    it('passes main merged in with nothing else', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/b.js': 'one\nmain\nthree\n' });
+            repo.ok('git merge -q --no-edit main');
+            passesByKey(repo);
+        });
+    });
+
+    it('passes a rebased branch whose key did not move', () => {
+        withChecked((repo) => {
+            repo.onMain({ 'src/b.js': 'one\nmain\nthree\n' });
+            repo.ok('git rebase -q main');
+            passesByKey(repo);
+        });
+    });
+
+    it('counts the key alone when the recorded commit is gone', () => {
+        withChecked((repo) => {
+            repo.record('f'.repeat(40));
+            passesByKey(repo);
         });
     });
 });

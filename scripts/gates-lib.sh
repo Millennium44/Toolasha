@@ -65,8 +65,9 @@ LIVE_CHECK_PATHS=(src userscript-header.txt library-headers ':(glob)rollup.confi
 # live_check_key <base> <head>
 # Names the player-visible part of a branch: a patch id over its changes to LIVE_CHECK_PATHS. Merging or rebasing main
 # usually leaves it unchanged, but not always (git may draw the same inserted block from another line once the file has
-# changed elsewhere; live_check_same_code covers that); editing the code changes it. Prints nothing when nothing in the
-# game can change. Returns 1 when git cannot say (never read as "nothing changes").
+# changed elsewhere). It also misses some edits: a patch id ignores line numbers and whitespace, so moved code or a space
+# inside a string keeps it. It only finds a record; live_check_same_code decides whether the code is the checked one.
+# Prints nothing when nothing in the game can change. Returns 1 when git cannot say (never read as "nothing changes").
 live_check_key() {
     local mb diff key
     mb="$(git merge-base "$1" "$2")" || return 1
@@ -138,6 +139,20 @@ live_check_earlier() {
     return 1
 }
 
+# live_check_record_holds <record file> <base> <head>
+# Whether a record found by its key still counts for head: head's code must be the recorded commit's
+# (live_check_same_code). When that commit no longer exists here there is nothing to compare, and the key alone counts.
+# A record without a commit, or a git failure, does not count.
+live_check_record_holds() {
+    local line sha type
+    IFS= read -r line <"$1" || return 1
+    sha="${line##* }"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    type="$(git cat-file --batch-check='%(objecttype)' <<<"$sha")" || return 1
+    [ "$type" != "$sha missing" ] || return 0
+    live_check_same_code "$sha" "$2" "$3"
+}
+
 # live_check_require <label> <base> <head>
 # Prints the in-game check recorded for the branch and returns 0, or says how to record one and returns 1. A branch
 # that changes nothing a player loads needs none.
@@ -152,11 +167,14 @@ live_check_require() {
         return 0
     fi
     file="$(live_check_file "$key")" || return 1
-    if [ ! -s "$file" ] && found="$(live_check_earlier "$label" "$2" "$3")"; then
-        file="${found#* }"
-        note=" (checked at ${found:0:9}; only main has come in since)"
+    if [ ! -s "$file" ] || ! live_check_record_holds "$file" "$2" "$3"; then
+        file=''
+        if found="$(live_check_earlier "$label" "$2" "$3")"; then
+            file="${found#* }"
+            note=" (checked at ${found:0:9}; only main has come in since)"
+        fi
     fi
-    if [ ! -s "$file" ]; then
+    if [ -z "$file" ]; then
         echo "$label: no in-game check is recorded for this code. Check it on the test server, then run:" \
             "bash scripts/live-check.sh <pr> \"<what was checked>\" (or --none \"<why it cannot be checked>\")"
         return 1
