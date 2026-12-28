@@ -419,6 +419,13 @@ worktree, `../Toolasha-devload` (never `../Toolasha-integ`, so it cannot collide
 copies the build into `dist/`. One ref alone loads that branch. Never run two git or gates jobs
 in one checkout at once.
 
+**Shared things are claimed, not negotiated** (2026-12-28: four chats took turns on one character and one build by
+message). `node scripts/claim.mjs take 32030 "melee recording" --minutes 60 --as "<chat title>"` reserves a test
+character, `free 32030` gives it back, `list` shows who holds what. Take a character before opening or driving it, and
+leave one another chat holds. `dev-load-branch.sh` claims `dist` for 30 minutes on its own and refuses while another
+chat holds it (`--replace` once that chat agrees); before anything else that writes `dist/` (`release-test-build.sh`,
+`build:dev` in the main checkout), run `take dist` yourself. A claim ends at its time by itself.
+
 Live-check the release's shape with `bash scripts/release-test-build.sh load [<ref>]` (add `--companion-dir
 <repo> --released` for a companion script's last release) and undo it with `... restore`.
 
