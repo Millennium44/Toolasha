@@ -11991,7 +11991,7 @@ class CombatSimUI {
                     ${tabStyle}
                     padding:3px 10px; border-radius:5px; font-size:12px; cursor:pointer;
                     font-family:inherit; transition:all 0.1s;
-                ">${name}</button>`;
+                ">${escapeAttribute(name)}</button>`;
             }
             if (playerInfo.length > 1) {
                 const allStyle = allMode
@@ -14165,7 +14165,15 @@ class CombatSimUI {
             const sel = i === baseIdx ? ' selected' : '';
             const { short, title } = this._historyEntryLabel(history[i]);
             html +=
-                '<option value="' + i + '"' + sel + ' title="' + escapeAttribute(title) + '">' + short + '</option>';
+                '<option value="' +
+                i +
+                '"' +
+                sel +
+                ' title="' +
+                escapeAttribute(title) +
+                '">' +
+                escapeAttribute(short) +
+                '</option>';
         }
         html += '</select>';
         html +=
@@ -14221,7 +14229,7 @@ class CombatSimUI {
             '<td style="padding:2px 4px; color:#e8a87c; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' +
             escapeAttribute(baseLabel.title) +
             '">★ ' +
-            baseLabel.short +
+            escapeAttribute(baseLabel.short) +
             '</td>';
         html +=
             '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
@@ -14292,7 +14300,7 @@ class CombatSimUI {
                 escapeAttribute(rowLabel.title) +
                 '">' +
                 otherRulesMark +
-                rowLabel.short +
+                escapeAttribute(rowLabel.short) +
                 '</td>';
             html +=
                 '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
@@ -14377,7 +14385,7 @@ class CombatSimUI {
                     '<span style="flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#aaa;" title="' +
                     escapeAttribute(title) +
                     '\nClick to show this run">' +
-                    short +
+                    escapeAttribute(short) +
                     '</span>';
                 html +=
                     '<span data-add-comparison="' +

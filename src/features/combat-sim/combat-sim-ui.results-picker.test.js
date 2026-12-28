@@ -1240,6 +1240,25 @@ describe('the Results "Showing" picker', () => {
         expect(select().title).toContain('Mage <b>"x" & \'y\'');
     });
 
+    test('loadout and player names are text in the Baseline list, both table cells, Other runs and the pills', async () => {
+        const name = 'A </option><b>x';
+        party(name, 'Bo');
+        mocks.editorLoadoutNameFor = { player1: name };
+        for (const eph of [11, 22, 33]) await simulate(eph, 2);
+        await click('[data-add-comparison="1"]');
+        const places = {
+            baselineOption: $('#mwi-csim-baseline-select').options[0],
+            baselineCell: $('tr[data-history-idx="0"] td'),
+            comparedCell: $('tr[data-history-idx="1"] td'),
+            otherRun: $('[data-other-run="2"] span'),
+            pill: $('#mwi-csim-results [data-tab="player1"]'),
+        };
+        for (const [where, element] of Object.entries(places)) {
+            expect(element.textContent, where).toContain(name);
+            expect(element.querySelector('b'), where).toBeNull();
+        }
+    });
+
     test('on a phone the arrows are touch targets and the select shrinks', async () => {
         expect(SIM_PHONE_CSS).toMatch(/#mwi-csim-run-picker button \{ min-width: 34px !important;/);
         await simulate(11);
