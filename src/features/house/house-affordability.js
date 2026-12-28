@@ -887,7 +887,8 @@ class HousesPanel {
                 justifyContent: 'space-between',
                 // The figures go under the name where both do not fit, rather than cutting the name
                 flexWrap: 'wrap',
-                gap: '8px',
+                // Between columns only: a material whose figures wrapped reads as one block
+                gap: '1px 8px',
                 padding: '1px 0',
             });
 

@@ -295,6 +295,33 @@ describe('the panel renders', () => {
         expect(text()).not.toContain(FAILED);
     });
 
+    test('a phone row keeps the name, with the unit price under it rather than in a column', () => {
+        const matchMedia = window.matchMedia;
+        window.matchMedia = () => ({ matches: true });
+        try {
+            watchItem('/items/cheese');
+            watchlistPanel.show();
+
+            const remove = watchlistPanel.panel.querySelector('[data-remove-item]');
+            const line = remove.parentElement;
+            expect(line.children).toHaveLength(5);
+            const [name, unit] = line.children[1].children;
+            expect(name.textContent).toBe('Cheese');
+            expect(unit.textContent).toContain(' · ');
+            expect(text()).not.toContain('Unit');
+        } finally {
+            window.matchMedia = matchMedia;
+        }
+    });
+
+    test('minimize sits with close at the right of the header', () => {
+        watchlistPanel.show();
+
+        const close = watchlistPanel.closeBtn;
+        expect(close.previousElementSibling.className).toBe('toolasha-minimize-btn');
+        expect(close.parentElement.style.marginLeft).toBe('auto');
+    });
+
     test('an empty list says how to fill it rather than showing nothing', () => {
         watchlistPanel.show();
         expect(text()).toContain('tick a zone');
