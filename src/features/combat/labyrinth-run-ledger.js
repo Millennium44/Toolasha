@@ -447,6 +447,10 @@ function foldEnding(runs, ended) {
     return runs.map((run) => (run === held ? { ...run, ...add } : run));
 }
 
+/** A run's floors as text, without what only its summary has: whether two copies say the same of what was spent */
+const measuredFloors = (run) =>
+    JSON.stringify(run?.floors, (field, value) => (field === 'rooms' || field === 'ms' ? undefined : value));
+
 const SUPPLIES = ['torch', 'shroud', 'beacon'];
 
 /** Whether two `startedAt` spellings name one run; a missing stamp names none */
@@ -1073,6 +1077,10 @@ class LabyrinthRunLedger {
      * Append one ending to the ring. Loaded first, so a read that could not be
      * made keeps what is in memory rather than truncating the ring to this
      * one run; the save itself folds in what another tab stored meanwhile.
+     *
+     * That save puts this page's copy of every run over the stored one, which another tab or a sync may have corrected
+     * since. A run already held that would gain no more than a summary is no reason for it: false is answered, and
+     * `_ensureUnder` fills in the stored copy alone.
      * @param {Object} ended - The ending
      * @returns {Promise<boolean>} Whether a write landed
      */
@@ -1091,8 +1099,12 @@ class LabyrinthRunLedger {
         if ((dataManager.getCurrentCharacterId?.() || null) !== owner || this.ledgerEpoch !== epoch) {
             return this._appendUnder(ownerKey, ended);
         }
-        const next = foldEnding(ledger.get(), ended);
+        const ring = ledger.get();
+        const next = foldEnding(ring, ended);
         if (!next) return false;
+        // An ending folded into a run already held leaves it where it was
+        const at = ring.findIndex((run) => run?.key === ended.key || sameStamp(run?.key, ended.key));
+        if (at !== -1 && measuredFloors(next[at]) === measuredFloors(ring[at])) return false;
         return ledger.update(() => next);
     }
 
@@ -1116,7 +1128,7 @@ class LabyrinthRunLedger {
 
     /**
      * `_appendUnder` told apart from a failure when the stored ring already has the run. `_append` answers false for
-     * both, and after a failed write its memory holds a run the store does not.
+     * both and for a run that only gains a summary, and after a failed write its memory holds a run the store does not.
      * @param {string} key - The ring's storage key
      * @param {Object} ended - The ending
      * @returns {Promise<boolean>} Whether the stored ring has the run

@@ -242,9 +242,8 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             // A beacon spent before the first clear, with no grid to say whether that clear came first
             const unsure = spend.beacon > 0 && clearedCount(grid.codes) <= 1;
             const entry = withGain(withSpent(held[grid.floor], spend), unsure ? null : {}, torch);
-            // Nor does it say which room a torch went on
-            const rooms = torch > 0 ? null : grid.rooms;
-            return { floors: { ...held, [grid.floor]: entry }, grid: { ...grid, rooms } };
+            // Nor does it say which rooms were entered, cleared or shown for it
+            return { floors: { ...held, [grid.floor]: entry }, grid: { ...grid, rooms: null } };
         }
         return { floors: held, grid };
     }
@@ -263,7 +262,8 @@ export function foldFloors(floors, grid, labyrinth, falls) {
             // when a whole floor went by unseen (played in another tab), whose supplies all fall in this message
             if (floorNow !== grid.floor + 1 || !exitCleared(grid.codes)) closed = { ...closed, partial: true };
             if (!closed.partial) {
-                if (grid.rooms && !unseenRoom && torch === 0) closed = { ...closed, rooms: grid.rooms };
+                // Anything spent since the last grid went on a room, or showed some, that was never seen
+                if (grid.rooms && !unseenRoom && !spentAny) closed = { ...closed, rooms: grid.rooms };
                 const until = serverMs(labyrinth?.updatedAt);
                 if (grid.sinceMs != null && until >= grid.sinceMs) closed = { ...closed, ms: until - grid.sinceMs };
             }

@@ -589,6 +589,66 @@ describe('two copies of one run', () => {
     });
 });
 
+describe('a run already in the ring that only gains a summary', () => {
+    const spent = (torch) => ({ torch, shroud: 0, beacon: 0 });
+    const floor = { shrouds: 0, beacons: 0, spent: { shroud: 0, beacon: 0 }, partial: false };
+    const A = { key: RUN, startTrusted: true, floor: 2, spent: spent(60), endedAt: 1, floors: { 1: floor } };
+    const B = { key: NEXT_RUN, startTrusted: true, floor: 2, spent: spent(25), endedAt: 2, floors: { 1: floor } };
+    /** The ring as another tab or a sync has since put it: both runs corrected, and B with some of its loot */
+    const stored = () => [
+        { ...B, spent: spent(40), loot: { [TOKEN]: 1 } },
+        { ...A, spent: spent(100) },
+    ];
+    /** A page with A and B in memory as they were before that */
+    const stale = async () => {
+        disk.map.set(RING, [B, A]);
+        await load({ isActive: false });
+        expect(await page.runs()).toEqual([B, A]);
+        disk.map.set(RING, stored());
+    };
+    /** B as the record of the run in progress has it, filed as a page that finds it does */
+    const file = async (over) => {
+        const { endedAt: at, ...rest } = B;
+        await page._fileHeld({ ...rest, at, ...over }, page._owned('char1'));
+        await settle();
+    };
+
+    test.each([
+        ['loot', { loot: { [TOKEN]: 3 } }],
+        ['where it ended', { endedOn: { floor: 2, torch: 5 } }],
+        ['the rooms and time of a floor', { floors: { 1: { ...floor, rooms: ROOMS, ms: 5 } } }],
+    ])('%s goes on the stored copy, and no supplies move back to what this page last read', async (_what, over) => {
+        await stale();
+        await file(over);
+        const [b, a] = stored();
+        expect(ring()).toEqual([{ ...b, ...over }, a]);
+        expect(disk.map.get(OPEN) ?? null).toBeNull();
+        expect(page.unfiled.size).toBe(0);
+    });
+
+    test('a write that fails leaves the ring alone, and the run waits with its summary', async () => {
+        await stale();
+        disk.failKeys.add(RING);
+        await file({ loot: { [TOKEN]: 3 } });
+        expect(ring()).toEqual(stored());
+        expect(disk.map.get(OPEN).pending).toMatchObject([{ key: NEXT_RUN, loot: { [TOKEN]: 3 } }]);
+        disk.failKeys.clear();
+        await page._fileOldest();
+        const [b, a] = stored();
+        expect(ring()).toEqual([{ ...b, loot: { [TOKEN]: 3 } }, a]);
+        expect(disk.map.get(OPEN) ?? null).toBeNull();
+    });
+
+    test('a run the store lost and only this page still holds is put back with it', async () => {
+        await stale();
+        disk.map.set(RING, [stored()[1]]);
+        await file({ loot: { [TOKEN]: 3 } });
+        expect(ring()).toHaveLength(2);
+        expect(ring().find((run) => run.key === NEXT_RUN)).toMatchObject({ spent: spent(25), loot: { [TOKEN]: 3 } });
+        expect(ring().find((run) => run.key === RUN)).toEqual(stored()[1]);
+    });
+});
+
 describe('the rooms of a floor', () => {
     const NONE = { torch: 0, shroud: 0, beacon: 0 };
     /** Folds [rows, falls, labyrinth over] steps on floor 1, then the way down */
@@ -639,6 +699,16 @@ describe('the rooms of a floor', () => {
         const gridless = floorOf([steps[0], [undefined, { torch: 1 }], OUT]);
         for (const entry of [descent, gridless]) {
             expect(entry.partial).toBe(false);
+            expect(entry).not.toHaveProperty('rooms');
+        }
+    });
+
+    test.each(['beacon', 'shroud'])('a %s whose own message was missed leaves the rooms out too', (kind) => {
+        const first = [['xx..', 's...', '....', '....'], { torch: 1 }];
+        const descent = floorOf([first, OUT], { falls: { [kind]: 1 } });
+        const gridless = floorOf([first, [undefined, { [kind]: 1 }], OUT]);
+        for (const entry of [descent, gridless]) {
+            expect(entry).toMatchObject({ partial: false, spent: { [kind]: 1 }, ms: 0 });
             expect(entry).not.toHaveProperty('rooms');
         }
     });
@@ -993,23 +1063,120 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         expect(ring().find((one) => one.key === RUN)).toEqual(before);
     });
 
+    /** A run without anything the old build does not know */
+    const strip = (run) => {
+        if (!run) return run;
+        const { loot: _l, crates: _c, startedMs: _s, endedOn: _e, floors, ...rest } = run;
+        const plain = Object.entries(floors || {}).map(([floor, { rooms: _r, ms: _m, ...entry }]) => [floor, entry]);
+        return { ...rest, floors: floors && Object.fromEntries(plain) };
+    };
+    const dice = (seed) => (n) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor((seed / 2147483648) * n);
+    };
+
+    /**
+     * Some runs played through two tabs of one build: messages one tab misses, writes that fail, tabs loaded again,
+     * rings read by a panel, and the stored supplies of a run corrected behind both. What is stored after every step.
+     */
+    const play = async (seed, build) => {
+        const roll = dice(seed);
+        disk.map.clear();
+        disk.failKeys.clear();
+        world = fresh();
+        Date.now.mockImplementation(() => world.at);
+        const log = [];
+        const tabs = [];
+        let runs = 0;
+        let over = false;
+        let step = 0;
+        const say = () => (over ? ending().labyrinth : lab());
+        const open = async (i, seedOf) => {
+            tabs[i]?.page.cleanup();
+            await load(seedOf, build);
+            tabs[i] = { page, ws: game.ws };
+        };
+        const tell = (labyrinth) => {
+            const who = roll(3);
+            for (const i of who < 2 ? [who] : [0, 1]) {
+                tabs[i].ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: structuredClone(labyrinth) });
+            }
+        };
+        await open(0, say());
+        await open(1, say());
+        const PATHS = [
+            ['xe..', 's...', '....', '....'],
+            ['xxc.', 'sc..', '....', '....'],
+            ['xxc.', 'sxs.', '.t..', '....'],
+            ['xxc.', 'sxx.', '.xs.', '...d'],
+            ['xxc.', 'sxx.', '.xs.', '...x'],
+        ];
+        for (let i = 0; i < 90; i++) {
+            world.at += 1000;
+            // Once a run is over, mostly what can go wrong between one tab filing it and the other
+            const what = over && roll(3) ? 3 + roll(9) : roll(24);
+            if (what === 0) disk.failKeys.add(roll(2) ? RING : OPEN);
+            else if (what === 1 || what === 2) disk.failKeys.clear();
+            else if (what === 3) await open(roll(2), say());
+            else if (what === 4 || (over && what < 7)) await tabs[roll(2)].page.runs();
+            else if (what === 5 || (over && what < 9)) {
+                const all = structuredClone(ring());
+                const run = all[roll(all.length || 1)];
+                // A number no page ever counted, so what overwrites it shows
+                if (run) {
+                    run.spent.torch = 1000 + i;
+                    disk.map.set(RING, all);
+                }
+            } else if (over) {
+                if (what < 12) tell(say());
+                else {
+                    Object.assign(world, fresh(new Date(RUN_MS + ++runs * 3_600_000).toISOString()));
+                    over = false;
+                    step = 0;
+                    tell(say());
+                }
+            } else if (what < 9) {
+                over = true;
+                tell(say());
+            } else {
+                if (step === PATHS.length) Object.assign(world, { floor: world.floor + 1, rows: DOOR });
+                else Object.assign(world, { torch: world.torch - roll(2), rows: PATHS[step] });
+                if (what < 14) world.loot = { ...world.loot, [roll(2) ? TOKEN : BOX]: i };
+                if (what === 23) world.shroud = Math.max(0, world.shroud - 1);
+                step = step === PATHS.length ? 0 : step + 1;
+                tell(say());
+            }
+            // Now and then the next thing happens while the last is still being written
+            if (roll(5)) await settle();
+            else for (let n = roll(8); n > 0; n--) await Promise.resolve();
+            log.push(structuredClone(ring()));
+        }
+        disk.failKeys.clear();
+        for (const i of [0, 1]) await open(i, say());
+        for (const i of [0, 1]) tabs[i].page.cleanup();
+        log.push(structuredClone(ring()));
+        return log;
+    };
+
+    test('through failed writes, two tabs and reloads both builds put the same supplies and floors in the ring', async () => {
+        let runs = 0;
+        let summaries = 0;
+        const tries = 25;
+        for (let seed = 1; seed <= tries; seed++) {
+            const before = await play(seed * 7919, path);
+            const now = await play(seed * 7919, './labyrinth-run-ledger.js');
+            now.forEach((list, i) => expect(list.map(strip), `seed ${seed}, step ${i}`).toEqual(before[i].map(strip)));
+            runs += now.at(-1).length;
+            summaries += now.at(-1).filter((run) => run.loot && run.endedOn).length;
+        }
+        expect(runs).toBeGreaterThan(tries);
+        expect(summaries).toBeGreaterThan(tries / 2);
+    });
+
     test('over the same messages both builds record the same supplies and floors, to the last count', async () => {
         const before = await import(/* @vite-ignore */ path);
         const now = await import('./labyrinth-run-ledger.js');
-        let seed = 20261228;
-        const roll = (n) => {
-            seed = (seed * 1103515245 + 12345) % 2147483648;
-            return Math.floor((seed / 2147483648) * n);
-        };
-        const strip = (run) => {
-            if (!run) return run;
-            const { loot: _l, crates: _c, startedMs: _s, endedOn: _e, floors, ...rest } = run;
-            const plain = Object.entries(floors || {}).map(([floor, { rooms: _r, ms: _m, ...entry }]) => [
-                floor,
-                entry,
-            ]);
-            return { ...rest, floors: floors && Object.fromEntries(plain) };
-        };
+        const roll = dice(20261228);
         const put = (row, col, ch) => {
             world.rows = world.rows.map((r, y) => (y === row ? r.slice(0, col) + ch + r.slice(col + 1) : r));
         };
