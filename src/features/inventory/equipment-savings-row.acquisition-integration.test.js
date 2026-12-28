@@ -335,6 +335,7 @@ const FAILED = 'could not be drawn';
 // Integration harness: real Watch, advisor, recursive planner, tea parser, eligibility,
 // accounting and route selection. Recipe topology/counts and prices are synthetic.
 vi.mock('../../utils/action-context.js', () => ({
+    withSharedActionContexts: (fn) => fn(),
     resolveActionContext: () => ({ equipment: game.equipment, drinks: game.drinks }),
     resolveLoadoutContext: () => ({ equipment: game.equipment, drinks: game.drinks }),
 }));

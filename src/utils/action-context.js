@@ -106,6 +106,28 @@ export function withActionContext(actionTypeHrid, context, fn) {
     }
 }
 
+/** Answers kept for one {@link withSharedActionContexts} call, by action type; null outside one */
+let sharedContexts = null;
+
+/**
+ * Run `fn` with each action type's context resolved once and handed to every ask. Building a loadout's equipment map
+ * walks the whole inventory, and a costing pass asks thousands of times for answers that cannot change while it runs.
+ * `fn` must be synchronous (nothing the answer is read from can then move) and must not mutate what it is given.
+ * Nothing is kept past the call.
+ *
+ * @param {Function} fn
+ * @returns {*} What `fn` returns
+ */
+export function withSharedActionContexts(fn) {
+    if (sharedContexts) return fn();
+    sharedContexts = new Map();
+    try {
+        return fn();
+    } finally {
+        sharedContexts = null;
+    }
+}
+
 /**
  * The equipment and drinks to predict an action of this type with: the running action's own loadout while one of
  * this type runs (see the file header), else the per-skill pick.
@@ -114,9 +136,13 @@ export function withActionContext(actionTypeHrid, context, fn) {
  */
 export function resolveActionContext(actionTypeHrid) {
     if (panelOverride && panelOverride.actionTypeHrid === actionTypeHrid) return panelOverride.context;
-    const pick = runningPick(actionTypeHrid);
-    if (pick) return resolveLoadoutContext(actionTypeHrid, 0);
-    return skillDefaultContext(actionTypeHrid);
+    const kept = sharedContexts?.get(actionTypeHrid);
+    if (kept) return kept;
+    const context = runningPick(actionTypeHrid)
+        ? resolveLoadoutContext(actionTypeHrid, 0)
+        : skillDefaultContext(actionTypeHrid);
+    sharedContexts?.set(actionTypeHrid, context);
+    return context;
 }
 
 /**

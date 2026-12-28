@@ -28,6 +28,7 @@ import textAppearance from '../features/ui/text-appearance.js';
 import updateCheck from '../features/ui/update-check.js';
 import tabVersionSync from '../features/ui/tab-version-sync.js';
 import modalScrollCaps from '../features/ui/modal-scroll-caps.js';
+import barGlide from '../features/ui/bar-glide.js';
 import combatTabsLayout from '../features/ui/combat-tabs-layout.js';
 import tasksPanelLayout from '../features/ui/tasks-panel-layout.js';
 import dragSizeRestore from '../features/ui/drag-size-restore.js';
@@ -214,6 +215,7 @@ toolashaRoot.UI = {
     updateCheck,
     tabVersionSync,
     modalScrollCaps,
+    barGlide,
     combatTabsLayout,
     tasksPanelLayout,
     dragSizeRestore,

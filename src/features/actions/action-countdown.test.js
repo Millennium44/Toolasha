@@ -242,6 +242,17 @@ describe('trusting the animation', () => {
         expect(actionCountdown.totalTime).toBeCloseTo(8.51764572272224, 6);
     });
 
+    // A static bar shows progress by its width. Its transform is only ever the
+    // slide of a width change (bar-glide.js), which says nothing about time left.
+    test("a static bar's transform is not read as the time left", () => {
+        mountAnimatedBar({ text: '8.5s', scaleX: 0.5, duration: 8.5 });
+        const fill = document.querySelector('[class*="ProgressBar_innerBar__"]');
+        fill.classList.add('ProgressBar_staticProgress__mno');
+        actionCountdown.initialize();
+
+        expect(document.querySelector('[class*="ProgressBar_text"] span').textContent).toBe('8.5s');
+    });
+
     // The reported bug: the bar animates a three-second action, finishes, and
     // `fill: forwards` parks it at full for the twenty-five seconds the server
     // is still working. Believing `--duration` there printed "0.0s / 3.0s" for

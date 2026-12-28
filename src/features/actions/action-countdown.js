@@ -360,7 +360,9 @@ class ActionCountdown {
 
         let remaining = this._anchoredRemaining(span);
         const anchored = remaining !== undefined;
-        if (!anchored && this.fillBar) {
+        // A static bar's transform is only ever the slide of a width change (bar-glide.js)
+        const animated = !this.fillBar?.getAttribute('class')?.includes('ProgressBar_staticProgress');
+        if (!anchored && this.fillBar && animated) {
             const transform = getComputedStyle(this.fillBar).transform;
             if (transform && transform !== 'none') {
                 const match = transform.match(/matrix\(([^)]+)\)/);
