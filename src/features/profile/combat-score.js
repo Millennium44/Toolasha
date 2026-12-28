@@ -18,6 +18,7 @@ import {
 } from '../combat/combat-sim-export-metz.js';
 import { constructExportObject, getProfileList } from '../combat/combat-sim-export.js';
 import { constructMilkonomyExport } from '../combat/milkonomy-export.js';
+import PartyExportList, { partyMemberLabel } from './party-export-list.js';
 import { handleViewCardClick, handleViewCardFromSnapshot } from './character-card-button.js';
 import { buildScorePanel, setScoreSource } from './build-score-panel.js';
 import { readOwnScore } from './build-score-row.js';
@@ -31,7 +32,7 @@ import combatSimUI from '../combat-sim/combat-sim-ui.js';
 import { buildPlayerDTOFromProfile } from '../combat-sim/combat-sim-adapter.js';
 import { terminateWorkerPool } from '../../utils/enhancement-worker-manager.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { formatProfileAge, sharedProfileStatus } from '../../utils/shared-profile-status.js';
+import { sharedProfileStatus } from '../../utils/shared-profile-status.js';
 import { resolveLoadoutTalismans, slottedCombatTalismansForSim } from '../../utils/talisman-bonuses.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
@@ -122,6 +123,10 @@ class CombatScore {
         // slower earlier profile cannot replace a newer one's panel and a background fetch takes nothing.
         this._profileRequestCounter = 0;
         this._profileRequestSeq = 0;
+        // The party list in the score panel and the View Loadout window; only the Metz import reads loadouts
+        this.partyList = new PartyExportList({
+            isShown: async () => (await this.getSimExportFormat()) === SIM_EXPORT_FORMATS.METZ,
+        });
     }
 
     /**
@@ -207,6 +212,7 @@ class CombatScore {
 
         // Listen for profile_shared WebSocket messages
         webSocketHook.on('profile_shared', this.profileSharedHandler);
+        this.partyList.start();
 
         this.isActive = true;
     }
@@ -721,6 +727,7 @@ class CombatScore {
                         </div>
                     </div>
                 </div>
+                <div id="mwi-party-export-list" style="display: none; min-width: 0;"></div>
                 <button id="mwi-sim-character-btn" style="
                     padding: 8px 12px;
                     background: ${BUTTON_LOOK.primary.rest};
@@ -784,11 +791,30 @@ class CombatScore {
             });
         }
 
+        const partyListElement = panel.querySelector('#mwi-party-export-list');
+        if (partyListElement) this.partyList.mount(partyListElement, this.viewedProfileEntry(profileData));
+
         // Set up event listeners
         this.setupPanelEvents(panel, modalContainer, scoreData, equipmentHiddenText, profileData);
 
         // Set up cleanup observer
         this.setupCleanupObserver(panel, modalContainer);
+    }
+
+    /**
+     * The profile on screen in the shape of a `profile_list` entry, as of now.
+     * @param {Object} profileData - A `profile_shared` message
+     * @returns {Object|null}
+     */
+    viewedProfileEntry(profileData) {
+        const characterID = this.profileCharacterId(profileData);
+        if (!characterID) return null;
+        return {
+            characterID,
+            characterName: profileData.profile?.sharableCharacter?.name,
+            profile: profileData.profile,
+            timestamp: Date.now(),
+        };
     }
 
     /**
@@ -1075,6 +1101,7 @@ class CombatScore {
                     updateFormatMarkers();
                     closeSimFormatDropdown();
                     await this.setSimExportFormat(format);
+                    this.partyList.refresh();
                     if (combatSimBtn) {
                         await this.handleCombatSimExport(combatSimBtn, format, panelProfileId);
                     }
@@ -1847,11 +1874,7 @@ class CombatScore {
                 'Your saved loadout'
             ),
             ...members.map((member) => {
-                let label = formatProfileAge(member.status.ageMs);
-                if (!member.status.found) label = 'missing, left out';
-                else if (member.gearSource === 'loadout') {
-                    label = `View Loadout, ${formatProfileAge(Math.max(0, Date.now() - member.loadoutCapturedAt))}`;
-                } else if (member.status.gearless) label = `no gear, ${label}`;
+                const label = partyMemberLabel(member);
                 const color = needsAttention(member) ? config.COLOR_WARNING : '#ddd';
                 return rowHtml(member.name, label, color, member.warning?.text || '');
             }),
@@ -2343,6 +2366,7 @@ class CombatScore {
             }
 
             this.timerRegistry.clearAll();
+            this.partyList.stop();
 
             if (this.currentPanel) {
                 this.currentPanel._simFormatDropdownCleanup?.();

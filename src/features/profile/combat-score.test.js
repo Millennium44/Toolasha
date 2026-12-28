@@ -661,6 +661,27 @@ describe('sim export split button', () => {
         expect(clipboardText).toBe(JSON.stringify(stub.metzExport));
     });
 
+    test('the panel carries the party list, a format change redraws it and disable stops it', async () => {
+        const mount = vi.spyOn(combatScore.partyList, 'mount');
+        const refresh = vi.spyOn(combatScore.partyList, 'refresh');
+        const stop = vi.spyOn(combatScore.partyList, 'stop');
+        combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+        await flush();
+
+        const element = document.querySelector('#mwi-combat-score-panel #mwi-party-export-list');
+        expect(mount).toHaveBeenCalledWith(element, expect.objectContaining({ characterID: 99 }));
+
+        document.querySelector('#mwi-combat-sim-format-btn').click();
+        document.querySelector('.mwi-combat-sim-format-option[data-format="shykai"]').click();
+        await flush();
+        expect(refresh).toHaveBeenCalled();
+
+        combatScore.disable();
+        expect(stop).toHaveBeenCalled();
+        expect(element.isConnected).toBe(false);
+        vi.restoreAllMocks();
+    });
+
     test('every export copies the profile the panel shows, not the one another tab opened last', async () => {
         combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
         await flush();

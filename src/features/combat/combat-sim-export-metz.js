@@ -542,7 +542,8 @@ function chooseGearSource(name, profile, status, shared, now) {
  *   status: ReturnType<typeof sharedProfileStatus>,
  *   gearSource: 'loadout'|'profile', loadout: Object|null, loadoutCapturedAt: number|null,
  *   warning: {level: string, text: string}|null}>} `loadout` is the stored View Loadout when it is the
- *   one to export; `loadoutCapturedAt` is when one was stored, used or not
+ *   one to export; `loadoutCapturedAt` is when one was stored, used or not, and `loadoutSlotId` is what the
+ *   member's party slot named then
  */
 export function describePartyProfiles(characterObj, profileList, now = Date.now(), { sharedLoadouts = false } = {}) {
     const ownerId = characterObj?.character?.id;
@@ -572,6 +573,7 @@ export function describePartyProfiles(characterObj, profileList, now = Date.now(
             gearSource,
             loadout,
             loadoutCapturedAt: shared?.capturedAt ?? null,
+            loadoutSlotId: shared?.slotLoadoutId ?? null,
             warning,
         });
     }
