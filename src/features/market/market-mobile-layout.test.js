@@ -115,3 +115,16 @@ describe('trade stats on a phone', () => {
         expect(rule).toMatch(/flex:\s*0 0 auto/);
     });
 });
+
+describe('order totals on a phone', () => {
+    test('one line cannot wrap and is smaller, while the box keeps the header width', () => {
+        ensureMarketMobileStyles();
+        const css = rules();
+        const rule = css.match(/\.mwi-market-order-totals\[data-mwi-one-line\]\s*\{([^}]*)\}/)[1];
+        expect(rule).toMatch(/flex-wrap:\s*nowrap !important/);
+        expect(rule).toMatch(/font-size:\s*10px !important/);
+        // Widening it here would stretch the game's column
+        expect(rule).not.toContain('width');
+        expect(css.indexOf('[data-mwi-one-line]')).toBeGreaterThan(css.indexOf('@media (max-width: 768px)'));
+    });
+});

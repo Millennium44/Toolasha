@@ -64,7 +64,9 @@ function stubRect() {
     const has = (name) => this.className.includes?.(name);
     if (has('mwi-market-order-totals')) {
         const { width, height } = blockSize(this);
-        return rect(0, this.style.position === 'absolute' ? 0 : layout.blockTop, width, height);
+        if (this.style.position === 'absolute') return rect(0, 0, width, height);
+        // In the flow of a right-aligned column, so its right edge is the column's
+        return rect(infoRight - width, layout.blockTop, width, height);
     }
     if (has('Header_characterInfo')) return rect(LEFT + 250 - layout.width, 0, layout.width, 122);
     if (has('Header_info')) return rect(infoRight - layout.name, 0, layout.name, 68);
@@ -250,19 +252,6 @@ describe('market order totals - placement', () => {
             'Sell Orders (expected proceeds after tax)',
             'Unclaimed coins (waiting to be collected)',
         ]);
-    });
-
-    test('a phone keeps the in-column block and leaves the game column alone', async () => {
-        vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true });
-        await show();
-
-        expect(block().style.position).toBe('');
-        expect(block().style.flexDirection).toBe('');
-        expect(block().style.flexWrap).toBe('wrap');
-        expect(block().style.gap).toBe('2px 12px');
-        expect(block().style.fontSize).toBe('0.85em');
-        expect(block().style.marginTop).toBe('4px');
-        expect(info().style.position).toBe('');
     });
 
     test('a change of size places it again, and each node is watched once', async () => {
@@ -454,6 +443,140 @@ describe('market order totals - changes around it', () => {
         run();
         expect(info().style.position).toBe('relative');
         expect(block().style.position).toBe('absolute');
+    });
+});
+
+// The compact line for 220M, 367.6M and 0 is 153 wide; the column ends at 1186 and the buffs at 996
+describe('market order totals - phone', () => {
+    let media;
+    const run = () => frames.splice(0).forEach((frame) => frame());
+    const oneLine = () => block().hasAttribute('data-mwi-one-line');
+    const buffsAt = (right) => {
+        layout.buffsRight = right;
+        game.onClass.get('Header_communityBuffs')();
+        run();
+    };
+
+    /** Exactly the inline styles of the wrapping block phones had before the one-line form */
+    const expectWrapping = () => {
+        expect(oneLine()).toBe(false);
+        expect(block().style.position).toBe('');
+        expect(block().style.flexDirection).toBe('');
+        expect(block().style.flexWrap).toBe('wrap');
+        expect(block().style.gap).toBe('2px 12px');
+        expect(block().style.fontSize).toBe('0.85em');
+        expect(block().style.marginTop).toBe('4px');
+        expect(block().style.width).toBe('');
+        expect(block().style.maxWidth).toBe('');
+        expect(colons()).not.toContain('none');
+    };
+
+    beforeEach(() => {
+        media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true });
+    });
+
+    test('one compact line reaching left past the column, in flow and with no inline width left', async () => {
+        await show();
+
+        expect(oneLine()).toBe(true);
+        expect(block().style.position).toBe('');
+        expect(block().style.width).toBe('');
+        expect(block().style.maxWidth).toBe('');
+        expect(block().style.flexWrap).toBe('nowrap');
+        expect(colons()).toEqual(['none', 'none', 'none']);
+        // Wider than the 140 px column it starts from, and the game's column is left alone
+        expect(block().getBoundingClientRect().width).toBeGreaterThan(layout.lowRow);
+        expect(info().style.position).toBe('');
+    });
+
+    test('a line that would reach the buffs wraps as before, and returns when the room does', async () => {
+        await show();
+        // 186 - 153 - 6 = 27: the buffs may end 27 px into the right header and no further
+        buffsAt(27);
+        expect(oneLine()).toBe(true);
+        buffsAt(28);
+        expectWrapping();
+        buffsAt(-4);
+        expect(oneLine()).toBe(true);
+    });
+
+    test('large figures wrap', async () => {
+        layout.buffsRight = 30;
+        game.listings = orders(999_900_000_000, 999_900_000_000, 999_900_000_000);
+        await show();
+
+        expectWrapping();
+    });
+
+    test('the not-equipped warning takes the room', async () => {
+        await show();
+        document
+            .querySelector('[class*="Header_leftHeader"]')
+            .insertAdjacentHTML(
+                'beforeend',
+                '<div id="toolasha-equipment-mismatch"><span class="toolasha-equipment-mismatch-text">x</span></div>'
+            );
+        layout.pillRight = 60;
+        game.onClass.get('toolasha-equipment-mismatch-text')();
+        run();
+
+        expectWrapping();
+    });
+
+    test('something beside the column inside the character box is not covered', async () => {
+        document.querySelector('[class*="Header_info"]').insertAdjacentHTML('beforebegin', '<div class="x"></div>');
+        const stub = Element.prototype.getBoundingClientRect.getMockImplementation();
+        Element.prototype.getBoundingClientRect.mockImplementation(function () {
+            return this.className === 'x' ? rect(LEFT, 0, 100, 60) : stub.call(this);
+        });
+        await show();
+
+        expectWrapping();
+    });
+
+    test('no orders: the button looks as before', async () => {
+        game.listings = [];
+        await show();
+
+        expect(oneLine()).toBe(false);
+        expect(block().style.flexWrap).toBe('wrap');
+        expect(block().style.width).toBe('100%');
+        expect(block().style.justifyContent).toBe('flex-end');
+    });
+
+    test('desktop to phone and back leaves nothing of the other mode', async () => {
+        layout.name = 90;
+        media.mockReturnValue({ matches: false });
+        await show();
+        expect(block().style.position).toBe('absolute');
+
+        media.mockReturnValue({ matches: true });
+        window.dispatchEvent(new Event('resize'));
+        run();
+        expect(oneLine()).toBe(true);
+        for (const property of ['position', 'top', 'right', 'width', 'maxWidth', 'lineHeight']) {
+            expect(block().style[property]).toBe('');
+        }
+        expect(info().style.position).toBe('');
+
+        media.mockReturnValue({ matches: false });
+        window.dispatchEvent(new Event('resize'));
+        run();
+        expect(oneLine()).toBe(false);
+        expect(block().style.position).toBe('absolute');
+        expect(block().style.maxWidth).toBe('');
+        expect(colons()).toEqual(['', '', '']);
+    });
+
+    test('disable clears the line, the rules and the header', async () => {
+        await show();
+        const column = info();
+        marketOrderTotals.disable();
+
+        expect(block()).toBeNull();
+        expect(document.querySelector('[data-mwi-one-line]')).toBeNull();
+        expect(column.getAttribute('style')).toBeNull();
+        expect(document.getElementById('mwi-market-mobile-layout')).toBeNull();
     });
 });
 

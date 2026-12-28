@@ -57,6 +57,10 @@ export function ensureMarketMobileStyles() {
                 margin-top: 0 !important; padding: 0 !important;
             }
             .mwi-market-order-totals > div { white-space: nowrap; }
+            /* One line: the box keeps its max-width and the text spills left of it (justify-content above) */
+            .mwi-market-order-totals[data-mwi-one-line] {
+                flex-wrap: nowrap !important; font-size: 10px !important;
+            }
             .mwi-volume-stats-mobile-host {
                 box-sizing: border-box; width: 100%; min-width: 0; flex: 0 0 auto;
                 grid-column: 1 / -1; margin: 6px 0;

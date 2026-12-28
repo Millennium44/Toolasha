@@ -6,7 +6,10 @@
  * - Sell Orders (SO): Expected proceeds from sell orders
  * - Unclaimed (💰): Coins waiting to be collected
  *
- * Placement above the phone breakpoint (phones keep the in-column block under Gold): a short three-line
+ * Placement on phones: under Gold, one smaller line without colons that reaches left into the empty space
+ * beside Gold, or the wrapping block of the column's own width where that line would cover something.
+ *
+ * Placement above the phone breakpoint: a short three-line
  * block is positioned absolutely to the left of the name column, so it takes no space and never enters
  * React's child order. The first of these that fits without adding height or covering anything wins:
  * beside the name, then beside Total Level and Gold, each first inside the right header and then reaching
@@ -24,6 +27,9 @@ import { formatKMB } from '../../utils/formatters.js';
 
 /** Clear space kept between the block and whatever is beside it, in px */
 const GAP = 6;
+
+/** Set on phones while the totals fit on one line; the phone rules in market-mobile-layout.js read it */
+const ONE_LINE_ATTR = 'data-mwi-one-line';
 
 /** Where the block is tried, best first: the approved look, then lower, then smaller */
 const PLACEMENTS = [false, true].flatMap((compact) =>
@@ -390,10 +396,17 @@ class MarketOrderTotals {
         const element = this.displayElement;
         if (!element?.isConnected) return;
 
+        element.removeAttribute(ONE_LINE_ATTR);
+
         const info = element.parentElement;
         const characterInfo = info?.parentElement;
         const phone = typeof window.matchMedia === 'function' && window.matchMedia(MARKET_MOBILE_QUERY).matches;
-        if (phone || !characterInfo?.matches('[class*="Header_characterInfo"]')) {
+        const inHeader = characterInfo?.matches('[class*="Header_characterInfo"]');
+        if (phone && inHeader) {
+            this.placeOnPhone(info, characterInfo);
+            return;
+        }
+        if (phone || !inHeader) {
             this.releaseInfo();
             this.styleInColumn();
             return;
@@ -462,6 +475,45 @@ class MarketOrderTotals {
         this.releaseInfo();
         if (wrap && this.reachUnderAvatar(avatar, infoRect.right, reachLeft ?? columnLeft)) return;
         this.styleInColumn({ compact, wrap });
+    }
+
+    /**
+     * Under Gold on a phone: one line reaching left past the column when that covers nothing, else wrapped.
+     * The box itself stays as narrow as the header (the phone rules' max-width), so the line spills left
+     * without widening the game's column or the page.
+     * @param {HTMLElement} info - The game's info column
+     * @param {HTMLElement} characterInfo - Its parent
+     */
+    placeOnPhone(info, characterInfo) {
+        const element = this.displayElement;
+        this.releaseInfo();
+        // Without the header width the box could not be held to the column
+        if (this.hasNoData || !element.style.getPropertyValue('--mwi-market-header-width')) {
+            this.styleInColumn();
+            return;
+        }
+
+        // Measured out of the flow and unclamped, so the answer does not depend on how it sat before
+        element.setAttribute(ONE_LINE_ATTR, '');
+        this.styleInColumn({ compact: true, wrap: false });
+        Object.assign(element.style, { position: 'absolute', width: 'max-content', maxWidth: 'none' });
+        const lineWidth = element.getBoundingClientRect().width;
+
+        const occupied = occupiedRight(
+            element.closest('[class*="Header_header"]')?.querySelector('[class*="Header_leftHeader"]')
+        );
+        const before = info.previousElementSibling?.getBoundingClientRect();
+        const limit = Math.max(
+            occupied === null ? characterInfo.getBoundingClientRect().left : occupied + GAP,
+            before?.width ? before.right + GAP : -Infinity
+        );
+
+        element.style.maxWidth = '';
+        this.styleInColumn({ compact: true, wrap: false });
+        if (lineWidth > 0 && element.getBoundingClientRect().right - lineWidth >= limit) return;
+
+        element.removeAttribute(ONE_LINE_ATTR);
+        this.styleInColumn();
     }
 
     /**
