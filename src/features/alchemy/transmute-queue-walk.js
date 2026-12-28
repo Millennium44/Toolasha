@@ -17,7 +17,8 @@
  *
  * The best catalyst is the alchemy panel's own rule (`computeCatalystAnswer` and `rankCatalystOptions`, as the
  * catalyst picker's mark draws it); a best catalyst the player does not hold is named with a rough count to buy,
- * and the best one they do hold goes in the slot meanwhile.
+ * and the best one they do hold goes in the slot meanwhile. When no catalyst is the best choice (on complete figures)
+ * and the slot holds one, the button is "Take catalyst out", a press of its own like "Put catalyst in".
  *
  * The order is worked out when the walk starts, once more if the expected-value calculator finishes after that, and
  * when the player changes the panel's control (a change from Settings or sync applies to the next walk). Later price, stack or catalyst changes refresh the step's figures but move
@@ -42,9 +43,11 @@ import {
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import {
     ALCHEMY_PANEL_SELECTOR,
+    canRemoveCatalyst,
     findAddQueueButton,
     isDisabledButton,
     readTransmuteSetup,
+    removeCatalyst,
     selectCatalyst,
     setRepeatInfinite,
 } from './transmute-queue-game.js';
@@ -145,20 +148,26 @@ export function expectedCatalysts({ held, bulk, successRate, selfReturn = 0, con
  *
  * @param {{options: Array, skipped: string[], missingOutput: boolean, missingTea: boolean}|null} answer
  * @param {(hrid: string) => number} owned - Held count of a catalyst
- * @returns {{pick: string|null, best: string|null, label: string, buyHrid: string|null}} `pick` goes in the slot
- *   (null: none); `buyHrid` is a best catalyst the player holds none of
+ * @returns {{pick: string|null, best: string|null, label: string, buyHrid: string|null, noneUnsure: string}} `pick`
+ *   goes in the slot (null: none); `buyHrid` is a best catalyst the player holds none of; `noneUnsure` is why a null
+ *   pick cannot be called the best choice (the figures failed or are incomplete), '' when they are complete
  */
 export function chooseCatalyst(answer, owned) {
     const nameOf = (hrid) => (hrid ? catalystName({ hrid }) : 'none');
-    if (!answer) return { pick: null, best: null, label: 'none (prices not loaded)', buyHrid: null };
+    if (!answer) {
+        const noneUnsure = 'the catalyst figures are not loaded';
+        return { pick: null, best: null, label: 'none (prices not loaded)', buyHrid: null, noneUnsure };
+    }
     const { state, ranked, best } = rankCatalystOptions(answer.options);
     const partial = answer.skipped.length > 0 || answer.missingOutput || answer.missingTea;
     const qualifier = partial ? 'best by known prices' : 'best';
     if (state === 'none') {
-        return { pick: null, best: null, label: 'none (no prices to compare)', buyHrid: null };
+        const noneUnsure = 'there are no prices to compare';
+        return { pick: null, best: null, label: 'none (no prices to compare)', buyHrid: null, noneUnsure };
     }
+    const noneUnsure = partial ? 'some prices are missing' : '';
     if (state === 'allTie') {
-        return { pick: null, best: null, label: 'none (no catalyst changes profit)', buyHrid: null };
+        return { pick: null, best: null, label: 'none (no catalyst changes profit)', buyHrid: null, noneUnsure };
     }
     const heldOption = (list) => list.find((option) => !option.hrid || owned(option.hrid) > 0);
     if (state === 'tie') {
@@ -169,11 +178,13 @@ export function chooseCatalyst(answer, owned) {
             best: null,
             label: `${nameOf(pick?.hrid ?? null)} (${tied})`,
             buyHrid: null,
+            noneUnsure,
         };
     }
     const top = best[0];
     if (!top.hrid || owned(top.hrid) > 0) {
-        return { pick: top.hrid, best: top.hrid, label: `${nameOf(top.hrid)} (${qualifier})`, buyHrid: null };
+        const label = `${nameOf(top.hrid)} (${qualifier})`;
+        return { pick: top.hrid, best: top.hrid, label, buyHrid: null, noneUnsure };
     }
     const fallback = heldOption(ranked) || null;
     return {
@@ -181,6 +192,7 @@ export function chooseCatalyst(answer, owned) {
         best: top.hrid,
         label: `${nameOf(fallback?.hrid ?? null)} (best held)`,
         buyHrid: top.hrid,
+        noneUnsure,
     };
 }
 
@@ -330,6 +342,8 @@ class TransmuteQueueWalk {
         this.queuedBefore = new Set();
         this.armed = null;
         this.waiting = false;
+        /** What the main button was last drawn to do: 'queue', 'put' or 'take' */
+        this.primary = 'queue';
         /** Between steps: what just happened to the last item, until the player presses Next; null on a step */
         this.pause = null;
         this.pauseHeight = 0;
@@ -841,9 +855,13 @@ class TransmuteQueueWalk {
         if (setup.catalyst === undefined) return 'The catalyst slot cannot be read.';
         if (setup.catalyst !== pick) {
             const slotName = setup.catalyst ? catalystName({ hrid: setup.catalyst }) : 'nothing';
-            return pick
-                ? `The catalyst slot holds ${slotName}; press Put catalyst in for ${catalystName({ hrid: pick })}.`
-                : `The catalyst slot holds ${slotName}; remove it for no catalyst.`;
+            const holds = `The catalyst slot holds ${slotName}`;
+            if (pick) return `${holds}; press Put catalyst in for ${catalystName({ hrid: pick })}.`;
+            const unsure = step.catalyst?.noneUnsure;
+            if (unsure) return `${holds}. Not taking it out: ${unsure}. Remove it to queue without one, or Skip.`;
+            return canRemoveCatalyst(setup.panel)
+                ? `${holds}; press Take catalyst out.`
+                : `${holds}; remove it for no catalyst.`;
         }
         return '';
     }
@@ -889,6 +907,13 @@ class TransmuteQueueWalk {
             this._putCatalyst(step, setup.panel, step.catalyst.pick);
             return false;
         }
+        // No catalyst is best and the slot holds one: this press empties the slot and nothing else
+        if (this._needsCatalystRemoval(step, setup)) {
+            this._takeCatalystOut(step, setup.panel, setup.catalyst);
+            return false;
+        }
+        // The button was drawn for the slot and the slot has since changed: this press must not queue in its place
+        if (this.primary !== 'queue') return this._say('The catalyst slot changed — press again.');
         const problem = this._problem(step, setup);
         if (problem) return this._say(problem);
         step.held = heldCounts(step.hrid).plain;
@@ -985,6 +1010,61 @@ class TransmuteQueueWalk {
             setup.catalyst !== undefined &&
             setup.catalyst !== pick
         );
+    }
+
+    /**
+     * Whether the primary button is "Take catalyst out": no catalyst is the best choice on complete figures, the
+     * panel shows the step, the slot holds one, and the slot can be emptied here.
+     * @param {Object} step
+     * @param {Object} setup - From readTransmuteSetup
+     * @returns {boolean}
+     * @private
+     */
+    _needsCatalystRemoval(step, setup) {
+        return Boolean(
+            step.catalyst &&
+            !step.catalyst.pick &&
+            !step.catalyst.noneUnsure &&
+            setup.panel &&
+            setup.itemHrid === step.hrid &&
+            (setup.tab === null || setup.tab === step.action) &&
+            setup.catalyst &&
+            canRemoveCatalyst(setup.panel)
+        );
+    }
+
+    /**
+     * The player's "Take catalyst out": empty the game's catalyst slot and wait (bounded) for it to read empty.
+     * Presses nothing else. The step's figures are worked out again afterwards, since a change that arrived while
+     * waiting was not taken up.
+     * @param {Object} step
+     * @param {Element} panel
+     * @param {string} slotted - The catalyst in the slot
+     * @private
+     */
+    _takeCatalystOut(step, panel, slotted) {
+        const name = catalystName({ hrid: slotted });
+        if (!removeCatalyst(panel)) {
+            this._say(`Could not take ${name} out — remove it yourself.`);
+            return;
+        }
+        this.waiting = true;
+        this.message = `Taking ${name} out of the catalyst slot…`;
+        this._render();
+        const started = Date.now();
+        const poll = () => {
+            if (this.currentStep() !== step || !this.waiting) return;
+            const empty = readTransmuteSetup().catalyst === null;
+            if (!empty && Date.now() - started < CATALYST_WAIT_MS) {
+                this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
+                return;
+            }
+            this.waiting = false;
+            this._refreshCatalyst();
+            if (!empty) this._say(`The catalyst slot did not empty — remove ${name} yourself.`);
+            else this._say(`Catalyst out — press ${step.catalyst?.pick ? 'Put catalyst in' : 'Queue it'}`);
+        };
+        this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
     }
 
     /**
@@ -1385,7 +1465,10 @@ class TransmuteQueueWalk {
         queueButton.hidden = !step && !buyStep && !paused;
         queueButton.disabled = (!step && !buyStep && !paused) || this.waiting;
         skipButton.hidden = (!step && !buyStep) || (buyStep && this.buy.phase === 'buying');
-        const fill = Boolean(step) && this._needsCatalystFill(step, readTransmuteSetup());
+        const setup = step ? readTransmuteSetup() : null;
+        const fill = Boolean(step) && this._needsCatalystFill(step, setup);
+        const take = Boolean(step) && !fill && this._needsCatalystRemoval(step, setup);
+        this.primary = take ? 'take' : fill ? 'put' : 'queue';
         queueButton.textContent = buyStep
             ? this.buy.phase === 'buying'
                 ? 'Continue'
@@ -1394,7 +1477,9 @@ class TransmuteQueueWalk {
               ? 'Next'
               : fill
                 ? 'Put catalyst in'
-                : 'Queue it';
+                : take
+                  ? 'Take catalyst out'
+                  : 'Queue it';
         // When every action loses, Skip is the highlighted choice and Queue it the quiet one
         const lose = Boolean(step?.loses);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {

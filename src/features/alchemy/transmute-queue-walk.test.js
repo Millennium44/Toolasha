@@ -1461,7 +1461,171 @@ describe('the walk', () => {
         });
     });
 
-    describe("the catalyst slot is filled only by the player's own press", () => {
+    describe('Take catalyst out', () => {
+        const slotFiber = () => document.querySelector('[class*="catalystItemInputContainer"]');
+        const mainButton = () => walkPanel().querySelector('[data-role="queue"]');
+        let removeCatalystItem;
+        let removeInputItem;
+
+        /**
+         * The React tree as measured in game: three fibers under the catalyst slot hold both handlers, and the item
+         * slot has its own, different remove handler outside that subtree.
+         */
+        const mountFibers = () => {
+            const nest = (props) => ({
+                memoizedProps: props,
+                child: { memoizedProps: props, child: { memoizedProps: props } },
+            });
+            const select = () => {};
+            const catalystSlot = {
+                stateNode: slotFiber(),
+                child: nest({ selectItemHandler: select, removeItemHandler: removeCatalystItem }),
+            };
+            const itemSlot = {
+                stateNode: document.querySelector('[data-test="item"]'),
+                child: nest({ selectItemHandler: select, removeItemHandler: removeInputItem }),
+                sibling: catalystSlot,
+            };
+            const root = document.createElement('div');
+            root.id = 'root';
+            root._reactRootContainer = { current: { child: itemSlot } };
+            document.body.appendChild(root);
+        };
+
+        const noneBest = () => priced(300, 200, 100);
+        const startWithCatalystIn = async (answer = noneBest()) => {
+            state.answer = answer;
+            state.profits = {};
+            await startWalk([CRYSTAL, GEM]);
+        };
+
+        beforeEach(() => {
+            removeCatalystItem = vi.fn(() => holdInSlot(''));
+            removeInputItem = vi.fn();
+            mountFibers();
+        });
+
+        test('one press empties the catalyst slot and queues nothing; the next press queues', async () => {
+            await startWithCatalystIn();
+            expect(mainButton().textContent).toBe('Take catalyst out');
+            expect(text()).toContain('press Take catalyst out');
+
+            press('queue');
+            await vi.advanceTimersByTimeAsync(400);
+            expect(removeCatalystItem).toHaveBeenCalledTimes(1);
+            expect(removeCatalystItem).toHaveBeenCalledWith();
+            expect(removeInputItem).not.toHaveBeenCalled();
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            expect(text()).toContain('Catalyst out — press Queue it');
+            expect(mainButton().textContent).toBe('Queue it');
+
+            press('queue');
+            await vi.advanceTimersByTimeAsync(10);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('a slot that does not empty is reported after a bounded wait', async () => {
+            removeCatalystItem = vi.fn();
+            document.getElementById('root').remove();
+            mountFibers();
+            await startWithCatalystIn();
+            press('queue');
+            expect(mainButton().disabled).toBe(true);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(text()).toContain('The catalyst slot did not empty — remove Prime Catalyst yourself.');
+            expect(mainButton().disabled).toBe(false);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('no handler (a game update): the old message, and Queue it presses nothing', async () => {
+            document.getElementById('root').remove();
+            await startWithCatalystIn();
+            expect(mainButton().textContent).toBe('Queue it');
+            expect(text()).toContain('remove it for no catalyst.');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(10);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['missing prices', { ...priced(300, 200, 100), missingTea: true }, 'some prices are missing'],
+            ['an unpriced output', { ...priced(300, 200, 100), missingOutput: true }, 'some prices are missing'],
+            ['no figures', null, 'the catalyst figures are not loaded'],
+            ['nothing to compare', { ...priced(1, 2, 3), options: [] }, 'there are no prices to compare'],
+        ])('%s: removal is not offered and the step says why it waits', async (_name, answer, why) => {
+            await startWithCatalystIn(answer);
+            expect(mainButton().textContent).toBe('Queue it');
+            expect(text()).toContain(`Not taking it out: ${why}.`);
+            press('queue');
+            expect(removeCatalystItem).not.toHaveBeenCalled();
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['no catalyst changes profit', priced(100, 100, 100)],
+            ['none ties for best', priced(300, 300, 100)],
+        ])('%s: removal is offered', async (_name, answer) => {
+            await startWithCatalystIn(answer);
+            expect(mainButton().textContent).toBe('Take catalyst out');
+        });
+
+        test('a best catalyst not held, with none the next best, offers removal of the one in the slot', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 2)];
+            slotHolds = 'catalyst_of_transmutation';
+            drawPanel();
+            mountFibers();
+            await startWithCatalystIn(priced(200, 100, 300));
+            expect(mainButton().textContent).toBe('Take catalyst out');
+        });
+
+        test('the best changing to and from none while the step is open changes the button', async () => {
+            await startWithCatalystIn();
+            state.answer = priced(100, 200, 300);
+            emitDm('items_updated', {});
+            expect(mainButton().textContent).toBe('Queue it');
+            state.answer = noneBest();
+            emitDm('items_updated', {});
+            expect(mainButton().textContent).toBe('Take catalyst out');
+        });
+
+        test('the best changing while waiting is taken up when the wait ends', async () => {
+            await startWithCatalystIn();
+            press('queue');
+            state.answer = priced(100, 200, 300);
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(400);
+            expect(text()).toContain('Catalyst out — press Put catalyst in');
+            expect(mainButton().textContent).toBe('Put catalyst in');
+        });
+
+        test.each(['skip', 'stop'])('%s while waiting ends the wait, and a later press sends nothing', async (role) => {
+            removeCatalystItem = vi.fn();
+            document.getElementById('root').remove();
+            mountFibers();
+            await startWithCatalystIn();
+            press('queue');
+            press(role);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(text()).not.toContain('did not empty');
+            if (role === 'stop') {
+                expect(walk.queueIt()).toBe(false);
+                expect(removeCatalystItem).toHaveBeenCalledTimes(1);
+            }
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('a slot emptied by hand just before the press does not turn it into a queue press', async () => {
+            await startWithCatalystIn();
+            holdInSlot('');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(10);
+            expect(removeCatalystItem).not.toHaveBeenCalled();
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            expect(mainButton().textContent).toBe('Queue it');
+        });
+    });
+
+    describe("the catalyst slot changes only on the player's own press", () => {
         const slotHref = () =>
             document.querySelector('[class*="catalystItemInputContainer"] use')?.getAttribute('href') ?? null;
         const mainButton = () => walkPanel().querySelector('[data-role="queue"]');
