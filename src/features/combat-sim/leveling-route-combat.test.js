@@ -50,6 +50,7 @@ import {
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
 import { stateFromWire } from '../../utils/account-state.js';
 import { combatLevel } from '../../utils/combat-level.js';
+import { _resetMarketValues } from '../../utils/market-values.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { combatRoute, gridOf, routeAge, routePath } from './leveling-route-combat.js';
 import { runEngine } from './same-fight.fixture.js';
@@ -290,7 +291,10 @@ beforeEach(() => {
     dataManager.characterData = { character: { id: 7, gameMode: 'standard' }, communityBuffs: [] };
     dataManager.currentCharacterId = 7;
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    _resetMarketValues();
+});
 
 describe('the hours and the levels', () => {
     test('each skill rises by its own XP, and the hours are the trained skill’s own', async () => {
@@ -513,14 +517,6 @@ describe('zones that are not on offer', () => {
         expect(result.status).toBe('done');
     });
 
-    test('fresh fights that take a zone off the list send it back to the next one', async () => {
-        world.beta = ({ seed }) => ({ xp: 300_000, stuck: seed === 4 });
-        const result = await route(account({ worn: piece('basic_attack_charm') }), attackTo(75));
-        expect(result.status).toBe('done');
-        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
-        expect(result.stages[0].confirmed).toBe(true);
-    });
-
     test('dungeons and tiers past a zone’s last are not asked', async () => {
         world.test_field = flat(10);
         await route(account(), attackTo(61, { places: undefined }));
@@ -547,6 +543,205 @@ describe('zones that are not on offer', () => {
         expect(zonesOf((await route(account(), attackTo(62))).stages)).toEqual(['beta T3']);
         world.beta = ({ tier }) => ({ xp: 2 * peak(0)({ tier }).xp });
         expect(zonesOf((await route(account(), attackTo(62))).stages)).toEqual(['beta T0']);
+    });
+});
+
+describe('a zone the second check refuses', () => {
+    const worn = () => account({ worn: piece('basic_attack_charm') });
+    /** Fine with the seeds that choose, over a limit of 1 with those that check */
+    const lucky =
+        (xp) =>
+        ({ seed }) => ({ xp, deaths: seed > 2 ? 1.3 : 0.7 });
+    /** The zones called as good */
+    const names = (stages) =>
+        stages.flatMap(({ rivals }) =>
+            rivals.filter(({ tied }) => tied).map((rival) => zonesOf([rival])[0].split(' ')[0])
+        );
+    const limited = (level, more = {}) => attackTo(level, { maxDeathsPerHour: 1, ...more });
+
+    test.each([
+        ['more deaths than it seemed', { deaths: 2.6 }],
+        ['a boss one seed never brings down', { stuck: true }],
+    ])('%s: the next best is checked in turn, before today’s wins', async (_what, bad) => {
+        world.beta = ({ seed }) => ({ xp: 300_000, ...(seed === 4 ? { deaths: 9, ...bad } : {}) });
+        // Far behind beta, so it was not even looked at along the way
+        world.gamma = flat(150_000);
+        const result = await route(worn(), limited(75));
+        expect(result).toMatchObject({ status: 'done', verdict: 'better' });
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+        expect(result.stages[0].confirmed).toBe(true);
+        expect(names(result.stages)).not.toContain('beta');
+        const checked = fought.filter(({ name, seed }) => name === 'gamma' && seed > 2);
+        expect(checked.length).toBeGreaterThan(0);
+    });
+
+    test('it is never called as good as today’s zone, and the start counts it among those over the limit', async () => {
+        world.beta = lucky(130_000);
+        const result = await route(worn(), limited(75));
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+        expect(result.verdict).toBe('same');
+        expect(names(result.stages)).not.toContain('beta');
+        const over = result.notOffered.zones.tooDeadly;
+        expect(over.find(({ zoneHrid }) => zoneHrid === zone('beta')).deathsPerHour).toBeCloseTo(1.3, 9);
+    });
+
+    test('today’s zone refused itself is not named beside the one that is left', async () => {
+        world.alpha = lucky(100_000);
+        world.beta = flat(100_300);
+        const result = await route(worn(), limited(75));
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+        expect(names(result.stages)).not.toContain('alpha');
+        expect(result.verdict).toBe('only_route');
+    });
+
+    test('with today’s zone over the limit too, a clean zone far behind is found', async () => {
+        world = { alpha: flat(100_000, { deaths: 5 }), beta: lucky(300_000), gamma: flat(60_000), delta: flat(30_000) };
+        const result = await route(worn(), limited(75));
+        expect(result).toMatchObject({ status: 'done', verdict: 'only_route' });
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+    });
+
+    test('a zone lost at one level only leaves the route there and comes back after it', async () => {
+        world.beta = ({ seed, levels }) => ({ xp: 300_000, stuck: seed === 3 && levels.attack === 80 });
+        world.gamma = flat(150_000);
+        const result = await route(worn(), attackTo(110));
+        expect(zonesOf(result.stages)).toEqual(['beta T0', 'gamma T0', 'beta T0']);
+        expect(names([result.stages[1]])).not.toContain('beta');
+        expect([result.stages[1].fromLevel, result.stages[1].toLevel]).toEqual([70, 90]);
+    });
+
+    test('one refused only ten levels on is asked no second time where it was fine', async () => {
+        world.beta = ({ seed, levels, tier }) => ({
+            xp: 300_000,
+            stuck: seed === 3 && tier > 0 && levels.attack === 70,
+        });
+        world.gamma = flat(150_000);
+        const result = await route(
+            worn(),
+            attackTo(85, {
+                places: allPlaces.filter(
+                    ({ zoneHrid, difficultyTier }) => zoneHrid !== zone('beta') || difficultyTier === 2
+                ),
+            })
+        );
+        expect(zonesOf(result.stages)).toEqual(['gamma T0', 'beta T2']);
+        const asked = fought.map((fight) => JSON.stringify(fight));
+        expect(new Set(asked).size).toBe(asked.length);
+    });
+
+    test('for the most coins too: the zone that pays least and is left alone is found', async () => {
+        // Gamma pays a tenth of beta, so nothing was asked about its market; beta is not cleared from 70 on
+        world = {
+            alpha: flat(30_000, { hides: 5, deaths: 5 }),
+            beta: ({ levels }) => ({ xp: 100_000, hides: 50, stuck: levels.attack >= 70 }),
+            gamma: flat(150_000, { hides: 5 }),
+            delta: flat(40_000, { hides: 5 }),
+        };
+        const result = await route(worn(), limited(85, { objective: 'coins' }));
+        expect(result.status).toBe('done');
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+    });
+
+    test('for the most coins, one the second seed of the first look takes off the list gives way too', async () => {
+        world = {
+            alpha: flat(100_000, { hides: 5, deaths: 5 }),
+            beta: ({ seed }) => ({ xp: 100_000, hides: 50, deaths: seed === 2 ? 3 : 0.7 }),
+            gamma: flat(100_000, { hides: 5 }),
+            delta: flat(100_000, { hides: 5, deaths: 5 }),
+        };
+        const result = await route(worn(), limited(75, { objective: 'coins' }));
+        expect(result.status).toBe('done');
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+    });
+
+    test('for the most coins, one the second seed finds too slow gives way to the quick one', async () => {
+        world = {
+            alpha: ({ seed }) => ({ xp: seed === 2 ? 98_000 : 100_500, hides: 40 }),
+            beta: flat(200_000, { hides: 10 }),
+            gamma: flat(60_000, { hides: 1, deaths: 5 }),
+            delta: flat(60_000, { hides: 1, deaths: 5 }),
+        };
+        const places = allPlaces.filter(({ difficultyTier }) => difficultyTier === 0);
+        const result = await route(worn(), limited(75, { objective: 'coins', places, today: null }));
+        expect(result.status).toBe('done');
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+    });
+
+    test('for the most coins, a quick zone the fresh seeds clear counts, and the slow one beside it goes', async () => {
+        // The first look has beta over the limit, so alpha at 40% of its speed is picked; checked, beta is under it
+        world = {
+            alpha: flat(80_000, { hides: 20 }),
+            beta: ({ seed }) => ({ xp: 200_000, hides: 30, deaths: seed > 2 ? 0.8 : 1.2 }),
+            gamma: flat(60_000, { hides: 5 }),
+            delta: flat(50_000, { hides: 5 }),
+        };
+        const result = await route(worn(), limited(75, { objective: 'coins', today: { ...place('beta') } }));
+        expect(result.status).toBe('done');
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+    });
+
+    test('a zone the first look loses half way gives way to one far behind it', async () => {
+        // No second check is needed for this: beta is not cleared at 70 with any seed, gamma was never asked there
+        world = {
+            alpha: ({ levels }) => ({ xp: 100_000, stuck: levels.attack >= 70 }),
+            beta: ({ levels }) => ({ xp: 300_000, stuck: levels.attack >= 70 }),
+            gamma: flat(60_000),
+            delta: flat(30_000),
+        };
+        const result = await route(worn(), attackTo(80));
+        expect(result.status).toBe('done');
+        expect(result.reached).toBe(80);
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+    });
+
+    test('when every zone is refused, the least deaths named are over the limit', async () => {
+        world = Object.fromEntries(ZONES.map((name, index) => [name, lucky(100_000 - 20_000 * index)]));
+        const result = await route(worn(), limited(75));
+        expect(result).toMatchObject({ status: 'too_deadly', stages: [], verdict: null });
+        expect(result.leastDeaths).toBeCloseTo(1.3, 9);
+    });
+
+    test('a zone far ahead by the first look is not “as good” when the pick turned out less', async () => {
+        // Beta is the best by the first look and no better than today's by the second; nobody checked gamma
+        world.beta = ({ seed }) => ({ xp: seed > 2 ? 100_000 : 130_000 });
+        world.gamma = flat(125_000);
+        const result = await route(worn(), attackTo(75));
+        const [stage] = result.stages;
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+        const tied = stage.rivals.filter((rival) => rival.tied).map((rival) => zonesOf([rival])[0]);
+        expect(tied).toEqual(['beta T0']);
+    });
+
+    test.each([
+        ['while the next one is checked', ({ name, seed }) => name === 'gamma' && seed > 2],
+        [
+            'at a later level of the same check',
+            ({ name, seed, levels }) => name === 'beta' && seed > 2 && levels.attack > 60,
+        ],
+        ['with only one of its two fights in', ({ name, seed }) => name === 'alpha' && seed === 4],
+    ])('stopped %s, it is not the choice so far', async (_when, at) => {
+        for (const bad of [{ stuck: true }, { deaths: 9 }]) {
+            // The last case knows a boss not brought down from one fight; deaths take both
+            if (bad.deaths && _when.startsWith('with only')) continue;
+            world.beta = ({ seed }) => ({ xp: 300_000, ...(seed > 2 ? bad : {}) });
+            world.gamma = flat(150_000);
+            const stop = new AbortController();
+            const stopping = async (params) => {
+                const name = params.zoneHrid.split('/').pop();
+                if (at({ name, seed: params.seed, levels: levelsIn(params.playerDTOs[0]) })) {
+                    // The others of the batch finish first
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+                    stop.abort();
+                    throw new Error('Simulation canceled.');
+                }
+                return runSimulation(params);
+            };
+            const result = await route(worn(), limited(65), { signal: stop.signal }, { runSimulation: stopping });
+            expect(result).toMatchObject({ status: 'stopped', verdict: null });
+            expect(zonesOf(result.stages).filter((name) => name === 'beta T0')).toEqual([]);
+            const named = result.stages.flatMap(({ rivals }) => zonesOf(rivals));
+            expect(named).not.toContain('beta T0');
+        }
     });
 });
 
@@ -882,6 +1077,30 @@ describe('charms', () => {
         expect(result.stay.charm).toMatchObject(piece('basic_attack_charm', 2));
     });
 
+    test('one whose own fight fails is named with why, and the others go on', async () => {
+        // The one worn raises all XP, so each of the others takes a fight of its own
+        const client = structuredClone(CLIENT);
+        client.itemDetailMap[item('basic_attack_charm')].equipmentDetail.combatStats.combatExperience = 0.1;
+        dataManager.initClientData = client;
+        const failing = async (params) => {
+            const { hrid } = params.playerDTOs[0].equipment['/equipment_types/charm'] ?? {};
+            if (hrid === item('advanced_attack_charm')) throw new Error('worker lost');
+            return runSimulation(params);
+        };
+        const state = account({
+            worn: piece('basic_attack_charm'),
+            items: [{ ...piece('advanced_attack_charm'), count: 1 }],
+        });
+        const request = attackTo(66, { charms: undefined });
+        const result = await route(state, request, { gameData: client }, { runSimulation: failing });
+        expect(result.status).toBe('done');
+        expect(result.notOffered.charms).toContainEqual({
+            ...piece('advanced_attack_charm'),
+            why: 'failed',
+            reason: 'worker lost',
+        });
+    });
+
     test('an Iron Cow buys from the shop alone', async () => {
         offer('advanced_attack_charm', 5, 1000);
         dataManager.characterData.character.gameMode = 'ironcow';
@@ -985,6 +1204,146 @@ describe('the most coins on the way', () => {
     });
 });
 
+describe('coins that cannot be compared', () => {
+    const coins = (more = {}) => attackTo(66, { objective: 'coins', ...more });
+    /** A chest `zone` drops one of a kill, holding a hide and what nothing prices */
+    const withChest = (...names) => {
+        const client = structuredClone(CLIENT);
+        client.itemDetailMap[item('chest')] = { hrid: item('chest'), name: 'Chest', isOpenable: true };
+        client.itemDetailMap[item('mystery')] = { hrid: item('mystery'), name: 'Mystery', isTradable: true };
+        const holds = (name) => ({ itemHrid: item(name), dropRate: 1, minCount: 1, maxCount: 1 });
+        client.openableLootDropMap = { [item('chest')]: [holds('delta_hide'), holds('mystery')] };
+        for (const name of names) {
+            client.combatMonsterDetailMap[`/monsters/${name}`].dropTable.push({
+                ...holds('chest'),
+                minDifficultyTier: 0,
+            });
+        }
+        dataManager.initClientData = client;
+        return client;
+    };
+
+    test('a chest with an unpriced content where the player stays: more coins elsewhere is not proved', async () => {
+        world.alpha = flat(100_000, { hides: 10 });
+        world.beta = flat(100_000, { hides: 40 });
+        const gameData = withChest('alpha');
+        const result = await route(account(), coins(), { gameData });
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+        expect(result.stay.coins.partial).toEqual([item('chest')]);
+        expect(result).toMatchObject({ verdict: 'not_comparable', plan: null });
+        expect(result.unsure).toEqual([{ why: 'partial', side: 'stay', items: [item('chest')] }]);
+    });
+
+    test('the same chest on the route’s side only adds to a lead', async () => {
+        world.beta = flat(100_000, { hides: 40 });
+        const result = await route(account(), coins(), { gameData: withChest('beta') });
+        expect(result).toMatchObject({ verdict: 'better', unsure: [] });
+        expect(result.coins.partial).toEqual([item('chest')]);
+        // The player's zone pays more by what is known, and the chest might make up for it
+        world.beta = flat(20_000, { hides: 90 });
+        const worse = await route(account(), coins({ today: place('beta') }), { gameData: withChest('alpha') });
+        expect(zonesOf(worse.stages)).toEqual(['alpha T0']);
+        expect(worse).toMatchObject({ verdict: 'not_comparable', plan: null });
+    });
+
+    test('the chest on both sides: what is in it counts for the side that gets more of them', async () => {
+        world.beta = flat(100_000, { hides: 40 });
+        const more = await route(account(), coins(), { gameData: withChest('alpha', 'beta') });
+        expect(more).toMatchObject({ verdict: 'better', unsure: [] });
+    });
+
+    const market =
+        (known) =>
+        async ({ goldPerHour, sells: [{ itemHrid }] }) =>
+            known.includes(itemHrid)
+                ? { goldPerHour, capped: false }
+                : { goldPerHour, capped: false, unmeasured: [{ itemHrid }] };
+
+    test('a drop whose market nobody measured, on the route only: the lead may not be there', async () => {
+        world.beta = flat(100_000, { hides: 15 });
+        const capProfitRate = market([item('alpha_hide')]);
+        const result = await route(account(), coins(), {}, { capProfitRate });
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+        expect(result).toMatchObject({ verdict: 'not_comparable', plan: null });
+        expect(result.unsure).toEqual([{ why: 'unmeasured', side: 'route', items: [item('beta_hide')] }]);
+    });
+
+    test('on the player’s side only it can only make staying worse', async () => {
+        world.beta = flat(100_000, { hides: 15 });
+        const capProfitRate = market([item('beta_hide')]);
+        const result = await route(account(), coins(), {}, { capProfitRate });
+        expect(result).toMatchObject({ verdict: 'better', unsure: [] });
+        expect(result.stay.coins.unmeasured).toEqual([item('alpha_hide')]);
+    });
+
+    test('a small unmeasured drop beside a large lead does not take the verdict away', async () => {
+        world.beta = flat(100_000, { hides: 90 });
+        const client = structuredClone(CLIENT);
+        client.combatMonsterDetailMap['/monsters/beta'].dropTable.push({
+            itemHrid: item('delta_hide'),
+            dropRate: 0.01,
+            minCount: 1,
+            maxCount: 1,
+            minDifficultyTier: 0,
+        });
+        dataManager.initClientData = client;
+        const capProfitRate = market([item('alpha_hide'), item('beta_hide')]);
+        const result = await route(account(), coins(), { gameData: client }, { capProfitRate });
+        expect(result.coins.unmeasured).toEqual([item('delta_hide')]);
+        expect(result).toMatchObject({ verdict: 'better', unsure: [] });
+    });
+
+    test('an estimated price of food counts for what the route eats more of it', async () => {
+        const eats = (perHour) => async (params) => {
+            const result = await runSimulation(params);
+            const count = perHour[params.zoneHrid.split('/').pop()] * params.hours;
+            return { ...result, consumablesUsed: { player1: { [item('stew')]: count } } };
+        };
+        world.beta = flat(100_000, { hides: 15 });
+        // No order for it either way: the game's own value stands in
+        vi.spyOn(dataManager, 'getMarketItemValues').mockReturnValue({
+            marketValuesVersion: 1,
+            marketItemValues: { [item('stew')]: { 0: 100 } },
+        });
+        _resetMarketValues();
+        const near = await route(
+            account(),
+            coins(),
+            {},
+            { runSimulation: eats({ alpha: 10, beta: 11, gamma: 10, delta: 10 }) }
+        );
+        expect(near.stay.coins.estimated).toEqual([item('stew')]);
+        expect(near).toMatchObject({ verdict: 'better', unsure: [] });
+        world.beta = flat(100_000, { hides: 20 });
+        const far = await route(
+            account(),
+            coins(),
+            {},
+            { runSimulation: eats({ alpha: 10, beta: 70, gamma: 10, delta: 10 }) }
+        );
+        expect(zonesOf(far.stages)).toEqual(['beta T0']);
+        expect(far).toMatchObject({ verdict: 'not_comparable' });
+        expect(far.unsure).toEqual([{ why: 'estimated', side: 'both', items: [item('stew')] }]);
+    });
+
+    test('staying carries every mark of its coins, for either goal', async () => {
+        const capProfitRate = async ({ goldPerHour }) => ({ goldPerHour: goldPerHour / 2, capped: true });
+        world.beta = flat(200_000, { hides: 10 });
+        const result = await route(account(), attackTo(66), { gameData: withChest('alpha') }, { capProfitRate });
+        expect(result.stay.coins).toMatchObject({
+            unpriced: [],
+            partial: [item('chest')],
+            estimated: [],
+            limitedBy: expect.arrayContaining([item('alpha_hide')]),
+            unmeasured: [],
+            valuedAt: null,
+        });
+        delete io.prices[`${item('alpha_hide')}|0`];
+        const unknown = await route(account(), attackTo(66));
+        expect(unknown.stay.coins).toMatchObject({ known: false, unpriced: [item('alpha_hide')] });
+    });
+});
+
 describe('what the route rests on', () => {
     test('a character read again unchanged needs no new fight; new gear, buffs or levels do', async () => {
         const kept = new Map();
@@ -1030,6 +1389,61 @@ describe('what the route rests on', () => {
         expect(routeAge(result, later, state.takenAt + 7 * 24 * hour).stale).toBe(true);
         expect(routeAge(result, account({ worn: piece('basic_attack_charm') }), state.takenAt).otherGear).toBe(true);
         expect(routeAge(result, { ...later, characterId: 8 }, state.takenAt).otherCharacter).toBe(true);
+    });
+
+    test('following the route is not other gear: starting the fight, its charms, levels, food running out', async () => {
+        const items = [{ ...piece('basic_attack_charm'), count: 1 }];
+        const idle = account({ items });
+        const loadout = { ...idle.combat, from: 'loadout:12' };
+        const kit = { ...idle.kits[COMBAT], from: 'loadout:12', drinks: [item('coffee'), null, null] };
+        const read = { ...idle, combat: loadout, kits: { [COMBAT]: kit } };
+        const result = await route(read, attackTo(66, { charms: undefined }));
+        expect(result.charms.map((charm) => charm.piece)).toEqual([piece('basic_attack_charm')]);
+        const other = (state) => routeAge(result, state, idle.takenAt).otherGear;
+        expect(other(read)).toBe(false);
+        expect(other(idle)).toBe(false);
+        expect(other(account({ items, worn: piece('basic_attack_charm') }))).toBe(false);
+        const leveled = account({ items, level: 63 });
+        leveled.combat.abilities[0].level += 2;
+        expect(other(leveled)).toBe(false);
+        // What fights is another matter
+        expect(other(account({ items, worn: piece('basic_attack_charm', 3) }))).toBe(true);
+        expect(other(account({ items, worn: piece('basic_defense_charm') }))).toBe(true);
+        const book = account({ items });
+        book.combat.abilities[0].level += 30;
+        expect(other(book)).toBe(true);
+        const fed = account({ items });
+        fed.combat.food = [{ hrid: item('cake'), triggers: null }, null, null];
+        expect(other(fed)).toBe(true);
+        const armed = account({ items });
+        armed.kits[COMBAT].equipment['/item_locations/two_hand'] = piece('mayhem_flail', 9);
+        expect(other(armed)).toBe(true);
+    });
+
+    test('pieces of the loadout that are not owned, what stands in, and food out of stock are named', async () => {
+        const state = account({ items: [{ ...piece('cake'), count: 3 }] });
+        const [head, hands] = ['/item_locations/head', '/item_locations/hands'];
+        Object.assign(state.kits[COMBAT], {
+            from: 'loadout:12',
+            missing: [
+                { slot: head, ...piece('red_hat', 10) },
+                { slot: hands, ...piece('blue_gloves', 5) },
+            ],
+            missingDrinks: [item('coffee')],
+        });
+        state.kits[COMBAT].equipment[head] = piece('old_hat', 2);
+        const slotted = (name) => ({ hrid: item(name), triggers: null });
+        state.combat.food = [slotted('cake'), slotted('stew'), null];
+        state.combat.drinks = [slotted('coffee'), null, null];
+        const result = await route(state, attackTo(66));
+        expect(result.kit).toEqual({
+            missing: [
+                { slot: head, wanted: piece('red_hat', 10), instead: piece('old_hat', 2) },
+                { slot: hands, wanted: piece('blue_gloves', 5), instead: null },
+            ],
+            outOfStock: [item('stew'), item('coffee')],
+        });
+        expect((await route(account(), attackTo(66))).kit).toEqual({ missing: [], outOfStock: [] });
     });
 
     test('buffs that end before the route does are named', async () => {

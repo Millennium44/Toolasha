@@ -13,6 +13,7 @@ const io = vi.hoisted(() => ({
     state: null,
     simulate: null,
     refusal: null,
+    client: null,
 }));
 vi.mock('../../core/websocket.js', () => ({
     default: { on: () => {}, off: () => {}, onSocketEvent: () => {}, offSocketEvent: () => {} },
@@ -80,7 +81,7 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
 }));
 vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    buildGameDataPayload: () => CLIENT,
+    buildGameDataPayload: () => io.client ?? CLIENT,
 }));
 
 import dataManager from '../../core/data-manager.js';
@@ -88,6 +89,7 @@ import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.j
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import combatSimUI from './combat-sim-ui.js';
+import { combatRoute } from './leveling-route-combat.js';
 import { CombatRouteTab, ROUTE_INPUTS_KEY, coinRateText, statusText, verdictText } from './leveling-route-combat-ui.js';
 
 const COMBAT = '/action_types/combat';
@@ -367,6 +369,7 @@ beforeEach(() => {
     io.prices = Object.fromEntries(ZONES.map((name) => [`${item(`${name}_hide`)}|0`, { ask: 1100, bid: 1000 }]));
     io.market = {};
     io.refusal = null;
+    io.client = null;
     io.store.clear();
     io.simulate = async (params, onProgress, options) => {
         signals.push(options.signal);
@@ -431,7 +434,7 @@ describe('the inputs', () => {
         expect(field('objective').value).toBe('coins');
         expect([field('deaths').value, field('budget').value]).toEqual(['0', '2000']);
         expect(field('budget').disabled).toBe(true);
-        expect(q('[data-budget-note]').textContent).toBe('A most-coins route buys no charm.');
+        expect(q('[data-budget-note]').textContent).toBe('Only a fastest route buys charms.');
         // Opening the tab again does not put the defaults back over what was saved
         tab.onShow();
         expect([field('skill').value, field('level').value]).toEqual(['melee', '70']);
@@ -649,6 +652,174 @@ describe('an answer', () => {
     });
 });
 
+describe('what an answer may not say', () => {
+    const ironCow = () => {
+        dataManager.currentCharacterGameMode = 'ironcow';
+        use(account({ gameMode: 'ironcow', worn: piece('basic_attack_charm') }));
+    };
+    afterEach(() => {
+        dataManager.currentCharacterGameMode = null;
+    });
+
+    test('a zone the second check refuses is in no line, and the next best is what it names', async () => {
+        world.beta = ({ seed }) => ({ xp: 300_000, deaths: seed > 2 ? 1.3 : 0.7, hides: 10 });
+        world.gamma = flat(150_000, { hides: 10 });
+        mountTab();
+        await find();
+        expect(q('[data-verdict="better"]')).not.toBeNull();
+        expect(all('[data-stage]')[0].textContent).toContain('Gamma T0');
+        expect(text()).not.toContain('Beta');
+    });
+
+    test('no real difference, or worse: nothing to buy and nothing saved, and the charm is not owned', async () => {
+        io.market = { [item('basic_attack_charm')]: { 12: {} } };
+        io.prices[`${item('basic_attack_charm')}|12`] = { ask: 2_000_000, bid: 1_900_000 };
+        use(account({ worn: piece('basic_attack_charm'), coins: 9_000_000 }));
+        mountTab();
+        tab._route = await combatRoute(
+            io.state,
+            {
+                goal: { skillHrid: skill('attack'), level: 70 },
+                today: { zoneHrid: zone('alpha'), difficultyTier: 0 },
+                places: [{ zoneHrid: zone('alpha'), difficultyTier: 0 }],
+                charms: [piece('basic_attack_charm', 12)],
+                charmBudget: 5_000_000,
+            },
+            {},
+            {
+                runSimulation,
+                concurrency: () => 2,
+                capProfitRate: async ({ goldPerHour }) => ({ goldPerHour, capped: false }),
+            }
+        );
+        expect(tab._route.charmCost).toBe(2_000_000);
+        for (const [verdict, buys] of [
+            ['better', true],
+            ['tie', false],
+            ['worse', false],
+        ]) {
+            tab._route = { ...tab._route, verdict };
+            tab.onShow();
+            expect(all('[data-buy]')).toHaveLength(buys ? 1 : 0);
+            expect(text().includes('Charms to buy')).toBe(buys);
+            expect(q('[data-split]') !== null).toBe(buys);
+            expect(/[Ss]aves/.test(text())).toBe(buys);
+            expect(all('[data-stage]')[0].textContent).toContain(buys ? '(to buy)' : '(not owned)');
+        }
+    });
+
+    test('an Iron Cow: one wording in the form, the verdict, every stage and the stay box, never coins', async () => {
+        ironCow();
+        world.beta = flat(100_000, { hides: 30 });
+        mountTab();
+        expect(field('objective').textContent).toContain('Most drop value an hour');
+        set('objective', 'coins');
+        await find();
+        const said = [q('[data-verdict="better"]'), ...all('[data-stage]'), q('[data-stay]')].map(
+            (node) => node.textContent
+        );
+        expect(said[0]).toMatch(
+            /^Drops are worth about .+ more an hour than staying \(.+; Iron Cow value, not coins\)\./
+        );
+        for (const line of said) {
+            expect(line).toContain('Iron Cow value, not coins');
+            expect(line.replaceAll('Iron Cow value, not coins', '')).not.toContain('coins');
+        }
+    });
+
+    test('an Iron Cow with nothing of a known value is told so in the same words', () => {
+        const goal = { skillHrid: skill('attack'), level: 70 };
+        const said = statusText({
+            status: 'unpriced',
+            stages: [],
+            reached: 60,
+            goal,
+            unpriced: [],
+            valuedAt: 'vendor',
+        });
+        expect(said).toContain("no zone's drops have a known value");
+        expect(said).not.toContain('coins');
+    });
+
+    test('coins that cannot be compared: the verdict says why, and both lines carry their marks', async () => {
+        const client = structuredClone(CLIENT);
+        client.itemDetailMap[item('chest')] = { hrid: item('chest'), name: 'Odd Chest', isOpenable: true };
+        client.itemDetailMap[item('mystery')] = { hrid: item('mystery'), name: 'Mystery', isTradable: true };
+        const one = (name) => ({ itemHrid: item(name), dropRate: 1, minCount: 1, maxCount: 1 });
+        client.openableLootDropMap = { [item('chest')]: [one('delta_hide'), one('mystery')] };
+        client.combatMonsterDetailMap['/monsters/alpha'].dropTable.push({ ...one('chest'), minDifficultyTier: 0 });
+        io.client = client;
+        dataManager.initClientData = client;
+        world.beta = flat(100_000, { hides: 40 });
+        mountTab();
+        set('objective', 'coins');
+        await find();
+        const verdict = q('[data-verdict="not_comparable"]').textContent;
+        expect(verdict).toContain(
+            'The coins cannot be compared with staying: part of what is in Odd Chest has no price (where you are).'
+        );
+        expect(verdict).toMatch(
+            /By what is known, [\d.]+K\/h against at least [\d.]+K\/h\. Route \d+ h, staying \d+ h\./
+        );
+        expect(q('[data-stay]').textContent).toMatch(/at least [\d.]+K coins\/h/);
+        expect(verdict).not.toContain('Earns');
+    });
+
+    test('pieces not owned, what stood in for them, and food out of stock', async () => {
+        const state = account({ worn: piece('basic_attack_charm') });
+        const head = '/item_locations/head';
+        Object.assign(state.combat, { from: 'loadout:12', food: [{ hrid: item('stew'), triggers: null }, null, null] });
+        Object.assign(state.kits[COMBAT], {
+            missing: [
+                { slot: head, ...piece('red_hat', 10) },
+                { slot: '/item_locations/hands', ...piece('blue_gloves') },
+            ],
+            missingDrinks: [item('coffee')],
+        });
+        state.kits[COMBAT].equipment[head] = piece('old_hat', 2);
+        use(state);
+        mountTab();
+        await find();
+        expect(all('[data-kit]').map((line) => line.textContent)).toEqual([
+            'You do not own Red Hat +10 of that loadout: fought with Old Hat +2 in its place.',
+            'You do not own Blue Gloves of that loadout: fought with that slot empty.',
+            `Out of stock: ${CLIENT.itemDetailMap[item('stew')].name ?? 'Stew'}, ${CLIENT.itemDetailMap[item('coffee')].name ?? 'Coffee'}. The fights count on it all the same.`,
+        ]);
+        expect(text()).toContain('Fought with your default combat loadout.');
+    });
+
+    test('while skilling with no combat loadout, the outfit fought in is called the skilling one', async () => {
+        actions = [{ actionHrid: '/actions/milking/cow', ordinal: 1, partyID: 0 }];
+        mountTab();
+        await find();
+        expect(text()).toContain('Fought with your skilling outfit, since you have no default combat loadout.');
+        // Said of when it was searched, not of now
+        actions = fighting('alpha');
+        tab.onShow();
+        expect(text()).toContain('Fought with your skilling outfit');
+    });
+
+    test('following the route from an idle start never calls it out of date', async () => {
+        actions = [];
+        const items = [{ ...piece('basic_attack_charm'), count: 1 }];
+        const worn = account({ items, takenAt: Date.now() });
+        use({
+            ...worn,
+            combat: { ...worn.combat, from: 'loadout:12' },
+            kits: { [COMBAT]: { ...worn.kits[COMBAT], from: 'loadout:12' } },
+        });
+        world.beta = flat(130_000, { hides: 10 });
+        mountTab();
+        set('skill', 'attack');
+        await find();
+        expect(all('[data-stage]')[0].textContent).toContain('Basic Attack Charm');
+        actions = fighting('beta');
+        use(account({ items, worn: piece('basic_attack_charm'), takenAt: Date.now() }));
+        tab.onShow();
+        expect(q('[data-age]')).toBeNull();
+    });
+});
+
 describe('every way it can end, through Find route', () => {
     test.each([
         ['reached', () => set('level', '50'), 'You are already at Attack 60.'],
@@ -839,6 +1010,45 @@ describe('the words', () => {
         expect(verdictText(deadly)).toContain('Staying dies more often than your limit allows.');
         expect(verdictText(route({ verdict: 'no_baseline', stay: null }))).not.toContain('faster');
         expect(verdictText(route({ verdict: null }))).toBe('');
+    });
+
+    test('figures that round to the same are told apart by one more digit', () => {
+        const stay = (hours) => ({ status: 'ok', hours, atLeast: false, coins: { known: true, perHour: 31_720 } });
+        expect(verdictText(route({ verdict: 'better', hours: 16.9, stay: stay(17.3) }))).toBe(
+            'About 0.4 h faster than staying: 16.9 h against 17.3 h.'
+        );
+        expect(verdictText(route({ verdict: 'worse', hours: 17.4, stay: stay(16.8) }))).toBe(
+            'Stay where you are: the route takes 17.4 h, staying 16.8 h.'
+        );
+        // No difference is what a tie says
+        expect(verdictText(route({ verdict: 'tie', hours: 17.4, stay: stay(16.8) }))).toContain('17 h against 17 h');
+        const coins = route({ verdict: 'better', objective: 'coins', hours: 9, stay: stay(9) });
+        coins.coins = { known: true, perHour: 31_740 };
+        expect(verdictText(coins)).toContain('(31.74K/h against 31.72K/h)');
+        const deadly = (maxDeathsPerHour, leastDeaths) =>
+            statusText({ status: 'too_deadly', reached: 60, goal: { combatLevel: 90 }, maxDeathsPerHour, leastDeaths });
+        expect(deadly(0, 0.01)).toContain('over 0 deaths an hour (the least is 0.01)');
+        expect(deadly(1, 1.04)).toContain('over 1 deaths an hour (the least is 1.04)');
+        expect(deadly(1, 3)).toContain('(the least is 3)');
+    });
+
+    test('a verdict on coins says which side is a floor', () => {
+        const partial = [item('chest')];
+        const coins = { known: true, perHour: 500_000, partial };
+        const stay = { status: 'ok', hours: 90, atLeast: false, coins: { known: true, perHour: 300_000 } };
+        expect(verdictText(route({ verdict: 'better', objective: 'coins', coins, stay }))).toBe(
+            'Earns at least 200.0K more coins an hour than staying (at least 500.0K/h against 300.0K/h). ' +
+                'Route 118 h, staying 90 h.'
+        );
+        const unsure = [
+            { why: 'unmeasured', side: 'route', items: [item('beta_hide')] },
+            { why: 'estimated', side: 'both', items: [item('stew')] },
+        ];
+        const said = verdictText(route({ verdict: 'not_comparable', objective: 'coins', stay, unsure }));
+        expect(said).toContain(
+            'cannot be compared with staying: it is not known how much Beta Hide the market buys (on the route); ' +
+                'the price of Stew is only an estimate.'
+        );
     });
 
     test('a stop while working out staying, and a goal at its combat level', () => {

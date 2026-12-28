@@ -328,6 +328,12 @@ function coinsOf(runs, gameData, priceCache) {
         unpriced,
         partial: named('partialDrops'),
         estimated: named('estimatedConsumables'),
+        estimatedCosts: Object.fromEntries(
+            named('estimatedConsumables').map((itemHrid) => [
+                itemHrid,
+                figure(revenues.map((each) => each.estimatedCosts[itemHrid] || 0)).perHour,
+            ])
+        ),
         coinDrops: perHour(COIN),
         sells: sold
             .filter((itemHrid) => itemHrid !== COIN)
@@ -352,11 +358,11 @@ function coinsOf(runs, gameData, priceCache) {
  *   encounters: Figure|null, coins: Object|null, warnings: string[]}>} In the order asked. All but `ok` carry null
  *   figures; `cannot_clear` keeps its `deaths`. `xp` holds the skills trained, by hrid.
  *
- *   `coins` is `{known, perHour, spread, unpriced, partial, estimated, coinDrops, sells, valuedAt}`: what is dropped less
- *   food, drinks and keys, after sale tax. `perHour` is null when something in it has no price (`unpriced` names it).
- *   `partial`: chests with some content nothing prices, so the figure is a floor. `estimated`: food, drinks and keys
- *   priced by the game's own value. `sells`: units an hour, and what they bring in an hour after tax, for a market
- *   volume limit, which is not applied here.
+ *   `coins` is `{known, perHour, spread, unpriced, partial, estimated, estimatedCosts, coinDrops, sells, valuedAt}`:
+ *   what is dropped less food, drinks and keys, after sale tax. `perHour` is null when something in it has no price
+ *   (`unpriced` names it). `partial`: chests with some content nothing prices, so the figure is a floor. `estimated`:
+ *   food, drinks and keys priced by the game's own value; `estimatedCosts`: what each of them costs an hour. `sells`:
+ *   units an hour, and what they bring in an hour after tax, for a market volume limit, which is not applied here.
  *   `valuedAt` is null but for an Iron Cow, whose `perHour` is what the drops are worth by that setting and not coins it
  *   gets: only `coinDrops` is
  * @throws {Error} With `problem: 'character'` for fights of another character

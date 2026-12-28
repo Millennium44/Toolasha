@@ -63,8 +63,23 @@ const STYLE = `
 
 // --- Words ---------------------------------------------------------------------------------------------------------
 
-const hoursText = (hours) => `${hours < 10 ? Number(hours.toFixed(1)) : Math.round(hours).toLocaleString()} h`;
-const coinsText = (coins) => formatKMB(Math.round(coins));
+/** `more`: digits past the usual */
+const hoursText = (hours, more = 0) => `${Number(hours.toFixed((hours < 10 ? 1 : 0) + more)).toLocaleString()} h`;
+const coinsText = (coins, more = 0) => formatKMB(Math.round(coins), 1 + more);
+/** Two figures that are not the same in words that are not the same either, with as many more digits as that takes */
+function apart(a, b, words) {
+    let pair;
+    for (let more = 0; more <= 3; more++) {
+        pair = [words(a, more), words(b, more)];
+        if (a === b || pair[0] !== pair[1]) break;
+    }
+    return pair;
+}
+/** Deaths an hour; those over the limit read as over it */
+const deathsText = (deaths, limit = null) => {
+    const words = (value, more) => String(Number(value.toFixed(1 + more)));
+    return limit !== null && deaths > limit ? apart(deaths, limit, words)[0] : words(deaths, 0);
+};
 const gameData = () => dataManager.getInitClientData?.() || {};
 const tail = (hrid) =>
     String(hrid || '')
@@ -79,8 +94,9 @@ const skillName = (hrid) => gameData().skillDetailMap?.[hrid]?.name || titled(ta
 const itemName = (hrid) => gameData().itemDetailMap?.[hrid]?.name || titled(tail(hrid));
 const zoneName = (hrid) => gameData().actionDetailMap?.[hrid]?.name || titled(tail(hrid));
 const placeText = ({ zoneHrid, difficultyTier }) => `${zoneName(zoneHrid)} T${difficultyTier}`;
-const charmText = (piece) =>
-    piece ? `${itemName(piece.itemHrid)}${piece.enhancementLevel ? ` +${piece.enhancementLevel}` : ''}` : 'no charm';
+const pieceText = (piece) =>
+    `${itemName(piece.itemHrid)}${piece.enhancementLevel ? ` +${piece.enhancementLevel}` : ''}`;
+const charmText = (piece) => (piece ? pieceText(piece) : 'no charm');
 const names = (hrids) => {
     const list = hrids.slice(0, 3).map(itemName);
     return hrids.length > 3 ? `${list.join(', ')} and ${hrids.length - 3} more` : list.join(', ');
@@ -103,17 +119,29 @@ export function coinRateText(coins) {
     if (coins.unmeasured?.length) marks.push(`market size unknown for ${names(coins.unmeasured)}`);
     const floor = coins.partial?.length ? 'at least ' : '';
     const rate = coins.valuedAt
-        ? `drops worth ${floor}${coinsText(coins.perHour)}/h (Iron Cow value, not coins)`
+        ? `drops worth ${floor}${coinsText(coins.perHour)}/h (${NOT_COINS})`
         : `${floor}${coinsText(coins.perHour)} coins/h`;
     return marks.length ? `${rate} (${marks.join(', ')})` : rate;
 }
+
+/** For an Iron Cow drops are worth something and are not sold: said the same way wherever coins would be */
+const NOT_COINS = 'Iron Cow value, not coins';
+const isValued = (route) => Boolean(route.coins?.valuedAt ?? route.stay?.coins?.valuedAt ?? route.valuedAt);
+
+const DOUBTS = {
+    partial: (items) => `part of what is in ${items} has no price`,
+    unmeasured: (items) => `it is not known how much ${items} the market buys`,
+    estimated: (items) => `the price of ${items} is only an estimate`,
+};
+const SIDES = { route: ' (on the route)', stay: ' (where you are)', both: '' };
 
 const stayMissing = (stay) => {
     if (!stay) return 'it was not measured';
     if (stay.status === 'never') return 'your charm gives this goal no XP';
     if (stay.status === 'cannot_clear') return 'you do not clear it at every level of the way';
     if (stay.status !== 'ok') return 'the fights could not be simulated';
-    return 'its coins are not known';
+    const what = stay.coins?.unpriced?.length ? ` (no price for ${names(stay.coins.unpriced)})` : '';
+    return stay.coins?.valuedAt ? `its drops have no known value${what}` : `its coins are not known${what}`;
 };
 
 /**
@@ -124,10 +152,14 @@ const stayMissing = (stay) => {
 export function verdictText(route) {
     const { verdict, stay, objective } = route;
     if (!verdict) return '';
-    const hours = hoursText(route.hours);
-    const stayHours = stay?.status === 'ok' ? `${stay.atLeast ? 'more than ' : ''}${hoursText(stay.hours)}` : null;
+    const stayed = stay?.status === 'ok';
+    const told = verdict === 'better' || verdict === 'worse';
     const coins = objective === 'coins';
-    const rate = (value) => (Number.isFinite(value) ? `${coinsText(value)}/h` : 'unknown');
+    const [hours, stayShort] =
+        stayed && told && !coins
+            ? apart(route.hours, stay.hours, hoursText)
+            : [hoursText(route.hours), stayed ? hoursText(stay.hours) : ''];
+    const stayHours = stayed ? `${stay.atLeast ? 'more than ' : ''}${stayShort}` : null;
     const both = coins && stayHours ? ` Route ${hours}, staying ${stayHours}.` : '';
 
     if (verdict === 'only_route') {
@@ -141,28 +173,44 @@ export function verdictText(route) {
     if (verdict === 'no_baseline') return `The route takes ${hours}. No zone picked to compare with.`;
     if (verdict === 'same') {
         return coins
-            ? `Stay where you are: it is already the best way, ${rate(route.coins?.perHour)} coins. ${hours}.`
+            ? `Stay where you are: it is already the best way, ${coinRateText(route.coins)}. ${hours}.`
             : `Stay where you are: it is already the best way, about ${hours}.`;
     }
-    if (coins) {
-        const [mine, theirs] = [route.coins?.perHour, stay?.coins?.perHour];
-        if (verdict === 'better') {
-            return (
-                `Earns about ${coinsText(mine - theirs)} more coins an hour than staying ` +
-                `(${rate(mine)} against ${rate(theirs)}).${both}`
-            );
-        }
-        if (verdict === 'worse') {
-            return `Stay where you are: it earns more coins an hour (${rate(theirs)} against ${rate(mine)}).${both}`;
-        }
-        return `No real difference in coins from staying (${rate(mine)} against ${rate(theirs)}).${both}`;
-    }
+    if (coins) return `${coinsVerdict(route)}${both}`;
     const least = stay?.atLeast ? 'At least' : 'About';
     if (verdict === 'better') {
-        return `${least} ${hoursText(stay.hours - route.hours)} faster than staying: ${hours} against ${stayHours}.`;
+        const [ahead] = apart(stay.hours - route.hours, 0, hoursText);
+        return `${least} ${ahead} faster than staying: ${hours} against ${stayHours}.`;
     }
     if (verdict === 'worse') return `Stay where you are: the route takes ${hours}, staying ${stayHours}.`;
     return `No real difference from staying: ${hours} against ${stayHours}. Staying is fine.`;
+}
+
+/** The verdict of a route for the most coins that has both sides' figures, in words */
+function coinsVerdict(route) {
+    const { verdict, stay, unsure = [] } = route;
+    const valued = isValued(route);
+    const [mine, theirs] = [route.coins, stay.coins];
+    const [a, b] = apart(mine.perHour, theirs.perHour, coinsText);
+    const floor = (coins) => (coins.partial?.length ? 'at least ' : '');
+    const [here, there] = [`${floor(mine)}${a}/h`, `${floor(theirs)}${b}/h`];
+    const note = valued ? `; ${NOT_COINS}` : '';
+    if (verdict === 'better') {
+        const more = `${mine.partial?.length ? 'at least' : 'about'} ${coinsText(mine.perHour - theirs.perHour)}`;
+        return valued
+            ? `Drops are worth ${more} more an hour than staying (${here} against ${there}${note}).`
+            : `Earns ${more} more coins an hour than staying (${here} against ${there}).`;
+    }
+    if (verdict === 'worse') {
+        const what = valued ? 'its drops are worth more an hour' : 'it earns more coins an hour';
+        return `Stay where you are: ${what} (${there} against ${here}${note}).`;
+    }
+    const what = valued ? 'drop value' : 'coins';
+    if (verdict === 'not_comparable') {
+        const why = unsure.map((each) => `${DOUBTS[each.why](names(each.items))}${SIDES[each.side]}`).join('; ');
+        return `The ${what} cannot be compared with staying: ${why}. By what is known, ${here} against ${there}${note}.`;
+    }
+    return `No real difference in ${what} from staying (${here} against ${there}${note}).`;
 }
 
 /**
@@ -187,12 +235,12 @@ export function statusText(route) {
             return `No zone is cleared with your gear from ${what} ${reached} on.${upTo}`;
         case 'too_deadly': {
             const least = Number.isFinite(route.leastDeaths)
-                ? ` (the least is ${Number(route.leastDeaths.toFixed(1))})`
+                ? ` (the least is ${deathsText(route.leastDeaths, route.maxDeathsPerHour)})`
                 : '';
             return `From ${what} ${reached} on every zone you clear is over ${route.maxDeathsPerHour} deaths an hour${least}. Allow more deaths or improve your gear.${upTo}`;
         }
         case 'unpriced':
-            return `From ${what} ${reached} on no zone's coins are known. No price for ${names(route.unpriced || [])}.${upTo}`;
+            return `From ${what} ${reached} on no zone's ${isValued(route) ? 'drops have a known value' : 'coins are known'}. No price for ${names(route.unpriced || [])}.${upTo}`;
         case 'failed':
             return `The simulation failed from ${what} ${reached} on: ${route.reason || 'unknown error'}.${upTo}`;
         case 'stopped':
@@ -218,10 +266,13 @@ const WHY_NOT = {
             : `costs ${coinsText(cost)}, more than your coins`,
     level: () => 'your levels do not allow it',
     no_price: () => 'no price',
-    not_bought: ({ cost }) => `costs ${coinsText(cost)}; a most-coins route buys no charm`,
+    not_bought: ({ cost }) => `costs ${coinsText(cost)}; only a fastest route buys charms`,
     changes_fight: () => 'changes the fight, not only XP',
     not_a_charm: () => 'not a charm',
+    failed: ({ reason }) => `its fight could not be simulated (${reason})`,
 };
+/** Verdicts by which the route is not worth following: nothing is to be bought for it, and it saves nothing */
+const NOT_WORTH = new Set(['tie', 'worse', 'same', 'not_comparable']);
 
 /** What the route's charms give apart from what its zones give, against staying */
 function splitText({ stay, sameZone, hours }) {
@@ -235,7 +286,8 @@ function splitText({ stay, sameZone, hours }) {
 
 /**
  * Where the player fights now, or why there is nothing to compare with.
- * @returns {{place: {zoneHrid: string, difficultyTier: number}|null, why: string}}
+ * @returns {{place: {zoneHrid: string, difficultyTier: number}|null, why: string, skilling?: boolean}} `skilling`: what
+ *   is worn now is worn for another skill
  */
 export function fightingNow() {
     const action = runningAction(dataManager.getCurrentActions?.() || []);
@@ -244,7 +296,9 @@ export function fightingNow() {
     if (detail?.type !== COMBAT) {
         const labyrinth =
             detail?.type === '/action_types/labyrinth' || String(action.actionHrid).startsWith('/actions/labyrinth/');
-        return { place: null, why: labyrinth ? 'You are in the labyrinth.' : 'You are not fighting.' };
+        return labyrinth
+            ? { place: null, why: 'You are in the labyrinth.' }
+            : { place: null, why: 'You are not fighting.', skilling: true };
     }
     if (detail.combatZoneInfo?.isDungeon) return { place: null, why: 'You are in a dungeon.' };
     if ((action.partyID ?? 0) !== 0) return { place: null, why: 'You are fighting in a party; a route is solo.' };
@@ -367,6 +421,7 @@ export class CombatRouteTab {
     async _readCharacter() {
         try {
             this._defaults();
+            this._syncObjective();
             this._renderCompare();
             const characterId = dataManager.getCurrentCharacterId();
             const token = this._token;
@@ -502,10 +557,15 @@ export class CombatRouteTab {
     }
 
     _syncObjective(form = this.root) {
-        const coins = form.querySelector('[data-field="objective"]').value === 'coins';
+        const objective = form.querySelector('[data-field="objective"]');
+        const coins = objective.value === 'coins';
+        const ironCow = String(dataManager.getCurrentCharacterGameMode?.() || '').includes('ironcow');
+        objective.querySelector('[value="coins"]').textContent = ironCow
+            ? 'Most drop value an hour'
+            : 'Most coins an hour';
         form.querySelector('[data-field="budget"]').disabled = coins;
         form.querySelector('[data-budget-note]').textContent = coins
-            ? 'A most-coins route buys no charm.'
+            ? 'Only a fastest route buys charms.'
             : '0: only charms you already own. 5M means five million.';
     }
 
@@ -627,7 +687,8 @@ export class CombatRouteTab {
         this._render();
         this.host?._setStatus?.('Searching for a route…');
         this._save();
-        const today = fightingNow().place ?? this._picked;
+        const now = fightingNow();
+        const today = now.place ?? this._picked;
 
         try {
             const store = loadoutSnapshot() || bundledLoadoutSnapshot;
@@ -651,7 +712,7 @@ export class CombatRouteTab {
                 { signal: controller.signal, kept: this._kept, onProgress: (at) => current() && this._onProgress(at) }
             );
             if (!current()) return;
-            this._route = route;
+            this._route = { ...route, skilling: now.skilling === true };
         } catch (error) {
             if (!current()) return;
             console.error('[CombatRoute] The search failed:', error);
@@ -735,12 +796,13 @@ export class CombatRouteTab {
         }
         box.appendChild(element('strong', head));
         box.appendChild(iconLine(stage.zoneHrid, `${placeText(stage)}, ${hoursText(stage.hours)}`));
-        const buy = stage.charm && !stage.charmOwned ? ' (to buy)' : '';
+        const toBuy = NOT_WORTH.has(route.verdict) ? ' (not owned)' : ' (to buy)';
+        const buy = stage.charm && !stage.charmOwned ? toBuy : '';
         box.appendChild(iconLine(stage.charm?.itemHrid, `Charm: ${charmText(stage.charm)}${buy}`));
         const xp = skillGoal
             ? (stage.xpPerHour[skillGoal] ?? 0)
             : Object.values(stage.xpPerHour).reduce((sum, each) => sum + each, 0);
-        const deaths = Number(stage.deathsPerHour.toFixed(1));
+        const deaths = deathsText(stage.deathsPerHour);
         box.appendChild(
             element(
                 'div',
@@ -772,13 +834,13 @@ export class CombatRouteTab {
             box.appendChild(element('div', `No figures: ${stayMissing(stay)}.`));
             return box;
         }
-        const deaths = Number(stay.deathsPerHour.toFixed(1));
+        const deaths = deathsText(stay.deathsPerHour, stay.tooDeadly ? route.maxDeathsPerHour : null);
         const over = stay.tooDeadly ? ' (over your limit somewhere on the way)' : '';
         const hours = `${stay.atLeast ? 'more than ' : ''}${hoursText(stay.hours)}`;
         box.appendChild(element('div', `${hours} · ${coinRateText(stay.coins)} · ${deaths} deaths/h${over}`));
         const worn = JSON.stringify(stay.charm ?? null);
         const otherCharm = route.stages.some((stage) => JSON.stringify(stage.charm ?? null) !== worn);
-        if (route.sameZone && otherCharm) {
+        if (route.sameZone && otherCharm && !NOT_WORTH.has(route.verdict)) {
             box.appendChild(element('div', splitText(route), { 'data-split': '' }));
         }
         return box;
@@ -786,7 +848,8 @@ export class CombatRouteTab {
 
     _renderBelow(route, add) {
         const line = (text, attributes = {}) => add(element('div', text, attributes));
-        for (const charm of (route.charms || []).filter((each) => each.cost > 0)) {
+        const worthIt = !NOT_WORTH.has(route.verdict);
+        for (const charm of (route.charms || []).filter((each) => worthIt && each.cost > 0)) {
             const saves =
                 charm.savesHours === null
                     ? ''
@@ -798,7 +861,7 @@ export class CombatRouteTab {
                 { 'data-buy': '' }
             );
         }
-        if (route.charmCost > 0) line(`Charms to buy: ${coinsText(route.charmCost)} coins in all.`);
+        if (worthIt && route.charmCost > 0) line(`Charms to buy: ${coinsText(route.charmCost)} coins in all.`);
         const left = route.notOffered?.charms || [];
         if (left.length) {
             const fold = element('details', null, { 'data-charms-left': '' });
@@ -814,7 +877,7 @@ export class CombatRouteTab {
                 [zones.tooDeadly.length, 'over your deaths limit'],
                 [zones.cannotClear.length, 'not cleared'],
                 [zones.failed.length, 'failed to simulate'],
-                [zones.unpriced.length, 'with unknown coins'],
+                [zones.unpriced.length, 'with something unpriced'],
             ]
                 .filter(([count]) => count)
                 .map(([count, why]) => `${count} ${why}`);
@@ -828,9 +891,21 @@ export class CombatRouteTab {
             line(`Counts ${buff.what} for the whole route, though it ${ends}.`, { 'data-buff': '' });
         }
         for (const warning of route.warnings || []) line(warning, { 'data-warning': '' });
-        if (route.basis && route.stages?.length) {
-            const gear = route.basis.fighter === 'worn' ? 'what you wear now' : 'your default combat loadout';
-            line(`Fought with ${gear}. ${route.looked.fights} fights simulated.`, { 'data-dim': '' });
+        if (route.basis && (route.stages?.length || route.looked?.fights)) this._renderKit(route, line);
+    }
+
+    /** What the fights were fought with, and what of it the player does not have */
+    _renderKit({ basis, kit, looked, skilling }, line) {
+        const worn = skilling ? 'your skilling outfit, since you have no default combat loadout' : 'what you wear now';
+        const gear = basis.fighter === 'worn' ? worn : 'your default combat loadout';
+        line(`Fought with ${gear}. ${looked.fights} fights simulated.`, { 'data-dim': '' });
+        for (const { wanted, instead } of kit?.missing || []) {
+            const used = instead ? `fought with ${pieceText(instead)} in its place` : 'fought with that slot empty';
+            line(`You do not own ${pieceText(wanted)} of that loadout: ${used}.`, { 'data-kit': '' });
+        }
+        if (kit?.outOfStock.length) {
+            const list = kit.outOfStock.map(itemName).join(', ');
+            line(`Out of stock: ${list}. The fights count on it all the same.`, { 'data-kit': '' });
         }
     }
 }
