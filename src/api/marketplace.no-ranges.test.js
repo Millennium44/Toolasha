@@ -20,6 +20,8 @@ let store;
 let handlers;
 let bands;
 let failStorage;
+/** The real `tryGet` answers null for a read that failed, and does not throw */
+let failRead;
 
 /** One page load: fresh modules over the same storage */
 async function loadPage(origin = LIVE) {
@@ -49,6 +51,7 @@ async function loadPage(origin = LIVE) {
             getJSON: vi.fn(async (key, _s, fallback) => store.get(key) ?? fallback),
             tryGet: vi.fn(async (key) => {
                 if (failStorage) throw new Error('storage is gone');
+                if (failRead) return null;
                 return { found: store.has(key), value: store.get(key) };
             }),
             set: vi.fn(async (key, value) => void store.set(key, value)),
@@ -74,6 +77,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => {
     store = new Map();
     failStorage = false;
+    failRead = false;
     vi.stubGlobal(
         'fetch',
         vi.fn(async () => ({
@@ -290,6 +294,35 @@ describe('across a reload', () => {
         const marketAPI = await loadPage();
         await marketAPI.fetch(true);
         expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
+    });
+
+    test('a read that fails forgets nothing the last one found', async () => {
+        rangesOn();
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+        failRead = true;
+        await marketAPI.fetch(true);
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+        // Not past the day it would have been believed for
+        vi.useFakeTimers({ now: Date.now() + 25 * 60 * 60 * 1000, toFake: ['Date'] });
+        await marketAPI._loadRangeState();
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
+    });
+
+    test('a page left open stops trusting its own book after a day, and the next book is heard', async () => {
+        const marketAPI = await loadPage();
+        await marketAPI.fetch(true);
+        book(buildOrderBooksUpdated());
+        await settle();
+        vi.useFakeTimers({ now: Date.now() + 23 * 60 * 60 * 1000, toFake: ['Date'] });
+        await marketAPI._loadRangeState();
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
+        vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+        await marketAPI._loadRangeState();
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(480_000_000);
+        book(buildOrderBooksUpdated());
+        expect(marketAPI.getPrice(BRUSH).ask).toBe(443_200_000);
     });
 
     test('a broken record or no storage is the same as nothing stored', async () => {

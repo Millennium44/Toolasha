@@ -40,10 +40,23 @@ const RANGE_STATE_REWRITE_MS = 10 * 60 * 1000;
 const RANGES_ON_TRUST_MS = 24 * 60 * 60 * 1000;
 /**
  * What a page starts from when nothing recent says the ranges are on. A price held loosely around the usual one is
- * at worst an order nobody can post; one cut to a range that no longer exists is a cost the player cannot buy at,
+ * at worst out of reach by less than that; one cut to a range that no longer exists is a cost the player cannot buy at,
  * and it stands until an item is opened. At time 0, so any book and any stored record overrules it.
  */
 const RANGES_ASSUMED_OFF = Object.freeze({ off: true, at: 0 });
+
+/**
+ * Whether a state of the ranges can still be taken at its word. "Off" always can: without a record that is what is
+ * assumed. A stamp ahead of the clock says nothing about its age.
+ * @param {{off: boolean, at: number}|null} state - A stored or observed state
+ * @param {number} now - Now, in ms
+ * @returns {boolean}
+ */
+function isRangeStateCurrent(state, now) {
+    if (typeof state?.off !== 'boolean' || !Number.isFinite(state.at)) return false;
+    const age = now - state.at;
+    return state.off || (age >= 0 && age < RANGES_ON_TRUST_MS);
+}
 
 /** Appended to every cache key while the data comes from the live server, so the two never mix */
 const LIVE_KEY_SUFFIX = '_live';
@@ -313,18 +326,19 @@ class MarketAPI {
     async _loadRangeState() {
         // Whatever storage says: from here on a book that changes the state is heard and kept
         this._joinBands(marketValues());
-        let state = RANGES_ASSUMED_OFF;
+        // A read that failed says nothing, so what an earlier one found stands for as long as it would have
+        let record = this._storedRangeState;
         try {
             const read = await storage.tryGet?.(this._rangeStateKey(), 'settings');
-            const record = read?.found ? read.value : null;
-            if (typeof record?.off === 'boolean' && Number.isFinite(record.at)) {
-                const age = Date.now() - record.at;
-                // A stamp ahead of the clock says nothing about how old it is
-                if (record.off || (age >= 0 && age < RANGES_ON_TRUST_MS)) state = { off: record.off, at: record.at };
-            }
+            if (read) record = read.found ? read.value : null;
         } catch (error) {
             this.logError('Reading the price range state failed', error);
         }
+        const now = Date.now();
+        let state = isRangeStateCurrent(record, now) ? { off: record.off, at: record.at } : RANGES_ASSUMED_OFF;
+        // This page's own book is no better once it is as old: dated just after it, or it would be refused
+        const seen = marketValues()?.observedRangeState?.();
+        if (seen && !isRangeStateCurrent(seen, now) && state.at <= seen.at) state = { off: true, at: seen.at + 1 };
         this._storedRangeState = state;
         // Read again: the module may have loaded meanwhile. One not here yet is handed the state when it joins
         if (!this._joinBands(marketValues())) this._joinedBands?.adoptStoredRangeState?.(state.off, state.at);
