@@ -463,15 +463,26 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Draw the route again for a changed choice, when one is on the map for this floor. A path on its way (running,
-     * waiting behind a room calculation or about to start) reads the choice when it plans, so it is left alone:
-     * a second press would withdraw one that waits.
+     * Plan the route again for a changed choice, when one was planned for this floor and not cleared since. What was
+     * planned is read off the supplies it was planned against (`markPlanSupplies`): the steps Next follows are missing
+     * where no route could be drawn and while the step buttons are off.
+     *
+     * A path on its way (running, waiting behind a room calculation or about to start) reads the choice when it plans,
+     * and with the map off the screen there is nothing to draw on. The route of the old choice is dropped then, so
+     * that Next does not follow it.
      */
     rerunPathIfShown() {
-        const plan = this._shroudStepPlan;
-        if (!plan || !this.roomData || this.repathPending()) return;
-        if (plan.floor !== this.currentFloor) return;
-        if (plan.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        const planned = this._planSupplyMark;
+        if (!planned || !this.roomData) return;
+        if (planned.floor !== this.currentFloor) return;
+        if (planned.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        const total = this.roomData.flat().length;
+        if (this.repathPending() || this.findRoomGridCells(total).length !== total) {
+            const status = document.querySelector(`.${TILE_CONTROLS_CLASS}-status`);
+            if (this._pathStatus && status?.textContent === this._pathStatus.text) this.setTileStatus('');
+            this.clearPathOverlays();
+            return;
+        }
         void this.runPathCalculation();
     }
 

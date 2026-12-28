@@ -241,8 +241,52 @@ describe('Equal routes', () => {
         pick(SUFFIX, 'reveals');
         expect(run).not.toHaveBeenCalled();
         expect(labyrinthClearRate._pathQueued).toBe(true);
+        // The wait can take minutes, and Next must not follow the route of the old choice through it
+        expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+        expect(drawn()).toEqual([]);
+        expect(q('status').textContent).toBe('');
         labyrinthClearRate.tileCalcRunning = false;
         labyrinthClearRate._pathQueued = false;
+    });
+
+    test('changed while the map is off the screen, Next has no outdated route left to follow', async () => {
+        const { default: config } = await import('../../core/config.js');
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        expect(labyrinthClearRate._shroudStepPlan.route).toEqual(QUICK);
+        run.mockClear();
+        document.body.innerHTML = '';
+        config.setSettingValue('labyrinthPathTieBreak', 'reveals');
+        expect(run).not.toHaveBeenCalled();
+        expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+
+        // Back on the map a press of Path draws it by the new choice
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        expect(labyrinthClearRate._shroudStepPlan.route).toEqual(SEEING);
+    });
+
+    test('with the step buttons off, which drops what Next follows, the drawn route still changes', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        labyrinthClearRate.syncStepButtons();
+        expect(labyrinthClearRate._shroudStepPlan).toBe(null);
+        expect(drawn()).toEqual(QUICK);
+        run.mockClear();
+        pick(SUFFIX, 'reveals');
+        await settled();
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(drawn()).toEqual(SEEING);
+    });
+
+    test('once the route is cleared with the Clear button, a change is only saved', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        run.mockClear();
+        q('clear-button').click();
+        pick(SUFFIX, 'reveals');
+        expect(run).not.toHaveBeenCalled();
+        expect(drawn()).toEqual([]);
     });
 
     test('the choice is still there when the toolbar is built again', () => {
@@ -337,6 +381,21 @@ describe('Chests', () => {
         await settled();
         expect(drawn()).toEqual(sorted([...WAY, 11]));
         expect(status()).not.toContain('by choice');
+    });
+
+    test('with the exit out of reach and None nothing is drawn, and back on All the chest in reach is', async () => {
+        mount(floor());
+        settings.map.set('labyrinthPathChests', 'none');
+        Object.assign(labyrinthClearRate._labyrinth, { torchCount: 3, shroudCount: 0 });
+        await labyrinthClearRate.runPathCalculation();
+        expect(drawn()).toEqual([]);
+        expect(status()).toContain('No route to the exit');
+        run.mockClear();
+        pick(SUFFIX, 'all');
+        await settled();
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(drawn()).toEqual([5, 10, 11]);
+        expect(status()).toContain('chests only: 1 chest');
     });
 
     test('with the way out done, None leaves Next nothing to queue and All the chest', async () => {
