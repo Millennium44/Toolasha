@@ -58,6 +58,7 @@ import {
 } from './ability-order.js';
 import {
     addTalismanMoves,
+    beltSlotsOf,
     createTalismanGuess,
     createTalismanOwnership,
     hasUnused,
@@ -881,7 +882,9 @@ export function buildMoves({
 
     if (talismansSearched) addTalismanMoves({ start, gameData, pieces, ownership, belts, add: addExtra });
     // With every talisman already slotted and no belt to change to, nothing here can do anything
-    const extraMoves = talismansSearched && (belts.length || hasUnused(start.talismans, pieces, ownership));
+    const extraMoves =
+        talismansSearched &&
+        (belts.length || hasUnused(start.talismans, pieces, ownership, beltSlotsOf(start, gameData)));
 
     return {
         moves: [...moves.values()],

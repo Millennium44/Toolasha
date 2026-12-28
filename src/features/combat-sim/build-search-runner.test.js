@@ -372,7 +372,7 @@ describe('the changes tried after the search', () => {
         expect(run).toMatchObject({ ending: 'better', shown: 'search', path: ['step', 'talisman'] });
         expect(run.build.id).toBe('talisman');
         expect(run.figures.search.figure).toBeCloseTo(300, 0);
-        expect(run.extras).toEqual({ leftOut: 0, stopped: false });
+        expect(run.extras).toEqual({ leftOut: 0, stopped: false, untried: '' });
         const seeds = (id) => world.calls.filter((c) => c.id === id && c.hours === 50).map((c) => c.seed);
         expect(seeds('talisman')).toEqual(seeds('found'));
         // Its own search hours, apart from the verify's
@@ -402,6 +402,38 @@ describe('the changes tried after the search', () => {
         };
         const run = await runBuildSearch(params({ signal: controller.signal, extraMoves: extra, search: settled() }));
         expect(run).toMatchObject({ ending: 'better', shown: 'search', extras: { stopped: true } });
+        expect(run.build.id).toBe('found');
+    });
+
+    test.each([
+        ['their search', { extraSearch: vi.fn(async () => Promise.reject(new Error('made up'))) }],
+        ['their check', { extraSearch: vi.fn(async () => ({ path: ['talisman'], build: null, simHours: 0 })) }],
+    ])('an error in %s keeps the answer', async (_what, broken) => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const alone = await runBuildSearch(params({ search: settled() }));
+        const run = await runBuildSearch(
+            params({ search: settled(), extraMoves: extra, ...broken, onProgress: () => {} })
+        );
+        expect(run.build).toEqual(alone.build);
+        expect(run).toMatchObject({ ending: 'better', figures: alone.figures });
+    });
+
+    test('a guess that throws does not stop them', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 }, talisman: { xp: 300 } });
+        const guess = () => {
+            throw new Error('made up');
+        };
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled(), guess }));
+        expect(run.build.id).toBe('talisman');
+    });
+
+    test.each([
+        ['cost', { extraCostOf: () => Infinity }],
+        ['sims', {}],
+    ])('says why not one was simulated: %s', async (why, over) => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled(), ...over }));
+        expect(run.extras.untried).toBe(why);
         expect(run.build.id).toBe('found');
     });
 

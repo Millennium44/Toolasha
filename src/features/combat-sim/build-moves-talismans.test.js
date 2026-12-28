@@ -348,6 +348,13 @@ describe('the belt', () => {
         ]);
     });
 
+    test('a talisman idle past the belt’s slots is one still to try', () => {
+        world.talismans = [owns(A, 1), owns(B, 2)];
+        world.inventory = [];
+        const extras = make(build('one_belt', slotted(1, A), slotted(2, B))).extraMoves.map((move) => move.name);
+        expect(extras).toContain('talisman_1=critical_damage@4');
+    });
+
     test('the belt and talismans are a list of their own, and the pairs close it', () => {
         world.talismans = [owns(A, 1), owns(B)];
         world.inventory = [bag('one_belt'), bag('two_belt')];

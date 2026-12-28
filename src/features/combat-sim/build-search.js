@@ -208,8 +208,10 @@ const EXTRAS = Object.freeze({ screenHours: 4, checkHours: 16, finalists: 3, rou
  * @param {Array<BuildMove>} params.moves
  * @param {(build: Object) => number} [params.guess] - Higher is screened first
  * @param {Object} params.limits - `{hours, seed, minGain}`
- * @returns {Promise<{build: Object, path: string[], leftOut: number, simHours: number, stopped: boolean}>} `build` is
- *   `start` when nothing gained. Never rejects because of `measure`, `costOf`, a move or a stop
+ * @returns {Promise<{build: Object, path: string[], leftOut: number, simHours: number, stopped: boolean,
+ *   measured: number, untried: ''|'none'|'cost'|'time'|'sims'}>} `build` is `start` when nothing gained. `measured`
+ *   counts the changes simulated; at 0 `untried` says why. Never rejects because of `measure`, `costOf`, a move or a
+ *   stop
  */
 export async function searchExtras({
     start,
@@ -233,6 +235,10 @@ export async function searchExtras({
     const path = [];
     let leftOut = 0;
     let stopped = false;
+    let measured = 0;
+    let unaffordable = 0;
+    let waiting = 0;
+    let failedSims = false;
 
     const candidatesOf = (list) => {
         const found = new Map();
@@ -242,7 +248,11 @@ export async function searchExtras({
                 if (move.apply(build) === false) continue;
                 const id = JSON.stringify(build);
                 const cost = costOf(build);
-                if (seen.has(id) || found.has(id) || !(Number.isFinite(cost) && cost >= 0 && cost <= ceiling)) continue;
+                if (seen.has(id) || found.has(id)) continue;
+                if (!(Number.isFinite(cost) && cost >= 0 && cost <= ceiling)) {
+                    unaffordable++;
+                    continue;
+                }
                 found.set(id, { build, id, move });
             } catch {
                 continue;
@@ -257,7 +267,15 @@ export async function searchExtras({
             let candidates = candidatesOf(list);
             const room = hours - meter.spent;
             if (round === 0) {
-                const rank = new Map(candidates.map((c) => [c, guess(c.build)]));
+                const rankOf = (build) => {
+                    try {
+                        return guess(build) || 0;
+                    } catch {
+                        return 0;
+                    }
+                };
+                const rank = new Map(candidates.map((c) => [c, rankOf(c.build)]));
+                waiting = candidates.length;
                 candidates = candidates.sort((a, b) => rank.get(b) - rank.get(a));
             }
             let fits = Math.floor((room - checkCost - (round === 0 ? laterCost : 0)) / screenHours) - 1;
@@ -275,6 +293,9 @@ export async function searchExtras({
             const screened = tried
                 .map((c, i) => ({ ...c, gain: rows[i] ? rows[i][0] - now[0] : -Infinity }))
                 .sort((a, b) => b.gain - a.gain);
+            const ran = rows.filter(Boolean).length;
+            measured += ran;
+            if (!ran) failedSims = true;
             if (round === 0) list = screened.slice(0, shortlist).map((c) => c.move);
             const top = screened.filter((c) => c.gain > 0).slice(0, finalists);
             if (top.length === 0) break;
@@ -298,11 +319,18 @@ export async function searchExtras({
     } catch (error) {
         if (!(error instanceof SearchEnd)) throw error;
         stopped = error.reason === 'stopped';
+        if (error.reason === 'unmeasured') failedSims = true;
     } finally {
         meter.close();
     }
 
-    return { build: structuredClone(current), path, leftOut, simHours: meter.spent, stopped };
+    let untried = '';
+    if (!measured) {
+        if (failedSims) untried = 'sims';
+        else if (waiting) untried = 'time';
+        else untried = unaffordable ? 'cost' : 'none';
+    }
+    return { build: structuredClone(current), path, leftOut, simHours: meter.spent, stopped, measured, untried };
 }
 
 /**

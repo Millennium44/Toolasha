@@ -1869,10 +1869,11 @@ describe('talismans', () => {
         setBudget('', 'xp');
         press('search');
         await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
-        expect(progress.some((text) => /of up to 6,000 h simulated, then up to 900 h on talismans/.test(text))).toBe(
+        // With the 400 h that check what they find
+        expect(progress.some((text) => /of up to 6,000 h simulated, then up to 1,300 h on talismans/.test(text))).toBe(
             true
         );
-        expect(progress.some((text) => /^Trying talismans and belts: \d+ of up to 900 h/.test(text))).toBe(true);
+        expect(progress.some((text) => /^Trying talismans and belts: [\d,]+ of up to 1,300 h/.test(text))).toBe(true);
         press('stop');
         holding = false;
         held.forEach((resolve) => resolve());
@@ -2013,6 +2014,90 @@ describe('talismans', () => {
         expect([version(), kept()]).toEqual([3, 2]);
         await searchIn('beta', {});
         expect([version(), kept()]).toEqual([2, 2]);
+    });
+
+    const kept = () => io.store.get(`${BEST_BUILD_KEY}_7`);
+
+    test.each([
+        ['Stop', 'Stopped'],
+        ['every sim failing', 'Trying talismans and belts failed'],
+    ])('a better kept answer stays when %s ends the next talisman step', async (how, said) => {
+        await searched();
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        const before = structuredClone(kept());
+        const run = io.simulate;
+        const held = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            const moved = params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid;
+            if (moved && how !== 'Stop') throw new Error('made up');
+            if (moved && holding) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        press('search');
+        if (how === 'Stop') {
+            await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+            press('stop');
+            holding = false;
+            held.forEach((resolve) => resolve());
+        }
+        await finished();
+        expect(message()).toBe(
+            `${said}. The answer from your earlier search, which tried them, is better, so it stays.`
+        );
+        expect(lines('change')).toEqual([CHANGE]);
+        expect(kept()).toEqual(before);
+    });
+
+    test('talismans whose every sim fails are said not to have been tried', async () => {
+        const run = io.simulate;
+        io.simulate = async (params, onProgress, options) => {
+            if (params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid) throw new Error('made up');
+            return run(params, onProgress, options);
+        };
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await searched();
+        expect(lines('note')).toEqual([
+            'Your talismans and belts were not tried: none of the changes could be simulated.',
+            OLD_NOTE,
+        ]);
+    });
+
+    test('a talisman row of the Analyze above is no start for the search before the talismans', async () => {
+        await openPanel();
+        setBudget('', 'xp');
+        await analyze(['talisman']);
+        expect(combatSimUI._upgradeResultsData.results.some((r) => r.candidate?.type?.startsWith('talisman'))).toBe(
+            true
+        );
+        fought.length = 0;
+        await search();
+        const own = (params) => params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === A.hrid;
+        // The seeds under a million are the search before the talismans
+        expect(fought.filter((params) => params.seed < CHECK_SEEDS).every(own)).toBe(true);
+        expect(lines('change')).toEqual([CHANGE]);
+    });
+
+    test('an answer that changes only the belt is kept where version 2 will not read it', async () => {
+        become({ worn: { belt: ['belt', 0] }, bag: [row('wide_belt')] });
+        own(talisman(1, 1, A));
+        world.xp = { wide_belt: 3000 };
+        await searched();
+        expect(lines('change').length).toBe(1);
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+    });
+
+    test('where talismans were tried the card does not say there was nothing to try', async () => {
+        await searched();
+        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        const record = kept().fights[`${zone('alpha')}|0`];
+        const verdict = (talismansSearched) =>
+            answerLines({ ...record, ending: 'no-moves', shown: 'worn', talismansSearched }).find(
+                (each) => each.role === 'verdict'
+            ).text;
+        expect(verdict(false)).toContain('Nothing to try');
+        expect(verdict(true)).not.toContain('Nothing to try');
     });
 
     test('a character with no talismans searches as before and is told the same', async () => {

@@ -154,8 +154,9 @@ function put(build, record, slots, ownership) {
 }
 
 /** Whether the character has a combat talisman the build does not already hold */
-export function hasUnused(startTalismans, pieces, ownership) {
-    const held = lined(startTalismans);
+export function hasUnused(startTalismans, pieces, ownership, slots = Infinity) {
+    // One in a slot the belt does not open does nothing there, and can be moved
+    const held = lined(startTalismans).filter((t) => !slots || t.slotIndex <= slots);
     return [...pieces.values()].some((modifiers) =>
         ownership.covers([...held, { slotIndex: held.length + 100, modifiers }])
     );
