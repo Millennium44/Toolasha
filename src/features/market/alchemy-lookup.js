@@ -47,6 +47,7 @@ import {
     sourceSupply,
 } from './alchemy-instead-of-buying.js';
 import { boundAlchemyHour } from './alchemy-hour-bound.js';
+import { HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
@@ -342,7 +343,8 @@ function bestRun(candidates, evaluate) {
  * Each alchemy action on the item itself, two ways:
  * - `market`: buy the item at its buy price, sell every output after tax (no what-ifs);
  * - `choices`: a held copy at its bid after tax (what selling it pays; the buy price when none is held
- *   or it has no bid), every output by its what-if mode.
+ *   or it has no bid), every output by its what-if mode. An hour charges only the copies your stock gives it (held,
+ *   spread over a day) that way and the rest at the buy price, and is marked `buysCopies`.
  * Each way picks its own best setup. Per action and per hour of the clock, the time of retransmuting counted in the
  * hour; `belowGoldRate` when the choices figure earns less per hour than the gold rate. Retransmuting can beat selling
  * at the gold rate and still lower the hour where the action itself pays more, so the outputs on `auto` are all sold
@@ -399,20 +401,28 @@ export function computeUseIt(itemHrid, deps) {
         // market takes what it makes. The copies are those an hour of the clock uses, so time spent retransmuting (which
         // uses none) needs fewer. Only a returned copy that is kept goes back in: one sold, ignored or retransmuted has
         // to be replaced
-        const paced = (result, evaluation, stock) => {
+        const paced = (result, evaluation, stock, atHeld = false) => {
             const returned = evaluation.lines
                 .filter((line) => line.role === 'self' && line.kept !== false)
                 .reduce((sum, line) => sum + line.units, 0);
             const rate = evaluation.clockActionsPerHour;
+            const used = rate * Math.max(0, evaluation.bulk - returned);
+            // What a copy bought costs over one of yours, and the copies an hour at `pace` has to buy
+            const premium = atHeld && itemAsk !== null ? itemAsk - itemSell : 0;
+            const boughtAt = (pace) => Math.max(0, used * pace - stock / HELD_STOCK_HOURS);
             const bound = boundAlchemyHour({
-                perHourAt: (pace) => evaluation.netPerHour * pace,
+                perHourAt: (pace) => evaluation.netPerHour * pace - premium * boughtAt(pace),
                 itemHrid,
-                used: rate * Math.max(0, evaluation.bulk - returned),
+                used,
                 held: stock,
                 ...(deps.supplyOf ? tradedByChoices(result, evaluation.lines, rate) : {}),
                 supplyOf: deps.supplyOf ?? null,
             });
-            return { netPerHour: bound.perHour, ...(bound.supply ? { supply: bound.supply } : {}) };
+            return {
+                netPerHour: bound.perHour,
+                ...(bound.supply ? { supply: bound.supply } : {}),
+                ...(premium > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 ? { buysCopies: true } : {}),
+            };
         };
         // What an hour of one setup sells, and has to buy besides the item itself, under the choices made
         const tradedByChoices = (result, lines, rate) => ({
@@ -429,17 +439,18 @@ export function computeUseIt(itemHrid, deps) {
             const sold = chosenBy((hrid) => (modeOf(hrid) === 'auto' ? 'sell' : modeOf(hrid)));
             // Compared as shown, after the supply cut: where the item runs short the hour has room to retransmute in.
             // A rarely sold item has no hourly figure to compare, so its outputs stay on what is worth more each
-            const soldPerHour = sold ? paced(sold.result, sold.evaluation, held).netPerHour : null;
-            const againPerHour = paced(choices.result, choices.evaluation, held).netPerHour;
+            const atHeld = ownBasis === 'held';
+            const soldPerHour = sold ? paced(sold.result, sold.evaluation, held, atHeld).netPerHour : null;
+            const againPerHour = paced(choices.result, choices.evaluation, held, atHeld).netPerHour;
             if (soldPerHour !== null && againPerHour !== null && soldPerHour >= againPerHour) choices = sold;
         }
-        const shape = (pick, inputPrice, stock) =>
+        const shape = (pick, inputPrice, stock, atHeld = false) =>
             pick
                 ? {
                       result: pick.result,
                       inputPrice,
                       netPerAction: pick.evaluation.netPerAction,
-                      ...paced(pick.result, pick.evaluation, stock),
+                      ...paced(pick.result, pick.evaluation, stock, atHeld),
                       actionsPerHour: pick.evaluation.actionsPerHour,
                       successRate: pick.evaluation.successRate,
                       bulk: pick.evaluation.bulk,
@@ -451,7 +462,7 @@ export function computeUseIt(itemHrid, deps) {
                       spend: spendBreakdown(pick.result, 1, inputPrice),
                   }
                 : null;
-        const mine = shape(choices, ownPrice, held);
+        const mine = shape(choices, ownPrice, held, ownBasis === 'held');
         actions.push({
             actionType,
             // Buying and selling: nothing held counts towards it

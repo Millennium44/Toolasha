@@ -61,7 +61,10 @@ function retransmuteFiguresTitle(figure) {
  * @returns {string} Empty when neither applies
  */
 function hourlyTitle(figure) {
-    return [figure?.supply?.detail, retransmuteFiguresTitle(figure)].filter(Boolean).join('\n');
+    const bought = figure?.buysCopies
+        ? 'Your own copies count for a day of running; the rest are charged at your buy price.'
+        : '';
+    return [figure?.supply?.detail, bought, retransmuteFiguresTitle(figure)].filter(Boolean).join('\n');
 }
 
 /**

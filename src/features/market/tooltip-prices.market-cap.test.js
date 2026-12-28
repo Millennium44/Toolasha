@@ -321,3 +321,26 @@ describe('the craft profit and "Instead of selling" per hour', () => {
         expect(tooltipPrices.buildInsteadOfSellingHTML(900, [route])).toContain(`+${formatKMB(198_000)}/hr</span> (`);
     });
 });
+
+describe('the Lookup\'s "Your choices" per hour', () => {
+    const busy = () => {
+        volumes = { [EYE]: 10_000_000, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+    };
+
+    test('copies bought beyond your own are charged at the buy price, those a day of stock gives are not', () => {
+        busy();
+        const bought = lookupTransmute().market.netPerHour;
+        const few = lookupTransmute(() => 2);
+        const used = few.choices.actionsPerHour;
+        // Hybrid: bought at the ask (1000), a held copy worth the ask after tax (960)
+        const premium = 40;
+        const atHeld = (few.choices.netPerAction * used).toFixed(0);
+        expect(few.choices.buysCopies).toBe(true);
+        expect(few.choices.netPerHour).toBeCloseTo(Number(atHeld) - premium * (used - 2 / 24), -1);
+        expect(Math.abs(few.choices.netPerHour - bought)).toBeLessThan(premium);
+
+        const stocked = lookupTransmute(() => 1_000_000).choices;
+        expect(stocked.buysCopies).toBeUndefined();
+        expect(stocked.netPerHour).toBeCloseTo(stocked.netPerAction * stocked.actionsPerHour, -1);
+    });
+});

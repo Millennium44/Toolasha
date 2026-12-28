@@ -37,10 +37,11 @@ export function boundAlchemyHour({
     supplyOf = sourceSupply,
 }) {
     const full = perHourAt(1);
-    if (!(full > 0)) return { perHour: full, supply: null };
     const supply = (used > 0 ? supplyOf?.(itemHrid, used, held, level) : null) ?? null;
-    if (supply?.rare) return { perHour: null, supply };
     const pace = supply?.pace ?? 1;
+    // Nothing to bound in a loss. A figure that is one only at full speed (copies bought beyond your own) still is
+    if (!(full > 0) && !(supply && perHourAt(pace) > 0)) return { perHour: full, supply: null };
+    if (supply?.rare) return { perHour: null, supply };
     const paced = perHourAt(pace);
     const atPace = (entry) => ({
         ...entry,
