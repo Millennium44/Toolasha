@@ -521,7 +521,7 @@ describe('sales are held to what the market takes', () => {
         trade({ ...PLENTY, milk: 400 });
         const state = play(hard('ownedTwice'));
         const sharedPrices = {};
-        for (const limitSales of [true, false, true]) {
+        for (const limitSales of [true, false, 0.2, true, 1]) {
             const options = { limitSales };
             expect(skillingRates(state, MILKING, { ...options, sharedPrices })).toEqual(
                 skillingRates(state, MILKING, options)
@@ -592,6 +592,25 @@ describe('what a plan on the real modules rests on', () => {
         listAt(PRICES);
         expect(await basisOf(state)).toBe(basis);
         dataManager.characterSkills = dataManager.characterSkills.map((row) => ({ ...row, level: row.level + 1 }));
+        expect(await basisOf(state)).not.toBe(basis);
+    });
+
+    test('a volume counts as soon as it could hold back what the plan makes, before it holds back anything now', async () => {
+        const state = play(buildBenchAccounts()[0]);
+        const volume = (v) => {
+            listAt(PRICES);
+            for (const levels of Object.values(marketAPI.marketData)) levels[0].v = v;
+        };
+        const now = () => skillingRates(state, MILKING, { limitSales: true });
+        const cow = skillingRates(state, MILKING).find((row) => row.actionHrid === '/actions/milking/cow');
+        const made = cow.salesPerHour / floorPriceAfterTax(PRICES.milk);
+        volume(1e9);
+        const [basis, free] = [await basisOf(state), now()];
+        volume(1e8);
+        expect(await basisOf(state)).toBe(basis);
+        // A quarter of this is twice what is made now, and less than with every piece on
+        volume(4 * 2 * made);
+        expect(now()).toEqual(free);
         expect(await basisOf(state)).not.toBe(basis);
     });
 

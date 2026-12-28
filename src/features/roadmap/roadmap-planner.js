@@ -91,6 +91,11 @@ const TIE_GROUP = 4;
 const LOOK_MS = 1000;
 /** Times the figures are read again because something moved while they were read */
 const STEADY_TRIES = 3;
+/**
+ * How many times what the account makes now {@link planBasis} looks at the market's limit for. The limit may only start
+ * to hold with a plan's gear on, and gear, rooms and drinks together do not make five times as much.
+ */
+const MADE_LATER = 5;
 const SLICE_MS = 12;
 const HOUR_MS = 3_600_000;
 /** How far sale prices moved in the four days of price files measured on 2026-12-27, until a longer measurement */
@@ -535,9 +540,11 @@ function* figuresOf(state, adapters, { horizonHours, pricings, excluded }) {
             // The highest level there is as well, where every action can start
             for (const level of new Set([held?.level ?? 1, Math.max(1, adapters.levelXp.length - 1)])) {
                 const at = { ...state, skills: { ...state.skills, [skillHrid]: { ...held, level } } };
-                const rows = world.run(() => adapters.rates(at, actionType, { sharedPrices }));
-                parts.push(rows.map((row) => [row.actionHrid, row.goldPerHour, row.xpPerHour, row.salesPerHour]));
-                yield;
+                for (const limitSales of [1, 1 / MADE_LATER]) {
+                    const rows = world.run(() => adapters.rates(at, actionType, { sharedPrices, limitSales }));
+                    parts.push(rows.map((row) => [row.actionHrid, row.goldPerHour, row.xpPerHour, row.salesPerHour]));
+                    yield;
+                }
             }
         }
         const offers = world.run(() => adapters.purchases(state, horizonHours, { excluded }));
@@ -567,7 +574,7 @@ function bandsOf(verdicts, hours) {
 /**
  * What a plan rests on as it stands now, to compare with the `basis` of an earlier plan: the levels and gear of the
  * character, and every price as far as it moves a figure of the plan. A new price file with the same prices, or with
- * others the plan never looks at, gives the same.
+ * others the plan never looks at, gives the same. So does a volume well above what the plan could ever sell.
  * @param {AccountState} state - The one the plan was made from
  * @param {RoadmapAdapters} adapters
  * @param {Object} options - `horizonHours`, `pricings` and `excluded` as {@link planRoadmap} got them
@@ -772,8 +779,8 @@ const accountInputs = () =>
  * @returns {Object} See {@link planRoadmap}
  */
 export const liveAdapters = () => ({
-    rates: (state, actionType, options) => skillingRates(state, actionType, { ...options, limitSales: true }),
-    rateTable: (state, actionType, options) => skillingRateTable(state, actionType, { ...options, limitSales: true }),
+    rates: (state, actionType, options) => skillingRates(state, actionType, { limitSales: true, ...options }),
+    rateTable: (state, actionType, options) => skillingRateTable(state, actionType, { limitSales: true, ...options }),
     purchases: skillingPurchases,
     notCounted: (state) => skillingNotCounted(state),
     plans: (actionType) => plannedSkillOf(actionType) !== null,

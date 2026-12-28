@@ -163,12 +163,13 @@ function setupKey(state, actionType) {
  * @param {AccountState} state
  * @param {string} actionType - One the state has a kit for
  * @param {Object} sharedPrices
- * @param {(function(string): number)|null} takesOf - {@link sellablePerHour}, or null for no limit
+ * @param {(function(string): number)|null} takesOf - {@link sellablePerHour} or a part of it, or null for no limit
+ * @param {number} limit - What stands for `takesOf` in the key
  * @returns {{key: string, reader: Object|null, unpricedTeas: string[]}}
  */
-function setupReader(state, actionType, sharedPrices, takesOf) {
+function setupReader(state, actionType, sharedPrices, takesOf, limit) {
     const readers = (sharedPrices.readers ??= new Map());
-    const key = `${Boolean(takesOf)};${setupKey(state, actionType)}`;
+    const key = `${limit};${setupKey(state, actionType)}`;
     let setup = readers.get(actionType);
     if (setup?.key !== key) {
         const equipment = kitEquipment(state, actionType);
@@ -203,7 +204,8 @@ function setupReader(state, actionType, sharedPrices, takesOf) {
  * @param {Object} [options]
  * @param {Object} [options.sharedPrices] - An empty object shared by the calls of one run; see
  *   `skillActionReader`. Never keep one across a change of prices, settings, buffs, or the character or its gear
- * @param {boolean} [options.limitSales]
+ * @param {boolean|number} [options.limitSales] - A number holds them to that part of what the market takes: 1 is all of it,
+ *   as `true` is
  * @returns {Array<{actionHrid: string, skillHrid: string, requiredLevel: number, goldPerHour: number|null,
  *   xpPerHour: number, salesPerHour: number|null, known: boolean, unpriced: string[], unsold: string[],
  *   countsUpgradeCrafts: boolean}>} `salesPerHour`: coins an hour from everything sold, after tax. Empty for a skill
@@ -248,8 +250,9 @@ export function skillingRateTable(state, actionTypeHrid, { sharedPrices = {}, li
 
     const skillHrid = skillHridOf(skill);
     const level = state.skills[skillHrid]?.level ?? 1;
-    const takesOf = limitSales ? sellablePerHour : null;
-    const { reader, unpricedTeas } = setupReader(state, actionTypeHrid, sharedPrices, takesOf);
+    const limit = Number(limitSales);
+    const takesOf = limit ? (itemHrid) => sellablePerHour(itemHrid) * limit : null;
+    const { reader, unpricedTeas } = setupReader(state, actionTypeHrid, sharedPrices, takesOf, limit);
     if (!reader) return NO_ROWS;
     // An action locked by level, or by the drinks' Action Level, is not in the list: not a rate of 0
     const { actions, figures } = reader.at(level);
@@ -265,6 +268,7 @@ function labelsOf(actions, skillHrid, unpricedTeas, sharedPrices, takesOf) {
     const byList = (sharedPrices.labels ??= new Map());
     if (!byList.has(actions)) byList.set(actions, new Map());
     const byTeas = byList.get(actions);
+    // Which items sell at all is the same for every part of what the market takes
     const teas = `${Boolean(takesOf)};${unpricedTeas.join()}`;
     let labels = byTeas.get(teas);
     if (!labels) {
