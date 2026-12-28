@@ -124,6 +124,16 @@ describe('opening on one item from elsewhere', () => {
         expect($('mwi-xph-item-route-out').textContent).not.toContain('pick it from the list');
     });
 
+    test('aims at the level it is given, and keeps the one in the box without one', () => {
+        $('mwi-xph-item-target').value = '6';
+        calc.openForItem(HOOD, 10);
+        expect($('mwi-xph-item-target').value).toBe('10');
+        calc.openForItem(HOOD, 0);
+        expect($('mwi-xph-item-target').value).toBe('10');
+        calc.openForItem(HOOD);
+        expect($('mwi-xph-item-target').value).toBe('10');
+    });
+
     test('a remembered fold still being read does not close the section again', async () => {
         $('mwi-xph-item-fold').click();
         calc.disable();

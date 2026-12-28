@@ -679,11 +679,11 @@ class XPHCalculator {
 
     /**
      * Show the calculator with "Enhance any item" unfolded and filled with one item, from +0, and its route drawn.
-     * The "to" level is left as it is.
      * @param {string} itemHrid - The item
+     * @param {number|null} [toLevel] - The level to enhance to; the "to" box is left as it is without one above +0
      * @returns {'opened'|'not-listed'|'off'} `not-listed` for an item with no enhancement recipe
      */
-    openForItem(itemHrid) {
+    openForItem(itemHrid, toLevel = null) {
         if (!this.isAvailable()) return 'off';
         const details = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
         if (!details?.enhancementCosts?.length || !details.name) return 'not-listed';
@@ -696,6 +696,7 @@ class XPHCalculator {
         this._populateItemList();
         this.panel.querySelector('#mwi-xph-item').value = details.name;
         this.panel.querySelector('#mwi-xph-item-from').value = '0';
+        if (toLevel > 0) this.panel.querySelector('#mwi-xph-item-target').value = String(toLevel);
         this.panel.querySelector('#mwi-xph-item-paid-wrap').style.display = 'none';
         // By hrid, not the typed name: two items can share a name
         this._showItemRoute(itemHrid);

@@ -1456,10 +1456,11 @@ class CraftEnhanceBoard {
 
     /**
      * @param {Object} row - A ranking row
+     * @param {number|null} level - The level the row shows
      * @returns {HTMLElement|null} That buying the +0 item is cheaper (or why that is not said), with the way to the
      *   Enhancing Calculator for enhancing a bought one
      */
-    drawBuyInstead(row) {
+    drawBuyInstead(row, level) {
         const hint = buyInsteadHint(row, this.volumes.get(`${row.itemHrid}:0`));
         if (!hint) return null;
         const box = element('div');
@@ -1477,7 +1478,7 @@ class CraftEnhanceBoard {
             );
             return box;
         }
-        const open = controlButton('Open in Enhance Calc', () => this.openInCalculator(row));
+        const open = controlButton('Open in Enhance Calc', () => this.openInCalculator(row, level));
         open.setAttribute('data-ce-enhance-calc', row.itemHrid);
         open.setAttribute('data-ce-focus', `calc:${row.actionHrid}`);
         box.appendChild(open);
@@ -1488,9 +1489,10 @@ class CraftEnhanceBoard {
      * Open the Enhancing Calculator's "Enhance any item" section on this item. Read at press time: the calculator can
      * have been switched off since the row was drawn.
      * @param {Object} row - A ranking row
+     * @param {number|null} level - The level the row shows, to enhance to
      */
-    openInCalculator(row) {
-        const result = xphCalculator()?.openForItem?.(row.itemHrid) ?? 'off';
+    openInCalculator(row, level) {
+        const result = xphCalculator()?.openForItem?.(row.itemHrid, level) ?? 'off';
         if (result === 'opened') return;
         const why =
             result === 'not-listed'
@@ -1557,7 +1559,7 @@ class CraftEnhanceBoard {
         });
         go.setAttribute('data-ce-open-recipe', row.actionHrid);
         go.style.alignSelf = 'flex-start';
-        const hint = this.drawBuyInstead(row);
+        const hint = this.drawBuyInstead(row, bestLevel ?? row.target?.level ?? null);
         box.append(
             cards,
             ...(hint ? [hint] : []),

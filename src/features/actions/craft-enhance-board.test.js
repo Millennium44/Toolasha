@@ -968,7 +968,8 @@ describe('buying it at +0 instead', () => {
         );
         button().click();
         expect(calculator.openForItem).toHaveBeenCalledTimes(1);
-        expect(calculator.openForItem).toHaveBeenCalledWith('/items/hood');
+        expect(rowOf('hood').querySelector('.mwi-ce-level').textContent).toContain('+5');
+        expect(calculator.openForItem).toHaveBeenCalledWith('/items/hood', 5);
     });
 
     test('nothing is said when crafting is as cheap, and nothing is on the closed row', async () => {
