@@ -24,6 +24,10 @@
  * 6. Today's zone and charm on their own way to the goal, with the same seeds. The route is better only when it is
  *    ahead of that by more than the noise.
  *
+ * A stage goes to a zone it was only as good as, when that one is ahead by the fresh seeds and by two more
+ * ({@link settleRivals}). Before every zone is called too deadly, those nearest to the player's deaths are judged by
+ * more seeds ({@link relook}).
+ *
  * ## What it does not do
  *
  * It never trains one skill to be quicker at another, so a route with a detour may beat it. Gear, food and abilities
@@ -83,9 +87,16 @@ const MIN_NOISE = 0.005;
 const MIN_SPEED = 0.5;
 /** A zone this much short of it at one point is still looked at: it may be quick enough half way to the next */
 const SPEED_SLACK = 0.2;
+/** Up to this many times the player's deaths, a zone may be under them by more seeds; one further over is not asked */
+const NEAR_LIMIT = 2;
+/** Zones that near asked with more seeds, at one point or step, before the way is given up as too deadly */
+const RELOOKS = 3;
 /** Rows asked at a time where a step has no zone on offer yet */
 const WIDER = 8;
-/** Two hourly amounts of one item within this share of each other are one: the seeds make that much */
+/**
+ * Two hourly amounts of one item within this share of each other are one: the seeds make that much. Not for drops with
+ * no measured market, whose difference may be all there is of a lead
+ */
 const SAME_AMOUNT = 0.05;
 /** Levels an ability gains from the fighting itself; more is a book, and another fighter */
 const ABILITY_DRIFT = 5;
@@ -418,6 +429,10 @@ function createLooks({ gameData, hours, signal, kept, deps, isCurrent, onFight }
     const unmeasured = new Set();
     const warnings = new Set();
     let fought = 0;
+    /** The fights this run made, and those of an earlier one it used, by the state they are of */
+    const mine = new Map();
+    const reused = new Map();
+    const put = (map, known, id) => map.set(known, (map.get(known) ?? new Set()).add(id));
     /** Not every row takes one: the charms of a zone share a fight */
     const simulate = async (...given) => {
         const result = await deps.runSimulation(...given);
@@ -444,6 +459,10 @@ function createLooks({ gameData, hours, signal, kept, deps, isCurrent, onFight }
         const known = of(kept, state);
         const failed = of(lost, state);
         for (const seed of seeds) {
+            for (const each of choices) {
+                if (!known.has(idOf(each, seed)) || mine.get(known)?.has(idOf(each, seed))) continue;
+                put(reused, known, `${placeKey(each)}|${seed}`);
+            }
             const missing = choices.filter((each) => !known.has(idOf(each, seed)) && !failed.has(idOf(each, seed)));
             if (!missing.length) continue;
             const stage = await deps.stageFights(
@@ -455,7 +474,9 @@ function createLooks({ gameData, hours, signal, kept, deps, isCurrent, onFight }
             stage.warnings?.forEach((warning) => warnings.add(warning));
             for (const [index, { status, reason, runs }] of stage.fights.entries()) {
                 const map = status === 'ok' || status === 'cannot_clear' ? known : failed;
-                if (status !== 'stopped') map.set(idOf(missing[index], seed), { status, reason, run: runs[0] });
+                if (status === 'stopped') continue;
+                map.set(idOf(missing[index], seed), { status, reason, run: runs[0] });
+                put(mine, known, idOf(missing[index], seed));
             }
             check();
             // Stopped from elsewhere
@@ -510,7 +531,14 @@ function createLooks({ gameData, hours, signal, kept, deps, isCurrent, onFight }
         row.coins = coins;
     }
 
-    return { look, told, limit, warnings, fought: () => fought };
+    return {
+        look,
+        told,
+        limit,
+        warnings,
+        fought: () => fought,
+        reused: () => add([...reused.values()], ({ size }) => size),
+    };
 }
 
 // --- Which zone where ----------------------------------------------------------------------------------------------
@@ -695,6 +723,24 @@ const isDropped = (run, step, key, at = null) =>
         ? [...run.dropped].some((each) => each.startsWith(`${step}|`) && each.endsWith(`|${key}`))
         : run.dropped.has(`${step}|${at}|${key}`);
 
+/** Whether a zone is judged by the average of every seed at a state: {@link relook} */
+const isAveraged = (run, state, key) => run.averaged.has(`${key}|${contentKey(state)}`);
+
+/** The seeds the second check goes by for a zone at a state */
+const checkSeeds = (run, state, key) =>
+    isAveraged(run, state, key) ? [...run.seeds, ...run.confirmSeeds] : run.confirmSeeds;
+
+/** Fight zones with the seeds of the second check at a point; `read` gives the rows in another way than by fighting */
+async function checkRows(run, point, keys, read = run.looks.look) {
+    const rows = [];
+    const state = run.points[point];
+    for (const averaged of [false, true]) {
+        const group = [...keys].filter((key) => isAveraged(run, state, key) === averaged);
+        if (group.length) rows.push(...(await read(state, group.map(placeOf), checkSeeds(run, state, group[0]))));
+    }
+    return rows;
+}
+
 /** Take in rows of the second check */
 function recheck(run, point, rows) {
     run.fresh[point] ??= new Map();
@@ -876,13 +922,51 @@ async function widen(run, point) {
             }
             next = places.filter((place) => place.difficultyTier < (lowest.get(place.zoneHrid) ?? Infinity));
         }
-        if (!next.length) return;
+        if (!next.length) {
+            await relook(run, ends);
+            return;
+        }
         for (const at of ends) {
             const missing = next.filter((place) => !firstLook[at].has(placeKey(place)));
             for (const row of await looks.look(points[at], missing, seeds.slice(0, 1))) firstLook[at].set(row.key, row);
             if (rules.coins) for (const place of next) await looks.limit(firstLook[at].get(placeKey(place)));
             setNoise(firstLook[at]);
         }
+    }
+}
+
+/**
+ * Before the points of `ends` are given up as too deadly: one seed can put a zone over the player's deaths that is not.
+ * Those nearest to them are fought with every seed there is, and count by the average of all at these points from then
+ * on, in the second check too. At any other point a zone still has to stand by the second check's own seeds. Not one the
+ * second check refused: its seeds had not chosen it.
+ */
+async function relook(run, ends) {
+    const { looks, rules, seeds, confirmSeeds, points, firstLook } = run;
+    const all = [...seeds, ...confirmSeeds];
+    const done = (key) => ends.every((at) => firstLook[at].get(key)?.seeds === all.length);
+    const most = new Map();
+    for (const at of ends) {
+        for (const [key, row] of standingAt(run, at)) {
+            const refused = run.fresh[at]?.has(key) && isRefused(run.fresh[at].get(key), rules);
+            const deaths = row.status === 'ok' && !refused ? row.deaths.perHour : Infinity;
+            most.set(key, Math.max(deaths, most.get(key) ?? 0));
+        }
+    }
+    const near = [...most]
+        .filter(([key, deaths]) => rules.tooDeadly(deaths) && !rules.tooDeadly(deaths / NEAR_LIMIT) && !done(key))
+        .sort(([, a], [, b]) => a - b)
+        .slice(0, Math.max(0, RELOOKS - [...most.keys()].filter(done).length))
+        .map(([key]) => key);
+    if (!near.length) return;
+    for (const at of ends) {
+        const rows = await looks.look(points[at], near.map(placeOf), all);
+        for (const row of rows) {
+            if (rules.coins) await looks.limit(row);
+            firstLook[at].set(row.key, row);
+        }
+        setNoise(firstLook[at]);
+        for (const key of near) run.averaged.add(`${key}|${contentKey(points[at])}`);
     }
 }
 
@@ -893,8 +977,10 @@ async function lookAlong(run) {
         run.at = { phase: 'zones', point, points: points.length };
         run.firstLook[point] = await screen(run, point);
         if (point > 0) await widen(run, point);
-        const rows = standingAt(run, point);
-        if (!rules.offered([...rows].map(([key, row]) => [key, onSlice(row, row, 0)])).length) return;
+        const open = () =>
+            rules.offered([...standingAt(run, point)].map(([key, row]) => [key, onSlice(row, row, 0)])).length > 0;
+        if (!open()) await relook(run, [point]);
+        if (!open()) return;
     }
 }
 
@@ -951,7 +1037,7 @@ function stagesOf(picks, run, confirmed) {
             ])
         );
         // Of a checked stage only a checked zone is as good: the first look may have been lucky with its deaths too
-        const rivals = rivalsOf(group, run, confirmed).map(({ checked, ...rival }) => ({
+        const rivals = rivalsOf(group, run, confirmed).map(({ checked, ahead: _ahead, worth: _worth, ...rival }) => ({
             ...rival,
             tied: rival.tied && (checked || !confirmed),
         }));
@@ -1009,25 +1095,30 @@ function rivalsOf(group, run, confirmed) {
     const meanOf = (tables, key) => {
         if (group.some((pick) => isDropped(run, pick.step, key, pick.at))) return null;
         const each = group.map((pick) => figuresAt(tables, { ...pick, key }));
-        if (each.some((figures) => !figures || rules.tooDeadly(figures.deaths) || rules.value(figures) === null)) {
-            return null;
-        }
-        return Object.fromEntries(
-            Object.keys(each[0]).map((field) => [field, add(each, (figures) => figures[field] ?? 0) / each.length])
-        );
+        if (each.some((figures) => !figures || rules.tooDeadly(figures.deaths))) return null;
+        // With its coins not known it is no rival, but it still says how quick one has to be
+        const mean = (field) =>
+            each.some((figures) => figures[field] === null)
+                ? null
+                : add(each, (figures) => figures[field]) / each.length;
+        return Object.fromEntries(Object.keys(each[0]).map((field) => [field, mean(field)]));
     };
-    const mine = meanOf(run.tables, own);
+    const valued = (figures) => (figures && rules.value(figures) !== null ? figures : null);
+    const mine = valued(meanOf(run.tables, own));
     if (!mine) return [];
     return rules
         .offered([...(first[step]?.keys() ?? [])].map((key) => [key, meanOf(first, key)]))
         .filter(([key]) => key !== own)
         .map(([key, seen]) => {
-            const fresh = confirmed ? meanOf(run.fresh, key) : null;
-            const [a, b] = fresh ? [mine, fresh] : [meanOf(first, own) ?? mine, seen];
+            const fresh = confirmed ? valued(meanOf(run.fresh, key)) : null;
+            const level = group.every((pick) => run.asGood.has(`${partOf(pick)}|${key}`));
+            const [a, b] = fresh ? [mine, fresh] : [valued(meanOf(first, own)) ?? mine, seen];
             return {
                 ...placeOf(key),
                 behind: 1 - rules.value(b) / rules.value(a),
-                tied: !rules.beats(a, b) && !rules.beats(b, a),
+                tied: level || (!rules.beats(a, b) && !rules.beats(b, a)),
+                ahead: !level && rules.beats(b, a),
+                worth: rules.value(b),
                 checked: fresh !== null,
             };
         })
@@ -1035,22 +1126,102 @@ function rivalsOf(group, run, confirmed) {
 }
 const tiedFirst = (a, b) => Number(b.tied) - Number(a.tied) || a.behind - b.behind;
 
-/** Fight the zones to be named as good as a stage with the fresh seeds too, along that stage */
+/** Fight the zones to be named as good as a stage, or ahead of it, with the fresh seeds too, along that stage */
 async function checkRivals(run) {
-    const { looks, points, rules, confirmSeeds } = run;
+    const { looks, points, rules } = run;
     const asked = run.points.map(() => new Set());
     for (const group of stretchesOf(run.picks)) {
-        const tied = rivalsOf(group, run, true).filter((rival) => rival.tied);
-        for (const rival of tied.slice(0, RIVALS).filter(({ checked }) => !checked)) {
+        const good = rivalsOf(group, run, true)
+            .filter((rival) => rival.tied || rival.ahead)
+            .sort((a, b) => Number(b.ahead) - Number(a.ahead));
+        for (const rival of good.slice(0, RIVALS).filter(({ checked }) => !checked)) {
             for (const { step } of group) for (const point of [step, step + 1]) asked[point].add(placeKey(rival));
         }
     }
     for (const [point, keys] of asked.entries()) {
         if (!keys.size) continue;
         run.at = { phase: 'confirm', point, points: points.length };
-        const rows = await looks.look(points[point], [...keys].map(placeOf), confirmSeeds);
+        const rows = await checkRows(run, point, keys);
         if (rules.coins) for (const row of rows) await looks.limit(row);
         recheck(run, point, rows);
+    }
+}
+
+/** The zones the fresh seeds put ahead of a stage's own by more than the noise and on offer all along it, best first */
+function leadersOf(group, run) {
+    const { rules, fresh } = run;
+    const first = standing(run);
+    // How quick a zone has to be is set by all there are, by their fresh figures where they have any
+    const offeredAt = (pick, key) =>
+        rules
+            .offered(
+                [...first[pick.step].keys()]
+                    .filter((each) => !isDropped(run, pick.step, each, pick.at))
+                    .map((each) => {
+                        const at = { ...pick, key: each };
+                        return [each, figuresAt(fresh, at) ?? figuresAt(first, at)];
+                    })
+            )
+            .some(([each]) => each === key);
+    return rivalsOf(group, run, true)
+        .filter(({ checked, ahead }) => checked && ahead)
+        .sort((a, b) => b.worth - a.worth)
+        .map(placeKey)
+        .filter((key) => group.every((pick) => offeredAt(pick, key)))
+        .slice(0, RIVALS);
+}
+
+const partOf = ({ step, at }) => `${step}|${at}`;
+
+/**
+ * Whether a zone found ahead of a stage's own is so by two more seeds as well. The furthest ahead of several looks
+ * better than it is by the seeds that found it, so those alone would send the player to a zone that is no better. One
+ * that is not ahead by both is as good; one that kills too often or is not cleared by the new ones is left out.
+ */
+async function holdsLead(run, group, key) {
+    const { looks, points, rules, leadSeeds } = run;
+    const tables = [];
+    for (const point of new Set(group.flatMap(({ step }) => [step, step + 1]))) {
+        run.at = { phase: 'confirm', point, points: points.length };
+        const rows = await looks.look(points[point], [group[0].key, key].map(placeOf), leadSeeds);
+        if (rules.coins) for (const row of rows) await looks.limit(row);
+        tables[point] = setNoise(new Map(rows.map((row) => [row.key, row])));
+    }
+    const over = (each) => group.map((pick) => figuresAt(tables, { ...pick, key: each }));
+    const [mine, theirs] = [over(group[0].key), over(key)];
+    const open = (figures) => figures && !rules.tooDeadly(figures.deaths) && rules.value(figures) !== null;
+    if (!theirs.every(open)) {
+        for (const pick of group) run.dropped.add(`${partOf(pick)}|${key}`);
+        return false;
+    }
+    const sum = (each, read) => add(each, read) / each.length;
+    const lead = mine.every(open) ? sum(theirs, rules.value) - sum(mine, rules.value) : 0;
+    if (lead > sum(theirs, rules.noise) + sum(mine, (figures) => (figures ? rules.noise(figures) : 0))) return true;
+    for (const pick of group) run.asGood.add(`${partOf(pick)}|${key}`);
+    return false;
+}
+
+/**
+ * Check the rivals of every stage, and give the stage to one that is ahead by the seeds that picked its zone and by two
+ * more. The new one has its own rivals checked; no part of the way changes hands twice, so it ends.
+ */
+async function settleRivals(run) {
+    const given = new Set();
+    for (;;) {
+        await checkRivals(run);
+        const changes = new Map();
+        for (const group of stretchesOf(run.picks)) {
+            if (group.some((pick) => given.has(partOf(pick)))) continue;
+            for (const key of leadersOf(group, run)) {
+                if (!(await holdsLead(run, group, key))) continue;
+                for (const pick of group) changes.set(partOf(pick), key);
+                break;
+            }
+        }
+        if (!changes.size) return;
+        for (const part of changes.keys()) given.add(part);
+        const picks = run.picks.map((pick) => ({ ...pick, key: changes.get(partOf(pick)) ?? pick.key }));
+        run.picks = await withCoins(run, picks);
     }
 }
 
@@ -1181,7 +1352,7 @@ function layOut(run, state, path) {
  * @returns {Promise<{picks: Object[], refused: boolean}>} `refused`: a zone that was picked is not on offer by them
  */
 async function confirm(run, picks) {
-    const { looks, steps, points, rules, today, confirmSeeds } = run;
+    const { looks, steps, rules, today } = run;
     const reach = picks.at(-1).step + 1;
     const wanted = steps.slice(0, reach).map((_step, step) => {
         const here = picks.filter((pick) => pick.step === step).map((pick) => pick.key);
@@ -1190,15 +1361,15 @@ async function confirm(run, picks) {
     });
     for (let point = 0; point <= reach; point++) {
         run.at = { phase: 'confirm', point, points: reach + 1 };
-        const asked = [...new Set([...(wanted[point - 1] ?? []), ...(wanted[point] ?? [])])].map(placeOf);
+        const asked = [...new Set([...(wanted[point - 1] ?? []), ...(wanted[point] ?? [])])];
         try {
-            const rows = await looks.look(points[point], asked, confirmSeeds);
+            const rows = await checkRows(run, point, asked);
             if (rules.coins) for (const row of rows) await looks.limit(row);
             recheck(run, point, rows);
         } catch (error) {
             // What is known by now against a zone keeps it out of the choice so far
             if (error?.status === 'stopped') {
-                const rows = looks.told(points[point], asked, confirmSeeds);
+                const rows = await checkRows(run, point, asked, looks.told);
                 recheck(
                     run,
                     point,
@@ -1255,7 +1426,7 @@ async function choose(run, settle) {
             run.picks = await withCoins(run, picks);
             if (!run.picks.length) return null;
             run.checked = true;
-            await checkRivals(run);
+            await settleRivals(run);
             return settle(run.picks, true);
         }
         await lookAlong(run);
@@ -1278,7 +1449,7 @@ async function withCoins(run, picks) {
  * the goal, or for {@link STAY_FACTOR} times as long as the route takes.
  */
 async function stay(run, state, worn, routeHours) {
-    const { looks, table, today, request, rules, confirmSeeds } = run;
+    const { looks, table, today, request, rules } = run;
     const place = { zoneHrid: today.zoneHrid, difficultyTier: today.difficultyTier, charm: worn.piece };
     const none = {
         ...place,
@@ -1297,7 +1468,7 @@ async function stay(run, state, worn, routeHours) {
     let atLeast = false;
     for (const [point, at] of points.entries()) {
         run.at = { phase: 'stay', point, points: points.length };
-        const [row] = await looks.look(at, [placeOf(today.key)], confirmSeeds);
+        const [row] = await looks.look(at, [placeOf(today.key)], checkSeeds(run, at, today.key));
         if (row.status !== 'ok') return { ...none, status: row.status, reason: row.reason };
         await looks.limit(row);
         tables.push(setNoise(new Map([[row.key, row]])));
@@ -1363,7 +1534,8 @@ function leadOf(ahead, mine, theirs) {
         for (const itemHrid of new Set([...Object.keys(mine[why]), ...Object.keys(theirs[why])])) {
             const [here, there] = [mine[why][itemHrid] || 0, theirs[why][itemHrid] || 0];
             const more = here - there;
-            if (Math.abs(more) <= SAME_AMOUNT * Math.max(here, there)) continue;
+            const same = why === 'unmeasured' ? 0 : SAME_AMOUNT;
+            if (Math.abs(more) <= same * Math.max(here, there)) continue;
             const row = { why, itemHrid, side: here && there ? 'both' : here ? 'route' : 'stay' };
             const lower = (amount) => {
                 lead.low -= amount;
@@ -1651,7 +1823,8 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
         endingBuffs: [],
         warnings: [],
         basis: routeBasis(state),
-        looked: { fights: 0, places: 0, points: [] },
+        /** `fights` made by this search, `reused` from an earlier one */
+        looked: { fights: 0, reused: 0, places: 0, points: [] },
     };
     if (result.fromLevel >= goal.level) return { ...result, status: 'reached', hours: 0 };
     const cap = table.length - 1;
@@ -1666,6 +1839,8 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
         today,
         seeds,
         confirmSeeds,
+        /** Two that neither look has used */
+        leadSeeds: [1, 2].map((next) => Math.max(...seeds, ...confirmSeeds) + next),
         thorough,
         rules: rulesOf(asked),
         places: [
@@ -1685,8 +1860,12 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
         /** The second check's, and the zones it refused, whose rows there count: {@link standingAt} */
         fresh: [],
         recast: new Set(),
+        /** Zones judged by the average of every seed, each with the state it is for: {@link relook} */
+        averaged: new Set(),
         /** Zones taken off a part of a step for another reason, as `step|at|zone` */
         dropped: new Set(),
+        /** Zones ahead of a stage's own by the second check alone, as `step|at|zone`: {@link holdsLead} */
+        asGood: new Set(),
         /** Every pick stands by the second check */
         checked: false,
         lostCharms: [],
@@ -1801,6 +1980,7 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
     } finally {
         result.warnings.push(...run.looks.warnings);
         result.looked.fights = run.looks.fought();
+        result.looked.reused = run.looks.reused();
         result.looked.places = run.firstLook[0]?.size ?? 0;
         result.looked.points = run.firstLook.map((_rows, point) => goalLevel(goal, levelsOf(run.ways[point], table)));
         if (run.firstLook.length) result.notOffered.zones = leftOut(standingAt(run, 0), run.rules);

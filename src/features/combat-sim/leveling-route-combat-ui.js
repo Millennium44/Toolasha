@@ -891,14 +891,17 @@ export class CombatRouteTab {
             line(`Counts ${buff.what} for the whole route, though it ${ends}.`, { 'data-buff': '' });
         }
         for (const warning of route.warnings || []) line(warning, { 'data-warning': '' });
-        if (route.basis && (route.stages?.length || route.looked?.fights)) this._renderKit(route, line);
+        if (route.basis && (route.stages?.length || route.looked?.fights || route.looked?.reused))
+            this._renderKit(route, line);
     }
 
     /** What the fights were fought with, and what of it the player does not have */
     _renderKit({ basis, kit, looked, skilling }, line) {
         const worn = skilling ? 'your skilling outfit, since you have no default combat loadout' : 'what you wear now';
         const gear = basis.fighter === 'worn' ? worn : 'your default combat loadout';
-        line(`Fought with ${gear}. ${looked.fights} fights simulated.`, { 'data-dim': '' });
+        const fights = `${looked.fights} ${looked.fights === 1 ? 'fight' : 'fights'} simulated`;
+        const reused = looked.reused ? `, ${looked.reused} reused from the last search` : '';
+        line(`Fought with ${gear}. ${fights}${reused}.`, { 'data-dim': '' });
         for (const { wanted, instead } of kit?.missing || []) {
             const used = instead ? `fought with ${pieceText(instead)} in its place` : 'fought with that slot empty';
             line(`You do not own ${pieceText(wanted)} of that loadout: ${used}.`, { 'data-kit': '' });

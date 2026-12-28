@@ -788,6 +788,23 @@ describe('what an answer may not say', () => {
         expect(text()).toContain('Fought with your default combat loadout.');
     });
 
+    test('fights of an earlier search are counted apart, and one fight is one', async () => {
+        mountTab();
+        await find();
+        const { fights, reused } = tab._route.looked;
+        expect(reused).toBe(0);
+        expect(text()).toContain(`. ${fights} fights simulated.`);
+        await find();
+        expect(text()).toContain(`. 0 fights simulated, ${fights} reused from the last search.`);
+        const said = (looked) => {
+            tab._route = { ...tab._route, looked: { ...tab._route.looked, ...looked } };
+            tab.onShow();
+            return text();
+        };
+        expect(said({ fights: 1, reused: 164 })).toContain('. 1 fight simulated, 164 reused from the last search.');
+        expect(said({ fights: 1, reused: 0 })).toContain('. 1 fight simulated.');
+    });
+
     test('while skilling with no combat loadout, the outfit fought in is called the skilling one', async () => {
         actions = [{ actionHrid: '/actions/milking/cow', ordinal: 1, partyID: 0 }];
         mountTab();

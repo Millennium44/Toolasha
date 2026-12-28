@@ -701,15 +701,13 @@ describe('a zone the second check refuses', () => {
         expect(result.leastDeaths).toBeCloseTo(1.3, 9);
     });
 
-    test('a zone far ahead by the first look is not “as good” when the pick turned out less', async () => {
-        // Beta is the best by the first look and no better than today's by the second; nobody checked gamma
+    test('a zone ahead by the first look is checked, and gets the stage, when the pick turned out less', async () => {
+        // Beta is the best by the first look and no better than today's by the second
         world.beta = ({ seed }) => ({ xp: seed > 2 ? 100_000 : 130_000 });
         world.gamma = flat(125_000);
         const result = await route(worn(), attackTo(75));
-        const [stage] = result.stages;
-        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
-        const tied = stage.rivals.filter((rival) => rival.tied).map((rival) => zonesOf([rival])[0]);
-        expect(tied).toEqual(['beta T0']);
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+        expect(result).toMatchObject({ verdict: 'better', stages: [{ confirmed: true, sure: 'clear' }] });
     });
 
     test.each([
@@ -742,6 +740,157 @@ describe('a zone the second check refuses', () => {
             const named = result.stages.flatMap((stage) => zonesOf([stage, ...stage.rivals]));
             expect(named.filter((name) => name.startsWith('beta'))).toEqual([]);
         }
+    });
+});
+
+describe('a zone one unlucky seed puts over the limit', () => {
+    const worn = () => account({ worn: piece('basic_attack_charm') });
+    const seeds =
+        (deaths, xp = 100_000) =>
+        ({ seed }) => ({ xp, deaths: deaths[seed - 1] });
+    const limited = (level, more = {}) => attackTo(level, { maxDeathsPerHour: 1, places: lowest, ...more });
+    const lowest = allPlaces.filter(({ difficultyTier }) => difficultyTier === 0);
+    const deadly = flat(100_000, { deaths: 5 });
+    const seedsOf = (zoneName) => [...new Set(fought.filter(({ name }) => name === zoneName).map(({ seed }) => seed))];
+
+    test('is fought with the other seeds before the way is given up, and goes by the average', async () => {
+        world = { alpha: seeds([1.2, 0.5, 0.6, 0.6]), beta: deadly, gamma: deadly, delta: deadly };
+        const result = await route(worn(), limited(75, { today: place('beta') }));
+        expect(result).toMatchObject({ status: 'done', verdict: 'only_route' });
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+        expect(result.stages[0]).toMatchObject({ confirmed: true });
+        expect(result.stages[0].deathsPerHour).toBeCloseTo(0.725, 6);
+        // One far over the limit costs no more fights
+        expect([seedsOf('gamma'), seedsOf('delta')]).toEqual([[1], [1]]);
+    });
+
+    test('also once the second check has refused the quicker ones', async () => {
+        world = {
+            alpha: seeds([1.2, 0.5, 0.6, 0.6]),
+            beta: seeds([0.5, 0.5, 3, 3], 120_000),
+            gamma: deadly,
+            delta: deadly,
+        };
+        const result = await route(worn(), limited(65, { today: place('gamma') }));
+        expect(result.status).toBe('done');
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+    });
+
+    test('at one level on the way only', async () => {
+        const at70 = seeds([1.4, 0.5, 0.6, 0.6]);
+        world = {
+            alpha: ({ seed, levels }) => ({ xp: 100_000, deaths: levels.attack === 70 ? at70({ seed }).deaths : 0.5 }),
+            beta: deadly,
+            gamma: deadly,
+            delta: deadly,
+        };
+        const result = await route(worn(), limited(85, { today: null }));
+        expect(result).toMatchObject({ status: 'done', reached: 85 });
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+    });
+
+    test('over it by the average too: too deadly, and the least is that average', async () => {
+        world = { alpha: seeds([1.2, 1.1, 1.3, 1.2]), beta: deadly, gamma: deadly, delta: deadly };
+        const result = await route(worn(), limited(75, { today: null }));
+        expect(result.status).toBe('too_deadly');
+        expect(result.leastDeaths).toBeCloseTo(1.2, 6);
+    });
+
+    test('one the second check refused gets no second chance', async () => {
+        world = { alpha: seeds([0.2, 0.2, 1.5, 1.5]), beta: deadly, gamma: deadly, delta: deadly };
+        const result = await route(worn(), limited(75, { today: null }));
+        expect(result).toMatchObject({ status: 'too_deadly', stages: [] });
+    });
+
+    test('at another level it has to stand by the second check’s own seeds', async () => {
+        // Asked again at the start, where it is over all the same; at 70 it was lucky with the seeds that chose it
+        const beta = ({ seed, levels }) => ({
+            xp: 120_000,
+            deaths: levels.attack < 65 ? 1.2 : levels.attack < 75 ? [0.6, 0.6, 1.3, 1.3][seed - 1] : 0.6,
+        });
+        world = { alpha: seeds([1.2, 0.5, 0.6, 0.6]), beta, gamma: deadly, delta: deadly };
+        const result = await route(worn(), limited(85, { today: null }));
+        expect(seedsOf('beta')).toEqual(expect.arrayContaining([1, 2, 3, 4]));
+        expect(result).toMatchObject({ status: 'done', reached: 85 });
+        expect(zonesOf(result.stages)).toEqual(['alpha T0', 'beta T0']);
+        // 1.3 at 70 and 0.6 at 80 by those: under 1 from the middle of level 74 on
+        expect(result.stages[1].fromLevel).toBe(74);
+    });
+
+    test('three at most, the least deadly first', async () => {
+        world = {
+            alpha: seeds([1.8, 1.8, 1.8, 1.8]),
+            beta: seeds([1.5, 1.5, 1.5, 1.5]),
+            gamma: seeds([1.4, 1.4, 1.4, 1.4]),
+            delta: seeds([1.6, 1.6, 1.6, 1.6]),
+        };
+        const result = await route(worn(), limited(65, { today: null }));
+        expect(result.status).toBe('too_deadly');
+        expect(seedsOf('alpha')).toEqual([1]);
+        for (const name of ['beta', 'gamma', 'delta']) expect(seedsOf(name)).toEqual([1, 2, 3, 4]);
+    });
+});
+
+describe('a rival the fresh seeds put ahead', () => {
+    const worn = () => account({ worn: piece('basic_attack_charm') });
+    const lowest = allPlaces.filter(({ difficultyTier }) => difficultyTier === 0);
+    /** As good as today's zone by the seeds that choose, 4% ahead by those that check */
+    const late =
+        (more = {}) =>
+        ({ seed }) => ({ xp: seed > 2 ? 104_000 : 100_000, ...more });
+
+    test('takes the place of the pick, so staying is not “already the best way”', async () => {
+        world = { alpha: flat(100_000), beta: late(), gamma: flat(50_000), delta: flat(50_000) };
+        const result = await route(worn(), attackTo(75, { places: lowest }));
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+        expect(result.verdict).toBe('better');
+        expect(result.hours).toBeCloseTo(result.stay.hours / 1.04, 1);
+        expect(result.stages[0].rivals.every(({ behind }) => behind >= 0)).toBe(true);
+    });
+
+    test('not one that only the seeds which found it put ahead: it is as good, and staying stays the way', async () => {
+        world = { alpha: flat(100_000), beta: flat(100_000), gamma: flat(50_000), delta: flat(50_000) };
+        world.beta = ({ seed }) => ({ xp: seed === 3 || seed === 4 ? 104_000 : 100_000 });
+        const result = await route(worn(), attackTo(75, { places: lowest }));
+        expect(zonesOf(result.stages)).toEqual(['alpha T0']);
+        expect(result).toMatchObject({ verdict: 'same', stages: [{ sure: 'tied' }] });
+        expect(result.stages[0].rivals[0]).toMatchObject({ ...place('beta'), tied: true });
+        // Over the deaths limit by the new seeds, it is not even as good
+        world.beta = ({ seed }) => ({ xp: seed > 2 ? 104_000 : 100_000, deaths: seed > 4 ? 2 : 0 });
+        const deadly = await route(worn(), attackTo(75, { places: lowest, maxDeathsPerHour: 1 }));
+        expect(deadly).toMatchObject({ verdict: 'same', stages: [{ sure: 'clear' }] });
+        expect(deadly.stages[0].rivals.map(({ zoneHrid }) => zoneHrid)).not.toContain(zone('beta'));
+    });
+
+    test('the furthest ahead of several, once a stage', async () => {
+        const further = ({ seed }) => ({ xp: seed > 2 ? 108_000 : 100_000 });
+        world = { alpha: flat(100_000), beta: late(), gamma: further, delta: flat(50_000) };
+        const result = await route(worn(), attackTo(75, { places: lowest }));
+        expect(zonesOf(result.stages)).toEqual(['gamma T0']);
+    });
+
+    test('not one that is ahead by less than the noise, or over the deaths limit by them', async () => {
+        world = { alpha: flat(100_000), beta: late({}), gamma: flat(50_000), delta: flat(50_000) };
+        world.beta = ({ seed }) => ({ xp: seed > 2 ? 100_600 : 100_000 });
+        const near = await route(worn(), attackTo(75, { places: lowest }));
+        expect(near).toMatchObject({ verdict: 'same' });
+        expect(zonesOf(near.stages)).toEqual(['alpha T0']);
+        world.beta = ({ seed }) => ({ ...late()({ seed }), deaths: seed > 2 ? 2 : 0 });
+        const over = await route(worn(), attackTo(75, { places: lowest, maxDeathsPerHour: 1 }));
+        expect(over).toMatchObject({ verdict: 'same' });
+        expect(zonesOf(over.stages)).toEqual(['alpha T0']);
+    });
+
+    test('for the most coins too, but not one too slow for that goal', async () => {
+        const coins = { objective: 'coins', places: lowest };
+        world = { alpha: flat(100_000, { hides: 20 }), beta: flat(100_000), gamma: flat(50_000), delta: flat(50_000) };
+        world.beta = ({ seed }) => ({ xp: 100_000, hides: seed > 2 ? 22 : 20 });
+        const result = await route(worn(), attackTo(75, coins));
+        expect(zonesOf(result.stages)).toEqual(['beta T0']);
+        expect(result.verdict).toBe('better');
+        world.beta = ({ seed }) => ({ xp: seed > 2 ? 45_000 : 55_000, hides: seed > 2 ? 22 : 20 });
+        const slow = await route(worn(), attackTo(75, coins));
+        expect(zonesOf(slow.stages)).toEqual(['alpha T0']);
     });
 });
 
@@ -1126,8 +1275,10 @@ describe('the most coins on the way', () => {
         // Gamma pays three times as much and is too slow to stand beside it
         expect(result.stages[0].sure).toBe('clear');
         expect(result.stages[0].rivals.some(({ zoneHrid }) => zoneHrid === zone('gamma'))).toBe(false);
+        // Also when the quickest sets the pace with its coins not looked up, being far from the best
         const sold = await route(account(), coins(66, { today: place('beta') }));
         expect(sold.verdict).toBe('same');
+        expect(sold.stages[0].rivals.some(({ zoneHrid }) => zoneHrid === zone('gamma'))).toBe(false);
         expect(result.stages[0].coins).toMatchObject({ known: true, unpriced: [], limitedBy: [] });
         expect(result.coins.perHour).toBeCloseTo(3 * result.stay.coins.perHour, 6);
         expect(result.coins.total).toBeCloseTo(result.coins.perHour * result.hours, 3);
@@ -1276,6 +1427,20 @@ describe('coins that cannot be compared', () => {
         expect(result.stay.coins.unmeasured).toEqual([item('alpha_hide')]);
     });
 
+    test('more of the one drop nobody measured, however little, is all the lead there is', async () => {
+        const client = structuredClone(CLIENT);
+        client.combatMonsterDetailMap['/monsters/beta'].dropTable[0].itemHrid = item('alpha_hide');
+        dataManager.initClientData = client;
+        world.alpha = flat(100_000, { hides: 100 });
+        for (const hides of [102, 104, 106]) {
+            world.beta = flat(100_000, { hides });
+            const result = await route(account(), coins(), { gameData: client }, { capProfitRate: market([]) });
+            expect(zonesOf(result.stages)).toEqual(['beta T0']);
+            expect(result).toMatchObject({ verdict: 'not_comparable', plan: null });
+            expect(result.unsure).toEqual([{ why: 'unmeasured', side: 'both', items: [item('alpha_hide')] }]);
+        }
+    });
+
     test('a small unmeasured drop beside a large lead does not take the verdict away', async () => {
         world.beta = flat(100_000, { hides: 90 });
         const client = structuredClone(CLIENT);
@@ -1353,7 +1518,8 @@ describe('what the route rests on', () => {
         fought = [];
         const again = await route({ ...state, takenAt: state.takenAt + 5000 }, attackTo(66), { kept });
         expect(fought).toEqual([]);
-        expect(again.looked.fights).toBe(0);
+        expect(again.looked).toMatchObject({ fights: 0, reused: first.looked.fights });
+        expect(first.looked.reused).toBe(0);
         expect(again.stages).toEqual(first.stages);
         const buffed = { ...state, ambient: { ...state.ambient, guildBuffs: { [COMBAT]: [{ typeHrid: '/x' }] } } };
         await route(buffed, attackTo(66), { kept });
