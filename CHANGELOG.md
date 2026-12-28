@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
 
+### Equipment Watch no longer pauses the game
+
+The Equipment Watch tile now works out its costs in small steps and shows the last finished figures meanwhile, usually for well under a second. Lists that cost many crafts at once also finish much sooner, with the same figures.
+
 ### Best build tries your talismans and belts
 
 After its normal search, best build now also tries the talismans you have in other slots and other combinations, and belts you own or can buy within your budget. It keeps the change only if it wins a longer check. It never rerolls or buys a talisman, and a Quick search takes about a third longer.
