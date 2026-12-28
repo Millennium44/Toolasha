@@ -150,10 +150,34 @@ export function buildFingerprint(profileData) {
     ]);
 }
 
+/**
+ * Whether a combat score of zero is a real answer: skilling gear was priced, so the market is there, or the
+ * build holds nothing to price. Anything else may be a pricing pass that came back empty.
+ * @param {Object|undefined} result - From `calculateCombatScore`
+ * @param {{profile: Object}} profileData - {@link ownProfileData}
+ * @returns {boolean}
+ */
+function isZeroAnswer(result, profileData) {
+    if (!result) return false;
+    if (result.skillerTotal > 0) return true;
+    const { wearableItemMap, equippedAbilities } = profileData.profile;
+    return (
+        Object.keys(wearableItemMap).length === 0 &&
+        equippedAbilities.length === 0 &&
+        !result.breakdown?.houses?.length &&
+        !result.breakdown?.guildShrines?.length
+    );
+}
+
 class BuildScore {
     constructor() {
         this.watching = false;
         this.score = null;
+        /**
+         * A result of zero that is the answer, not a failed pricing pass: for the panel only, so it does not
+         * say "Scoring" for ever. Never `score`, which the tile and the party tuner read.
+         */
+        this.zeroScore = null;
         this.computedAt = 0;
         /** The {@link scorePricingStamp} the held score was computed under */
         this.stamp = null;
@@ -251,6 +275,9 @@ class BuildScore {
                 this.computedAt = Date.now();
                 this.stamp = stamp;
                 this.fingerprint = fingerprint;
+                this.zeroScore = null;
+            } else {
+                this.zeroScore = isZeroAnswer(result, profileData) ? result : null;
             }
         } catch (error) {
             console.error('[BuildScore] Scoring the build failed:', error);
@@ -267,6 +294,7 @@ class BuildScore {
         this.detach = null;
         this.watching = false;
         this.score = null;
+        this.zeroScore = null;
         this.stamp = null;
         this.fingerprint = null;
         this.running = false;
@@ -295,7 +323,7 @@ const buildScore = new BuildScore();
  */
 export function readOwnScore() {
     buildScore.ensureWatching();
-    return buildScore.score;
+    return buildScore.score || buildScore.zeroScore;
 }
 
 /**

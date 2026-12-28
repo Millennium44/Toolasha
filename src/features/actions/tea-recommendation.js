@@ -28,6 +28,20 @@ import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 // wherever a player runs into it.
 export const UNPRICED_WARNING_TITLE = 'Leans on an unpriced material — gold figures treat it as free';
 
+/**
+ * A popup flipped above its button, held on screen: one taller than the room above was cut off at the top with
+ * its close button. Only then is it given a height and its own scroll.
+ * @param {HTMLElement} popup - The popup, already in the document
+ * @param {number} top - Where flipping would put it
+ * @returns {number} The top to use
+ */
+export function keepOnScreen(popup, top) {
+    if (top >= 8) return top;
+    popup.style.maxHeight = `${window.innerHeight - 16}px`;
+    popup.style.overflowY = 'auto';
+    return 8;
+}
+
 /** Hover text for an XP/hr figure in which some action's upgrade item is crafted */
 export const UPGRADE_CRAFTS_XP_TITLE =
     'When an upgrade item is cheaper to craft than to buy, crafting it is counted as gold/hr counts it: its time, ' +
@@ -460,7 +474,7 @@ class TeaRecommendation {
             left = window.innerWidth - popupRect.width - 16;
         }
         if (top + popupRect.height > window.innerHeight - 16) {
-            top = buttonRect.top - popupRect.height - 8;
+            top = keepOnScreen(popup, buttonRect.top - popupRect.height - 8);
         }
 
         popup.style.top = `${top}px`;
@@ -1268,7 +1282,7 @@ class TeaRecommendation {
             left = window.innerWidth - popupRect.width - 16;
         }
         if (top + popupRect.height > window.innerHeight - 16) {
-            top = buttonRect.top - popupRect.height - 8;
+            top = keepOnScreen(popup, buttonRect.top - popupRect.height - 8);
         }
 
         popup.style.top = `${top}px`;

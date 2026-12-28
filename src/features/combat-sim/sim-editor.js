@@ -650,6 +650,16 @@ export class SimEditor {
     }
 
     /**
+     * The build a player's edits are measured from: the loadout picked for them as it was applied, else the build as
+     * loaded. A build equal to it has not been edited.
+     * @param {string} playerHrid
+     * @returns {Object|null}
+     */
+    getReferenceDTO(playerHrid) {
+        return this._talismanReference(playerHrid);
+    }
+
+    /**
      * Bring the self player's house rooms up to what the game says now.
      *
      * The DTO is built once, when the editor opens, and a room upgraded in
@@ -901,7 +911,8 @@ export class SimEditor {
      */
     _dropdownLoadoutId() {
         if (this._loadoutAppliedNames) return this._loadoutAppliedIds?.[this._activeEditPlayer] || '';
-        return this._selectedLoadoutId || '';
+        // Resets clear the name only: an id left behind marked the old loadout over current gear
+        return this._selectedLoadoutName ? this._selectedLoadoutId || '' : '';
     }
 
     /**
@@ -4774,6 +4785,28 @@ export class SimEditor {
         dto.talismans = replaceBeltTalismans(dto.talismans, talismans, slots);
         this.renderEditor();
         return { ok: true, slots };
+    }
+
+    /**
+     * Make one player's build in this editor exactly the given one (the best-build section's "Load into the editor"):
+     * every field, so a Simulate afterwards runs the build that was measured. Written in place, like every edit made
+     * by hand, so roster saves, copy/export and the Upgrade tab read it. Task progress is not part of a build and is
+     * left as it is. Nothing reaches the game.
+     * @param {string} playerHrid
+     * @param {Object} build - A player DTO
+     * @returns {{ok: boolean, reason?: 'no_player'}}
+     */
+    applyBuild(playerHrid, build) {
+        const dto = this._editedDTOs?.[playerHrid];
+        if (!dto || !build) return { ok: false, reason: 'no_player' };
+        const keep = new Set(['hrid', 'taskMonsterHrids', 'taskMonsterRemaining']);
+        for (const field of new Set([...Object.keys(dto), ...Object.keys(build)])) {
+            if (keep.has(field)) continue;
+            if (field in build) dto[field] = structuredClone(build[field]);
+            else delete dto[field];
+        }
+        this.renderEditor();
+        return { ok: true };
     }
 
     /** @private */

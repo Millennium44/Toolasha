@@ -282,6 +282,55 @@ describe('BuildScore', () => {
         expect(buildScore.score).toEqual({ total: 42 });
     });
 
+    // A score of zero is never taken, so a character with nothing, and one with only skilling gear, read
+    // "Scoring your build" for ever
+    const emptyResult = () => ({
+        total: 0,
+        skillerTotal: 0,
+        breakdown: { houses: [], abilities: [], equipment: [], guildShrines: [] },
+    });
+
+    test('an empty build scores zero for the panel, and nowhere else', async () => {
+        game.scoreResult = emptyResult();
+        buildScore.ensureWatching();
+        await vi.runAllTimersAsync();
+
+        expect(game.scoreSource()).toEqual(emptyResult());
+        expect(buildScore.score).toBeNull();
+    });
+
+    test('a build with only skilling gear shows it to the panel', async () => {
+        game.equipment = [['/equipment_types/milking_tool', { itemHrid: '/items/cheese_brush', enhancementLevel: 4 }]];
+        game.scoreResult = { ...emptyResult(), skillerTotal: 2.5 };
+        buildScore.ensureWatching();
+        await vi.runAllTimersAsync();
+
+        expect(game.scoreSource().skillerTotal).toBe(2.5);
+        expect(buildScore.score).toBeNull();
+    });
+
+    test('worn gear that came back as zero is still waiting, not scored', async () => {
+        game.equipment = [['/equipment_types/head', { itemHrid: '/items/cheese_helmet', enhancementLevel: 0 }]];
+        game.scoreResult = emptyResult();
+        buildScore.ensureWatching();
+        await vi.runAllTimersAsync();
+
+        expect(game.scoreSource()).toBeNull();
+    });
+
+    test('a real score replaces the zero, and a character switch drops it', async () => {
+        game.scoreResult = emptyResult();
+        buildScore.ensureWatching();
+        await vi.runAllTimersAsync();
+
+        game.scoreResult = { total: 42 };
+        await buildScore.refresh();
+        expect(game.scoreSource()).toEqual({ total: 42 });
+
+        buildScore.disable();
+        expect(buildScore.zeroScore).toBeNull();
+    });
+
     test('disable clears the score and stops listening', () => {
         buildScore.ensureWatching();
         buildScore.score = { total: 42 };
