@@ -1488,7 +1488,8 @@ class TooltipPrices {
     /**
      * The "Instead of buying" section's contents.
      * @param {number} targetAsk
-     * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first
+     * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first and rarely sold sources last;
+     *   one with `supply` has its hourly figures cut or dropped
      * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
@@ -1502,17 +1503,26 @@ class TooltipPrices {
             const verb = ['decompose', 'coinify'].includes(alt.actionType) ? alt.actionType : 'transmute';
             const atLeast = alt.partlyUnpriced ? '≥' : '';
             const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perHour');
-            const hasRate = alt.savingPerHour !== null && alt.savingPerHour !== undefined && alt.secondsPerUnit > 0;
-            const units = hasRate ? formatInsteadUnitsPerHour(3600 / alt.secondsPerUnit) : '';
+            // A rarely sold source has no hourly figures; a supply-limited one has them cut to the supply
+            const pace = alt.supply?.pace ?? 1;
+            const hasRate =
+                !alt.supply?.rare &&
+                alt.savingPerHour !== null &&
+                alt.savingPerHour !== undefined &&
+                alt.secondsPerUnit > 0;
+            const units = hasRate ? formatInsteadUnitsPerHour((pace * 3600) / alt.secondsPerUnit) : '';
+            const savingPerHour = hasRate ? alt.savingPerHour * pace : null;
             const overRate = alt.timeCostPerUnit > 0;
             // The plain hourly figure: the same route before the time value is taken off
-            const grossPerHour = hasRate ? ((alt.saving + alt.timeCostPerUnit) * 3600) / alt.secondsPerUnit : null;
+            const grossPerHour = hasRate
+                ? (pace * (alt.saving + alt.timeCostPerUnit) * 3600) / alt.secondsPerUnit
+                : null;
             const mark = (figure, value) => {
                 const color = value < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
                 return `<span style="color: ${color}; font-weight: bold;">${figure}</span>`;
             };
             const perUnitText = `${atLeast}${formatKMB(alt.saving)}/unit`;
-            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr${
+            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(savingPerHour)}/hr${
                 overRate ? ' over your gold rate' : ''
             }`;
             // The hourly rate leads every line, the other figures follow in the brackets
@@ -1530,11 +1540,11 @@ class TooltipPrices {
             } else if (hasRate && mode === 'grossPerHour') {
                 headline = mark(`${atLeast}${formatKMB(grossPerHour)}/hr`, grossPerHour);
                 if (overRate) {
-                    detail.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
+                    detail.push(`${atLeast || '+'}${formatKMB(savingPerHour)}/hr over your gold rate`);
                     extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
                 }
             } else if (hasRate) {
-                headline = mark(overRateText, alt.savingPerHour);
+                headline = mark(overRateText, savingPerHour);
                 if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
             } else {
                 headline = mark(`saves ${perUnitText}`, alt.saving);
@@ -1567,9 +1577,11 @@ class TooltipPrices {
             // the figure can be trusted stays visible, short, next to the headline
             const missing = unpricedNote(alt.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
+            if (alt.supply) parts.push(alt.supply.detail);
             const hover = escapeAttribute(`${insteadTitle()}\n${parts.join(' · ')}`);
-            const caveat = alt.partlyUnpriced
-                ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
+            const caveats = [alt.supply?.label, alt.partlyUnpriced ? 'an output unpriced' : ''].filter(Boolean);
+            const caveat = caveats.length
+                ? `<span style="opacity: 0.7; font-size: 0.9em;"> (${caveats.join(', ')})</span>`
                 : '';
             // The whole line carries the answer's color, so it reads at a glance: green when the route saves
             const lineColor = alt.saving < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;

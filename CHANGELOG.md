@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Instead of buying only promises what you can buy
+
+The "Instead of buying" line and the Alchemy Lookup's profit per hour now stop at how fast the source item can really be bought, and say so in the hover. A source that is rarely sold shows no profit per hour. The Lookup also no longer counts a returned item as free to use again when you chose to sell it.
+
 ### Queue alchemy looks after your catalysts
 
 - When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.

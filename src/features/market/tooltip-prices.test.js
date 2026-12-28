@@ -2692,6 +2692,47 @@ describe('instead of buying', () => {
         expect(priced).not.toContain('≥');
     });
 
+    describe('a source the market cannot supply', () => {
+        const alt = {
+            sourceHrid: '/items/cheese_sword',
+            actionType: 'decompose',
+            costPerUnit: 4,
+            timeCostPerUnit: 0,
+            saving: 280_600,
+            savingPerHour: 2_100_000_000,
+            sellingPerUnit: null,
+            secondsPerUnit: 0.5,
+            partlyUnpriced: false,
+            kept: [],
+        };
+        const draw = (supply) => {
+            const el = document.createElement('div');
+            el.innerHTML = tooltipPrices.buildInsteadOfBuyingHTML(10, [{ ...alt, supply }]);
+            return el;
+        };
+
+        test('a rarely sold one keeps the saving per unit and drops every hourly figure', () => {
+            const el = draw({ pace: 0.0001, rare: true, label: 'rarely sold', detail: 'limited by buying: x' });
+            expect(el.textContent).toContain('saves 280.6K/unit (rarely sold)');
+            expect(el.textContent).not.toContain('/hr');
+            expect(el.querySelector('[title]').title).toContain('limited by buying: x');
+        });
+
+        test('a capped one has the hourly saving and units cut to the supply', () => {
+            const el = draw({ pace: 0.5, rare: false, label: 'buy-capped', detail: 'limited by buying: x' });
+            expect(el.textContent).toContain('1.1B/hr');
+            expect(el.textContent).toContain('~3.6K units/hr');
+            expect(el.textContent).toContain('(buy-capped)');
+        });
+
+        test('a supplied one reads as before', () => {
+            const text = draw(undefined).textContent;
+            expect(text).toContain('2.1B/hr');
+            expect(text).toContain('~7.2K units/hr');
+            expect(text).not.toContain('sold');
+        });
+    });
+
     describe('the detail line', () => {
         const base = {
             sourceHrid: '/items/cheese_sword',
