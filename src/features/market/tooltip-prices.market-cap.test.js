@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
     books: {},
     custom: {},
     realCapes: false,
+    marketData: null,
     gameMode: 'standard',
     game: null,
 }));
@@ -47,6 +48,12 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({
     default: {
         isLoaded: () => true,
+        get marketData() {
+            return state.marketData;
+        },
+        get lastFetchTimestamp() {
+            return Date.now();
+        },
         getPrice: (hrid, level = 0) => state.books[level > 0 ? `${hrid}+${level}` : hrid] ?? null,
         on: () => () => {},
         off: () => {},
@@ -97,8 +104,10 @@ const action = (type) => ({
     levelRequirement: { skillHrid: '/skills/alchemy', level: 1 },
 });
 
-const volumeOf = (hrid) =>
-    volumes[hrid] === undefined ? null : { itemHrid: hrid, unitsPerDay: volumes[hrid], days: 30, known: true };
+const volumeOf = (hrid, level = 0) => {
+    const key = level > 0 ? `${hrid}+${level}` : hrid;
+    return volumes[key] === undefined ? null : { itemHrid: hrid, unitsPerDay: volumes[key], days: 30, known: true };
+};
 
 beforeEach(() => {
     volumes = {};
@@ -109,14 +118,16 @@ beforeEach(() => {
             marketLiquidity: {
                 ...marketLiquidity,
                 cachedDailyVolume: volumeOf,
-                dailyVolume: vi.fn(async (hrid) => {
-                    if (pool[hrid] !== undefined) volumes[hrid] = pool[hrid];
-                    return volumeOf(hrid) ?? { itemHrid: hrid, unitsPerDay: 0, days: 0, known: false };
+                dailyVolume: vi.fn(async (hrid, level = 0) => {
+                    const key = level > 0 ? `${hrid}+${level}` : hrid;
+                    if (pool[key] !== undefined) volumes[key] = pool[key];
+                    return volumeOf(hrid, level) ?? { itemHrid: hrid, unitsPerDay: 0, days: 0, known: false };
                 }),
             },
         },
     };
     state.gameMode = 'standard';
+    state.marketData = null;
     state.settings = {
         itemTooltip_multiActionProfit: true,
         itemTooltip_instead: true,
@@ -188,7 +199,8 @@ const tooltip = () => {
 };
 const rowsIn = (el) =>
     [...el.querySelectorAll('.market-multi-action-injected div')]
-        .filter((div) => div.textContent.startsWith('•'))
+        // The rows only: the list around them starts with the first one's bullet too
+        .filter((div) => div.textContent.startsWith('•') && !div.querySelector('div'))
         .map((div) => div.textContent.trim());
 const rowsOf = async (hrid) => {
     const el = tooltip();
@@ -228,7 +240,7 @@ describe('the listed alchemy profit and what the market trades', () => {
 
         const rows = await rowsOf(EYE);
         expect(rows.find((row) => row.includes('Transmute'))).toContain(`${formatKMB(bound.perHour)}/hr (buy-capped)`);
-        expect(rows[0]).toContain('Coinify');
+        expect(rows).toHaveLength(2);
 
         state.settings.profitCalc_liquidityCap = false;
         const off = await rowsOf(EYE);
@@ -259,13 +271,72 @@ describe('the listed alchemy profit and what the market trades', () => {
         await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
         expect(rowsIn(el).join(' ')).not.toContain('capped');
         await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain('(buy-capped)'));
+    });
 
-        volumes = {};
-        const moved = tooltip();
-        await tooltipPrices.injectMultiActionProfitDisplay(moved, EYE, 0);
-        moved.dataset.pricesProcessedItem = 'another';
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(rowsIn(moved).join(' ')).not.toContain('capped');
+    test('a pointer passing over items looks nothing up; only the one it rests on is measured', async () => {
+        const lookups = window.Toolasha.Actions.marketLiquidity.dailyVolume;
+        const el = tooltip();
+        for (const [i, hrid] of [EYE, SWORD, EYE, SWORD].entries()) {
+            el.innerHTML = '<div class="ItemTooltipText_itemTooltipText__x"></div>';
+            el.dataset.pricesProcessedItem = `item ${i}`;
+            await tooltipPrices.injectMultiActionProfitDisplay(el, hrid, 0);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const asked = new Set(lookups.mock.calls.map(([hrid]) => hrid));
+        expect(asked).toContain(SWORD);
+        expect(asked).not.toContain(EYE);
+        expect(asked).not.toContain(CRATE);
+    });
+
+    test('ranked by the capped figure: a bigger hour the market cannot take does not lead', async () => {
+        state.books[SWORD] = { ask: 10, bid: 9 };
+        state.books[CHEESE] = { ask: 3000, bid: 2900 };
+        volumes = { [SWORD]: 10_000_000, [CHEESE]: 10_000_000, [MILK]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const cheap = calculator.calculateAllProfits(SWORD);
+        expect(cheap.coinify.profitPerHour).toBeGreaterThan(0);
+        expect(cheap.decompose.profitPerHour).toBeGreaterThan(cheap.coinify.profitPerHour);
+        expect((await rowsOf(SWORD))[0]).toContain('Decompose');
+
+        volumes[CHEESE] = 1;
+        const capped = boundResultHour(cheap.decompose).perHour;
+        expect(capped).toBeGreaterThan(0);
+        expect(capped).toBeLessThan(cheap.coinify.profitPerHour);
+        const rows = await rowsOf(SWORD);
+        expect(rows[0]).toContain('Coinify');
+        expect(rows[1]).toContain('Decompose');
+    });
+
+    test('an enhanced input is held by the volume of its own level', () => {
+        volumes = { [SWORD]: 10_000_000, [`${SWORD}+5`]: 960, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const result = {
+            profitPerHour: 1_000_000,
+            actionsPerHour: 360,
+            requirementCosts: [{ itemHrid: SWORD, enhancementLevel: 5, count: 1, price: 1000 }],
+            dropRevenues: [],
+        };
+        const bound = boundResultHour(result);
+        expect(bound.supply.label).toBe('buy-capped');
+        expect(bound.perHour).toBeCloseTo((1_000_000 * 10) / 360, 3);
+        volumes[`${SWORD}+5`] = 10_000_000;
+        expect(boundResultHour(result).supply).toBeNull();
+    });
+
+    test('before a day is measured the input is left unbounded and says so', async () => {
+        volumes = { [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        state.marketData = { [EYE]: { 0: { v: 0 } }, [GEM]: { 0: { v: 50 } } };
+        const raw = transmute().profitPerHour;
+        const unmeasured = await rowsOf(EYE);
+        const open = `Transmute: ≥ ${formatKMB(raw)}/hr (volume not known yet)`;
+        expect(unmeasured.join(' ')).toContain(open);
+        expect(lookupTransmute().market.netPerHour).not.toBeNull();
+        // With no history to ask, that stays the reading
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect((await rowsOf(EYE)).join(' ')).toContain(open);
+        // With history, the measured day replaces it
+        pool = { [EYE]: 10_000_000 };
+        const el = tooltip();
+        await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
+        await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain(`Transmute: ≥ ${formatKMB(raw)}/hr`));
     });
 
     test('nothing is looked up with the cap off', async () => {

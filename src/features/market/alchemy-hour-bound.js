@@ -37,7 +37,17 @@ export function boundAlchemyHour({
     supplyOf = sourceSupply,
 }) {
     const full = perHourAt(1);
-    const supply = (used > 0 ? supplyOf?.(itemHrid, used, held, level) : null) ?? null;
+    let supply = (used > 0 ? supplyOf?.(itemHrid, used, held, level) : null) ?? null;
+    // One quiet hour is no measure of a day: until a daily volume is in, the input is unbounded and says so,
+    // as the shared cap treats an unmeasured item. "Instead of buying" keeps its own last-hour reading
+    if (supply?.lastHour) {
+        supply = {
+            pace: 1,
+            rare: false,
+            label: 'volume not known yet',
+            detail: 'Not held to supply until a daily traded volume has been measured',
+        };
+    }
     const pace = supply?.pace ?? 1;
     // Nothing to bound in a loss. A figure that is one only at full speed (copies bought beyond your own) still is
     if (!(full > 0) && !(supply && perHourAt(pace) > 0)) return { perHour: full, supply: null };

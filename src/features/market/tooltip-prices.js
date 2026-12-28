@@ -178,6 +178,9 @@ const INSTEAD_HEADLINE_SETTING = 'itemTooltip_alchemyInsteadHeadline';
 /** The "Instead of buying" section's class */
 const INSTEAD_SECTION_CLASS = 'mwi-alchemy-instead';
 
+/** How long a hover rests on an item before the volumes its figures read are looked up */
+const VOLUME_DWELL_MS = 250;
+
 /** The "Instead of selling" section's class */
 const SELLING_SECTION_CLASS = 'mwi-alchemy-instead-selling';
 
@@ -2188,13 +2191,17 @@ class TooltipPrices {
                 (item) =>
                     item.itemHrid &&
                     item.itemHrid !== '/items/coin' &&
-                    dataManager.getItemDetails(item.itemHrid)?.isTradable !== false &&
+                    dataManager.getItemDetails(item.itemHrid)?.isTradable === true &&
                     !hasMeasuredVolume(item.itemHrid, item.enhancementLevel || 0)
             );
             if (!wanted.length) return;
             const hovered = tooltipElement.dataset.pricesProcessedItem;
+            const moved = () => !node.isConnected || tooltipElement.dataset.pricesProcessedItem !== hovered;
+            // A pointer sweeping the inventory asks for nothing: only an item it rests on is looked up
+            await new Promise((resolve) => setTimeout(resolve, VOLUME_DWELL_MS));
+            if (moved()) return;
             await prefetchLiquidity(wanted);
-            if (!node.isConnected || tooltipElement.dataset.pricesProcessedItem !== hovered) return;
+            if (moved()) return;
             redraw();
             dom.fixTooltipOverflow(tooltipElement, { forceTop: config.getSetting('itemTooltip_pinTop') });
         } catch (error) {

@@ -412,7 +412,7 @@ export function sourceSupply(itemHrid, unitsPerHour, held, level = 0) {
         const stock = owned > 0 ? `, your ${formatKMB(owned)} held counted over a day` : '';
         const name = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
         const detail = `limited by buying: ${name} ${traded}, this uses ${formatKMB(Math.round(unitsPerHour))} an hour${stock}`;
-        return { pace, rare, label, detail };
+        return { pace, rare, label, detail, ...(lastHour === null ? {} : { lastHour: true }) };
     } catch (error) {
         console.error('[AlchemyInstead] Reading the supply failed for', itemHrid, error);
         return null;

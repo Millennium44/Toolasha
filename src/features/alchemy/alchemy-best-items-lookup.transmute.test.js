@@ -262,6 +262,19 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(panel.root.querySelector('.bt-best').textContent).toMatch(/^Chosen: transmute Abyssal Essence/);
     });
 
+    test('the supply mark and rare-last order survive the rows being rebuilt on the calculator figures', async () => {
+        game.buy[GOLEM] = 2000;
+        const supply = { pace: 0.01, rare: true, label: 'rarely sold', detail: 'few trade' };
+        const panel = await open([row('transmute', ABYSSAL, 500, { supply }), row('decompose', MAGNET, 314)]);
+        const keys = [...panel.root.querySelectorAll('[data-mwi-lookup-source]')].map((tr) =>
+            tr.getAttribute('data-mwi-lookup-source')
+        );
+        expect(keys).toEqual([`decompose|${MAGNET}`, `transmute|${ABYSSAL}`]);
+        const mark = sourceRow(panel, `transmute|${ABYSSAL}`).querySelector('[data-mwi-lookup-supply]');
+        expect(mark.textContent).toBe('rarely sold');
+        expect(verdict(panel)).toMatch(/^Best: Decompose Magnet/);
+    });
+
     test('a transmute route whose tea spend has no figure is marked a ceiling and never outranks a full one (Codex review)', async () => {
         game.buy[GOLEM] = 2000;
         // An unpriced drink: the calculator's spend is incomplete
