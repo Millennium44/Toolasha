@@ -779,6 +779,17 @@ describe('turning Missing Mats off', () => {
         expect(state.opened).toHaveLength(1);
     });
 
+    test('a press on its own row opens nothing once turned off mid-wait', async () => {
+        window.Toolasha.Market.marketplaceShortcuts = polledShortcuts();
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(100);
+        missingMaterials.cleanup();
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(state.opened).toEqual([]);
+        expect(state.armed).toBeNull();
+    });
+
     test('takes the hide rule with it, and on again brings it back', async () => {
         missingMaterials.initialize();
         await open();
