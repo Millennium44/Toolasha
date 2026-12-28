@@ -45,6 +45,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     resolveItemPrice: (hrid) => ({ price: world.unit[hrid] ?? null, custom: false, partial: false }),
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPriceVersion: () => 0,
     getCustomPrice: (hrid, level) => world.custom[`${hrid}@${level}`] ?? null,
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCow }));
