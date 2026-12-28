@@ -218,6 +218,8 @@ function modePricing(modeOf, goldPerHour = 0) {
  * @param {(actionType: string, hrid: string) => Array<Object>} deps.candidatesOf
  * @param {(hrid: string) => string} deps.modeOf - Each output's what-if mode
  * @param {(hrid: string) => number} [deps.heldOf] - Copies held
+ * @param {(hrid: string, unitsPerHour: number, held: number) => Object|null} [deps.supplyOf] - {@link sourceSupply};
+ *   a row it holds back carries `supply`, and the rarely sold ones rank after the other routes that save
  * @param {number} deps.want
  * @param {number} [deps.goldPerHour=0]
  * @param {boolean} [deps.truncated=false] - The bonus sources were cut to the best few
@@ -322,9 +324,21 @@ export function computeGetIt(targetHrid, deps) {
             if (askOf(source.sourceHrid) === null) unpricedSources += 1;
             continue;
         }
-        rows.push(best);
+        // How fast the source can be had, as the tooltip marks it. Nothing to say where your copies cover the amount
+        const perHour = (alchemyRunBasis(best.result)?.actionsPerHour ?? 0) * best.inputPerRun;
+        const supply = best.held < best.inputUnits ? deps.supplyOf?.(best.sourceHrid, perHour, best.held) : null;
+        rows.push(supply ? { ...best, supply } : best);
     }
-    rows.sort((a, b) => netCost(a) - netCost(b) || a.sourceHrid.localeCompare(b.sourceHrid));
+    // As on the tooltip, a rarely sold source comes after the others that save; a loss stays behind every saving
+    const loses = (row) => Number(row.netSaved !== null && !(row.netSaved > 0));
+    const rare = (row) => Number(Boolean(row.supply?.rare));
+    rows.sort(
+        (a, b) =>
+            loses(a) - loses(b) ||
+            rare(a) - rare(b) ||
+            netCost(a) - netCost(b) ||
+            a.sourceHrid.localeCompare(b.sourceHrid)
+    );
     return { targetAsk: targetAsk ?? null, want, buyCost, rows, unpricedSources, truncated: Boolean(deps.truncated) };
 }
 
@@ -713,6 +727,7 @@ async function lookup(itemHrid, options = {}) {
         truncated: prepared.truncated,
         candidatesOf: sourceCandidates,
         want: options.want,
+        supplyOf: sourceSupply,
     });
     const useIt = computeUseIt(itemHrid, {
         ...base,

@@ -20,6 +20,8 @@ const fakes = vi.hoisted(() => ({
     keptByList: new Set(),
     /** What the market can supply of an item used, as `sourceSupply` answers; null supplies it */
     supply: null,
+    /** The same for a GET IT source, by hrid */
+    sourceSupply: {},
     choices: {},
     inventoryListeners: [],
     reservationListeners: [],
@@ -176,7 +178,12 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                 return {
                     status: 'ok',
                     itemHrid: hrid,
-                    getIt: real.computeGetIt(hrid, { ...deps, sources, want: opts.want }),
+                    getIt: real.computeGetIt(hrid, {
+                        ...deps,
+                        sources,
+                        want: opts.want,
+                        supplyOf: (source) => fakes.sourceSupply[source] ?? null,
+                    }),
                     useIt: real.computeUseIt(hrid, {
                         ...deps,
                         actions: fakes.actions[hrid] ?? [],
@@ -290,6 +297,7 @@ beforeEach(() => {
     fakes.actions = { [TARGET]: ['transmute'] };
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.supply = null;
+    fakes.sourceSupply = {};
     fakes.volumes = {};
     fakes.lookups = [];
     fakes.gate = null;
@@ -361,6 +369,21 @@ describe('the Lookup tab', () => {
         expect(qa('[data-mwi-lookup-source]')[0].textContent).toContain('≤');
         expect(q('[data-mwi-lookup-use="transmute"]')).not.toBeNull();
         expect(fakes.lookups.at(-1)).toEqual({ hrid: TARGET, want: 20 });
+    });
+
+    test('a rarely sold source is marked and is not the Best one while another route saves', async () => {
+        fakes.sourceSupply = { [BOOK]: { pace: 0.01, rare: true, label: 'rarely sold', detail: 'few trade' } };
+        openLookup();
+        await pick('Provoke');
+        const rows = qa('[data-mwi-lookup-source]');
+        expect(rows.map((row) => row.getAttribute('data-mwi-lookup-source'))).toEqual([
+            `transmute|${BOOK_B}`,
+            `transmute|${BOOK}`,
+        ]);
+        const mark = rows[1].querySelector('[data-mwi-lookup-supply]');
+        expect(mark.textContent).toBe('rarely sold');
+        expect(mark.title).toBe('few trade');
+        expect(q('[data-mwi-lookup-verdict]').textContent).not.toContain('Elusiveness');
     });
 
     describe('the tidied GET IT table', () => {

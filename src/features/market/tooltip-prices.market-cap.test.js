@@ -69,7 +69,7 @@ vi.mock('../enhancement/untradable-cape-value.js', async (importOriginal) => {
 const { default: tooltipPrices } = await import('./tooltip-prices.js');
 const { default: calculator } = await import('./alchemy-profit-calculator.js');
 const { default: containers } = await import('./expected-value-calculator.js');
-const { computeUseIt } = await import('./alchemy-lookup.js');
+const { computeGetIt, computeUseIt } = await import('./alchemy-lookup.js');
 const { itemCandidates, lookupMarketPricing, sourceSupply, clearInsteadCache } =
     await import('./alchemy-instead-of-buying.js');
 const { boundResultHour } = await import('./alchemy-hour-bound.js');
@@ -353,5 +353,41 @@ describe('the Lookup\'s "Buy & sell" per hour', () => {
         expect(held.supply.label).toBe('buy-capped');
         expect(held.netPerHour).toBeGreaterThan(0);
         expect(held.supply.pace).toBeCloseTo(sourceSupply(EYE, transmute().actionsPerHour, 48).pace, 6);
+    });
+});
+
+describe('the Lookup\'s "Get it" and supply', () => {
+    const OTHER = '/items/other';
+    const getIt = (want = 100, heldOf = () => 0) => {
+        state.game.itemDetailMap[OTHER] = { ...state.game.itemDetailMap[EYE], name: 'Other' };
+        state.books[OTHER] = { ask: 1100, bid: 900 };
+        const { askOf, sellOf } = lookupMarketPricing();
+        return computeGetIt(GEM, {
+            askOf,
+            sellOf,
+            modeOf: () => 'sell',
+            getItemDetails: (hrid) => state.game.itemDetailMap[hrid],
+            candidatesOf: itemCandidates,
+            sources: [EYE, OTHER].map((sourceHrid) => ({ sourceHrid, actionType: 'transmute' })),
+            want,
+            heldOf,
+            supplyOf: sourceSupply,
+        });
+    };
+
+    test('a rarely sold source is marked and comes after one that can be had, cheaper as it is', () => {
+        volumes = { [EYE]: 1, [OTHER]: 10_000_000 };
+        const rows = getIt().rows;
+        expect(rows.map((row) => row.sourceHrid)).toEqual([OTHER, EYE]);
+        expect(rows[1].supply.label).toBe('rarely sold');
+        expect(rows[0].supply).toBeUndefined();
+        expect(rows[1].netSaved).toBeGreaterThan(rows[0].netSaved);
+    });
+
+    test('no mark where your copies cover the amount, and a busy source ranks by cost', () => {
+        volumes = { [EYE]: 1, [OTHER]: 10_000_000 };
+        expect(getIt(100, () => 100_000).rows.every((row) => !row.supply)).toBe(true);
+        volumes = { [EYE]: 10_000_000, [OTHER]: 10_000_000 };
+        expect(getIt().rows.map((row) => row.sourceHrid)).toEqual([EYE, OTHER]);
     });
 });

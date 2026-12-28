@@ -717,7 +717,17 @@ export class AlchemyLookupPanel {
         const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
         // ...and one costed on an estimated price (no seller) never ranks above one on a real quote
         const guessed = (row) => (row.sourceEstimated ? 1 : 0);
-        rows.sort((a, b) => guessed(a) - guessed(b) || short(a) - short(b) || rank(b) - rank(a));
+        // A rarely sold source comes after the others that save, as on the tooltip
+        const loses = (row) => Number(!(rank(row) > 0));
+        const rare = (row) => Number(Boolean(row.supply?.rare));
+        rows.sort(
+            (a, b) =>
+                guessed(a) - guessed(b) ||
+                short(a) - short(b) ||
+                loses(a) - loses(b) ||
+                rare(a) - rare(b) ||
+                rank(b) - rank(a)
+        );
         // The calculator shows the top transmute route, so the two name the same input
         transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
@@ -773,7 +783,7 @@ export class AlchemyLookupPanel {
      */
     supplyItems() {
         if (!liquidityCapEnabled() || !this.result?.useIt) return [];
-        const hrids = new Set();
+        const hrids = new Set((this.result.getIt?.rows || []).map((row) => row.sourceHrid));
         for (const action of this.result.useIt.actions || []) {
             for (const figure of [action.market, action.choices]) {
                 if (!figure) continue;
@@ -1013,7 +1023,8 @@ export class AlchemyLookupPanel {
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
-            `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
+            `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})` +
+            (best.supply ? ` — ${best.supply.label}` : '')
         );
     }
 
@@ -1199,6 +1210,12 @@ export class AlchemyLookupPanel {
                 );
                 badge.setAttribute('data-mwi-lookup-own', 'true');
                 sourceCell.appendChild(badge);
+            }
+            if (row.supply) {
+                const mark = el('span', `margin-left: 6px; font-size: 0.68rem; color: #ffb74d;`, row.supply.label);
+                mark.setAttribute('data-mwi-lookup-supply', 'true');
+                mark.title = row.supply.detail;
+                sourceCell.appendChild(mark);
             }
             const cells = [
                 [
