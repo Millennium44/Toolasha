@@ -22,6 +22,8 @@ let bands;
 let failStorage;
 /** The real `tryGet` answers null for a read that failed, and does not throw */
 let failRead;
+let settings;
+let settingChanged;
 
 /** One page load: fresh modules over the same storage */
 async function loadPage(origin = LIVE) {
@@ -43,6 +45,14 @@ async function loadPage(origin = LIVE) {
             }),
             on: (event, handler) => handlers.set(event, handler),
             getItemDetails: () => null,
+        },
+    }));
+    settingChanged = new Map();
+    vi.doMock('../core/config.js', () => ({
+        default: {
+            getSetting: (key) => settings[key] ?? false,
+            getSettingValue: (key, fallback) => settings[key] ?? fallback,
+            onSettingChange: (key, callback) => settingChanged.set(key, callback),
         },
     }));
     vi.doMock('../core/storage.js', () => ({
@@ -76,6 +86,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
     store = new Map();
+    settings = { market_priceChecks: true };
     failStorage = false;
     failRead = false;
     vi.stubGlobal(
@@ -126,6 +137,21 @@ describe('getPrice while the ranges are off', () => {
         // No trades: the last known value of 1,000 holds both, and says so
         expect(marketAPI.getPrice(HAT)).toEqual({ ask: 1808, bid: 552, askEstimated: true, bidEstimated: true });
         expect(marketAPI.getPrice(HAT, 0, { quote: true })).toEqual({ ask: 1_000_000_000, bid: 5 });
+    });
+
+    test('with price checks off a value is the order on the board, and turning them on tells every listener', async () => {
+        settings.market_priceChecks = false;
+        const api = await loadPage();
+        await api.fetch();
+        book(buildOrderBooksNoRanges());
+        expect(api.getPrice(CHEESE)).toEqual({ ask: 1_000_000_000, bid: null });
+        const version = api.priceVersion;
+        const saved = store.get(`${KEY}_live`);
+        settings.market_priceChecks = true;
+        settingChanged.get('market_priceChecks')(true);
+        await vi.waitFor(() => expect(api.priceVersion).toBeGreaterThan(version));
+        expect(api.getPrice(CHEESE).askEstimated).toBe(true);
+        expect(store.get(`${KEY}_live`)).toEqual(saved);
     });
 
     test('an order-book patch goes through the same rule', async () => {

@@ -13,6 +13,7 @@ const SRC = join(import.meta.dirname, '..', '..');
 const CALLERS = {
     'features/combat-sim/combat-sim-ui.js': { calls: 1, shown: 1 }, // Simulate: Results, history, baseline, compare
     // The rest read rates off the result and drop it
+    'features/combat-sim/build-search-view.js': { calls: 1, shown: 0 },
     'features/combat-sim/food-optimizer.js': { calls: 1, shown: 0 },
     'features/combat-sim/leveling-route-combat.js': { calls: 1, shown: 0 },
     'features/combat-sim/talisman-belt-run.js': { calls: 1, shown: 0 },
@@ -26,6 +27,7 @@ const CALLERS = {
 };
 /** Files that hand `runSimulation` on under another name, and none of whose runs is shown in full */
 const HANDED_ON = [
+    'features/combat-sim/build-search-runner.js',
     'features/combat-sim/lab-talisman-rows.js',
     'features/combat-sim/leveling-route-combat.js',
     'features/combat-sim/route-stage-rates.js',

@@ -1653,7 +1653,9 @@ class CombatLevelPanel {
         const line = document.createElement('div');
         Object.assign(line.style, {
             display: 'grid',
-            gridTemplateColumns: 'minmax(0, 1fr) 52px 76px 72px 62px 66px',
+            // The skill keeps its name; the figure columns give way on a screen narrower than all of them
+            gridTemplateColumns:
+                'minmax(66px, 1fr) minmax(0, 52px) minmax(0, 76px) minmax(0, 72px) minmax(0, 62px) minmax(0, 66px)',
             gap: '6px',
             alignItems: 'center',
         });

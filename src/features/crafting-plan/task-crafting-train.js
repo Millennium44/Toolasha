@@ -589,7 +589,7 @@ class TaskCraftingTrain {
         panel.id = PANEL_ID;
         panel.style.cssText = `
             position: fixed; left: 50%; top: 15%; transform: translateX(-50%);
-            z-index: 150; max-width: min(520px, calc(100vw - 24px));
+            z-index: ${config.Z_POPUP}; max-width: min(520px, calc(100vw - 24px));
             padding: 10px 12px; border: ${GAME_FRAME.border}; border-radius: ${GAME_FRAME.borderRadius};
             background: ${GAME_FRAME.background}; color: ${GAME_COLORS.text};
             font-size: 0.85em; box-shadow: ${GAME_FRAME.boxShadow};

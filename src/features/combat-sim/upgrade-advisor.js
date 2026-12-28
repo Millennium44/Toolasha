@@ -135,7 +135,7 @@ const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
 
 // Threat selection needs another living player, and Revive needs a dead ally. None can affect
 // a solo simulation, so spending workers on those candidates can only reproduce the baseline.
-const NO_SOLO_EFFECT_ABILITY_HRIDS = new Set(['/abilities/provoke', '/abilities/taunt', '/abilities/revive']);
+export const NO_SOLO_EFFECT_ABILITY_HRIDS = new Set(['/abilities/provoke', '/abilities/taunt', '/abilities/revive']);
 
 /** Philosopher's accessories are always offered from this enhancement level */
 const PHILO_START_LEVEL = 5;
@@ -269,7 +269,7 @@ function equivalentWeapon(plainHrid, wornRefined, details) {
  * @param {Object} b - Item detail
  * @returns {boolean}
  */
-function sameWeaponElement(a, b) {
+export function sameWeaponElement(a, b) {
     const x = a?.equipmentDetail?.combatStats?.damageType;
     const y = b?.equipmentDetail?.combatStats?.damageType;
     return !x || !y || x === y;
@@ -4662,7 +4662,7 @@ function keepValue(hrid, level) {
  * @param {number} level - Enhancement level
  * @returns {number} After-tax sale value, 0 when unpriced
  */
-function sellValue(hrid, level) {
+export function sellValue(hrid, level) {
     return saleProceeds(resolveSale(hrid, level));
 }
 
@@ -4675,7 +4675,7 @@ function sellValue(hrid, level) {
  * @returns {boolean} True when a sell price exists (a quote, a custom price or, for gear the
  *   market takes, a production cost)
  */
-function hasSalePrice(hrid, level) {
+export function hasSalePrice(hrid, level) {
     const resolved = resolveSale(hrid, level);
     return resolved?.price > 0 && !resolved.partial;
 }
@@ -11387,6 +11387,68 @@ function partialCostNotes(picks) {
 }
 
 /**
+ * A basket worn as one build, or why it cannot be. No simulation.
+ * @param {Array<Object>} picks - `plan.picks` from `planUpgradeBudget`
+ * @param {Object} context - `{playerDTOs, playerIndex, communityBuffs}`
+ * @returns {{ok: true, candidates: Array<Object>, dto: Object, communityBuffs: Object}|{ok: false, reason: string}}
+ */
+export function basketAsBuild(picks, { playerDTOs, playerIndex, communityBuffs }) {
+    const candidates = picks.map((pick) => pick.candidate);
+
+    // Any two picks sharing a conflict key would write to the same equipment
+    // slot, ability, house room, shrine, community buff or scroll — the plan
+    // may have chosen them for different loadouts, but there is only one DTO
+    // here for both to share, and only one of them can actually be worn.
+    const claimedBy = new Map();
+    for (const candidate of candidates) {
+        if (candidate.type === 'combat_level') {
+            return {
+                ok: false,
+                reason: 'Combat levels are not a purchase and cannot be confirmed as part of a basket.',
+            };
+        }
+        for (const key of conflictKeys(candidate)) {
+            const holder = claimedBy.get(key);
+            if (holder && holder !== candidate.description) {
+                return {
+                    ok: false,
+                    reason:
+                        `"${candidate.description}" and "${holder}" cannot both be worn at once, so this basket ` +
+                        'cannot be simulated as one loadout.',
+                };
+            }
+            claimedBy.set(key, candidate.description);
+        }
+    }
+
+    let dto;
+    let combinedBuffs = communityBuffs;
+    try {
+        dto = candidates.reduce((acc, candidate) => applyCandidateToDTO(acc, candidate), playerDTOs[playerIndex]);
+        for (const candidate of candidates) combinedBuffs = applyCommunityBuffCandidate(combinedBuffs, candidate);
+    } catch (error) {
+        return { ok: false, reason: `Could not apply the basket together: ${error.message}` };
+    }
+
+    // Every coffee the basket names has to be on the bar it simulates, once. More additions than free slots
+    // would have the last overwrite the others, and the run would report a basket it never wore
+    const worn = (dto.drinks || []).map((drink) => drink?.hrid).filter(Boolean);
+    const missing = candidates.filter(
+        (candidate) => candidate.type === 'drink' && worn.filter((hrid) => hrid === candidate.upgradeHrid).length !== 1
+    );
+    if (missing.length) {
+        return {
+            ok: false,
+            reason:
+                `${missing.map((candidate) => `"${candidate.description}"`).join(', ')} cannot fit on the drink bar ` +
+                'with the rest of the basket, so it cannot be simulated as one loadout.',
+        };
+    }
+
+    return { ok: true, candidates, dto, communityBuffs: combinedBuffs };
+}
+
+/**
  * What a budget plan's picks are worth bought *together*, rather than summed.
  *
  * `planUpgradeBudget` values every row against the same lone baseline, one at a
@@ -11441,57 +11503,9 @@ export async function confirmUpgradeBudgetPlan(picks, context) {
         return { ok: false, reason: 'The analysis this plan came from is no longer available — run it again.' };
     }
 
-    const candidates = picks.map((pick) => pick.candidate);
-
-    // Any two picks sharing a conflict key would write to the same equipment
-    // slot, ability, house room, shrine, community buff or scroll — the plan
-    // may have chosen them for different loadouts, but there is only one DTO
-    // here for both to share, and only one of them can actually be worn.
-    const claimedBy = new Map();
-    for (const candidate of candidates) {
-        if (candidate.type === 'combat_level') {
-            return {
-                ok: false,
-                reason: 'Combat levels are not a purchase and cannot be confirmed as part of a basket.',
-            };
-        }
-        for (const key of conflictKeys(candidate)) {
-            const holder = claimedBy.get(key);
-            if (holder && holder !== candidate.description) {
-                return {
-                    ok: false,
-                    reason:
-                        `"${candidate.description}" and "${holder}" cannot both be worn at once, so this basket ` +
-                        'cannot be simulated as one loadout.',
-                };
-            }
-            claimedBy.set(key, candidate.description);
-        }
-    }
-
-    let dto;
-    let combinedBuffs = communityBuffs;
-    try {
-        dto = candidates.reduce((acc, candidate) => applyCandidateToDTO(acc, candidate), playerDTOs[playerIndex]);
-        for (const candidate of candidates) combinedBuffs = applyCommunityBuffCandidate(combinedBuffs, candidate);
-    } catch (error) {
-        return { ok: false, reason: `Could not apply the basket together: ${error.message}` };
-    }
-
-    // Every coffee the basket names has to be on the bar it simulates, once. More additions than free slots
-    // would have the last overwrite the others, and the run would report a basket it never wore
-    const worn = (dto.drinks || []).map((drink) => drink?.hrid).filter(Boolean);
-    const missing = candidates.filter(
-        (candidate) => candidate.type === 'drink' && worn.filter((hrid) => hrid === candidate.upgradeHrid).length !== 1
-    );
-    if (missing.length) {
-        return {
-            ok: false,
-            reason:
-                `${missing.map((candidate) => `"${candidate.description}"`).join(', ')} cannot fit on the drink bar ` +
-                'with the rest of the basket, so it cannot be simulated as one loadout.',
-        };
-    }
+    const basket = basketAsBuild(picks, { playerDTOs, playerIndex, communityBuffs });
+    if (!basket.ok) return basket;
+    const { candidates, dto, communityBuffs: combinedBuffs } = basket;
 
     const combinedDTOs = playerDTOs.map((player, i) => (i === playerIndex ? dto : player));
 

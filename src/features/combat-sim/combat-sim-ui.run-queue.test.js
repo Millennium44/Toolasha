@@ -1409,6 +1409,26 @@ describe('a refused start', () => {
         searching.mockRestore();
     });
 
+    test('a best build search holds the queue, and a Simulate press says so', async () => {
+        await add('a');
+        vi.useFakeTimers();
+        const searching = vi.spyOn(ui._bestBuild, 'isBusy').mockReturnValue(true);
+        ui._bestBuild._running = true;
+        await press(action('run'));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(mocks.simRuns).toBe(0);
+        expect(statusOf(1)).toBe('waiting');
+        expect(strip().textContent).toContain('A best build search is running');
+        await press($('#mwi-csim-run'));
+        expect(mocks.simRuns).toBe(0);
+        expect(ui.panel.textContent).toContain('Stop it at the foot of');
+
+        ui._bestBuild._running = false;
+        searching.mockRestore();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(mocks.simRuns).toBe(1);
+    });
+
     test('a search that starts between two entries holds the second one', async () => {
         await add('a');
         await add('b');

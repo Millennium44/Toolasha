@@ -534,6 +534,29 @@ describe('applyTalismans (a set from the Talisman lines ranking)', () => {
     });
 });
 
+describe('applyBuild (a build from the Best build section)', () => {
+    test('writes every field of the build to the named player, drops what it has not, and shares nothing', () => {
+        const { editor } = open([
+            dtoWith(
+                'player1',
+                '/items/large_talisman_belt',
+                worn([{ slotIndex: 1, modifiers: [{ hrid: HASTE, grade: 1 }] }])
+            ),
+            dtoWith('player2', null, null),
+        ]);
+        const before = structuredClone(editor.getEditedDTOs().player2);
+        const { talismans: _talismans, ...rest } = structuredClone(editor.getEditedDTOs().player1);
+        const build = { ...rest, hrid: 'someone', attackLevel: 77, food: [{ hrid: '/items/donut', triggers: null }] };
+        expect(editor.applyBuild('player1', build)).toEqual({ ok: true });
+        const dto = editor.getEditedDTOs().player1;
+        expect(dto).toEqual({ ...build, hrid: 'player1' });
+        dto.food[0].hrid = '/items/cake';
+        expect(build.food[0].hrid).toBe('/items/donut');
+        expect(editor.getEditedDTOs().player2).toEqual(before);
+        expect(editor.applyBuild('player9', build)).toEqual({ ok: false, reason: 'no_player' });
+    });
+});
+
 describe('compact talisman layout', () => {
     const TWO = [
         { hrid: ARMOR, grade: 1 },

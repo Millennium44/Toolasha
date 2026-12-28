@@ -200,6 +200,7 @@ import { isSimulationInFlight, runSimulation, cancelActiveSimulations } from './
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
 import { PartyFinderTab } from './party-finder-ui.js';
 import { CombatRouteTab } from './leveling-route-combat-ui.js';
+import { BestBuildSection } from './build-search-view.js';
 import { TalismanLineRankingSection, talismanRankingAvailable } from './talisman-line-ranking-ui.js';
 import { startingTriedBelt, triedBeltForRows, triedCostText } from '../talismans/try-belt.js';
 import {
@@ -348,6 +349,7 @@ import {
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
+import { getCustomPriceOverrides, getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
 /** The reroll answer for a build with no belt: there is no worn talisman to reroll */
@@ -856,6 +858,38 @@ export function triggerPricingStamp() {
         tickBuy: config.getSettingValue?.('profitCalc_patientTickBuy') ?? null,
         tickSell: config.getSettingValue?.('profitCalc_patientTickSell') ?? null,
     };
+}
+
+/**
+ * What the best build search's figures rest on beside the build: the trigger stamp, and the player's own prices. The
+ * prices go in as a short fingerprint of what they are, so a kept answer can be told apart after a reload, which the
+ * version counter cannot; null while they have not been read yet.
+ * @returns {Object}
+ */
+function bestBuildPricingStamp() {
+    let custom = null;
+    if (getCustomPriceVersion() > 0) {
+        custom = 0x811c9dc5;
+        for (const char of stableStringify(getCustomPriceOverrides())) {
+            custom = Math.imul(custom ^ char.codePointAt(0), 0x01000193) >>> 0;
+        }
+    }
+    return { ...triggerPricingStamp(), custom };
+}
+
+/** Everything a row of Analyze was priced under, in this session: the version also catches a price set and set back */
+const rowPricesKey = () => JSON.stringify({ ...triggerPricingStamp(), custom: getCustomPriceVersion() });
+
+/**
+ * A build's fingerprint for the best build search. The task monsters are left out: a new combat task is not a change
+ * of the build, and the search runs without task damage.
+ * @param {Object|null|undefined} dto - Player DTO
+ * @returns {string}
+ */
+function bestBuildSignature(dto) {
+    if (!dto) return '';
+    const { taskMonsterHrids: _tasks, ...build } = dto;
+    return buildDtoSignature(build);
 }
 
 const TRIGGER_CHOICE_IDS = {
@@ -5014,6 +5048,8 @@ class CombatSimUI {
         this._unsubscribePartyFinderSetting = null;
         // Route tab (`leveling-route-combat-ui.js`)
         this._routeTab = null;
+        // Upgrade tab's Best build section (`build-search-view.js`)
+        this._bestBuild = null;
         // Upgrade tab's Talisman lines section (`talisman-line-ranking-ui.js`), behind its setting
         this._talismanRanking = null;
         this._unsubscribeTalismanRankingSetting = null;
@@ -5711,6 +5747,12 @@ class CombatSimUI {
         upgradeContent.appendChild(analysisNote);
         upgradeContent.appendChild(checkpointBanner);
         upgradeContent.appendChild(upgradeResults);
+        // Its own child: the results above are redrawn whole on every sort click
+        this._bestBuild = new BestBuildSection(this, {
+            signatureOf: bestBuildSignature,
+            pricingStamp: bestBuildPricingStamp,
+        });
+        this._bestBuild.mount(upgradeContent);
 
         // Party tab content (hidden by default; filled by the party finder while its setting is on)
         const partyContent = document.createElement('div');
@@ -8960,7 +9002,8 @@ class CombatSimUI {
      * @private
      */
     async _onSeek() {
-        if (this._runStarting || this._upgradeRunning || this._routeTab?.refuses()) return;
+        if (this._runStarting || this._upgradeRunning || this._routeTab?.refuses() || this._bestBuild?.refuses())
+            return;
         if (this._talismanRanking?.isBusy()) {
             this._setStatus('A talisman ranking is running. Stop it in the Upgrade tab first.');
             return;
@@ -9402,6 +9445,7 @@ class CombatSimUI {
             // Game data may have arrived after the panel was built: the section is drawn once it can be
             this._syncTalismanRanking();
             this._talismanRanking?.onShow();
+            this._bestBuild?.onShow();
         } else if (tab === 'party') {
             if (partyContent) partyContent.style.display = 'flex';
             if (tabParty) tabParty.style.cssText = activeStyle;
@@ -9462,6 +9506,7 @@ class CombatSimUI {
             this._upgradeRunning ||
             this._partyFinder?.isBusy() ||
             this._routeTab?.isBusy() ||
+            this._bestBuild?.isBusy() ||
             this._talismanRanking?.isBusy()
         );
     }
@@ -9670,6 +9715,12 @@ class CombatSimUI {
             return {
                 reason: 'A route search is running. Stop it on the Route tab first.',
                 say: () => this._routeTab.refuses(),
+            };
+        }
+        if (this._bestBuild?.isBusy()) {
+            return {
+                reason: 'A best build search is running. Stop it at the foot of the Upgrade tab first.',
+                say: () => this._bestBuild.refuses(),
             };
         }
         // A party search marks the panel running too, but this button is not its Stop: it has its own
@@ -10839,6 +10890,7 @@ class CombatSimUI {
             return;
         }
         if (this._runStarting || this.isRunning || this._upgradeRunning || this._routeTab?.refuses()) return;
+        if (this._bestBuild?.refuses()) return;
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
         const selectedZones = this._getSelectedAllZones();
@@ -14293,6 +14345,7 @@ class CombatSimUI {
     _minimizedSummary() {
         if (!this.panel) return null;
         if (this._routeTab?.isBusy()) return `Running · ${this._routeTab.progressText()}`;
+        if (this._bestBuild?.isBusy()) return `Running · ${this._bestBuild.progressText()}`;
         if (this.isRunning || this._upgradeRunning || this._runStarting) {
             // The active bar carries the run's progress: "42%", "42% · 3m left" or "3 / 8". Folding hides the
             // main bar's own container (it is one of the folded bodies), so it cannot be told by its display:
@@ -14531,6 +14584,7 @@ class CombatSimUI {
         this._redrawForViewChange();
         // What is fought and what has been leveled may have changed while the panel was closed
         if (this._activeMainTab === 'route') this._routeTab?.onShow();
+        if (this._activeMainTab === 'upgrade') this._bestBuild?.onShow();
         this.populateZones();
         if (!this._editor.isInitialized()) {
             this._editor.initEditor();
@@ -14641,6 +14695,8 @@ class CombatSimUI {
         this._partyFinder = null;
         this._routeTab?.detach();
         this._routeTab = null;
+        this._bestBuild?.detach();
+        this._bestBuild = null;
         this._unsubscribeTalismanRankingSetting?.();
         this._unsubscribeTalismanRankingSetting = null;
         this._unsubscribeResumeSettings?.forEach((unsubscribe) => unsubscribe?.());
@@ -16020,9 +16076,14 @@ class CombatSimUI {
      * @param {Object} params.ranFor - Who, where and at what tier it was for, by name, as of now
      * @param {boolean} [params.ownRoster=true] - Whether the roster it ran for held the live character, as the run
      *   started (read before its first await)
+     * @param {string|null} [params.pricedUnder] - The prices and rules a one-player, one-zone run started under
+     *   (`rowPricesKey`), for the best build search to tell whether its rows are on today's
      * @private
      */
-    _stampUpgradeResults(results, { buildSigs, upgradeModes, playerDTO, ranFor, ownRoster = true }) {
+    _stampUpgradeResults(
+        results,
+        { buildSigs, upgradeModes, playerDTO, ranFor, ownRoster = true, pricedUnder = null }
+    ) {
         // Not enumerable: it is memory-only, so it is neither saved with a remembered run nor copied
         if (results && typeof results === 'object') {
             Object.defineProperty(results, '_buildSigs', {
@@ -16034,6 +16095,11 @@ class CombatSimUI {
             // pasted party). Memory-only like `_buildSigs`; a restored record carries none and counts as the owner's
             Object.defineProperty(results, '_ownRoster', {
                 value: Boolean(ownRoster),
+                enumerable: false,
+                configurable: true,
+            });
+            Object.defineProperty(results, '_pricedUnder', {
+                value: pricedUnder,
                 enumerable: false,
                 configurable: true,
             });
@@ -17879,6 +17945,7 @@ class CombatSimUI {
     async _onUpgradeAnalyze({ resume = false } = {}) {
         if (this._isBusy()) {
             this._routeTab?.refuses();
+            this._bestBuild?.refuses();
             if (this._triggerRunning) this._setStatus('Trigger tuning is running. Press Stop or wait, then Analyze.');
             else if (this._talismanRanking?.isBusy()) this._setStatus('A talisman ranking is running. Stop it first.');
             return;
@@ -18267,6 +18334,8 @@ class CombatSimUI {
             const ownRoster = selfHrid != null;
             this._runOwnRoster = ownRoster;
             this._runHrid = playerDTOs[playerIndex]?.hrid ?? null;
+            // A resumed run is valued at the prices of when it first started, not today's
+            const pricedUnder = resumeRecord ? null : rowPricesKey();
             const results = await runUpgradeAnalysis(
                 params,
                 ({ current, total, description, remainingMs, round = null }) => {
@@ -18357,6 +18426,7 @@ class CombatSimUI {
                     difficultyTier: difficultyTier ?? null,
                 },
                 ownRoster,
+                pricedUnder,
             });
             // The roster was swapped while this ran: the table would describe players no longer loaded, so it is
             // not drawn. What it measured is still saved below when it was the owner's roster
@@ -23258,6 +23328,104 @@ class CombatSimUI {
     }
 
     /**
+     * What the best build search is to search, as the panel stands: the fight, the players loaded, the budget and
+     * axis of the Budget section, and the analysis on screen when its rows are on that same basis. No side effects.
+     * @returns {{zoneHrid: string, difficultyTier: number, isDungeon: boolean, comparingZones: boolean,
+     *   players: Array<Object>|null, selfHrid: string|null, loadout: {id: string, name: string}, edited: boolean, notWorn: boolean,
+     *   budget: number|null, metric: Object, communityBuffs: Object, analysis: {results: Object|null, why: string}}}
+     *   `budget` is null when none is set; `edited` when the build is not the loadout picked, or with none picked not the one worn; `notWorn`
+     *   when it is not the one worn
+     */
+    _bestBuildSetup() {
+        const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value || '';
+        const difficultyTier = parseInt(this.panel?.querySelector('#mwi-csim-tier')?.value, 10) || 0;
+        const dtos = this._editor?.getEditedDTOs?.() || null;
+        const selfHrid = this._editor?.getSelfHrid?.() ?? null;
+        const budgetSet = this._upgradeBudget > 0 || Number.isFinite(parseKMB(this._upgradeBudgetText));
+        const metricKey = this._upgradePlanMetric || UPGRADE_PLAN_METRICS[0].key;
+        const communityBuffs = getCommunityBuffs();
+        const signature = bestBuildSignature(dtos?.[selfHrid]);
+        const differs = (dto) => Boolean(dto) && bestBuildSignature(dto) !== signature;
+        return {
+            zoneHrid,
+            difficultyTier,
+            isDungeon: Boolean(zoneHrid && this._zones().find((zone) => zone.hrid === zoneHrid)?.isDungeon),
+            comparingZones: Boolean(this._zonesCompareOn()),
+            players: dtos ? Object.values(dtos) : null,
+            selfHrid,
+            loadout: {
+                id: this._editor?.getLoadoutIdFor?.(selfHrid) || '',
+                name: this._editor?.getLoadoutNameFor?.(selfHrid) || '',
+            },
+            edited: differs(this._editor?.getReferenceDTO?.(selfHrid)),
+            notWorn: differs(this._editor?.getOriginalDTO?.(selfHrid)),
+            budget: budgetSet ? Math.max(0, this._upgradeBudget || 0) : null,
+            metric: UPGRADE_PLAN_METRICS.find((metric) => metric.key === metricKey) || UPGRADE_PLAN_METRICS[0],
+            communityBuffs,
+            analysis: this._bestBuildAnalysis({ zoneHrid, difficultyTier, selfHrid, communityBuffs }),
+        };
+    }
+
+    /**
+     * The analysis on screen when its rows can stand beside a search made now: this session's, whole, for this
+     * character, build, fight, prices and buffs. Otherwise why not, for the Today's plan line.
+     * @param {Object} now - From {@link _bestBuildSetup}
+     * @returns {{results: Object|null, why: string}}
+     * @private
+     */
+    _bestBuildAnalysis({ zoneHrid, difficultyTier, selfHrid, communityBuffs }) {
+        const results = this._upgradeResultsData;
+        const again = 'Press Analyze again, then Search, to compare with it.';
+        const no = (why) => ({ results: null, why });
+        if (!results?.results?.length) return no('not known yet. Press Analyze, then Search, to compare with it.');
+        const { ranFor, context } = results;
+        if (!results._buildSigs || !results._pricedUnder || !(context?.priceCache instanceof Map)) {
+            return no(`the Analyze above is not a run of this fight made since the page loaded. ${again}`);
+        }
+        if (results.testRules || !results._ownRoster || ranFor?.hrid !== selfHrid) {
+            return no(`the Analyze above was for another player or other rules. ${again}`);
+        }
+        if (ranFor.zoneHrid !== zoneHrid || (ranFor.difficultyTier ?? 0) !== difficultyTier) {
+            return no(`the Analyze above was for another fight. ${again}`);
+        }
+        if (results.stopped) return no(`the Analyze above was stopped before it finished. ${again}`);
+        if (this._buildChangedSinceAnalysis(results) || results._buildSigs.size !== 1) {
+            return no(`the Analyze above was for another build. ${again}`);
+        }
+        if (results._pricedUnder !== rowPricesKey()) {
+            return no(`prices changed since the Analyze above. ${again}`);
+        }
+        if (stableStringify(context.communityBuffs ?? null) !== stableStringify(communityBuffs ?? null)) {
+            return no(`community buffs changed since the Analyze above. ${again}`);
+        }
+        return { results, why: '' };
+    }
+
+    /**
+     * Today's plan for the best build search: the Budget section's own planner, axis, verdicts and exclusions, on the
+     * rows given. Pins count only toward a budget: a pinned purchase is not something the player owns.
+     * @param {Array<Object>} rows - Analysis rows
+     * @param {number} budget - Coins
+     * @param {{baseline: Object, metricKey: string}} options
+     * @param {{owned: boolean}} mode
+     * @returns {Object} A `planUpgradeBudget` plan
+     */
+    _bestBuildPlan(rows, budget, { baseline, metricKey }, { owned }) {
+        const { pins, excludes } = this._budgetConstraints();
+        return planUpgradeBudget(
+            rows.filter((r) => !r.candidate?.abilityOrder && r.cost != null),
+            budget,
+            {
+                baseline: baseline || {},
+                metricKey,
+                required: owned ? [] : [...pins.keys()],
+                excluded: [...excludes.keys()],
+                verdictOf: this._planVerdictOf(metricKey),
+            }
+        );
+    }
+
+    /**
      * What one auto-verify round re-measures, grouped by the metric each is verified on. Every budget pick and both
      * leaders are verified whatever their noise, since a plan and a leader are the best of many rows and a lucky
      * gain collects there; the close calls (`_autoVerifyPicks`) fill what is left. A row already judged on that
@@ -24226,6 +24394,8 @@ class CombatSimUI {
 
     _renderUpgradeResults(results) {
         this._renderUpgradeResultsTable(results);
+        // Its line names the budget and the axis picked in the table's Budget section
+        this._bestBuild?.onShow();
         // A zone section of a Compare zones view: a Verify, a rescore or a fold there can change what the weighted
         // table above may rank, so it is drawn again from the zones as they now stand
         if (this._allPlayersRun?.kind === 'zones' && this._allPlayersRun.entries.some((e) => e.results === results)) {

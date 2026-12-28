@@ -83,6 +83,22 @@ afterEach(() => {
     resetNoticeCategoryFilter();
 });
 
+describe('startup', () => {
+    test('a panel put back before the log was read is redrawn when the read lands', async () => {
+        const { default: feature } = await import('./notice-log-panel.js');
+        const { loadNoticeLog } = await import('./notice-log.js');
+        noticePanel.show({ remember: false });
+        expect(text()).toContain('Nothing has been announced yet');
+        loadNoticeLog.mockImplementationOnce(async () => {
+            log.entries = [entry()];
+        });
+
+        await feature.initialize();
+
+        expect(text()).toContain('ask now 274K');
+    });
+});
+
 describe('drawing', () => {
     test('an empty log says so rather than drawing an empty box', () => {
         noticePanel.show({ remember: false });

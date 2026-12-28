@@ -217,3 +217,20 @@ describe('the XP tracker rate shares the span', () => {
         expect(link.querySelector('.mwi-remaining-xp')?.textContent).toContain('XP left');
     });
 });
+
+describe('expectsDisplay', () => {
+    const bar = (skill) =>
+        `<div class="NavigationBar_navigationLink__x"><span class="NavigationBar_label__x">${skill}</span>
+            <div class="NavigationBar_currentExperience__x"></div></div>`;
+
+    test('true while any skill on screen has XP left, false once every one is capped', () => {
+        document.body.innerHTML = bar('Cooking') + bar('Milking');
+        expect(remainingXP.expectsDisplay()).toBe(true);
+
+        document.body.innerHTML = bar('Cooking') + bar('Cooking');
+        expect(remainingXP.expectsDisplay()).toBe(false);
+
+        document.body.innerHTML = '';
+        expect(remainingXP.expectsDisplay()).toBe(false);
+    });
+});

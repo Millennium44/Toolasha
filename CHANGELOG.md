@@ -6,6 +6,38 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim says Current Gear after Reset to Me
+
+After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
+
+### Best build for this fight
+
+At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
+
+### Notices, Build Score and popups
+
+- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
+- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
+- The tea popup stays on screen, and the task training chooser opens above other panels.
+- No false "failed feature" warning when every skill on screen is at the level cap.
+
+### Panels fit a phone screen
+
+- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
+- The Watchlist shows item names, whole values and its close button.
+- Queue Monitor shows both Yes and No when it asks whether to hide a character.
+
+### Prices are the real offers, with price checks as a switch
+
+While the game's price ranges are off, a few cheap sales could make Toollennium call real sell offers false: Radiant Robe Bottoms offered at 768K read 80K, with a huge Decompose profit that was not there.
+
+- Prices, profits and net worth now use the best offers as they are, and sell forms and Bulk Sell no longer warn, skip or refuse.
+- "Check offers against the usual price" in Settings turns the checks back on, fixed. "Skip sell offers far below the usual price" now needs it.
+
+### The own use line says what an hour of crafting saves
+
+When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
+
 ### Coffees last through a death in the Combat Sim
 
 A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.

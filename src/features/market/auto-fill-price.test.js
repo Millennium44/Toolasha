@@ -1019,6 +1019,14 @@ describe('a sell form whose price nothing backs up, while the price ranges are o
         const line = (modal) => modal.querySelector(`${NOTE} span`).textContent;
         const LOW = '⚠ The lowest sell offer is far below the usual price: check the price before you sell.';
 
+        test('with price checks off the lowest offer is undercut as ever, with no note, skip setting or not', () => {
+            config.getSetting.mockImplementation((key) => key !== 'market_priceChecks');
+            asksBook([3, 990]);
+            const { modal, clicks } = openLive();
+            expect(clicks).toEqual(['-']);
+            expect(modal.querySelector(NOTE)).toBeNull();
+        });
+
         test('with the skip setting off the lowest offer is undercut as ever, with the plain warning', () => {
             setSkip(false);
             asksBook([3, 990]);
