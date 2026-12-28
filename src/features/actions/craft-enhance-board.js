@@ -413,7 +413,6 @@ class CraftEnhanceBoard {
         this.view = view;
         const known = this.rows || this.decompose.rows;
         this.panel?.show();
-        this.panel?.expand();
         if (known) void this.retryPrefs();
         // A window that was already open still shows the other table
         const drawn = this.panel?.panel?.querySelector('[data-ce-views]')?.getAttribute('data-ce-views');
@@ -1551,7 +1550,7 @@ class CraftEnhanceBoard {
             const onMarket = navigateToMarketplace.canOpen(row.itemHrid)
                 ? () => this.openInMarketplace(row, level)
                 : null;
-            cards.appendChild(levelCard({ ...details, title, onMarket }));
+            cards.appendChild(levelCard({ ...details, title, onMarket, rowId: row.actionHrid }));
         }
         const go = controlButton('Open the recipe', () => {
             if (!navigateToAction(row.actionHrid)) navigateToItem(row.itemHrid);

@@ -1281,6 +1281,26 @@ describe('typing in the search box', () => {
     });
 });
 
+describe('the keyboard on a Marketplace button', () => {
+    test.each([
+        ['the closed row', () => rowOf('sword').querySelector('[data-ce-market]')],
+        ['a level card', () => rowOf('sword').querySelector('[data-ce-card-market="5"]')],
+    ])('stays on %s when a volume lands', async (_name, button) => {
+        let land;
+        state.volume['/items/sword'] = new Promise((resolve) => {
+            land = resolve;
+        });
+        await opened();
+        openRow('sword');
+        const before = button();
+        before.focus();
+        land({ known: true, unitsPerDay: 40 });
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        expect(button()).not.toBe(before);
+        expect(document.activeElement).toBe(button());
+    });
+});
+
 describe('a failed ranking', () => {
     test('is costed again when an input or price changes, never in a loop on the same inputs', async () => {
         const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});

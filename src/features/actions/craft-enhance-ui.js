@@ -339,9 +339,10 @@ export function itemRow({
  * @param {string} levelWhy - Why it is marked
  * @param {((level: number) => void)|null} onLevel - Handler
  * @param {string} itemName - For the label
+ * @param {string} id - The row's id, for keeping keyboard focus through a redraw
  * @returns {HTMLElement}
  */
-function levelCell(levelText, levelWhy, onLevel, itemName) {
+function levelCell(levelText, levelWhy, onLevel, itemName, id) {
     const text = element('span', onLevel ? '' : 'mwi-ce-level', levelText);
     text.setAttribute('data-ce-shown-level', levelText);
     if (levelWhy) text.title = levelWhy;
@@ -356,6 +357,8 @@ function levelCell(levelText, levelWhy, onLevel, itemName) {
     button.append(text, mark);
     const shown = parseInt(levelText.slice(1), 10);
     button.setAttribute('data-ce-market', String(shown));
+    // By row alone: the level shown can change when a volume lands, and focus stays with the row's button
+    button.setAttribute('data-ce-focus', `market:${id}`);
     button.setAttribute('aria-label', `Open ${itemName} +${shown} on the Marketplace`);
     button.title = [`Open +${shown} on the Marketplace`, levelWhy].filter(Boolean).join('\n');
     button.addEventListener('click', (event) => {
@@ -374,9 +377,10 @@ function levelCell(levelText, levelWhy, onLevel, itemName) {
  * @param {Array<[string, string]>} args.pairs - `[label, value]` lines
  * @param {string[]} args.notes - What has to be said about them
  * @param {(() => void)|null} [args.onMarket] - Adds a "Marketplace" button for this card's level
+ * @param {string} [args.rowId] - The row's id, for that button's focus key
  * @returns {HTMLElement}
  */
-export function levelCard({ title, level, pairs, notes, onMarket = null }) {
+export function levelCard({ title, level, pairs, notes, onMarket = null, rowId = '' }) {
     const card = element('div', 'mwi-ce-card');
     card.setAttribute('data-ce-card', String(level));
     const heading = element('div', '', title);
@@ -393,6 +397,7 @@ export function levelCard({ title, level, pairs, notes, onMarket = null }) {
     if (onMarket) {
         const open = controlButton('Marketplace', onMarket);
         open.setAttribute('data-ce-card-market', String(level));
+        open.setAttribute('data-ce-focus', `card-market:${rowId}:${level}`);
         open.setAttribute('aria-label', `Open +${level} on the Marketplace`);
         card.appendChild(open);
     }
