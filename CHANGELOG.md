@@ -28,6 +28,10 @@ The game can switch its tradable price ranges off, and then anyone can post an o
 - Bulk Sell never sells into a far too low buy offer.
 - When the ranges come back, everything works as before by itself.
 
+### Bulk Sell sells a stack that grew while its form was open
+
+When a bigger stack needs a lower minimum price, Bulk Sell now makes sure the game takes that price first and tells you, then sells on your next press. Before, part of the stack could go unsold.
+
 ### Pin orders in My Listings
 
 Each order in My Listings has a pin. Pinned orders stay at the top whichever way the list is sorted or dragged, and Refresh starts with them. A pin covers the item, its enhancement level and buy or sell, so it is still there when you post the order again. It goes after a week without such an order, counted while you play. Pins sync between your devices. Moving an order with the arrow keys goes one place at a time again.

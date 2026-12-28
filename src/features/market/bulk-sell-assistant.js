@@ -38,7 +38,7 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { clampToBand, listingPastLowAsk, usualPriceBounds } from '../../utils/market-values.js';
-import { isPlayerPriceEdit, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
+import { commitPriceInput, isPlayerPriceEdit, setFormPrice, shownFormPrice } from '../../utils/marketplace-autofill.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
@@ -2101,11 +2101,17 @@ class BulkSellAssistant {
             nativeInputValueSetter.call(input, String(live));
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        // The game may work the quantity out again once it takes a new price, so the count is put back after that
+        if (refreshed.repriced) setTimeout(() => this._restoreModalQuantity(modal, live), 0);
         const shown = modal ? this._modalQuantity(modal) : null;
         if (shown === live) {
-            if (!refreshed.warning) return true;
-            // The modal now holds the new count and price, so the game's own button sells what the strip says
-            this.confirmNote = `${refreshed.warning}; press again to sell anyway`;
+            if (!refreshed.warning && !refreshed.repriced) return true;
+            // The modal now holds the new count and price, so the game's own button sells what the strip says. A new
+            // price is only the order's once the game has taken it, so this press never sells at it either
+            this.confirmNote = refreshed.warning
+                ? `${refreshed.warning}; press again to sell anyway`
+                : `the stack changed from ${queued} to ${live}, so the minimum price is now ` +
+                  `${formatKMB(this.decision.price)}; press again to sell`;
             this._render();
             return false;
         }
@@ -2124,8 +2130,9 @@ class BulkSellAssistant {
      * listing, or a price the modal will not take, refuses rather than submit a stale decision.
      * @param {number} live - The stack as it stands now
      * @param {HTMLElement|null} modal - The open sell modal
-     * @returns {{why?: string, warning?: string}} A reason when the press must refuse; the decision is replaced
-     *   otherwise, with `warning` when the new decision carries one the old did not
+     * @returns {{why?: string, warning?: string, repriced?: boolean}} A reason when the press must refuse; the
+     *   decision is replaced otherwise, with `warning` when the new decision carries one the old did not, and
+     *   `repriced` when the form was given a new price
      */
     _refreshDecisionForCount(live, modal) {
         // Without the saved book (a vendor step, or a decision made some other way) there is nothing to walk
@@ -2146,7 +2153,8 @@ class BulkSellAssistant {
                     `${next.insta ? 'sell instantly' : 'be listed'} instead; skip this one and run it again`,
             };
         }
-        if (next.insta && next.decision.price !== this.decision.price) {
+        const repriced = next.insta && next.decision.price !== this.decision.price;
+        if (repriced) {
             if (!modal || !this._setModalPrice(modal, next.decision.price)) {
                 return {
                     why:
@@ -2159,12 +2167,26 @@ class BulkSellAssistant {
         this.decision = next.decision;
         // A warning the press would act on without the strip ever having shown it: the caller applies the new
         // count, then says it and holds the sale for the next press
-        return newlyWarned ? { warning: next.decision.warning } : {};
+        return newlyWarned ? { warning: next.decision.warning, repriced } : { repriced };
+    }
+
+    /**
+     * Put the count back into a sell form that took a new price, unless the step or the form has moved on.
+     * @param {HTMLElement} modal - The sell modal that was repriced
+     * @param {number} count - The count the step sells
+     */
+    _restoreModalQuantity(modal, count) {
+        if (!modal.isConnected || this.current?.count !== count || this._modalIdentityProblem(modal)) return;
+        const input = marketplaceShortcuts.findQuantityInput(modal);
+        if (!input || this._modalQuantity(modal) === count) return;
+        nativeInputValueSetter.call(input, String(count));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     /**
      * Write a price into the open sell modal's price field, waking the field first if it is still the
-     * display the game draws until it is clicked. Same setter and event as the prefill.
+     * display the game draws until it is clicked, and have the game take it as the order's price. Same setter
+     * and event as the prefill. The game takes it a moment later, so the same press must not go on to sell.
      * @param {HTMLElement} modal - The open sell modal
      * @param {number} price - The minimum price to sell at
      * @returns {boolean} Whether the field now shows the price
@@ -2182,8 +2204,10 @@ class BulkSellAssistant {
         input.dispatchEvent(new Event('input', { bubbles: true }));
         // A field that shows the price abbreviated cannot be read back; one that shows digits must match
         const shown = String(input.value);
-        if (/[a-z]/i.test(shown)) return true;
-        return parseInt(shown.replace(/[^0-9]/g, ''), 10) === price;
+        if (!/[a-z]/i.test(shown) && parseInt(shown.replace(/[^0-9]/g, ''), 10) !== price) return false;
+        // Left as typed, the box shows the new price while the game still sells at the old one
+        commitPriceInput(input);
+        return true;
     }
 
     /**

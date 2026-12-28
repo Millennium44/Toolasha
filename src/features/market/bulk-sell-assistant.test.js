@@ -2033,6 +2033,48 @@ describe('confirming from the strip', () => {
             expect(bulkSell.decision.price).toBe(100);
         });
 
+        /**
+         * The game's own price control: what is typed is a draft until Enter, which is when the order takes it,
+         * and taking a price can put the quantity back to what it was
+         */
+        const gamePriceControl = (modal) => {
+            const taken = [];
+            modal.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' || !event.target.closest('[class*="MarketplacePanel_priceInputs"]')) return;
+                taken.push(event.target.value);
+                const quantity = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(quantity, '5');
+            });
+            return taken;
+        };
+        const settle = () => vi.advanceTimersByTime(20);
+
+        test('the lower minimum price is taken by the game before anything is sold', () => {
+            const modal = runDecided();
+            const taken = gamePriceControl(modal);
+            game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
+            pressMain();
+            expect(gameClicks).toBe(0);
+            expect(bulkSell.confirmNote).toContain('minimum price is now 50');
+            settle();
+            expect(taken).toEqual(['50']);
+            expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('10');
+            pressMain();
+            expect(gameClicks).toBe(1);
+            settle();
+            expect(taken).toEqual(['50']);
+        });
+
+        test('the count is not put back into a form the step has left', () => {
+            const modal = runDecided();
+            gamePriceControl(modal);
+            game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
+            confirmBtn().click();
+            bulkSell.current = { ...bulkSell.current, count: 4 };
+            settle();
+            expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('5');
+        });
+
         test('growth that needs a lower bid level writes the lower minimum price', () => {
             const modal = runDecided();
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
@@ -2043,6 +2085,9 @@ describe('confirming from the strip', () => {
             // 5 at 100 and 5 at 50
             expect(bulkSell.decision.avgPrice).toBe(75);
             expect(bulkSell.decision.reason).toContain('fills best-first to 50');
+            // This press only changed the form: the game has not taken the price yet
+            expect(gameClicks).toBe(0);
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
@@ -2051,6 +2096,7 @@ describe('confirming from the strip', () => {
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
             pressMain();
             expect(priceOf(modal)).toBe('50');
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
