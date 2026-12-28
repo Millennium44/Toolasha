@@ -2549,6 +2549,11 @@ class MarketHistoryViewer {
 
         markToolashaSurface(popup, 'popover');
         document.body.appendChild(popup);
+        // A button near the right edge, as on a phone, would open the popup past it: pulled back inside
+        const past = popup.getBoundingClientRect().right - (window.innerWidth - 8);
+        if (past > 0) {
+            popup.style.left = `${Math.max(8, buttonRect.left - past / (popup.currentCSSZoom || 1))}px`;
+        }
         this.activeFilterPopup = popup;
         this.activeFilterButton = buttonElement; // Track which button opened this popup
         // The table redraws its header buttons, so the button is found again by its column
