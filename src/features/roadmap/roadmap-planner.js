@@ -294,7 +294,9 @@ function* describeSkills({ world, start }, plan) {
             const { actionHrid } = at(run);
             if (actionHrid !== (switches.at(-1)?.actionHrid ?? null)) switches.push({ day: run.t / 24, actionHrid });
         }
-        const unpriced = new Map(trail.flatMap(({ run }) => at(run).unpriced).map((row) => [row.actionHrid, row]));
+        const namedIn = (name) => [
+            ...new Map(trail.flatMap(({ run }) => at(run)[name]).map((row) => [row.actionHrid, row])).values(),
+        ];
         return {
             actionType: skill.actionType,
             part: skill.part,
@@ -304,7 +306,9 @@ function* describeSkills({ world, start }, plan) {
             losesGold: now.known && now.gold < 0,
             // Both lines move to a better action as levels come: free, and no purchase's doing
             switches,
-            unpriced: [...unpriced.values()],
+            unpriced: namedIn('unpriced'),
+            // What it makes has a price, and nobody bids on it or none was traded in the last hour
+            unsold: namedIn('unsold'),
             levels: { now: levels[0], carry: levels[1], plan: levels[2] },
             countsUpgradeCrafts: now.countsUpgradeCrafts,
         };
@@ -351,7 +355,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         days: [],
         notPriced: [],
         notJudged: [],
-        notCounted: [...(adapters.notCounted?.(state) || []), { kind: 'saleCap' }],
+        notCounted: [...(adapters.notCounted?.(state) || [])],
         ending,
         orders: { checked: false, choices: 0 },
     };
@@ -363,8 +367,6 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     const main = yield* openScene(state, owned, pricings[0], told);
     result.skills = yield* describeSkills(main);
     result.wearFirst = describeWorn(state, main.start);
-    const { rates } = main.world;
-    if (rates.capped) result.notCounted = result.notCounted.filter(({ kind }) => kind !== 'saleCap');
     for (const { actionType, countsUpgradeCrafts } of result.skills) {
         if (countsUpgradeCrafts) result.notCounted.push({ kind: 'upgradeCrafts', actionType });
     }
@@ -692,8 +694,8 @@ const accountInputs = () =>
  * @returns {Object} See {@link planRoadmap}
  */
 export const liveAdapters = () => ({
-    rates: skillingRates,
-    rateTable: skillingRateTable,
+    rates: (state, actionType, options) => skillingRates(state, actionType, { ...options, limitSales: true }),
+    rateTable: (state, actionType, options) => skillingRateTable(state, actionType, { ...options, limitSales: true }),
     purchases: skillingPurchases,
     notCounted: (state) => skillingNotCounted(state),
     plans: (actionType) => plannedSkillOf(actionType) !== null,

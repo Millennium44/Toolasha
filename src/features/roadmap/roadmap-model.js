@@ -26,11 +26,11 @@
  * @typedef {Object} RoadmapAdapters
  * @property {(state: AccountState, actionType: string, options: {sharedPrices: Object}) => Array<Object>} rates - What
  *   each action the state can start makes: `{actionHrid, requiredLevel, goldPerHour, xpPerHour, known, unpriced,
- *   saleCapPerHour, countsUpgradeCrafts, salesPerHour?}`; see `skillingRates`. `salesPerHour`: the part of the gold
- *   that comes from sales, after tax
+ *   unsold?, countsUpgradeCrafts, salesPerHour?}`; see `skillingRates`. `salesPerHour`: the part of the gold that comes
+ *   from sales, after tax. No more may be counted as sold than the market takes
  * @property {(state: AccountState, actionType: string, options: {sharedPrices: Object}) => {labels: Object,
- *   numbers: Float64Array}} [rateTable] - `rates` with its gold and XP as one list, see `skillingRateTable`. Asked in
- *   its place when there
+ *   numbers: Float64Array, width: number}} [rateTable] - `rates` with its figures as one list, see
+ *   `skillingRateTable`. Asked in its place when there
  * @property {(piece: {itemHrid: string, enhancementLevel: number}) => number|null} salePrice - What a
  *   buyer pays for one now, before tax, whatever the player's pricing mode; null when nobody does
  * @property {number[]} levelXp - Total XP at each level, by level
@@ -57,8 +57,8 @@ export function finish(search) {
 
 /** The prices in force, as they are */
 const atPrices = (fn) => fn();
-/** `capped`: a sale cap was there to apply. `guessedSales`: a price cut was taken off a profit for want of sales */
-const newRates = () => ({ byAccount: new WeakMap(), byKey: new Map(), capped: false, guessedSales: false });
+/** `guessedSales`: a price cut was taken off a profit for want of sales */
+const newRates = () => ({ byAccount: new WeakMap(), byKey: new Map(), guessedSales: false });
 /** Levels between two readings of a rough world */
 const ROUGH_STEP = 10;
 /** Accounts kept at a time */
@@ -132,21 +132,15 @@ export function variantOf(world, { otherPerDay, cuts, rough = false }) {
     };
 }
 
-/** An action's gold under this world's sale prices and what the market takes; `i`: its place in the reading */
+/** An action's gold under this world's sale prices; `i`: its place in the reading */
 function goldOf(world, { numbers, width }, i) {
-    let gold = numbers[i * width];
-    const [sales, cap] = width > 2 ? [numbers[i * width + 2], numbers[i * width + 3]] : [NaN, NaN];
-    if (world.saleCut) {
-        // Without its sales, only the profit is there to cut. For a gathering skill that is the same thing
-        const knowsSales = !Number.isNaN(sales);
-        if (!knowsSales) world.rates.guessedSales = true;
-        gold -= world.saleCut * (knowsSales ? sales : Math.abs(gold));
-    }
-    if (!Number.isNaN(cap)) {
-        world.rates.capped = true;
-        gold = Math.min(gold, cap);
-    }
-    return gold;
+    const gold = numbers[i * width];
+    if (!world.saleCut) return gold;
+    const sales = numbers[i * width + 2];
+    // Without its sales, only the profit is there to cut
+    const knowsSales = !Number.isNaN(sales);
+    if (!knowsSales) world.rates.guessedSales = true;
+    return gold - world.saleCut * (knowsSales ? sales : Math.abs(gold));
 }
 
 /** An action's XP an hour in a reading */
@@ -159,7 +153,8 @@ const xpIn = ({ numbers, width }, i) => numbers[i * width + 1];
  * @param {Object} skill - One of `world.skills`
  * @param {number} level
  * @returns {{actionHrid: string|null, gold: number, xp: number, known: boolean, unpriced: Array<Object>,
- *   countsUpgradeCrafts: boolean}} `known: false`: no action has a price, and gold and XP are left out, not nothing.
+ *   unsold: Array<Object>, countsUpgradeCrafts: boolean}} `known: false`: no action has a price and sells, and gold and
+ *   XP are left out, not nothing.
  */
 export function rateAt(world, account, skill, level) {
     const { byAccount, byKey } = world.rates;
@@ -193,7 +188,7 @@ function rowsAt(world, account, skill, table, level) {
         const at = { ...account, skills: { ...account.skills, [skill.skillHrid]: { ...held, level } } };
         const { rates, rateTable } = world.adapters;
         const read = world.run(() => (rateTable ?? rates)(at, skill.actionType, { sharedPrices }));
-        const reading = rateTable ? { ...read, width: 2 } : packed(labels, read);
+        const reading = rateTable ? read : packed(labels, read);
         world.read.held += reading.numbers.length;
         if (world.read.held > HELD_NUMBERS) {
             // Asked again if needed again: three production skills would otherwise hold half a gigabyte
@@ -206,7 +201,7 @@ function rowsAt(world, account, skill, table, level) {
 }
 
 /** The figures of a row, in the order they are packed */
-const FIGURES = ['goldPerHour', 'xpPerHour', 'salesPerHour', 'saleCapPerHour'];
+const FIGURES = ['goldPerHour', 'xpPerHour', 'salesPerHour'];
 
 /**
  * Rows as one list of numbers beside what they are numbers of, which most readings share. A plan reads tens of
@@ -220,11 +215,12 @@ function packed(labels, rows) {
     let at = labels.findIndex((set) => isLabelOf(set.rows, rows));
     if (at < 0) {
         labels.push({
-            rows: rows.map(({ actionHrid, requiredLevel, known, unpriced, countsUpgradeCrafts }) => ({
+            rows: rows.map(({ actionHrid, requiredLevel, known, unpriced, unsold, countsUpgradeCrafts }) => ({
                 actionHrid,
                 requiredLevel,
                 known,
                 unpriced,
+                unsold,
                 countsUpgradeCrafts,
             })),
             places: new Map(rows.map((row, i) => [row.actionHrid, i])),
@@ -243,6 +239,8 @@ function packed(labels, rows) {
     return { labels: found, numbers, width: FIGURES.length };
 }
 
+const sameList = (a, b) => a?.length === b?.length && !a?.some((itemHrid, i) => itemHrid !== b[i]);
+
 /** Whether these labels say of every row what it says of itself, its figures aside */
 function isLabelOf(labels, rows) {
     if (labels.length !== rows.length) return false;
@@ -253,8 +251,8 @@ function isLabelOf(labels, rows) {
             label.requiredLevel !== row.requiredLevel ||
             label.known !== row.known ||
             label.countsUpgradeCrafts !== row.countsUpgradeCrafts ||
-            label.unpriced?.length !== row.unpriced?.length ||
-            label.unpriced?.some((itemHrid, j) => itemHrid !== row.unpriced[j])
+            !sameList(label.unpriced, row.unpriced) ||
+            !sameList(label.unsold, row.unsold)
         ) {
             return false;
         }
@@ -325,11 +323,15 @@ function readRate(world, read) {
         xp: 0,
         known: false,
         unpriced: [],
+        unsold: [],
         countsUpgradeCrafts: rows.some((row) => row.countsUpgradeCrafts),
     };
     rows.forEach((row, i) => {
         if (!isPriced(read, i)) {
-            rate.unpriced.push({ actionHrid: row.actionHrid, items: row.unpriced || [] });
+            const [items, unsold] = [row.unpriced || [], row.unsold || []];
+            // One that has a price and only does not sell is not for want of a price
+            if (items.length || !unsold.length) rate.unpriced.push({ actionHrid: row.actionHrid, items });
+            else rate.unsold.push({ actionHrid: row.actionHrid, items: unsold });
             return;
         }
         const gold = goldOf(world, read, i);

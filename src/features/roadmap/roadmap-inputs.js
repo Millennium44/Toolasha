@@ -17,7 +17,7 @@ import storage from '../../core/storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { compareActionQueueOrder } from '../../utils/combat-actions.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
-import { plannedSkillOf, skillingRates } from './skilling-adapter.js';
+import { plannedSkillOf, ratedSkillOf, skillingRates } from './skilling-adapter.js';
 
 const STORE = 'settings';
 export const INPUTS_KEY_BASE = 'roadmapInputs';
@@ -201,15 +201,15 @@ function secondsPerCount(action) {
 }
 
 /**
- * The share of the next 24 hours the queue gives each planned skill. Time the queue spends on anything else (combat,
- * alchemy, enhancing) is nobody's, so the shares add up to 1 at most.
+ * The share of the next 24 hours the queue gives each gathering or production skill. Time the queue spends on anything
+ * else (combat, alchemy, enhancing) is nobody's, so the shares add up to 1 at most. The planner names the ones it
+ * does not plan.
  *
- * A counted action of a skill that is not planned takes no time here: how long a fight or an enhancing run lasts is
- * not worked out.
+ * A counted action of anything else takes no time here: how long a fight or an enhancing run lasts is not worked out.
  *
  * @param {Array<Object>} actions - The queue, any order
  * @param {(action: Object) => number|null} [timeOf] - Seconds one count takes
- * @returns {Object<string, number>} By action type, the largest {@link MAX_SKILLS}
+ * @returns {Object<string, number>} By action type, of the planned skills the largest {@link MAX_SKILLS}
  */
 export function sharesFromQueue(actions, timeOf = secondsPerCount) {
     let left = 24 * 3600;
@@ -217,29 +217,30 @@ export function sharesFromQueue(actions, timeOf = secondsPerCount) {
     for (const action of unfinished(actions)) {
         if (left <= 0) break;
         const actionType = actionTypeOf(action);
-        const planned = plannedSkillOf(actionType);
+        const timed = ratedSkillOf(actionType);
         let takes = left;
         if (action.hasMaxCount) {
-            const each = planned ? timeOf(action) : null;
+            const each = timed ? timeOf(action) : null;
             const count = Math.max(0, (action.maxCount || 0) - (action.currentCount || 0));
             takes = each ? Math.min(left, count * each) : 0;
         }
-        if (planned && takes > 0) seconds.set(actionType, (seconds.get(actionType) || 0) + takes);
+        if (timed && takes > 0) seconds.set(actionType, (seconds.get(actionType) || 0) + takes);
         left -= takes;
     }
+    const longest = [...seconds].sort((a, b) => b[1] - a[1]);
+    const planned = longest.filter(([actionType]) => plannedSkillOf(actionType)).slice(0, MAX_SKILLS);
     return Object.fromEntries(
-        [...seconds]
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, MAX_SKILLS)
+        longest
+            .filter((row) => planned.includes(row) || !plannedSkillOf(row[0]))
             .map(([actionType, time]) => [actionType, time / (24 * 3600)])
     );
 }
 
-/** The player's own shares, held to planned skills, three of them and one day; null when they name none */
+/** The player's own shares, held to gathering and production, three of them and one day; null when they name none */
 function pickedShares(value) {
     if (!isRecord(value)) return null;
     const rows = Object.entries(value)
-        .filter(([actionType, share]) => plannedSkillOf(actionType) && Number.isFinite(share) && share > 0)
+        .filter(([actionType, share]) => ratedSkillOf(actionType) && Number.isFinite(share) && share > 0)
         .sort((a, b) => b[1] - a[1])
         .slice(0, MAX_SKILLS);
     const total = rows.reduce((sum, [, share]) => sum + share, 0);
@@ -250,24 +251,29 @@ function pickedShares(value) {
 // --- Other income --------------------------------------------------------------------------------------------------
 
 /**
- * What the scheduled skills earn a day as the account is now: the queued action of each skill, or its best-paying one
- * when none of that skill is queued.
+ * What the planned skills of the schedule earn a day as the account is now: the queued action of each skill, or when
+ * none of that skill is queued the best-paying one the plan would take, whose sales are held to what the market takes.
+ * Net worth counts what lies unsold, so a queued action is taken at all it makes.
  * @param {AccountState} state - With its schedule set
  * @param {Array<Object>} actions - The queue
  * @returns {number|null} Null when the rate of any scheduled skill is not known, which must not count as 0
  */
 export function skillEarningsPerDay(state, actions) {
-    const sharedPrices = {};
+    const [sharedPrices, limited] = [{}, {}];
     const queue = unfinished(actions);
     let total = 0;
     for (const [actionType, share] of Object.entries(state.schedule?.shares || {})) {
         if (!(share > 0) || !plannedSkillOf(actionType)) continue;
-        const rates = skillingRates(state, actionType, { sharedPrices });
         const queued = queue.find((action) => actionTypeOf(action) === actionType);
-        let rate = queued ? rates.find((row) => row.actionHrid === queued.actionHrid) : null;
+        let rate =
+            queued &&
+            skillingRates(state, actionType, { sharedPrices }).find((row) => row.actionHrid === queued.actionHrid);
         if (!rate) {
-            if (!rates.length || rates.some((row) => !row.known)) return null;
-            rate = rates.reduce((best, row) => (row.goldPerHour > best.goldPerHour ? row : best));
+            const rates = skillingRates(state, actionType, { sharedPrices: limited, limitSales: true });
+            const known = rates.filter((row) => row.known);
+            const unread = (row) => !row.known && (row.unpriced?.length || !row.unsold?.length);
+            if (!known.length || rates.some(unread)) return null;
+            rate = known.reduce((best, row) => (row.goldPerHour > best.goldPerHour ? row : best));
         }
         if (!rate.known) return null;
         total += rate.goldPerHour * (state.schedule.hoursPerDay ?? 24) * share;

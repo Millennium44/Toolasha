@@ -72,7 +72,6 @@ function gameOf({ offers = [], adds = {}, sells = {}, base = {}, rate = {}, ...r
             xpPerHour: 0,
             known: true,
             unpriced: [],
-            saleCapPerHour: null,
             countsUpgradeCrafts: false,
         };
         return [{ ...row, ...(typeof rate === 'function' ? rate(actionType) : rate) }];
@@ -704,17 +703,6 @@ describe('what is held back', () => {
 describe('what is said not to be counted', () => {
     const kinds = ({ notCounted }) => notCounted.map(({ kind }) => kind);
 
-    test('that no sale cap was applied, until one was', async () => {
-        const game = { offers: [neck()], adds: { [NECK]: 0.1 } };
-        expect(kinds(await plan(game))).toEqual(['saleCap']);
-        expect(kinds(await plan({ ...game, rate: { saleCapPerHour: 2 * M } }))).toEqual([]);
-        // It is said where there is no plan too
-        expect(kinds(await plan({ offers: [] }))).toEqual(['saleCap']);
-        expect(kinds(await plan({}, { state: account({ schedule: { hoursPerDay: 24, shares: {} } }) }))).toEqual([
-            'saleCap',
-        ]);
-    });
-
     test("the adapter's own list, upgrade crafts, and a sale cut taken off the profit", async () => {
         const game = {
             offers: [neck()],
@@ -723,13 +711,7 @@ describe('what is said not to be counted', () => {
             notCounted: () => [{ kind: 'belt' }, { kind: 'missingDrink', itemHrid: item('wisdom_tea') }],
         };
         const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.1 }];
-        expect(kinds(await plan(game, { pricings }))).toEqual([
-            'belt',
-            'missingDrink',
-            'saleCap',
-            'upgradeCrafts',
-            'saleCut',
-        ]);
+        expect(kinds(await plan(game, { pricings }))).toEqual(['belt', 'missingDrink', 'upgradeCrafts', 'saleCut']);
         const known = { ...game, rate: { salesPerHour: 2 * M } };
         expect(kinds(await plan(known, { pricings }))).not.toContain('saleCut');
     });

@@ -15,7 +15,9 @@ import {
     buildHardAccounts,
     MATERIAL_PRICES,
 } from '../../__fixtures__/account-states.js';
-import { skillingNotCounted, skillingPurchases, skillingRates } from './skilling-adapter.js';
+import { floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { liveAdapters, livePricings, planRoadmap } from './roadmap-planner.js';
+import { plannedSkillOf, skillingNotCounted, skillingPurchases, skillingRates } from './skilling-adapter.js';
 
 vi.spyOn(config, 'getSetting').mockImplementation((key) => key === 'profitCalc_craftUpgradeItems');
 
@@ -405,6 +407,168 @@ describe('skillingRates', () => {
         expect(() => skillingPurchases(other, HORIZON)).toThrow(expect.objectContaining({ problem: 'character' }));
         dataManager.isCharacterSwitching = true;
         expect(() => skillingRates(state, MILKING)).toThrow(expect.objectContaining({ problem: 'character' }));
+    });
+});
+
+describe('sales are held to what the market takes', () => {
+    const LIMITED = { limitSales: true };
+    /** `[name]: volume of the last hour`, or null for one nobody bids on */
+    const trade = (volumes) => {
+        for (const [name, v] of Object.entries(volumes)) {
+            const row = marketAPI.marketData[item(name)][0];
+            if (v === null) Object.assign(row, { b: -1, v: 1e9 });
+            else row.v = v;
+        }
+        marketAPI.priceVersion++;
+    };
+    const PLENTY = { milk: 1e9, verdant_milk: 1e9, egg: 1e9, cheese: 1e9 };
+    const cow = (state, options) => rate(state, MILKING, '/actions/milking/cow', options);
+    const net = (name) => floorPriceAfterTax(PRICES[name]);
+    /** Milk an hour: this fixture's actions have no other drop */
+    const milkOf = (state) => cow(state).salesPerHour / net('milk');
+
+    test('a quarter of the units traded in the last hour, and nothing for the rest', () => {
+        const state = play(hard('ownedTwice'));
+        expect(milkOf(state)).toBeGreaterThan(400);
+        trade({ ...PLENTY, milk: 400 });
+        const held = cow(state, LIMITED);
+        expect(held.salesPerHour).toBeCloseTo(100 * net('milk'), 6);
+        expect(held.goldPerHour).toBeCloseTo(100 * net('milk'), 6);
+        // It is still gathered, for the XP
+        expect(held.xpPerHour).toBe(cow(state).xpPerHour);
+        trade(PLENTY);
+        expect(cow(state, LIMITED)).toEqual(cow(state));
+        expect(cow(state).goldPerHour).toBeCloseTo(milkOf(state) * net('milk'), 6);
+    });
+
+    test("the player's own share of the trade", () => {
+        const setting = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((id, fallback) => (id === 'profitCalc_liquidityShare' ? 10 : fallback));
+        onTestFinished(() => setting.mockRestore());
+        trade({ ...PLENTY, milk: 400 });
+        expect(cow(play(hard('ownedTwice')), LIMITED).goldPerHour).toBeCloseTo(40 * net('milk'), 6);
+    });
+
+    test.each([
+        ['nobody bids', null],
+        ['nothing was traded', 0],
+        ['no volume was recorded', undefined],
+    ])('%s: not a candidate, and named', (_why, volume) => {
+        trade({ ...PLENTY, verdant_milk: volume });
+        const state = play(hard('ownedTwice'));
+        const verdant = (options) => rate(state, MILKING, '/actions/milking/verdant_cow', options);
+        expect(verdant()).toMatchObject({ known: true, unsold: [] });
+        expect(verdant(LIMITED)).toMatchObject({
+            known: false,
+            goldPerHour: null,
+            salesPerHour: null,
+            unpriced: [],
+            unsold: [item('verdant_milk')],
+        });
+        expect(cow(state, LIMITED).known).toBe(true);
+    });
+
+    test('a drop table is held item by item, with an item in two of its rows as one pile', () => {
+        const row = (name) => ({ itemHrid: item(name), dropRate: 1, minCount: 1, maxCount: 3 });
+        const { actionDetailMap } = dataManager.initClientData;
+        actionDetailMap['/actions/milking/cow'].dropTable = [row('milk'), row('egg'), row('milk'), row('log')];
+        const state = play(hard('ownedTwice'));
+        const each = cow(state).salesPerHour / (2 * net('milk') + net('egg') + net('log'));
+        trade({ ...PLENTY, milk: 4 * 1.5 * each, log: 0 });
+        const held = cow(state, LIMITED);
+        expect(held).toMatchObject({ known: true, unsold: [item('log')] });
+        expect(held.goldPerHour).toBeCloseTo(each * (1.5 * net('milk') + net('egg')), 4);
+    });
+
+    test('what Processing makes is held too, and leaves less of the raw to sell', () => {
+        const items = dataManager.initClientData.itemDetailMap;
+        items[item('processing_tea')] = tea('processing_tea', 'processing', 0.5, [MILKING]);
+        listAt({ ...PRICES, processing_tea: 100 });
+        const state = hard('ownedTwice');
+        state.kits[MILKING].equipment = {};
+        state.kits[MILKING].drinks = [item('processing_tea')];
+        play(state);
+        const all = cow(state);
+        const costs = all.salesPerHour - all.goldPerHour;
+        // Half of the milk is turned into cheese, four for one
+        const milk = all.salesPerHour / (0.5 * net('milk') + 0.125 * net('cheese'));
+        trade({ ...PLENTY, cheese: 40 });
+        expect(cow(state, LIMITED).salesPerHour).toBeCloseTo(0.5 * milk * net('milk') + 10 * net('cheese'), 4);
+        trade({ ...PLENTY, milk: 40 });
+        const held = cow(state, LIMITED);
+        expect(held.salesPerHour).toBeCloseTo(10 * net('milk') + 0.125 * milk * net('cheese'), 4);
+        expect(held.salesPerHour - held.goldPerHour).toBeCloseTo(costs, 6);
+    });
+
+    test('a craft is made for as long as it sells, XP with it, and one at a loss loses what does not sell', () => {
+        const state = play(hard('sharedEarrings'), { wearing: SHEESE });
+        const craft = (name, options) => rate(state, SHEESE, `/actions/cheesesmithing/${name}`, options);
+        const [cheese, poor] = [craft('cheese'), craft('poor_cheese')];
+        const made = cheese.salesPerHour / net('cheese');
+        trade({ ...PLENTY, cheese: made, poor_cheese: made });
+        const held = craft('cheese', LIMITED);
+        for (const name of ['goldPerHour', 'xpPerHour', 'salesPerHour']) {
+            expect(held[name]).toBeCloseTo(cheese[name] / 4, 6);
+        }
+        expect(craft('poor_cheese', LIMITED).goldPerHour).toBeCloseTo(
+            poor.goldPerHour - 0.75 * made * net('poor_cheese'),
+            6
+        );
+    });
+
+    test('limited and unlimited readings of one run do not mix', () => {
+        trade({ ...PLENTY, milk: 400 });
+        const state = play(hard('ownedTwice'));
+        const sharedPrices = {};
+        for (const limitSales of [true, false, true]) {
+            const options = { limitSales };
+            expect(skillingRates(state, MILKING, { ...options, sharedPrices })).toEqual(
+                skillingRates(state, MILKING, options)
+            );
+        }
+    });
+
+    test('the lower-price check takes its share off the sales, not off the profit', async () => {
+        trade(PLENTY);
+        const state = hard('ownedTwice');
+        state.kits[MILKING].drinks = [item('efficiency_tea'), null, null];
+        state.schedule = { hoursPerDay: 24, shares: { [MILKING]: 1 } };
+        state.coins = 0;
+        play(state);
+        const { goldPerHour, salesPerHour } = rate(state, MILKING, '/actions/milking/verdant_cow', LIMITED);
+        expect(salesPerHour).toBeGreaterThan(goldPerHour * 1.001);
+        const carryAt = async (pricing) => {
+            const adapters = { ...liveAdapters(), levelXp: [0, 0], ownedGear: () => [], purchases: () => [] };
+            const result = await planRoadmap(state, adapters, { horizonHours: 24, pricings: [pricing] });
+            expect(result.notCounted.map(({ kind }) => kind)).not.toContain('saleCut');
+            return result.days.at(-1).carry.mid;
+        };
+        const [player, , worse] = livePricings();
+        expect(await carryAt(player)).toBeCloseTo(24 * goldPerHour, 3);
+        expect(await carryAt(worse)).toBeCloseTo(24 * (goldPerHour - 0.15 * salesPerHour), 3);
+    });
+});
+
+describe('which skills are planned', () => {
+    test('the three gathering skills; the others are refused by name', async () => {
+        expect(
+            ['milking', 'foraging', 'woodcutting', 'crafting', 'brewing'].map((n) => plannedSkillOf(type(n)))
+        ).toEqual(['milking', 'foraging', 'woodcutting', null, null]);
+        const state = hard('sharedEarrings');
+        state.schedule = { hoursPerDay: 24, shares: { [SHEESE]: 0.5, [MILKING]: 0.25 } };
+        play(state);
+        const refused = { kind: 'skill', actionType: SHEESE, why: 'sales' };
+        expect(skillingNotCounted(state)).toContainEqual(refused);
+        expect(skillingNotCounted(state, [type('alchemy')])).toEqual([{ kind: 'skill', actionType: type('alchemy') }]);
+        const both = await planRoadmap(state, liveAdapters(), { horizonHours: 24 });
+        expect(both.skills.map(({ actionType }) => actionType)).toEqual([MILKING]);
+        expect(both.notCounted).toContainEqual(refused);
+        state.schedule.shares = { [SHEESE]: 1 };
+        const alone = await planRoadmap(state, liveAdapters(), { horizonHours: 24 });
+        expect(alone).toMatchObject({ status: 'skills-not-planned', steps: [] });
+        expect(alone.notCounted).toContainEqual(refused);
+        expect(skillingPurchases(state, HORIZON)).toEqual([]);
     });
 });
 

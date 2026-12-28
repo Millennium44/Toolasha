@@ -346,17 +346,53 @@ describe('to the last digit what the calculator says of each action alone', () =
 
     test('the table holds the same figures as the rows', () => {
         const state = play(accountOf());
-        const { labels, numbers } = skillingRateTable(state, type('crafting'));
+        const { labels, numbers, width } = skillingRateTable(state, type('crafting'));
         const rows = skillingRates(state, type('crafting'));
         expect(labels.rows.map(({ actionHrid }) => actionHrid)).toEqual(rows.map(({ actionHrid }) => actionHrid));
         rows.forEach((row, i) => {
             expect(labels.places.get(row.actionHrid)).toBe(i);
-            expect(numbers[i * 2]).toBe(row.goldPerHour ?? NaN);
-            expect(numbers[i * 2 + 1]).toBe(row.xpPerHour);
+            expect(numbers[i * width]).toBe(row.goldPerHour ?? NaN);
+            expect(numbers[i * width + 1]).toBe(row.xpPerHour);
+            if (row.known) expect(numbers[i * width + 2]).toBe(row.salesPerHour);
         });
         const odd = rows.find((row) => row.actionHrid.endsWith('/odd'));
         expect(odd).toMatchObject({ known: false, goldPerHour: null });
         expect(odd.unpriced).toContain(item('unlisted'));
+    });
+});
+
+describe('sales', () => {
+    const read = (state, skill, options) =>
+        new Map(skillingRates(state, type(skill), options).map((row) => [row.actionHrid.split('/').pop(), row]));
+
+    test.each(Object.entries(SETUPS))('%s: what a price moves the gold by, it moves the sales by', (_name, setup) => {
+        const state = play(accountOf({ ...setup, level: 118 }));
+        const before = SKILLS.map((skill) => read(state, skill));
+        // Sold and never bought, so only sales move
+        const ends = ['holy_milk', 'brush_4', 'shears_4', 'brush_5', 'grip', 'no_xp', 'super_coffee', 'small_crate'];
+        list({ ...BOOK, ...Object.fromEntries(ends.slice(0, -1).map((name) => [name, BOOK[name].map((p) => p * 2)])) });
+        chests[item('small_crate')] *= 3;
+        const after = SKILLS.map((skill) => read(state, skill));
+        let moved = 0;
+        before.forEach((rows, i) => {
+            for (const [name, row] of rows) {
+                if (!row.known) continue;
+                const now = after[i].get(name);
+                expect(now.salesPerHour - row.salesPerHour).toBeCloseTo(now.goldPerHour - row.goldPerHour, 4);
+                if (now.salesPerHour > row.salesPerHour * 1.5) moved++;
+            }
+        });
+        expect(moved).toBeGreaterThan(5);
+    });
+
+    test('of gathering, the gold before the teas: the same is taken off every action', () => {
+        const dry = play(accountOf({ drinks: () => [] }));
+        for (const row of read(dry, 'milking').values()) expect(row.goldPerHour).toBe(row.salesPerHour);
+        const costs = [...read(play(accountOf({ drinks: () => ['wisdom_tea'] })), 'milking').values()].map(
+            (row) => row.salesPerHour - row.goldPerHour
+        );
+        expect(costs[0]).toBeGreaterThan(0);
+        for (const cost of costs) expect(cost).toBeCloseTo(costs[0], 6);
     });
 });
 

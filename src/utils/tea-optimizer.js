@@ -1094,7 +1094,7 @@ function calculateProductionGoldPerHour(
 }
 
 /** An Invigoration outcome that cannot start the action */
-const NO_GOLD = Object.freeze({ gold: 0, span: 1 });
+const NO_GOLD = Object.freeze({ gold: 0, span: 1, actions: 0, bonus: 0 });
 
 /**
  * Gold an hour of a production action across the Invigoration outcomes, see {@link calculateProductionGoldPerHour}.
@@ -1210,7 +1210,8 @@ function productionPrices(actionDetails, artisanShare, gourmet, context, artisan
  * @param {{cost: number, seconds: number, revenue: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
  * @param {function(number): number} bonusOf - Coins an hour of essence and rare find drops, after tax, given the
  *   actions an hour
- * @returns {{gold: number, span: number}} See {@link productionOutcome}
+ * @returns {{gold: number, span: number, actions: number, bonus: number}} `gold` and `span` as in
+ *   {@link productionOutcome}; `actions` an hour with their repeats, and what `bonusOf` said of those
  */
 function productionGoldAt({ ownTime, upgradePrice, inputCosts, made }, efficiencyMultiplier, upgradeCraft, bonusOf) {
     // Actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs). Every efficiency repeat
@@ -1220,9 +1221,12 @@ function productionGoldAt({ ownTime, upgradePrice, inputCosts, made }, efficienc
     let inputCost = upgradeCraft ? upgradeCraft.cost : upgradePrice;
     for (const cost of inputCosts) inputCost += cost;
     const perAction = made + (upgradeCraft?.revenue || 0) - inputCost;
+    const bonus = bonusOf(actionsPerHour);
     return {
-        gold: (actionsPerHour * perAction + bonusOf(actionsPerHour)) * efficiencyMultiplier,
+        gold: (actionsPerHour * perAction + bonus) * efficiencyMultiplier,
         span: (ownTime + chainTime) / ownTime,
+        actions: actionsPerHour * efficiencyMultiplier,
+        bonus: bonus * efficiencyMultiplier,
     };
 }
 
@@ -2845,6 +2849,7 @@ const RUN_MEMOS = [
     'inputUnpriced',
     'recipes',
     'sellPrices',
+    'soldItems',
     'startable',
     'unpriced',
 ];
@@ -3008,6 +3013,74 @@ function groupedActions(actionDetailMap, actionType) {
 }
 
 /**
+ * What an action sells itself, each item once: a drop in two rows of a table is one pile to sell.
+ * @param {Object} context
+ * @param {Object} action
+ * @param {Object} gameData
+ * @returns {{items: string[], slots: Array<{raw: number, processed: number}>}} `slots`: by row of the action's table,
+ *   the place in `items` of what it gives, and of what Processing makes of that (-1 for nothing)
+ */
+function soldItems(context, action, gameData) {
+    return remembered(context, 'soldItems', action, () => {
+        const items = [];
+        const placeOf = (itemHrid) => {
+            if (!itemHrid) return -1;
+            if (!items.includes(itemHrid)) items.push(itemHrid);
+            return items.indexOf(itemHrid);
+        };
+        const gathered = (action.dropTable || []).map(({ itemHrid }) => ({
+            raw: placeOf(itemHrid),
+            processed: placeOf(findProcessingConversion(itemHrid, gameData)?.outputItemHrid),
+        }));
+        const made = (action.outputItems || []).map(({ itemHrid }) => ({ raw: placeOf(itemHrid), processed: -1 }));
+        return { items, slots: [...gathered, ...made] };
+    });
+}
+
+/**
+ * Units an hour of each item a gathering action sells at one efficiency, added to `units`: what
+ * {@link gatheringGoldAt} makes its coins from.
+ */
+function addGatheredUnits(units, weight, { actionsPerHour, drops }, efficiencyMultiplier, slots) {
+    drops.forEach(({ dropRate, avgAmountPerAction, processing }, i) => {
+        const items = actionsPerHour * dropRate * avgAmountPerAction * efficiencyMultiplier;
+        let turned = 0;
+        if (processing) {
+            const { chance, abundance, gatheringBonus, stackDrop, ratio } = processing;
+            const of = (bonus) => expectedProcessedItems(stackDrop, ratio, bonus - 1, efficiencyMultiplier);
+            const perStack = (1 - abundance) * of(gatheringBonus) + abundance * of(3 * gatheringBonus);
+            turned = actionsPerHour * chance * perStack;
+            units[slots[i].processed] += weight * turned;
+            turned *= ratio;
+        }
+        units[slots[i].raw] += weight * (items - turned);
+    });
+}
+
+/**
+ * An hour's figures once no more is sold than the market takes. Either everything is still made and what does not sell
+ * brings nothing, or the action is only done for as long as all of it sells, whichever leaves more.
+ * @param {{gold: number, xp: number, sales: number}} hour
+ * @param {Float64Array} units - An hour of each item sold
+ * @param {number[]} takes - What the market takes of each an hour
+ * @param {number[]} nets - What one of each brings after tax
+ * @returns {{gold: number, xp: number, sales: number}}
+ */
+function whatSells(hour, units, takes, nets) {
+    let unsold = 0;
+    let pace = 1;
+    for (let i = 0; i < takes.length; i++) {
+        if (!(units[i] > takes[i])) continue;
+        unsold += (units[i] - takes[i]) * nets[i];
+        pace = Math.min(pace, takes[i] / units[i]);
+    }
+    if (pace === 1) return hour;
+    const { gold, xp, sales } = hour;
+    if (gold > 0 && gold * pace > gold - unsold) return { gold: gold * pace, xp: xp * pace, sales: sales * pace };
+    return { gold: gold - unsold, xp, sales: sales - unsold };
+}
+
+/**
  * Every action of a skill on its own, for one setup at any skill level: to the last digit what
  * {@link calculateSkillPerformance} says of that action alone with `goldOfAll`, but what the actions share is worked
  * out once a setup, and what no gear changes once a run.
@@ -3023,12 +3096,20 @@ function groupedActions(actionDetailMap, actionType) {
  * @param {Map<string, number>|Object<string, number>|null} [options.houseRoomLevels] - As
  *   {@link calculateSkillPerformance} takes it
  * @param {Object} [options.sharedPrices] - An object handed to every reader of one run
+ * @param {function(string): number} [options.takesOf] - Units of an item the market takes an hour. With it the figures
+ *   count no more sales of what the action itself makes, see {@link whatSells}; essence and rare drops are not held to it
  * @returns {{at: function(number): {actions: Array<{action: Object, unpriced: boolean, countsUpgradeCrafts: boolean}>,
  *   figures: Float64Array}}|null} `at` gives the actions that can start at that skill level, in the game's order, and
- *   the gold and the XP an hour of each in turn. The list is the same object for setups it is the same for. `unpriced`
- *   leaves the teas out. Null for another skill, or before the game's data is there
+ *   the gold, the XP and the sales an hour of each in turn. Sales are coins after tax, what the gold was before costs
+ *   and Prosperity. The list is the same object for setups it is the same for. `unpriced` leaves the teas out. Null for
+ *   another skill, or before the game's data is there
  */
-export function skillActionReader(skillName, equipment, teaHrids, { houseRoomLevels = null, sharedPrices = {} } = {}) {
+export function skillActionReader(
+    skillName,
+    equipment,
+    teaHrids,
+    { houseRoomLevels = null, sharedPrices = {}, takesOf = null } = {}
+) {
     const skill = skillName.toLowerCase();
     const isGathering = GATHERING_SKILLS.includes(skill);
     const gameData = dataManager.getInitClientData();
@@ -3127,10 +3208,21 @@ export function skillActionReader(skillName, equipment, teaHrids, { houseRoomLev
                 made: revenue + coins,
             }));
         }
+        const { items: sold, slots } = soldItems(context, action, gameData);
         return {
             chain,
             unpriced,
             gold,
+            // Coins after tax the products of one action bring, by outcome, and how many it makes of each
+            revenue: prices?.map((price) => price.revenue),
+            slots,
+            counts: isGathering ? null : action.outputItems?.map(({ count }) => count) || [],
+            units: new Float64Array(sold.length),
+            takes: takesOf && sold.map(takesOf),
+            nets: sold.map((itemHrid) => {
+                const price = searchSellPrice(context, itemHrid).price || 0;
+                return price - calculateSaleTax(price);
+            }),
             xp: value ? multipliers.map((multiplier) => ({ ownTime, value, multiplier })) : null,
             bonusOf: (actionsPerHour) => bonusCoinsAt(items, finds, actionsPerHour),
         };
@@ -3174,17 +3266,41 @@ export function skillActionReader(skillName, equipment, teaHrids, { houseRoomLev
         return (made[link.id] = craftAt(link.craft, revenue, run, upgrade, trained));
     };
 
-    const goldAt = ({ gold, bonusOf }, { doubledStarts, efficiency }, upgradeCraft) => {
+    const addUnits = ({ gold, units, slots, counts }, weight, o, efficiencyMultiplier, actionsPerHour) => {
+        if (isGathering) return addGatheredUnits(units, weight, gold[o], efficiencyMultiplier, slots);
+        counts.forEach((count, i) => {
+            units[slots[i].raw] += weight * actionsPerHour * count * (1 + gourmets[o]);
+        });
+    };
+    /** Gold and sales an hour before the teas are paid for, with the units they come from left in `own.units` */
+    const goldAt = (own, { doubledStarts, efficiency }, upgradeCraft) => {
+        const { gold, bonusOf, revenue, units } = own;
+        units.fill(0);
         if (isGathering) {
             const plain = gatheringGoldAt(gold[0], efficiency[0], gold[0].bonus);
-            if (!buffs.doubled) return plain;
+            addUnits(own, buffs.doubled ? 1 - buffs.invigoration : 1, 0, efficiency[0]);
+            if (!buffs.doubled) return { gold: plain, sales: plain };
             const doubled = doubledStarts ? gatheringGoldAt(gold[1], efficiency[1], gold[1].bonus) : 0;
-            return (1 - buffs.invigoration) * plain + buffs.invigoration * doubled;
+            if (doubledStarts) addUnits(own, buffs.invigoration, 1, efficiency[1]);
+            const mixed = (1 - buffs.invigoration) * plain + buffs.invigoration * doubled;
+            return { gold: mixed, sales: mixed };
         }
+        const salesOf = ({ actions, bonus }, o) => actions * (revenue[o] + (upgradeCraft?.revenue || 0)) + bonus;
         const plain = productionGoldAt(gold[0], efficiency[0], upgradeCraft, bonusOf);
-        if (!buffs.doubled) return plain.gold;
+        if (!buffs.doubled) {
+            addUnits(own, 1, 0, efficiency[0], plain.actions);
+            return { gold: plain.gold, sales: salesOf(plain, 0) };
+        }
         const doubled = doubledStarts ? productionGoldAt(gold[1], efficiency[1], upgradeCraft, bonusOf) : NO_GOLD;
-        return goldAcross(buffs, plain, doubled);
+        // An outcome's share of the hour, as `goldAcross` takes it
+        const spans = [(1 - buffs.invigoration) * plain.span, buffs.invigoration * doubled.span];
+        const shares = spans.map((span) => span / (spans[0] + spans[1]));
+        addUnits(own, shares[0], 0, efficiency[0], plain.actions);
+        addUnits(own, shares[1], 1, efficiency[1], doubled.actions);
+        return {
+            gold: goldAcross(buffs, plain, doubled),
+            sales: shares[0] * salesOf(plain, 0) + shares[1] * salesOf(doubled, 1),
+        };
     };
     const xpPerHourAt = ({ xp }, { doubledStarts, efficiency }, upgradeCraft) => {
         if (!xp) return 0;
@@ -3203,16 +3319,24 @@ export function skillActionReader(skillName, equipment, teaHrids, { houseRoomLev
         let count = 0;
         for (const { group } of actions) if (atLevel[group].starts) count++;
 
-        const figures = new Float64Array(count * 2);
+        const figures = new Float64Array(count * 3);
         let to = 0;
         for (let i = 0; i < actions.length; i++) {
             const atGroup = atLevel[actions[i].group];
             if (!atGroup.starts) continue;
             const own = (known[i] ??= figuresOf(i));
             const upgradeCraft = own.chain && madeOf(own.chain, atLevel, made);
+            const { gold, sales } = goldAt(own, atGroup, upgradeCraft);
             // Never -0, as the average of one action never is
-            figures[to++] = goldAt(own, atGroup, upgradeCraft) - teaCost.total + 0;
-            figures[to++] = Math.max(0, xpPerHourAt(own, atGroup, upgradeCraft));
+            let hour = {
+                gold: gold - teaCost.total + 0,
+                xp: Math.max(0, xpPerHourAt(own, atGroup, upgradeCraft)),
+                sales,
+            };
+            if (own.takes) hour = whatSells(hour, own.units, own.takes, own.nets);
+            figures[to++] = hour.gold;
+            figures[to++] = hour.xp;
+            figures[to++] = hour.sales;
         }
         let list = startable.get(count);
         if (!list) {
