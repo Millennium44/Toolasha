@@ -164,7 +164,7 @@ fs.writeFileSync('dist/Toolasha-dev.user.js', '// ==UserScript==\\n// @version  
         expect(load('chat-a', 'main').status).toBe(1);
         spawnSync(process.execPath, ['scripts/claim.mjs', 'free', 'dist'], { cwd: main, env: envFor('chat-b') });
         expect(load('chat-a', 'main').status).toBe(0);
-    }, 60_000);
+    });
 
     it('lets a chat reload its own, and says when something else made the build it replaces', () => {
         expect(load('chat-a', 'main').status).toBe(0);
@@ -177,7 +177,7 @@ fs.writeFileSync('dist/Toolasha-dev.user.js', '// ==UserScript==\\n// @version  
             stamp: '2026-12-28T15:10:00Z',
             merged: [{ ref: 'feat/two' }],
         });
-    }, 60_000);
+    });
 
     it('claims nothing when a merge conflicts, and never refuses a run with no chat', () => {
         git(main, 'switch', '-qc', 'feat/three', 'main');
@@ -190,5 +190,5 @@ fs.writeFileSync('dist/Toolasha-dev.user.js', '// ==UserScript==\\n// @version  
         expect(load('chat-a', 'main').status).toBe(0);
         expect(load('', 'feat/two').status).toBe(0);
         expect(built()).toContain('20261228151000');
-    }, 60_000);
+    });
 });
