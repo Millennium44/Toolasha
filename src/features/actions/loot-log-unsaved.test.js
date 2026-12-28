@@ -452,6 +452,58 @@ describe('runs that complete nothing', () => {
         expect(badge().textContent).toBe('2');
     });
 
+    /** A message reaching the socket; the data manager's events for it run later */
+    const message = (type, data) => [...(game.socket.get(type) || [])].forEach((fn) => fn(data));
+    const completed = (run) => ({ endCharacterAction: run });
+    const updated = (...runs) => ({ endCharacterActions: runs });
+
+    test('a queue edit, a first completion and the hand-over before any listener keep the run', async () => {
+        await queue(milk(101));
+        const done = milk(101, 1, { isDone: true });
+        message('actions_updated', updated(milk(103)));
+        message('action_completed', completed(done));
+        message('actions_updated', updated(done));
+        game.actions = [milk(102)];
+        emit('actions_updated', {});
+        emit('action_completed', completed(done));
+        emit('actions_updated', {});
+        await flush();
+        expect(badge().textContent).toBe('2');
+    });
+
+    test('a finished run whose queue update lands before its completion is kept', async () => {
+        await queue(milk(101));
+        const done = milk(101, 1, { isDone: true });
+        message('actions_updated', updated(done));
+        await queue();
+        message('action_completed', completed(done));
+        emit('action_completed', completed(done));
+        await flush();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a completion that empties the queue before its listener runs keeps the run', async () => {
+        await queue(milk(101));
+        const done = milk(101, 1, { isDone: true });
+        message('action_completed', completed(done));
+        await queue();
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('a cancel whose update shows the count unmoved is still taken back', async () => {
+        await queue(milk(101));
+        message('actions_updated', updated(milk(101, 0, { isDone: true })));
+        await queue();
+        expect(badge()).toBeNull();
+    });
+
+    test('empty runs on a full log do not cost a real start', async () => {
+        for (let i = 1; i <= 25; i += 1) await queue(milk(100 + i, null));
+        for (const id of [201, 202, 203]) await queue(milk(id));
+        await queue();
+        expect(badge().textContent).toBe('20+');
+    });
+
     test.each(['/actions/combat/fly', '/actions/labyrinth/explore'])('a %s run with none seen stays', async (hrid) => {
         await queue(milk(101, 0, { actionHrid: hrid }));
         await queue();
@@ -705,7 +757,7 @@ describe('settings', () => {
         expect(badge()).toBeNull();
         expect(document.getElementById('mwi-loot-unsaved-style')).toBeNull();
         expect([...game.listeners.values()].every((set) => set.size === 0)).toBe(true);
-        expect(game.socket.get('loot_log_updated').size).toBe(0);
+        expect([...game.socket.values()].every((set) => set.size === 0)).toBe(true);
         expect(game.writeListeners.size).toBe(0);
         document.body.innerHTML = sidebar();
         await flush();

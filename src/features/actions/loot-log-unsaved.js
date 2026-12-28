@@ -163,16 +163,19 @@ function noteQueue({ id, queue }, at, unwatched) {
             // Only that the id left the queue, not that anyone saw it run: the hover says "about"
             if (i < gone) guessed.push(starts.at(-1));
         }
-        const kept = starts.slice(-MAX_STARTS);
-        return {
-            ...record,
-            runId: switched ? id : record.runId,
-            runAt: at,
-            queue,
-            starts: kept,
-            guessed: guessed.filter((t) => kept.includes(t)),
-        };
+        return { ...record, runId: switched ? id : record.runId, runAt: at, queue, starts, guessed };
     };
+}
+
+/**
+ * Applied after any take-back: cutting first would drop a real start to make room for one about to be removed.
+ * @param {Object} record - The record
+ * @returns {Object} The record with no more starts than are kept
+ */
+function cap(record) {
+    if (record.starts.length <= MAX_STARTS) return record;
+    const starts = record.starts.slice(-MAX_STARTS);
+    return { ...record, starts, guessed: record.guessed.filter((t) => starts.includes(t)) };
 }
 
 /**
@@ -317,6 +320,27 @@ const lootLogUnsaved = {
             this._checkHistory(session);
         });
 
+        // The events above run deferred, on a queue a finished run may already have left. These run as each message
+        // lands, so a run seen to complete something is never taken back. Comparisons only
+        const onCompleted = (data) => {
+            if (session.tentative && String(data?.endCharacterAction?.id) === session.tentative.id) {
+                session.tentative = null;
+            }
+        };
+        const onQueue = (data) => {
+            for (const action of data?.endCharacterActions || []) {
+                const run = session.tentative;
+                if (run && String(action?.id) === run.id && action.currentCount !== run.count) session.tentative = null;
+            }
+        };
+        for (const [type, handler] of [
+            ['action_completed', onCompleted],
+            ['actions_updated', onQueue],
+        ]) {
+            webSocketHook.on(type, handler);
+            session.unregister.push(() => webSocketHook.off(type, handler));
+        }
+
         const onLootLog = (data, context) => this._onLootLog(session, data, context);
         webSocketHook.on('loot_log_updated', onLootLog);
         session.unregister.push(() => webSocketHook.off('loot_log_updated', onLootLog));
@@ -381,7 +405,7 @@ const lootLogUnsaved = {
                 if (started && record.runId !== started.id && next.runId === started.id) {
                     started.t = next.starts.at(-1);
                 }
-                return takeBack(next, ended, now.id);
+                return cap(takeBack(next, ended, now.id));
             },
             now
         );
