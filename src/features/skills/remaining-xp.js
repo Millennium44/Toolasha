@@ -141,33 +141,42 @@ class RemainingXP {
     }
 
     /**
+     * The nav entry a progress bar belongs to and the skill it names
+     * @param {HTMLElement} progressBar - The progress bar element
+     * @returns {string|null} Skill HRID or English name
+     */
+    skillOfBar(progressBar) {
+        // Combat sub-skills have their own entry; a regular skill uses the standard navigation link
+        const navEntry = progressBar.closest('[class*="NavigationBar_subSkills"]')
+            ? progressBar.closest('[class*="NavigationBar_nav"]')
+            : progressBar.closest('[class*="NavigationBar_navigationLink"]');
+        if (!navEntry) return null;
+
+        // The icon sprite names the skill whatever the game language; the label text is the fallback
+        const skillHrid = getSkillHridFromIconHref(getIconHref(navEntry, 'skills_sprite'));
+        const labelText = navEntry.querySelector('[class*="NavigationBar_label"]')?.textContent.trim();
+        return skillHrid || labelText || null;
+    }
+
+    /**
+     * Whether any skill bar on screen has a figure to show. None at the level cap, where the health
+     * check must not read the missing text as a failure.
+     * @returns {boolean}
+     */
+    expectsDisplay() {
+        return [...document.querySelectorAll('[class*="NavigationBar_currentExperience"]')].some((bar) => {
+            const skill = this.skillOfBar(bar);
+            return Boolean(skill) && this.calculateRemainingXP(skill) !== null;
+        });
+    }
+
+    /**
      * Add remaining XP display to a skill bar
      * @param {HTMLElement} progressBar - The progress bar element
      */
     addRemainingXP(progressBar) {
         try {
-            // Find the skill's nav entry - handle both navigation bar and combat skill displays.
-            // Its icon sprite names the skill whatever the game language; the label text is the
-            // fallback.
-            let navEntry = null;
-
-            // Check if we're in a sub-skills container (combat skills)
-            const subSkillsContainer = progressBar.closest('[class*="NavigationBar_subSkills"]');
-
-            if (subSkillsContainer) {
-                // We're in combat sub-skills - look for label in immediate parent structure
-                // The label should be in a sibling or nearby element, not in the parent navigationLink
-                navEntry = progressBar.closest('[class*="NavigationBar_nav"]');
-            } else {
-                // Regular skill (not a sub-skill) - use standard navigation link approach
-                navEntry = progressBar.closest('[class*="NavigationBar_navigationLink"]');
-            }
-
-            if (!navEntry) return;
-
-            const skillHrid = getSkillHridFromIconHref(getIconHref(navEntry, 'skills_sprite'));
-            const labelText = navEntry.querySelector('[class*="NavigationBar_label"]')?.textContent.trim();
-            const skill = skillHrid || labelText;
+            const skill = this.skillOfBar(progressBar);
             if (!skill) return;
 
             const remainingXP = this.calculateRemainingXP(skill);

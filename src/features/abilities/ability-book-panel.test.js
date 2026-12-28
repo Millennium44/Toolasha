@@ -948,3 +948,25 @@ describe('the live rate after an idle stretch', () => {
         vi.useRealTimers();
     });
 });
+
+describe('on a phone', () => {
+    let matchMedia;
+    beforeEach(() => {
+        matchMedia = window.matchMedia;
+        window.matchMedia = () => ({ matches: true });
+    });
+    afterEach(() => {
+        window.matchMedia = matchMedia;
+    });
+
+    test('a row is five columns: the time beside the rate and the cost under the books', () => {
+        abilityBookPanel.show();
+
+        const input = abilityBookPanel.panel.querySelector('input[data-ability]');
+        const row = input.parentElement;
+        expect(row.children).toHaveLength(5);
+        const [, , experience, buying] = row.children;
+        expect(experience.children[1].lastElementChild.title).toContain('rate');
+        expect(buying.children).toHaveLength(2);
+    });
+});

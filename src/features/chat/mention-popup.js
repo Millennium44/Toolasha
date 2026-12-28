@@ -293,6 +293,7 @@ class MentionPopup {
                 font-size: 0.85rem;
                 line-height: 1.4;
                 user-select: text;
+                overflow-wrap: anywhere;
             `;
             row.style.cursor = 'default';
 

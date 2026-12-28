@@ -48,11 +48,15 @@ import { rateFor as checkpointRateFor, rateWindowLabel } from './ability-checkpo
 import { abilityPlan, cheapestNextLevel, aimedTotals, bookItemFor } from '../../utils/ability-books.js';
 import { heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { registerCommand } from '../../utils/command-registry.js';
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 
 const PANEL_ID = 'toolasha-ability-book-panel';
 const GEOMETRY_KEY = 'abilityBookPanel';
 const DEFAULT_PANEL = { width: 500, height: 420 };
+
+/** @returns {boolean} Whether the screen is a phone's */
+const isPhone = () => Boolean(window.matchMedia?.(MARKET_MOBILE_QUERY)?.matches);
 const REFRESH_MS = 5000;
 
 const COLORS = {
@@ -768,8 +772,8 @@ class AbilityBookPanel {
                     : `\nClick to open in the ${where}.`)
         );
 
-        line.append(level, icon, this._experienceCell(plan, owed), this._timeCell(plan, owed));
-
+        const experienceCell = this._experienceCell(plan, owed);
+        const timeCell = this._timeCell(plan, owed);
         const booksCell = this._cell(books === null ? '—' : formatWithSeparator(books));
         Object.assign(booksCell.style, { color: COLORS.books, fontWeight: 'bold', fontSize: '17px' });
         booksCell.title =
@@ -799,7 +803,23 @@ class AbilityBookPanel {
                 (shop ? ', the Tester shop price, cheaper than the market.' : '.') +
                 (estimate ? ` ${ESTIMATE_TITLE}.` : '');
 
-        line.append(booksCell, costCell, this._targetInput(plan));
+        if (isPhone()) {
+            // A phone does not hold seven columns: the time goes beside the rate, and the cost under the books
+            const [, rateLine, windowLine] = experienceCell.children;
+            Object.assign(timeCell.style, { fontSize: '10px', marginLeft: '6px' });
+            rateLine.appendChild(timeCell);
+            if (windowLine) windowLine.style.whiteSpace = 'normal';
+
+            const buying = document.createElement('div');
+            Object.assign(buying.style, { textAlign: 'right', lineHeight: '1.2', minWidth: '0' });
+            booksCell.style.display = 'block';
+            // The shop's mark drops to a line of its own rather than widen the column
+            Object.assign(costCell.style, { display: 'block', whiteSpace: 'normal' });
+            buying.append(booksCell, costCell);
+            line.append(level, icon, experienceCell, buying, this._targetInput(plan));
+        } else {
+            line.append(level, icon, experienceCell, timeCell, booksCell, costCell, this._targetInput(plan));
+        }
         return line;
     }
 
@@ -920,8 +940,10 @@ class AbilityBookPanel {
         const line = document.createElement('div');
         Object.assign(line.style, {
             display: 'grid',
-            gridTemplateColumns: '40px 34px minmax(0, 1fr) 84px 62px 78px 62px',
-            gap: '6px',
+            gridTemplateColumns: isPhone()
+                ? '32px 28px minmax(0, 1fr) 62px 50px'
+                : '40px 34px minmax(0, 1fr) 84px 62px 78px 62px',
+            gap: isPhone() ? '5px' : '6px',
             alignItems: 'center',
         });
         return line;

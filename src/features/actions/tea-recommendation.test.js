@@ -17,7 +17,13 @@
  */
 import { describe, test, expect } from 'vitest';
 
-import { shouldWarnUnpriced, headlineValueText, goldDefinition, buildXpFloorSection } from './tea-recommendation.js';
+import {
+    shouldWarnUnpriced,
+    headlineValueText,
+    goldDefinition,
+    buildXpFloorSection,
+    keepOnScreen,
+} from './tea-recommendation.js';
 
 describe('shouldWarnUnpriced', () => {
     test('warns for a gold recommendation that leans on an unpriced material', () => {
@@ -67,5 +73,22 @@ describe('what the gold figure counts', () => {
 
     test('the XP floor line says it too', () => {
         expect(floorTitle()).toContain('this one action or item, after any sell tax and tea cost');
+    });
+});
+
+describe('keepOnScreen', () => {
+    test('a popup flipped above the top of the window is held on it, with its own scroll', () => {
+        const popup = document.createElement('div');
+
+        expect(keepOnScreen(popup, -140)).toBe(8);
+        expect(popup.style.maxHeight).toBe(`${window.innerHeight - 16}px`);
+        expect(popup.style.overflowY).toBe('auto');
+    });
+
+    test('one that fits above the button is left as it is', () => {
+        const popup = document.createElement('div');
+
+        expect(keepOnScreen(popup, 200)).toBe(200);
+        expect(popup.style.maxHeight).toBe('');
     });
 });

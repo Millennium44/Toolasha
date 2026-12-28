@@ -578,6 +578,20 @@ describe('hiding a character from the list', () => {
         await vi.advanceTimersByTimeAsync(0);
     };
 
+    test('the question takes a line of its own, only on the row asked about', async () => {
+        game.snapshots = [snapshot(7, 'Alt Cow'), snapshot(8, 'Other Cow')];
+        await queueMonitorUI.initialize();
+
+        await press('[data-qm-hide="7"]');
+
+        const question = document.querySelector('[data-qm-hide-yes="7"]').parentElement;
+        expect(question.style.flexBasis).toBe('100%');
+        expect(question.style.whiteSpace).toBe('');
+        expect(document.querySelector('[data-char-id="7"]').style.flexWrap).toBe('wrap');
+        expect(document.querySelector('[data-char-id="8"]').style.flexWrap).toBe('');
+        await press('[data-qm-hide-no="7"]');
+    });
+
     test('takes two presses; "No" hides nothing and the history is kept', async () => {
         game.snapshots = [snapshot(7, 'Alt Cow'), snapshot(8, 'Other Cow')];
         await queueMonitorUI.initialize();

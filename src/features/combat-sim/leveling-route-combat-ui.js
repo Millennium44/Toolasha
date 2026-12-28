@@ -43,29 +43,37 @@ const PHASES = {
     stay: 'Working out staying',
 };
 
-const STYLE = `
-.mwi-csim-route, .mwi-csim-route * { box-sizing:border-box; min-width:0; max-width:100%; overflow-wrap:anywhere; }
-.mwi-csim-route { display:flex; flex-direction:column; gap:8px; padding:10px 14px; font-size:12px;
+/**
+ * The rules of a section of this panel, under its own class: wrapping, fields, boxes, dim text and touch heights.
+ * The Best build section shares them.
+ * @param {string} root - The class of the section's root
+ * @returns {string} CSS
+ */
+export const panelStyle = (root) => `
+.${root}, .${root} * { box-sizing:border-box; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.${root} { display:flex; flex-direction:column; gap:8px; padding:10px 14px; font-size:12px;
     color:${GAME_COLORS.text}; }
-.mwi-csim-route [data-row] { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.mwi-csim-route select, .mwi-csim-route input { background:${GAME_COLORS.inputBackground}; color:${GAME_COLORS.text};
+.${root} [data-row] { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.${root} select, .${root} input { background:${GAME_COLORS.inputBackground}; color:${GAME_COLORS.text};
     border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 6px; font-size:12px; min-height:24px; }
-.mwi-csim-route [data-box] { border:1px solid ${GAME_COLORS.border}; border-radius:4px; padding:6px 8px;
+.${root} [data-box] { border:1px solid ${GAME_COLORS.border}; border-radius:4px; padding:6px 8px;
     background:${GAME_COLORS.box}; display:flex; flex-direction:column; gap:2px; }
-.mwi-csim-route [data-dim] { color:${GAME_COLORS.textDim}; font-size:11px; }
-.mwi-csim-route summary { cursor:pointer; min-height:24px; line-height:24px; }
-#mwi-csim-tabbar button { min-width:0; padding-left:2px; padding-right:2px; }
+.${root} [data-dim] { color:${GAME_COLORS.textDim}; font-size:11px; }
+.${root} summary { cursor:pointer; min-height:24px; line-height:24px; }
 @media (pointer: coarse) {
-    .mwi-csim-route button, .mwi-csim-route select, .mwi-csim-route input, .mwi-csim-route summary {
+    .${root} button, .${root} select, .${root} input, .${root} summary {
         min-height:32px !important; }
 }
+`;
+const STYLE = `${panelStyle('mwi-csim-route')}
+#mwi-csim-tabbar button { min-width:0; padding-left:2px; padding-right:2px; }
 `;
 
 // --- Words ---------------------------------------------------------------------------------------------------------
 
 /** `more`: digits past the usual */
 const hoursText = (hours, more = 0) => `${Number(hours.toFixed((hours < 10 ? 1 : 0) + more)).toLocaleString()} h`;
-const coinsText = (coins, more = 0) => formatKMB(Math.round(coins), 1 + more);
+export const coinsText = (coins, more = 0) => formatKMB(Math.round(coins), 1 + more);
 /** Two figures that are not the same in words that are not the same either, with as many more digits as that takes */
 function apart(a, b, words) {
     let pair;
@@ -81,23 +89,23 @@ const deathsText = (deaths, limit = null) => {
     return limit !== null && deaths > limit ? apart(deaths, limit, words)[0] : words(deaths, 0);
 };
 const gameData = () => dataManager.getInitClientData?.() || {};
-const tail = (hrid) =>
+export const tail = (hrid) =>
     String(hrid || '')
         .split('/')
         .pop();
-const titled = (name) =>
+export const titled = (name) =>
     name
         .split('_')
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 const skillName = (hrid) => gameData().skillDetailMap?.[hrid]?.name || titled(tail(hrid));
-const itemName = (hrid) => gameData().itemDetailMap?.[hrid]?.name || titled(tail(hrid));
+export const itemName = (hrid) => gameData().itemDetailMap?.[hrid]?.name || titled(tail(hrid));
 const zoneName = (hrid) => gameData().actionDetailMap?.[hrid]?.name || titled(tail(hrid));
-const placeText = ({ zoneHrid, difficultyTier }) => `${zoneName(zoneHrid)} T${difficultyTier}`;
+export const placeText = ({ zoneHrid, difficultyTier }) => `${zoneName(zoneHrid)} T${difficultyTier}`;
 const pieceText = (piece) =>
     `${itemName(piece.itemHrid)}${piece.enhancementLevel ? ` +${piece.enhancementLevel}` : ''}`;
 const charmText = (piece) => (piece ? pieceText(piece) : 'no charm');
-const names = (hrids) => {
+export const names = (hrids) => {
     const list = hrids.slice(0, 3).map(itemName);
     return hrids.length > 3 ? `${list.join(', ')} and ${hrids.length - 3} more` : list.join(', ');
 };
@@ -125,7 +133,7 @@ export function coinRateText(coins) {
 }
 
 /** For an Iron Cow drops are worth something and are not sold: said the same way wherever coins would be */
-const NOT_COINS = 'Iron Cow value, not coins';
+export const NOT_COINS = 'Iron Cow value, not coins';
 const isValued = (route) => Boolean(route.coins?.valuedAt ?? route.stay?.coins?.valuedAt ?? route.valuedAt);
 
 const DOUBTS = {
@@ -305,7 +313,7 @@ export function fightingNow() {
     return { place: { zoneHrid: action.actionHrid, difficultyTier: action.difficultyTier || 0 }, why: '' };
 }
 
-const element = (tag, text, attributes = {}) => {
+export const element = (tag, text, attributes = {}) => {
     const node = document.createElement(tag);
     if (text !== undefined && text !== null) node.textContent = text;
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
@@ -313,7 +321,7 @@ const element = (tag, text, attributes = {}) => {
 };
 
 /** A line with a game icon before its text */
-const iconLine = (hrid, text, attributes) => {
+export const iconLine = (hrid, text, attributes) => {
     const node = element('div', null, attributes);
     if (hrid) node.innerHTML = simEntityIconHtml(hrid);
     node.appendChild(element('span', text));

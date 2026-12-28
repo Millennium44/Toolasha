@@ -2844,7 +2844,9 @@ function registerFeatures() {
                         ?.querySelector('use[href*="skills_sprite"], [class*="NavigationBar_label"]')
                 );
                 if (!named) return null;
-                return Boolean(document.querySelector('.mwi-remaining-xp'));
+                if (document.querySelector('.mwi-remaining-xp')) return true;
+                // At the level cap nothing has XP left, so nothing is drawn and that is not a failure
+                return UI.remainingXP.expectsDisplay() ? false : null;
             },
             liveStop: true,
         },
@@ -3331,6 +3333,18 @@ function registerFeatures() {
             async: true,
             setting: 'notifications_taskSlotsFull',
             liveStop: true,
+        },
+        {
+            // Reads the stored notices for this character, so the panel, the tile and the Welcome Back
+            // count show them after a reload rather than only once a new notice arrives. Ahead of the
+            // session briefing, which reads the count, so not `concurrent`.
+            key: 'noticeLogPanel',
+            name: 'Notice Log',
+            category: 'Notifications',
+            module: UI.noticeLogPanel,
+            async: true,
+            // The log has no switch: notices are recorded and the panel is always reachable
+            customCheck: () => true,
         },
         {
             key: 'queueMonitor',
