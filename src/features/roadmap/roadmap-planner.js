@@ -7,8 +7,9 @@
  * and what is told about it is the range over those walks:
  *
  * - `next`: one purchase, the first in the plan that nothing speaks against: it comes first (or within 1% of first)
- *   under every set of prices, leaving it out costs net worth under every one, it earns back in coins and sale value
- *   what it costs, and it still would without the buffs that end on the way. None when the whole plan has no clear gain
+ *   under every set of prices, leaving it out costs net worth under every one and every other income, it earns back in
+ *   coins and sale value what it costs, and it still would without the buffs that end on the way. None when the whole
+ *   plan does not add to net worth under all of them
  * - `then`: purchases whose order among themselves moves the gain by 1% at most
  * - `later`: the rest, if prices hold
  *
@@ -419,45 +420,43 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     }
     if (scenes.some(({ world }) => world.rates.guessedSales)) result.notCounted.push({ kind: 'saleCut' });
 
+    // And with less or more coming in from elsewhere, which moves when each step can be paid for
     const { low, high, value } = state.otherIncomePerDay || {};
-    const incomes = [];
     for (const otherPerDay of new Set([low, high])) {
         if (!Number.isFinite(otherPerDay) || otherPerDay === value) continue;
-        const world = variantOf(main.world, { otherPerDay });
-        const run = yield* walkOrder(world, main.start, main.order, true);
-        const carry = yield* walkOrder(world, main.start, [], true);
-        incomes.push({ run, carry, start: main.start });
+        const scene = { ...main, world: variantOf(main.world, { otherPerDay }) };
+        verdicts.push({ ...(yield* judge(scene, main.order)), start: main.start });
     }
     const faded = cuts.length
         ? yield* judge({ ...main, world: variantOf(main.world, { cuts }) }, main.order)
         : verdicts[0];
 
     const gains = verdicts.map(({ plan, stay }) => plan.netWorth - stay.netWorth);
-    const days = bandsOf([...verdicts, ...incomes], horizonHours);
+    const sellable = range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable));
+    const grows = Math.min(...gains) > 0;
+    const days = bandsOf(verdicts, horizonHours);
     const gain = {
         netWorth: range(gains),
-        sellable: range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable)),
-        clear: Math.min(...gains) > 0,
+        sellable,
+        // Rooms count at cost in net worth, so a plan can add to that and never have the coins back
+        clear: grows && sellable.low > 0,
         bandsOverlap: days.at(-1).plan.low <= days.at(-1).carry.high,
     };
 
     const steps = main.order.map((purchase, i) => {
         const rows = verdicts.map((verdict) => verdict.steps[i]);
-        const reached =
-            rows.every(Boolean) && incomes.every(({ run }) => run.bought.some(({ id }) => id === purchase.id));
+        const reached = rows.every(Boolean);
         const of = (name) => range(rows.map((row) => (row ? row[name] : null)));
-        const times = [
-            ...rows.map((row) => row?.at),
-            ...incomes.map(({ run }) => run.bought.find(({ id }) => id === purchase.id)?.at),
-        ];
-        const known = times.filter(Number.isFinite).map((hours) => hours / 24);
+        const known = rows.filter(Boolean).map(({ at }) => at / 24);
         const worth = of('worth');
-        const sellable = of('sellable');
+        const back = of('sellable');
+        const paysBack = back.low > 0;
         const doubts = [];
         if (worth.low !== null && worth.low <= 0) doubts.push('crosses-zero');
         if (scenes.some(({ byId }) => !byId.has(purchase.id))) doubts.push('not-priced');
         else if (!reached) doubts.push('not-reached');
-        if (!(faded.steps[i]?.worth > 0)) doubts.push('buffs');
+        const after = faded.steps[i];
+        if (!(after?.worth > 0) || (paysBack && !(after.sellable > 0))) doubts.push('buffs');
         if (unknown.length) doubts.push('buff-unknown');
         const { sold, kept, used } = rows[0];
         return {
@@ -467,8 +466,8 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
             netCost: of('netCost'),
             day: { low: Math.min(...known), mid: known[0], high: reached ? Math.max(...known) : null },
             worth,
-            sellable,
-            paysBack: sellable.low > 0,
+            sellable: back,
+            paysBack,
             doubts,
             resaleUnknown: purchase.kind === 'gear' && rows.some((row) => row?.resale === null),
             thin: purchase.cost.lines.some((line) => line.thin === true),
@@ -480,7 +479,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
 
     // The first step that nothing speaks against, wherever it stands: a close call ahead of it does not hide it
     let next = null;
-    for (const step of gain.clear ? steps : []) {
+    for (const step of grows ? steps : []) {
         if (step.doubts.length || !step.paysBack) continue;
         let leads = true;
         for (const scene of scenes) leads &&= yield* comesFirst(scene, step.id);
@@ -490,16 +489,19 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     }
     let nextHeld = null;
     if (next) next.group = 'next';
-    else if (!gain.clear) nextHeld = 'no-clear-gain';
+    else if (!grows) nextHeld = 'no-clear-gain';
     else if (steps[0].doubts.length) nextHeld = 'close-call';
     else nextHeld = steps[0].paysBack ? 'prices-disagree' : 'not-paid-back';
+    let status = 'plan';
+    if (!grows) status = 'no-clear-gain';
+    else if (!gain.clear) status = 'not-paid-back';
     const lead = main.order.filter(({ id }) => id === next?.id);
     const free = yield* anyOrder(main, [...lead, ...main.order.filter(({ id }) => id !== next?.id)], lead.length);
     for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {
         ...result,
-        status: gain.clear ? 'plan' : 'no-clear-gain',
+        status,
         rule: found.rule,
         skills: yield* describeSkills(main, verdicts[0].run),
         steps,
@@ -552,7 +554,9 @@ function bandsOf(verdicts, hours) {
  * @param {number} [options.lookMs] - Between two looks at `inputs`
  * @returns {Promise<Object>} `status`, and what goes with it:
  *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (what speaks against the first step when nothing is "next", or null)
- *   - 'no-clear-gain': the same, and under some prices the plan ends no better than carrying on
+ *   - 'not-paid-back': the same, and it adds to net worth only because rooms count at what they cost: under some prices
+ *     the coins and what the gear would sell for end below carrying on. A step that does pay back can still be "next"
+ *   - 'no-clear-gain': the same, and under some prices or incomes the plan ends no better than carrying on
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
  *   - 'rates-unpriced': no scheduled skill has a known income
