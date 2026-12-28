@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Hourly profit follows what the market trades
+
+Hourly profit in item tooltips, Alchemy Lookup, the inventory dots and the Bulk Sell hint is now limited to what the market really trades, and says when it is held back. Copies you would have to buy count at the buy price, and an item whose daily trades are not known yet says so.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
