@@ -323,6 +323,24 @@ describe('owned mode', () => {
         expect(run({ otherLoadouts: [other] }).costOf(build)).toBe(Infinity);
     });
 
+    test('a house room, shrine or talisman the start does not have is never free', () => {
+        const base = makeBase({ houseRooms: { '/house_rooms/gym': 2 } });
+        for (const mode of ['owned', 'budget']) {
+            const built = run({ base, mode, budget: 1000 });
+            expect(built.costOf(structuredClone(base))).toBe(0);
+            for (const change of [
+                { houseRooms: { '/house_rooms/gym': 3 } },
+                { guildShrines: { '/guild_shrines/force': 1 } },
+                { talismans: [{ slotIndex: 1, modifiers: [] }] },
+                { attackLevel: 31 },
+            ]) {
+                const build = { ...structuredClone(base), ...change };
+                expect(built.costOf(build)).toBe(Infinity);
+                expect(built.explainCost(build).unpriced).toEqual(Object.keys(change));
+            }
+        }
+    });
+
     test('gloves and weapons are different keys', () => {
         world.inventory.push(row('gloves'), row('maul'));
         const built = run();

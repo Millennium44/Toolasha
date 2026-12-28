@@ -219,8 +219,8 @@ export async function todaysPlanStart({
 
 /**
  * Judge builds against each other on the same seeds, which the search never used.
- * @returns {Promise<Array<{figures: number[], deaths: number, unpriced: string[], metrics: Object}|null>>} One per
- *   build; null for a build any of whose runs failed or, on profit, left a running cost unpriced
+ * @returns {Promise<Array<{figures: number[], deaths: number, unpriced: string[], running: number,
+ *   runningUnpriced: string[], metrics: Object}|null>>} One per build; null for a build any of whose runs failed or, on profit, left a running cost unpriced
  */
 async function verifyBuilds({ builds, metricsOf, objective, seeds, hours, firstSeed }) {
     return Promise.all(
@@ -236,6 +236,8 @@ async function verifyBuilds({ builds, metricsOf, objective, seeds, hours, firstS
                     figures,
                     deaths: average(runs.map((m) => m.deathsPerHour || 0)),
                     unpriced: [...new Set(runs.flatMap((m) => m.unpriced || []))],
+                    running: average(runs.map((m) => m.costPerHour || 0)),
+                    runningUnpriced: [...new Set(runs.flatMap((m) => m.unpricedCost || []))],
                     metrics: runs[0],
                 };
             } catch {
@@ -277,12 +279,14 @@ function confirmedOver(a, b) {
  * @property {'search'|'plan'|'worn'} shown - Which of the three figures is the answer
  * @property {Object} build - The shown build
  * @property {Object|null} candidate - What the search reached, when it is not the worn build; unverified after a stop
- * @property {{worn: Object|null, plan: Object|null, search: Object|null}} figures - `{figure, deaths, cost}` from the
- *   verify, `figure` in the objective's unit, `cost` by `costOf` (null when it has no price there)
+ * @property {{worn: Object|null, plan: Object|null, search: Object|null}} figures - `{figure, deaths, cost, running,
+ *   runningUnpriced}` from the verify: `figure` in the objective's unit, `cost` by `costOf` (null when it has no price
+ *   there), `running` the food and coffee an hour, without those named in `runningUnpriced`
  * @property {boolean} diesMore - The shown build dies more an hour than the worn one
  * @property {boolean} planUnaffordable - `costOf` cannot price today's plan within the budget, so the search did not
  *   start from it. It is still what the answer is verified against
  * @property {string[]} unpricedDrops - Drops counted at zero in the shown figures: profit is a floor
+ * @property {string[]} unpricedCosts - On 'unpriced-cost', the running costs of the worn build that have no price
  * @property {string[]} estimatedCosts - Running costs of the shown build, priced from the market value and not a
  *   quote, that move its comparison with the worn one
  * @property {Array<string>} path
@@ -332,6 +336,7 @@ export async function runBuildSearch(params) {
         diesMore: false,
         planUnaffordable: Boolean(plan) && (planCost === null || planCost > Math.max(0, budget)),
         unpricedDrops: [],
+        unpricedCosts: [],
         estimatedCosts: [],
         path: [],
         stoppedBy: null,
@@ -351,7 +356,10 @@ export async function runBuildSearch(params) {
             return finish(signal.aborted ? 'stopped' : 'unmeasured');
         }
         answer.verifyHours += hours;
-        if (worn.unpricedCost?.length) return finish('unpriced-cost');
+        if (worn.unpricedCost?.length) {
+            answer.unpricedCosts = [...worn.unpricedCost];
+            return finish('unpriced-cost');
+        }
     }
 
     onProgress?.({ stage: 'search' });
@@ -397,7 +405,15 @@ export async function runBuildSearch(params) {
     const best = searchAt > 0 ? results[searchAt] : null;
 
     const figure = (result, build) =>
-        result ? { figure: average(result.figures), deaths: result.deaths, cost: priceOf(build) } : null;
+        result
+            ? {
+                  figure: average(result.figures),
+                  deaths: result.deaths,
+                  cost: priceOf(build),
+                  running: result.running,
+                  runningUnpriced: result.runningUnpriced,
+              }
+            : null;
     answer.figures = {
         worn: figure(worn, base),
         plan: planAt === 0 ? figure(worn, base) : figure(planned, plan),

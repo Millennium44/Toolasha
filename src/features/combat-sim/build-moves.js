@@ -113,6 +113,9 @@ const short = (hrid) => String(hrid).split('/').pop();
 const levelOf = (piece) => Math.max(0, Math.floor(Number(piece?.enhancementLevel) || 0));
 const samePiece = (a, b) => a?.hrid === b?.hrid && levelOf(a) === levelOf(b);
 
+/** The parts of a DTO the ledger prices, and the name of whose build it is */
+const PRICED_FIELDS = new Set(['equipment', 'abilities', 'food', 'drinks', 'hrid']);
+
 /**
  * How many food slots a loadout can use: one, plus the pouch's `foodSlots`, as the engine counts them
  * (`engine/player.js`). The advisor has `drinkCapacity` for drinks and nothing for food.
@@ -281,10 +284,22 @@ export function buildMoves({
         return calculateUpgradeCost(row, gameData, isSelf) ?? null;
     };
 
+    const restOf = (build) => {
+        const rest = Object.keys(build || {}).filter((field) => !PRICED_FIELDS.has(field));
+        return new Map(rest.map((field) => [field, JSON.stringify(build[field])]));
+    };
+    const startRest = restOf(start);
+
     const explainCost = (build) => {
         const lines = [];
         const unpriced = [];
         let coins = 0;
+
+        // A house room, shrine, talisman, scroll or level the start does not have: never free, and no price here
+        const rest = restOf(build);
+        for (const field of new Set([...startRest.keys(), ...rest.keys()])) {
+            if (startRest.get(field) !== rest.get(field)) unpriced.push(field);
+        }
 
         const wanted = new Map();
         for (const [slot, piece] of Object.entries(build?.equipment || {})) {

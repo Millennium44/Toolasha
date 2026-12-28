@@ -55,6 +55,7 @@ const simulate = vi.fn(async (params, _progress, options) => {
         profitPerHour: read.profit ?? 0,
         deathsPerHour: read.deaths ?? 0,
         unpricedCost: read.unpricedCost ?? [],
+        costPerHour: read.running ?? 0,
         unpriced: read.unpriced ?? [],
     };
 });
@@ -217,6 +218,17 @@ describe('runBuildSearch', () => {
         expect(world.calls.every((c) => c.seed >= VERIFY_SEED_OFFSET && c.hours === 50)).toBe(true);
     });
 
+    test('food and coffee an hour are the mean of the verify runs, with what has no price named', async () => {
+        world.figures = (dto, seed) => ({
+            xp: dto.id === 'found' ? 130 : 100,
+            running: dto.id === 'found' ? 10 + (seed % 2) * 4 : 6,
+            unpricedCost: dto.id === 'found' ? ['/items/mystery_coffee'] : [],
+        });
+        const run = await runBuildSearch(params({ search: answering(build('found')) }));
+        expect(run.figures.worn).toMatchObject({ running: 6, runningUnpriced: [] });
+        expect(run.figures.search).toMatchObject({ running: 12, runningUnpriced: ['/items/mystery_coffee'] });
+    });
+
     test('not better than the plan: the plan is shown', async () => {
         table({ worn: { xp: 100 }, plan: { xp: 120 }, found: { xp: 115 } });
         const run = await runBuildSearch(params({ plan: build('plan'), search: answering(build('found')) }));
@@ -301,7 +313,11 @@ describe('runBuildSearch', () => {
         table({ worn: { profit: 5, unpricedCost: ['/items/mystery_coffee'] } });
         const search = answering(base);
         const run = await runBuildSearch(params({ objective: 'profit', search }));
-        expect(run).toMatchObject({ ending: 'unpriced-cost', shown: 'worn' });
+        expect(run).toMatchObject({
+            ending: 'unpriced-cost',
+            shown: 'worn',
+            unpricedCosts: ['/items/mystery_coffee'],
+        });
         expect(search).not.toHaveBeenCalled();
     });
 

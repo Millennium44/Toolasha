@@ -4776,6 +4776,28 @@ export class SimEditor {
         return { ok: true, slots };
     }
 
+    /**
+     * Make one player's build in this editor exactly the given one (the best-build section's "Load into the editor"):
+     * every field, so a Simulate afterwards runs the build that was measured. Written in place, like every edit made
+     * by hand, so roster saves, copy/export and the Upgrade tab read it. Task progress is not part of a build and is
+     * left as it is. Nothing reaches the game.
+     * @param {string} playerHrid
+     * @param {Object} build - A player DTO
+     * @returns {{ok: boolean, reason?: 'no_player'}}
+     */
+    applyBuild(playerHrid, build) {
+        const dto = this._editedDTOs?.[playerHrid];
+        if (!dto || !build) return { ok: false, reason: 'no_player' };
+        const keep = new Set(['hrid', 'taskMonsterHrids', 'taskMonsterRemaining']);
+        for (const field of new Set([...Object.keys(dto), ...Object.keys(build)])) {
+            if (keep.has(field)) continue;
+            if (field in build) dto[field] = structuredClone(build[field]);
+            else delete dto[field];
+        }
+        this.renderEditor();
+        return { ok: true };
+    }
+
     /** @private */
     _openTriggerEditor(slotType, slotIndex, dto, gameData) {
         document.getElementById('mwi-csim-trigger-editor')?.remove();
