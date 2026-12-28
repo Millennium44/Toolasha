@@ -147,7 +147,7 @@ describe('the gathering profit modifiers name Abundance', () => {
     test('a worn line shows beside the gathering quantity, with what it does on average', async () => {
         const text = await draw({ abundance: 0.04 });
         expect(text).toContain('+4.00% abundance');
-        expect(text).toContain('4.00% chance to triple the gather (x1.08 on average)');
+        expect(text).toContain('4.00% chance to gather three times (x1.08 on average)');
         expect(text).toContain('+20.00% gather');
     });
 

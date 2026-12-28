@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Abundance in luck figures
+
+When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
+
 ### Route tab in the Combat Sim
 
 Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
