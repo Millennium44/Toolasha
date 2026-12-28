@@ -14,6 +14,10 @@ While the game's price ranges are off, a new sell listing could open far above e
 
 The Loot & XP Log entry in the sidebar now shows about how many runs have finished or started since you last opened it, turning orange from 15. The game keeps only the last 20, so open the log before the older ones are gone. Runs you cancel before their first action finishes are not counted.
 
+### Item tooltips say when an alchemy profit uses an estimated price
+
+When an output has no usable sell price, Decompose and Transmute profits in the item tooltip now name it and the price counted, so a huge figure resting on one odd listing is easy to spot.
+
 <!-- shipped in 3.107.0 -->
 
 ### Prices stay right while the game's price ranges are off

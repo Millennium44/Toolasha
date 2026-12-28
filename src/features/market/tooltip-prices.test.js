@@ -3613,6 +3613,93 @@ describe('buildDetailedProfitDisplay upgrade item with no quote', () => {
     });
 });
 
+describe('estimated output prices on an alchemy row', () => {
+    const drop = (itemHrid, price, revenuePerHour) => ({ itemHrid, price, revenuePerHour });
+    const transmute = (overrides = {}) => ({
+        actionType: 'transmute',
+        itemHrid: '/items/cheese_sword',
+        enhancementLevel: 0,
+        actionsPerHour: 100,
+        requirementCosts: [{ itemHrid: '/items/cheese_sword', count: 1, price: 50 }],
+        catalystCostPerHour: 0,
+        totalTeaCostPerHour: 0,
+        profitPerAction: 1_700,
+        profitPerHour: 41_600_000,
+        dropRevenues: [drop('/items/vampirism', 430_000, 1000), drop('/items/frenzy', 1_500, 500)],
+        estimatedOutputs: ['/items/vampirism'],
+        ...overrides,
+    });
+    const blockFor = async () => {
+        const el = itemTooltip('Cheese Sword');
+        await tooltipPrices.injectMultiActionProfitDisplay(el, '/items/cheese_sword', 0);
+        return el.querySelector('.market-multi-action-injected');
+    };
+    const noteOf = (block) => [...block.querySelectorAll('div[title]')].find((d) => /^Estimated/.test(d.textContent));
+
+    test('names the estimated output with the price counted, under its row', async () => {
+        alchemyState.profits = { transmute: transmute() };
+        const note = noteOf(await blockFor());
+        expect(note.textContent).toBe('Estimated price: Vampirism ~430.0K');
+        expect(note.title).toContain('Vampirism');
+        expect(note.title).toContain('may not be reached');
+        expect(note.previousElementSibling.textContent).toContain('Transmute: 41.6M/hr');
+    });
+
+    test('no note without estimated outputs, or without the field', async () => {
+        for (const estimatedOutputs of [[], undefined]) {
+            alchemyState.profits = { transmute: transmute({ estimatedOutputs }) };
+            expect((await blockFor()).textContent).not.toContain('Estimated');
+        }
+    });
+
+    test('an assumed cape is left to its own note, and an output with no price is named alone', async () => {
+        const cape = '/items/gatherer_cape';
+        const assumedCapes = [{ itemHrid: cape, enhancementLevel: 0, value: 500_000, partial: false }];
+        alchemyState.profits = { transmute: transmute({ estimatedOutputs: [cape], assumedCapes }) };
+        expect((await blockFor()).textContent).not.toContain('Estimated price');
+        alchemyState.profits = {
+            transmute: transmute({ estimatedOutputs: [cape, '/items/puncture'], assumedCapes }),
+        };
+        expect(noteOf(await blockFor()).textContent).toBe('Estimated price: Puncture');
+    });
+
+    test('names each output once, the three adding most revenue first, and all of them in the hover', async () => {
+        const hrids = ['/items/apple', '/items/cheese', '/items/frenzy', '/items/puncture', '/items/vampirism'];
+        alchemyState.profits = {
+            transmute: transmute({
+                dropRevenues: hrids.map((hrid, i) => drop(hrid, 100 + i, i * 10)),
+                estimatedOutputs: [...hrids, ...hrids],
+            }),
+        };
+        const note = noteOf(await blockFor());
+        expect(note.textContent).toBe('Estimated price: Vampirism ~104, Puncture ~103, Frenzy ~102, +2 more');
+        expect(note.title).toContain(': Vampirism, Puncture, Frenzy, Cheese, Apple');
+    });
+
+    test('shows on a losing row and beside the unpriced mark', async () => {
+        alchemyState.profits = { transmute: transmute({ profitPerHour: -500 }) };
+        expect(noteOf(await blockFor())).toBeDefined();
+        alchemyState.profits = { transmute: transmute({ unpricedOutputs: ['/items/cheese'] }) };
+        const block = await blockFor();
+        expect(block.textContent).toContain('(unpriced output)');
+        expect(noteOf(block)).toBeDefined();
+    });
+
+    test('the Retransmute row gets no note of its own and stays as it was', async () => {
+        settings.retransmute = true;
+        retState.result = { status: 'ok', adjustedPerHour: 6000, plainPerHour: 4000, differs: true, partial: false };
+        const retransmuteRow = (block) =>
+            [...block.querySelectorAll('div[title]')].find((d) => d.textContent.startsWith('• Retransmute'));
+        alchemyState.profits = { transmute: transmute({ estimatedOutputs: [] }) };
+        const before = retransmuteRow(await blockFor()).outerHTML;
+        alchemyState.profits = { transmute: transmute() };
+        const block = await blockFor();
+        expect(retransmuteRow(block).outerHTML).toBe(before);
+        expect(block.textContent.match(/Estimated price:/g)).toHaveLength(1);
+        expect(noteOf(block).nextElementSibling).toBe(retransmuteRow(block));
+    });
+});
+
 describe('refined cape transmute line', () => {
     const CAPE = '/items/gatherer_cape_refined';
     // The calculator's transmute result for a refined cape valued by its stones: 100 shards at 1,000

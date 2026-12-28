@@ -312,6 +312,40 @@ function calculatorHintHTML(itemHrid) {
     );
 }
 
+/** Most estimated outputs a note names before summarizing the rest */
+const ESTIMATED_PRICE_NAMES = 3;
+
+/**
+ * The note under an alchemy row whose figure counts some output at an estimate, not at a market order. Assumed
+ * capes are left out: they have their own note.
+ * @param {Object} profit - A calculator result shown on the tooltip
+ * @param {(hrid: string) => string} nameOf
+ * @returns {{text: string, title: string}|null} Unescaped text and hover; null when nothing is estimated
+ */
+export function estimatedPriceNote(profit, nameOf) {
+    const capes = new Set((profit.assumedCapes || []).map((entry) => entry.itemHrid));
+    const drops = profit.dropRevenues || [];
+    const revenueOf = (hrid) =>
+        drops.reduce((sum, drop) => (drop.itemHrid === hrid ? sum + (drop.revenuePerHour || 0) : sum), 0);
+    const hrids = [...new Set(profit.estimatedOutputs || [])]
+        .filter((hrid) => !capes.has(hrid))
+        .sort((a, b) => revenueOf(b) - revenueOf(a));
+    if (hrids.length === 0) return null;
+
+    const named = hrids.slice(0, ESTIMATED_PRICE_NAMES).map((hrid) => {
+        const price = drops.find((drop) => drop.itemHrid === hrid)?.price;
+        return price > 0 ? `${nameOf(hrid)} ~${formatKMB(price)}` : nameOf(hrid);
+    });
+    const rest = hrids.length - named.length;
+    if (rest > 0) named.push(`+${rest} more`);
+    return {
+        text: `Estimated price: ${named.join(', ')}`,
+        title:
+            'No usable market order (none, or one far from the usual price), so a usual or official value stands ' +
+            `in and the profit may not be reached: ${hrids.map(nameOf).join(', ')}`,
+    };
+}
+
 /**
  * The dim notes under an alchemy row that values untradable capes at an assumption: the cape being
  * transmuted, and a count of the other capes the row values the same way.
@@ -2998,6 +3032,11 @@ class TooltipPrices {
             }
 
             html += '</div>';
+
+            const estimate = estimatedPriceNote(profit, (hrid) => dataManager.getItemDetails(hrid)?.name || hrid);
+            if (estimate) {
+                html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
+            }
 
             if (retransmute && profit.actionType === 'transmute') {
                 const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
