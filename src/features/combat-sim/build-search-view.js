@@ -32,6 +32,7 @@ import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { createTalismanOwnership, talismanChanges, talismanSharedWith } from './build-moves-talismans.js';
 import { bookOf, booksPrice, buildMoves, listedPrice } from './build-moves.js';
 import { BUILD_SEARCH_SIZES, bestSingleRow, runBuildSearch, todaysPlanStart } from './build-search-runner.js';
+import { EXTRAS_SHARE } from './build-search.js';
 import {
     buildGameDataPayload,
     buildPlayerDTO,
@@ -327,8 +328,15 @@ export function answerLines(record, stale = []) {
     if (record.talismansSearched) {
         const belts = record.mode === 'budget' ? 'belts you have or the market lists' : 'belts you have';
         add('note', `Tried: ${belts}, and the talismans you have. No talisman is rerolled or bought.`);
+        if (record.leftOut > 0) {
+            const many = record.leftOut === 1 ? 'change was' : 'changes were';
+            add('note', `${record.leftOut.toLocaleString()} talisman and belt ${many} left out: there was no time.`);
+        }
         add('note', 'Your house rooms and shrines are taken as they are.');
     } else {
+        if (record.extrasStopped) {
+            add('note', 'Stopped before your talismans and belts were tried. The answer above was already checked.');
+        }
         add('note', 'Your belt, talismans, house rooms and shrines are taken as they are.');
     }
     return lines;
@@ -435,6 +443,8 @@ export function isKeptAnswer(record, data) {
             isList(record.bought, (line) => isText(line?.hrid) && Number.isFinite(line.coins)) &&
             isList(record.unpricedDrops) &&
             isList(record.estimatedCosts) &&
+            // Absent from an answer kept before these were told apart
+            (record.leftOut === undefined || Number.isFinite(record.leftOut)) &&
             Boolean(record.stamp) &&
             typeof record.stamp === 'object' &&
             isBuild(record.base, data) &&
@@ -1155,20 +1165,25 @@ export class BestBuildSection {
         /** One simulation of the final check for each build, to tell later what its figures were priced at */
         const checked = new Map();
         const most = BUILD_SEARCH_SIZES[size].hours;
+        const extra = ledger.extraMoves.length ? Math.floor(most * EXTRAS_SHARE) : 0;
         let stage = 'search';
         let hours = 0;
         const progress = () => {
             if (!current()) return;
             const done = Math.round(hours).toLocaleString();
-            this._showProgress(
-                stage === 'search'
-                    ? `Searching: ${done} of up to ${most.toLocaleString()} h simulated`
-                    : `Checking the result: ${done} h simulated`
-            );
+            const then = extra ? `, then up to ${extra.toLocaleString()} h on talismans and belts` : '';
+            const texts = {
+                search: `Searching: ${done} of up to ${most.toLocaleString()} h simulated${then}`,
+                verify: `Checking the result: ${done} h simulated`,
+                extras: `Trying talismans and belts: ${done} of up to ${extra.toLocaleString()} h simulated`,
+            };
+            this._showProgress(texts[stage]);
         };
         const run = await runBuildSearch({
             base,
             moves: ledger.moves,
+            extraMoves: ledger.extraMoves,
+            guess: ledger.guess,
             costOf: ledger.costOf,
             budget,
             single: starts.single,
@@ -1235,7 +1250,9 @@ export class BestBuildSection {
             unpricedDrops: run.unpricedDrops,
             estimatedCosts: run.estimatedCosts,
             bought,
-            talismansSearched: ledger.talismansSearched,
+            talismansSearched: Boolean(run.extras && !run.extras.stopped),
+            leftOut: run.extras?.leftOut || 0,
+            extrasStopped: Boolean(run.extras?.stopped),
             talismanSharedWith: talismanSharedWith(
                 base,
                 run.build,

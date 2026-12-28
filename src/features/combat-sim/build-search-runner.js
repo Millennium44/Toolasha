@@ -23,7 +23,7 @@ import {
     confirmUpgradeBudgetPlan,
     newlyEstimatedCosts,
 } from './upgrade-advisor.js';
-import { BUILD_SEARCH_LIMITS, provenBetter, searchBuild } from './build-search.js';
+import { BUILD_SEARCH_LIMITS, EXTRAS_SHARE, provenBetter, searchBuild, searchExtras } from './build-search.js';
 import { pairedDiff } from './trigger-tuning.js';
 import { classifyVerdict } from './verify-runner.js';
 import { concurrency, createLimiter } from './trigger-optimizer.js';
@@ -266,9 +266,12 @@ function confirmedOver(a, b) {
  * @param {'quick'|'standard'|'thorough'} [params.size='standard']
  * @param {Object} [params.limits] - Over the size's: see `BUILD_SEARCH_LIMITS`
  * @param {Function} [params.search] - The core, `searchBuild`
+ * @param {Array<Object>} [params.extraMoves] - From `buildMoves`: tried once the answer below is settled, from the
+ *   build it shows, and taken only when confirmed over it on the same verify seeds. None, and nothing is simulated
+ * @param {(build: Object, objective: string) => number} [params.guess] - From `buildMoves`: which to try first
  * @param {Object} [params.verify] - `{seeds, hours, firstSeed}` over `BUILD_VERIFY`
  * @param {AbortSignal|null} [params.signal]
- * @param {Function} [params.onProgress] - Called with `{stage: 'search'|'verify'}`
+ * @param {Function} [params.onProgress] - Called with `{stage: 'search'|'verify'|'extras'}`
  * @returns {Promise<BuildSearchRun>} Never rejects because of a sim, a move or a stop
  *
  * @typedef {Object} BuildSearchRun
@@ -293,6 +296,8 @@ function confirmedOver(a, b) {
  * @property {string|null} stoppedBy - The core's
  * @property {number} simHours - The search's; the verify is on top
  * @property {number} verifyHours
+ * @property {{leftOut: number, stopped: boolean}|null} extras - What became of `extraMoves`: null when there were none
+ *   or the answer never got as far; `stopped` when a stop cut them short, and the answer is the one settled before
  */
 export async function runBuildSearch(params) {
     const {
@@ -306,6 +311,9 @@ export async function runBuildSearch(params) {
         limits = {},
         objective = 'xp',
         search = searchBuild,
+        extraMoves = [],
+        extraSearch = searchExtras,
+        guess,
         verify = {},
         onProgress,
     } = params;
@@ -342,6 +350,7 @@ export async function runBuildSearch(params) {
         stoppedBy: null,
         simHours: 0,
         verifyHours: 0,
+        extras: null,
     };
     const finish = (ending) => ({ ...answer, ending });
 
@@ -444,8 +453,52 @@ export async function runBuildSearch(params) {
         answer.ending = 'unmeasured';
     }
 
-    answer.diesMore = result.deaths > worn.deaths;
-    answer.unpricedDrops = result.unpriced;
-    answer.estimatedCosts = newlyEstimatedCosts(worn.metrics, result.metrics);
+    const judged = (shownResult) => {
+        answer.diesMore = shownResult.deaths > worn.deaths;
+        answer.unpricedDrops = shownResult.unpriced;
+        answer.estimatedCosts = newlyEstimatedCosts(worn.metrics, shownResult.metrics);
+    };
+    judged(result);
+    if (!extraMoves.length) return { ...answer };
+
+    // The answer above is complete and stays unless the build found now is confirmed over it
+    onProgress?.({ stage: 'extras' });
+    const more = await extraSearch({
+        start: answer.build,
+        moves: extraMoves,
+        guess: guess ? (build) => guess(build, objective) : undefined,
+        measure,
+        costOf,
+        budget,
+        limits: {
+            hours: Math.floor(searchLimits.hours * EXTRAS_SHARE),
+            // Clear of the search's seeds and of the verify's
+            seed: (searchLimits.seed ?? 1) + 2 * VERIFY_SEED_OFFSET,
+            minGain: searchLimits.minGain,
+        },
+        signal,
+    });
+    answer.simHours += more.simHours;
+    answer.extras = { leftOut: more.leftOut, stopped: more.stopped || signal.aborted };
+    if (answer.extras.stopped || !more.path.length) return { ...answer };
+
+    onProgress?.({ stage: 'verify' });
+    answer.verifyHours += seeds * hours;
+    const [found2] = await verifyBuilds({ builds: [more.build], metricsOf, objective, seeds, hours, firstSeed });
+    if (signal.aborted) {
+        answer.extras.stopped = true;
+        return { ...answer };
+    }
+    // Over the build shown, and over today's plan where that is what the verify measured higher
+    if (!found2 || ![result, result === worn ? rival : result].every((other) => confirmedOver(found2, other))) {
+        return { ...answer };
+    }
+    answer.path = [...(answer.shown === 'search' ? answer.path : []), ...more.path];
+    answer.shown = 'search';
+    answer.ending = 'better';
+    answer.build = structuredClone(more.build);
+    answer.candidate = structuredClone(more.build);
+    answer.figures.search = figure(found2, more.build);
+    judged(found2);
     return { ...answer };
 }

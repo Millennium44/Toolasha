@@ -44,7 +44,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({ reservedElsewhere: () 
 const { buildMoves } = await import('./build-moves.js');
 const { createTalismanOwnership, talismanChanges, talismanSharedWith, tidyTalismans } =
     await import('./build-moves-talismans.js');
-const { searchBuild } = await import('./build-search.js');
+const { searchBuild, searchExtras } = await import('./build-search.js');
 const { COMBAT_MODIFIER_DETAILS } = await import('../../__fixtures__/talisman-combat-modifiers.js');
 
 const BELT = '/equipment_types/belt';
@@ -114,17 +114,21 @@ const build = (name, ...talismans) => ({
 });
 
 const make = (base, extra = {}) => buildMoves({ base, gameData, ...extra });
-const names = (ledger) => ledger.moves.map((move) => move.name).filter((name) => /talisman|^belt/.test(name));
+const all = (ledger) => [...ledger.moves, ...ledger.extraMoves];
+const names = (ledger) =>
+    all(ledger)
+        .map((move) => move.name)
+        .filter((name) => /talisman|^belt/.test(name));
 /** The move applied to a copy, or null when it does not fit */
 const run = (ledger, from, name) => {
-    const move = ledger.moves.find((entry) => entry.name === name);
+    const move = all(ledger).find((entry) => entry.name === name);
     if (!move) return null;
     const copy = structuredClone(from);
     return move.apply(copy) === false ? null : copy;
 };
 /** Every build one talisman or belt move from another */
 const reach = (ledger, from) =>
-    ledger.moves
+    all(ledger)
         .filter((move) => /talisman|^belt/.test(move.name))
         .map((move) => run(ledger, from, move.name))
         .filter(Boolean);
@@ -221,7 +225,7 @@ describe('a talisman is one piece', () => {
         world.inventory = [bag('one_belt'), bag('two_belt'), bag('three_belt')];
         const base = build('two_belt', slotted(1, A), slotted(2, low));
         const ledger = make(base);
-        const moves = ledger.moves.filter((move) => /talisman|^belt/.test(move.name));
+        const moves = all(ledger).filter((move) => /talisman|^belt/.test(move.name));
         const key = (t) => t.modifiers.map((m) => `${m.hrid}@${m.grade}`).join();
         const count = (list, sig) => list.filter((t) => key(t) === sig).length;
         let state = 7;
@@ -344,18 +348,24 @@ describe('the belt', () => {
         ]);
     });
 
-    test('talisman moves come after every other move, and the pairs after those', () => {
+    test('the belt and talismans are a list of their own, and the pairs close it', () => {
         world.talismans = [owns(A, 1), owns(B)];
         world.inventory = [bag('one_belt'), bag('two_belt')];
-        const fed = { ...build('one_belt', slotted(1, A)), drinks: [{ hrid: '/items/made_up_coffee' }] };
-        const all = make(fed, {
-            inventory: [bag('one_belt'), bag('two_belt')],
-        }).moves.map((move) => move.name);
-        const first = all.findIndex((name) => name.includes('talisman'));
-        expect(first).toBeGreaterThan(0);
-        expect(all.slice(first).every((name) => name.includes('talisman'))).toBe(true);
-        const firstPair = all.findIndex((name) => name.includes('&talisman_'));
-        expect(all.slice(firstPair).every((name) => name.includes('&talisman_'))).toBe(true);
+        const ledger = make(build('one_belt', slotted(1, A)));
+        expect(ledger.moves.map((move) => move.name).filter((name) => /talisman|belt/.test(name))).toEqual([]);
+        const extras = ledger.extraMoves.map((move) => move.name);
+        expect(extras).toContain('belt=two_belt+0');
+        const firstPair = extras.findIndex((name) => name.includes('&talisman_'));
+        expect(firstPair).toBeGreaterThan(0);
+        expect(extras.slice(firstPair).every((name) => name.includes('&talisman_'))).toBe(true);
+    });
+
+    test('nothing to try when every talisman is slotted and there is no other belt', () => {
+        world.talismans = [owns(A, 1)];
+        world.inventory = [];
+        expect(make(build('one_belt', slotted(1, A))).extraMoves).toEqual([]);
+        world.talismans = [owns(A, 1), owns(B)];
+        expect(make(build('one_belt', slotted(1, A))).extraMoves.length).toBeGreaterThan(0);
     });
 
     test('a bigger belt comes with a talisman for its new slot, once', () => {
@@ -405,9 +415,68 @@ describe('the search finds a pair neither half of which helps', () => {
             const b = dto.talismans.some((t) => t.slotIndex === 2 && t.modifiers[0].hrid === B[0].hrid);
             return 1000 + (two && b ? 100 : 0) + (seed % 3) / 1000;
         };
-        const found = await searchBuild({ base, moves: ledger.moves, costOf: ledger.costOf, measure });
+        const found = await searchExtras({
+            start: base,
+            moves: ledger.extraMoves,
+            guess: (dto) => ledger.guess(dto, 'xp'),
+            costOf: ledger.costOf,
+            measure,
+            limits: { hours: 450, seed: 1 },
+        });
         expect(wornIn(found.build)).toBe('1:ability_damage 2:critical_damage');
-        expect(found.keptFrom).toBe('search');
+        expect(found.simHours).toBeLessThanOrEqual(450);
+        expect(found.leftOut).toBe(0);
+    });
+
+    test('the search before it is the same with a bag of talismans and belts as without', async () => {
+        const base = {
+            ...build('one_belt', slotted(1, A)),
+            drinks: [{ hrid: '/items/made_up_coffee' }],
+        };
+        const run = async (talismans, inventory) => {
+            world.talismans = talismans;
+            world.inventory = inventory;
+            const ledger = make(base);
+            const asked = [];
+            const measure = async (dto, hours, seed) => {
+                asked.push([JSON.stringify(dto), hours, seed]);
+                return 1000 + (dto.drinks[0] ? 0 : 50) + (dto.equipment[BELT] ? 0 : 1);
+            };
+            const found = await searchBuild({ base, moves: ledger.moves, costOf: ledger.costOf, measure });
+            return { asked, found, names: ledger.moves.map((move) => move.name) };
+        };
+        const without = await run([], []);
+        const withThem = await run(
+            [owns(A, 1), owns(B), owns(C)],
+            [bag('one_belt'), bag('two_belt'), bag('three_belt')]
+        );
+        expect(without.asked.length).toBeGreaterThan(0);
+        expect(withThem).toEqual(without);
+    });
+
+    test('what does not fit the hours is left out, best guess first', async () => {
+        const many = ['ability_damage', 'critical_damage', 'armor', 'ability_haste', 'auto_attack_damage'];
+        world.talismans = many.flatMap((name) => [1, 2, 3, 4, 5, 6].map((grade) => owns([line(name, grade)])));
+        const base = build('three_belt');
+        const ledger = make(base);
+        const seen = [];
+        const found = await searchExtras({
+            start: base,
+            moves: ledger.extraMoves,
+            guess: (dto) => ledger.guess(dto, 'xp'),
+            costOf: ledger.costOf,
+            measure: async (dto) => {
+                seen.push(dto.talismans);
+                return 1000;
+            },
+            limits: { hours: 200, seed: 1 },
+        });
+        // 200 h less the 128 of a check: 18 runs of 4 h, one of them the start's, of 30 talismans for slot 1
+        expect(found.leftOut).toBe(30 - 17);
+        expect(found.simHours).toBeLessThanOrEqual(200);
+        expect(found.path).toEqual([]);
+        // Armor is defensive: a quarter of what its grade counts elsewhere, so it is not among the first
+        expect(seen.slice(1).some((list) => list[0].modifiers[0].hrid.endsWith('armor'))).toBe(false);
     });
 });
 

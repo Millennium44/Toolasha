@@ -1854,6 +1854,49 @@ describe('talismans', () => {
         expect(fought[0].gameData.talismansEnabled).toBe(true);
     });
 
+    test('progress covers the talisman step, and Stop during it keeps the answer checked before', async () => {
+        const run = io.simulate;
+        const held = [];
+        const progress = [];
+        let holding = true;
+        io.simulate = async (params, onProgress, options) => {
+            progress.push(q('[data-progress]').textContent);
+            const moved = params.playerDTOs[0].talismans?.[0]?.modifiers[0].hrid === B.hrid;
+            if (holding && moved) await new Promise((resolve) => held.push(resolve));
+            return run(params, onProgress, options);
+        };
+        await openPanel();
+        setBudget('', 'xp');
+        press('search');
+        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        expect(progress.some((text) => /of up to 6,000 h simulated, then up to 900 h on talismans/.test(text))).toBe(
+            true
+        );
+        expect(progress.some((text) => /^Trying talismans and belts: \d+ of up to 900 h/.test(text))).toBe(true);
+        press('stop');
+        holding = false;
+        held.forEach((resolve) => resolve());
+        await finished();
+        expect(line('verdict')).not.toBeNull();
+        expect(lines('change')).toEqual([]);
+        expect(lines('note')).toEqual([
+            'Stopped before your talismans and belts were tried. The answer above was already checked.',
+            OLD_NOTE,
+        ]);
+    });
+
+    test('the card says how many changes were left out, and an answer without the count still reads', async () => {
+        await searched();
+        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
+        expect(record.leftOut).toBe(0);
+        const { leftOut: _leftOut, extrasStopped: _stopped, ...older } = record;
+        expect(isKeptAnswer(older, CLIENT)).toBe(true);
+        expect(answerLines({ ...record, leftOut: 12 }).map(({ text }) => text)).toContain(
+            '12 talisman and belt changes were left out: there was no time.'
+        );
+    });
+
     test('a kept answer says when the talisman it uses is gone, and is kept where version 2 will not read it', async () => {
         await searched();
         await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));

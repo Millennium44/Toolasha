@@ -16,7 +16,12 @@
  * @module build-moves-talismans
  */
 
-import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
+import {
+    getBeltSlotCount,
+    getTalismanPower,
+    isSpecialModifierDetail,
+    scaleTalismanModifier,
+} from '../../utils/talisman-bonuses.js';
 import { lineSignature, linesText, ownedCombatTalismans } from './talisman-upgrade-candidates.js';
 
 const BELT = '/equipment_types/belt';
@@ -146,6 +151,68 @@ function put(build, record, slots, ownership) {
     if (!idle) return null;
     const moved = [...rest.filter((t) => t !== idle), record];
     return ownership.covers(moved) ? moved : null;
+}
+
+/** Whether the character has a combat talisman the build does not already hold */
+export function hasUnused(startTalismans, pieces, ownership) {
+    const held = lined(startTalismans);
+    return [...pieces.values()].some((modifiers) =>
+        ownership.covers([...held, { slotIndex: held.length + 100, modifiers }])
+    );
+}
+
+/** Lines of one of these stats count for little: they do not speed a fight up */
+const DEFENSIVE = /(Armor|Evasion|Resistance|Threat|Tenacity|Hitpoints|Manapoints|Regen|Leech|Steal|DamageTaken)$/;
+const STYLES = { ranged: ['ranged'], magic: ['magic'], stab: ['stab', 'melee'], slash: ['slash', 'melee'] };
+STYLES.smash = ['smash', 'melee'];
+
+/**
+ * A guess at what the talismans a build wears are worth, to choose which changes to simulate first when not all of
+ * them fit. It decides no answer: only sims do. Each active line counts its share of the line's best grade, times the
+ * belt's power; a line for another combat style counts nothing, a defensive one a quarter, an experience one only
+ * when experience is what is searched for. A Special line counts once.
+ *
+ * @param {Object} gameData
+ * @param {string} style - `getPlayerCombatStyle`
+ * @returns {(build: Object, objective: 'xp'|'profit') => number}
+ */
+export function createTalismanGuess(gameData, style) {
+    const map = gameData?.talismanModifierDetailMap || {};
+    const own = STYLES[style] || [];
+    const weigh = (key, objective) => {
+        const named = /^(stab|slash|smash|melee|ranged|magic)(?=[A-Z])/.exec(
+            key.charAt(0).toLowerCase() + key.slice(1)
+        );
+        if (named && own.length && !own.includes(named[1])) return 0;
+        if (/Experience$/.test(key)) return objective === 'xp' ? 1 : 0;
+        return DEFENSIVE.test(key) ? 0.25 : 1;
+    };
+    return (build, objective) => {
+        const slots = beltSlotsOf(build, gameData);
+        if (!slots) return 0;
+        const belt = build.equipment[BELT];
+        const power = getTalismanPower(
+            { itemHrid: belt.hrid, enhancementLevel: belt.enhancementLevel || 0 },
+            gameData.itemDetailMap,
+            gameData.enhancementLevelTotalBonusMultiplierTable
+        );
+        const specials = new Map();
+        let total = 0;
+        for (const { slotIndex, modifiers } of lined(build.talismans)) {
+            if (slotIndex > slots) continue;
+            for (const modifier of modifiers) {
+                const scaled = scaleTalismanModifier(modifier, map, power);
+                const best = map[modifier.hrid]?.gradeValues?.at(-1);
+                if (!scaled || !best) continue;
+                const key = scaled.detail.keys?.[0] || '';
+                const worth = (weigh(key, objective) * Math.abs(scaled.value)) / Math.abs(best);
+                if (isSpecialModifierDetail(scaled.detail)) {
+                    specials.set(modifier.hrid, Math.max(worth, specials.get(modifier.hrid) || 0));
+                } else total += worth;
+            }
+        }
+        return [...specials.values()].reduce((sum, worth) => sum + worth, total);
+    };
 }
 
 /**

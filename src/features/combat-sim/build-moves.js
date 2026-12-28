@@ -56,7 +56,14 @@ import {
     moveAbilitySlot,
     zeroCooldownAbilities,
 } from './ability-order.js';
-import { addTalismanMoves, createTalismanOwnership, movablePieces, tidyTalismans } from './build-moves-talismans.js';
+import {
+    addTalismanMoves,
+    createTalismanGuess,
+    createTalismanOwnership,
+    hasUnused,
+    movablePieces,
+    tidyTalismans,
+} from './build-moves-talismans.js';
 import { buildBuffDrinkPools, buildConsumablePools, restoreSignature } from './food-optimizer.js';
 import { heldCopies, isSelfEnhancedItem } from './self-enhance-ladder.js';
 import { beltRequirement } from '../talismans/try-belt.js';
@@ -259,10 +266,11 @@ const castOrder = (abilities) =>
  *   (never the one being searched): a spare copy one of them wears is not free
  * @param {boolean} [params.isSelf=true] - False for a build that is not the live character's: nothing is owned
  * @param {Array<Object>} [params.talismans] - Talismans owned; the live character's when omitted
- * @returns {{moves: Array<Object>, costOf: (build: Object) => number, explainCost: (build: Object) => Object,
+ * @returns {{moves: Array<Object>, extraMoves: Array<Object>, guess: Function, costOf: (build: Object) => number, explainCost: (build: Object) => Object,
  *   dropped: string[], talismansSearched: boolean, mayWear: (build: Object) => boolean}} `dropped` names the gear moves the drop rule left out;
  *   `talismansSearched` says whether the belt and talismans are part of the moves; `mayWear` whether the character's
- *   levels allow the belt a build puts on
+ *   levels allow the belt a build puts on. `moves` is the climb's list; `extraMoves` holds the belt and talisman
+ *   changes tried after it, and `guess(build, objective)` ranks them before any is simulated
  */
 export function buildMoves({
     base,
@@ -475,10 +483,20 @@ export function buildMoves({
         isSelf,
     }).filter((row) => GEAR_ROW_TYPES.has(row.type));
 
+    const beltHrids = new Set();
+    /** The moves tried after the climb, from the build it arrives at: belts and talismans */
+    const extras = new Map();
+    const addExtra = (name, key, apply) => {
+        if (!extras.has(name)) extras.set(name, { name, key, apply });
+    };
     /** slot → item hrids the advisor's rows name or the character holds; the pair moves use only these */
     const targets = new Map();
     const target = (slot, hrid, into = targets) => {
-        if (slot === BELT && !talismansSearched) return;
+        // Belts are no move of the climb: they are tried after it, with the talismans (`extraMoves`)
+        if (slot === BELT) {
+            if (talismansSearched) beltHrids.add(hrid);
+            return;
+        }
         if (!into.has(slot)) into.set(slot, new Set());
         into.get(slot).add(hrid);
     };
@@ -537,13 +555,13 @@ export function buildMoves({
     const dropped = [];
     /** The belt moves, for the pairs with a talisman */
     const belts = [];
-    /** A gear change, then what the search put into slots a new belt does not have is taken out */
-    const wearTidy = (build, slot, worn_) => {
+    /** A belt change, then what was put into slots the new belt does not have is taken out */
+    const wearTidy = (build, worn_) => {
         if (!wear(build, worn_, gameData)) return false;
-        if (slot === BELT) tidyTalismans(build, start, gameData);
+        tidyTalismans(build, start, gameData);
         return true;
     };
-    for (const [slot, hrids] of singles) {
+    for (const [slot, hrids] of [...singles, ...(beltHrids.size ? [[BELT, beltHrids]] : [])]) {
         // An off hand beside a two-hander, and a main hand without one, only come as a pair
         if (twoHanded && (slot === MAIN_HAND || slot === OFF_HAND)) continue;
         const options = [...hrids].flatMap((hrid) =>
@@ -566,12 +584,14 @@ export function buildMoves({
                 continue;
             }
             const piece = { hrid, enhancementLevel: level };
-            add(name, HAND_SLOTS.has(slot) ? WEAPON_KEY : short(slot), (build) =>
-                wearTidy(build, slot, [[slot, piece]])
-            );
             if (slot === BELT) {
+                addExtra(name, short(slot), (build) => wearTidy(build, [[slot, piece]]));
                 belts.push({ name, hrid, wear: (build) => wear(build, [[slot, piece]], gameData) });
+                continue;
             }
+            add(name, HAND_SLOTS.has(slot) ? WEAPON_KEY : short(slot), (build) =>
+                wear(build, [[slot, piece]], gameData)
+            );
         }
     }
     if (twoHanded) {
@@ -595,7 +615,7 @@ export function buildMoves({
     }
     // Back to what the start wears, so a search can give up a dear piece
     for (const [slot, worn] of Object.entries(start.equipment)) {
-        if (!worn?.hrid || (slot === BELT && !talismansSearched)) continue;
+        if (!worn?.hrid || slot === BELT) continue;
         const pieces = [[slot, { hrid: worn.hrid, enhancementLevel: levelOf(worn) }]];
         // Beside a two-hander the off hand only goes back together with the main hand
         const main = slot === OFF_HAND ? start.equipment[MAIN_HAND] : null;
@@ -603,7 +623,7 @@ export function buildMoves({
             ? [...pieces, [MAIN_HAND, { hrid: main.hrid, enhancementLevel: levelOf(main) }]]
             : pieces;
         add(`${short(slot)}=worn`, HAND_SLOTS.has(slot) ? WEAPON_KEY : short(slot), (build) =>
-            wearTidy(build, slot, build.equipment?.[TWO_HAND]?.hrid ? both : pieces)
+            wear(build, build.equipment?.[TWO_HAND]?.hrid ? both : pieces, gameData)
         );
     }
 
@@ -614,9 +634,24 @@ export function buildMoves({
             if (!build.equipment?.[slot]?.hrid) return false;
             delete build.equipment[slot];
             if (slot === POUCH) dropBeyondPouch(build, gameData);
-            if (slot === BELT) tidyTalismans(build, start, gameData);
             return true;
         });
+    }
+
+    // Back to the start's belt, or to none
+    if (talismansSearched) {
+        const worn = start.equipment[BELT];
+        if (worn?.hrid) {
+            const piece = { hrid: worn.hrid, enhancementLevel: levelOf(worn) };
+            addExtra(`${short(BELT)}=worn`, short(BELT), (build) => wearTidy(build, [[BELT, piece]]));
+        } else if (belts.length) {
+            addExtra(`${short(BELT)}=none`, short(BELT), (build) => {
+                if (!build.equipment?.[BELT]?.hrid) return false;
+                delete build.equipment[BELT];
+                tidyTalismans(build, start, gameData);
+                return true;
+            });
+        }
     }
 
     // ---- Abilities ----
@@ -841,9 +876,18 @@ export function buildMoves({
 
     // ---- Talismans ----
 
-    // Last, and their pairs after them: a short search screens the front of the list, and gear, abilities, food and
-    // coffee must not lose their place to a large talisman collection
-    if (talismansSearched) addTalismanMoves({ start, gameData, pieces, ownership, belts, add });
+    if (talismansSearched) addTalismanMoves({ start, gameData, pieces, ownership, belts, add: addExtra });
+    // With every talisman already slotted and no belt to change to, nothing here can do anything
+    const extraMoves = talismansSearched && (belts.length || hasUnused(start.talismans, pieces, ownership));
 
-    return { moves: [...moves.values()], costOf, explainCost, dropped, talismansSearched, mayWear };
+    return {
+        moves: [...moves.values()],
+        extraMoves: extraMoves ? [...extras.values()] : [],
+        guess: createTalismanGuess(gameData, getPlayerCombatStyle(start, gameData)),
+        costOf,
+        explainCost,
+        dropped,
+        talismansSearched,
+        mayWear,
+    };
 }

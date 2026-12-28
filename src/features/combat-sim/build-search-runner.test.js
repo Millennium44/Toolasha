@@ -361,3 +361,57 @@ describe('runBuildSearch', () => {
         }
     });
 });
+
+describe('the changes tried after the search', () => {
+    const extra = [to('talisman')];
+    const settled = () => answering(build('found'));
+
+    test('one confirmed over the answer replaces it, on the same verify seeds', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 }, talisman: { xp: 300 } });
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled() }));
+        expect(run).toMatchObject({ ending: 'better', shown: 'search', path: ['step', 'talisman'] });
+        expect(run.build.id).toBe('talisman');
+        expect(run.figures.search.figure).toBeCloseTo(300, 0);
+        expect(run.extras).toEqual({ leftOut: 0, stopped: false });
+        const seeds = (id) => world.calls.filter((c) => c.id === id && c.hours === 50).map((c) => c.seed);
+        expect(seeds('talisman')).toEqual(seeds('found'));
+        // Its own search hours, apart from the verify's
+        expect(run.simHours).toBeGreaterThan(10);
+        expect(run.simHours).toBeLessThanOrEqual(10 + 450);
+    });
+
+    test('one the verify does not confirm leaves the answer exactly as it was', async () => {
+        // Better on the search's seeds, not on the verify's
+        world.figures = (dto, seed) => {
+            const verify = seed > 1_000_000 && seed < 2_000_000;
+            const xp = { worn: 100, found: 200, talisman: verify ? 200 : 300 }[dto.id];
+            return { xp: xp + (seed % 7) / 10 };
+        };
+        const alone = await runBuildSearch(params({ search: settled() }));
+        const run = await runBuildSearch(params({ extraMoves: extra, search: settled() }));
+        const rest = ({ extras: _extras, simHours: _sim, verifyHours: _verify, ...answer }) => answer;
+        expect(rest(run)).toEqual(rest(alone));
+        expect(run.verifyHours).toBe(alone.verifyHours + 400);
+    });
+
+    test('a stop during them keeps the answer', async () => {
+        const controller = new AbortController();
+        world.figures = (dto, seed) => {
+            if (dto.id === 'talisman') controller.abort();
+            return { xp: (dto.id === 'found' ? 200 : 100) + (seed % 7) / 10 };
+        };
+        const run = await runBuildSearch(params({ signal: controller.signal, extraMoves: extra, search: settled() }));
+        expect(run).toMatchObject({ ending: 'better', shown: 'search', extras: { stopped: true } });
+        expect(run.build.id).toBe('found');
+    });
+
+    test('with none nothing more is simulated', async () => {
+        table({ worn: { xp: 100 }, found: { xp: 200 } });
+        const onProgress = vi.fn();
+        const extraSearch = vi.fn();
+        const run = await runBuildSearch(params({ search: settled(), extraMoves: [], extraSearch, onProgress }));
+        expect(extraSearch).not.toHaveBeenCalled();
+        expect(onProgress.mock.calls.map(([at]) => at.stage)).toEqual(['search', 'verify']);
+        expect(run.extras).toBeNull();
+    });
+});
