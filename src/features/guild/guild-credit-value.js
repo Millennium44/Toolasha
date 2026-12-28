@@ -1569,7 +1569,7 @@ class GuildCreditValue {
 
         // Guild > Shop: a "⧉ Shrine planner" button beside the Guild Credits heading, opening the pop-out
         // Coming back to the shop also makes its tiles reachable: every open copy of the walker redraws, or a step
-        // blocked on "open Guild → Shop" (drawn while the marketplace was up) stays disabled
+        // drawn while another page was up keeps saying to open the Guild Shop first
         const unregisterShop = domObserver.onClass('GuildCreditValue-ShopPlanner', 'GuildPanel_shopTab', (el) => {
             this._mountShopPlannerButton(el);
             this._walker.rerender();
