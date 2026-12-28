@@ -276,6 +276,7 @@ vi.mock('./combat-sim-runner.js', () => ({
     },
     // The Stop buttons take the preempt-shaped path: they stop the run, not the
     // warm workers behind it
+    isSimulationInFlight: () => false,
     cancelActiveSimulations: () => {
         sim.cancelled++;
     },

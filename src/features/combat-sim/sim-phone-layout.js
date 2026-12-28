@@ -72,7 +72,10 @@ export const SIM_PHONE_CSS = `
             position: sticky; top: 0; z-index: 5; background: ${GAME_COLORS.background} !important;
             padding-bottom: 6px !important; box-sizing: border-box;
         }
-        /* Zone takes a line of its own (label + select); Tier, Hours and Simulate wrap onto the next */
+        /* The run queue's buttons are tap targets */
+        #mwi-csim-queue button { min-width: 34px !important; min-height: 34px !important; }
+        /* Zone takes a line of its own (label + select); Tier and Hours wrap onto the next, with Add to queue and
+           Simulate after them, or together on a line of their own when they do not fit */
         #mwi-csim-zone { flex: 1 1 calc(100% - 60px) !important; }
     }
 `;

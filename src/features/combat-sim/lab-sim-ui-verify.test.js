@@ -101,6 +101,7 @@ vi.mock('./combat-sim-adapter.js', () => ({
 }));
 vi.mock('./combat-sim-runner.js', () => ({
     runLabyrinthSimulation: async () => ({ labyAttemptCount: 100, encounters: 70, deaths: {}, simulatedTime: 1e9 }),
+    isSimulationInFlight: () => false,
     cancelActiveSimulations: () => {
         sim.cancelled++;
     },

@@ -166,6 +166,7 @@ vi.mock('./combat-sim-runner.js', () => ({
         const rate = sim.winRate(params.playerDTOs[0], params.monsterHrid);
         return { labyAttemptCount: 1000, encounters: Math.round(rate * 1000), deaths: {}, simulatedTime: 1e9 };
     },
+    isSimulationInFlight: () => false,
     cancelActiveSimulations: () => {
         sim.cancelled++;
     },

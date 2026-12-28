@@ -240,6 +240,15 @@ function releaseWorker(wrapper) {
 }
 
 /**
+ * Whether any chunk is in a worker right now, whoever started it. A batch of simulations is not seen between two of
+ * its chunks: the runner has no notion of one.
+ * @returns {boolean}
+ */
+export function isSimulationInFlight() {
+    return activeWorkers.length > 0;
+}
+
+/**
  * Terminate every idle worker. Runs in flight are untouched.
  */
 export function terminateIdleWorkers() {

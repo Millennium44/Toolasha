@@ -77,6 +77,7 @@ vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
     ...(await importOriginal()),
     runSimulation: (...args) => io.simulate(...args),
     getMaxWorkers: () => 2,
+    isSimulationInFlight: () => false,
     cancelActiveSimulations: () => {},
 }));
 vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({

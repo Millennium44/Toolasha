@@ -142,6 +142,10 @@ import { getBestiaryTarget, setBestiaryTarget, requestBestiary } from '../../uti
 import { getKeyCostInfo, getKeyUnitCost } from '../../utils/key-cost.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { capProfitRateCached, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
+import { highestOwnedEnhancements } from '../../utils/loadout-equipment.js';
+import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
+import { buildGrid, columnLabels, entryFigures, gridZones, missingPieces } from './loadout-grid.js';
+import { renderLoadoutGrid, renderLoadoutTicks } from './loadout-grid-view.js';
 import { scrollTokenRate, priceScrollRow, scrollGoldPerStep } from './scroll-pricing.js';
 import { MIRROR_ITEM_HRID, mirrorsToBuy } from '../../utils/mirror-route.js';
 import {
@@ -192,7 +196,7 @@ import {
     guildBuffMaxLevel,
     applyLoadoutSnapshotToDTO,
 } from './combat-sim-adapter.js';
-import { runSimulation, cancelActiveSimulations } from './combat-sim-runner.js';
+import { isSimulationInFlight, runSimulation, cancelActiveSimulations } from './combat-sim-runner.js';
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
 import { PartyFinderTab } from './party-finder-ui.js';
 import { CombatRouteTab } from './leveling-route-combat-ui.js';
@@ -334,6 +338,8 @@ import {
     triggerRunSignature,
 } from './trigger-result-cache.js';
 import { readHoursBox, resolveHours } from './sim-hours-input.js';
+import { RunQueue, QUEUE_CAP } from './run-queue.js';
+import { RunQueueView } from './run-queue-view.js';
 import storage from '../../core/storage.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { ladderScoreRows } from '../../utils/zone-score.js';
@@ -1075,6 +1081,14 @@ const ZONE_MAX_PARTY = 3;
 
 /** Largest party the game lets into a dungeon */
 const DUNGEON_MAX_PARTY = 5;
+
+/** Why Add to queue is off with a Sim All box ticked */
+const QUEUE_SINGLE_ZONE_ONLY = 'The queue takes single-zone runs only. Untick the Sim All boxes.';
+/** Runs the Results history keeps */
+const HISTORY_KEPT = 10;
+/** How a queue row names a task damage setting that is not off */
+const TASK_DAMAGE_WORDS = { perMonster: 'on task', everyFight: 'every fight' };
+const missingNoteText = (names) => `Missing: ${names.join(', ')} (open their profiles)`;
 
 /**
  * What the Max-tier Food checkbox promises, in one hover.
@@ -2451,6 +2465,14 @@ export function historyEntryPlayer(entry) {
  * zone against the whole loaded party in every dungeon, in one table.
  */
 export const SOLO_VS_PARTY_MODE = 'soloVsParty';
+/** Why the loadout ticks wait: the grid puts each loadout on the build the Configure tab loads */
+const GRID_WAITING_FOR_EDITOR = 'waiting for the Configure tab to load';
+
+/** What max-tier food swapped, in words */
+const foodSwapDetail = (swaps) =>
+    swaps?.length
+        ? swaps.map((swap) => `${swap.fromName} → ${swap.toName}`).join(', ')
+        : 'nothing to substitute — every food slot was already at the top of its kind';
 
 /**
  * `_allZonesMode` while two or three of Sim All Zones / Solo / Dungeons are
@@ -4944,6 +4966,27 @@ class CombatSimUI {
         this._comparisonBaseline = null; // index into _simHistory
         this._comparisonSlots = []; // array of _simHistory indices to compare
         this._activeDetailIndex = null; // which history entry's details are shown
+        // Never reset: a history entry's index moves as older runs fall off, its id does not
+        this._historySeq = 0;
+        // Setups frozen by Add to queue (session only). `_queueOwnerId` is whose they are
+        this._runQueue = new RunQueue({
+            // A queued start is unattended, so it also waits for simulations no press here would wait for
+            blockedReason: () =>
+                this._simStartBlock()?.reason ||
+                (isSimulationInFlight()
+                    ? 'Another simulation is running (Lab Sim, an analysis or a task estimate).'
+                    : null),
+            runEntry: (entry, onPercent) => this._runQueuedEntry(entry, onPercent),
+            isStale: () => !this._stillSameCharacter(this._queueOwnerId),
+            onChange: () => this._renderRunQueue(),
+            onProgress: (entry) => this._runQueueView?.progress(entry),
+        });
+        this._runQueueView = null;
+        this._queueOwnerId = null;
+        // The run holding `isRunning` came from the queue
+        this._queuedRun = false;
+        // The last footer line a queued run wrote
+        this._queueSaid = null;
         // Run charts: one overlaid chart instead of HP and MP side by side, and the players
         // switched off in their legend (hrids). Kept for the session, not saved.
         this._runChartOverlay = false;
@@ -4974,6 +5017,12 @@ class CombatSimUI {
         this._soloZonesLoadoutName = null;
         this._dungeonsLoadoutName = null;
         this._allZonesScoreScale = DEFAULT_ZONES_SCORE_SCALE; // which Score the All Zones table ranks with
+        // The loadouts by planets grid, all of it for the session only and none of it saved
+        this._gridTicks = new Map(); // _soloPartyLoadoutIdFor id -> the loadout's name when ticked
+        this._gridRun = null; // the last grid run's columns, zones and results
+        this._gridShow = 'xp';
+        this._gridDetailEntry = null; // the cell whose full results are open, shaped like a history entry
+        this._gridScroll = null; // where the grid was scrolled when that cell was opened
         this._includeDungeons = false; // whether an all-zones run also simulates every dungeon
         // Bestiary planner: a time budget by default, a points target on request
         this._bestiaryPlanMode = 'hours';
@@ -5152,11 +5201,16 @@ class CombatSimUI {
             </select>
             <label style="color:#888; font-size:12px;">Hours</label>
             <input id="mwi-csim-hours" type="number" min="1" max="10000" value="${config.getSettingValue('combatSim_defaultHours', 100)}" style="${inputStyle}">
-            <button id="mwi-csim-run" style="
-                margin-left: auto;
-                ${GAME_BTN_CSS}
-                padding: 5px 14px;
-                font-size: 12px;" ${GAME_BTN_HOVER}>Simulate</button>
+            <span id="mwi-csim-run-buttons" style="display:flex; flex-wrap:nowrap; gap:8px; margin-left:auto;">
+                <button id="mwi-csim-queue-add" type="button" style="
+                    ${GAME_BTN_CSS}
+                    padding: 5px 14px;
+                    font-size: 12px;" ${GAME_BTN_HOVER}>Add to queue</button>
+                <button id="mwi-csim-run" style="
+                    ${GAME_BTN_CSS}
+                    padding: 5px 14px;
+                    font-size: 12px;" ${GAME_BTN_HOVER}>Simulate</button>
+            </span>
         `;
 
         // All Zones controls row
@@ -5221,6 +5275,7 @@ class CombatSimUI {
                     <option value="everyFight">Every fight</option>
                 </select>
             </label>
+            <span id="mwi-csim-grid-loadouts" style="display:none; flex-basis:100%; flex-wrap:wrap; align-items:center; gap:4px 10px;"></span>
         `;
 
         // Zone checklist (hidden by default)
@@ -5299,6 +5354,28 @@ class CombatSimUI {
         configureContent.appendChild(controls);
         configureContent.appendChild(allZonesRow);
         configureContent.appendChild(zoneChecklist);
+        const queueStrip = document.createElement('div');
+        queueStrip.id = 'mwi-csim-queue';
+        queueStrip.style.cssText =
+            'display:none; max-height:30vh; overflow-y:auto; padding:6px 14px; border-bottom:1px solid #222; ' +
+            'flex-shrink:0; font-size:12px;';
+        configureContent.appendChild(queueStrip);
+        this._runQueueView = new RunQueueView({
+            root: queueStrip,
+            addButton: controls.querySelector('#mwi-csim-queue-add'),
+            queue: this._runQueue,
+            isKept: (historyId) => this._simHistory.some((entry) => entry.id === historyId),
+            pushedOut: () =>
+                this._simHistory.length +
+                this._runQueue.entries.filter((entry) => entry.status === 'waiting').length -
+                HISTORY_KEPT,
+            addRefusal: () => (this._allZonesMode ? QUEUE_SINGLE_ZONE_ONLY : ''),
+            onRun: () => this._runQueue.runAll(),
+            onStop: () => this._runQueue.stop(),
+            onClear: () => this._runQueue.clear(),
+            onRemove: (number) => this._runQueue.remove(number),
+            onOpen: (number) => this._openQueuedRun(number),
+        });
         configureContent.appendChild(editorArea);
         this._weaponSwitch?.detach();
         // Below the equipment, so opening it never pushes the loadout off screen
@@ -5770,6 +5847,7 @@ class CombatSimUI {
         // Event listeners
         this.panel.querySelector('#mwi-csim-close').addEventListener('click', () => this.hide());
         this.panel.querySelector('#mwi-csim-run').addEventListener('click', () => this._onSimulate());
+        this.panel.querySelector('#mwi-csim-queue-add').addEventListener('click', () => this._onAddToQueue());
         this.panel.querySelector('#mwi-csim-stop').addEventListener('click', () => this._onSimulate());
         this.panel.addEventListener('mousedown', () => bringPanelToFront(this.panel));
 
@@ -6567,6 +6645,7 @@ class CombatSimUI {
      * @private
      */
     _updateSoloPartyLoadoutPickers() {
+        this._renderGridTicks();
         const wrap = this.panel?.querySelector('#mwi-csim-soloparty-loadouts');
         const soloSelect = this.panel?.querySelector('#mwi-csim-soloparty-solo-loadout');
         const dungeonSelect = this.panel?.querySelector('#mwi-csim-soloparty-dungeon-loadout');
@@ -6672,6 +6751,7 @@ class CombatSimUI {
         if (!checklist) return;
 
         this._updateSoloPartyLoadoutPickers();
+        this._renderRunQueue();
 
         // Greyed rather than hidden when all-zones is off: it is the one option
         // here that answers a question people do not know they can ask, and a
@@ -7087,10 +7167,7 @@ class CombatSimUI {
     _allZonesFoodNoteHtml() {
         if (!this._allZonesMaxTierFood) return '';
 
-        const swaps = this._allZonesFoodSwaps || [];
-        const detail = swaps.length
-            ? swaps.map((swap) => `${swap.fromName} → ${swap.toName}`).join(', ')
-            : 'nothing to substitute — every food slot was already at the top of its kind';
+        const detail = foodSwapDetail(this._allZonesFoodSwaps);
         const title = `${MAX_FOOD_TOOLTIP} This run: ${detail}.`;
 
         return (
@@ -7150,6 +7227,8 @@ class CombatSimUI {
         if (!container) return;
         const ownerId = dataManager.getCurrentCharacterId();
         const runToken = this._runStartToken;
+        // Only a new run draws its table over a grid or an open grid cell
+        if (!newRun && this._activeResultKind === 'grid') return;
         // Guards a superseded render (e.g. a reprice started while this call's own
         // `await this._buildBestiaryPlanZones(rows)` below is still pending) from
         // writing stale data over a newer render's output — see the sort-header
@@ -9379,7 +9458,7 @@ class CombatSimUI {
         } else {
             resultsContent.style.display = 'flex';
             tabResults.style.cssText = activeStyle;
-            if (idle && !this._lastSimResult && !this._allZonesResults) {
+            if (idle && !this._lastSimResult && !this._allZonesResults && !this._gridRun) {
                 this._setStatus(NO_RESULTS_STATUS);
             } else if (idle) {
                 this._replaceIdlePromptOverResults();
@@ -9623,35 +9702,61 @@ class CombatSimUI {
     }
 
     /**
+     * Why a run may not start now. The one check Simulate and every queued run go through: a new search that must
+     * not run beside a simulation is added here.
+     * @returns {{reason: string, running?: boolean, say?: () => void}|null} `running`: a simulation is under way, and
+     *   the Simulate button is its Stop. `say` puts the refusal in the footer, for a press
+     * @private
+     */
+    _simStartBlock() {
+        const stated = (reason) => ({ reason, say: () => this._setStatus(reason) });
+        if (this._runStarting) return { reason: 'A simulation is starting.' };
+        if (this._routeTab?.isBusy()) {
+            return {
+                reason: 'A route search is running. Stop it on the Route tab first.',
+                say: () => this._routeTab.refuses(),
+            };
+        }
+        if (this._bestBuild?.isBusy()) {
+            return {
+                reason: 'A best build search is running. Stop it at the foot of the Upgrade tab first.',
+                say: () => this._bestBuild.refuses(),
+            };
+        }
+        // A party search marks the panel running too, but this button is not its Stop: it has its own
+        if (this._partyFinder?.isBusy()) return stated('A party search is running. Stop it on the Party tab first.');
+        // Nor the Talisman lines ranking's: a sim started here would cancel its runs
+        if (this._talismanRanking?.isBusy()) {
+            return stated('A talisman ranking is running. Stop it in the Upgrade tab first.');
+        }
+        if (this.isRunning) return { reason: 'A simulation is already running.', running: true };
+        if (this._upgradeRunning) return { reason: 'An upgrade analysis is running.' };
+        return null;
+    }
+
+    /**
      * Handle the Simulate button click.
      * @private
      */
     async _onSimulate() {
-        if (this._runStarting || this._routeTab?.refuses()) return;
-        if (this._bestBuild?.refuses()) return;
-        // A party search marks the panel running too, but this button is not its Stop: it has its own
-        if (this._partyFinder?.isBusy()) {
-            this._setStatus('A party search is running. Stop it on the Party tab first.');
-            return;
-        }
-        // Nor the Talisman lines ranking's: a sim started here would cancel its runs
-        if (this._talismanRanking?.isBusy()) {
-            this._setStatus('A talisman ranking is running. Stop it in the Upgrade tab first.');
-            return;
-        }
-        if (this.isRunning) {
+        const block = this._simStartBlock();
+        if (block?.running) {
             // Stop the running simulation. The warm workers stay: Stop here is
             // almost always "that is not what I meant" followed by an edit and
             // another Simulate, and the state left behind is the same one a run
             // that finished normally leaves - bounded by the idle reaper, and
             // emptied outright by a feature teardown or a character switch.
+            if (this._queuedRun) this._runQueue.stop();
             cancelActiveSimulations();
             cancelAllZonesSimulation();
             this._setStatus('Simulation cancelled.');
             this._switchTab('configure');
             return;
         }
-        if (this._upgradeRunning) return;
+        if (block) {
+            block.say?.();
+            return;
+        }
 
         // Route to all-zones simulation if active
         if (this._allZonesMode) {
@@ -9663,69 +9768,17 @@ class CombatSimUI {
         // current by the time it finishes
         const ownerId = dataManager.getCurrentCharacterId();
 
-        const zoneHrid = this.panel.querySelector('#mwi-csim-zone')?.value;
-        const difficultyTier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0;
-        const hours = readHoursBox(this.panel.querySelector('#mwi-csim-hours'), {
-            fallback: config.getSettingValue('combatSim_defaultHours', 100),
-            max: 10000,
-        });
-        this._syncHoursTwins('#mwi-csim-hours');
-
-        if (!zoneHrid) {
-            this._setStatus('No zone selected.');
+        const setup = this._readSimSetup();
+        if (setup.refusal) {
+            this._sayRefusal(setup.refusal);
             return;
         }
-
-        // Test-server rules are read once, here: the run keeps them whatever the setting does before it ends
-        const rules = testRulesState();
-        if (rules.on && !rules.ok) {
-            this._setStatus(`${TEST_RULES_LABEL}: ${rules.message}`);
-            return;
-        }
-        const simData = rules.on ? rules.clientData : undefined;
-        const gameData = buildGameDataPayload(simData);
-        if (!gameData) {
-            this._setStatus('No game data available.');
-            return;
-        }
-
-        // Use edited DTOs if available, otherwise auto-fill
-        let playerDTOs;
-        let playerInfo;
-        let selfHrid;
-        // The real answer to "which loaded player is the live character", not
-        // the "pick someone to show" fallback below `selfHrid` carries — an
-        // imported profile (openWithExternalDTO) is nobody's self, and
-        // `_persistConsumableRates` must not mistake their consumption for the
-        // live character's own and overwrite it in storage
-        let trueSelfHrid;
-        let missingMembers;
-        let profileStatus;
-        let editedDTOs;
-        // Solo narrowed a loaded party to one player: the results say so, or a
-        // party-only zone reads as a wipe the real party never has
-        let soloNote = '';
 
         this._runStarting = true;
         const startToken = ++this._runStartToken;
+        let players;
         try {
-            editedDTOs = this._editor?.getEditedDTOs();
-            if (editedDTOs) {
-                let soloApplied;
-                ({ playerDTOs, playerInfo, trueSelfHrid, selfHrid, missingMembers, profileStatus, soloApplied } =
-                    resolveSimParty(this._editor, editedDTOs));
-                if (soloApplied) {
-                    soloNote = soloRunWarning(playerInfo[0]?.name, Object.keys(editedDTOs).length);
-                }
-            } else {
-                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
-                playerDTOs = result.players;
-                playerInfo = result.playerInfo;
-                trueSelfHrid = result.selfHrid;
-                selfHrid = result.selfHrid;
-                missingMembers = result.missingMembers;
-                profileStatus = result.profileStatus || [];
-            }
+            players = this._editorSimPlayers() || (await this._liveSimPlayers());
         } catch (error) {
             if (startToken !== this._runStartToken) return;
             this._runStarting = false;
@@ -9739,40 +9792,125 @@ class CombatSimUI {
 
         if (!this._stillSameCharacter(ownerId)) return;
 
-        if (!playerDTOs.length) {
-            this._setStatus('No character data available.');
+        const { inputs, refusal } = this._freezeSimInputs(setup, players);
+        if (refusal) {
+            this._sayRefusal(refusal);
             return;
         }
+
+        await this._runFrozenSim(inputs, { ownerId, startToken });
+    }
+
+    /**
+     * The Configure tab's zone, tier, hours and rules.
+     * @returns {Object} The setup, or `{refusal}`
+     * @private
+     */
+    _readSimSetup() {
+        const zoneHrid = this.panel.querySelector('#mwi-csim-zone')?.value;
+        const difficultyTier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0;
+        const hours = readHoursBox(this.panel.querySelector('#mwi-csim-hours'), {
+            fallback: config.getSettingValue('combatSim_defaultHours', 100),
+            max: 10000,
+        });
+        this._syncHoursTwins('#mwi-csim-hours');
+
+        if (!zoneHrid) return { refusal: { message: 'No zone selected.' } };
+
+        // Test-server rules are read once, here: the run keeps them whatever the setting does before it ends
+        const rules = testRulesState();
+        if (rules.on && !rules.ok) return { refusal: { message: `${TEST_RULES_LABEL}: ${rules.message}` } };
+        const simData = rules.on ? rules.clientData : undefined;
+        const gameData = buildGameDataPayload(simData);
+        if (!gameData) return { refusal: { message: 'No game data available.' } };
+
+        return { zoneHrid, difficultyTier, hours, simData, gameData };
+    }
+
+    /**
+     * The players the editor holds, or null when it holds none.
+     * @returns {Object|null}
+     * @private
+     */
+    _editorSimPlayers() {
+        const editedDTOs = this._editor?.getEditedDTOs();
+        if (!editedDTOs) return null;
+        const { soloApplied, ...players } = resolveSimParty(this._editor, editedDTOs);
+        // Solo narrowed a loaded party to one player: the results say so, or a
+        // party-only zone reads as a wipe the real party never has
+        players.soloNote = soloApplied
+            ? soloRunWarning(players.playerInfo[0]?.name, Object.keys(editedDTOs).length)
+            : '';
+        return players;
+    }
+
+    /** The players as the game has them, for a panel whose editor is not built yet */
+    async _liveSimPlayers() {
+        const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
+        return {
+            playerDTOs: result.players,
+            playerInfo: result.playerInfo,
+            // The real answer to "which loaded player is the live character", not
+            // the "pick someone to show" fallback `selfHrid` carries — an imported
+            // profile (openWithExternalDTO) is nobody's self, and
+            // `_persistConsumableRates` must not take their consumption for the
+            // live character's own
+            trueSelfHrid: result.selfHrid,
+            selfHrid: result.selfHrid,
+            missingMembers: result.missingMembers,
+            profileStatus: result.profileStatus || [],
+            soloNote: '',
+        };
+    }
+
+    /**
+     * Everything one single-zone run reads from the panel and the character, copied: nothing edited afterwards
+     * reaches it. Prices are not part of it; a result is priced when it is shown, as any history entry is.
+     * @param {Object} setup - `_readSimSetup()`
+     * @param {Object} players - `_editorSimPlayers()` or `_liveSimPlayers()`
+     * @returns {{inputs: Object}|{refusal: {message: string, warning?: boolean}}}
+     * @private
+     */
+    _freezeSimInputs(setup, players) {
+        const { zoneHrid, difficultyTier, hours, simData, gameData } = setup;
+        const { trueSelfHrid, selfHrid, missingMembers, profileStatus, soloNote } = players;
+        const playerDTOs = structuredClone(players.playerDTOs);
+        const playerInfo = structuredClone(players.playerInfo);
+
+        if (!playerDTOs.length) return { refusal: { message: 'No character data available.' } };
 
         // A build edited, or a zone picked, under test-server rules can name what live data lacks
         const unknown = unknownSimHrids(playerDTOs, gameData, { zones: [zoneHrid] });
         if (unknown.length) {
             this.populateZones();
-            this._setStatus(
-                `This run uses ${unknown.slice(0, 3).join(', ')}${unknown.length > 3 ? ', ...' : ''}, ` +
-                    'which this game data lacks. Turn test-server rules back on or remove them.'
-            );
-            return;
+            return {
+                refusal: {
+                    message:
+                        `This run uses ${unknown.slice(0, 3).join(', ')}${unknown.length > 3 ? ', ...' : ''}, ` +
+                        'which this game data lacks. Turn test-server rules back on or remove them.',
+                },
+            };
         }
 
         // Enforce the game's party caps: 3 for an ordinary zone, 5 for a dungeon
         const zones = getCombatZones(simData);
         const selectedZone = zones.find((z) => z.hrid === zoneHrid);
         if (selectedZone && !selectedZone.isDungeon && playerDTOs.length > ZONE_MAX_PARTY) {
-            this._showWarning(
-                `Non-dungeon zones support max ${ZONE_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`
-            );
-            return;
+            return {
+                refusal: {
+                    warning: true,
+                    message: `Non-dungeon zones support max ${ZONE_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`,
+                },
+            };
         }
         if (selectedZone?.isDungeon && playerDTOs.length > DUNGEON_MAX_PARTY) {
-            this._showWarning(
-                `Dungeons support max ${DUNGEON_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`
-            );
-            return;
+            return {
+                refusal: {
+                    warning: true,
+                    message: `Dungeons support max ${DUNGEON_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`,
+                },
+            };
         }
-
-        this._playerInfo = playerInfo;
-        this._activePlayerTab = selfHrid;
 
         // Loadout lint: mistakes a party would want called out before reading
         // any of the numbers they distort
@@ -9781,14 +9919,76 @@ class CombatSimUI {
         const profileGearHints = (this._editor?.profileSkillingGearHints?.(gameData.itemDetailMap) || [])
             .filter((hint) => simulated.has(hint.hrid))
             .map((hint) => escapeAttribute(hint.text));
-        this._lastPartyWarnings = [
+        const partyWarnings = [
             ...(soloNote ? [soloNote] : []),
             ...profileGearHints,
             ...partyLintWarnings(playerDTOs, playerInfo, gameData),
             ...neverFiringWarnings(playerDTOs, playerInfo, gameData),
         ];
 
-        const communityBuffs = getCommunityBuffs();
+        // Generate the label now, with the build it names
+        // Diffed for the player actually simulated: a Solo run of another
+        // member is labelled from their edits, not the logged-in player's
+        const label = this._editor?.generateSimLabel(selfHrid) || 'Current Gear';
+        // Only if it was applied to the player simulated — a Solo run of
+        // another member did not wear the loadout picked on self's tab
+        const loadoutName = this._editor?.getLoadoutNameFor?.(selfHrid) || null;
+
+        return {
+            inputs: {
+                zoneHrid,
+                zoneName: selectedZone?.name || null,
+                difficultyTier,
+                hours,
+                gameData,
+                playerDTOs,
+                playerInfo,
+                selfHrid,
+                trueSelfHrid,
+                missingMembers: [...missingMembers],
+                profileStatus: structuredClone(profileStatus),
+                partyWarnings,
+                communityBuffs: getCommunityBuffs(),
+                taskDamageMode: this._taskDamageMode(),
+                label,
+                loadoutName,
+                // `label` is the loadout/"Current Gear" name with any diffed
+                // changes appended — if it says more than that name alone, the
+                // editor's DTO was edited away from it.
+                wasEdited: label !== (loadoutName || 'Current Gear'),
+            },
+        };
+    }
+
+    /** @private */
+    _sayRefusal({ message, warning }) {
+        if (warning) this._showWarning(message);
+        else this._setStatus(message);
+    }
+
+    /**
+     * Run frozen inputs and keep the result in the history.
+     *
+     * A queued run leaves the player where they are: no tab switch, and the run being read stays the one shown.
+     * @param {Object} inputs - `_freezeSimInputs()`
+     * @param {Object} run
+     * @param {string} run.ownerId - Character the inputs were read for
+     * @param {number} run.startToken
+     * @param {Object|null} [run.queued] - The queue entry this run is
+     * @param {(percent: number) => void} [run.onPercent]
+     * @returns {Promise<{status: 'done'|'failed'|'cancelled'|'stale', historyId?: number, message?: string}>}
+     * @private
+     */
+    async _runFrozenSim(inputs, { ownerId, startToken, queued = null, onPercent = null }) {
+        const { zoneHrid, difficultyTier, hours, gameData, playerInfo, selfHrid, trueSelfHrid } = inputs;
+        const { missingMembers, profileStatus, communityBuffs, taskDamageMode } = inputs;
+        const playerDTOs = structuredClone(inputs.playerDTOs);
+
+        if (!queued) {
+            this._playerInfo = playerInfo;
+            this._activePlayerTab = selfHrid;
+            this._lastPartyWarnings = inputs.partyWarnings;
+        }
 
         // Show party info
         const partyInfo =
@@ -9798,6 +9998,7 @@ class CombatSimUI {
 
         // Disable Simulate button during run
         this.isRunning = true;
+        this._queuedRun = Boolean(queued);
         const runBtn = this.panel.querySelector('#mwi-csim-run');
         runBtn.disabled = true;
         runBtn.style.opacity = '0.5';
@@ -9806,19 +10007,26 @@ class CombatSimUI {
         const progressContainer = this.panel.querySelector('#mwi-csim-progress-container');
         const progressFill = this.panel.querySelector('#mwi-csim-progress-fill');
         const progressText = this.panel.querySelector('#mwi-csim-progress-text');
-        const resultsContainer = this.panel.querySelector('#mwi-csim-results');
 
         progressContainer.style.display = 'block';
         progressFill.style.width = '0%';
         progressText.textContent = '0%';
-        resultsContainer.style.display = 'none';
 
-        // Switch to results tab to show progress
-        this._switchTab('results');
+        if (!queued) {
+            this.panel.querySelector('#mwi-csim-results').style.display = 'none';
+            // Only a press drops the grid: a queued run leaves whatever is on screen
+            this._dropGrid();
+            // Switch to results tab to show progress
+            this._switchTab('results');
+        }
 
         const simStartTime = Date.now();
         // What is left of the run, taken from the run's own pace
         const eta = createEtaTracker();
+        const doing = queued ? `Queue run ${queued.number}: simulating` : 'Simulating';
+        // A queued run goes while the player is elsewhere, so its lines give way to another tab's message
+        const say = (text) => (queued ? this._setQueueStatus(text) : this._setStatus(text));
+        if (queued) say(`${doing} (${partyInfo})...`);
         // Local timer handle — a shared instance field could be overwritten by a
         // concurrent run, leaking the interval permanently
         const elapsedTimer = setInterval(() => {
@@ -9827,7 +10035,9 @@ class CombatSimUI {
                 return;
             }
             const elapsed = (Date.now() - simStartTime) / 1000;
-            this._setStatus(`Simulating (${partyInfo})... ${formatElapsed(elapsed)}`);
+            const text = `${doing} (${partyInfo})... ${formatElapsed(elapsed)}`;
+            if (!queued) this._setStatus(text);
+            else if (this.panel?.querySelector('#mwi-csim-status')?.textContent === this._queueSaid) say(text);
         }, 100);
 
         try {
@@ -9839,7 +10049,7 @@ class CombatSimUI {
                     difficultyTier,
                     hours,
                     communityBuffs,
-                    taskDamageMode: this._taskDamageMode(),
+                    taskDamageMode,
                     // This result is shown, and kept for the comparison views
                     creditDamage: true,
                 },
@@ -9848,16 +10058,16 @@ class CombatSimUI {
                     const { text: remaining } = eta.update(percent / 100);
                     progressFill.style.width = `${percent}%`;
                     progressText.textContent = remaining ? `${percent}% · ${remaining}` : `${percent}%`;
-                }
+                    onPercent?.(percent);
+                },
+                // A queued start cancels nothing: whatever else is simulating carries on beside it
+                { preempt: !queued }
             );
 
             clearInterval(elapsedTimer);
-            if (!this._isCurrentRun(ownerId, startToken)) return;
+            if (!this._isCurrentRun(ownerId, startToken)) return { status: 'stale' };
             const totalElapsed = formatElapsed((Date.now() - simStartTime) / 1000);
 
-            this._lastSimResult = simResult;
-            this._lastSimHours = hours;
-            this._lastGameData = gameData;
             // Another player's drops are taxed as they pay it (an imported Iron Cow pays none), not at the live rate
             this._saleTaxRatesBySim.set(
                 simResult,
@@ -9870,65 +10080,46 @@ class CombatSimUI {
             // A test-rules rate is not this character's live food use: the Consumables panel reads these
             if (!isTestRulesData(gameData)) this._persistConsumableRates(simResult, trueSelfHrid, ownerId);
 
-            // Generate label before displaying (display may re-render)
-            // Diffed for the player actually simulated: a Solo run of another
-            // member is labelled from their edits, not the logged-in player's
-            const historyLabel = this._editor?.generateSimLabel(selfHrid) || 'Current Gear';
-            // Only if it was applied to the player simulated — a Solo run of
-            // another member did not wear the loadout picked on self's tab
-            const loadoutName = this._editor?.getLoadoutNameFor?.(selfHrid) || null;
-            // `historyLabel` is the loadout/"Current Gear" name with any diffed
-            // changes appended — if it says more than that name alone, the
-            // editor's DTO was edited away from it.
-            const wasEdited = historyLabel !== (loadoutName || 'Current Gear');
-
             // Add history entry (metrics filled after _displayResults computes them).
             // `zoneName`/`difficultyTier`/`partySize`/`loadoutName`/`wasEdited` are
             // additive: an entry saved before this field existed simply lacks them,
             // and `_historyEntryLabel` falls back to the plain `label` for it.
             const historyEntry = {
-                label: historyLabel,
+                id: ++this._historySeq,
+                queueNumber: queued?.number ?? null,
+                label: inputs.label,
                 zoneHrid,
-                zoneName: selectedZone?.name || null,
+                zoneName: inputs.zoneName,
                 difficultyTier,
                 partySize: playerDTOs.length,
                 // Which player the run's figures are read for — see historyEntryPlayer()
                 playerHrid: selfHrid,
                 playerInfo: [...(playerInfo || [])],
-                loadoutName,
-                wasEdited,
+                loadoutName: inputs.loadoutName,
+                wasEdited: inputs.wasEdited,
                 simResult,
                 hours,
                 gameData,
                 metrics: null, // Filled by _displayResults
-                partyWarnings: this._lastPartyWarnings,
+                // Nobody was watching a queued run's footer, so who it went without stays with its figures
+                partyWarnings:
+                    queued && missingMembers.length
+                        ? [...inputs.partyWarnings, escapeAttribute(missingNoteText(missingMembers))]
+                        : inputs.partyWarnings,
                 timestamp: Date.now(),
             };
+            const shownId = queued ? (this._simHistory[this._activeDetailIndex]?.id ?? null) : null;
+            this._pushHistoryEntry(historyEntry);
 
-            // Auto-set comparison baseline to first entry when adding second+ result
-            if (this._simHistory.length > 0 && this._comparisonBaseline === null) {
-                this._comparisonBaseline = 0;
-            }
-            if (this._simHistory.length > 0 && this._comparisonIndex === null) {
-                this._comparisonIndex = 0;
-            }
-
-            this._simHistory.push(historyEntry);
-            if (this._simHistory.length > 10) {
-                this._simHistory.shift();
-                // Adjust comparison indices
-                if (this._comparisonIndex !== null) {
-                    this._comparisonIndex = Math.max(0, this._comparisonIndex - 1);
-                }
-                if (this._comparisonBaseline !== null) {
-                    this._comparisonBaseline = Math.max(0, this._comparisonBaseline - 1);
-                }
-                this._comparisonSlots = this._comparisonSlots.map((i) => i - 1).filter((i) => i >= 0);
-                if (this._activeDetailIndex !== null) {
-                    this._activeDetailIndex = Math.max(0, this._activeDetailIndex - 1);
-                }
+            if (queued) {
+                this._showAfterQueuedRun(historyEntry, shownId);
+                say(`Queue run ${queued.number} complete in ${totalElapsed}`);
+                return { status: 'done', historyId: historyEntry.id };
             }
 
+            this._lastSimResult = simResult;
+            this._lastSimHours = hours;
+            this._lastGameData = gameData;
             // Show the newly run sim's details
             this._activeDetailIndex = this._simHistory.length - 1;
             this._displayResults(simResult, hours, gameData);
@@ -9944,23 +10135,216 @@ class CombatSimUI {
             this._setStatus(
                 `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`
             );
+            return { status: 'done', historyId: historyEntry.id };
         } catch (error) {
-            if (!this._isCurrentRun(ownerId, startToken)) return;
+            if (!this._isCurrentRun(ownerId, startToken)) return { status: 'stale' };
             if (error.message === 'Cancelled') {
-                this._setStatus('Simulation cancelled.');
-            } else {
-                console.error('[CombatSimUI] Simulation failed:', error);
-                this._setStatus(`Simulation error: ${error.message || 'Unknown error'}`);
+                say('Simulation cancelled.');
+                return { status: 'cancelled' };
             }
+            console.error('[CombatSimUI] Simulation failed:', error);
+            say(`Simulation error: ${error.message || 'Unknown error'}`);
+            return { status: 'failed', message: error.message || 'Unknown error' };
         } finally {
             clearInterval(elapsedTimer);
             if (this._isCurrentRun(ownerId, startToken)) {
                 this.isRunning = false;
+                this._queuedRun = false;
                 this._flushPendingReprice();
                 this._resetRunButton(runBtn);
                 progressContainer.style.display = 'none';
+                this._renderRunQueue();
             }
         }
+    }
+
+    /**
+     * A queued run's footer line, written only over an idle prompt, the queue's own last line, or anything left on
+     * Configure or Results where the run is followed.
+     * @private
+     */
+    _setQueueStatus(text) {
+        const said = this.panel?.querySelector('#mwi-csim-status')?.textContent;
+        const following = this._activeMainTab === 'configure' || this._activeMainTab === 'results';
+        if (!following && said && said !== this._queueSaid && !IDLE_STATUS_PROMPTS.has(said)) return;
+        this._queueSaid = text;
+        this._setStatus(text);
+    }
+
+    /**
+     * Keep the last 10 runs, moving the comparison's indices with the ones that stay.
+     * @private
+     */
+    _pushHistoryEntry(historyEntry) {
+        // Auto-set comparison baseline to first entry when adding second+ result
+        if (this._simHistory.length > 0 && this._comparisonBaseline === null) {
+            this._comparisonBaseline = 0;
+        }
+        if (this._simHistory.length > 0 && this._comparisonIndex === null) {
+            this._comparisonIndex = 0;
+        }
+
+        this._simHistory.push(historyEntry);
+        if (this._simHistory.length > HISTORY_KEPT) {
+            this._simHistory.shift();
+            // Adjust comparison indices
+            if (this._comparisonIndex !== null) {
+                this._comparisonIndex = Math.max(0, this._comparisonIndex - 1);
+            }
+            if (this._comparisonBaseline !== null) {
+                this._comparisonBaseline = Math.max(0, this._comparisonBaseline - 1);
+            }
+            this._comparisonSlots = this._comparisonSlots.map((i) => i - 1).filter((i) => i >= 0);
+            if (this._activeDetailIndex !== null) {
+                this._activeDetailIndex = Math.max(0, this._activeDetailIndex - 1);
+            }
+        }
+    }
+
+    /**
+     * Point the Results view at a history entry, as its own run finishing would.
+     * @private
+     */
+    _selectHistoryEntry(index) {
+        const activeEntry = this._simHistory[index];
+        // An open grid cell would be drawn in place of the entry
+        this._gridDetailEntry = null;
+        this._activeDetailIndex = index;
+        this._playerInfo = activeEntry.playerInfo;
+        this._activePlayerTab = activeEntry.playerHrid;
+        this._lastSimResult = activeEntry.simResult;
+        this._lastSimHours = activeEntry.hours;
+        this._lastGameData = activeEntry.gameData;
+    }
+
+    /**
+     * After a queued run: the run being read stays shown, and the new one joins the comparison. With nothing shown
+     * (or the shown one just dropped) the new one is shown. An All Zones table, a grid and a grid's open cell are
+     * left alone.
+     * @private
+     */
+    _showAfterQueuedRun(historyEntry, shownId) {
+        const shown = this._simHistory.findIndex((entry) => entry.id === shownId);
+        if (shown >= 0) this._activeDetailIndex = shown;
+        // A sweep table is priced for `_activePlayerTab`, so nothing is selected under it: Open does that
+        if (this._activeResultKind === 'allZones') return;
+        // Before the selecting below, which would close an open cell. A grid run stopped with nothing finished
+        // leaves the kind with no grid, and the new run is drawn over that
+        if (this._activeResultKind === 'grid' && this._gridRun) return;
+        if (shown < 0) this._selectHistoryEntry(this._simHistory.indexOf(historyEntry));
+        try {
+            this._displayResults(this._lastSimResult, this._lastSimHours, this._lastGameData);
+        } catch (error) {
+            // The run is kept whatever the drawing did
+            console.error('[CombatSimUI] Drawing after a queued run failed:', error);
+        }
+    }
+
+    /**
+     * Add to queue: freeze the setup on screen as one entry. Starts nothing and changes nothing that is shown.
+     * @private
+     */
+    async _onAddToQueue() {
+        const queue = this._runQueue;
+        if (this._allZonesMode) return;
+        const ownerId = dataManager.getCurrentCharacterId();
+        // Another character's setups never wait beside this one's
+        if (this._queueOwnerId !== ownerId) queue.reset();
+        this._queueOwnerId = ownerId;
+        const full = () => this._showWarning(`The queue is full (${QUEUE_CAP}). Clear it to add more.`);
+        if (queue.isFull) {
+            full();
+            return;
+        }
+
+        const setup = this._readSimSetup();
+        if (setup.refusal) {
+            this._showWarning(setup.refusal.message);
+            return;
+        }
+        const generation = queue.generation;
+        let players;
+        try {
+            players = this._editorSimPlayers() || (await this._liveSimPlayers());
+        } catch (error) {
+            if (generation !== queue.generation || !this._stillSameCharacter(ownerId)) return;
+            console.error('[CombatSimUI] Failed to load players for the queue:', error);
+            this._showWarning(`Not added: ${error.message || 'Could not load character data'}`);
+            return;
+        }
+        if (generation !== queue.generation || !this._stillSameCharacter(ownerId)) return;
+
+        const { inputs, refusal } = this._freezeSimInputs(setup, players);
+        if (refusal) {
+            this._showWarning(refusal.message);
+            return;
+        }
+
+        const zone = `${inputs.zoneName || inputs.zoneHrid}${inputs.difficultyTier ? ` T${inputs.difficultyTier}` : ''}`;
+        // An edited build reads as its changes, so two edits of one loadout are two different rows
+        const gear = inputs.wasEdited ? `${inputs.label} (edited)` : inputs.loadoutName || 'Current gear';
+        // As history labels do: a one-player run names who ran
+        const soloName =
+            inputs.playerDTOs.length === 1 && inputs.playerInfo?.length === 1 ? inputs.playerInfo[0]?.name : null;
+        const party =
+            inputs.playerDTOs.length > 1
+                ? `Party (${inputs.playerDTOs.length})`
+                : soloName
+                  ? `Solo (${soloName})`
+                  : 'Solo';
+        const missing = inputs.missingMembers.length ? missingNoteText(inputs.missingMembers) : '';
+        const text = [
+            zone,
+            gear,
+            party,
+            `${formatWithSeparator(inputs.hours)}h`,
+            inputs.taskDamageMode === 'off' ? null : `task damage ${TASK_DAMAGE_WORDS[inputs.taskDamageMode]}`,
+            isTestRulesData(inputs.gameData) ? TEST_RULES_LABEL : null,
+        ]
+            .filter(Boolean)
+            .join(' · ');
+        if (!queue.add({ inputs, text, title: `${text}\n${inputs.label}`, missing, ownerId })) full();
+        else if (missing) this._showWarning(missing);
+    }
+
+    /**
+     * Run one queue entry. The queue has just asked `_simStartBlock()`.
+     * @private
+     */
+    async _runQueuedEntry(entry, onPercent) {
+        if (!this.panel || !this._stillSameCharacter(entry.ownerId)) return { status: 'stale' };
+        const startToken = ++this._runStartToken;
+        return this._runFrozenSim(entry.inputs, { ownerId: entry.ownerId, startToken, queued: entry, onPercent });
+    }
+
+    /** The strip's Open: show the run this entry became */
+    _openQueuedRun(number) {
+        const queued = this._runQueue.entries.find((entry) => entry.number === number);
+        if (!queued) return;
+        const index = this._simHistory.findIndex((entry) => entry.id === queued.historyId);
+        if (index < 0) {
+            this._showWarning('That run is no longer kept in Results, which holds the last 10.');
+            this._renderRunQueue();
+            return;
+        }
+        // Any other run has hidden the results beside its progress
+        if (this.isRunning && !this._queuedRun) {
+            this._showWarning('Open it once the running simulation ends.');
+            return;
+        }
+        this._selectHistoryEntry(index);
+        this._dropAllViewIfNoRoster(index);
+        this._switchTab('results');
+        this._displayResults(this._lastSimResult, this._lastSimHours, this._lastGameData);
+        // Also replaces a footer that still speaks of the grid this run was opened over
+        if (queued.missing || !this.isRunning) {
+            this._setStatus(`Queue run ${number} · ${queued.missing || queued.text}`);
+        }
+    }
+
+    /** @private */
+    _renderRunQueue() {
+        this._runQueueView?.render();
     }
 
     /**
@@ -10032,6 +10416,470 @@ class CombatSimUI {
     }
 
     /**
+     * Why the loadout ticks cannot be used as things stand: '' when they can,
+     * null when they have no place at all (no All Zones box ticked).
+     * @returns {string|null}
+     * @private
+     */
+    _gridBlockReason() {
+        if (!this._allZonesMode) return null;
+        if (this._allZonesMode === SOLO_VS_PARTY_MODE) return 'not offered with Solo zones + party dungeons';
+        if (this._allZonesKindSet().has('dungeons')) return 'not offered with dungeons ticked';
+        // Until it has, there is no build to put a loadout on
+        if (this._editor?.isInitialized?.() === false) return GRID_WAITING_FOR_EDITOR;
+        if (this._hasPartyLoaded()) return 'not offered with a party loaded';
+        // Saved loadouts are the logged-in character's: they belong on no one else's build
+        const selfHrid = this._editor?.getSelfHrid?.();
+        const players = this._editor?.getPlayerInfo?.() || [];
+        if (players.length && (!selfHrid || players[0].hrid !== selfHrid)) return 'only for your own character';
+        return '';
+    }
+
+    /**
+     * Draw the loadout ticks under the All Zones boxes. A ticked loadout that has
+     * since been deleted stays listed, so it can be unticked and a run says so.
+     * @private
+     */
+    _renderGridTicks() {
+        const el = this.panel?.querySelector('#mwi-csim-grid-loadouts');
+        if (!el) return;
+        const reason = this._gridBlockReason();
+        const loadouts = reason === null ? [] : this._gridLoadoutList();
+        // With one saved loadout the Loadout dropdown covers it, unless a tick is still in force: that one has
+        // to stay in sight
+        const saved = loadouts.filter((loadout) => !loadout.gone).length;
+        if (reason === null || (saved < 2 && !this._gridTicks.size)) {
+            el.style.display = 'none';
+            el.innerHTML = '';
+            return;
+        }
+        el.style.display = 'flex';
+        renderLoadoutTicks(el, {
+            loadouts,
+            disabledReason: reason,
+            onToggle: (id, name, checked) => {
+                if (checked) this._gridTicks.set(id, name);
+                else this._gridTicks.delete(id);
+            },
+        });
+    }
+
+    /**
+     * The loadouts the ticks list, in saved order, then any ticked one since deleted. Same-named ones are
+     * numbered by that order, so a tick and its column always read the same.
+     * @returns {Array<{id: string, name: string, label: string, checked: boolean, gone?: boolean}>}
+     * @private
+     */
+    _gridLoadoutList() {
+        const list = this._soloPartyLoadoutOptions().map((snapshot, index) => {
+            const id = this._soloPartyLoadoutIdFor(snapshot, index);
+            return { id, name: snapshot.name, checked: this._gridTicks.has(id) };
+        });
+        const listed = new Set(list.map((loadout) => loadout.id));
+        for (const [id, name] of this._gridTicks) {
+            if (!listed.has(id)) list.push({ id, name, checked: true, gone: true });
+        }
+        columnLabels(list.map((loadout) => loadout.name)).forEach((label, i) => {
+            list[i].label = label;
+        });
+        return list;
+    }
+
+    /**
+     * Forget the grid and the open cell: a new run replaces them.
+     * @private
+     */
+    _dropGrid() {
+        this._gridRun = null;
+        this._gridDetailEntry = null;
+        this._gridScroll = null;
+    }
+
+    /**
+     * The names of a loadout's pieces that are no longer owned. The sim still
+     * runs the loadout as saved, so the column has to say so.
+     * @private
+     */
+    _gridMissingGear(snapshot, gameData) {
+        const pieces = loadoutSnapshot()?.resolveEquipment?.(snapshot) || snapshot.equipment;
+        const itemDetailMap = gameData.itemDetailMap || {};
+        return missingPieces(pieces, highestOwnedEnhancements(), (hrid) => resolveBeltHrid(hrid, itemDetailMap)).map(
+            (hrid) => itemDetailMap[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ')
+        );
+    }
+
+    /**
+     * One All Zones sweep per ticked loadout, one after another so each keeps
+     * early exit, then the grid. Reached only through `_onSimulateAllZones`,
+     * whose checks have all passed.
+     *
+     * Every loadout is resolved and put on its own copy of the player before the
+     * first sweep, so a column can never hold another loadout's figures. One that
+     * no longer resolves is not run: an empty pick would sim current gear.
+     * Nothing here is saved, and the All Zones snapshot is left alone.
+     * @private
+     */
+    async _runLoadoutGrid({
+        ownerId,
+        startToken,
+        ticks,
+        playerDTOs,
+        playerHrid,
+        zones,
+        hours,
+        gameData,
+        useMaxTierFood,
+        useEarlyExit,
+        dungeonsLeftOut,
+    }) {
+        const player = (this._playerInfo || []).find((p) => p.hrid === playerHrid) || { hrid: playerHrid, name: 'You' };
+        const playerInfo = [{ ...player }];
+        const labels = new Map(this._gridLoadoutList().map((loadout) => [loadout.id, loadout.label]));
+        const columns = ticks.map(([id, tickedName]) => {
+            const column = {
+                id,
+                name: tickedName,
+                label: labels.get(id) || tickedName,
+                status: 'pending',
+                note: '',
+                entries: [],
+                failed: [],
+                foodSwaps: [],
+            };
+            const snapshot = this._resolveSoloPartyLoadout(id);
+            if (!snapshot) {
+                column.status = 'gone';
+                column.note = 'deleted';
+                return column;
+            }
+            column.name = snapshot.name;
+            try {
+                let dtos = this._applyBatchLoadout(playerDTOs, playerHrid, snapshot, gameData);
+                // After the loadout, which replaces food wholesale
+                if (useMaxTierFood) {
+                    const food = applyMaxTierFood(dtos, gameData);
+                    dtos = food.playerDTOs;
+                    column.foodSwaps = food.swaps;
+                }
+                column.playerDTOs = dtos;
+                const unknown = unknownSimHrids(dtos, gameData, { zones: zones.map((z) => z.zoneHrid) });
+                if (unknown.length) {
+                    column.status = 'unavailable';
+                    column.note = `this game data lacks ${unknown.slice(0, 3).join(', ')}`;
+                    return column;
+                }
+                const missing = this._gridMissingGear(snapshot, gameData);
+                if (missing.length) column.note = `gear not owned: ${missing.join(', ')}`;
+            } catch (error) {
+                console.error('[CombatSimUI] Preparing a loadout for the grid failed:', error);
+                column.status = 'error';
+                column.note = error.message || 'could not load this loadout';
+            }
+            return column;
+        });
+
+        const communityBuffs = getCommunityBuffs();
+        const loadoutCount = `${columns.length} loadout${columns.length === 1 ? '' : 's'}`;
+        this._activeResultKind = 'grid';
+        this.isRunning = true;
+        const runBtn = this.panel.querySelector('#mwi-csim-run');
+        runBtn.disabled = true;
+        runBtn.style.opacity = '0.5';
+        runBtn.style.cursor = 'not-allowed';
+        const progressContainer = this.panel.querySelector('#mwi-csim-progress-container');
+        const progressFill = this.panel.querySelector('#mwi-csim-progress-fill');
+        const progressText = this.panel.querySelector('#mwi-csim-progress-text');
+        const resultsContainer = this.panel.querySelector('#mwi-csim-results');
+        progressContainer.style.display = 'block';
+        progressFill.style.width = '0%';
+        progressText.textContent = '0%';
+        resultsContainer.style.display = 'none';
+        this._dropGrid();
+        this._switchTab('results');
+
+        const simStartTime = Date.now();
+        const eta = createEtaTracker();
+        const elapsedTimer = setInterval(() => {
+            if (!this._isCurrentRun(ownerId, startToken)) {
+                clearInterval(elapsedTimer);
+                return;
+            }
+            const elapsed = (Date.now() - simStartTime) / 1000;
+            this._setStatus(`Simulating ${loadoutCount}... ${formatElapsed(elapsed)}`);
+        }, 100);
+
+        let cancelled = false;
+        try {
+            const tasks = zones.map((z) => ({ zoneHrid: z.zoneHrid, difficultyTier: z.difficultyTier }));
+            for (let i = 0; i < columns.length; i++) {
+                const column = columns[i];
+                if (column.status !== 'pending') continue;
+                try {
+                    const simResults = await runAllZonesSimulation(
+                        {
+                            gameData,
+                            playerDTOs: column.playerDTOs,
+                            zones: tasks.map((task) => ({ ...task })),
+                            hours,
+                            communityBuffs,
+                            useEarlyExit,
+                            playerHrid,
+                        },
+                        (sweepPercent) => {
+                            if (!this._isCurrentRun(ownerId, startToken)) return;
+                            const percent = Math.round(((i + sweepPercent / 100) / columns.length) * 100);
+                            const { text: remaining } = eta.update(percent / 100);
+                            progressFill.style.width = `${percent}%`;
+                            progressText.textContent = remaining ? `${percent}% · ${remaining}` : `${percent}%`;
+                        }
+                    );
+                    if (!this._isCurrentRun(ownerId, startToken)) return;
+                    // Priced only once every sweep is in, so all columns are read at the same prices
+                    column.entries = simResults.flatMap((simResult, j) =>
+                        simResult
+                            ? [{ zoneHrid: tasks[j].zoneHrid, tier: tasks[j].difficultyTier, simResult, revenue: null }]
+                            : []
+                    );
+                    column.failed = (simResults.failedZones || []).map((z) => ({
+                        zoneHrid: z.zoneHrid,
+                        tier: z.difficultyTier,
+                    }));
+                    column.failedReason = simResults.failedReason || '';
+                    column.status = 'done';
+                } catch (error) {
+                    if (!this._isCurrentRun(ownerId, startToken)) return;
+                    if (error.message === 'Cancelled') {
+                        cancelled = true;
+                        break;
+                    }
+                    console.error('[CombatSimUI] A grid sweep failed:', error);
+                    column.status = 'error';
+                    column.note = error.message || 'Unknown error';
+                }
+            }
+            for (const column of columns) {
+                if (column.status !== 'pending') continue;
+                column.status = 'not-run';
+                column.note = 'not run';
+            }
+
+            const done = columns.filter((c) => c.status === 'done').length;
+            if (cancelled && !done) {
+                this._setStatus('Simulation cancelled.');
+                return;
+            }
+            this._gridRun = {
+                columns,
+                zones: gridZones(zones),
+                hours,
+                gameData,
+                playerHrid,
+                playerInfo,
+                maxTierFood: useMaxTierFood,
+                dungeonsLeftOut,
+            };
+            this._priceGrid(this._gridRun);
+            this._renderGrid();
+            if (!cancelled) this._switchTab('results', { keepFolded: true });
+            const failedTiers = columns.reduce((sum, c) => sum + c.failed.length, 0);
+            const reason = columns.find((c) => c.failedReason)?.failedReason;
+            this._setStatus(
+                (cancelled
+                    ? `Simulation cancelled: ${done} of ${loadoutCount} finished and are shown in Results`
+                    : `Loadout grid complete in ${formatElapsed((Date.now() - simStartTime) / 1000)}: ` +
+                      `${done} of ${loadoutCount} · ${this._gridRun.zones.length} zones · ` +
+                      `${formatWithSeparator(hours)} hours each`) +
+                    (useMaxTierFood ? ' · max-tier food' : '') +
+                    (failedTiers
+                        ? ` · ${failedTiers} zone/tier run(s) failed to simulate${reason ? `: ${reason}` : ''}`
+                        : '')
+            );
+        } finally {
+            clearInterval(elapsedTimer);
+            if (this._isCurrentRun(ownerId, startToken)) {
+                this.isRunning = false;
+                this._flushPendingReprice();
+                this._resetRunButton(runBtn);
+                progressContainer.style.display = 'none';
+            }
+        }
+    }
+
+    /**
+     * Draw the grid from the last grid run.
+     * @private
+     */
+    _renderGrid() {
+        const run = this._gridRun;
+        const container = this.panel?.querySelector('#mwi-csim-results');
+        if (!run || !container) return;
+        this._activeResultKind = 'grid';
+        container.style.display = 'block';
+        const notes = [
+            isTestRulesData(run.gameData) ? testRulesBadgeHtml() : '',
+            run.maxTierFood
+                ? '<div style="color:#ffb74d; font-size:11px; padding:0 0 4px 2px;">max-tier food</div>'
+                : '',
+        ];
+        renderLoadoutGrid(container, {
+            columns: run.columns,
+            rows: buildGrid(run, this._gridShow, { cap: capProfitRateCached }),
+            measure: this._gridShow,
+            headerHtml: notes.join(''),
+            dungeonsLeftOut: run.dungeonsLeftOut,
+            maxTierFood: run.maxTierFood,
+            zoneHtml: (zone) => simEntityLabelHtml(zone.zoneHrid, zone.name),
+            markHtml: (figures) =>
+                profitGapMark(figures) +
+                (figures.liquidityLimit ? liquidityMarkerHtml(figures.liquidityLimit, { compact: true }) : ''),
+            onShow: (measure) => {
+                this._gridShow = measure;
+                this._renderGrid();
+            },
+            onOpen: (column, zoneHrid, tier) => this._openGridCell(column, zoneHrid, tier),
+        });
+    }
+
+    /**
+     * Open one cell's run in the full results view. The entry is shaped like a
+     * history entry but is never put in the history, and nothing about the
+     * latest single run is touched.
+     * @private
+     */
+    _openGridCell(columnIndex, zoneHrid, tier) {
+        const run = this._gridRun;
+        const container = this.panel?.querySelector('#mwi-csim-results');
+        if (!run || !container) return;
+        // The tier the cell showed, not a re-pick: the volume cap can have moved since it was drawn
+        const zone = run.zones.find((z) => z.zoneHrid === zoneHrid);
+        const column = run.columns[columnIndex];
+        const opened = column?.entries.find((e) => e.zoneHrid === zoneHrid && e.tier === tier);
+        if (!zone || !opened) return;
+        let partyWarnings = [];
+        try {
+            partyWarnings = [
+                ...partyLintWarnings(column.playerDTOs, run.playerInfo, run.gameData),
+                ...neverFiringWarnings(column.playerDTOs, run.playerInfo, run.gameData),
+            ];
+        } catch (error) {
+            console.error('[CombatSimUI] Checking a grid loadout failed:', error);
+        }
+        const content = this.panel.querySelector('#mwi-csim-results-content');
+        const wrap = container.querySelector('[data-grid-wrap]');
+        this._gridScroll = {
+            content: content?.scrollTop || 0,
+            container: container.scrollTop,
+            left: wrap?.scrollLeft || 0,
+            top: wrap?.scrollTop || 0,
+        };
+        this._gridDetailEntry = {
+            title: `${column.label} · ${zone.name} T${tier}`,
+            simResult: opened.simResult,
+            hours: run.hours,
+            gameData: run.gameData,
+            partySize: 1,
+            playerHrid: run.playerHrid,
+            playerInfo: run.playerInfo,
+            partyWarnings,
+            // Read again at each draw, so a reprice moves the capped figure with the grid's
+            entry: opened,
+            gearNote: column.note,
+            foodSwaps: run.maxTierFood ? column.foodSwaps : null,
+        };
+        this._displayResults(opened.simResult, run.hours, run.gameData);
+        if (content) content.scrollTop = 0;
+        container.scrollTop = 0;
+    }
+
+    /**
+     * The lines under an open cell's back button: the grid's own profit figure where market volume capped it
+     * (the figures below are not capped), and the column's caveats.
+     * @private
+     */
+    _gridCellNotesHtml(gridEntry) {
+        const lines = [];
+        const figures = entryFigures(gridEntry.entry, {
+            playerHrid: gridEntry.playerHrid,
+            hours: gridEntry.hours,
+            cap: capProfitRateCached,
+        });
+        if (figures.liquidityLimit) {
+            lines.push(
+                `<div data-grid-capped style="color:#ffb74d;">In the grid this cell's profit is ` +
+                    `${profitGapMark(figures)}${formatKMB(Math.round(figures.profitPerDay))}/day, ` +
+                    `${escapeAttribute(figures.liquidityLimit.note)}. The figures below are not capped.</div>`
+            );
+        }
+        if (gridEntry.gearNote) {
+            lines.push(`<div data-grid-gear style="color:#ffb74d;">${escapeAttribute(gridEntry.gearNote)}</div>`);
+        }
+        if (gridEntry.foodSwaps) {
+            lines.push(
+                `<div data-grid-food style="color:#ffb74d;">max-tier food: ` +
+                    `${escapeAttribute(foodSwapDetail(gridEntry.foodSwaps))}</div>`
+            );
+        }
+        return lines.length ? `<div style="margin:0 0 8px; font-size:11px;">${lines.join('')}</div>` : '';
+    }
+
+    /**
+     * Back from an open cell, or from a run opened over the grid, to the grid, scrolled where it was.
+     * @private
+     */
+    _closeGridCell() {
+        const scroll = this._gridScroll;
+        const fromCell = Boolean(this._gridDetailEntry);
+        this._gridDetailEntry = null;
+        if (fromCell) this._renderGrid();
+        else {
+            // A price change made over that run repriced the run alone
+            this._repriceGrid();
+            if (!this.isRunning) this._setStatus(this._minimizedSummary());
+        }
+        const container = this.panel?.querySelector('#mwi-csim-results');
+        if (!scroll || !container) return;
+        const content = this.panel.querySelector('#mwi-csim-results-content');
+        const wrap = container.querySelector('[data-grid-wrap]');
+        if (content) content.scrollTop = scroll.content;
+        container.scrollTop = scroll.container;
+        if (wrap) {
+            wrap.scrollLeft = scroll.left;
+            wrap.scrollTop = scroll.top;
+        }
+    }
+
+    /**
+     * Work out every column's revenue at the prices as they stand.
+     * @private
+     */
+    _priceGrid(run) {
+        for (const column of run.columns) {
+            for (const entry of column.entries) {
+                try {
+                    entry.revenue = calculateSimRevenue(entry.simResult, run.gameData, run.playerHrid, run.hours, {});
+                } catch (error) {
+                    console.error('[CombatSimUI] Repricing a grid result failed:', error);
+                    entry.revenue = null;
+                }
+            }
+        }
+    }
+
+    /**
+     * Price the grid's results again, and redraw whichever of the grid or an
+     * open cell is on screen.
+     * @private
+     */
+    _repriceGrid() {
+        const run = this._gridRun;
+        if (!run) return;
+        this._priceGrid(run);
+        const open = this._gridDetailEntry;
+        if (open) this._displayResults(open.simResult, open.hours, open.gameData);
+        else this._renderGrid();
+    }
+
+    /**
      * Run simulations for all selected zones.
      * @private
      */
@@ -10053,6 +10901,16 @@ class CombatSimUI {
         // Taken with the zones, before the players load: the checklist it was
         // built from is this mode's, whatever the checkbox says by then
         const soloVsParty = this._allZonesMode === SOLO_VS_PARTY_MODE;
+
+        // Also taken before the await: the ticks, and the boxes the grid's sweeps obey, as they stood at the press
+        const gridBlocked = this._gridBlockReason();
+        if (gridBlocked === GRID_WAITING_FOR_EDITOR && this._gridTicks.size) {
+            this._setStatus(`Comparing loadouts is ${gridBlocked}. Press Simulate again once it has.`);
+            return;
+        }
+        const gridTicks = gridBlocked === '' ? [...this._gridTicks] : [];
+        const gridEarlyExit = this._earlyExitEnabled;
+        const gridMaxTierFood = this._maxTierFoodEnabled;
 
         const hours = readHoursBox(this.panel.querySelector('#mwi-csim-allzones-hours'), {
             fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
@@ -10173,6 +11031,38 @@ class CombatSimUI {
             return;
         }
 
+        // Any loadout ticked: one sweep each and a grid, for your own character alone, and never the
+        // Configure build in its place. The Bestiary planner can add dungeons to a sweep, which the grid leaves out
+        if (gridTicks.length) {
+            const gridZonesAsked = selectedZones.filter((z) => !dungeonIds.has(z.zoneHrid));
+            if (!gridZonesAsked.length) {
+                this._setStatus('Comparing loadouts leaves dungeons out. Tick a zone, or untick the loadouts.');
+                return;
+            }
+            const ownAlone =
+                editedDTOs &&
+                playerDTOs.length === 1 &&
+                allZonesTrueSelfHrid &&
+                allZonesTrueSelfHrid === this._activePlayerTab;
+            if (!ownAlone) {
+                this._setStatus('Comparing loadouts is only for your own character. Untick the loadouts.');
+                return;
+            }
+            return this._runLoadoutGrid({
+                ownerId,
+                startToken,
+                ticks: gridTicks,
+                playerDTOs,
+                playerHrid: allZonesTrueSelfHrid,
+                zones: gridZonesAsked,
+                hours,
+                gameData,
+                useMaxTierFood: gridMaxTierFood,
+                useEarlyExit: gridEarlyExit,
+                dungeonsLeftOut: gridZonesAsked.length < selectedZones.length,
+            });
+        }
+
         // Sim-only, and only here. The substituted DTOs replace the local
         // variable and nothing else — the editor keeps its own objects, the
         // loadout store is never written, and the single-zone and Seek paths
@@ -10251,6 +11141,7 @@ class CombatSimUI {
         progressFill.style.width = '0%';
         progressText.textContent = '0%';
         resultsContainer.style.display = 'none';
+        this._dropGrid();
 
         this._switchTab('results');
 
@@ -10667,8 +11558,12 @@ class CombatSimUI {
         // so a change landing in that window is replayed once the run lets go.
         // Only once running: during start-up the old results are still shown (they are
         // hidden when the run begins), and start-up can bail without ever flushing.
-        if (this.isRunning) {
+        if (this.isRunning && !this._queuedRun) {
             this._repricePending = true;
+            return;
+        }
+        if (this._activeResultKind === 'grid') {
+            this._repriceGrid();
             return;
         }
         if (this._activeResultKind === 'allZones') {
@@ -10829,8 +11724,11 @@ class CombatSimUI {
         // Whether the entry on screen brought its own roster: one that did not is read against today's, whose
         // columns would be other people's
         let entryHasRoster = true;
-        if (this._activeDetailIndex !== null && this._simHistory[this._activeDetailIndex]) {
-            const entry = this._simHistory[this._activeDetailIndex];
+        // An open grid cell wins over the history: its own run, and nothing of the latest one
+        const gridEntry = this._gridDetailEntry;
+        const shownEntry = gridEntry || (this._activeDetailIndex !== null && this._simHistory[this._activeDetailIndex]);
+        if (shownEntry) {
+            const entry = shownEntry;
             simResult = entry.simResult;
             hours = entry.hours;
             gameData = entry.gameData;
@@ -10847,7 +11745,7 @@ class CombatSimUI {
         // `_redisplayLastResults`. Set on every draw, not just the first, so
         // switching back to a single run after an All Zones sweep (or back
         // again) always reprices the one actually on screen.
-        this._activeResultKind = 'single';
+        this._activeResultKind = gridEntry ? 'grid' : 'single';
 
         // A one-player (Solo) entry is read for the player it ran, whichever
         // tab a later party run left open
@@ -10863,10 +11761,24 @@ class CombatSimUI {
         const labelStyle = 'color:#aaa;';
         const valueStyle = 'color:#e0e0e0; font-weight:600;';
 
-        let html = isTestRulesData(gameData) ? testRulesBadgeHtml() : '';
+        // A kept run opened over a grid also leads back to it: the grid took a sweep to make
+        let html = this._gridRun
+            ? '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; font-size:11px;">' +
+              '<button type="button" id="mwi-csim-grid-back" style="background:' +
+              GAME_COLORS.raised +
+              '; color:#8ab4f8; border:1px solid ' +
+              GAME_COLORS.border +
+              '; border-radius:3px; padding:2px 8px; font-size:11px; cursor:pointer; font-family:inherit;">' +
+              '&#8592; Back to the grid</button>' +
+              (gridEntry
+                  ? `<span data-grid-title style="color:#e0e0e0;">${escapeAttribute(gridEntry.title)}</span></div>` +
+                    this._gridCellNotesHtml(gridEntry)
+                  : '</div>')
+            : '';
+        if (isTestRulesData(gameData)) html += testRulesBadgeHtml();
         // The comparison baseline. One run on the other rules (test-server rules against live) is no baseline: every
         // delta would mix two games, so none is drawn and one line, above every view, says why
-        const compIdx = this._comparisonBaseline ?? this._comparisonIndex;
+        const compIdx = gridEntry ? null : (this._comparisonBaseline ?? this._comparisonIndex);
         const baselineEntry = compIdx !== null ? this._simHistory[compIdx] : null;
         const baselineOtherRules =
             Boolean(baselineEntry) && isTestRulesData(baselineEntry.gameData) !== isTestRulesData(gameData);
@@ -10877,7 +11789,7 @@ class CombatSimUI {
         }
 
         // Pre-compute metrics for history entries (recomputed on player-tab change)
-        this._ensureHistoryMetrics(activeTab);
+        if (!gridEntry) this._ensureHistoryMetrics(activeTab);
 
         // Mechanics the engine could not model. Shown above everything because
         // it changes how every number below should be read.
@@ -10924,7 +11836,8 @@ class CombatSimUI {
         }
 
         // History panel (above everything)
-        if (this._simHistory.length > 0) {
+        // No history under a grid cell: its rows, baseline and exports are other runs
+        if (!gridEntry && this._simHistory.length > 0) {
             html += this._renderHistoryPanel();
         }
 
@@ -11670,6 +12583,7 @@ class CombatSimUI {
         container.innerHTML = html;
         container.style.display = 'block';
         this._enhanceResultsCollapsibles(container);
+        container.querySelector('#mwi-csim-grid-back')?.addEventListener('click', () => this._closeGridCell());
 
         // Run charts: the Overlay box and the legend redraw just that block, so the panel keeps its scroll
         const bindRunCharts = () => {
@@ -11714,6 +12628,7 @@ class CombatSimUI {
         container.querySelectorAll('[data-history-idx]').forEach((row) => {
             const idx = parseInt(row.dataset.historyIdx, 10);
             row.addEventListener('click', () => {
+                this._gridDetailEntry = null;
                 this._activeDetailIndex = idx;
                 this._dropAllViewIfNoRoster(idx);
                 this._displayResults(this._lastSimResult, this._lastSimHours, this._lastGameData);
@@ -12918,6 +13833,7 @@ class CombatSimUI {
             container.innerHTML = '';
             container.style.display = 'none';
         }
+        this._renderRunQueue();
         this._setStatus('Cleared all saved runs. Run a simulation to start a new comparison.');
     }
 
@@ -12930,6 +13846,7 @@ class CombatSimUI {
         if (idx < 0 || idx >= this._simHistory.length) return;
 
         this._simHistory.splice(idx, 1);
+        this._renderRunQueue();
 
         // If only one or zero results remain, clear all comparison state
         if (this._simHistory.length <= 1) {
@@ -13063,7 +13980,9 @@ class CombatSimUI {
             : entry.wasEdited
               ? 'Current gear (edited)'
               : 'Current gear';
-        const plain = rules + [gearPart, partyPart, areaPart].filter(Boolean).join(' · ');
+        // Two queued setups can share gear, party and area and differ only in an edit: the number tells them apart
+        const queuePart = entry.queueNumber ? `Queue ${entry.queueNumber}` : null;
+        const plain = rules + [queuePart, gearPart, partyPart, areaPart].filter(Boolean).join(' · ');
         const short = withTime(plain);
         // The tooltip adds the itemized diff (original `label`) when the run
         // was edited and that diff says more than "(edited)" already does.
@@ -13448,6 +14367,11 @@ class CombatSimUI {
             const what = IDLE_STATUS_PROMPTS.has(said) ? '' : said;
             return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
         }
+        if (this._activeResultKind === 'grid' && this._gridRun) {
+            const rules = isTestRulesData(this._gridRun.gameData) ? `${TEST_RULES_LABEL} · ` : '';
+            const count = this._gridRun.columns.length;
+            return `Last: ${rules}loadout grid, ${count} loadout${count === 1 ? '' : 's'}`;
+        }
         const entry = this._simHistory[this._simHistory.length - 1];
         // An All Zones table drawn since that run is what the Results view shows, and was the last thing run
         const sweepShown = this._activeResultKind === 'allZones' && this._allZonesResults?.length;
@@ -13821,6 +14745,11 @@ class CombatSimUI {
         this._runStartToken++;
         this._runStarting = false;
         this._upgradeRunning = false;
+        // The queue holds this character's setups; the view goes with the panel
+        this._runQueueView = null;
+        this._runQueue.reset();
+        this._queueOwnerId = null;
+        this._queuedRun = false;
         this._verifyLoop = null;
 
         // Clear cached character data so next open loads fresh state
@@ -13888,6 +14817,9 @@ class CombatSimUI {
         this._activeDetailIndex = null;
         this._activeResultKind = null;
         this._allZonesResults = null;
+        this._dropGrid();
+        this._gridTicks.clear();
+        this._gridShow = 'xp';
         this._allZonesMaxTierFood = false;
         this._allZonesFoodSwaps = [];
         this._seekResults = null;
