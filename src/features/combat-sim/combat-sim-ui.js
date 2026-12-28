@@ -96,6 +96,7 @@ import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
+import { runningCombatAction } from '../../utils/combat-actions.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
 import { simBuild } from '../../utils/script-version.js';
@@ -931,6 +932,8 @@ const RESIM_CLOSE_CALLS_KEY = 'combatSimResimCloseCalls';
  * The Targets grids are not kept.
  */
 const UPGRADE_INPUTS_KEY = 'combatSimUpgradeInputs';
+// The zone and tier this character last picked, `{zoneHrid, tier}`
+const LAST_ZONE_KEY = 'combatSimLastZone';
 /**
  * The Upgrade controls kept in `UPGRADE_INPUTS_KEY`: [record field, control id, kind, group]. The order is the
  * order they are applied in (a type select first, because its change handler rewrites the number beside it). A
@@ -2989,7 +2992,10 @@ export function applyPlanRatesToRows(rows, planZones, counts, minClearPercent = 
  */
 export async function currentGearFingerprint() {
     try {
-        const { players } = await buildAllPlayerDTOs();
+        // Signed over the same players a run would load, or "Open with only you" reads as changed gear in a party
+        const selfOnly =
+            combatSimUI._editor?.ignoresParty?.() ?? config.getSettingValue('combatSim_openWithSelf', false);
+        const { players } = await buildAllPlayerDTOs({ selfOnly });
         return gearFingerprint(players);
     } catch (error) {
         console.error('[CombatSimUI] Reading the current gear fingerprint failed:', error);
@@ -4852,6 +4858,10 @@ class CombatSimUI {
         this._detachDrag = null;
         // What the Bestiary plan's grouped save last saw stored, so it writes only the key that changed
         this._storedValues = new StoredValueMemo();
+        // The last picked zone and tier, `{owner, zoneHrid, tier}`; the singleton outlives a character switch,
+        // so it is used only for its owner. The count tells a late read that the player has picked since.
+        this._lastZonePick = null;
+        this._zonePicks = 0;
         // The singleton lives for the page, so this is never unsubscribed
         onSyncPullApplied((written) => this._adoptPulledSettings(written));
         this._unsubscribeSkipSkillingRooms = null;
@@ -5196,6 +5206,7 @@ class CombatSimUI {
             labMode: false,
             soloMode: config.getSettingValue('combatSim_soloMode', false),
             onSoloModeChange: (value) => config.setSettingValue('combatSim_soloMode', value),
+            openWithSelf: () => config.getSettingValue('combatSim_openWithSelf', false),
             // The Solo zones + party dungeons mode is offered only with a party loaded
             onRender: () => {
                 this._updateSoloPartyOffer();
@@ -5206,7 +5217,11 @@ class CombatSimUI {
                 this._scheduleAllPlayersNote();
             },
             // Reset to Party also moves the Zone and Tier to the party's
-            onResetToParty: (target) => this._applyPartyZone(target),
+            onResetToParty: (target) => {
+                const note = this._applyPartyZone(target);
+                if (!note) this._rememberZonePick();
+                return note;
+            },
             // Another profile, a party or a pasted roster replaced the players the Upgrade rows were measured for
             onScenarioReplaced: () => this._dropUpgradeResultsForNewScenario(),
             // The live character is loaded back: rows measured for a stranger are not theirs
@@ -5851,6 +5866,7 @@ class CombatSimUI {
                 HOUSE_NON_COMBAT_BUNDLE_KEY,
                 SHRINE_CAP_GUILD_KEY,
                 BUDGET_CONSTRAINTS_KEY,
+                LAST_ZONE_KEY,
             ],
             // Checked: a basket record that could not be read is never taken for an absent one and written over
             checked: [UPGRADE_INPUTS_KEY, BUDGET_BASKETS_KEY, UPGRADE_MODES_KEY, TRIGGER_CHOICES_KEY],
@@ -5863,6 +5879,7 @@ class CombatSimUI {
             await this._refreshCachedTriggerResult();
         })();
         this._restoreSwapAuraOnly(startupReads);
+        this._restoreLastZone(startupReads);
         this._restoreBudgetConstraints(startupReads);
         this._restoreShrineCapToGuild(startupReads);
         this._loadUpgradeColumnPrefs(startupReads);
@@ -5997,7 +6014,11 @@ class CombatSimUI {
         });
 
         // Zone change → update tier dropdown
-        this.panel.querySelector('#mwi-csim-zone').addEventListener('change', () => this._updateTierDropdown());
+        this.panel.querySelector('#mwi-csim-zone').addEventListener('change', () => {
+            this._updateTierDropdown();
+            this._rememberZonePick();
+        });
+        this.panel.querySelector('#mwi-csim-tier').addEventListener('change', () => this._rememberZonePick());
 
         // All Zones toggles
         const uncheckSoloParty = () => {
@@ -6233,8 +6254,12 @@ class CombatSimUI {
             zones.map((zone) => ({ hrid: zone.hrid, name: zone.isDungeon ? `[D] ${zone.name}` : zone.name }))
         );
 
-        // Select current zone and tier if available
-        const current = getCurrentCombatZone();
+        // A fight running now wins, then the last pick, then whatever combat action the game still names
+        const running = runningCombatAction(dataManager.getCurrentActions?.() || []);
+        const remembered = running ? null : this._rememberedZone(zoneSelect);
+        const current = running
+            ? { zoneHrid: running.actionHrid, difficultyTier: Number(running.difficultyTier) || 0 }
+            : remembered || getCurrentCombatZone();
         if (current) {
             zoneSelect.value = current.zoneHrid;
         }
@@ -6245,8 +6270,66 @@ class CombatSimUI {
         if (current) {
             const tierSelect = this.panel.querySelector('#mwi-csim-tier');
             if (tierSelect) {
-                tierSelect.value = String(current.difficultyTier);
+                // A remembered tier can be above a zone's top now
+                const top = remembered ? tierSelect.options.length - 1 : current.difficultyTier;
+                tierSelect.value = String(Math.min(current.difficultyTier, top));
             }
+        }
+    }
+
+    /**
+     * This character's last picked zone and tier, when the select still offers the zone.
+     * @param {HTMLSelectElement} zoneSelect - The filled Zone select
+     * @returns {{zoneHrid: string, difficultyTier: number}|null}
+     * @private
+     */
+    _rememberedZone(zoneSelect) {
+        const pick = this._lastZonePick;
+        if (!pick || pick.owner !== dataManager.getCurrentCharacterId?.()) return null;
+        if (![...zoneSelect.options].some((option) => option.value === pick.zoneHrid)) return null;
+        return { zoneHrid: pick.zoneHrid, difficultyTier: pick.tier };
+    }
+
+    /**
+     * The player picked a zone or tier (the selects, a result row, a party row, Reset to Party, Resume): keep it
+     * for this character. An automatic fill never comes through here.
+     * @private
+     */
+    _rememberZonePick() {
+        const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value;
+        if (!zoneHrid) return;
+        const tier = parseInt(this.panel.querySelector('#mwi-csim-tier')?.value, 10) || 0;
+        this._zonePicks++;
+        this._lastZonePick = { owner: dataManager.getCurrentCharacterId?.(), zoneHrid, tier };
+        // The key is this character's as the call starts
+        writeScoped(LAST_ZONE_KEY, { zoneHrid, tier }, 'settings')?.catch?.((error) => {
+            console.error('[CombatSimUI] Failed to save the last zone:', error);
+        });
+    }
+
+    /**
+     * Read this character's last pick and show it. Dropped when the panel or character changed or the player
+     * picked while the read was out.
+     * @param {Object} [reads] - The startup batch
+     * @param {{apply?: boolean}} [options] - `apply: false` (a sync pull) only takes it for the next opening
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _restoreLastZone(reads = DIRECT_READS, { apply = true } = {}) {
+        const panel = this.panel;
+        const owner = dataManager.getCurrentCharacterId?.();
+        const picks = this._zonePicks;
+        try {
+            const saved = await reads.scoped(LAST_ZONE_KEY, 'settings', null);
+            if (this.panel !== panel || owner !== dataManager.getCurrentCharacterId?.()) return;
+            if (picks !== this._zonePicks || typeof saved?.zoneHrid !== 'string') return;
+            this._lastZonePick = { owner, zoneHrid: saved.zoneHrid, tier: Math.max(0, Number(saved.tier) || 0) };
+            // A run in progress has read its zone; the next opening shows the pick
+            if (!apply || this.isRunning || this._runStarting || this._upgradeRunning) return;
+            this.populateZones();
+            this._renderZoneScenarioControls();
+        } catch (error) {
+            console.error('[CombatSimUI] Failed to restore the last zone:', error);
         }
     }
 
@@ -8641,6 +8724,7 @@ class CombatSimUI {
         if (zoneSelect) zoneSelect.value = zoneHrid;
         this._updateTierDropdown();
         if (tierSelect) tierSelect.value = String(tier);
+        this._rememberZonePick();
 
         this._switchTab('configure');
     }
@@ -8855,7 +8939,7 @@ class CombatSimUI {
                 // run for whoever's tab a past result happened to leave selected.
                 this._activePlayerTab = resolved.selfHrid;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 this._playerInfo = result.playerInfo;
                 this._activePlayerTab = result.selfHrid;
@@ -9565,7 +9649,7 @@ class CombatSimUI {
                     soloNote = soloRunWarning(playerInfo[0]?.name, Object.keys(editedDTOs).length);
                 }
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 playerInfo = result.playerInfo;
                 trueSelfHrid = result.selfHrid;
@@ -9953,7 +10037,7 @@ class CombatSimUI {
                 // run for whoever's tab a past result happened to leave selected.
                 this._activePlayerTab = selectedHrid;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 this._playerInfo = result.playerInfo;
                 this._activePlayerTab = result.selfHrid;
@@ -14867,6 +14951,7 @@ class CombatSimUI {
                 'houseNonCombatBundle',
                 'resimCloseCalls',
                 'upgradeInputs',
+                'lastZone',
             ]);
             const settings = pulledNames(written, 'settings', {
                 ...Object.fromEntries(
@@ -14901,6 +14986,7 @@ class CombatSimUI {
             if (has('shrineCapToGuild')) work.push(this._restoreShrineCapToGuild());
             if (has('houseNonCombatBundle')) work.push(this._restoreHouseNonCombatBundle());
             if (has('resimCloseCalls')) work.push(this._restoreResimCloseCalls());
+            if (has('lastZone')) work.push(this._restoreLastZone(DIRECT_READS, { apply: false }));
             if (has('allZonesMaxTierFood')) work.push(this._loadMaxTierFoodPref());
             if (has('allZonesScoreScale')) {
                 work.push(
@@ -15346,7 +15432,7 @@ class CombatSimUI {
                 skipped: roster.skipped,
             };
         }
-        const result = await buildAllPlayerDTOs();
+        const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
         const infos = result.playerInfo || [];
         const players = result.players || [];
         const names = players.map((dto, i) => infos.find((info) => info.hrid === dto.hrid)?.name || `Player ${i + 1}`);
@@ -16178,7 +16264,7 @@ class CombatSimUI {
                 playerDTOs = structuredClone(Object.values(editedDTOs));
                 selfHrid = this._editor.getSelfHrid() ?? null;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
@@ -16953,7 +17039,7 @@ class CombatSimUI {
                 playerDTOs = structuredClone(Object.values(editedDTOs));
                 selfHrid = this._editor.getSelfHrid() ?? null;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
@@ -17503,7 +17589,7 @@ class CombatSimUI {
     async _loadTriggerParty(playerIndex) {
         const editedDTOs = this._editor?.getEditedDTOs();
         if (!editedDTOs) {
-            const built = await buildAllPlayerDTOs();
+            const built = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
             const players = built.players;
             return { simDTOs: players, liveDTOs: players, playerIndex, soloApplied: false, selfHrid: built.selfHrid };
         }
@@ -22124,7 +22210,7 @@ class CombatSimUI {
         if (this._upgradeRunning || !zoneHrid || !zoneSelect || !tierSelect) return;
         const tier = Number(difficultyTier) || 0;
         if (zoneSelect.value === zoneHrid && (parseInt(tierSelect.value) || 0) === tier) return;
-        this._applyPartyZone({ zoneHrid, tier });
+        if (!this._applyPartyZone({ zoneHrid, tier })) this._rememberZonePick();
         // Compare zones names Configure's zone as its first
         this._renderZoneScenarioControls();
     }

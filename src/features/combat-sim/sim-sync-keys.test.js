@@ -99,6 +99,7 @@ const KEYS = [
     ['settings', 'combatSimHouseNonCombatBundle'],
     ['settings', 'combatSimResimCloseCalls'],
     ['settings', 'combatSimUpgradeInputs'],
+    ['settings', 'combatSimLastZone'],
     ['settings', 'combatSimUpgradeColumns'],
     ['settings', 'combatSimResultsCollapsed'],
     ['settings', 'combatSimTriggerLastResult'],

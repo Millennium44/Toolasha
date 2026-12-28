@@ -23107,6 +23107,8 @@ describe('simulator zone ordering and entity artwork', () => {
             .map((sheet) => `<svg><use xlink:href="/static/media/${sheet}_sprite.test.svg#seed"></use></svg>`)
             .join('');
         document.body.appendChild(sprite);
+        // The singleton keeps the last picked zone between tests
+        ui._lastZonePick = null;
         ui.buildPanel();
     });
     afterEach(() => {

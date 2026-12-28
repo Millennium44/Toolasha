@@ -165,6 +165,24 @@ describe('the party a sim is built for', () => {
         expect(selfHrid).toBe('player1');
     });
 
+    test('selfOnly builds this character alone, in a party of three', async () => {
+        mocks.partyMembers = [
+            { characterID: 'me', characterName: 'Milkman' },
+            { characterID: 'ally', characterName: 'Ally' },
+            { characterID: 'ghost', characterName: 'Ghost' },
+        ];
+        mocks.profileList = [{ characterID: 'ally', characterName: 'Ally', profile: {} }];
+
+        const built = await buildAllPlayerDTOs({ selfOnly: true });
+
+        expect(built.playerInfo).toEqual([{ hrid: 'player1', name: 'Milkman' }]);
+        expect(built.players).toHaveLength(1);
+        expect(built.players[0].debuffOnLevelGap).toBe(0);
+        expect(built.selfHrid).toBe('player1');
+        expect(built.missingMembers).toEqual([]);
+        expect(built.profileStatus).toEqual([]);
+    });
+
     test('a member with no shared profile is named as missing rather than invented', async () => {
         mocks.partyMembers = [
             { characterID: 'me', characterName: 'Milkman' },

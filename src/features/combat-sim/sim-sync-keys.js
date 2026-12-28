@@ -60,6 +60,8 @@ export const COMBAT_SIM_KEYS = Object.freeze({
     houseNonCombatBundle: 'combatSimHouseNonCombatBundle',
     resimCloseCalls: 'combatSimResimCloseCalls',
     upgradeInputs: 'combatSimUpgradeInputs',
+    // `{zoneHrid, tier}`: the zone last picked on Configure
+    lastZone: 'combatSimLastZone',
     // Global from here down
     upgradeColumns: 'combatSimUpgradeColumns',
     resultsCollapsed: 'combatSimResultsCollapsed',
@@ -395,6 +397,7 @@ const COMBAT_LABELS = {
     houseNonCombatBundle: 'Combat Sim all non-combat rooms +1',
     resimCloseCalls: 'Combat Sim re-sim close calls',
     upgradeInputs: 'Combat Sim upgrade level, steps and hours boxes',
+    lastZone: 'Combat Sim last picked zone',
     upgradeColumns: 'Combat Sim upgrade columns',
     resultsCollapsed: 'Combat Sim minimized results sections',
     allZonesMaxTierFood: 'Combat Sim max-tier food',

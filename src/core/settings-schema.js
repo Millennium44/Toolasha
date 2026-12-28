@@ -4372,7 +4372,14 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Solo (Configure tab checkbox)',
                 type: 'checkbox',
                 default: false,
-                help: 'Mirrors the Solo checkbox next to the party controls on the Configure tab. When on, a simulation runs only the player selected there instead of the whole loaded party; the roster, loadouts and edits are kept, so unchecking goes straight back.',
+                help: 'Mirrors the Solo box on the Configure tab. The whole party stays loaded, but a run simulates only the selected player; unticking goes straight back. To not load the party at all, see Open with only you.',
+            },
+            combatSim_openWithSelf: {
+                id: 'combatSim_openWithSelf',
+                label: 'Combat Simulator: Open with only you, not your party',
+                type: 'checkbox',
+                default: false,
+                help: 'The Configure tab loads only your character, even in a party, until you press Reset to Party. Applies from the next time the players are loaded. Unlike Solo, which loads the whole party.',
             },
             combatSim_taskDamage: {
                 id: 'combatSim_taskDamage',

@@ -3597,6 +3597,7 @@ export class PartyFinderTab {
             this.host._updateTierDropdown?.();
             const tierSelect = panel.querySelector('#mwi-csim-tier');
             if (tierSelect) tierSelect.value = String(row.zone.difficultyTier);
+            this.host._rememberZonePick?.();
         }
         this.host._switchTab?.('configure');
         this._status(`Loaded ${[self.name, ...row.comp.members.map(memberLabel)].join(' + ')} into the editor.`);

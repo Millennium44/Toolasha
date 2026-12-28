@@ -790,7 +790,9 @@ describe('every way a search can end', () => {
         expect(rows[1]).toMatchObject({ party: 'You alone', profitVsSolo: 0 });
 
         const annRow = tab.sortedRows()[0];
+        host._rememberZonePick = vi.fn();
         tab.root.querySelector(`[data-pf-load="${annRow.id}"]`).click();
+        expect(host._rememberZonePick).toHaveBeenCalledTimes(1);
         const [party, names, options] = host._editor.loadParty.mock.calls[0];
         expect(party.map((p) => p.hrid)).toEqual(['player1', 'player2']);
         expect(names).toEqual(['Milkman', 'Ann']);
