@@ -12169,14 +12169,14 @@ class CombatSimUI {
                         prevPlayerDps = compResult.totalDamageDealt[hrid] / (compResult.simulatedTime / 1e9);
                     }
                     html += `<div style="${rowStyle}">`;
-                    html += `<span style="color:#888; padding-left:12px;">${name}</span>`;
+                    html += `<span style="color:#888; padding-left:12px;">${escapeAttribute(name)}</span>`;
                     html += `<span style="${valueStyle}"${exactTitleAttr(playerDps)}>${shortCount(playerDps)}${this._formatDelta(playerDps, prevPlayerDps)}</span>`;
                     html += '</div>';
                     if (hrid !== activeTab) continue;
                     const comparable = baselineHasActive ? compResult : null;
                     for (const row of this._effectiveDpsRows(simResult, [hrid], comparable)) {
                         html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
-                        html += `<span style="color:#888; padding-left:12px;">${name} (effective)</span>${row.cells[0]}</div>`;
+                        html += `<span style="color:#888; padding-left:12px;">${escapeAttribute(name)} (effective)</span>${row.cells[0]}</div>`;
                     }
                 }
             }
