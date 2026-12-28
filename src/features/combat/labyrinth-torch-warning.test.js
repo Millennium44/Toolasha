@@ -1,0 +1,438 @@
+/** @vitest-environment happy-dom */
+/**
+ * The torch warning on the page: the line in the labyrinth bar and the notification, driven by the game's own
+ * `labyrinth_updated` message (the wire fixture, with the floor and the counts swapped). The failure to keep out is a
+ * notice that repeats: on the next room, after a reload, in a second tab.
+ */
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { buildLabyrinthUpdated, LABYRINTH_UPDATED_NAMES } from '../../__fixtures__/wire/labyrinth.js';
+import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
+import { entriesLeft } from './labyrinth-torch-watch.js';
+
+const game = vi.hoisted(() => ({
+    settings: {},
+    settingHandlers: {},
+    characterData: null,
+    characterId: 'char-1',
+    wsHandlers: {},
+    dmHandlers: {},
+    barHandler: null,
+    store: new Map(),
+    ledger: { ok: true, value: [] },
+    ledgerReads: 0,
+    updateFails: false,
+    notified: [],
+    fired: true,
+    mobile: false,
+    skipLevels: {},
+    thresholds: {},
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key) => game.settings[key] ?? false,
+        onSettingChange: (key, handler) => {
+            game.settingHandlers[key] = handler;
+            return () => delete game.settingHandlers[key];
+        },
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        get characterData() {
+            return game.characterData;
+        },
+        getCurrentCharacterId: () => game.characterId,
+        getInitClientData: () => ({
+            itemDetailMap: {
+                '/items/expert_torch': { description: 'Lights a room. 20% chance to preserve.' },
+            },
+        }),
+        on: (event, handler) => {
+            game.dmHandlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (game.dmHandlers[event] === handler) delete game.dmHandlers[event];
+        },
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: (event, handler) => {
+            game.wsHandlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (game.wsHandlers[event] === handler) delete game.wsHandlers[event];
+        },
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (_name, _classes, handler) => {
+            game.barHandler = handler;
+            return () => {
+                game.barHandler = null;
+            };
+        },
+    },
+}));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        update: async (key, mutate) => {
+            if (game.updateFails) return null;
+            const next = mutate(game.store.get(key));
+            if (next !== undefined) game.store.set(key, structuredClone(next));
+            return { written: next !== undefined, value: game.store.get(key) };
+        },
+    },
+}));
+vi.mock('../../utils/character-key.js', () => ({
+    characterKey: (base) => `${base}_${game.characterId}`,
+    readScopedChecked: async () => {
+        game.ledgerReads++;
+        return game.ledger;
+    },
+}));
+vi.mock('../../utils/mobile.js', () => ({ isMobileMode: () => game.mobile }));
+vi.mock('../combat-sim/combat-sim-adapter.js', () => ({ getLabyrinthMonsters: () => [{ hrid: '/monsters/dryad' }] }));
+vi.mock('../notifications/notification-service.js', () => ({
+    default: {
+        notify: (key, message, options) => {
+            game.notified.push({ key, message, options });
+            return { fired: game.fired };
+        },
+    },
+}));
+vi.mock('./labyrinth-clear-rate.js', () => ({
+    default: {
+        getTargetRoomLevel: (hrid) => game.skipLevels[hrid] ?? 0,
+        getCombatSkipRoomLevel: (hrid) => game.skipLevels[hrid] ?? 0,
+        getSkipThreshold: (hrid) => game.thresholds[hrid] ?? 0,
+        getCombatSkipThreshold: (hrid) => game.thresholds[hrid] ?? 0,
+    },
+}));
+
+const { default: warning, LINE_CLASS, LINE_SETTING, NOTICE_SETTING } = await import('./labyrinth-torch-warning.js');
+
+const RUN = '2026-06-20T00:00:00.006Z';
+const CLEARED = { roomType: '', recommendedLevel: 0, isCleared: true };
+const ROOM = { roomType: '/labyrinth_room_types/combat', monsterHrid: '/monsters/dryad', recommendedLevel: 205 };
+
+/** A message of floor `floor` with `torches` held and `open` rooms not entered yet, the exit already reached */
+const message = (floor, torches, open, more = {}) =>
+    buildLabyrinthUpdated('midRun', {
+        startedAt: RUN,
+        currentFloor: floor,
+        torchCount: torches,
+        roomData: Array.from({ length: 8 }, (_, y) =>
+            Array.from({ length: 8 }, (_unused, x) => (y * 8 + x >= 1 && y * 8 + x <= open ? { ...ROOM } : CLEARED))
+        ),
+        ...more,
+    });
+const settle = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+const send = async (...args) => {
+    game.wsHandlers.labyrinth_updated?.(message(...args), {});
+    await settle();
+};
+/** A page loaded again: nothing in memory, the store as it was */
+const reload = async () => {
+    warning.disable();
+    warning.initialize();
+    await settle();
+};
+
+/** A finished run that cleared floors 4 to 10 whole and used 40 torches below */
+const pastRun = (day) => {
+    const floors = {};
+    let spent = 40;
+    for (let floor = 1; floor <= 10; floor++) {
+        const torch = floor <= 3 ? 8 : floor === 4 ? 38 : 50;
+        spent += torch;
+        floors[floor] = { shrouds: 0, beacons: 0, spent: { shroud: 0, beacon: 0 }, partial: false };
+        floors[floor].gain = { loot: {}, torch, chests: 6, planned: 0 };
+    }
+    return {
+        key: `2026-06-${day}T00:00:00.000Z`,
+        endedAt: Date.parse(`2026-06-${day}T20:00:00Z`),
+        startTrusted: true,
+        floor: 13,
+        spent: { torch: spent, shroud: 5, beacon: 5 },
+        itemHrids: { torch: '/items/expert_torch' },
+        floors,
+    };
+};
+
+const addBar = () => {
+    document.body.innerHTML = '<div class="mwi-labyrinth-tile-controls"><span>controls</span></div>';
+    game.barHandler?.();
+};
+const line = () => document.querySelector(`.${LINE_CLASS}`);
+
+beforeEach(async () => {
+    Object.assign(game, {
+        settings: { labyrinthRunLedger: true, [LINE_SETTING]: true, [NOTICE_SETTING]: true },
+        settingHandlers: {},
+        characterId: 'char-1',
+        characterData: {
+            characterSetting: { labyrinthFullAutoFloor: 10, labyrinthRushForExitFloor: 3 },
+            characterInfo: { labyrinthFullAutoLevel: 15 },
+            labyrinth: null,
+        },
+        wsHandlers: {},
+        dmHandlers: {},
+        store: new Map(),
+        ledger: { ok: true, value: [pastRun(18), pastRun(16)] },
+        ledgerReads: 0,
+        updateFails: false,
+        notified: [],
+        fired: true,
+        mobile: false,
+        skipLevels: {},
+        thresholds: {},
+    });
+    warning.initialize();
+    addBar();
+});
+
+afterEach(() => {
+    warning.disable();
+    document.body.innerHTML = '';
+});
+
+describe('the line in the bar', () => {
+    test('appears, follows the count, and goes when the floor is no longer worth stopping', async () => {
+        await send(10, 95, 60);
+        expect(line()).toBeNull();
+        await send(10, 40, 35);
+        expect(line().textContent).toBe(
+            '⚠ Torches: 40 left. Clearing all of Floor 10 leaves about 12; your last floors usually need 40. ' +
+                'Stop clearing everything and head for the exit.'
+        );
+        expect(line().parentElement.className).toBe('mwi-labyrinth-tile-controls');
+        await send(10, 36, 30);
+        expect(line().textContent).toContain('Torches: 36 left');
+        expect(document.querySelectorAll(`.${LINE_CLASS}`)).toHaveLength(1);
+        await send(10, 16, 3);
+        expect(line()).toBeNull();
+    });
+
+    test('goes with the descent below the whole floors and with the end of the run', async () => {
+        await send(10, 40, 35);
+        await send(11, 40, 60);
+        expect(line()).toBeNull();
+        await send(10, 40, 35);
+        expect(line()).not.toBeNull();
+        await send(10, 0, 0, { isActive: false, roomData: [] });
+        expect(line()).toBeNull();
+    });
+
+    test('goes at once when the player raises the rush floor in the game', async () => {
+        await send(10, 40, 35);
+        game.characterData.characterSetting = { labyrinthFullAutoFloor: 10, labyrinthRushForExitFloor: 10 };
+        game.dmHandlers.setting_updated({});
+        expect(line()).toBeNull();
+    });
+
+    test('comes back in a bar built anew', async () => {
+        await send(10, 40, 35);
+        addBar();
+        expect(line()).not.toBeNull();
+    });
+
+    test('is short on a phone and opens on a tap', async () => {
+        game.mobile = true;
+        await send(10, 40, 35);
+        expect(line().textContent).toBe('⚠ Stop clearing: 40 torches left');
+        line().click();
+        expect(line().textContent).toContain('your last floors usually need 40');
+        expect(line().textContent).toContain('Rush for exit up to floor');
+        // A room later it is still open, with the new count
+        await send(10, 39, 34);
+        expect(line().textContent).toContain('Torches: 39 left');
+        line().click();
+        expect(line().textContent).toBe('⚠ Stop clearing: 39 torches left');
+    });
+
+    test('says what to do alone when the bar is too narrow for all of it', async () => {
+        const wide = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+        await send(10, 40, 35);
+        expect(line().textContent).toBe('⚠ Stop clearing: 40 torches left');
+        expect(line().title).toContain('Clearing all of Floor 10');
+        wide.mockRestore();
+    });
+
+    test('is off with its setting, live, while the notification stays on', async () => {
+        await send(10, 40, 35);
+        game.settings[LINE_SETTING] = false;
+        game.settingHandlers[LINE_SETTING](false);
+        expect(line()).toBeNull();
+        expect(warning.isInitialized).toBe(true);
+    });
+
+    test('a run joined midway is judged from its first message', async () => {
+        warning.disable();
+        game.characterData.labyrinth = message(10, 40, 35).labyrinth;
+        warning.initialize();
+        await settle();
+        expect(line()).not.toBeNull();
+    });
+
+    test('rooms over the skip levels are not counted, also when every room of the kind is skipped', async () => {
+        game.skipLevels = { '/monsters/dryad': 204 };
+        await send(10, 40, 35);
+        expect(line()).toBeNull();
+        game.skipLevels = {};
+        game.thresholds = { '/monsters/dryad': -999 };
+        await send(10, 40, 35);
+        expect(line()).toBeNull();
+        // Set, with the character's level not known: too few rooms rather than too many
+        game.thresholds = { '/monsters/dryad': 15 };
+        await send(10, 40, 35);
+        expect(line()).toBeNull();
+        // A threshold that was never set skips nothing
+        game.thresholds = {};
+        await send(10, 40, 35);
+        expect(line()).not.toBeNull();
+    });
+});
+
+test('every message the game sends during a run can be judged as it is', () => {
+    const seen = [];
+    for (const name of LABYRINTH_UPDATED_NAMES) {
+        const sent = buildLabyrinthUpdated(name);
+        if (!sent.labyrinth?.isActive) continue;
+        const left = entriesLeft(sent.labyrinth.roomData, () => false, 0);
+        expect(left?.all, name).toBeGreaterThanOrEqual(0);
+        expect(Number.isFinite(sent.labyrinth.torchCount), name).toBe(true);
+        expect(labyrinthRunStamp(sent.labyrinth.startedAt), name).toMatch(/^\d+$/);
+        seen.push(name);
+    }
+    expect(seen.length).toBeGreaterThan(1);
+});
+
+describe('when it cannot know, it says nothing', () => {
+    const quiet = async () => {
+        await send(10, 40, 35);
+        expect(line()).toBeNull();
+        expect(game.notified).toEqual([]);
+    };
+
+    test('with automation off', async () => {
+        game.characterData.characterSetting = { labyrinthFullAutoFloor: 0, labyrinthRushForExitFloor: 0 };
+        await quiet();
+    });
+    test('with one past run', async () => {
+        game.ledger = { ok: true, value: [pastRun(18)] };
+        await quiet();
+    });
+    test('with the run ledger off', async () => {
+        game.settings.labyrinthRunLedger = false;
+        await quiet();
+    });
+    test('with a torch the game data does not have, or no count', async () => {
+        await send(10, 40, 35, { torchItemHrid: '/items/unheard_of_torch' });
+        expect(line()).toBeNull();
+        await send(10, null, 35);
+        expect(line()).toBeNull();
+    });
+    test('with a ledger that could not be read, which is then asked again', async () => {
+        game.ledger = { ok: false, value: null };
+        await quiet();
+        game.ledger = { ok: true, value: [pastRun(18), pastRun(16)] };
+        await send(10, 39, 34);
+        expect(line()).not.toBeNull();
+    });
+});
+
+describe('the notification', () => {
+    test('is sent once a floor, whatever the messages after it say', async () => {
+        await send(10, 40, 35);
+        await send(10, 39, 34);
+        await send(10, 38, 33);
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('Stop clearing everything and head for the exit.');
+        expect(game.notified[0].key).toMatch(/^labyrinth-torches:/);
+        expect(game.notified[0].options.setting).toBe(NOTICE_SETTING);
+    });
+
+    test('works with no labyrinth bar on the page', async () => {
+        document.body.innerHTML = '';
+        await send(10, 40, 35);
+        expect(game.notified).toHaveLength(1);
+    });
+
+    test('is not sent again after a reload in the same state, and is for the next run', async () => {
+        await send(10, 40, 35);
+        await reload();
+        await send(10, 39, 34);
+        expect(line()).not.toBeNull();
+        expect(game.notified).toHaveLength(1);
+        await send(10, 40, 35, { startedAt: '2026-06-22T00:00:00.000Z' });
+        expect(game.notified).toHaveLength(2);
+    });
+
+    test('at most two a run: one ahead of time, one when it is time', async () => {
+        await send(8, 165, 60);
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('On Floor 10, stop at about 40');
+        // Still ahead a floor later: said already
+        await send(9, 115, 60);
+        expect(game.notified).toHaveLength(1);
+        // On the floor to stop on, only when it is time
+        await send(10, 65, 55);
+        expect(line().textContent).toContain('On this floor, stop at about 40');
+        expect(game.notified).toHaveLength(1);
+        await send(10, 40, 35);
+        expect(game.notified).toHaveLength(2);
+        expect(game.store.get('labyrinthTorchTold_char-1')).toEqual({ run: labyrinthRunStamp(RUN), floors: [8, 10] });
+    });
+
+    test('a third floor of the same run gets none', async () => {
+        game.store.set('labyrinthTorchTold_char-1', { run: labyrinthRunStamp(RUN), floors: [8, 9] });
+        await send(10, 40, 35);
+        expect(line()).not.toBeNull();
+        expect(game.notified).toEqual([]);
+    });
+
+    test('one that reached no channel is sent with the next message', async () => {
+        game.fired = false;
+        await send(10, 40, 35);
+        game.fired = true;
+        await send(10, 39, 34);
+        await send(10, 38, 33);
+        expect(game.notified).toHaveLength(2);
+    });
+
+    test('a store that could not answer sends nothing, and is asked again', async () => {
+        game.updateFails = true;
+        await send(10, 40, 35);
+        expect(game.notified).toEqual([]);
+        game.updateFails = false;
+        await send(10, 39, 34);
+        expect(game.notified).toHaveLength(1);
+    });
+
+    test('is quiet when off, while the line still shows', async () => {
+        game.settings[NOTICE_SETTING] = false;
+        await send(10, 40, 35);
+        expect(line()).not.toBeNull();
+        expect(game.notified).toEqual([]);
+        expect(game.store.size).toBe(0);
+    });
+
+    test('a character switch while the store is asked sends nothing and leaves nothing up', async () => {
+        game.wsHandlers.labyrinth_updated(message(10, 95, 60), {});
+        await settle();
+        game.wsHandlers.labyrinth_updated(message(10, 40, 35), {});
+        game.dmHandlers.character_switching({});
+        game.characterId = 'char-2';
+        await settle();
+        expect(game.notified).toEqual([]);
+        expect(line()).toBeNull();
+        expect(warning.isInitialized).toBe(false);
+        expect(Object.keys(game.wsHandlers)).toEqual([]);
+    });
+});

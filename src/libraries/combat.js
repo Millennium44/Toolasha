@@ -66,6 +66,7 @@ import labyrinthRunLedger from '../features/combat/labyrinth-run-ledger.js';
 import labyrinthBestLevel from '../features/combat/labyrinth-best-level.js';
 import labyrinthShopPrices from '../features/combat/labyrinth-shop-prices.js';
 import labyrinthClearRate from '../features/combat/labyrinth-clear-rate.js';
+import labyrinthTorchWarning from '../features/combat/labyrinth-torch-warning.js';
 import labyrinthRunEngine from '../features/combat/labyrinth-run-engine.js';
 import labyrinthMissingSupplies from '../features/combat/labyrinth-missing-supplies.js';
 import combatBuySupplies from '../features/combat/combat-buy-supplies.js';
@@ -162,6 +163,7 @@ toolashaRoot.Combat = {
     labyrinthBestLevel,
     labyrinthShopPrices,
     labyrinthClearRate,
+    labyrinthTorchWarning,
     labyrinthRunEngine,
     labyrinthMissingSupplies,
     combatBuySupplies,

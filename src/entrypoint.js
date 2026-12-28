@@ -2091,6 +2091,16 @@ function registerFeatures() {
             async: false,
         },
         {
+            key: 'labyrinthTorchWarning',
+            name: 'Labyrinth Torch Warning',
+            category: 'Combat',
+            module: Combat.labyrinthTorchWarning,
+            async: false,
+            // The line in the bar and the notification: either one alone needs the module
+            setting: ['labyrinthTorchWarning', 'notifications_labyrinthTorches'],
+            liveStop: true,
+        },
+        {
             key: 'labyrinthBestLevel',
             name: 'Labyrinth Best Level',
             category: 'Combat',

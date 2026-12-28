@@ -263,6 +263,7 @@ const COMBAT_EXTRAS = [
     'taskCombatEstimate',
     // Labyrinth
     'labyrinthRunLedger',
+    'labyrinthTorchWarning',
     'labyrinthPathStepper',
     'labyrinthGridScaleControl',
     'labyrinthBeaconPathFirst',
