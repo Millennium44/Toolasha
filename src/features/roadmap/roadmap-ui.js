@@ -39,9 +39,10 @@ const STALE_EVERY = 5;
 
 /** Why nothing is "Buy next" */
 const NEXT_HELD = {
-    'no-clear-gain': 'Under some prices or incomes the plan ends no better than carrying on.',
+    'no-clear-gain': 'In some of the cases tried the plan ends no better than carrying on.',
     'close-call': 'The first step is a close call.',
-    'not-paid-back': 'The first step does not earn back its price before the plan ends.',
+    'not-paid-back': 'The first step earns back its price at your prices, but not in every case tried.',
+    'not-alone': 'The first step pays only together with one after it.',
     'prices-disagree': 'Different prices put a different step first.',
 };
 
@@ -102,7 +103,7 @@ const signed = (value) => (known(value) ? `${value > 0 ? '+' : ''}${formatKMB(va
 function spread(range, format = coins) {
     if (!range || !known(range.mid)) return 'unknown';
     if (!known(range.low) || !known(range.high))
-        return `about ${format(range.mid)} (unknown under some prices or incomes)`;
+        return `about ${format(range.mid)} (unknown in some of the cases tried)`;
     const low = format(range.low);
     const high = format(range.high);
     return low === high ? low : `${low} to ${high}`;
@@ -138,8 +139,7 @@ function idName(id) {
 function dayText(day, days) {
     const one = (value) => (value < 1 ? 'today' : `day ${Math.round(value)}`);
     if (!known(day?.mid)) return `not within ${days} days`;
-    if (!known(day.high))
-        return `${one(day.low)} at the earliest, under some prices or incomes not within ${days} days`;
+    if (!known(day.high)) return `${one(day.low)} at the earliest, in some of the cases tried not within ${days} days`;
     const low = one(day.low);
     const high = one(day.high);
     return low === high ? low : `${low} to ${high}`;
@@ -915,6 +915,7 @@ class RoadmapView {
             );
         }
         if (result.steps?.length) this._drawSteps(root, result, days);
+        this._drawUnpaid(root, result, days);
         this._drawSkills(root, result, days);
         this._drawCounted(root, result, run);
     }
@@ -924,7 +925,9 @@ class RoadmapView {
         const head = (text, color = GAME_COLORS.text) =>
             root.appendChild(line(text, { fontWeight: 'bold', fontSize: '13px', color, marginTop: '8px' }));
         const incomes = run.income?.high > run.income?.low;
-        const tried = incomes ? 'every set of prices and level of other income tried' : 'every set of prices tried';
+        const tried =
+            (incomes ? 'every set of prices and level of other income tried' : 'every set of prices tried') +
+            (result.buffsTried ? ', and with the running buffs ending' : '');
         const rooms = () =>
             root.appendChild(
                 dim(`Leaving out what goes into house rooms, which cannot be sold: ${spread(gain.sellable, signed)}.`)
@@ -938,19 +941,14 @@ class RoadmapView {
             root.appendChild(dim(`At your prices ${signed(gain.netWorth.mid)}. Ahead under ${tried}.`));
             rooms();
         } else if (status === 'not-paid-back') {
-            head(`The purchases do not earn back their price in ${days} days.`);
-            root.appendChild(
-                dim(
-                    `Net worth still ends ${spread(gain.netWorth, signed)} ahead, because a house room counts at ` +
-                        'what it cost.'
-                )
-            );
-            rooms();
+            head(`Nothing on offer earns back its price in ${days} days. Carrying on is the plan.`);
         } else if (status === 'no-clear-gain') {
             head(`No clear gain in ${days} days.`);
             root.appendChild(
                 dim(`Against carrying on, the plan ends ${spread(gain.netWorth, signed)} across ${tried}.`)
             );
+            // A room counts at its cost there: without it the plan can end below
+            if (spread(gain.sellable) !== spread(gain.netWorth)) rooms();
         } else if (status === 'out-of-reach') {
             const { coins: forCoins = 0, level = 0 } = result.outOfReach || {};
             const waits = [];
@@ -979,14 +977,10 @@ class RoadmapView {
         const groups = { next: [], then: [], later: [] };
         for (const step of result.steps) (groups[step.group] || groups.later).push(step);
         const clear = result.status === 'plan';
-        const rest = result.status === 'not-paid-back' ? 'The rest of the plan, not advised' : 'Compared, not advised';
+        const rest = 'Compared, not advised';
 
         root.appendChild(heading('Buy next'));
         if (groups.next.length) {
-            // A step that pays can be advised in a plan that does not
-            if (result.status === 'not-paid-back') {
-                root.appendChild(dim('This one does earn back its price; the plan as a whole does not.'));
-            }
             for (const step of groups.next) root.appendChild(this._step(step, result, days));
         } else {
             const why = NEXT_HELD[result.nextHeld] || 'No step is sure enough.';
@@ -994,12 +988,26 @@ class RoadmapView {
         }
         if (groups.then.length) {
             root.appendChild(heading(clear ? 'Then, in any order' : `${rest}: any order`));
-            root.appendChild(dim('Their order changes the result by 1% at most.'));
+            root.appendChild(dim('At your prices their order changes the result by 1% at most.'));
             for (const step of groups.then) root.appendChild(this._step(step, result, days));
         }
         if (groups.later.length) {
             root.appendChild(heading(clear ? 'Later, if prices hold' : rest));
             for (const step of groups.later) root.appendChild(this._step(step, result, days));
+        }
+    }
+
+    /** Rooms left out of the plan: net worth counts them at cost, so what they are short by has to be said */
+    _drawUnpaid(root, result, days) {
+        const rows = result.notPaidBack || [];
+        if (!rows.length) return;
+        root.appendChild(heading(`Would not earn back its price in ${days} days`));
+        for (const { id, purchase, price, short } of rows) {
+            const row = line(`${purchaseName(purchase)}: cost ${coins(price)}, short by ${coins(short)}.`, {
+                fontSize: '11px',
+            });
+            row.dataset.roadmapUnpaid = id;
+            root.appendChild(row);
         }
     }
 
@@ -1038,14 +1046,9 @@ class RoadmapView {
                 fontSize: '11px',
             })
         );
-        let back = 'Earns back its price before the plan ends.';
-        if (!step.paysBack) {
-            const room = purchase.kind === 'room' ? ' A room still counts in net worth at what it cost.' : '';
-            back =
-                step.sellable?.mid > 0
-                    ? 'Earns back its price at your prices, but not under every set of prices or income tried.'
-                    : `Does not earn back its price in ${days} days.${room}`;
-        }
+        const back = step.paysBack
+            ? 'Earns back its price before the plan ends.'
+            : 'Earns back its price at your prices, but not in every case tried.';
         card.appendChild(dim(back));
 
         const level = (skillHrid) => dataManager.getSkills()?.find((skill) => skill.skillHrid === skillHrid)?.level;
@@ -1142,11 +1145,13 @@ class RoadmapView {
             if (result.steps.some((step) => unmeasured(step.purchase))) {
                 root.appendChild(dim('How often some of what would be bought trades was not measured.'));
             }
-            const incomes = run.income?.high > run.income?.low ? ' And with less and more other income.' : '';
+            const incomes = run.income?.high > run.income?.low ? ' Each also with less and more other income.' : '';
+            const buffs = result.buffsTried ? ' And each of those with the running buffs ending.' : '';
             root.appendChild(
                 dim(
                     'Checked at three sets of prices: yours; buying at ask and selling at bid; sales 15% lower.' +
-                        incomes
+                        incomes +
+                        buffs
                 )
             );
         }

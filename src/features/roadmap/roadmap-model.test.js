@@ -559,6 +559,28 @@ describe('the better of the two rules against every order', () => {
         if (days === 30) expect(rows.some(({ best }) => best > 0)).toBe(true);
     });
 
+    test('the same line in coins and gear, for a plan whose rooms have to earn back their price', () => {
+        for (const behind of [0, 2]) {
+            for (const state of buildBenchAccounts(behind).filter((_, i) => i % 4 === 0)) {
+                const choices = choicesFor(state, Object.keys(state.schedule.shares));
+                for (const days of [3, 7, 30]) {
+                    const world = worldOf(deepFreeze(state), days * 24, { countRooms: false });
+                    const start = startRun(world, state);
+                    const end = (order) => valueOf(runOrder(world, start, order), start).sellable;
+                    const carry = end([]);
+                    const best = end(finish(everyOrder(world, start, choices)).order) - carry;
+                    const { order } = finish(betterRule(world, start, choices));
+                    const ours = end(order) - carry;
+                    const label = `${state.characterId}, ${days} days`;
+                    expect(ours, label).toBeGreaterThanOrEqual(best * (1 - LINE));
+                    for (const row of order) {
+                        expect(end(order) - end(order.filter((other) => other !== row)), label).toBeGreaterThan(0);
+                    }
+                }
+            }
+        }
+    });
+
     test('two skills that share earrings, a necklace and a charm', () => {
         const state = buildHardAccounts().sharedEarrings;
         const both = [MILKING, FORAGING];

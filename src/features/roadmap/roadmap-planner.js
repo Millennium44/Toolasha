@@ -3,14 +3,15 @@
  * without buying anything.
  *
  * The plan is the better of two rules (`payback` and `rollout` in the model), or the best of every order when there
- * are few enough choices. It is then walked again under other prices, other incomes and with the running buffs gone,
- * and what is told about it is the range over those walks:
+ * are few enough choices. Every step in it earns back its price before the end at the player's own prices, in coins and
+ * in what gear sells for: net worth counts a house room at its cost, so a room that never pays would look like a gain.
+ * Those are told apart, in `notPaidBack`. The plan is then walked again at every set of prices with every other income, and
+ * each of those with the running buffs ending, and what is told about it is the range over all those walks:
  *
- * - `next`: one purchase, the first in the plan that nothing speaks against: it comes first (or within 1% of first)
- *   under every set of prices, leaving it out costs net worth under every one and every other income, it earns back in
- *   coins and sale value what it costs, and it still would without the buffs that end on the way. None when the whole
- *   plan does not add to net worth under all of them
- * - `then`: purchases whose order among themselves moves the gain by 1% at most
+ * - `next`: one purchase, the first in the plan that nothing speaks against: it earns back what it costs in every walk,
+ *   in the plan and bought alone, and comes first (or within 1% of first) under every set of prices. None when the
+ *   whole plan is not ahead in every walk
+ * - `then`: purchases whose order among themselves moves the gain by 1% at most, at the player's own prices
  * - `later`: the rest, if prices hold
  *
  * An end is compared with an end under the same prices. Two bands that overlap on the chart can still be a clear gain,
@@ -33,10 +34,10 @@
  * @property {Range} day - Days from now; `high` null when it is never reached under some prices
  * @property {Range} worth - Net worth lost by leaving it out
  * @property {Range} sellable - The same without what goes into rooms
- * @property {boolean} paysBack - Whether it earns back its cost before the end under every set of prices. A room can
- *   add to net worth, which counts it at cost, without that
- * @property {string[]} doubts - Why it is a close call: 'crosses-zero', 'not-priced', 'not-reached', 'buffs' (not worth
- *   it once a counted buff has ended), 'buff-unknown' (one ends whose size cannot be taken off). Empty when it is not
+ * @property {boolean} paysBack - Whether it earns back its cost before the end in every walk. At the player's own prices
+ *   every step does
+ * @property {string[]} doubts - Why it is a close call: 'crosses-zero', 'not-priced', 'not-reached', 'buffs' (does
+ *   not pay once a counted buff has ended), 'buff-unknown' (one ends whose size cannot be taken off). Empty when it is not
  *   one
  * @property {boolean} resaleUnknown - Gear that cannot be sold, or that nobody bids on under some prices: counted at
  *   nothing there, so it may be worth more than shown
@@ -63,8 +64,10 @@ import {
     everyOrder,
     meets,
     rateAt,
+    readyAfter,
     skillOf,
     startRun,
+    tidy,
     trailOf,
     valueOf,
     variantOf,
@@ -171,15 +174,20 @@ function atPricing(purchase, pricing, world) {
 
 // --- One set of prices ---------------------------------------------------------------------------------------------
 
+/**
+ * What an order leaves in coins and in what the gear would sell for. Rooms cannot be sold, so what goes into one has to
+ * come back: orders are compared by this, and no step of a plan takes away from it.
+ */
 function* orderValue({ world, start }, order) {
-    return valueOf(yield* walkOrder(world, start, order), start);
+    return valueOf(yield* walkOrder(world, start, order), start).sellable;
 }
 
-/** The best plan at one set of prices, with no step that takes net worth away */
+/** The best plan at one set of prices, with no step that does not earn back its price */
 function* bestOrder({ world, start }, purchases) {
     if (purchases.length > EVERY_ORDER_LIMIT) return yield* betterRule(world, start, purchases);
     const { order } = yield* everyOrder(world, start, purchases);
-    return { order, rule: 'every-order' };
+    // The first of two equals can hold a step that is worth nothing
+    return { order: (yield* tidy(world, start, order)).order, rule: 'every-order' };
 }
 
 /** A plan walked at one set of prices: its end, carrying on's, and what each step adds */
@@ -196,10 +204,8 @@ function* judge(scene, order) {
             steps.push(null);
             continue;
         }
-        const without = yield* orderValue(
-            scene,
-            priced.filter((other) => other !== purchase)
-        );
+        const others = priced.filter((other) => other !== purchase);
+        const without = valueOf(yield* walkOrder(world, start, others), start);
         steps.push({
             ...bought,
             worth: whole.netWorth - without.netWorth,
@@ -231,14 +237,14 @@ function* ordersOf(rows) {
 }
 
 /**
- * The steps, from the front of what is left, that can be bought in any order: no order of them costs more than 1% of
- * the gain.
+ * The steps, from the front of what is left, that can be bought in any order: at these prices no order of them costs
+ * more than 1% of the gain.
  */
 function* anyOrder(scene, order, first) {
     const lead = order.slice(0, first);
     const rest = order.slice(first);
-    const value = (yield* orderValue(scene, order)).netWorth;
-    const least = value - TIE * (value - (yield* orderValue(scene, [])).netWorth);
+    const value = yield* orderValue(scene, order);
+    const least = value - TIE * (value - (yield* orderValue(scene, [])));
     let group = [];
     for (const purchase of rest) {
         if (group.length === TIE_GROUP) break;
@@ -248,7 +254,7 @@ function* anyOrder(scene, order, first) {
         for (const some of ordersOf(tried)) {
             const run = yield* walkOrder(scene.world, scene.start, [...lead, ...some, ...others]);
             // All of them bought, and the end no worse
-            holds &&= run.bought.length === order.length && valueOf(run, scene.start).netWorth >= least;
+            holds &&= run.bought.length === order.length && valueOf(run, scene.start).sellable >= least;
             if (!holds) break;
         }
         if (holds) group = tried;
@@ -258,46 +264,58 @@ function* anyOrder(scene, order, first) {
 }
 
 /**
- * The order with the surest bargains first: where the order hardly matters, what is sure to add the most for each coin
- * of its price is bought before the rest. A purchase moves forward only when at every set of prices and income
- * everything is still bought and the end is within 1% of the gain of where `order` had it, and never ahead of one it
- * depends on.
- * @param {Array<Object>} walks - Scenes: every set of prices and income
+ * The order with the surest bargains first: where the order hardly matters, what is sure to bring back the most for
+ * each coin of its price is bought before the rest. A purchase moves forward only when
+ * - in every walk everything is still bought and the end is within 1% of the gain of where `order` had it
+ * - at the player's own prices every step still earns back its price: a small one can fall below that inside the 1%
+ * - it does not wait, for coins or a level, ahead of one that can be bought at once
+ * - it does not depend on one it would pass
+ * @param {Array<Object>} walks - Scenes; the player's own prices first
  * @param {Object[]} order
  * @param {Array<Object>} verdicts - Of `order`, one a walk
  */
 function* surestFirst(walks, order, verdicts) {
+    const [main] = walks;
     const scores = new Map(
         order.map((purchase, i) => {
-            const worth = verdicts.map((verdict) => verdict.steps[i]?.worth ?? -Infinity);
-            const price = Math.max(1, purchase.cost.coins);
-            return [purchase.id, Math.min(...worth) / price];
+            const back = verdicts.map((verdict) => verdict.steps[i]?.sellable ?? -Infinity);
+            return [purchase.id, Math.min(...back) / Math.max(1, purchase.cost.coins)];
         })
     );
     const priced = (walk, rows) => rows.map(({ id }) => walk.byId.get(id)).filter(Boolean);
-    const floors = [];
-    for (const { plan, stay, run } of verdicts) {
-        const least = plan.netWorth - TIE * Math.max(0, plan.netWorth - stay.netWorth);
-        floors.push({ bought: run.bought.length, least });
-    }
+    const floors = verdicts.map(({ plan, stay, run }) => ({
+        bought: run.bought.length,
+        least: plan.sellable - TIE * Math.max(0, plan.sellable - stay.sellable),
+    }));
     function* holds(rows) {
+        let whole = 0;
         for (const [i, walk] of walks.entries()) {
             const run = yield* walkOrder(walk.world, walk.start, priced(walk, rows));
-            if (run.bought.length < floors[i].bought) return false;
-            if (valueOf(run, walk.start).netWorth < floors[i].least) return false;
+            const value = valueOf(run, walk.start).sellable;
+            if (run.bought.length < floors[i].bought || value < floors[i].least) return false;
+            if (walk === main) whole = value;
+        }
+        for (const row of rows) {
+            const others = rows.filter((other) => other !== row);
+            if (!(whole > (yield* orderValue(main, others)))) return false;
         }
         return true;
     }
 
     let current = order;
     for (let at = 0; at < current.length - 1; at++) {
+        const lead = current.slice(0, at);
         const rest = current.slice(at);
         const better = rest
             .filter((row) => scores.get(row.id) > scores.get(rest[0].id))
             .filter((row) => !rest.some(({ id }) => id === row.after))
             .sort((a, b) => scores.get(b.id) - scores.get(a.id));
+        if (!better.length) continue;
+        const ready = yield* readyAfter(main.world, main.start, lead, rest);
         for (const row of better) {
-            const tried = [...current.slice(0, at), row, ...rest.filter((other) => other !== row)];
+            const passed = rest.slice(0, rest.indexOf(row));
+            if (!ready.includes(row) && passed.some((other) => ready.includes(other))) continue;
+            const tried = [...lead, row, ...rest.filter((other) => other !== row)];
             if (!(yield* holds(tried))) continue;
             current = tried;
             break;
@@ -312,9 +330,51 @@ function* comesFirst(scene, id) {
     if (own[0]?.id === id) return true;
     const purchase = scene.byId.get(id);
     if (!purchase) return false;
-    const best = (yield* orderValue(scene, own)).netWorth;
-    const led = (yield* orderValue(scene, [purchase, ...own.filter((other) => other.id !== id)])).netWorth;
-    return led >= best - TIE * (best - (yield* orderValue(scene, [])).netWorth);
+    const best = yield* orderValue(scene, own);
+    const led = yield* orderValue(scene, [purchase, ...own.filter((other) => other.id !== id)]);
+    return led >= best - TIE * (best - (yield* orderValue(scene, [])));
+}
+
+/** Whether a purchase earns back its price in every walk when nothing else is bought */
+function* paysAlone(walks, id) {
+    for (const walk of walks) {
+        const purchase = walk.byId.get(id);
+        if (!purchase || !((yield* orderValue(walk, [purchase])) > (yield* orderValue(walk, [])))) return false;
+    }
+    return true;
+}
+
+/**
+ * The rooms the plan leaves out because they do not earn back their price before the end, and by how much. Net worth
+ * counts a room at its cost, so nothing else would say so. A room that cannot be had before the end is not among them.
+ * @returns {Generator<undefined, Array<{id: string, purchase: Purchase, price: number, short: number}>>} `short`: how
+ *   much less the plan ends with, in coins and gear, with the room in it: bought as soon as it can be or after
+ *   everything else, whichever costs less
+ */
+function* unpaidRooms(scene, purchases) {
+    const rows = [];
+    const plan = { order: scene.order, value: yield* orderValue(scene, scene.order) };
+    // The plan with each room in it, for the level after it
+    const having = new Map();
+    for (const purchase of purchases) {
+        if (purchase.kind !== 'room' || scene.order.includes(purchase)) continue;
+        const before = having.get(purchase.after) ?? plan;
+        const from = before.order.findIndex(({ id }) => id === purchase.after) + 1;
+        let best = null;
+        for (const at of new Set([from, before.order.length])) {
+            const order = [...before.order.slice(0, at), purchase, ...before.order.slice(at)];
+            const run = yield* walkOrder(scene.world, scene.start, order);
+            if (!run.bought.some(({ id }) => id === purchase.id)) continue;
+            const value = valueOf(run, scene.start).sellable;
+            if (!best || value > best.value) best = { order, value };
+        }
+        if (!best) continue;
+        having.set(purchase.id, best);
+        // One that pays, on a level before it that does not, is short by what the two are
+        const short = (best.value < before.value ? before.value : plan.value) - best.value;
+        if (short > 0) rows.push({ id: purchase.id, purchase, price: purchase.cost.coins, short });
+    }
+    return rows;
 }
 
 // --- The plan ------------------------------------------------------------------------------------------------------
@@ -327,6 +387,7 @@ function* openScene(state, adapters, pricing, { horizonHours, actionTypes, filte
         pricing,
         otherPerDay: state.otherIncomePerDay?.value || 0,
         sameAs,
+        countRooms: false,
     });
     const start = startRun(world, state);
     yield;
@@ -412,8 +473,10 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         days: [],
         notPriced: [],
         notJudged: [],
+        notPaidBack: [],
         notCounted: [...(adapters.notCounted?.(state) || [])],
         ending,
+        buffsTried: false,
         orders: { checked: false, choices: 0 },
     };
     if (isIronCow(state)) return { ...result, status: 'ironCow' };
@@ -443,12 +506,14 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     const calls = () => scenesRead.reduce((sum, read) => sum + read.calls, 0);
     result.orders = { checked: priced.length > 0 && priced.length <= EVERY_ORDER_LIMIT, choices: priced.length };
 
+    result.notPaidBack = yield* unpaidRooms(main, priced);
+
     const { cuts, unknown } = endingBuffs(state, ending);
     if (!main.order.length) {
         const carry = yield* judge(main, []);
         return {
             ...result,
-            ...emptyEnding(main, priced, result.notPriced),
+            ...(result.notPaidBack.length ? { status: 'not-paid-back' } : emptyEnding(main, priced, result.notPriced)),
             days: bandsOf([{ ...carry, start: main.start }], horizonHours),
             shortAt: carry.carry.shortAt,
             rateCalls: calls(),
@@ -474,13 +539,17 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     }
     if (scenes.some(({ world }) => world.rates.guessedSales)) result.notCounted.push({ kind: 'saleCut' });
 
-    // And with less or more coming in from elsewhere, which moves when each step can be paid for
+    // And each with less or more coming in from elsewhere, which moves when each step can be paid for
     const walks = [...scenes];
     const { low, high, value } = state.otherIncomePerDay || {};
     for (const otherPerDay of new Set([low, high])) {
         if (!Number.isFinite(otherPerDay) || otherPerDay === value) continue;
-        walks.push({ ...main, world: variantOf(main.world, { otherPerDay }) });
+        walks.push(...scenes.map((scene) => ({ ...scene, world: variantOf(scene.world, { otherPerDay }) })));
     }
+    // And every one of those with the running buffs ending when they do
+    const lasting = walks.length;
+    if (cuts.length) walks.push(...walks.map((walk) => ({ ...walk, world: variantOf(walk.world, { cuts }) })));
+    result.buffsTried = cuts.length > 0;
     function* judgeAll() {
         const rows = [];
         for (const walk of walks) {
@@ -495,19 +564,16 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         main.order = surest;
         verdicts = yield* judgeAll();
     }
-    const faded = cuts.length
-        ? yield* judge({ ...main, world: variantOf(main.world, { cuts }) }, main.order)
-        : verdicts[0];
 
     const gains = verdicts.map(({ plan, stay }) => plan.netWorth - stay.netWorth);
     const sellable = range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable));
-    const grows = Math.min(...gains) > 0;
+    const clear = sellable.low > 0;
     const days = bandsOf(verdicts, horizonHours);
     const gain = {
         netWorth: range(gains),
         sellable,
         // Rooms count at cost in net worth, so a plan can add to that and never have the coins back
-        clear: grows && sellable.low > 0,
+        clear,
         bandsOverlap: days.at(-1).plan.low <= days.at(-1).carry.high,
     };
 
@@ -520,11 +586,14 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         const back = of('sellable');
         const paysBack = back.low > 0;
         const doubts = [];
-        if (worth.low !== null && worth.low <= 0) doubts.push('crosses-zero');
-        if (scenes.some(({ byId }) => !byId.has(purchase.id))) doubts.push('not-priced');
-        else if (!reached) doubts.push('not-reached');
-        const after = faded.steps[i];
-        if (!(after?.worth > 0) || (paysBack && !(after.sellable > 0))) doubts.push('buffs');
+        const [now, faded] = [rows.slice(0, lasting), rows.slice(lasting)];
+        const unpriced = scenes.some(({ byId }) => !byId.has(purchase.id));
+        if (now.some((row) => row && !(row.worth > 0))) doubts.push('crosses-zero');
+        if (unpriced) doubts.push('not-priced');
+        else if (!now.every(Boolean)) doubts.push('not-reached');
+        // What only the end of a buff speaks against
+        const pays = (row) => row?.worth > 0 && row.sellable > 0;
+        if (faded.some((row, k) => pays(now[k]) && !pays(row))) doubts.push('buffs');
         if (unknown.length) doubts.push('buff-unknown');
         const { sold, kept, used } = rows[0];
         return {
@@ -547,9 +616,13 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
 
     // The first step that nothing speaks against, wherever it stands: a close call ahead of it does not hide it
     let next = null;
-    for (const step of grows ? steps : []) {
+    let firstAlone = true;
+    for (const step of clear ? steps : []) {
         if (step.doubts.length || !step.paysBack) continue;
-        let leads = true;
+        // The player may buy it and nothing after it
+        const alone = yield* paysAlone(walks, step.id);
+        if (step === steps[0]) firstAlone = alone;
+        let leads = alone;
         for (const scene of scenes) leads &&= yield* comesFirst(scene, step.id);
         if (!leads) continue;
         next = step;
@@ -557,19 +630,17 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     }
     let nextHeld = null;
     if (next) next.group = 'next';
-    else if (!grows) nextHeld = 'no-clear-gain';
+    else if (!clear) nextHeld = 'no-clear-gain';
     else if (steps[0].doubts.length) nextHeld = 'close-call';
-    else nextHeld = steps[0].paysBack ? 'prices-disagree' : 'not-paid-back';
-    let status = 'plan';
-    if (!grows) status = 'no-clear-gain';
-    else if (!gain.clear) status = 'not-paid-back';
+    else if (!steps[0].paysBack) nextHeld = 'not-paid-back';
+    else nextHeld = firstAlone ? 'prices-disagree' : 'not-alone';
     const lead = main.order.filter(({ id }) => id === next?.id);
     const free = yield* anyOrder(main, [...lead, ...main.order.filter(({ id }) => id !== next?.id)], lead.length);
     for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {
         ...result,
-        status,
+        status: clear ? 'plan' : 'no-clear-gain',
         rule: found.rule,
         skills: yield* describeSkills(main, verdicts[0].run),
         steps,
@@ -689,9 +760,8 @@ export async function planBasis(
  * @param {number} [options.lookMs] - Between two looks at `inputs`
  * @returns {Promise<Object>} `status`, and what goes with it:
  *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (what speaks against the first step when nothing is "next", or null)
- *   - 'not-paid-back': the same, and it adds to net worth only because rooms count at what they cost: under some prices
- *     the coins and what the gear would sell for end below carrying on. A step that does pay back can still be "next"
- *   - 'no-clear-gain': the same, and under some prices or incomes the plan ends no better than carrying on
+ *   - 'no-clear-gain': the same, and in some walk the plan ends no better than carrying on, in coins and gear
+ *   - 'not-paid-back': no steps, because no room on offer earns back its price and nothing else is worth buying
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
  *   - 'rates-unpriced': no scheduled skill has a known income
@@ -702,6 +772,7 @@ export async function planBasis(
  *
  *   On all but the last two also `basis` (see {@link planBasis}; null without `inputs`), `skills`, `wearFirst` (owned
  *   gear both lines put on first), `notPriced`, `notJudged` (gear only for skills whose income is unknown),
+ *   `notPaidBack` (rooms left out: `{id, purchase, price, short}`), `buffsTried` (some walks have buffs ending),
  *   `notCounted`, `ending` (counted buffs that end on the way), `orders.checked` (every order was walked) and `shortAt`
  *   (the hour a skill at a loss has used up the coins). Amounts are changes since the start. After `shortAt`, `gain`
  *   and `worth` go on counting what the skill at a loss would have lost, and `days` does not

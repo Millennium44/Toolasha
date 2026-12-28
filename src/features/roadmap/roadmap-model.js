@@ -87,7 +87,7 @@ const HELD_NUMBERS = 40e6;
 export function createWorld(
     state,
     adapters,
-    { hours, actionTypes, pricing = {}, otherPerDay = 0, cuts = [], sameAs = null }
+    { hours, actionTypes, pricing = {}, otherPerDay = 0, cuts = [], sameAs = null, countRooms = true }
 ) {
     const run = pricing.run ?? atPrices;
     const day = (state.schedule?.hoursPerDay ?? 24) / 24;
@@ -112,6 +112,7 @@ export function createWorld(
                 : { readings: new Map(), labels: [], sharedPrices: {}, calls: 0, held: 0 },
         rates: newRates(),
         rough: false,
+        countRooms,
         accounts: { ids: new WeakMap(), texts: new Map(), byKey: new Map(), purchases: new WeakMap() },
         sales: new Map(),
     };
@@ -754,6 +755,27 @@ export function* walkOrder(world, start, order, traced = false) {
     return runOut(world, run);
 }
 
+/**
+ * Which of these can be paid for and used at once when `lead` has been bought.
+ * @param {World} world
+ * @param {Object} start - From {@link startRun}; not changed
+ * @param {Purchase[]} lead
+ * @param {Purchase[]} purchases
+ * @returns {Generator<undefined, Purchase[]>}
+ */
+export function* readyAfter(world, start, lead, purchases) {
+    let run = copyRun(start);
+    for (const purchase of lead) {
+        const at = whenBuyable(world, legsOf(world, run), purchase);
+        yield;
+        if (!at) continue;
+        buy(world, at, purchase);
+        run = at;
+    }
+    const now = legsOf(world, run).next().value;
+    return purchases.filter((purchase) => whenBuyable(world, [now], purchase)?.t <= run.t + EPS);
+}
+
 /** {@link walkOrder} in a go */
 export const runOrder = (...args) => finish(walkOrder(...args));
 
@@ -805,28 +827,41 @@ export function* payback(world, start, purchases) {
 }
 
 /** What a run is worth, in coins and not as a change: enough to compare two of the same start */
-const worthOf = ({ coins, gear, rooms, unpaid }) => coins + gear + rooms - unpaid;
+const worthOf = ({ countRooms }, { coins, gear, rooms, unpaid }) => coins + gear + (countRooms ? rooms : 0) - unpaid;
 
 /** Whether one end is better than another by more than the rounding */
 const beats = (value, other) => value > other + EPS * Math.max(1, Math.abs(other));
 
 /**
- * What to buy next if nothing were bought after it: the purchase that leaves the most at the end.
- * @returns {Generator<undefined, {purchase: Purchase, run: Object, value: number}|null>} `run`: just after buying it
+ * What to buy next if nothing were bought after it: the purchase that leaves the most at the end. One that takes away
+ * by itself is looked at with what it opens up, the room levels after it: together they can pay.
+ * @returns {Generator<undefined, {order: Purchase[], run: Object, value: number}|null>} `run`: just after buying it
  */
 function* bestSingle(world, run, purchases) {
     const trail = trailOf(world, run);
-    let best = { value: worthOf(trail.at(-1).run) };
+    const nothing = worthOf(world, trail.at(-1).run);
+    let best = { value: nothing };
     for (const purchase of purchases) {
         if (isBought(run, purchase)) continue;
-        const at = whenBuyable(world, trail, purchase);
+        let at = whenBuyable(world, trail, purchase);
         if (!at) continue;
         buy(world, at, purchase);
-        const value = worthOf(runOut(world, copyRun(at)));
-        if (beats(value, best.value)) best = { purchase, run: at, value };
+        const order = [purchase];
+        let value = worthOf(world, runOut(world, copyRun(at)));
         yield;
+        while (!beats(value, nothing)) {
+            const next = purchases.find(({ after }) => after && after === order.at(-1).id);
+            const then = next && whenBuyable(world, legsOf(world, at), next);
+            if (!then) break;
+            buy(world, then, next);
+            order.push(next);
+            at = then;
+            value = worthOf(world, runOut(world, copyRun(at)));
+            yield;
+        }
+        if (beats(value, best.value)) best = { order, run: at, value };
     }
-    return best.purchase ? best : null;
+    return best.order ? best : null;
 }
 
 /**
@@ -834,7 +869,7 @@ function* bestSingle(world, run, purchases) {
  * @returns {Generator<undefined, {order: Purchase[], run: Object}>} The way there, the something last
  */
 function* stonesTo(world, start, target, purchases) {
-    let order = [target.purchase];
+    let { order } = target;
     let { value, run } = target;
     for (;;) {
         let best = null;
@@ -860,7 +895,7 @@ function* stonesTo(world, start, target, purchases) {
                 }
                 yield;
                 if (!at) continue;
-                const end = worthOf(runOut(world, copyRun(at)));
+                const end = worthOf(world, runOut(world, copyRun(at)));
                 if (beats(end, best?.value ?? value)) best = { at: i, purchase, value: end, run: at };
             }
             buy(world, next, order[i]);
@@ -889,9 +924,7 @@ export function* rollout(world, start, purchases, { stones = true } = {}) {
     for (;;) {
         const target = yield* bestSingle(world, run, purchases);
         if (!target) return order;
-        const way = stones
-            ? yield* stonesTo(world, run, target, purchases)
-            : { order: [target.purchase], run: target.run };
+        const way = stones ? yield* stonesTo(world, run, target, purchases) : target;
         order.push(...way.order);
         run = way.run;
     }
@@ -920,7 +953,7 @@ export function* tidy(world, start, plan) {
             reached.push(at);
             run = at;
         }
-        return { order, stops: reached, value: worthOf(runOut(world, copyRun(run))) };
+        return { order, stops: reached, value: worthOf(world, runOut(world, copyRun(run))) };
     };
     let best = yield* walked([], plan, [copyRun(start)]);
     for (;;) {
@@ -953,7 +986,7 @@ export function* betterRule(world, start, purchases) {
         ['payback', yield* payback(rough, start, purchases)],
         ['rollout', yield* rollout(rough, start, purchases)],
     ];
-    let best = { order: [], rule: null, value: worthOf(yield* walkOrder(world, start, [])) };
+    let best = { order: [], rule: null, value: worthOf(world, yield* walkOrder(world, start, [])) };
     for (const [rule, plan] of rules) {
         const { order, value } = yield* tidy(world, start, plan);
         if (order.length && beats(value, best.value)) best = { order, rule, value };
@@ -978,7 +1011,7 @@ export function* everyOrder(world, start, purchases, onEnd = () => {}) {
     const walk = function* (run, order) {
         nodes++;
         const trail = trailOf(world, run);
-        const value = worthOf(trail.at(-1).run);
+        const value = worthOf(world, trail.at(-1).run);
         onEnd(value, order);
         if (!best || beats(value, best.value)) best = { value, order };
         yield;

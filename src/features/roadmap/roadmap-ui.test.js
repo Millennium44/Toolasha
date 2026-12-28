@@ -402,7 +402,7 @@ describe('a plan', () => {
         await plan();
         expect(text()).toContain('Ahead under every set of prices and level of other income tried.');
         expect(text()).not.toContain('bands overlap');
-        expect(text()).toContain('sales 15% lower. And with less and more other income.');
+        expect(text()).toContain('sales 15% lower. Each also with less and more other income.');
     });
 
     const reasons = [
@@ -636,68 +636,119 @@ describe('every ending has its words', () => {
         await open();
         await plan();
         expect(text()).toContain('No clear gain in 30 days.');
-        expect(text()).toContain('Nothing yet. Under some prices or incomes the plan ends no better than carrying on.');
+        expect(text()).toContain('Nothing yet. In some of the cases tried the plan ends no better than carrying on.');
         expect(text()).toContain('Compared, not advised');
-        expect(text()).toContain(
-            'Earns back its price at your prices, but not under every set of prices or income tried.'
-        );
+        expect(text()).toContain('Earns back its price at your prices, but not in every case tried.');
         // Never bought under the second prices: what is not known there is said, not counted as 0
         const cost = container.querySelector(`[data-roadmap-step="gear:${NECK}"] [title]`);
         expect(cost.textContent).toBe('cost 10.0M');
         expect(cost.title).toBe(
-            'After any sale, across the prices tried: about 10.0M (unknown under some prices or incomes).'
+            'After any sale, across the prices tried: about 10.0M (unknown in some of the cases tried).'
         );
         expect(text()).toContain('Close call: under some prices or incomes you never get to it.');
         expect(text()).not.toContain('Then, in any order');
     });
 
-    test('not paid back: said as that, never in green, and nothing but what pays is advised', async () => {
-        const barn = {
-            id: 'room:dairy_barn:2',
-            kind: 'room',
-            roomHrid: '/house_rooms/dairy_barn',
-            toLevel: 2,
-            requires: [],
-            after: null,
-            cost: { coins: 5 * M, known: true, lines: [{ itemHrid: '/items/coin', count: 5 * M, unitPrice: 1 }] },
-        };
-        world.game = gameOf({ offers: [barn], roomAdds: 0.001 });
-        await open();
-        await plan();
-        expect(text()).toContain('The purchases do not earn back their price in 30 days.');
-        expect(text()).toContain('Net worth still ends +720.0K ahead, because a house room counts at what it cost.');
-        expect(text()).toContain('Nothing yet. The first step does not earn back its price before the plan ends.');
-        expect(text()).toContain('The rest of the plan, not advised');
-        expect(text()).toContain(
-            'Does not earn back its price in 30 days. A room still counts in net worth at what it cost.'
-        );
-        const green = [...container.querySelectorAll('*')].filter((node) =>
+    const barn = (coins, overrides = {}) => ({
+        id: 'room:dairy_barn:2',
+        kind: 'room',
+        roomHrid: '/house_rooms/dairy_barn',
+        toLevel: 2,
+        requires: [],
+        after: null,
+        cost: { coins, known: true, lines: [{ itemHrid: '/items/coin', count: coins, unitPrice: 1 }] },
+        ...overrides,
+    });
+    const greens = () =>
+        [...container.querySelectorAll('*')].filter((node) =>
             [node.style.color, node.style.borderLeft].some((value) => value.includes('#4ade80'))
         );
-        expect(green).toHaveLength(0);
+    const unpaid = () => [...container.querySelectorAll('[data-roadmap-unpaid]')].map((node) => node.textContent);
+
+    test('nothing pays back: said as that with what each room is short by, and nothing in green', async () => {
+        world.game = gameOf({ offers: [barn(5 * M)], roomAdds: 0.001 });
+        await open();
+        await plan();
+        expect(text()).toContain('Nothing on offer earns back its price in 30 days. Carrying on is the plan.');
+        expect(text()).toContain('Would not earn back its price in 30 days');
+        expect(unpaid()).toEqual(['Dairy barn level 2: cost 5.0M, short by 4.3M.']);
+        expect(text()).not.toContain('Buy next');
+        expect(text()).toContain('Carrying on as now');
+        expect(greens()).toHaveLength(0);
     });
 
-    test('a step that pays in a plan that does not is advised, without green', async () => {
-        const barn = {
-            id: 'room:dairy_barn:2',
-            kind: 'room',
-            roomHrid: '/house_rooms/dairy_barn',
-            toLevel: 2,
-            requires: [],
-            after: null,
-            cost: { coins: 100 * M, known: true, lines: [{ itemHrid: '/items/coin', count: 100 * M, unitPrice: 1 }] },
-        };
-        world.game = gameOf({ offers: [neck(), barn], adds: { [NECK]: 0.1 }, roomAdds: 0.001 });
+    test('in a plan that pays, the rooms that do not are apart from it, and the headline is without them', async () => {
         await open();
         await plan();
-        expect(text()).toContain('The purchases do not earn back their price in 30 days.');
-        expect(text()).toContain('This one does earn back its price; the plan as a whole does not.');
-        const step = container.querySelector(`[data-roadmap-step="gear:${NECK}"]`);
-        expect(step.textContent).toContain('Earns back its price before the plan ends.');
-        const green = [...container.querySelectorAll('*')].filter((node) =>
-            [node.style.color, node.style.borderLeft].some((value) => value.includes('#4ade80'))
-        );
-        expect(green).toHaveLength(0);
+        const headline = () => text().match(/By day 30 the plan ends [^.]*\.[^.]*\./)[0];
+        const before = headline();
+        const room = 'gear:' + NECK;
+        const third = barn(200 * M, { id: 'room:dairy_barn:3', toLevel: 3, after: 'room:dairy_barn:2' });
+        world.state = account({ coins: 400 * M });
+        world.game = gameOf({ offers: [neck(), barn(100 * M), third], adds: { [NECK]: 0.1 }, roomAdds: 0.001 });
+        await plan();
+        expect(headline()).toBe(before);
+        expect([...container.querySelectorAll('[data-roadmap-step]')].map((n) => n.dataset.roadmapStep)).toEqual([
+            room,
+        ]);
+        expect(unpaid()).toEqual([
+            'Dairy barn level 2: cost 100.0M, short by 99.3M.',
+            'Dairy barn level 3: cost 200.0M, short by 199.3M.',
+        ]);
+        for (const node of greens()) expect(node.closest('[data-roadmap-unpaid]')).toBeNull();
+        // Nothing to list, no heading
+        world.game = simple();
+        await plan();
+        expect(text()).not.toContain('Would not earn back');
+    });
+
+    test('a buff that ends counts in the headline, and is said to have been tried', async () => {
+        const seal = (hours) => ({
+            what: 'Seal of Efficiency',
+            endsAt: world.state.takenAt + hours * 3_600_000,
+            actionTypes: [MILKING],
+            buffs: [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.3 }],
+        });
+        const running = (...expiring) => {
+            const { ambient } = account();
+            world.state = account({ coins: 100 * M, ambient: { ...ambient, expiring } });
+        };
+        // 72M earned at today's pace and 55.4M without the buff, for 60M
+        world.game = simple({ offers: [neck(60 * M)], sells: { [NECK]: 0 } });
+        running(seal(1));
+        await open();
+        await plan();
+        expect(text()).toContain('No clear gain in 30 days.');
+        expect(text()).toContain('across every set of prices tried, and with the running buffs ending.');
+        expect(text()).toContain('Nothing yet. In some of the cases tried the plan ends no better than carrying on.');
+        expect(text()).toContain('Close call: not worth it once a running buff has ended.');
+        expect(text()).toContain('Earns back its price at your prices, but not in every case tried.');
+        expect(text()).toContain('And each of those with the running buffs ending.');
+        expect(greens()).toHaveLength(0);
+        world.state = account({ coins: 100 * M });
+        await plan();
+        expect(text()).toContain('By day 30 the plan ends +12.0M ahead of carrying on.');
+        expect(text()).not.toContain('running buffs ending');
+    });
+
+    test('a room that pays only at your prices: no clear gain, and what the plan is without it', async () => {
+        world.pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        world.state = account({ coins: 100 * M });
+        world.game = gameOf({ offers: [barn(70 * M)], roomAdds: 0.1 });
+        await open();
+        await plan();
+        expect(text()).toContain('No clear gain in 30 days.');
+        expect(text()).toContain('Leaving out what goes into house rooms, which cannot be sold: -8.8M to +2.0M.');
+        expect(greens()).toHaveLength(0);
+    });
+
+    test('a first step that pays only with the next one is not "Buy next"', async () => {
+        const third = barn(2 * M, { id: 'room:dairy_barn:3', toLevel: 3, after: 'room:dairy_barn:2' });
+        world.state = account({ coins: 100 * M });
+        world.game = gameOf({ offers: [barn(15 * M), third], roomAdds: 0.02 });
+        await open();
+        await plan();
+        expect(text()).toContain('Nothing yet. The first step pays only together with one after it.');
     });
 
     test('a plan that pays is green', async () => {

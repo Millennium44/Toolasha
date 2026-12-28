@@ -561,6 +561,29 @@ describe('where the order hardly matters', () => {
         expect(result.steps[0].group).toBe('next');
     });
 
+    test("never where it leaves a step that loses at the player's own prices", async () => {
+        // The cheap necklace pays only when it is worn until the better one: behind the earrings it no longer does,
+        // which is far less than 1% of the gain
+        const better = neck(50 * M, { id: 'gear:better', enhancementLevel: 40 });
+        const offers = [neck(1 * M), better, ears(4 * M)];
+        const game = { offers, adds: { [NECK]: 0.02, [EARS]: 0.02 }, sells: { [NECK]: 0, [EARS]: 0 } };
+        const result = await plan(game, { state: account({ coins: 0 }) });
+        expect(idsOf(result.steps)).toEqual([`gear:${NECK}`, `gear:${EARS}`, 'gear:better']);
+        for (const { sellable } of result.steps) expect(sellable.mid).toBeGreaterThan(0);
+    });
+
+    test('never one that waits for coins or a level ahead of one that can be bought today', async () => {
+        // The earrings keep their price and so are the better bargain, and their order moves the end by under 1%
+        const offers = [neck(10 * M), ears(20 * M)];
+        const game = { offers, adds: { [NECK]: 0.016, [EARS]: 0.02 }, sells: { [NECK]: 0, [EARS]: 20 * M } };
+        const waits = await plan(game, { state: account({ coins: 10 * M }) });
+        expect(idsOf(waits.steps)).toEqual([`gear:${NECK}`, `gear:${EARS}`]);
+        expect(waits.steps[0]).toMatchObject({ group: 'next', day: { mid: 0 } });
+        // With the coins for both today, the better bargain goes first
+        const both = await plan(game, { state: account({ coins: 30 * M }) });
+        expect(idsOf(both.steps)).toEqual([`gear:${EARS}`, `gear:${NECK}`]);
+    });
+
     test('never ahead of one it depends on', async () => {
         const result = await plan(both({ after: `gear:${NECK}` }), rich());
         expect(idsOf(result.steps)).toEqual([`gear:${NECK}`, `gear:${EARS}`]);
@@ -582,38 +605,80 @@ describe('where the order hardly matters', () => {
 // --- What speaks against a step ------------------------------------------------------------------------------------
 
 describe('what is held back', () => {
-    test('a room that only pays for itself on paper is planned but never "next"', async () => {
-        // 14.4M earned for 15M paid: more net worth, since the room counts at cost, and fewer coins
-        const result = await plan({ offers: [barn(15 * M)] }, { state: account({ coins: 20 * M }) });
-        const [step] = result.steps;
-        expect(step.worth.mid).toBeCloseTo(0.02 * INCOME * HOURS, 0);
-        expect(step.sellable.mid).toBeCloseTo(0.02 * INCOME * HOURS - 15 * M, 0);
-        expect(step).toMatchObject({ paysBack: false, group: 'later' });
-        expect(result).toMatchObject({ status: 'not-paid-back', nextHeld: 'not-paid-back' });
-        expect(result.gain).toMatchObject({ clear: false });
-        expect(result.gain.netWorth.low).toBeGreaterThan(0);
-        expect(result.gain.sellable.low).toBeLessThan(0);
+    describe('rooms that do not earn back their price', () => {
+        const third = (coins) =>
+            barn(coins, { id: 'room:dairy_barn:3', toLevel: 3, after: 'room:dairy_barn:2', requires: [] });
+        const EARNS = 0.02 * INCOME * HOURS;
+        const rich = { state: account({ coins: 400 * M }) };
+        const apart = (result) => result.notPaidBack.map(({ id, price, short }) => [id, price, Math.round(short)]);
 
-        // 900M for 720,000: the smallest gain on paper there is
-        const huge = await plan(
-            { offers: [barn(900 * M)], base: { [MILKING]: 50_000 } },
-            { state: account({ coins: 900 * M }) }
-        );
-        expect(huge.gain.netWorth.mid).toBeCloseTo(720_000, 0);
-        expect(huge).toMatchObject({ status: 'not-paid-back', gain: { clear: false } });
-    });
+        test('with nothing else to buy: not paid back, no steps and no gain, and by how much', async () => {
+            // 14.4M earned for 15M paid: more net worth, since the room counts at cost, and fewer coins
+            const result = await plan({ offers: [barn(15 * M)] }, rich);
+            expect(result).toMatchObject({ status: 'not-paid-back', steps: [], gain: null });
+            expect(apart(result)).toEqual([['room:dairy_barn:2', 15 * M, 15 * M - EARNS]]);
+            expect(result.days.at(-1).plan).toEqual(result.days.at(-1).carry);
+            // Exactly its price is not more than its price
+            expect((await plan({ offers: [barn(EARNS)] }, rich)).steps).toEqual([]);
+            const paid = await plan({ offers: [barn(14 * M)] }, rich);
+            expect(paid).toMatchObject({ status: 'plan', notPaidBack: [], steps: [{ paysBack: true }] });
+        });
 
-    test('a step that pays back is still "next" in a plan whose room does not', async () => {
-        const offers = [neck(5 * M), barn(300 * M)];
-        const result = await plan(
-            { offers, adds: { [NECK]: 0.3 }, sells: { [NECK]: 4 * M } },
-            { state: account({ coins: 400 * M }) }
-        );
-        expect(result.steps.map(({ id, group, paysBack }) => [id, group, paysBack])).toEqual([
-            [`gear:${NECK}`, 'next', true],
-            ['room:dairy_barn:2', 'later', false],
-        ]);
-        expect(result.status).toBe('not-paid-back');
+        test("the plan is the one it would be without them, and the figures are that plan's", async () => {
+            const game = { adds: { [NECK]: 0.3, [EARS]: 0.1 }, sells: { [NECK]: 4 * M } };
+            const poor = { state: account({ coins: 5 * M }) };
+            const without = await plan({ ...game, offers: [neck(5 * M), ears()] }, poor);
+            const offers = [barn(30 * M), third(300 * M), neck(5 * M), ears()];
+            const result = await plan({ ...game, offers }, poor);
+            expect(without.steps).toHaveLength(2);
+            for (const name of ['status', 'steps', 'gain', 'days']) expect(result[name]).toEqual(without[name]);
+            expect(result.steps[0].group).toBe('next');
+            expect(apart(result).map(([id]) => id)).toEqual(['room:dairy_barn:2', 'room:dairy_barn:3']);
+        });
+
+        test.each([
+            ['every order', 0],
+            ['the two rules', 8],
+        ])('a level that pays only with the one after it is planned with it (%s)', async (_how, more) => {
+            const none = Array.from({ length: more }, (_, i) => ears(M, { id: `gear:none_${i}` }));
+            const run = (...rooms) => plan({ offers: [...none, ...rooms], sells: { [EARS]: 0 } }, rich);
+            const pair = await run(barn(15 * M), third(2 * M));
+            expect(idsOf(pair.steps)).toEqual(['room:dairy_barn:2', 'room:dairy_barn:3']);
+            expect(pair).toMatchObject({ status: 'plan', notPaidBack: [] });
+            expect(pair.gain.sellable.mid).toBeCloseTo(2 * EARNS - 17 * M, 0);
+            // The player may stop after the first of them
+            expect(pair.steps[0].group).not.toBe('next');
+            expect(pair.nextHeld).toBe('not-alone');
+            // Not even together
+            const neither = await run(barn(18 * M), third(12 * M));
+            expect(neither).toMatchObject({ status: 'not-paid-back', steps: [] });
+            expect(apart(neither)).toEqual([
+                ['room:dairy_barn:2', 18 * M, 18 * M - EARNS],
+                ['room:dairy_barn:3', 12 * M, 30 * M - 2 * EARNS],
+            ]);
+            // Only the second is too dear
+            const first = await run(barn(10 * M), third(20 * M));
+            expect(idsOf(first.steps)).toEqual(['room:dairy_barn:2']);
+            expect(first.status).toBe('plan');
+            expect(apart(first)).toEqual([['room:dairy_barn:3', 20 * M, 20 * M - EARNS]]);
+        });
+
+        test("one that pays at the player's own prices only stays in the plan, in no green", async () => {
+            const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+            const cut = await plan({ offers: [barn(14 * M)] }, { ...rich, pricings });
+            // 15% off 14.4M: below the price, and net worth still says 12.2M
+            expect(cut).toMatchObject({ status: 'no-clear-gain', gain: { clear: false }, notPaidBack: [] });
+            expect(cut.gain.netWorth.low).toBeGreaterThan(12 * M);
+            expect(cut.steps[0]).toMatchObject({ paysBack: false, group: 'later' });
+        });
+
+        test('one out of reach, or with no price, is not among them', async () => {
+            const far = await plan({ offers: [barn(1e12)] }, rich);
+            expect(far).toMatchObject({ status: 'out-of-reach', notPaidBack: [] });
+            const unpriced = barn(1, { cost: { coins: null, known: false, lines: [] } });
+            const result = await plan({ offers: [unpriced] }, rich);
+            expect(result).toMatchObject({ status: 'purchases-unpriced', notPaidBack: [] });
+        });
     });
 
     test('a plan that only other income carries is doubted when that may be nothing', async () => {
@@ -635,6 +700,15 @@ describe('what is held back', () => {
         expect(result).toMatchObject({ status: 'no-clear-gain', nextHeld: 'no-clear-gain' });
         expect(result.steps[0]).toMatchObject({ group: 'later', paysBack: false, doubts: ['crosses-zero'] });
         expect(result.steps[0].worth.low).toBeCloseTo(-1.8 * M, 0);
+        // Worse prices and less income are tried together: either alone leaves it ahead, and both do not
+        const both = { ...game, adds: { [NECK]: 0.36 }, offers: [neck(17 * M)] };
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const typed = (value) => ({ value, low: value, high: value, from: 'typed' });
+        const statusAt = async (otherIncomePerDay, prices) =>
+            (await plan(both, { state: account({ ...poor, otherIncomePerDay }), pricings: prices })).status;
+        expect(await statusAt(typed(10 * M), pricings)).toBe('plan');
+        expect(await statusAt(income(0), pricings.slice(0, 1))).toBe('plan');
+        expect(await statusAt(income(0), pricings)).toBe('no-clear-gain');
         // Never reached when less comes in
         const far = { ...game, offers: [neck(100 * M)], sells: { [NECK]: 100 * M } };
         const late = await plan(far, { state: account({ ...poor, otherIncomePerDay: income(0) }) });
@@ -693,7 +767,7 @@ describe('what is held back', () => {
         const held = await plan(game, { state: withBuffs(buff(0.14)) });
         expect(held.ending).toHaveLength(1);
         expect(held.steps[0].doubts).toEqual(['buffs']);
-        expect(held.nextHeld).toBe('close-call');
+        expect(held).toMatchObject({ status: 'no-clear-gain', nextHeld: 'no-clear-gain', buffsTried: true });
 
         const strong = { offers: [neck()], adds: { [NECK]: 0.1 } };
         expect((await plan(strong, { state: withBuffs(buff(0.14)) })).nextHeld).toBeNull();
@@ -708,10 +782,59 @@ describe('what is held back', () => {
         const room = { offers: [barn(6 * M)], base: { [MILKING]: 500_000 } };
         const early = { ...buff(0.3), endsAt: TAKEN_AT + 3_600_000 };
         const lost = await plan(room, { state: withBuffs(early) });
-        expect(lost.steps[0]).toMatchObject({ paysBack: true, doubts: ['buffs'], group: 'later' });
+        expect(lost.steps[0]).toMatchObject({ paysBack: false, doubts: ['buffs'], group: 'later' });
+        expect(lost.steps[0].sellable).toMatchObject({ mid: expect.closeTo(1.2 * M, 0) });
+        expect(lost.gain).toMatchObject({ clear: false });
+        expect(lost.gain.sellable.low).toBeLessThan(0);
+        expect(lost.gain.netWorth.low).toBeGreaterThan(0);
         expect((await plan(room)).steps[0]).toMatchObject({ doubts: [], group: 'next' });
         const afterEnd = { ...buff(0.14), endsAt: TAKEN_AT + (HOURS + 1) * 3_600_000 };
         expect((await plan(strong, { state: withBuffs(afterEnd) })).ending).toEqual([]);
+    });
+
+    test('a buff that ends is tried at every set of prices and every income, in every figure', async () => {
+        const base = account();
+        const expiring = [
+            {
+                what: 'Seal',
+                endsAt: TAKEN_AT + 3_600_000,
+                actionTypes: [MILKING],
+                buffs: [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.3 }],
+            },
+        ];
+        const pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
+        const game = {
+            offers: [neck(5 * M)],
+            adds: { [NECK]: 0.1 },
+            base: { [MILKING]: 100_000 },
+            sells: { [NECK]: 0 },
+        };
+        const state = account({ coins: 20 * M, ambient: { ...base.ambient, expiring } });
+        const result = await plan(game, { state, pricings });
+        // An hour with the buff and 719 without, at 15% less, for 5M
+        const low = 10_000 * 0.85 * (1 + 719 / 1.3) - 5 * M;
+        expect(low).toBeLessThan(0);
+        expect(result.gain.netWorth).toMatchObject({ low: expect.closeTo(low, 0), mid: expect.closeTo(2.2 * M, 0) });
+        expect(result.gain.sellable.low).toBeCloseTo(low, 0);
+        expect(result.days.at(-1).lead.low).toBeCloseTo(low, 0);
+        expect(result.steps[0]).toMatchObject({ paysBack: false, doubts: ['buffs'], group: 'later' });
+        expect(result.steps[0].worth.low).toBeCloseTo(low, 0);
+        expect(result).toMatchObject({ status: 'no-clear-gain', nextHeld: 'no-clear-gain', buffsTried: true });
+        // Either alone is fine
+        expect((await plan(game, { state })).steps[0].group).toBe('next');
+        const calm = await plan(game, { state: account({ coins: 20 * M }), pricings });
+        expect(calm).toMatchObject({ status: 'plan', buffsTried: false });
+        expect(calm.steps[0].group).toBe('next');
+
+        // Bought two days later with no other income: still paid back with the buff, no longer without it
+        const income = { value: 10 * M, low: 0, high: 10 * M, from: 'history' };
+        const slow = (ambient) => account({ coins: 0, otherIncomePerDay: income, ...ambient });
+        const tight = { ...game, adds: { [NECK]: 0.08 } };
+        const lasting = await plan(tight, { state: slow({}) });
+        expect(lasting).toMatchObject({ status: 'plan' });
+        const ending = await plan(tight, { state: slow({ ambient: { ...base.ambient, expiring } }) });
+        expect(ending).toMatchObject({ status: 'no-clear-gain' });
+        expect(ending.steps[0].doubts).toEqual(['buffs']);
     });
 
     /** Two sets of prices: under `run` of the second, `other` is what the game says */
