@@ -10,13 +10,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.
 
-### Guild Trials boxes match the game
-
-The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
-
-### Queue Combat Sim runs
-
-Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
