@@ -35,6 +35,7 @@ On a Marketplace item page the average, median and volume table now starts below
 - The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
 - A Profit/item column sits after Profit/h.
 - Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
+- An item whose best level is outside your cost limits is listed at its best ticked level that fits.
 
 ### Craft & Enhance says when a price is not what it seems
 

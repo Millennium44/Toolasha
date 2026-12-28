@@ -963,7 +963,8 @@ class CraftEnhanceBoard {
             input.disabled = !this.prefs.canFilter();
             input.title = input.disabled
                 ? FILTERS_UNREAD
-                : 'The Cost column: crafting plus enhancing one item. A row whose cost is not known stays.';
+                : 'The Cost column: crafting plus enhancing one item. A row shows its best ticked level inside the ' +
+                  'limits, and is hidden when none is. A row whose cost is not known stays.';
             input.setAttribute('data-ce-cost-limit', name);
             input.setAttribute('data-panel-control', `craft-enhance-${name}`);
             input.addEventListener('input', () => {
@@ -979,25 +980,32 @@ class CraftEnhanceBoard {
     }
 
     /**
+     * @param {Object|null|undefined} entry - A level's figures
+     * @returns {'over'|'under'|null} Which cost limit it breaks; null inside them, or when its cost is not known
+     */
+    costLimitBroken(entry) {
+        const { max, min } = this.costLimits();
+        const cost = costOf(entry);
+        if (cost === null) return null;
+        if (max !== null && cost > max) return 'over';
+        return min !== null && cost < min ? 'under' : null;
+    }
+
+    /**
      * Take out the rows outside the cost limits, counting them. A row whose cost is not known stays.
      * @param {Array<Object>} rows - Rows from {@link rankedRow}
      * @returns {{kept: Array<Object>, hidden: Array<Object>, said: string}} `said` counts what each limit hides
      */
     withinCostLimits(rows) {
-        const { max, min } = this.costLimits();
         const kept = [];
         const hidden = [];
         let over = 0;
         let under = 0;
         for (const row of rows) {
-            const cost = costOf(row.target);
-            if (cost !== null && max !== null && cost > max) over++;
-            else if (cost !== null && min !== null && cost < min) under++;
-            else {
-                kept.push(row);
-                continue;
-            }
-            hidden.push(row);
+            const broken = this.costLimitBroken(row.target);
+            (broken ? hidden : kept).push(row);
+            if (broken === 'over') over++;
+            else if (broken === 'under') under++;
         }
         const said = [over && `${over} over your max cost`, under && `${under} under your min cost`]
             .filter(Boolean)
@@ -1168,16 +1176,40 @@ class CraftEnhanceBoard {
      * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
      * unenhanced earns more. +0 is far quicker to make, so its hour is never shown without a measured volume to hold it
      * to: it would read billions, and outrank everything.
+     *
+     * When that level is outside the cost limits, the best ticked one inside them takes its place, by the same rule. With
+     * none inside, the row keeps the level it had, and the limits hide it: +0 alone never keeps a row.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
-     * @returns {{best: Object|null, entries: Array<Object>}} From bestLevelByVolume; `entries` are the ticked levels'
+     * @returns {{best: Object|null, entries: Array<Object>, passed: Object|null}} From bestLevelByVolume; `entries` are
+     *   the ticked levels', `passed` the better level that the cost limits ruled out
      */
     shownLevel(row, ticked, volumeOf) {
-        const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
-        if (volumeOf(0)?.known !== true) return { best, entries };
-        const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
-        return { best: plain && !(best?.profitPerHour >= plain.profitPerHour) ? plain : best, entries };
+        const { best: bestTicked, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
+        const plain = volumeOf(0)?.known === true ? bestLevelByVolume(row.sweep || [], [0], volumeOf).best : null;
+        const orPlain = (choice, other) => (other && !(choice?.profitPerHour >= other.profitPerHour) ? other : choice);
+        const best = orPlain(bestTicked, plain);
+        if (!best || !this.costLimitBroken(best.entry)) return { best, entries, passed: null };
+
+        let inside = null;
+        for (const item of entries) {
+            if (!Number.isFinite(item.profitPerHour) || this.costLimitBroken(item.entry)) continue;
+            if (!inside || item.profitPerHour > inside.profitPerHour) inside = item;
+        }
+        if (!inside) return { best, entries, passed: null };
+        const plainInside = plain && !this.costLimitBroken(plain.entry) ? plain : null;
+        return { best: orPlain(inside, plainInside), entries, passed: best };
+    }
+
+    /**
+     * @param {Object|null} passed - From {@link shownLevel}
+     * @returns {string} That a better level is outside the cost limits, or ''
+     */
+    passedNote(passed) {
+        if (!passed) return '';
+        const limit = this.costLimitBroken(passed.entry) === 'over' ? 'over your max cost' : 'under your min cost';
+        return `+${passed.level} is better per hour, but is ${limit}.`;
     }
 
     /**
@@ -1359,7 +1391,7 @@ class CraftEnhanceBoard {
         const open = this.opened.has(row.actionHrid);
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         // Held to what the market trades at each level: the run, and the level, that earn most then
-        const { best, entries } = this.shownLevel(row, ticked, volumeOf);
+        const { best, entries, passed } = this.shownLevel(row, ticked, volumeOf);
         const ranked = row.target;
         const level = best?.level ?? ranked.level;
         const shown = best?.entry ?? ranked;
@@ -1423,6 +1455,10 @@ class CraftEnhanceBoard {
 
         // A ticked level nobody can price could be the better one: the level says that it was not compared
         const unrated = entries.filter((item) => item.entry.status !== 'ok').map((item) => `+${item.level}`);
+        const beyond = this.passedNote(passed);
+        const levelWhy = [best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '', beyond]
+            .filter(Boolean)
+            .join('\n');
         const sorted = SORTS.find(([key]) => key === this.sort);
         const extra = COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted);
         return itemRow({
@@ -1432,7 +1468,7 @@ class CraftEnhanceBoard {
             note: [row.levelMet ? '' : `✗ needs ${row.requiredLevel}`, extra].filter(Boolean).join(' · '),
             noteBad: !row.levelMet,
             levelText: `+${level}${best && unrated.length ? '*' : ''}`,
-            levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
+            levelWhy,
             onLevel: navigateToMarketplace.canOpen(row.itemHrid)
                 ? (pressed) => this.openInMarketplace(row, pressed)
                 : null,
@@ -1450,7 +1486,7 @@ class CraftEnhanceBoard {
                       this.redraw();
                   }
                 : null,
-            details: () => this.drawDetails(row, ticked, best?.level ?? null),
+            details: () => this.drawDetails(row, ticked, best?.level ?? null, beyond),
         });
     }
 
@@ -1537,9 +1573,11 @@ class CraftEnhanceBoard {
      * @param {Object} row - A row from {@link rankedRow}
      * @param {number[]} ticked - The ticked levels
      * @param {number|null} bestLevel - The level the closed row shows
+     * @param {string} beyond - From {@link passedNote}: the better level that the cost limits ruled out
      * @returns {HTMLElement}
      */
-    drawDetails(row, ticked, bestLevel) {
+    drawDetails(row, ticked, bestLevel, beyond) {
+        const within = beyond ? ' inside your cost limits' : '';
         const box = element('div');
         box.style.cssText = 'display: flex; flex-direction: column; gap: 6px; padding: 4px 0 10px;';
         const cards = element('div', 'mwi-ce-cards');
@@ -1547,8 +1585,8 @@ class CraftEnhanceBoard {
             const entry = sweepEntry(row, level);
             if (!entry) continue;
             const details = levelDetails(row, entry, this.volumes.get(`${row.itemHrid}:${level}`));
-            const plain = level === bestLevel ? ' · best, not enhanced' : ' · not enhanced';
-            const title = `+${level}${level === 0 ? plain : level === bestLevel ? ' · best ticked' : ''}`;
+            const plain = level === bestLevel ? ` · best${within}, not enhanced` : ' · not enhanced';
+            const title = `+${level}${level === 0 ? plain : level === bestLevel ? ` · best ticked${within}` : ''}`;
             const onMarket = navigateToMarketplace.canOpen(row.itemHrid)
                 ? () => this.openInMarketplace(row, level)
                 : null;
@@ -1564,6 +1602,7 @@ class CraftEnhanceBoard {
             cards,
             ...(hint ? [hint] : []),
             ...noteLines([
+                beyond,
                 ...rowNotes(row),
                 `An hourly profit counts on selling at most ${shareText()} of what trades. An hourly loss is not held to ` +
                     'it: it is what a full hour of making them loses.',

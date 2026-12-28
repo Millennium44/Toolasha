@@ -889,14 +889,83 @@ describe('cost limits', () => {
         expect(names()).toEqual(['cheap', 'unknown']);
     });
 
-    test('are judged on the level the row shows', async () => {
-        const seven = level({ level: 7, craftCostPerUnit: 200_000_000, profitPerHour: 9e9 });
-        state.rows = [row('sword', { others: [seven] })];
-        state.stored.craftEnhance_levels_c1 = { levels: [5, 7], target: 5 };
-        state.stored.craftEnhance_filters_c1 = { maxCost: '100m' };
-        await opened();
-        expect(names()).toEqual([]);
-        expect(hiddenLine()).toBe('1 over your max cost');
+    describe('when the best level is outside them', () => {
+        const at = (lvl, cost, profitPerHour) =>
+            level({ level: lvl, craftCostPerUnit: cost, enhanceCost: 0, profitPerHour });
+        const levelWhy = () => rowOf('sword').querySelector('[data-ce-shown-level]').title;
+
+        /** One item at +5, +7 and +10, each dearer and better than the last; every level ticked */
+        async function ladder(filters, { five = 1000, base } = {}) {
+            state.rows = [
+                row('sword', {
+                    target: at(5, 50_000_000, five),
+                    others: [at(7, 90_000_000, 2000), at(10, 900_000_000, 9e9)],
+                    ...(base && { base }),
+                }),
+            ];
+            state.stored.craftEnhance_levels_c1 = { levels: [5, 7, 10], target: 5 };
+            state.stored.craftEnhance_filters_c1 = filters;
+            await opened();
+        }
+
+        test('the best ticked level that fits is shown, and the row says what it passed over', async () => {
+            await ladder({ maxCost: '100m' });
+            expect(names()).toEqual(['sword']);
+            expect(hiddenLine()).toBe('');
+            expect(shownLevel('sword')).toBe('+7');
+            expect(rowOf('sword').querySelector('[data-ce-figure="cost"]').textContent).toContain('90');
+            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            openRow('sword');
+            expect(card('sword', 7)).toContain('+7 · best ticked inside your cost limits');
+            expect(details('sword')).toContain('+10 is better per hour, but is over your max cost.');
+        });
+
+        test('no limit in the way leaves the best level, with nothing said', async () => {
+            await ladder({ maxCost: '1b' });
+            expect(shownLevel('sword')).toBe('+10');
+            expect(levelWhy()).toBe('');
+        });
+
+        test('no level that fits hides the row', async () => {
+            await ladder({ maxCost: '10m' });
+            expect(names()).toEqual([]);
+            expect(hiddenLine()).toBe('1 over your max cost');
+        });
+
+        test('a minimum passes over a better cheap level the same way', async () => {
+            await ladder({ minCost: '60m', maxCost: '100m' }, { five: 5000 });
+            expect(shownLevel('sword')).toBe('+7');
+            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            board.disable();
+            await ladder({ minCost: '100m', maxCost: '200m' });
+            expect(names()).toEqual([]);
+        });
+
+        test('selling at +0 follows the limits too, and never keeps a row by itself', async () => {
+            const base = (profitPerHour) => ({ ...at(0, 1_000_000, profitPerHour), profitPerUnit: 1, unitsPerHour: 1 });
+            const measured = async (filters, profitPerHour) => {
+                board.disable();
+                state.volume['/items/sword'] = { known: true, unitsPerDay: 1e12 };
+                await ladder(filters, { base: base(profitPerHour) });
+                await new Promise((resolve) => setTimeout(resolve, 600));
+            };
+            // Better than the ticked level that fits, worse than the one that does not
+            await measured({ maxCost: '100m' }, 5000);
+            expect(shownLevel('sword')).toBe('+0');
+            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            // No ticked level fits: the row is hidden, though +0 is cheap enough
+            await measured({ maxCost: '10m' }, 5000);
+            expect(names()).toEqual([]);
+            // +0 earns most, and is under the minimum: the best ticked level that fits
+            await measured({ minCost: '60m', maxCost: '100m' }, 9e10);
+            expect(shownLevel('sword')).toBe('+7');
+            expect(levelWhy()).toBe('+0 is better per hour, but is under your min cost.');
+        });
+
+        test('a level that fits but has no full figure does not keep the row', async () => {
+            await ladder({ maxCost: '60m' }, { five: null });
+            expect(names()).toEqual([]);
+        });
     });
 
     test('are kept per character, and do not reach the token tooltip', async () => {
