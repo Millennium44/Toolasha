@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Best build tries your talismans and belts
+
+After its normal search, best build now also tries the talismans you have in other slots and other combinations, and belts you own or can buy within your budget. It keeps the change only if it wins a longer check. It never rerolls or buys a talisman, and a Quick search takes about a third longer.
+
 ### Alchemy tooltips show what selling to buyers makes
 
 Next to the listed profit, the Decompose, Transmute and Retransmute lines in item tooltips now show what you would make selling straight to buyers, such as "4.0M to buyers". If nobody is buying some of the results, the line says so instead.
