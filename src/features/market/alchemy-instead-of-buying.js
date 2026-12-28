@@ -343,15 +343,15 @@ const HOUR_VOLUME_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const filesWithVolume = new WeakMap();
 
 /**
- * How many +0 copies of an item traded in the market file's last hour (`v`). The file leaves `v`
+ * How many copies of an item at one level traded in the market file's last hour (`v`). The file leaves `v`
  * out for an item nobody traded, so a missing `v` is zero only in a file that carries volumes.
  * @param {string} itemHrid
  * @returns {number|null} Null when the file does not say: none loaded, stale, or no volumes in it
  */
-function hourVolume(itemHrid) {
+function hourVolume(itemHrid, level = 0) {
     const data = marketAPI?.marketData;
     if (!data || !(Date.now() - marketAPI.lastFetchTimestamp <= HOUR_VOLUME_MAX_AGE_MS)) return null;
-    const entry = data[itemHrid]?.[0];
+    const entry = data[itemHrid]?.[level];
     if (!entry) return null;
     if (entry.v >= 0) return entry.v;
     if (!filesWithVolume.has(data)) {
@@ -375,25 +375,26 @@ function perDayText(perDay) {
 
 /**
  * How far the supply of a source holds a route back, under the display cap's buying rule (the share
- * of the trade you can take, plus your unclaimed +0 copies spread over a day of running). The
+ * of the trade you can take, plus your unclaimed copies spread over a day of running). The
  * measured daily volume where one is already cached, otherwise the market file's last hour; nothing
  * is ever looked up.
  * @param {string} itemHrid - The source
  * @param {number} unitsPerHour - Copies an hour of the route uses up
- * @param {number} [held] - Copies held; the unclaimed +0 stock when absent
+ * @param {number} [held] - Copies held; the unclaimed stock at this level when absent
+ * @param {number} [level=0] - The source's enhancement level, which has a book of its own
  * @returns {{pace: number, rare: boolean, label: string, detail: string}|null} Null when nothing holds
  *   it back or nothing is known: the cap is off (or an Iron Cow), the market keeps up, the stock covers
  *   a day, or no volume is known
  */
-export function sourceSupply(itemHrid, unitsPerHour, held) {
+export function sourceSupply(itemHrid, unitsPerHour, held, level = 0) {
     try {
         if (!(unitsPerHour > 0) || !liquidityCapEnabled()) return null;
-        const owned = held === undefined ? effectiveInventory(itemHrid, 0) : Math.max(0, Number(held) || 0);
+        const owned = held === undefined ? effectiveInventory(itemHrid, level) : Math.max(0, Number(held) || 0);
         if (heldCoversBuy({ unitsPerHour, held: owned })) return null;
-        let volume = cachedItemVolume(itemHrid, 0);
+        let volume = cachedItemVolume(itemHrid, level);
         let lastHour = null;
         if (!volume?.known) {
-            lastHour = hourVolume(itemHrid);
+            lastHour = hourVolume(itemHrid, level);
             if (lastHour === null) return null;
             volume = { unitsPerDay: lastHour * 24, known: true };
         }
@@ -673,6 +674,8 @@ export function findAlchemySellRoutes(itemHrid, deps) {
             partlyUnpriced: evaluation.partlyUnpriced,
             unpriced: evaluation.unpriced,
             kept: evaluation.kept,
+            // The setup the figure was worked out on: what an hour of it trades
+            result: pick.result,
         });
     }
     routes.sort((a, b) => b.margin - a.margin);

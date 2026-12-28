@@ -18,7 +18,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
-import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
+import { cachedItemVolume, liquidityCapEnabled, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
 import { createTransmuteSection, loadOpenPref } from '../abilities/book-transmute-section.js';
@@ -741,8 +741,12 @@ export class AlchemyLookupPanel {
                 }
             }
         }
+        // What the hourly limit reads, so a volume measured here reaches the figures the lookup worked out
+        const unmeasured = this.supplyItems().filter((item) => cachedItemVolume(item.itemHrid, 0)?.known !== true);
+        const flagged = items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null);
         // Every volume already measured: this draw already flagged them, so no second draw of the page
-        if (items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null)) return;
+        if (flagged && !unmeasured.length) return;
+        items.push(...unmeasured);
         const owner = {};
         this.volumeOwner = owner;
         this.hooks.startProgress?.(owner);
@@ -755,7 +759,30 @@ export class AlchemyLookupPanel {
             if (this.volumeOwner === owner) this.volumeOwner = null;
         }
         if (token !== this.token || !this.root) return;
-        this.render();
+        // A limit can now be read: worked out again. Nothing newly measured never asks twice
+        if (unmeasured.some((item) => cachedItemVolume(item.itemHrid, 0)?.known === true)) this.schedule();
+        else if (!flagged) this.render();
+    }
+
+    /**
+     * The items the hourly limit of the drawn figures reads a traded volume for.
+     * @returns {Array<{itemHrid: string, enhancementLevel: number}>}
+     */
+    supplyItems() {
+        if (!liquidityCapEnabled() || !this.result?.useIt) return [];
+        const hrids = new Set();
+        for (const action of this.result.useIt.actions || []) {
+            for (const figure of [action.market, action.choices]) {
+                if (!figure) continue;
+                hrids.add(this.result.itemHrid);
+                for (const line of figure.lines) if (line.role === 'output') hrids.add(line.itemHrid);
+                hrids.add(figure.result?.catalystCost?.itemHrid);
+                for (const tea of figure.result?.consumableCosts ?? []) hrids.add(tea?.itemHrid);
+            }
+        }
+        return [...hrids]
+            .filter((hrid) => hrid && hrid !== '/items/coin' && dataManager.getItemDetails(hrid)?.isTradable !== false)
+            .map((itemHrid) => ({ itemHrid, enhancementLevel: 0 }));
     }
 
     /**
