@@ -361,14 +361,14 @@ describe('Bulk Sell while the price ranges are off', () => {
             expect(bulkSell._evaluateBook(rows).decision.price).toBe(990);
         });
 
-        test('a next ask far above the usual price is followed as a lone one is, and both are said', () => {
+        test('a next ask far above the usual price is not followed either: the usual price stands', () => {
             cheese();
             const { price, warning } = listed([
                 [3, 1],
                 [1_000_000, 1],
             ]);
-            expect(price).toBe(1_000_000);
-            expect(warning).toMatch(/far lower sell offer was skipped, and the next is far above the usual price/);
+            expect(price).toBe(1000);
+            expect(warning).toBe(SKIPPED);
         });
 
         test('with the ranges on, or nothing to judge by, the lowest ask is followed as before', () => {
