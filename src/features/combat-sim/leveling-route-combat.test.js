@@ -777,6 +777,31 @@ describe('charms', () => {
         expect(why(saver, 'advanced_attack_charm')).toBe('not_bought');
     });
 
+    test('a charm over the budget is not bought and says so; no budget given is all the coins', async () => {
+        offer('advanced_attack_charm', 5, 900_000);
+        const state = account({ coins: 9_000_000 });
+        const ask = (charmBudget) => route(state, attackTo(75, { charms: undefined, charmBudget }));
+        const why = (result) =>
+            result.notOffered.charms.find((each) => each.itemHrid === item('advanced_attack_charm'))?.why;
+        const none = await ask(0);
+        expect(none.charmCost).toBe(0);
+        expect(why(none)).toBe('budget');
+        // The shop's 5,000 trainee charm fits this budget, the dearer one does not
+        const some = await ask(500_000);
+        expect(some.charms.map(({ piece: bought }) => bought.itemHrid)).toEqual([item('trainee_attack_charm')]);
+        expect(some.charmCost).toBe(5000);
+        expect(why(some)).toBe('budget');
+        for (const budget of [undefined, null, 2_000_000]) {
+            const bought = await ask(budget);
+            expect(bought.charmCost).toBeGreaterThan(0);
+            expect(why(bought)).toBeUndefined();
+        }
+        // Over the coins is said first: the budget is not what is in the way
+        const poor = await route(account({ coins: 4000 }), attackTo(75, { charms: undefined, charmBudget: 500_000 }));
+        expect(why(poor)).toBe('coins');
+        await expect(ask(-1)).rejects.toThrow(RangeError);
+    });
+
     test('the best of those held is used, one of another skill and one that changes the fight are not', async () => {
         const items = [
             { ...piece('basic_attack_charm', 3), count: 3 },

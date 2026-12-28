@@ -899,6 +899,7 @@ function leftOut(table, rules) {
 /** The request in the shape the rest works with, or an error that says what is wrong with it */
 function readRequest(state, request, table) {
     const { goal = {}, objective = 'fastest', today = null, maxDeathsPerHour = null, charms = null } = request;
+    const charmBudget = request.charmBudget ?? null;
     const level = goal.skillHrid ? goal.level : goal.combatLevel;
     const skill = goal.skillHrid ? goal.skillHrid.split('/').pop() : null;
     if (!Number.isInteger(level) || (skill !== null && !COMBAT_SKILLS.includes(skill))) {
@@ -908,6 +909,9 @@ function readRequest(state, request, table) {
     if (maxDeathsPerHour !== null && !(maxDeathsPerHour >= 0)) {
         throw new RangeError(`[CombatRoute] ${maxDeathsPerHour} deaths an hour`);
     }
+    if (charmBudget !== null && !(charmBudget >= 0)) {
+        throw new RangeError(`[CombatRoute] ${charmBudget} coins for charms`);
+    }
     const xp = Object.fromEntries(
         COMBAT_SKILLS.map((name) => {
             const { level: at = 1, experience = 0 } = state.skills[`/skills/${name}`] ?? {};
@@ -915,7 +919,7 @@ function readRequest(state, request, table) {
             return [name, Math.max(experience, table[at] ?? 0)];
         })
     );
-    return { goal: { skill, level }, objective, today, maxDeathsPerHour, charms, xp };
+    return { goal: { skill, level }, objective, today, maxDeathsPerHour, charms, charmBudget, xp };
 }
 
 /** Each charm's share of a fight's XP, by skill, from one fight of a fighter that may wear them all */
@@ -1118,8 +1122,8 @@ function charmLine(charm, picks, { goal, table, charms }) {
     return { piece, owned, worn, cost, fromLevel: levels(mine[0]), savesHours };
 }
 
-/** Charms on sale the route does without because the coins or the levels are not there */
-function outOfReach(charms, { slices }, coins, table) {
+/** Charms on sale the route does without because the coins, the player's budget or the levels are not there */
+function outOfReach(charms, { slices }, coins, spend, table) {
     const levels = levelsOf(slices.at(-1).to, table);
     const used = new Set(slices.map(({ charm }) => charm.piece?.itemHrid));
     const cheapest = new Map();
@@ -1129,7 +1133,13 @@ function outOfReach(charms, { slices }, coins, table) {
         if (!known || charm.cost < known.cost) cheapest.set(charm.piece.itemHrid, charm);
     }
     return [...cheapest.values()].flatMap((charm) => {
-        const why = !meets(charm, levels) ? 'level' : charm.cost > coins ? 'coins' : null;
+        const why = !meets(charm, levels)
+            ? 'level'
+            : charm.cost > coins
+              ? 'coins'
+              : charm.cost > spend
+                ? 'budget'
+                : null;
         return why ? [{ ...charm.piece, why, cost: charm.cost }] : [];
     });
 }
@@ -1190,6 +1200,8 @@ const PLAN = { better: 'route', only_route: 'route', same: 'stay', tie: 'stay', 
  *   every one but the dungeons when left out
  * @param {Piece[]} [request.charms] - The charms to choose from beside the one worn and none; when left out those owned
  *   and those on sale
+ * @param {number|null} [request.charmBudget] - The most to spend on charms in all. Left out or null: any, up to the
+ *   state's coins. A charm that costs more than it is named in `notOffered` with `why: 'budget'`
  * @param {Object} [options]
  * @param {number} [options.hours] - Simulated hours a seed
  * @param {number[]} [options.seeds] - Two or more, to choose by
@@ -1314,9 +1326,11 @@ export async function combatRoute(state, request, options = {}, overrides = {}) 
         const { charms, refused: left } = offeredCharms(state, { ...asked, mayBuy: objective !== 'coins' }, gameData);
         result.notOffered.charms = left;
         run.charms = await readShares(run, state, charms);
-        const path = routePath({ xp: asked.xp, goal, charms: run.charms, table, budget: state.coins ?? 0 });
+        const funds = state.coins ?? 0;
+        const spend = Math.min(funds, asked.charmBudget ?? funds);
+        const path = routePath({ xp: asked.xp, goal, charms: run.charms, table, budget: spend });
         if (!path) return { ...result, status: 'not_trained' };
-        result.notOffered.charms = [...left, ...outOfReach(run.charms, path, state.coins ?? 0, table)];
+        result.notOffered.charms = [...left, ...outOfReach(run.charms, path, funds, spend, table)];
         Object.assign(run, layOut(run, state, path));
 
         phase = 'zones';
