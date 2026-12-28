@@ -40,7 +40,15 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 
 import dataManager from '../../core/data-manager.js';
+import {
+    ACCOUNT_CLIENT_DATA,
+    buildInitCharacterData,
+    itemRow,
+    loadoutRow,
+    WIRE_ID,
+} from '../../__fixtures__/account-states.js';
 import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
+import { stateFromWire } from '../../utils/account-state.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { combatRoute, gridOf, routeAge, routePath } from './leveling-route-combat.js';
@@ -785,6 +793,57 @@ describe('charms', () => {
             expect.objectContaining({ ...piece('sharp_attack_charm'), why: 'changes_fight' })
         );
         expect(refused.some(({ itemHrid }) => /flail|magic|basic_attack/.test(itemHrid))).toBe(false);
+    });
+
+    test.each(['standard', 'ironcow'])('a %s login, its charms found by the route itself', async (gameMode) => {
+        const clientData = {
+            ...ACCOUNT_CLIENT_DATA,
+            ...CLIENT,
+            houseRoomDetailMap: ACCOUNT_CLIENT_DATA.houseRoomDetailMap,
+            actionDetailMap: { ...ACCOUNT_CLIENT_DATA.actionDetailMap, ...CLIENT.actionDetailMap },
+            itemDetailMap: { ...ACCOUNT_CLIENT_DATA.itemDetailMap, ...CLIENT.itemDetailMap },
+        };
+        const base = buildInitCharacterData();
+        const data = buildInitCharacterData({
+            character: { id: WIRE_ID, name: 'Player01', gameMode },
+            characterSkills: base.characterSkills.map((row) =>
+                NAMES.includes(row.skillHrid.split('/').pop()) ? { ...row, level: 60, experience: TABLE[60] + 5 } : row
+            ),
+            characterItems: [
+                ...base.characterItems,
+                itemRow('mayhem_flail', { enhancementLevel: 7 }),
+                itemRow('basic_attack_charm', { enhancementLevel: 2 }),
+                itemRow('basic_attack_charm', { enhancementLevel: 6, count: 3 }),
+            ],
+            characterLoadoutMap: {
+                20: loadoutRow(
+                    'Flail',
+                    COMBAT,
+                    { two_hand: ['mayhem_flail'], charm: ['basic_attack_charm', 2] },
+                    {
+                        useExactEnhancement: true,
+                        abilityMap: { 2: '/abilities/fracturing_impact' },
+                    }
+                ),
+            },
+        });
+        const state = stateFromWire(data, undefined, { clientData });
+        dataManager.initClientData = clientData;
+        dataManager.characterData = data;
+        dataManager.currentCharacterId = WIRE_ID;
+        offer('advanced_attack_charm', 5, 1_000_000);
+        const result = await route(state, attackTo(75, { charms: undefined }));
+        expect(result).toMatchObject({ status: 'done', reached: 75 });
+        const [bought] = result.charms;
+        if (gameMode === 'standard') {
+            expect(bought).toMatchObject({ piece: piece('advanced_attack_charm', 5), owned: false });
+            expect(result.charmCost).toBeGreaterThan(0);
+        } else {
+            // No market for it: the best of the three held
+            expect(bought).toMatchObject({ piece: piece('basic_attack_charm', 6), owned: true, cost: 0 });
+            expect(result.charmCost).toBe(0);
+        }
+        expect(result.stay.charm).toMatchObject(piece('basic_attack_charm', 2));
     });
 
     test('an Iron Cow buys from the shop alone', async () => {
