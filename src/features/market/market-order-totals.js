@@ -11,7 +11,8 @@
  * React's child order. The first of these that fits without adding height or covering anything wins:
  * beside the name, then beside Total Level and Gold, each first inside the right header and then reaching
  * into the empty space past the community buffs; then the same two in a smaller font with no colons.
- * Only when none fits does it go back under Gold, on one line (compact if need be).
+ * Only when none fits does it go back under Gold, on one line (compact if need be), which may run right
+ * under the avatar when the column itself is too narrow for it.
  */
 
 import { MARKET_MOBILE_QUERY, ensureMarketMobileStyles, releaseMarketMobileStyles } from './market-mobile-layout.js';
@@ -328,6 +329,8 @@ class MarketOrderTotals {
             position: '',
             top: '',
             right: '',
+            alignSelf: '',
+            marginRight: '',
             flexDirection: '',
             alignItems: '',
             flexWrap: wrap ? 'wrap' : 'nowrap',
@@ -356,6 +359,8 @@ class MarketOrderTotals {
             fontSize: compact ? '0.72em' : '0.85em',
             lineHeight: '1.15',
             marginTop: '0px',
+            marginRight: '',
+            alignSelf: '',
             padding: '0px',
             justifyContent: 'flex-start',
             width: 'max-content',
@@ -448,7 +453,32 @@ class MarketOrderTotals {
         const compact = !oneLineFits(false);
         const wrap = compact && !oneLineFits(true);
         this.releaseInfo();
+        if (wrap && this.reachUnderAvatar(avatar, infoRect.right, reachLeft ?? columnLeft)) return;
         this.styleInColumn({ compact, wrap });
+    }
+
+    /**
+     * One line under Gold that runs right, under the avatar, for a column too narrow to hold it.
+     * @param {DOMRect|undefined} avatar - The avatar's rectangle
+     * @param {number} columnRight - The info column's right edge
+     * @param {number} limit - The furthest left the line may start
+     * @returns {boolean} Whether it was placed; full size is tried before compact
+     */
+    reachUnderAvatar(avatar, columnRight, limit) {
+        const overhang = avatar?.width ? avatar.right - columnRight : 0;
+        if (overhang <= 0) return false;
+
+        return [false, true].some((compact) => {
+            this.styleInColumn({ compact, wrap: false });
+            Object.assign(this.displayElement.style, {
+                alignSelf: 'flex-end',
+                marginRight: `${-overhang}px`,
+                width: 'max-content',
+            });
+            const rect = this.displayElement.getBoundingClientRect();
+            // Never over the avatar, which has to stay clickable
+            return rect.top >= avatar.bottom && rect.width <= avatar.right - limit;
+        });
     }
 
     /** Give the game's info column its own positioning back */

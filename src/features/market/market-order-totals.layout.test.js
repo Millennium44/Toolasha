@@ -63,7 +63,7 @@ function stubRect() {
     const has = (name) => this.className.includes?.(name);
     if (has('mwi-market-order-totals')) {
         const { width, height } = blockSize(this);
-        return rect(0, 0, width, height);
+        return rect(0, this.style.position === 'absolute' ? 0 : layout.blockTop, width, height);
     }
     if (has('Header_characterInfo')) return rect(LEFT + 250 - layout.width, 0, layout.width, 122);
     if (has('Header_info')) return rect(infoRight - layout.name, 0, layout.name, 68);
@@ -110,7 +110,7 @@ async function show() {
 }
 
 beforeEach(() => {
-    layout = { width: 250, name: 140, lowRow: 102, buffsRight: -4 };
+    layout = { width: 250, name: 140, lowRow: 102, buffsRight: -4, blockTop: 84 };
     observers = [];
     frames = [];
     game.listings = orders(220_000_000, 367_600_000);
@@ -339,6 +339,52 @@ describe('market order totals - the last resort and the left header', () => {
         expect(frames).toHaveLength(1);
         frames.splice(0).forEach((frame) => frame());
         expect(block().style.top).toBe('0px');
+    });
+});
+
+// A 1600 px window: a 212 px right header, the column 148 wide and the buffs ending 4 px before it
+describe('market order totals - under the avatar', () => {
+    beforeEach(() => {
+        Object.assign(layout, { width: 212, name: 148, buffsRight: 34 });
+        game.listings = orders(220_000_000, 367_000_000);
+    });
+
+    test('a column too narrow for one line lets it run under the avatar', async () => {
+        await show();
+
+        expect(block().style.position).toBe('');
+        expect(block().style.flexWrap).toBe('nowrap');
+        expect(block().style.fontSize).toBe('0.85em');
+        expect(block().style.alignSelf).toBe('flex-end');
+        expect(block().style.marginRight).toBe('-64px');
+    });
+
+    test('the compact line when the full one is too wide even there', async () => {
+        game.listings = orders(220_000_000, 367_000_000, 1_200_000);
+        await show();
+
+        expect(block().style.fontSize).toBe('0.72em');
+        expect(block().style.flexWrap).toBe('nowrap');
+        expect(block().style.marginRight).toBe('-64px');
+    });
+
+    test('no reach while the avatar comes down past the top of the line', async () => {
+        layout.blockTop = 50;
+        await show();
+
+        expect(block().style.marginRight).toBe('');
+        expect(block().style.alignSelf).toBe('');
+        expect(block().style.flexWrap).toBe('wrap');
+    });
+
+    test('moving back beside the column drops the reach', async () => {
+        await show();
+        Object.assign(layout, { width: 250, name: 90, buffsRight: -4 });
+        resized();
+
+        expect(block().style.position).toBe('absolute');
+        expect(block().style.marginRight).toBe('');
+        expect(block().style.alignSelf).toBe('');
     });
 });
 
