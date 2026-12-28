@@ -309,7 +309,8 @@ export function ledgerHelperFailures(root, uiText) {
             failures.push(`the ledger instance now has ${name}(); the math module split in the ui bundle is moot`);
         }
     }
-    if (!uiText.includes('▁')) {
+    // The production build writes ASCII, so the glyph arrives escaped; the dev build holds it as typed
+    if (!uiText.includes('▁') && !/\\u2581/i.test(uiText)) {
         failures.push(
             'toolasha-ui.js does not carry the ledger math (spark glyph ladder missing): its helpers are gone'
         );

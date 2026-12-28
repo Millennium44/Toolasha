@@ -33,7 +33,8 @@ let dashDatesCache = null;
  * A stamp's clock and its AM/PM mark, wherever the locale puts the mark and however it writes it: "PM" (en-US),
  * "pm" (en-AU, en-NZ, en-IN), "p.m." (en-CA, es-MX), and "下午3:04:05" before the time (zh-TW).
  */
-const PERIOD_SOURCE = String.raw`[ap]\.?\s?m\.?|上午|下午|午前|午後|오전|오후`;
+// Not String.raw: terser keeps raw template text as written, so the build could not write these as ASCII
+const PERIOD_SOURCE = '[ap]\\.?\\s?m\\.?|上午|下午|午前|午後|오전|오후';
 const STAMP_PERIOD_RE = new RegExp(
     String.raw`(\[(?:[\d./-]+\s+)?)(?:(${PERIOD_SOURCE})\s*)?(\d{1,2}:\d{2}:\d{2})(?:\s*(${PERIOD_SOURCE}))?\]`,
     'i'

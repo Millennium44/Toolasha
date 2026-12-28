@@ -3,10 +3,12 @@
  * built output is not read here.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { rollup } from 'rollup';
+import { parseAst } from 'rollup/parseAst';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 process.env.BUILD_MODE = 'production';
@@ -116,5 +118,49 @@ describe('release bundles are ASCII', () => {
             'entry.js': 'export default String.raw`\u4e0a\u5348|\\d`;\n',
         });
         expect(evaluate(code)).toBe('\u4e0a\u5348|\\d');
+    });
+});
+
+/**
+ * Tagged templates whose raw text holds a character past U+007E. Terser writes raw text as it is, so
+ * `ascii_only` cannot escape it: write such a string as a plain literal.
+ */
+function taggedRawNotAscii(source) {
+    const hits = [];
+    const visit = (node) => {
+        if (Array.isArray(node)) return node.forEach(visit);
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'TaggedTemplateExpression') {
+            for (const { value } of node.quasi.quasis) {
+                if (found(value.raw).length) hits.push(value.raw);
+            }
+        }
+        Object.values(node).forEach(visit);
+    };
+    visit(parseAst(source));
+    return hits;
+}
+
+describe('no source can put non-ASCII past ascii_only', () => {
+    test('the scan sees a String.raw and any other tag, and leaves escapes and interpolated strings alone', () => {
+        expect(taggedRawNotAscii('const a = String.raw`\u4e0a|\\d`;')).toHaveLength(1);
+        expect(taggedRawNotAscii('function f() { return [css`a ${1} \u2014`]; }')).toHaveLength(1);
+        expect(taggedRawNotAscii("const a = String.raw`\\u4e0a ${'\u4e0a'}`; const b = `\u4e0a`;")).toEqual([]);
+        expect(taggedRawNotAscii('')).toEqual([]);
+    });
+
+    test('no tagged template in src/ holds non-ASCII raw text', async () => {
+        const src = fileURLToPath(new URL('../src', import.meta.url));
+        const files = (await readdir(src, { recursive: true })).filter(
+            (name) => name.endsWith('.js') && !name.endsWith('.test.js')
+        );
+        expect(files.length).toBeGreaterThan(100);
+
+        const offenders = [];
+        for (const name of files) {
+            const text = await readFile(join(src, name), 'utf8');
+            if (taggedRawNotAscii(text).length) offenders.push(name.replaceAll('\\', '/'));
+        }
+        expect(offenders).toEqual([]);
     });
 });
