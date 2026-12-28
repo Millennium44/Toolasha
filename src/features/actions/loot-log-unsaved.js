@@ -61,6 +61,9 @@ const CSS = `
     }
 `;
 
+/** A change that changes nothing: rereads the record and writes what this tab holds */
+const reread = (record) => record;
+
 /**
  * @param {*} value - A stored record
  * @returns {Object|null} The record, or null when it is not one
@@ -338,7 +341,7 @@ const lootLogUnsaved = {
             origin !== 'commit' &&
             (!keys || keys.includes(session.key))
         ) {
-            this._apply(session, (record) => record, readQueue());
+            this._apply(session, reread, readQueue());
         }
         // Rows written by a sync pull: another device opened the log
         const prefix = `lootLogRec_${session.charId}_`;
@@ -396,7 +399,7 @@ const lootLogUnsaved = {
      * @private
      */
     async _write(session, change, first = { runId: null, runAt: 0, queue: [] }) {
-        const fresh = { ...first, starts: [], savedThrough: first.runAt, opened: false };
+        const fresh = { ...first, starts: [], guessed: [], savedThrough: first.runAt, opened: false };
         const batch = [...session.pending, { change, fresh }];
         const next = (stored) =>
             batch.reduce(
@@ -422,7 +425,8 @@ const lootLogUnsaved = {
         } else if (session.record) {
             session.record = next(undefined);
         } else {
-            session.pending = batch;
+            // A reread adds nothing to what already waits, so the list does not grow while storage stays down
+            if (change !== reread || !session.pending.length) session.pending = batch;
             this._retryLater(session);
         }
         this._draw(session);
@@ -435,7 +439,7 @@ const lootLogUnsaved = {
         session.failures += 1;
         session.retry = setTimeout(() => {
             session.retry = null;
-            if (this._isCurrent(session)) this._apply(session, (record) => record, readQueue());
+            if (this._isCurrent(session)) this._apply(session, reread, readQueue());
         }, delay);
     },
 

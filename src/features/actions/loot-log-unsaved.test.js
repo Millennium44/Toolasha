@@ -303,6 +303,45 @@ describe('a record that cannot be read at login', () => {
         expect(badge().textContent).toBe('20+');
     });
 
+    /** Storage recovers, and another tab's write makes this one read again */
+    const recover = async () => {
+        game.failWrites = false;
+        storageWrite({ storeName: 'settings', keys: [KEY], origin: 'remote' });
+        await flush();
+    };
+
+    test('with nothing stored yet, a run seen meanwhile is kept', async () => {
+        game.failWrites = true;
+        await start();
+        await run(101);
+        await recover();
+        expect(game.store.get(KEY).starts).toHaveLength(1);
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('with nothing stored yet, an opening seen meanwhile is kept', async () => {
+        game.failWrites = true;
+        await start();
+        openLog([row(100, Date.now())]);
+        await flush();
+        await recover();
+        expect(game.store.get(KEY)).toMatchObject({ opened: true, starts: [] });
+        await run(101);
+        expect(badge().textContent).toBe('1');
+    });
+
+    test('what waits does not grow with each retry', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        game.failWrites = true;
+        await lootLogUnsaved.initialize();
+        for (let i = 0; i < 5; i += 1) {
+            await vi.advanceTimersByTimeAsync(60_000);
+            await lootLogUnsaved.session.chain;
+        }
+        expect(game.updates).toBeGreaterThan(4);
+        expect(lootLogUnsaved.session.pending).toHaveLength(1);
+    });
+
     test('tries again by itself', async () => {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         game.store.set(KEY, stored());
