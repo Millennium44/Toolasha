@@ -74,7 +74,7 @@ import {
 import { maximizeChainRatio } from '../../utils/decompose-chain-value.js';
 import { getScrollBuffSeconds } from '../../utils/scroll-buff.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
-import { retransmuteValue, describeRetransmutePolicy, RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
+import { retransmuteClockPlan, describeRetransmutePolicy, RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import selfUseWanted, {
     KEEP_SECTION_CLASS,
     MARK_MEANING_SETTING,
@@ -3042,7 +3042,9 @@ class TooltipPrices {
                 html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
             }
 
-            if (retransmute && profit.actionType === 'transmute') {
+            // Two rows printing the same hourly figure say nothing the first does not
+            const sameText = retransmute && formatKMB(retransmute.perHour) === formatKMB(profit.profitPerHour);
+            if (retransmute && !sameText && profit.actionType === 'transmute') {
                 const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
                 const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
                 // The mark follows the equipped result's own missing prices (an unpriced tea the optimized row drops
@@ -3099,8 +3101,8 @@ class TooltipPrices {
 
     /**
      * The figures of the tooltip's Retransmute line: the transmute with its outputs transmuted again where that beats
-     * selling them, per hour and per action. Null (no line) when there is no figure, or it does not differ from the
-     * plain transmute.
+     * selling them, per hour of the clock and per transmute (the extra ones counted as transmutes too). Null (no line)
+     * when there is no figure, or it does not beat the plain transmute.
      * @param {Object|null|undefined} plain - The sale-valued transmute result the Transmute line shows (best catalyst and tea)
      * @returns {{perHour: number, perAction: number, partial: boolean, title: string, plain: Object}|null}
      */
@@ -3108,14 +3110,14 @@ class TooltipPrices {
         if (!plain) return null;
         try {
             // No setup: the plain result's own winning catalyst and tea
-            const result = retransmuteValue(plain, {});
+            const result = retransmuteClockPlan(plain, {});
             if (result?.status !== 'ok' || !result.differs) return null;
-            if (!(plain.actionsPerHour > 0)) return null;
+            if (!Number.isFinite(result.clockPerHour) || !Number.isFinite(result.clockPerAction)) return null;
             return {
-                perHour: result.adjustedPerHour,
-                perAction: result.adjustedPerHour / plain.actionsPerHour,
+                perHour: result.clockPerHour,
+                perAction: result.clockPerAction,
                 partial: Boolean(result.partial),
-                title: describeRetransmutePolicy(result),
+                title: `${describeRetransmutePolicy(result)}\nPer action: per transmute, the extra ones counted too.`,
                 plain,
             };
         } catch (error) {

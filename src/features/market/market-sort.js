@@ -42,7 +42,7 @@ import {
     GOLD_RATE_SETTING,
     describeRetransmutePolicy,
     retransmuteGoldRate,
-    retransmuteValue,
+    retransmuteClockPlan,
 } from '../../utils/retransmute-value.js';
 import { getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
@@ -98,7 +98,7 @@ const ALCHEMY_TOOLTIP =
 
 const RETRANSMUTE_TOOLTIP =
     'Best alchemy action on this item per hour, where a transmute counts outputs transmuted again when that beats ' +
-    "selling them. Priced on your Buy and Sell sides, with each extra attempt's time charged at your gold rate. " +
+    'both selling them and your gold rate, the extra time counted in the hour. Priced on your Buy and Sell sides. ' +
     'A leading ≥ marks a figure with some output left out for want of a real sell order. Not capped by market volume.';
 
 const NO_GOLD_RATE_NOTE =
@@ -868,17 +868,18 @@ class MarketSort {
     }
 
     /**
-     * A transmute candidate at its retransmute figure.
+     * A transmute candidate at its retransmute figure per hour of the clock, the plain one where nothing is worth
+     * transmuting again.
      * @param {Object} candidate - The transmute entry of {@link alchemyCandidates}
      * @returns {Object} A copy with the figure, or the candidate itself when there is none
      */
     withRetransmute(candidate) {
         try {
-            const result = retransmuteValue(candidate.plain);
-            if (result?.status !== 'ok' || !Number.isFinite(result.adjustedPerHour)) return candidate;
+            const result = retransmuteClockPlan(candidate.plain);
+            if (result?.status !== 'ok' || !Number.isFinite(result.clockPerHour)) return candidate;
             return {
                 ...candidate,
-                profitPerHour: result.adjustedPerHour,
+                profitPerHour: result.differs ? result.clockPerHour : candidate.profitPerHour,
                 label: result.differs ? 'transmute, then retransmute' : candidate.action,
                 partial: result.partial === true || result.nodeCapHit === true,
                 partialItems: result.partialItems ?? [],

@@ -15,6 +15,8 @@ export const GAME_COLORS = {
     text: 'var(--color-text-dark-mode, #e7e7e7)',
     // The game's own dim text (neutral-400); lighter than the old faint greys, which fell below 4.5:1 on the panel
     textDim: 'var(--color-neutral-400, #a1a1a1)',
+    // The game's own headings and labels
+    heading: 'var(--color-space-300, #98a7e9)',
     good: '#4ade80',
     bad: '#f87171',
     // The game's Input_input: the same fill as the panel it sits in, set off by a 1px #454771 border

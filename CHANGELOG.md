@@ -17,35 +17,7 @@ The boxes and buttons added to the Guild page's Trials tab now use the game's ow
 ### Queue Combat Sim runs
 
 Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
-
-### Compare loadouts across planets
-
-With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts and Results shows a grid: one row per planet, one column per loadout, each with its best tier in XP/hr or Profit/day. Click a cell for that run's full results.
-
-### Clearer names on the talisman reroll buttons
-
-With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
-
-### Combat Sim says Current Gear after Reset to Me
-
-After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
-
-### Best build for this fight
-
-At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
-
-### Notices, Build Score and popups
-
-- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
-- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
-- The tea popup stays on screen, and the task training chooser opens above other panels.
-- No false "failed feature" warning when every skill on screen is at the level cap.
-
-### Panels fit a phone screen
-
-- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
-- The Watchlist shows item names, whole values and its close button.
-- Queue Monitor shows both Yes and No when it asks whether to hide a character.
+<!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
 
@@ -54,21 +26,48 @@ While the game's price ranges are off, a few cheap sales could make Toollennium 
 - Prices, profits and net worth now use the best offers as they are, and sell forms and Bulk Sell no longer warn, skip or refuse.
 - "Check offers against the usual price" in Settings turns the checks back on, fixed. "Skip sell offers far below the usual price" now needs it.
 
-### The own use line says what an hour of crafting saves
+### Best build for this fight
 
-When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
-
-### Coffees last through a death in the Combat Sim
-
-A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
-
-### Abundance in luck figures
-
-When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
+At the foot of the Combat Sim's Upgrade tab, a new search tries your whole build at once (gear, abilities and their order, food, coffee and triggers) for the most XP or profit, from what you own or within a budget. It shows the result next to what you wear now and today's upgrade plan, with deaths, cost and every change, and loads it into the editor. A build is only called better after a check on fights the search had not used.
 
 ### Route tab in the Combat Sim
 
 Pick a goal, such as Attack 70 or a combat level, and the new Route tab says which zone, tier and charm to fight with at each stage to get there soonest or with the most coins, next to what staying where you are would give. It leaves out zones where you would die too often, buys charms only up to the budget you type, and keeps searching with the panel closed.
+
+### Compare loadouts across planets
+
+With Sim All Zones or Sim All Solo ticked in the Combat Sim, tick saved loadouts and Results shows a grid: one row per planet, one column per loadout, each with its best tier in XP/hr or Profit/day. Click a cell for that run's full results.
+
+### Queue Combat Sim runs
+
+Add to queue in the Combat Sim keeps your setup as it stands, up to 10 of them, so you can change gear or zone and add more, then press Run all and compare them in Results. The queue waits for other simulations instead of stopping them.
+
+### Retransmute profit counts the extra time
+
+Retransmute profit per hour now includes the time the extra attempts take, in item tooltips, Best Items, the Lookup, the market sort and the alchemy panel. It used to read too high on items that already pay well, and it no longer shows where a plain Transmute earns as much or more.
+
+### A shorter top bar
+
+Your buy order, sell order and unclaimed coin totals now sit beside your name where there is room, and on one line under your gold where there is not. The Iron Bell strip is one line too: hover it, or tap it on a phone, for the cycle and the offline cap.
+
+### Guild Trials boxes match the game
+
+The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
+
+### Shrine Upgrade Planner matches the game
+
+The planner, its button on the guild Shop tab and the Missing Mats Marketplace button in a shrine's window now use the game's own colors instead of purple. The gray lines are lighter, so they are easier to read. Green still marks what you can afford.
+
+### Craft & Enhance: market links, profit per item and cost limits
+
+- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
+- A Profit/item column sits after Profit/h.
+- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
+- An item whose best level is outside your cost limits is listed at its best ticked level that fits.
+
+### Clearer names on the talisman reroll buttons
+
+With the game in English, "Keep Current" and "Use New Roll" now read "Discard New Roll" and "Take New Roll", so nobody throws away a good roll thinking they kept it. Turn it off with "Talisman window: Clearer names on the reroll buttons".
 
 ### Roadmap in the Goal Planner
 
@@ -78,29 +77,51 @@ A new Roadmap view in the Goal Planner (also in Ctrl+K) says which gear and hous
 
 The Lab Sim has a new Run tab that forecasts how deep a run on your current setup goes, what it earns and what it uses, and compares crates, rush floor and supply amounts. It says when it cannot be checked against your own runs.
 
-### Less memory held after new game data arrives
+### Panels fit a phone screen
 
-Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
+- Houses, Ability Books and Combat Level no longer run off the edge or draw numbers over names.
+- The Watchlist shows item names, whole values and its close button.
+- Queue Monitor shows both Yes and No when it asks whether to hide a character.
 
-### Trade stats no longer cover the buttons above the item
+### Coffees last through a death in the Combat Sim
 
-On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+A live fight showed that buffs still running when you die are still there after the respawn, but the Combat Sim dropped them. It now keeps them, so zones where you die often show more XP and kills than before, in our test runs up to about a fifth more. Zones where you never die are unchanged.
 
-### Craft & Enhance: market links, profit per item and cost limits
+### The own use line says what an hour of crafting saves
 
-- The level on each row opens the item in the Marketplace at that level, and an opened row has a button for each level.
-- A Profit/item column sits after Profit/h.
-- Filters has Max cost and Min cost, and a box that hides refined items. The table says how many rows are hidden.
-- An item whose best level is outside your cost limits is listed at its best ticked level that fits.
+When making an item for yourself beats buying it, the line in the item tooltip now ends with the saving per hour.
 
 ### Craft & Enhance says when a price is not what it seems
 
 - An opened row says when buying the item at +0 costs less than crafting it, with a button to work it out in Enhance Calc.
 - When a higher level is offered for less than the price a level is counted at, its figures carry a mark and the row says why.
 
+### Trade stats no longer cover the buttons above the item
+
+On a Marketplace item page the average, median and volume table now starts below the button row when something there would sit under it, and shrinks to stay above the offers.
+
+### Notices, Build Score and popups
+
+- The Notices panel keeps its history after a reload. It stayed empty until a new notice arrived.
+- Build Score says 0 instead of "Scoring your build" for ever when the build scores zero.
+- The tea popup stays on screen, and the task training chooser opens above other panels.
+- No false "failed feature" warning when every skill on screen is at the level cap.
+
+### Combat Sim says Current Gear after Reset to Me
+
+After picking a loadout and pressing Reset to Me, the Loadout box kept naming the old loadout while your current gear was simulated. It now says Current Gear.
+
 ### The Metz export carries talismans
 
 Exports to the Metz simulator now include combat talismans: yours, those a party member's profile or viewed loadout shows, and each saved loadout's own. Metz used to rate those builds as if they wore none.
+
+### Abundance in luck figures
+
+When the Abundance talisman line strikes, the game gathers three separate times; Toolasha took it as one gather times three. The average is the same, so profit figures do not change, but a run's luck is now judged against the right spread.
+
+### Less memory held after new game data arrives
+
+Toollennium now frees the large game-data text it used to keep in memory in a tab that had just downloaded new game data. Opening an outside simulator builds it again when it is needed.
 
 <!-- shipped in 3.108.0 -->
 
@@ -10808,6 +10829,156 @@ The marketplace layout change gave the price row its own "Max" button and put it
 ### Combat sim nets the market sale tax off drop revenue
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
+
+## [3.109.0](https://github.com/Millennium44/Toolasha/compare/v3.108.0...v3.109.0) (2026-12-28)
+
+### Features
+
+- add a refined items box to the craft & enhance filters ([7d4a1b2](https://github.com/Millennium44/Toolasha/commit/7d4a1b2799344bea34b7f2563d3ffb4e8fe00c92))
+- add a roadmap to the goal planner, saying what to buy next so net worth grows most ([efdb726](https://github.com/Millennium44/Toolasha/commit/efdb72631e2c98506dc2001836c298c46f9445da))
+- add max and min cost limits to the craft & enhance filters ([264a372](https://github.com/Millennium44/Toolasha/commit/264a372b5f699a7e4ef941b3b623b9a645690721))
+- clearer names on the talisman reroll buttons ([c6ddf2c](https://github.com/Millennium44/Toolasha/commit/c6ddf2c9984b490b4e07ac122fffa7913f626b82))
+- compare saved loadouts across zones in the Combat Sim ([d4ade44](https://github.com/Millennium44/Toolasha/commit/d4ade440a8114254d57053267dcd6948c5beb6ff))
+- craft & enhance lists an item at a cheaper level that fits the cost limits ([76926da](https://github.com/Millennium44/Toolasha/commit/76926daf330498fc24eb8fec1fa3847867c661fe))
+- craft & enhance opens the enhancing calculator at the level the row shows ([fa8e3de](https://github.com/Millennium44/Toolasha/commit/fa8e3dedb74c7bc10c4f246e9383c5cd0505919b))
+- find which zone and charm to level in, in the combat sim's route tab ([4c3e6b2](https://github.com/Millennium44/Toolasha/commit/4c3e6b2228438f4c4c74d0044a9bcd88b7530b5c))
+- fold the iron bell strip into one line ([549f547](https://github.com/Millennium44/Toolasha/commit/549f547ccf89069606832f12ef6c39ff56382695))
+- forecast a whole labyrinth run in the lab sim's run tab ([eccb0c7](https://github.com/Millennium44/Toolasha/commit/eccb0c72b45f999681a9707d8d03dc718c968ef0))
+- guild trials boxes and buttons use the game's own colors ([01b040f](https://github.com/Millennium44/Toolasha/commit/01b040f218e43d08c1dd0143a9039399b14d6d0e))
+- guild trials tab takes less room before a trial starts ([552e570](https://github.com/Millennium44/Toolasha/commit/552e57028e9fc7e3b2c57e645da93c148938620a))
+- mark a sale price that a higher level is offered below ([2138473](https://github.com/Millennium44/Toolasha/commit/213847343e065bea4ef611f07c1b514f86a6670a))
+- open craft & enhance items on the marketplace at the shown level ([870e7f5](https://github.com/Millennium44/Toolasha/commit/870e7f505f03241186f8ce10049cd401ee36648f))
+- own use line in item tooltips shows the crafting saving per hour ([31deb65](https://github.com/Millennium44/Toolasha/commit/31deb65f91404b9834a5d46be3c9374d9c5f8d8b))
+- put the market order totals beside the name to shorten the top bar ([8d0a791](https://github.com/Millennium44/Toolasha/commit/8d0a7917017429f5fa1bb6b37afc49c58a85b3a2))
+- queue Combat Sim runs and compare them in Results ([1d6c8b5](https://github.com/Millennium44/Toolasha/commit/1d6c8b5340cbcba6f75f340774180772ee7418c8))
+- say when buying the +0 item is cheaper than crafting it ([c2716e3](https://github.com/Millennium44/Toolasha/commit/c2716e3cb86827d75dacc817b6a2410dcc4a8f08))
+- search for the best build for a fight on the Combat Sim's Upgrades tab ([c4c3901](https://github.com/Millennium44/Toolasha/commit/c4c39018fd42524471efa4ae799e3e21cf098daf))
+- show profit per item in the craft & enhance table ([3f5ed40](https://github.com/Millennium44/Toolasha/commit/3f5ed4076cb1f70de15cc5f52fdec16aa4cd1669))
+- shrine planner's top box casts a shadow and its last dim lines are lighter ([7f16b03](https://github.com/Millennium44/Toolasha/commit/7f16b03d22a4efa2f239b56815a6576becd56fb9))
+- shrine upgrade planner uses the game's own colors ([3f57a49](https://github.com/Millennium44/Toolasha/commit/3f57a49e9c56db38509aa918038b76f996a9d785))
+
+### Bug Fixes
+
+- ability books figures no longer run into each other on a phone ([adc1b4e](https://github.com/Millennium44/Toolasha/commit/adc1b4e26b8ae0ce1c04f93d87df1ea27bc50f20))
+- an Abundance strike counts as three separate gathers in the loot log luck figure ([eb8b90b](https://github.com/Millennium44/Toolasha/commit/eb8b90b2eebe06960cd225a42bd47b59095a5241))
+- best build never puts two foods of one kind on the bar ([d10c428](https://github.com/Millennium44/Toolasha/commit/d10c4282276b97f8f4fccf1d3057bcbca4ebbd2e))
+- build score no longer says "Scoring your build" for ever on a build that scores zero ([aadc024](https://github.com/Millennium44/Toolasha/commit/aadc02475aa8e2ecdbbd70e233a0e2fe4686c495))
+- combat sim keeps running buffs through a respawn ([42cc685](https://github.com/Millennium44/Toolasha/commit/42cc685830b098cb64b5d68cb7cd924e9a01a22b))
+- combat sim loadout box says current gear after reset to me ([231dfed](https://github.com/Millennium44/Toolasha/commit/231dfed964023e6175c0abf4f33d0c166706bc43))
+- compare buying at +0 only against current, real crafting prices ([2c61bc6](https://github.com/Millennium44/Toolasha/commit/2c61bc6d9d70746c2d7d4a7d48e62f77986585b7))
+- keep keyboard focus on craft & enhance marketplace buttons through a redraw ([b7e68dc](https://github.com/Millennium44/Toolasha/commit/b7e68dc9aaf01b1e87604ab10379366d2799f8f1))
+- keep the iron bell rows and re-place the order totals around the gear warning ([18a05f1](https://github.com/Millennium44/Toolasha/commit/18a05f1268095a5f0caf1ba118cc925265b89943))
+- let the one-line order totals run under the avatar before wrapping ([09b6cdb](https://github.com/Millennium44/Toolasha/commit/09b6cdb108a701a2d29efc72b61ba6ab3240e5fa))
+- long words, large hauls and the queue monitor's hide question stay readable ([a5b4136](https://github.com/Millennium44/Toolasha/commit/a5b413625f824308bfdb7666efcec7eac10cac16))
+- metz export carries combat talismans ([1def549](https://github.com/Millennium44/Toolasha/commit/1def549c49e2d86374748db300cfcd0cc6260c86))
+- no failed-feature warning when every skill on screen is at the level cap ([b87b3ea](https://github.com/Millennium44/Toolasha/commit/b87b3eaee649b9031b37e756f86f80b6f5ecf390))
+- no retransmute line where it prints the same hourly figure as transmute ([2f0c283](https://github.com/Millennium44/Toolasha/commit/2f0c2833ee54c6855c2976406cb940cf72d401ba))
+- panels fit a phone screen instead of running off its edge ([1e116c3](https://github.com/Millennium44/Toolasha/commit/1e116c3e2e7cbb62649791917123b458e3210748))
+- real offers are no longer called false, and price checks are a switch that is off ([9c334a6](https://github.com/Millennium44/Toolasha/commit/9c334a6378dfd71932a3c3509b6302946c5117fb))
+- retransmute hovers and settings help say what each figure counts ([b1cec22](https://github.com/Millennium44/Toolasha/commit/b1cec22c41046462af0a8427e4964b67dd44458c))
+- retransmute profit an hour counts the time its extra attempts take ([a5b49d0](https://github.com/Millennium44/Toolasha/commit/a5b49d07e4156bec00144cca93ab12e3a90bcc0a))
+- shorten the iron bell line on phones, with the full sentence a tap away ([491117a](https://github.com/Millennium44/Toolasha/commit/491117af8df96dbfb5ece3ab3c709b538bb651a6))
+- the gathering breakdown says that abundance gathers three times ([3be48f3](https://github.com/Millennium44/Toolasha/commit/3be48f3597f05c057f0c826b1e954df107f8440c))
+- the notices panel keeps its history after a reload ([de1f911](https://github.com/Millennium44/Toolasha/commit/de1f91107e41b4b1370c99277593c3800b7e1ea6))
+- the price check switch follows a character switch, and net worth history marks it ([7cf5f70](https://github.com/Millennium44/Toolasha/commit/7cf5f70f7a1a4b29568ddf3ba7800ea09e421c42))
+- the tea popup stays on screen and the task chooser opens above other panels ([bf6fb79](https://github.com/Millennium44/Toolasha/commit/bf6fb79038f8e9226e59803481843abbaafc82ac))
+- the watchlist table shows item names on a phone ([938d36d](https://github.com/Millennium44/Toolasha/commit/938d36da8be3935d77e6003d91ebb22ef2e368bf))
+- the window that asks before a better roll is discarded uses the same words ([0466b27](https://github.com/Millennium44/Toolasha/commit/0466b27dc02192e2a862841ea2886516a174f70d))
+- trade stats table no longer covers another script's chip above the item card ([892538d](https://github.com/Millennium44/Toolasha/commit/892538d2cd2cfd98425df676bedd768966bff242))
+
+### Code Refactoring
+
+- account state keeps loadout gear, uses held materials and refuses a net price ([feaa761](https://github.com/Millennium44/Toolasha/commit/feaa761a5221c91ad1ac6d2b595cad38ed500c4b))
+- add the account state, the plain copy of a character that plans are built on ([274224d](https://github.com/Millennium44/Toolasha/commit/274224d693a376ee3cce567417d7e373790a45e0))
+
+### Performance Improvements
+
+- stop keeping the game data message text in memory ([5f244ba](https://github.com/Millennium44/Toolasha/commit/5f244baf095dbe9f7264a71ffbc0a3363f2f5170))
+
+### Documentation
+
+- add the best build search to the fork changelog ([e3060b5](https://github.com/Millennium44/Toolasha/commit/e3060b5daee318dab3837ce4c2af0b0d560031c6))
+- add the display fixes to the fork changelog ([d506cc9](https://github.com/Millennium44/Toolasha/commit/d506cc956972fe4b1bd044ff9f1fd14e62e806f2))
+- add the roadmap to the fork changelog ([206133e](https://github.com/Millennium44/Toolasha/commit/206133ecafcd5ad4837b71956a6f1b14d1105202))
+- add the route tab to the fork changelog ([a3cd538](https://github.com/Millennium44/Toolasha/commit/a3cd5380c8a69ead1b251d80caaa169f478a46dd))
+- changelog entries for the craft & enhance requests ([113fb0d](https://github.com/Millennium44/Toolasha/commit/113fb0dd815ee6b8f90c00e1822a451268cf7411))
+- changelog entry for the retransmute clock hour ([53b04c1](https://github.com/Millennium44/Toolasha/commit/53b04c1368101960aab925e44aaebe74a7b2d133))
+- changelog entry for the shorter top bar ([4777b7b](https://github.com/Millennium44/Toolasha/commit/4777b7b8f0859d5c596c973b1fad5d7fd788974c))
+- changelog entry for the trade stats table placement ([66474a0](https://github.com/Millennium44/Toolasha/commit/66474a00b70e4f61dabf5ef5772eeaf8724c22be))
+- order what's new by impact ([3e410ed](https://github.com/Millennium44/Toolasha/commit/3e410ed14087844cfd5cdf99ba8bb86dcf7b2cd4))
+- the reroll button names entry says it is for English game text ([5f25f92](https://github.com/Millennium44/Toolasha/commit/5f25f9256b82ec12e747270e67e8e2fffe9d5502))
+
+### Tests
+
+- best build keeps a bar that already holds two foods of one kind ([3d87087](https://github.com/Millennium44/Toolasha/commit/3d87087e85ab6c98a2b91b5fc0c52e6f97fec021))
+- give the move list's custom price mock the version every such mock carries ([d2248ea](https://github.com/Millennium44/Toolasha/commit/d2248eac9aaccf146cd0e3d84ef559eb4fc2948b))
+- list the build search among the callers of a simulation ([264ae09](https://github.com/Millennium44/Toolasha/commit/264ae0959196ad1b7176e3f1fd4eff6e9df4acdd))
+- listener-count tests ignore the price check switch, which follows its setting for the page ([c270e6b](https://github.com/Millennium44/Toolasha/commit/c270e6b06fda506e43f461ab370cfbf095264ce2))
+- retransmute reader tests fail on the first-attempt figure itself ([fd0b5af](https://github.com/Millennium44/Toolasha/commit/fd0b5afe262644748df7b008699e158c6dd8a04d))
+- roadmap panel cases also check that every part of the plan was drawn ([64efb9e](https://github.com/Millennium44/Toolasha/commit/64efb9ecd39e33c73cf65a990a37d6219f90abca))
+
+### Build System
+
+- accept the escaped glyph in the smoke check, escape the day period pattern ([339d680](https://github.com/Millennium44/Toolasha/commit/339d680c67bad5abadf8863bcd9f693a83d7d241))
+- write the minified bundles in ascii ([9f2ee80](https://github.com/Millennium44/Toolasha/commit/9f2ee80735f8fbd98c501da8c48a4017daf54691))
+
+### Miscellaneous Chores
+
+- a combat route offers no zone its second check refused, and compares coins honestly ([9b64a42](https://github.com/Millennium44/Toolasha/commit/9b64a42fe0911403d4d872fb91b4ca428ee04f73))
+- add a model of how the labyrinth builds a floor ([ccdeda1](https://github.com/Millennium44/Toolasha/commit/ccdeda1bee56c898b4ecaa7d4598cdb70e136eb1))
+- add a table of labyrinth clear chances built from injected probes ([7f480c1](https://github.com/Millennium44/Toolasha/commit/7f480c1630ac10f28f35bdaecdc335587ffb366f))
+- add the combat leveling route ([0a87d52](https://github.com/Millennium44/Toolasha/commit/0a87d5243786eedc15864e0deb6c95bff981050c))
+- add the engine that plays many made-up labyrinth runs ([e5e3818](https://github.com/Millennium44/Toolasha/commit/e5e3818100bbff7cc6dc96f0a6af22d9592e1926))
+- add the labyrinth floor walkers for the run simulator ([47637cc](https://github.com/Millennium44/Toolasha/commit/47637ccf3ad54db3d136683c9cd36b8505271b3a))
+- add the move list and whole-build cost for the build search ([832ff98](https://github.com/Millennium44/Toolasha/commit/832ff98ab3fe44a27f1ce8237f81e739970a62cd))
+- add the rates of a combat route's stage ([981bc24](https://github.com/Millennium44/Toolasha/commit/981bc24bc7914a39a59790518dce8386aee078fe))
+- add the roadmap plan inputs ([0517b40](https://github.com/Millennium44/Toolasha/commit/0517b40cb23bfaabad0fad73f36289bb2fc833ab))
+- add the roadmap planner ([6e0933f](https://github.com/Millennium44/Toolasha/commit/6e0933f23de20d7f2e84ee3b26f12683a62266e7))
+- add the roadmap skilling adapter ([7fe9643](https://github.com/Millennium44/Toolasha/commit/7fe96433ca6ae0856f2cd1e96b5711c6e05c9dbd))
+- add the roadmap view ([b6a0a23](https://github.com/Millennium44/Toolasha/commit/b6a0a23d12fd9589a7abe9a1a507d26ec71939de))
+- add the runner, the bench and trigger moves for the build search ([a454c48](https://github.com/Millennium44/Toolasha/commit/a454c4846aa4dd8ce0b064a4c367448df583e383))
+- add the search core for a whole combat build ([84ad036](https://github.com/Millennium44/Toolasha/commit/84ad03645568d3a5f058a9e50d54e0237c599eb6))
+- add the view of the build search and what it needs from its neighbors ([38ee4ef](https://github.com/Millennium44/Toolasha/commit/38ee4efc4abece5efc2b837113c4aec1afcfbc8b))
+- bring the roadmap view up to the planner's new results ([f13c981](https://github.com/Millennium44/Toolasha/commit/f13c9812488ef33e9b576b14b723a0e1d40b8e0c))
+- combat route swaps to a rival proved ahead and gives a near-limit zone more seeds ([06ee71f](https://github.com/Millennium44/Toolasha/commit/06ee71fd5e5ea4897c82422a30b2345d68c0bc33))
+- correct what the best build section says and which prices it uses ([60d3f9a](https://github.com/Millennium44/Toolasha/commit/60d3f9ac0a8fa1a847962a0e636ade9556ce296f))
+- count roadmap gear at the bid ([38a5da1](https://github.com/Millennium44/Toolasha/commit/38a5da1c0c8abc2d278fa56f128fe5592331549c))
+- draw the run tab with the shared panel colors ([4cbc5c8](https://github.com/Millennium44/Toolasha/commit/4cbc5c83710578eda91a3280e40e20bbf45af0e7))
+- give the combat route a charm budget ([10a6968](https://github.com/Millennium44/Toolasha/commit/10a69683882417d0b3391fd8a30528dffce7dcb7))
+- hold what the roadmap sells to what the market takes ([3cbed70](https://github.com/Millennium44/Toolasha/commit/3cbed70878c14a4ed25c472ef0a84671484f85e0))
+- judge a roadmap plan under every income and by the coins it brings back ([f90c6b8](https://github.com/Millennium44/Toolasha/commit/f90c6b81ea8b490ec6e9518ba0d7731bf08ee431))
+- keep a combat route running behind a closed panel, and tell what changed ([5b998a7](https://github.com/Millennium44/Toolasha/commit/5b998a7e237256e7f3d5d2f2a65731a970ba7ed8))
+- keep a roadmap plan through a price file that changes none of its prices ([91645b0](https://github.com/Millennium44/Toolasha/commit/91645b06663a73701252f84dfdf81f9f5be65b5d))
+- keep an in-game check when merging main only changes how the diff is drawn ([f37f0a3](https://github.com/Millennium44/Toolasha/commit/f37f0a3f3ba5f6f3c60ab6034dc1dae1ec74d41c))
+- keep the labyrinth room tally on the device ([86c15d9](https://github.com/Millennium44/Toolasha/commit/86c15d99d286279c7697a038a0dfa1f86477677a))
+- keep the roadmap's readings as numbers ([d937608](https://github.com/Millennium44/Toolasha/commit/d937608374abc1b945647ace1d8bd8d8caf584d0))
+- keep what each labyrinth run brought and the rooms seen in its ledger ([2fe524e](https://github.com/Millennium44/Toolasha/commit/2fe524e5d8ce11e3a0f11cc6b9804ea62b6553a6))
+- labyrinth walkers answer not measured past cut-off cleared rooms ([885677d](https://github.com/Millennium44/Toolasha/commit/885677dbd74a90530eec15cc9ee40ccadbf39b22))
+- let the account state hold what a combat route fights with ([5906413](https://github.com/Millennium44/Toolasha/commit/590641364376336e7064c37eb9c9b6cf1e1877b9))
+- let the roadmap inputs sync ([6b12209](https://github.com/Millennium44/Toolasha/commit/6b12209cc4374bac0bc034ed4096f36f9e207a5e))
+- make the roadmap readable: price first, the lead by day, sure bargains first ([c18f0ac](https://github.com/Millennium44/Toolasha/commit/c18f0ac81b557130ee562e07b249f492cbc8d7eb))
+- mark a kept best build out of date when a piece it counted as owned is gone ([c198f7b](https://github.com/Millennium44/Toolasha/commit/c198f7b829b3f4a228fd834cdc4038a81a9bcdd9))
+- merge main into the route panel branch ([eaf73ac](https://github.com/Millennium44/Toolasha/commit/eaf73ace4a0fcfa7370fdaa910648773076b19a0))
+- merge the display fixes into the best build branch ([1d42e43](https://github.com/Millennium44/Toolasha/commit/1d42e4321bd923c9857e5f3ba8627257a96b3abc))
+- notice a volume that would hold back the roadmap plan's later sales ([9d53aaa](https://github.com/Millennium44/Toolasha/commit/9d53aaaed70d5db8ff4b25b64d79779316c7a380))
+- offer the roadmap only gear that is for sale at every set of prices ([acf5f9c](https://github.com/Millennium44/Toolasha/commit/acf5f9cd97e51fb438acdd79fe69eb1efa59a422))
+- plan nothing on the roadmap for an iron cow ([b80d82e](https://github.com/Millennium44/Toolasha/commit/b80d82e5ce63d553b69e9113b0b22ca902a2e519))
+- plan the roadmap in seconds and start over once on new prices ([b9ac1af](https://github.com/Millennium44/Toolasha/commit/b9ac1afe7108e8b1bd1e2028f83557d4bfb99d73))
+- price books in the best build search at the ask, as gear is ([5737c0c](https://github.com/Millennium44/Toolasha/commit/5737c0c9ae6769c25442d1b0e844debb60d521ef))
+- put a labyrinth run summary on the stored copy, never through the ring in memory ([4d7c988](https://github.com/Millennium44/Toolasha/commit/4d7c988551fd506ce0a494c8f3ed6d17a7d0755e))
+- read every action of a skill in one go for the roadmap ([867a6a9](https://github.com/Millennium44/Toolasha/commit/867a6a9702f14e686d0fb33ba93700f8281ff2df))
+- require the exact code check when an in-game record matches by its key ([93bbc6a](https://github.com/Millennium44/Toolasha/commit/93bbc6ab82524f3a7d2f90065707f0852860e9bc))
+- restore blank lines between changelog entries ([7e53943](https://github.com/Millennium44/Toolasha/commit/7e539433fbdbb82589d937524de10f0559a11fd4))
+- roadmap plan is not called ahead while a buff it counts could not be tried as ending ([4d2ddfe](https://github.com/Millennium44/Toolasha/commit/4d2ddfe99f5ca0f39626192555039e3d6e487ec4))
+- roadmap plans only what pays back, and tries running buffs ending in every figure ([093f382](https://github.com/Millennium44/Toolasha/commit/093f382caff896ee69b2367687d38e3d4d59b4bb))
+- roadmap puts a sure step under then, also alone or when the order matters ([5832c9b](https://github.com/Millennium44/Toolasha/commit/5832c9b718393e4e28e1bbb6d4378ad0d28cc685))
+- roadmap puts every step that can lose under later, also when its order is tied ([4a1d545](https://github.com/Millennium44/Toolasha/commit/4a1d545d7521c519eef6717681dc39e9d37821c7))
+- say how many labyrinth runs give a steady forecast ([23ad01f](https://github.com/Millennium44/Toolasha/commit/23ad01f727b7dba4164ddd0e84b0cdd751929310))
+- say in the roadmap view that other income levels were tried too ([a15b8a8](https://github.com/Millennium44/Toolasha/commit/a15b8a84a920015d0f862c1814c001381e1cf752))
+- share the account reading between the roadmap and the combat route ([c895bbc](https://github.com/Millennium44/Toolasha/commit/c895bbc98e7e95a25c354136a9470d754541bdf8))
+- share the combat route modules between the sim libraries ([e15cf07](https://github.com/Millennium44/Toolasha/commit/e15cf072d68a5b90e141f0899d1b538466987945))
+- test the combat route from a login ([f581fa4](https://github.com/Millennium44/Toolasha/commit/f581fa486bbf8a361dd993ff8663d2d86d56cad0))
+- the test build's record names the commits it really holds ([e29b479](https://github.com/Millennium44/Toolasha/commit/e29b479df39bcf7358a6bcc66030107cf2c66a7b))
 
 ## [3.108.0](https://github.com/Millennium44/Toolasha/compare/v3.107.0...v3.108.0) (2026-12-28)
 

@@ -686,6 +686,8 @@ export function buildMoves({
     const restoreOf = (hrid) => restoreSignature(items[hrid]?.consumableDetail);
     /** What a food restores, hp, mp or both, whether at once or over time */
     const poolOf = (hrid) => restoreOf(hrid)?.split('_')[0];
+    /** The game takes one food of each kind: a second one pushes the first off the bar (measured 2026-12-28) */
+    const sameKind = (one, other) => one === other || (restoreOf(one) !== null && restoreOf(one) === restoreOf(other));
 
     const foods = Object.entries(items)
         .filter(([hrid, item]) => {
@@ -699,7 +701,7 @@ export function buildMoves({
     for (let index = 0; index < CONSUMABLE_SLOTS; index++) {
         const worn = start.food?.[index];
         if (worn?.hrid) {
-            const same = (other) => other.hrid === worn.hrid;
+            const same = (other) => sameKind(other.hrid, worn.hrid);
             addWorn('food', 'food', index, same, (build) => pouchAllows(build, index, foodCapacity));
         }
         for (const hrid of foods) {
@@ -707,7 +709,8 @@ export function buildMoves({
             add(`food_${index}=${short(hrid)}`, `food_${index}`, (build) => {
                 const food = build.food || [];
                 const current = food[index];
-                if (index >= foodCapacity(build, gameData) || food.some((entry) => entry?.hrid === hrid)) return false;
+                if (index >= foodCapacity(build, gameData) || current?.hrid === hrid) return false;
+                if (food.some((entry, i) => i !== index && entry?.hrid && sameKind(entry.hrid, hrid))) return false;
                 // Empty slots are filled in order, so the same bar is never searched twice
                 if (!current && Array.from({ length: index }, (_, i) => food[i]).some((entry) => !entry)) return false;
                 const keep = current?.triggers && poolOf(current.hrid) === poolOf(hrid);

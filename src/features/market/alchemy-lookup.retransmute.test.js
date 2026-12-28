@@ -122,6 +122,8 @@ const lineOf = (useIt, hrid) => useIt.actions[0].choices.lines.find((line) => li
 
 describe('what an output starts on and how it is valued', () => {
     test('auto: a book worth more transmuted again than sold starts on Retransmute, and says so', () => {
+        // The source costs 1,650, so the action itself earns 36 a time: 3,600 an hour, less than the gold rate
+        engine.bids[SRC] = 1500;
         const book = lineOf(
             use(() => 'auto'),
             BOOK
@@ -132,6 +134,35 @@ describe('what an output starts on and how it is valued', () => {
         expect(book.unit).toBeCloseTo(890, 6);
         expect(book.value).toBeCloseTo(0.5 * 890, 6);
         expect(book.partial).toBe(false);
+    });
+
+    test('auto: where the action itself pays more an hour than its books going round again, they are sold', () => {
+        // 1,224 an action, 122,400 an hour. Retransmuting adds 8 a book at 10,000 gold an hour, but takes 0.05 hours
+        const useIt = use(() => 'auto');
+        const book = lineOf(useIt, BOOK);
+        expect(book.retransmuted).toBeUndefined();
+        expect(book.retransmutable).toBe(true);
+        expect(book.unit).toBeCloseTo(882, 6);
+        expect(useIt.actions[0].choices.netPerHour).toBeCloseTo(122_400, 4);
+        // Forced, it still goes round, and the hour shows what that costs
+        const forced = use(() => 'retransmute').actions[0].choices;
+        expect(forced.netPerAction).toBeCloseTo(1228, 6);
+        expect(forced.netPerHour).toBeCloseTo((122_800 + 10_000 * 0.05) / 1.05, 4);
+        expect(forced.netPerHour).toBeLessThan(122_400);
+    });
+
+    test('per hour is per hour of the clock: the extra attempts of the whole chain are in it', () => {
+        engine.bids[SRC] = 1500;
+        const mine = use(() => 'auto').actions[0].choices;
+        // 40 an action after the time charge; 50 books an hour, an attempt of 0.001 hours each
+        expect(mine.netPerAction).toBeCloseTo(40, 6);
+        expect(mine.netPerHour).toBeCloseTo((4000 + 10_000 * 0.05) / 1.05, 5);
+        // The book's own copy comes back a quarter of the time and goes round again: 1 / (1 - 0.25) attempts a book
+        clearRetransmuteCaches();
+        engine.items[BOOK] = table([row(PAYOUT, 1), row(BOOK, 0.5)]);
+        const round = use(() => 'retransmute').actions[0].choices;
+        const extra = 0.05 / 0.75;
+        expect(round.netPerHour).toBeCloseTo((round.netPerAction * 100 + 10_000 * extra) / (1 + extra), 5);
     });
 
     test("auto at the Lookup's own gold rate, not the setting's: 30k/hr makes selling the better default", () => {

@@ -40,7 +40,10 @@ git -C "$work" checkout -q --detach "$1"
 base_ref="$1"
 base_sha="$(git -C "$work" rev-parse --short HEAD)"
 shift
+# Each branch's commit is read as it is merged: a commit made while the build runs is not in it (2026-12-28)
+merged=()
 for ref in "$@"; do
+    merged+=("$(git -C "$work" rev-parse --short "$ref")")
     if ! git -C "$work" -c user.name=devload -c user.email=devload@localhost merge -q --no-edit --no-ff "$ref"; then
         git -C "$work" merge --abort || true
         echo "Merging $ref conflicts; nothing was built. Resolve it on the branch or leave it out." >&2
@@ -59,9 +62,11 @@ stamp="$(sed -nE '1,30s/^\/\/ @version .*\.([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{
 {
     printf '{\n  "stamp": "%s",\n  "base": "%s",\n  "baseSha": "%s",\n  "merged": [' "$stamp" "$base_ref" "$base_sha"
     sep=''
+    i=0
     for ref in "$@"; do
-        printf '%s\n    {"ref": "%s", "sha": "%s"}' "$sep" "$ref" "$(git -C "$work" rev-parse --short "$ref")"
+        printf '%s\n    {"ref": "%s", "sha": "%s"}' "$sep" "$ref" "${merged[$i]}"
         sep=','
+        i=$((i + 1))
     done
     printf '\n  ]\n}\n'
 } > "$here/dist/dev-build-manifest.json"

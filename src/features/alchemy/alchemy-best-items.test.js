@@ -3182,6 +3182,10 @@ describe('the Include retransmuting box', () => {
         .map((name) => `/items/${name}`);
     const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
     const ADJUSTED = 5000 + 0.5 * 0.125 * (93.3333333333 - 10 + 6 * (93.3333333333 - 20)) * 1000;
+    // Per hour of the clock: that hour of first attempts takes 1.77778 hours, whose extra time was charged at 10,000.
+    // The same seven books still go back in with the time charged at this figure instead
+    const EXTRA_HOURS = 0.7777777778;
+    const CLOCK = (ADJUSTED + 10_000 * EXTRA_HOURS) / (1 + EXTRA_HOURS);
 
     const plain = (hrid, profitPerHour) => ({
         actionType: 'transmute',
@@ -3302,7 +3306,7 @@ describe('the Include retransmuting box', () => {
         await settle();
         expect(settings.values.alchemy_bestItems_retransmute).toBe(true);
         expect(names()).toEqual(['invincible', 'dud']);
-        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(ADJUSTED)));
+        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(CLOCK)));
         expect(profitCell('invincible').title).toContain(`Selling every output instead: ${formatKMB(5000)}/hr`);
         expect(profitCell('invincible').title).toContain('Sold: insanity');
         expect(profitCell('invincible').title).toContain('Retransmuted: revive');
@@ -3329,17 +3333,35 @@ describe('the Include retransmuting box', () => {
         expect(profitCell('invincible').textContent).toBe(formatKMB(5000));
     });
 
+    test('a transmute that pays more than its outputs would going round again keeps its plain figure and place', async () => {
+        ranked();
+        // At 10,000 gold an hour every cheap book still beats selling, but an hour of first
+        // attempts now earns far more than an hour of retransmuting
+        calculator.transmute.mockImplementation((hrid) =>
+            hrid === '/items/dud' || hrid === '/items/invincible'
+                ? { ...plain(hrid, hrid === '/items/dud' ? 900_000 : 800_000), dropRevenues: [] }
+                : null
+        );
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        expect(names()).toEqual(['dud', 'invincible']);
+        expect(profitCell('invincible').textContent).toBe(formatKMB(800_000));
+        expect(profitCell('invincible').title).toBe('');
+        expect(bestItems.cachedRankings.transmute.some((entry) => entry.retransmute)).toBe(false);
+    });
+
     test('the volume cap is worked out on what the retransmuting plan sells, over the time it takes', async () => {
         ranked();
         liquidity.throttleByItem['/items/insanity'] = 0.5;
         settings.values.alchemy_bestItems_retransmute = true;
         bestItems.loadRankings('transmute');
         await settle();
-        const call = liquidity.calls.find(({ goldPerHour }) => Math.round(goldPerHour) === Math.round(ADJUSTED));
+        const call = liquidity.calls.find(({ goldPerHour }) => Math.round(goldPerHour) === Math.round(CLOCK));
         // Only insanity is sold: 62.5 an hour from the first attempts, and 0.0625 from each of 777.78 extra ones
         expect(call.sells.map((sold) => sold.itemHrid)).toEqual(['/items/insanity']);
         expect(call.sells[0].unitsPerHour).toBeCloseTo((62.5 + 777.7778 * 0.0625) / 1.7777778, 4);
-        expect(profitCell('invincible').textContent).toBe(`${formatKMB(Math.round(ADJUSTED / 2))}vol-capped`);
+        expect(profitCell('invincible').textContent).toBe(`${formatKMB(Math.round(CLOCK / 2))}vol-capped`);
     });
 
     test('each sale of the plan carries what it earns, and first-attempt finds are added once', () => {
@@ -3347,8 +3369,11 @@ describe('the Include retransmuting box', () => {
         const counted = bestItems.withRetransmute(row('/items/invincible', 5000));
         const plainSale = bestItems.rowSells(counted);
         expect(plainSale).toHaveLength(1);
-        // 62.5 first copies and 777.78 x 0.0625 more, each worth 1,000 after tax, per hour of first attempts
-        expect(plainSale[0].revenuePerHour).toBeCloseTo((62.5 + 777.7778 * 0.0625) * 1000, 0);
+        // 62.5 first copies and 777.78 x 0.0625 more, each worth 1,000 after tax, over the 1.7778 hours they take
+        expect(plainSale[0].revenuePerHour).toBeCloseTo(((62.5 + 777.7778 * 0.0625) * 1000) / 1.7777778, 0);
+        // What it sells and Profit/hr are of the same hour: an attempt costs nothing here but the plain figure's spend
+        const plainSales = 0.5 * 0.125 * 1000 * (1000 + 10 + 6 * 20);
+        expect(plainSale[0].revenuePerHour - counted.profitPerHour).toBeCloseTo((plainSales - 5000) / 1.7777778, 0);
 
         counted.profitData.dropRevenues = [
             { itemHrid: '/items/alchemy_essence', dropsPerHour: 16, revenuePerHour: 320, isEssence: true },
@@ -3357,7 +3382,7 @@ describe('the Include retransmuting box', () => {
         const withFinds = bestItems.rowSells(counted);
         expect(withFinds.map((sale) => sale.itemHrid)).toEqual(['/items/insanity', '/items/alchemy_essence']);
         expect(withFinds[1].unitsPerHour).toBeCloseTo(16 / 1.7777778, 5);
-        expect(withFinds[1].revenuePerHour).toBeCloseTo(320, 6);
+        expect(withFinds[1].revenuePerHour).toBeCloseTo(320 / 1.7777778, 5);
     });
 
     test('the Volume cap box shows full figures while off, caps again when ticked, and hides with the main setting', async () => {
@@ -3404,7 +3429,7 @@ describe('the Include retransmuting box', () => {
         } finally {
             clock.mockRestore();
         }
-        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(ADJUSTED)));
+        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(CLOCK)));
     });
 
     test('where the cap leaves retransmuting worth less than selling, the row sells and says so', async () => {
