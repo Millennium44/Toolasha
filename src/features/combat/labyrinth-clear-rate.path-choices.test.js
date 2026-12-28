@@ -79,6 +79,7 @@ const fight = (seconds) => ({
     skillHrid: '/skills/woodcutting',
     recommendedLevel: seconds,
 });
+const UNCLEARABLE = 999;
 const cleared = () => ({ isCleared: true, roomType: '/labyrinth_room_types/rest' });
 
 /** Put a floor on the page with the toolbar above it */
@@ -123,7 +124,7 @@ beforeEach(() => {
     settings.map.clear();
     character.id = 'me';
     vi.spyOn(labyrinthClearRate, 'computeSkillingRoomClear').mockImplementation((_skill, level) => ({
-        clearChance: 1,
+        clearChance: level === UNCLEARABLE ? 0 : 1,
         expectedSeconds: level,
     }));
     run = vi.spyOn(labyrinthClearRate, 'runPathCalculation');
@@ -270,5 +271,77 @@ describe('Equal routes', () => {
         expect(heard()).toBeGreaterThan(0);
         labyrinthClearRate.disable();
         expect(heard()).toBe(0);
+    });
+});
+
+describe('Chests', () => {
+    const SUFFIX = 'path-chests';
+    /** The way out runs down the left and along the bottom; one chest is beside it, the other three rooms up the right */
+    const floor = () => {
+        const bar = () => fight(UNCLEARABLE);
+        const chest = () => ({ roomType: '/labyrinth_room_types/treasure' });
+        return [
+            [cleared(), bar(), bar(), bar(), chest()],
+            [fight(10), bar(), bar(), bar(), fight(10)],
+            [fight(10), chest(), bar(), bar(), fight(10)],
+            [fight(10), bar(), bar(), bar(), fight(10)],
+            [fight(10), fight(10), fight(10), fight(10), null],
+        ];
+    };
+    const WAY = [5, 10, 15, 20, 21, 22, 23, 24];
+    const sorted = (rooms) => rooms.sort((a, b) => a - b);
+    const status = () => q('status').textContent;
+
+    test('is All until chosen otherwise', () => {
+        mount(floor());
+        expect(q(SUFFIX).value).toBe('all');
+        expect([...q(SUFFIX).options].map((o) => [o.value, o.textContent])).toEqual([
+            ['all', 'Chests: All'],
+            ['near', 'Chests: Near the route'],
+            ['none', 'Chests: None'],
+        ]);
+    });
+
+    test('each choice draws its route, and says how many chests it leaves', async () => {
+        mount(floor());
+        await labyrinthClearRate.runPathCalculation();
+        expect(drawn()).toEqual(sorted([...WAY, 11, 4, 9, 14, 19]));
+        expect(status()).toContain('· 2 chests');
+        expect(status()).not.toContain('left out');
+        run.mockClear();
+
+        pick(SUFFIX, 'near');
+        await settled();
+        expect(settings.map.get('labyrinthPathChests')).toBe('near');
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(drawn()).toEqual(sorted([...WAY, 11]));
+        expect(status()).toContain('· 1 chest · 1 chest left out by choice');
+
+        pick(SUFFIX, 'none');
+        await settled();
+        expect(drawn()).toEqual(WAY);
+        expect(status()).toContain('· 0 chests · 2 chests left out by choice');
+
+        pick(SUFFIX, 'all');
+        await settled();
+        expect(status()).not.toContain('left out');
+    });
+
+    test('a chest the torches do not reach is not said to be left out by choice', async () => {
+        mount(floor());
+        labyrinthClearRate._labyrinth.torchCount = 9;
+        await labyrinthClearRate.runPathCalculation();
+        expect(status()).toContain('1 chest left out');
+        pick(SUFFIX, 'near');
+        await settled();
+        expect(drawn()).toEqual(sorted([...WAY, 11]));
+        expect(status()).not.toContain('by choice');
+    });
+
+    test('with no route on screen it is only saved', () => {
+        mount(floor());
+        pick(SUFFIX, 'none');
+        expect(settings.map.get('labyrinthPathChests')).toBe('none');
+        expect(run).not.toHaveBeenCalled();
     });
 });

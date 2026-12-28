@@ -121,6 +121,14 @@ function randomFloors(count) {
 }
 
 describe('the labyrinth route is the best one', () => {
+    const TIME = { tieBreak: 'time' };
+    const isFight = (t) => !(t.needsShroud || t.isTreasure || t.isExit || t.cleared || t.isEntrance);
+    /** Seconds fought in a room: none for a shrouded, chest, exit or cleared one, the slowest fight's when not timed */
+    const fought = (tiles, i, paid) => {
+        if (!isFight(tiles[i]) || i === paid) return 0;
+        return tiles[i].seconds ?? Math.max(0, ...tiles.filter(isFight).map((t) => t.seconds ?? 0));
+    };
+    const secondsOf = (tiles, rooms, paid) => [...rooms].reduce((sum, i) => sum + fought(tiles, i, paid), 0);
     test('of two equally short ways out, the one past the chest is taken', () => {
         const { tiles, cols } = floorOf(['S...', '....', '.T..', '...F']);
         const path = computeLabyrinthPath(tiles, cols);
@@ -216,14 +224,6 @@ describe('the labyrinth route is the best one', () => {
     });
 
     describe('between routes that cost the same, the faster one', () => {
-        const TIME = { tieBreak: 'time' };
-        const isFight = (t) => !(t.needsShroud || t.isTreasure || t.isExit || t.cleared || t.isEntrance);
-        /** Seconds fought in a room: none for a shrouded, chest, exit or cleared one, the slowest fight's when not timed */
-        const fought = (tiles, i, paid) => {
-            if (!isFight(tiles[i]) || i === paid) return 0;
-            return tiles[i].seconds ?? Math.max(0, ...tiles.filter(isFight).map((t) => t.seconds ?? 0));
-        };
-        const secondsOf = (tiles, rooms, paid) => [...rooms].reduce((sum, i) => sum + fought(tiles, i, paid), 0);
         /** A floor recorded on December 28: [clear chance, seconds], `c` cleared, `?` hidden, `T` a chest */
         const RECORDED = (() => {
             const c = 'c';
@@ -421,6 +421,193 @@ describe('the labyrinth route is the best one', () => {
             for (let q = 0; q < 30; q++) {
                 const tiles = fullFloor(random, q % 6);
                 expect(computeLabyrinthPath(tiles, 8)).toEqual(computeLabyrinthPath(tiles, 8, { tieBreak: 'reveals' }));
+            }
+        });
+    });
+
+    describe('the chests worth extra torches', () => {
+        const NEAR = { chests: 'near' };
+        const NONE = { chests: 'none' };
+        const NEAR_FLOORS = 60;
+        const plan = (rows, options) => {
+            const { tiles, cols } = floorOf(rows);
+            return computeLabyrinthPath(tiles, cols, options);
+        };
+        const chestsOf = (rows, options) => [...plan(rows, options).chests].sort((a, b) => a - b);
+
+        test('near the route: up to two rooms besides the chest, not three', () => {
+            // A dead end above the way out, walled in by shrouds
+            const two = ['SX..T', '.X.XX', '.....', 'XXXXF'];
+            expect(plan(two, NEAR).chests.size).toBe(0);
+            expect(plan(two, {}).chests.size).toBe(1);
+            const near = ['SXX.T', '.XX.X', '.....', 'XXXXF'];
+            expect(chestsOf(near, NEAR)).toEqual([4]);
+            expect([...plan(near, NEAR).chestBranch].sort()).toEqual([3, 8]);
+        });
+
+        test('a chest counts what it adds to the ones taken before it, whichever is looked at first', () => {
+            // One corridor off the way out with a chest after every second room
+            const rows = ['S.....', 'XX.XX.', 'XX.XX.', 'XXTXX.', 'XX.XX.', 'XX..T.', 'XXXXXF'];
+            expect(chestsOf(rows, {})).toEqual([20, 34]);
+            expect(chestsOf(rows, NEAR)).toEqual([20, 34]);
+            // Three rooms up a corridor, with another chest at its foot that is no help
+            const far = ['SXXXX', '.X.TX', '.X.XX', '.X.TX', '....F'];
+            expect(chestsOf(far, {})).toEqual([8, 18]);
+            expect(chestsOf(far, NEAR)).toEqual([18]);
+            // Two chests at the end of four rooms: neither is near by itself, so neither is taken for the other
+            const together = ['SXXXXX', '.XT.TX', '.XX.XX', '.XX.XX', '.XX.XX', '.....F'];
+            expect(chestsOf(together, {})).toEqual([8, 10]);
+            expect(chestsOf(together, NEAR)).toEqual([]);
+        });
+
+        test('cleared rooms on the way to a chest are not counted, and it is never worth a shroud', () => {
+            expect(chestsOf(['SXX.T', '.XXSX', '.XXSX', '.XX.X', '.....', 'XXXXF'], NEAR)).toEqual([4]);
+            expect(chestsOf(['STX', '.XT', '..F'], NEAR)).toEqual([1, 5]);
+            expect(chestsOf(['S.X', '.XT', '.X.', '..F'], NEAR)).toEqual([5]);
+            expect(chestsOf(['S.XT', '..XX', '...F'], NEAR)).toEqual([]);
+        });
+
+        test('none: the way out as if the chests were not there, but for one it runs through', () => {
+            const rows = ['S...', '....', '.T..', '...F'];
+            const { tiles, cols } = floorOf(rows);
+            const bare = tiles.map((t) => ({ ...t, isTreasure: false }));
+            for (const tieBreak of ['time', 'reveals']) {
+                const path = computeLabyrinthPath(tiles, cols, { ...NONE, tieBreak });
+                expect(path.route).toEqual(computeLabyrinthPath(bare, cols, { tieBreak }).route);
+                expect(path.chestBranch.size).toBe(0);
+            }
+            expect(chestsOf(['ST.', 'XXF'], NONE)).toEqual([1]);
+        });
+
+        test('a chest out of reach of the exit is left as well', () => {
+            // One torch: the way out takes three, the chest beside the start one
+            const { tiles, cols } = floorOf(['S..', 'TXF']);
+            const held = { known: true, torch: 1, shroud: 0 };
+            const drawn = (options) => [...computeLabyrinthPathWithin(tiles, cols, held, options).route];
+            expect(drawn({})).toEqual([3]);
+            expect(drawn(NEAR)).toEqual([3]);
+            expect(drawn(NONE)).toEqual([]);
+        });
+
+        /**
+         * The most chests that are near some shortest way out: the nearest chest is taken while at most two more rooms
+         * join it on, by every walk that adds as few, in every order where two are as near
+         */
+        const mostNear = (tiles, cols) => {
+            const n = tiles.length;
+            const free = (i) => tiles[i].cleared || i === 0;
+            const cost = (i) => (free(i) ? 0 : tiles[i].needsShroud ? 1000 : 1);
+            const isChest = (i) => tiles[i].isTreasure && !tiles[i].cleared;
+            const spread = (plan) => {
+                for (const u of plan) for (const v of neighborsOf(u, cols, n)) if (free(v)) plan.add(v);
+                return plan;
+            };
+            const toExit = new Array(n).fill(Infinity);
+            toExit[n - 1] = 0;
+            for (let again = true; again;) {
+                again = false;
+                for (let u = 0; u < n; u++) {
+                    for (const v of neighborsOf(u, cols, n)) {
+                        if (toExit[v] + cost(v) < toExit[u]) {
+                            toExit[u] = toExit[v] + cost(v);
+                            again = true;
+                        }
+                    }
+                }
+            }
+            const seen = new Set();
+            let most = 0;
+            const visit = (plan) => {
+                const key = [...plan].sort((a, b) => a - b).join();
+                if (seen.has(key)) return;
+                seen.add(key);
+                most = Math.max(most, [...plan].filter(isChest).length);
+                // Every walk of at most two more rooms to a chest, kept only where none adds fewer
+                const joins = new Map();
+                const attach = (at, walk, added) => {
+                    for (const next of neighborsOf(at, cols, n)) {
+                        if (plan.has(next) || walk.includes(next) || tiles[next].needsShroud) continue;
+                        if (isChest(next)) {
+                            const known = joins.get(next);
+                            if (!known || added < known.added) joins.set(next, { added, walks: [walk] });
+                            else if (added === known.added) known.walks.push(walk);
+                        } else if (added + cost(next) <= 2) attach(next, [...walk, next], added + cost(next));
+                    }
+                };
+                for (const i of [...plan]) attach(i, [], 0);
+                const nearest = Math.min(...[...joins.values()].map(({ added }) => added));
+                for (const [chest, { added, walks }] of joins) {
+                    if (added > nearest) continue;
+                    for (const way of walks) visit(spread(new Set([...plan, ...way, chest])));
+                }
+            };
+            const walk = (at, way) => {
+                if (at === n - 1) return visit(spread(new Set([0, ...way])));
+                for (const next of neighborsOf(at, cols, n)) {
+                    if (!way.includes(next) && next && toExit[next] + cost(next) === toExit[at])
+                        walk(next, [...way, next]);
+                }
+            };
+            walk(0, []);
+            return most;
+        };
+
+        test('near the route takes as many as any way out and any order can, for as little as opening just those costs', () => {
+            const random = randomFrom(404);
+            const seen = { fewer: 0, floors: 0 };
+            while (seen.floors < NEAR_FLOORS) {
+                // The way out is the left column and the bottom row, unless the maze of shroud rooms beside it opens a
+                // way as short; most of its chests are a branch away
+                const maze = Array.from({ length: 24 }, () => {
+                    const r = random();
+                    return r < 0.2 ? 'T' : r < 0.55 ? 'X' : r < 0.58 ? 'S' : '.';
+                });
+                const rows = [0, 6, 12, 18].map((at, y) => (y ? '.' : 'S') + maze.slice(at, at + 6).join(''));
+                const { tiles, cols } = floorOf([...rows, '......F']);
+                if (tiles.filter((t) => t.isTreasure).length > 7) continue;
+                tiles.forEach((t) => (t.seconds = [10, 30, 63, 118][Math.floor(random() * 4)]));
+                const all = computeLabyrinthPath(tiles, cols, TIME);
+                const near = computeLabyrinthPath(tiles, cols, { ...NEAR, ...TIME });
+                expect({ rows, chests: near.chests.size }).toEqual({ rows, chests: mostNear(tiles, cols) });
+                // With only those chests on the floor, the route that opens all of them costs the same
+                const only = tiles.map((t, i) => ({
+                    ...t,
+                    isTreasure: t.isTreasure && near.chests.has(i),
+                    seconds: t.seconds,
+                }));
+                tiles.forEach((t, i) => {
+                    if (t.isTreasure && !near.chests.has(i)) only[i].seconds = 0;
+                });
+                const cheapest = computeLabyrinthPath(only, cols, TIME);
+                const costs = (path) => [path.chests.size, path.shrouds, path.torches, secondsOf(only, path.route)];
+                expect({ rows, costs: costs(near) }).toEqual({ rows, costs: costs(cheapest) });
+                seen.floors++;
+                if (near.chests.size < all.chests.size) seen.fewer++;
+            }
+            expect(seen.fewer).toBeGreaterThan(NEAR_FLOORS / 20);
+        });
+
+        test('near the route takes no more than all of them, on full floors in either order of routes', () => {
+            const random = randomFrom(31);
+            for (let q = 0; q < 24; q++) {
+                const tiles = fullFloor(random, q % 12);
+                for (const tieBreak of ['time', 'reveals']) {
+                    const [none, near, all] = ['none', 'near', 'all'].map((chests) =>
+                        computeLabyrinthPath(tiles, 8, { chests, tieBreak })
+                    );
+                    expect([none, near].map((p) => p.shrouds)).toEqual([all.shrouds, all.shrouds]);
+                    expect(near.chests.size).toBeLessThanOrEqual(all.chests.size);
+                    expect(near.chests.size).toBeGreaterThanOrEqual(none.chests.size);
+                    expect(none.torches).toBeLessThanOrEqual(near.torches);
+                }
+            }
+        });
+
+        test('all of them is what leaving the choice out does', () => {
+            const random = randomFrom(8);
+            for (let q = 0; q < 20; q++) {
+                const tiles = fullFloor(random, q % 10);
+                expect(computeLabyrinthPath(tiles, 8, { chests: 'all' })).toEqual(computeLabyrinthPath(tiles, 8));
             }
         });
     });

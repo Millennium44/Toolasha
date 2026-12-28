@@ -272,6 +272,9 @@ export function skipLevelsUnder(crates, monsters, setting, gameData) {
     return out;
 }
 
+/** A stored choice, or the first of its values when it is none of them */
+const oneOf = (value, values) => (values.includes(value) ? value : values[0]);
+
 /** The Next button's settings, the player's own, and the ledger's records it reads */
 function nextSettings(info, ledger) {
     const runs = ledger.status === 'ok' ? ledger.runs : null;
@@ -286,7 +289,8 @@ function nextSettings(info, ledger) {
     return {
         pathPct: Number(config.getSettingValue('labyrinthPathClearThreshold', 70)),
         unknownMode: config.getSettingValue('labyrinthPathUnknownMode', 'shroud'),
-        pathTieBreak: config.getSettingValue('labyrinthPathTieBreak', 'time') === 'reveals' ? 'reveals' : 'time',
+        pathTieBreak: oneOf(config.getSettingValue('labyrinthPathTieBreak', 'time'), ['time', 'reveals']),
+        pathChests: oneOf(config.getSettingValue('labyrinthPathChests', 'all'), ['all', 'near', 'none']),
         beaconCount: Number(config.getSettingValue('labyrinthBeaconCount', 0)) || 0,
         usualBeacons: usual,
         beaconPlanFor: Number(config.getSettingValue('labyrinthBeaconPlanFor', 0)) || 0,

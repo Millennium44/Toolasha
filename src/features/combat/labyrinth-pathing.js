@@ -96,6 +96,12 @@ const PATH_SHROUD_WEIGHT = 1e6;
  */
 const CHEST_SEARCH_MAX = 9;
 
+/** The most rooms, the chest itself not counted, a chest may add to the plan and still count as near the route */
+const CHEST_NEAR_ROOMS = 2;
+
+/** Plans looked at while finding which chests are near the route, before it settles for those found */
+const CHEST_NEAR_PLANS_MAX = 1500;
+
 /** Adjacent rooms are kept four to a room in a flat list, the unused places holding this */
 const NO_ROOM = -1;
 
@@ -204,9 +210,9 @@ function chestTrees({ n, neighbors, cost, ground, chests }) {
  * @param {Object} trees - What `chestTrees` returned
  * @param {number} target - Where the line ends
  * @param {function(number, number): boolean} [step] - Whether the line may walk from one room to the next
- * @returns {Array<{ size: number, cost: number, trace: function(): { line: Set<number>, rooms: Set<number> } }>}
- *   One entry for every chest set that can be reached, most chests first, then cheapest. `rooms` holds the
- *   line too; neither holds the ground.
+ * @returns {Array<{ set: number, size: number, cost: number,
+ *   trace: function(): { line: Set<number>, rooms: Set<number> } }>} One entry for every chest set that can be reached
+ *   (`set`, a bit for each chest), most chests first, then cheapest. `rooms` holds the line too; neither holds the ground.
  */
 function chestTours(trees, target, step = () => true) {
     const { n, full, ground, chests, isGround, tree, adjacency, table, settle, join } = trees;
@@ -254,9 +260,83 @@ function chestTours(trees, target, step = () => true) {
     for (let m = 0; m < full; m++) {
         const total = line.dist[m * n + target];
         if (!Number.isFinite(total)) continue;
-        tours.push({ size: chests.filter((_, k) => m & (1 << k)).length, cost: total, trace: () => trace(m) });
+        tours.push({ set: m, size: chests.filter((_, k) => m & (1 << k)).length, cost: total, trace: () => trace(m) });
     }
     return tours.sort((a, b) => b.size - a.size || a.cost - b.cost);
+}
+
+/**
+ * Which chests are near a way out, for `chests: 'near'`. This settles only which; the cheapest route to them is
+ * `chestTours`'s.
+ *
+ * The nearest chest is taken first, when `CHEST_NEAR_ROOMS` rooms or fewer join it to the plan, and is then part of
+ * the plan: chests that share a branch each count what they add to those taken before. Which of two as near is looked
+ * at first can matter, and by which of two ways as short a chest is joined, so all of them are tried.
+ *
+ * @param {Object} args
+ * @param {Array<Object|null>} args.tiles - Flat grid
+ * @param {function(number): number[]} args.neighbors - Adjacent rooms
+ * @param {number[]} args.chests - The chests still to open
+ * @param {Set<number>} args.ground - Cleared rooms already joined to the entrance
+ * @param {function(number): boolean} args.isFree - Whether entering a room costs nothing
+ * @param {Array<Set<number>>} args.ways - The ways out to start from
+ * @returns {Set<number>} Every set of chests that can be taken so, in the bits of `chestTours`
+ */
+function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways }) {
+    const sets = new Set();
+    const lookedAt = new Set();
+    const isChest = new Array(tiles.length).fill(false);
+    for (const i of chests) isChest[i] = true;
+    const adds = (i) => (isChest[i] || isFree(i) ? 0 : 1);
+    const visit = (route) => {
+        const key = [...route].sort((a, b) => a - b).join();
+        if (lookedAt.has(key) || lookedAt.size >= CHEST_NEAR_PLANS_MAX) return;
+        lookedAt.add(key);
+        sets.add(chests.reduce((set, i, k) => (route.has(i) ? set | (1 << k) : set), 0));
+        const onPlan = (i) => route.has(i) || ground.has(i);
+        // How many rooms join each room to the plan, nearest first; a cleared room is walked over for nothing
+        const added = new Map([...ground, ...route].map((i) => [i, 0]));
+        const before = new Map();
+        const rings = [[...added.keys()], ...Array.from({ length: CHEST_NEAR_ROOMS }, () => [])];
+        const joined = [];
+        for (let ring = 0; ring <= CHEST_NEAR_ROOMS; ring++) {
+            for (const u of rings[ring]) {
+                if (added.get(u) < ring) continue;
+                if (isChest[u] && !onPlan(u)) {
+                    // What lies beyond it is for when it is taken
+                    joined.push(u);
+                    continue;
+                }
+                for (const v of neighbors(u)) {
+                    // Never a room that needs a shroud, unless the way out goes through it
+                    if (!tiles[v] || (tiles[v].needsShroud && !tiles[v].cleared && !onPlan(v))) continue;
+                    const sum = ring + adds(v);
+                    if (sum > CHEST_NEAR_ROOMS || (added.get(v) ?? Infinity) <= sum) continue;
+                    added.set(v, sum);
+                    before.set(v, u);
+                    rings[sum].push(v);
+                }
+            }
+        }
+        // Every way back from a chest to the plan that adds as few rooms. Which cleared rooms it walks over makes no
+        // difference, so there the first way found will do
+        const waysTo = (i, walked) => {
+            if (onPlan(i)) return [walked];
+            const on = [...walked, i];
+            if (!isChest[i] && !adds(i)) return waysTo(before.get(i), on);
+            return neighbors(i)
+                .filter((u) => added.get(u) + adds(i) === added.get(i) && (!isChest[u] || onPlan(u)))
+                .flatMap((u) => waysTo(u, on));
+        };
+        const nearest = Math.min(...joined.map((i) => added.get(i)));
+        for (const chest of joined.filter((i) => added.get(i) === nearest)) {
+            for (const branch of waysTo(chest, [])) visit(new Set([...route, ...branch]));
+            // One that needs no room at all is the same plan whenever it is taken
+            if (!nearest) break;
+        }
+    };
+    for (const way of ways) visit(new Set(way));
+    return sets;
 }
 
 /**
@@ -312,6 +392,9 @@ function chestTours(trees, target, step = () => true) {
  * @param {number} cols - Grid width
  * @param {Object} [options]
  * @param {'reveals'|'time'} [options.tieBreak='reveals'] - What settles two routes that cost and collect the same
+ * @param {'all'|'near'|'none'} [options.chests='all'] - Which treasure rooms are worth extra torches: all of them, those
+ *   that add at most `CHEST_NEAR_ROOMS` rooms besides themselves (see `nearChestSets`), or none. One that lies on the way
+ *   out is opened in any case. Never one that needs an extra shroud
  * @param {{torches: number, shrouds: number}} [options.cap] - Supplies to stay within (`computeLabyrinthPathWithin`)
  * @param {number} [options.paid] - The room being run now: under a cap its torch is not charged again, and under
  *   `tieBreak: 'time'` its fight, which goes on whichever way the route goes, takes no time
@@ -643,8 +726,18 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         return { reach, minTorches };
     };
 
-    // Treasure rooms still to open
-    const wanted = tiles.map((t, i) => (t?.isTreasure && !t.cleared ? i : -1)).filter((i) => i >= 0);
+    // Treasure rooms still to open that the player wants opened
+    const isChest = (i) => !!tiles[i]?.isTreasure && !tiles[i].cleared;
+    const nearOnly = options.chests === 'near';
+    const wanted = options.chests === 'none' ? [] : tiles.map((_, i) => i).filter(isChest);
+    /** Whether a branch to a chest is short enough: the rooms it adds, less the chests, which are what it is for */
+    const isNear = (branch) => {
+        if (!nearOnly) return true;
+        const added = [...branch].filter(
+            (i) => !isChest(i) && !tiles[i].cleared && !tiles[i].isEntrance && !paidFor(i)
+        );
+        return added.length <= CHEST_NEAR_ROOMS;
+    };
     // Set when the way out under 'time' is one taken for a reveal that could still save supplies
     let keptForSaving = false;
 
@@ -735,7 +828,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
                 let best = null;
                 for (const idx of pool) {
                     const way = run.reach(idx, torchesLeft, stop);
-                    if (!way) continue;
+                    if (!way || !isNear(way.rooms)) continue;
                     if (
                         !best ||
                         way.shrouds < best.shrouds ||
@@ -890,11 +983,15 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             });
         // Both searches that may move the way out grow from the same ground
         let freeTrees = null;
+        const freeTours = (step) => chestTours((freeTrees ??= treesFrom(sources, new Set())), targetIdx, step);
+        // The chest sets the player's choice allows, null for any
+        let allowed = null;
         const search = (lineFixed, step) => {
             const tours = lineFixed
                 ? chestTours(treesFrom([...sources, ...exitRoute], exitRoute), sources[0], step)
-                : chestTours((freeTrees ??= treesFrom(sources, new Set())), targetIdx, step);
+                : freeTours(step);
             for (const tour of tours) {
+                if (allowed && !allowed.has(tour.set)) continue;
                 const { line, rooms } = tour.trace();
                 const way = lineFixed ? exitRoute : line;
                 const route = new Set([...way, ...rooms]);
@@ -917,7 +1014,22 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             return tiles[i].needsShroud ? wholeShroud + 1 : 1;
         };
         const lineFree = !reshaped && torchesOf(exitRoute) === baseTorches;
-        let best = lineFree ? search(false, (u, v) => whole(v) === whole(u) + wholeStep(v)) : null;
+        const asShort = (u, v) => whole(v) === whole(u) + wholeStep(v);
+        if (nearOnly) {
+            // From the way out as it is, and those as good that pass some set of chests for the least
+            const ways = (lineFree ? freeTours(asShort) : [])
+                .map((tour) => tour.trace().line)
+                .filter((way) => shroudsOf(way) <= lineShrouds && !(guardReveals && uniqueReveals(way) < lineReveals));
+            allowed = nearChestSets({
+                tiles,
+                neighbors,
+                chests: wanted,
+                ground: sourceSet,
+                isFree: (i) => isFreeGround(i) || paidFor(i),
+                ways: [exitRoute, ...ways],
+            });
+        }
+        let best = lineFree ? search(false, asShort) : null;
         const branches = search(true);
         const cheaper = (a, b) =>
             torchesIn(a) < torchesIn(b) ||
@@ -970,6 +1082,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         if (bestChest < 0 || bestCost >= shroudWeight) break;
         const stopSet = new Set([...sourceSet, ...routeSet]);
         const branch = tracePath(run.prev, bestChest, stopSet);
+        // Nor is any other chest near when the cheapest branch left is too long
+        if (!isNear(branch)) break;
         // The cheapest branch left does not fit the torches held, so none of the others does either
         if (cap && entriesOf(new Set([...routeSet, ...branch])) > cap.torches) break;
         for (const idx of branch) routeSet.add(idx);
@@ -1021,7 +1135,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  * @param {{torch: number|null, shroud: number|null, known: boolean, paid?: number}|null} supplies - The
  *   counts held; a null count (a kind the reading did not see) is not capped. `paid` is the room being
  *   run now, whose torch is already spent: it is not charged again.
- * @param {Object} [options] - `computeLabyrinthPath`'s player choices (`tieBreak`), the same for both plans
+ * @param {Object} [options] - `computeLabyrinthPath`'s player choices (`tieBreak`, `chests`), the same for both plans
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
  *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort }. `torchBill`, when
  *   set, is the torches still to spend (`torches` less the paid room).

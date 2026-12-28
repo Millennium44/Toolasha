@@ -243,6 +243,18 @@ const PATH_CHOICES = [
             ['reveals', 'Equal routes: More reveals'],
         ],
     },
+    {
+        suffix: 'path-chests',
+        settingId: 'labyrinthPathChests',
+        title:
+            'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms ' +
+            'besides the chest, or none. One on the way out is always opened',
+        choices: [
+            ['all', 'Chests: All'],
+            ['near', 'Chests: Near the route'],
+            ['none', 'Chests: None'],
+        ],
+    },
 ];
 /** A path choice's setting; the default when what is stored is none of its values */
 const pathChoiceValue = ({ settingId, choices }) => {
@@ -435,8 +447,8 @@ class LabyrinthClearRate {
 
     /** What the player chose about the route, as the planner takes it */
     readPathChoices() {
-        const [tieBreak] = PATH_CHOICES.map(pathChoiceValue);
-        return { tieBreak };
+        const [tieBreak, chests] = PATH_CHOICES.map(pathChoiceValue);
+        return { tieBreak, chests };
     }
 
     /**
@@ -3844,7 +3856,7 @@ class LabyrinthClearRate {
         pathButton.textContent = 'Path';
         pathButton.title =
             'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches. ' +
-            'Which of two equal routes is taken is set in the ⚙ menu';
+            'Which treasure rooms count and which of two equal routes is taken are set in the ⚙ menu';
         pathButton.style.cssText =
             // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
             `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
@@ -6815,7 +6827,8 @@ class LabyrinthClearRate {
             const supplies = this.getSupplyCounts();
             // The room being run now has had its torch spent on entry: the plan does not charge it again
             const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
-            const path = computeLabyrinthPathWithin(tiles, cols, held, this.readPathChoices());
+            const choices = this.readPathChoices();
+            const path = computeLabyrinthPathWithin(tiles, cols, held, choices);
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'
@@ -6824,6 +6837,13 @@ class LabyrinthClearRate {
                 );
                 return;
             }
+            // Chests left out because the player asked for that, told apart from those the torches do not reach
+            const withAll =
+                choices.chests === 'all'
+                    ? path
+                    : computeLabyrinthPathWithin(tiles, cols, held, { ...choices, chests: 'all' });
+            const unasked = Math.max(0, (withAll?.chests.size ?? 0) - path.chests.size);
+            const unaskedNote = unasked ? ` · ${unasked} chest${unasked === 1 ? '' : 's'} left out by choice` : '';
             const word = remainingWord(supplies.runActive);
             const tiers = this.supplyPickNote(supplies, ['torch', 'shroud']);
             const tiersNote = tiers ? ` · ${tiers}` : '';
@@ -6843,7 +6863,7 @@ class LabyrinthClearRate {
                     : '';
                 this.showPathStatus(
                     (n) => ({
-                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}${tiersNote}`,
+                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unaskedNote}${unsimmedText}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -7016,7 +7036,7 @@ class LabyrinthClearRate {
                         text:
                             `Exit out of reach this run (${torchesHeld(n)}, ${outOfReach}) · ` +
                             `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}` +
-                            `${walkedNote}${unsimmedNote}${tiersNote}`,
+                            `${unaskedNote}${walkedNote}${unsimmedNote}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -7028,7 +7048,7 @@ class LabyrinthClearRate {
                 (n) => ({
                     text:
                         `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                        `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
+                        `${plural(path.chests.size, 'chest')}${unaskedNote}${unknownText}${splitNote}${torchNote(n)}` +
                         `${budgetNote(n)}${unsimmedNote}${tiersNote}` +
                         (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
                     warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,

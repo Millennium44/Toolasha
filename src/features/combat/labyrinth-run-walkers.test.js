@@ -665,6 +665,27 @@ describe('nextStep between routes that cost the same', () => {
     });
 });
 
+describe('nextStep and the chests', () => {
+    test('goes for those the player chose, and down once the route has none left', () => {
+        const floor = draw(`x u u u t
+                            s u u u s
+                            s t u u s
+                            s u u u s
+                            s s s s d`);
+        const settings = { ...NEXT, unknownMode: 'shroud' };
+        const chests = (pathChests) =>
+            nextStep(floor, { ...settings, pathChests }).notes.route.order.filter((i) => [4, 11].includes(i));
+        expect(chests(undefined).sort()).toEqual([11, 4]);
+        expect(chests('near')).toEqual([11]);
+        expect(chests('none')).toEqual([]);
+
+        const out = draw(`x t
+                          x x`);
+        expect(nextStep(out, settings)).toMatchObject({ action: 'enter', idx: 1 });
+        expect(nextStep(out, { ...settings, pathChests: 'none' }).action).toBe('descend');
+    });
+});
+
 describe('nextStep against recorded presses', () => {
     /** Presses the walker answers differently, each with its reason */
     const MISSES = [

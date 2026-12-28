@@ -742,9 +742,12 @@ describe('loadouts', () => {
     });
 
     it('walks with the choices the Path button has', async () => {
-        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time' });
-        game.settings = { ...game.settings, labyrinthPathTieBreak: 'reveals' };
-        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'reveals' });
+        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time', pathChests: 'all' });
+        game.settings = { ...game.settings, labyrinthPathTieBreak: 'reveals', labyrinthPathChests: 'near' };
+        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'reveals', pathChests: 'near' });
+        // A value that is no choice reads as the default
+        game.settings = { ...game.settings, labyrinthPathTieBreak: 'x', labyrinthPathChests: 'x' };
+        expect((await readForecastInputs()).inputs.next).toMatchObject({ pathTieBreak: 'time', pathChests: 'all' });
     });
 });
 

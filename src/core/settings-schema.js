@@ -3765,6 +3765,19 @@ export const settingsGroups = {
                 help: 'Which way Path takes when two routes use the same torches and shrouds and open the same chests: the one with less expected fighting, or the one that uncovers more hidden rooms. A reveal that could still save a shroud or torch is kept either way. Also in the labyrinth toolbar gear panel',
                 requires: 'labyrinthClearRate',
             },
+            labyrinthPathChests: {
+                id: 'labyrinthPathChests',
+                label: 'Labyrinth: Path goes for chests',
+                type: 'select',
+                default: 'all',
+                options: [
+                    { value: 'all', label: 'All' },
+                    { value: 'near', label: 'Near the route' },
+                    { value: 'none', label: 'None' },
+                ],
+                help: 'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms besides the chest, or none. One on the way out is always opened. Also in the labyrinth toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
             labyrinthBeaconCount: {
                 id: 'labyrinthBeaconCount',
                 label: 'Labyrinth: Beacon plan count',
