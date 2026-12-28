@@ -114,13 +114,7 @@ vi.mock('./labyrinth-clear-rate.js', () => ({
     },
 }));
 
-const {
-    default: warning,
-    LINE_CLASS,
-    ROW_CLASS,
-    LINE_SETTING,
-    NOTICE_SETTING,
-} = await import('./labyrinth-torch-warning.js');
+const { default: warning, LINE_CLASS, LINE_SETTING, NOTICE_SETTING } = await import('./labyrinth-torch-warning.js');
 
 const RUN = '2026-06-20T00:00:00.006Z';
 const CLEARED = { roomType: '', recommendedLevel: 0, isCleared: true };
@@ -178,7 +172,12 @@ const addBar = () => {
     document.body.innerHTML = '<div class="mwi-labyrinth-tile-controls"><span>controls</span></div>';
     game.barHandler?.();
 };
-const row = () => document.querySelector(`.${ROW_CLASS}`);
+const bar = () => document.querySelector('.mwi-labyrinth-tile-controls');
+/** What decides the bar's height: its own style and everything in it that takes room */
+const inFlow = () => ({
+    own: bar().style.cssText.replace(/position:\s*relative;?\s*/, ''),
+    children: [...bar().children].filter((el) => el.style.position !== 'absolute').map((el) => el.outerHTML),
+});
 const line = () => document.querySelector(`.${LINE_CLASS}`);
 
 beforeEach(async () => {
@@ -221,7 +220,7 @@ describe('the line in the bar', () => {
             '⚠ Torches: 40 left. Clearing Floor 10 leaves about 12; your last floors usually need 40. Stop clearing ' +
                 'and head for the exit: set "Rush for exit up to floor" to 10, and back to 3 before the next run.'
         );
-        expect(row().parentElement.className).toBe('mwi-labyrinth-tile-controls');
+        expect(line().parentElement).toBe(bar());
         await send(10, 36, 30);
         expect(line().textContent).toContain('Torches: 36 left');
         expect(document.querySelectorAll(`.${LINE_CLASS}`)).toHaveLength(1);
@@ -266,26 +265,24 @@ describe('the line in the bar', () => {
         expect(line().textContent).toBe('⚠ Rush to 10 now, back to 3 next run');
     });
 
-    test('takes no room of its own: the row is there before it, during it and after it, one height throughout', async () => {
+    test('takes no room: what gives the bar its height is the same before it, with it, opened and after it', async () => {
+        const untouched = bar().outerHTML;
+        const before = inFlow();
         await send(10, 95, 60);
-        const kept = row();
-        const size = kept.style.cssText;
-        expect(kept.style.height).toBe('15px');
-        expect(line()).toBeNull();
-        const inPlace = () => {
-            expect(row()).toBe(kept);
-            expect(kept.style.cssText).toBe(size);
-            if (line()) expect(line().style.position).toBe('absolute');
-        };
+        // Nothing to say on a floor that is judged: not a node, not a style
+        expect(bar().outerHTML).toBe(untouched);
         await send(10, 40, 35);
-        expect(line()).not.toBeNull();
-        inPlace();
+        expect(line().style.position).toBe('absolute');
+        expect(inFlow()).toEqual(before);
         line().click();
-        inPlace();
+        expect(line().style.position).toBe('absolute');
+        expect(inFlow()).toEqual(before);
         line().click();
         await send(10, 16, 3);
         expect(line()).toBeNull();
-        inPlace();
+        expect(bar().children).toHaveLength(1);
+        expect(inFlow()).toEqual(before);
+        expect(bar().style.position).toBe('');
     });
 
     test('an opened one stays until the player closes it, also when it is no longer true', async () => {
@@ -299,26 +296,92 @@ describe('the line in the bar', () => {
         expect(line().textContent).toContain('no longer short');
         // No smaller than it was: what it covered stays covered
         expect(line().style.minHeight).toBe('68px');
-        expect(line().style.minWidth).toBe('300px');
         line().click();
         expect(line()).toBeNull();
     });
 
-    test('the row is there with the first message of the first whole floor, the past runs read before it', async () => {
-        await send(3, 380, 20);
-        expect(row()).toBeNull();
-        game.wsHandlers.labyrinth_updated(message(4, 370, 48), {});
-        expect(row()).not.toBeNull();
-        await settle();
+    test('nothing is put in the bar where nothing can be said', async () => {
+        const untouched = bar().outerHTML;
+        const quiet = async (...args) => {
+            await send(...args);
+            expect(bar().outerHTML).toBe(untouched);
+        };
+        await quiet(3, 380, 20);
+        await quiet(4, 370, 48);
+        await quiet(11, 40, 60);
+        game.ledger = { ok: true, value: [] };
+        await quiet(10, 40, 35, { startedAt: '2026-06-22T00:00:00.000Z' });
     });
 
-    test('no row is kept where nothing can be said', async () => {
-        await send(11, 40, 60);
-        expect(row()).toBeNull();
-        game.ledger = { ok: true, value: [] };
-        await send(10, 40, 35, { startedAt: '2026-06-22T00:00:00.000Z' });
-        await send(10, 39, 34, { startedAt: '2026-06-22T00:00:00.000Z' });
-        expect(row()).toBeNull();
+    describe('where it is laid', () => {
+        const place = (el, left, top, right, bottom) => {
+            el.getBoundingClientRect = () => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+        };
+        /** The header row as measured in a browser: the stack to 48px, the bar beside it, the map under both */
+        const build = ({ folded, calcHidden = false, mapTop, bottom = folded ? 32 : 79 }) => {
+            document.body.innerHTML =
+                '<div><div class="stack"></div><div class="mwi-labyrinth-tile-controls"><span>' +
+                '<button class="mwi-labyrinth-tile-controls-toggle"></button>' +
+                `<button class="mwi-labyrinth-tile-controls-button" style="${calcHidden ? 'visibility:hidden' : ''}">` +
+                `</button></span><span style="display:${folded ? 'none' : 'contents'}">` +
+                '<span class="mwi-labyrinth-tile-controls-status"></span></span></div></div>' +
+                '<div><div class="LabyrinthPanel_roomGrid__x"></div></div>';
+            place(document.querySelector('.stack'), 4, 4, 110, 48);
+            place(bar(), 118, 4, 1000, bottom);
+            place(bar().querySelector('[class$="-toggle"]'), 125, 8, 213, 28);
+            place(bar().querySelector('[class$="-button"]'), 217, 8, 313, 28);
+            place(document.querySelector('[class*="roomGrid"]'), 320, mapTop, 670, mapTop + 349);
+        };
+
+        test('under the bar where the map leaves a line of room, folded or open', async () => {
+            for (const [folded, mapTop] of [
+                [true, 53],
+                [false, 100],
+            ]) {
+                build({ folded, mapTop });
+                await send(10, 40, 35);
+                expect(line().style.top).toBe('calc(100% + 1px)');
+                expect(line().style.height).toBe('15px');
+            }
+        });
+
+        test('folded with the map close under it: the empty end of its row, past the last button in sight', async () => {
+            build({ folded: true, mapTop: 36 });
+            await send(10, 40, 35);
+            expect(line().style.left).toBe('201px');
+            expect(line().style.right).toBe('7px');
+            expect(line().style.maxHeight).toBe('28px');
+            build({ folded: true, mapTop: 36, calcHidden: true });
+            await send(10, 40, 35);
+            // The room kept for a hidden Calc button is free, the one of the button that unfolds the bar is not
+            expect(line().style.left).toBe('101px');
+        });
+
+        test('open with the map close under it: the strip of the progress bar, down to the map', async () => {
+            build({ folded: false, mapTop: 83 });
+            await send(10, 40, 35);
+            expect(line().style.bottom).toBe('-3px');
+            expect(line().style.height).toBe('15px');
+            expect(line().style.top).toBe('');
+        });
+
+        test('moves when the bar is folded or its Calc button shows, with no message from the game', async () => {
+            build({ folded: false, mapTop: 36, calcHidden: true });
+            await send(10, 40, 35);
+            expect(line().style.bottom).toBe('-3px');
+            bar().lastElementChild.previousElementSibling.style.display = 'none';
+            await vi.waitFor(() => expect(line().style.left).toBe('101px'));
+            bar().querySelector('[class$="-button"]').style.visibility = '';
+            await vi.waitFor(() => expect(line().style.left).toBe('201px'));
+        });
+
+        test('opened, it hangs from the bar as wide as the bar', async () => {
+            build({ folded: true, mapTop: 36 });
+            await send(10, 40, 35);
+            line().click();
+            expect([line().style.top, line().style.left, line().style.right]).toEqual(['100%', '0px', '0px']);
+            expect(line().style.whiteSpace).toBe('pre-line');
+        });
     });
 
     test('says what to do alone when the bar is too narrow for all of it', async () => {
@@ -396,7 +459,6 @@ test('a finished run sent again without `isActive`, its grid and restocked suppl
     game.wsHandlers.labyrinth_updated(again, {});
     await settle();
     expect(line()).toBeNull();
-    expect(row()).toBeNull();
     expect(game.notified).toEqual([]);
 });
 

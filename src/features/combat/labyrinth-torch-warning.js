@@ -9,18 +9,20 @@
  *
  * ## Where the line goes
  *
- * A row of the bar is kept for it, empty until there is something to say, on every floor that can be judged. The map is
- * under the bar, so a row that came and went with the warning would move the rooms under the player's finger. The row
- * itself comes and goes only when the floor or the player's settings change. Opened, the text lies over what is below.
- *
- * The past runs come from the run ledger's stored record, read once per character, run and floor. A run being walked is
- * judged on its live counts alone, so one joined midway is judged like any other.
+ * Over the bar, never in it: it takes no space, so none is kept for it while there is nothing to say, and the map,
+ * which is under the bar, does not move when it comes or goes. It covers no button, no summary and no room. The first
+ * that fits:
+ * - under the bar, where the map leaves a line free (a phone with the bar folded, a tall panel);
+ * - bar folded: the empty end of its one row, from the last button in sight to the right edge, two lines at most;
+ * - bar open: its last strip, which holds only the calculation's progress bar.
+ * Opened by a tap, the text hangs from the bar over the map until it is tapped again.
  *
  * ## Told once
  *
- * At most two notices a run and one a floor: one ahead of time, when the floor to stop on is still to come, and one when
- * it is time to stop, also on the floor that was told ahead. What was told is kept in `labyrinthTorchTold` (device-only, one record per character) and
- * claimed there in one transaction before the notice goes out, so neither a reload nor a second tab repeats it.
+ * At most two notices a run and one a floor: one ahead of time, when the floor to stop on is still to come, and one
+ * when it is time to stop, also on the floor that was told ahead. What was told is kept in `labyrinthTorchTold`
+ * (device-only, one record per character) and claimed there in one transaction before the notice goes out, so neither
+ * a reload nor a second tab repeats it.
  */
 
 import config from '../../core/config.js';
@@ -48,7 +50,9 @@ const MAX_NOTICES = 2;
 
 const BAR_CLASS = 'mwi-labyrinth-tile-controls';
 export const LINE_CLASS = 'mwi-labyrinth-torch-line';
-export const ROW_CLASS = 'mwi-labyrinth-torch-row';
+const ROOMS = '[class*="LabyrinthPanel_roomGrid"]';
+const LINE_PX = 15;
+const ONE_LINE = `padding:0 4px; line-height:${LINE_PX}px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
 const OVER = '⚠ Torches are no longer short. Tap to close.';
 
 const SKILLS = [
@@ -109,10 +113,38 @@ function keepOf(itemHrid) {
     return itemHrid && items?.[itemHrid] ? preserveChance(itemHrid, items) : null;
 }
 
+/** The part of the bar that folds away: what holds its summary line */
+const foldOf = (bar) => bar.querySelector(`.${BAR_CLASS}-status`)?.parentElement ?? null;
+
+/** Where a folded bar's row is free: px from the bar's left edge to just past its last button in sight */
+function freeFrom(bar) {
+    const left = bar.getBoundingClientRect().left;
+    const ends = ['toggle', 'button']
+        .map((name) => bar.querySelector(`.${BAR_CLASS}-${name}`))
+        .filter((button) => button && button.style.visibility !== 'hidden')
+        .map((button) => button.getBoundingClientRect().right - left);
+    return Math.max(7, ...ends.map((end) => Math.ceil(end) + 6));
+}
+
+/** Whether a line fits between the bar and whatever comes next: the rooms, or the rest of the game's header */
+function isFreeUnder(bar) {
+    const { left, right, bottom } = bar.getBoundingClientRect();
+    const rooms = document.querySelector(ROOMS);
+    if (!rooms) return false;
+    return [rooms, ...(bar.parentElement?.children ?? [])].every((el) => {
+        if (el === bar) return true;
+        const box = el.getBoundingClientRect();
+        return box.right <= left || box.left >= right || box.bottom <= bottom || box.top >= bottom + LINE_PX + 2;
+    });
+}
+
 class LabyrinthTorchWarning {
     constructor() {
         this.isInitialized = false;
         this.unregisterHandlers = [];
+        /** Watch the bar's folding, its Calc button, its size and the map's while a line is up */
+        this.barWatch = null;
+        this.barSize = null;
         this._forget();
     }
 
@@ -121,7 +153,7 @@ class LabyrinthTorchWarning {
         this.labyrinth = null;
         /** What is up now: `{verdict, words, run, owner}`, or null */
         this.warning = null;
-        /** The run and floor that can be judged (`run|floor`), which the bar keeps a row for; '' for none */
+        /** The run and floor that can be judged (`run|floor`), as long as which an opened line may stay; '' for none */
         this.following = '';
         /** Past runs as last read: `{owner, run, floor, runs}` */
         this.history = null;
@@ -161,9 +193,10 @@ class LabyrinthTorchWarning {
             const off = config.onSettingChange(setting, () => this.refresh());
             if (typeof off === 'function') this.unregisterHandlers.push(off);
         }
-        // The bar is built anew with every visit to the panel. Not debounced: the row has to be in before the bar is
-        // first painted, or the map would move a moment later
-        this.unregisterHandlers.push(domObserver.onClass('LabyrinthTorchWarning', BAR_CLASS, () => this.draw()));
+        // The bar is built anew with every visit to the panel
+        this.unregisterHandlers.push(
+            domObserver.onClass('LabyrinthTorchWarning', BAR_CLASS, () => this.draw(), { debounce: true })
+        );
 
         this.update(dataManager.characterData?.labyrinth);
     }
@@ -204,13 +237,11 @@ class LabyrinthTorchWarning {
         const owner = dataManager.getCurrentCharacterId?.() ?? null;
         const floor = Math.floor(Number(lab.currentFloor) || 0);
         const { rush, full } = automationFloors(data?.characterSetting, data?.characterInfo);
-        if (floor < 1 || floor > full) return null;
-        // Also on the floors only crossed, so the first whole floor opens with its row and does not wait for the store
-        this._readHistory(owner, run, floor);
-        if (floor <= rush) return null;
+        if (floor < 1 || floor <= rush || floor > full) return null;
         const keep = keepOf(lab.torchItemHrid);
         if (keep === null) return null;
 
+        this._readHistory(owner, run, floor);
         // Another floor's reading serves until this one's is in
         const runs = this.history?.owner === owner ? this.history.runs : null;
         const reserve = runs && usualReserve(runs, { full, keep, keepOf, current: run });
@@ -258,64 +289,87 @@ class LabyrinthTorchWarning {
         this.refresh();
     }
 
-    /** Keep the bar's row for the warning, and in it the line: put there, brought up to date, or taken away */
+    /** Put the line over the bar, bring it up to date, or take it away */
     draw() {
+        const words = this.warning?.words ?? null;
         const wanted = !!this.following && config.getSetting(LINE_SETTING);
         const bar = wanted ? document.querySelector(`.${BAR_CLASS}`) : null;
-        let row = null;
-        for (const one of document.querySelectorAll(`.${ROW_CLASS}`)) {
-            if (bar && !row && one.parentElement === bar && one.dataset.for === this.following) row = one;
-            else one.remove();
+        let line = null;
+        for (const one of document.querySelectorAll(`.${LINE_CLASS}`)) {
+            // An opened one is closed by the player: gone from under a finger, the tap would land on a room
+            const stays = one.dataset.for === this.following && (words || one.dataset.open === '1');
+            if (bar && !line && one.parentElement === bar && stays) line = one;
+            else this._removeLine(one);
         }
-        if (!bar) return;
-        if (!row) {
-            row = document.createElement('div');
-            row.className = ROW_CLASS;
-            row.dataset.for = this.following;
-            // One line high whatever it holds, no wider than the bar (width 0), outside the part of the bar that folds away
-            row.style.cssText =
-                'position:relative; flex:1 1 100%; width:0; min-width:100%; height:15px; box-sizing:border-box;';
-            bar.appendChild(row);
+        if (!bar || (!line && !words)) return;
+        this._drawLine(bar, line ?? this._addLine(bar), words);
+    }
+
+    /** @param {HTMLElement} bar */
+    _addLine(bar) {
+        const line = document.createElement('div');
+        line.className = LINE_CLASS;
+        line.dataset.for = this.following;
+        line.setAttribute('role', 'status');
+        line.addEventListener('click', (event) => {
+            event.stopPropagation();
+            line.dataset.open = line.dataset.open === '1' ? '' : '1';
+            this.draw();
+        });
+        // Only to be placed against; moves nothing
+        bar.style.position = 'relative';
+        bar.appendChild(line);
+        if (typeof MutationObserver === 'function') {
+            this.barWatch?.disconnect();
+            this.barWatch = new MutationObserver(() => this.draw());
+            for (const el of [bar.querySelector(`.${BAR_CLASS}-button`), foldOf(bar)]) {
+                if (el) this.barWatch.observe(el, { attributes: true, attributeFilter: ['style'] });
+            }
         }
-        this._drawLine(row, this.warning?.words ?? null);
+        if (typeof ResizeObserver === 'function') {
+            this.barSize?.disconnect();
+            this.barSize = new ResizeObserver(() => this.draw());
+            const rooms = document.querySelector(ROOMS);
+            for (const el of [bar, rooms, rooms?.parentElement]) if (el) this.barSize.observe(el);
+        }
+        return line;
+    }
+
+    /** @param {HTMLElement} line */
+    _removeLine(line) {
+        this.barWatch?.disconnect();
+        this.barWatch = null;
+        this.barSize?.disconnect();
+        this.barSize = null;
+        if (line.parentElement) line.parentElement.style.position = '';
+        line.remove();
     }
 
     /**
-     * @param {HTMLElement} row - The bar's row
+     * @param {HTMLElement} bar
+     * @param {HTMLElement} line
      * @param {{text: string, short: string, how: string}|null} words
      */
-    _drawLine(row, words) {
-        let line = row.firstElementChild;
-        const open = line?.dataset.open === '1';
-        // An opened one is closed by the player: gone from under a finger, the tap would land on a room
-        if (!words && !open) {
-            line?.remove();
-            return;
-        }
-        if (!line) {
-            line = document.createElement('div');
-            line.className = LINE_CLASS;
-            line.setAttribute('role', 'status');
-            line.addEventListener('click', (event) => {
-                event.stopPropagation();
-                line.dataset.open = line.dataset.open === '1' ? '' : '1';
-                this.draw();
-            });
-            row.appendChild(line);
-        }
-        // The box keeps its size when its text shrinks under it, for the same reason
+    _drawLine(bar, line, words) {
+        const open = line.dataset.open === '1';
+        // The map may be about to follow a bar that has just changed: measure where it ends up
+        if (!open) labyrinthClearRate._syncBoardLift?.();
+        // The box keeps its size when its text shrinks under it, so no room is uncovered under a finger
         const size = open && !words ? line.getBoundingClientRect() : null;
-        // Out of the flow in every state, so no text of it takes room; it may run on past a folded bar, up to the panel's edge
-        const panel = row.closest('[class*="LabyrinthPanel_labyrinthPanel"]')?.getBoundingClientRect();
-        const room = panel ? Math.floor(panel.right - row.getBoundingClientRect().left) : 0;
         line.style.cssText =
-            'position:absolute; top:0; left:0; z-index:20; box-sizing:border-box; font-size:11px; line-height:15px; ' +
-            `font-weight:700; color:#ffb74d; cursor:pointer; max-width:${room > 0 ? `${room}px` : '100%'}; ` +
+            'position:absolute; z-index:20; box-sizing:border-box; font-size:11px; font-weight:700; color:#ffb74d; ' +
+            'background:#2a1c05; border-radius:4px; cursor:pointer; ' +
             (open
-                ? 'width:max-content; white-space:pre-line; overflow-wrap:anywhere; padding:4px 6px; border-radius:6px; ' +
-                  'background:rgba(14,20,32,0.97); box-shadow:0 2px 8px rgba(0,0,0,0.45);' +
-                  (size ? ` min-width:${Math.ceil(size.width)}px; min-height:${Math.ceil(size.height)}px;` : '')
-                : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;');
+                ? 'top:100%; left:0; right:0; padding:4px 6px; line-height:15px; white-space:pre-line; ' +
+                  'overflow-wrap:anywhere; box-shadow:0 2px 8px rgba(0,0,0,0.45);' +
+                  (size ? ` min-height:${Math.ceil(size.height)}px;` : '')
+                : isFreeUnder(bar)
+                  ? `top:calc(100% + 1px); left:0; right:0; height:${LINE_PX}px; ${ONE_LINE}`
+                  : foldOf(bar)?.style.display === 'none'
+                    ? `top:0; bottom:0; right:7px; left:${freeFrom(bar)}px; padding:0 4px; max-height:28px; margin:auto 0; ` +
+                      'height:fit-content; line-height:14px; overflow:hidden; display:-webkit-box; ' +
+                      '-webkit-box-orient:vertical; -webkit-line-clamp:2;'
+                    : `left:7px; right:7px; bottom:-3px; height:${LINE_PX}px; ${ONE_LINE}`);
         const set = (text) => {
             if (line.textContent !== text) line.textContent = text;
         };
@@ -325,7 +379,7 @@ class LabyrinthTorchWarning {
         else if (isMobileMode()) set(words.short);
         else {
             set(words.text);
-            if (line.scrollWidth > line.clientWidth) set(words.short);
+            if (line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight) set(words.short);
         }
     }
 
