@@ -1314,6 +1314,7 @@ class HouseCostDisplay {
         attachRegularTabClearListener(tabsContainer, () => this.autofillManager.clearQuantity());
 
         // Create tab for each missing material
+        this.billGeneration = (this.billGeneration || 0) + 1;
         this.currentMaterialsTabs.length = 0; // Clear without reassigning (preserves observer reference)
         for (const material of missingMaterials) {
             let tabEl = null;
@@ -1331,13 +1332,33 @@ class HouseCostDisplay {
                     );
                     // Navigate to marketplace
                     navigateToMarketplace(mat.itemHrid, 0);
+                    this._nextControl()?.noteOpened(tabEl);
                 },
-                { owner: TAB_OWNER }
+                {
+                    owner: TAB_OWNER,
+                    // The tab is still in the row while this runs
+                    onDismiss: () => queueMicrotask(() => this._refreshNextControl()),
+                }
             );
             tabEl = tab;
             tab.setAttribute('data-item-name', material.itemName);
             insertTabInOrder(tabsContainer, tab, 'material');
             this.currentMaterialsTabs.push(tab);
+        }
+
+        const generation = this.billGeneration;
+        const next = missingMaterialsButton()?.createNextMaterialControl?.({
+            referenceTab,
+            getTabs: () => this.currentMaterialsTabs,
+            owner: TAB_OWNER,
+            isCurrent: () => generation === this.billGeneration,
+            arm: (itemHrid, enhancementLevel, quantity) =>
+                this.autofillManager.setPendingCalculation(quantity, { itemHrid, enhancementLevel }),
+            disarm: (quantity) => this.autofillManager.clearPending(quantity),
+        });
+        if (next) {
+            insertTabInOrder(tabsContainer, next, 'next');
+            this.currentMaterialsTabs.push(next);
         }
 
         // One click, every pinned tab gone, landing back on the plain Market
@@ -1364,9 +1385,19 @@ class HouseCostDisplay {
      * Called by the marketplace cleanup observer
      */
     handleMarketplaceCleanup() {
+        this.billGeneration = (this.billGeneration || 0) + 1;
         removeMaterialTabs({ owner: TAB_OWNER });
         this.currentMaterialsTabs.length = 0; // Clear without reassigning (preserves observer reference)
         this.autofillManager.clearQuantity();
+    }
+
+    /** The Next control of the pinned row, if one is drawn */
+    _nextControl() {
+        return this.currentMaterialsTabs.find((tab) => tab.hasAttribute('data-mwi-next-item'));
+    }
+
+    _refreshNextControl() {
+        this._nextControl()?.dispatchEvent(new Event('mwi-tabs-updated'));
     }
 
     /**
@@ -1533,6 +1564,7 @@ class HouseCostDisplay {
 
             tab.setAttribute('data-missing-quantity', material ? material.missing.toString() : '0');
         }
+        this._refreshNextControl();
     }
 
     /**

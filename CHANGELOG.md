@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Next button for Missing Mats
+
+The Missing Mats and House rows get a Next button: each press opens the next item you are still short of, with the amount filled in, and you press Buy yourself. What is already on order is taken off, and items you have or have ordered are skipped.
+
 ### Zone name and history filters fit on a phone
 
 On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.

@@ -47,6 +47,7 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
+        getItemDetails: (hrid) => itemDetailMap[hrid] || null,
         getInitClientData: () => ({ itemDetailMap }),
         getInventory: () => inventoryState.items,
         getMarketListings: () => inventoryState.listings,
@@ -105,7 +106,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
-    missingMaterialsButton: null,
+    missingMaterialsButton: () => inventoryState.materialsModule || null,
 }));
 vi.mock('../../utils/tester-shop.js', () => ({ testerShopEnabled: () => false }));
 vi.mock('../../core/dom-observer.js', () => ({
@@ -798,6 +799,47 @@ describe('the scroller max-height fallback on browsers without :has()', () => {
         houseCostDisplay.removeExistingColumn(modalContent);
 
         expect(scroller.style.paddingBottom).toBe('24px');
+    });
+});
+
+describe('the pinned row’s Next control', () => {
+    test('is the shared one, before × All, told of tab presses and stale once the row is gone', () => {
+        const made = [];
+        const noteOpened = vi.fn();
+        inventoryState.materialsModule = {
+            createNextMaterialControl: (options) => {
+                const control = document.createElement('button');
+                control.setAttribute('data-mwi-custom-tab', 'true');
+                control.setAttribute('data-mwi-next-item', 'true');
+                control.noteOpened = noteOpened;
+                made.push({ options, control });
+                return control;
+            },
+        };
+        const strip = document.createElement('div');
+        strip.className = 'MuiTabs-flexContainer';
+        strip.setAttribute('role', 'tablist');
+        const native = document.createElement('button');
+        native.setAttribute('role', 'tab');
+        native.textContent = 'My Listings';
+        strip.appendChild(native);
+        Object.defineProperty(strip, 'offsetParent', { get: () => document.body, configurable: true });
+        Object.defineProperty(strip, 'getBoundingClientRect', { value: () => ({ width: 100 }) });
+        document.body.appendChild(strip);
+
+        houseCostDisplay.createMissingMaterialTabs([
+            { itemHrid: '/items/lumber', itemName: 'Lumber', missing: 5, required: 5, isTradeable: true },
+        ]);
+
+        const [{ options, control }] = made;
+        expect(control.nextElementSibling.hasAttribute('data-mwi-clear-all-tab')).toBe(true);
+        const [tab] = options.getTabs();
+        tab.click();
+        expect(noteOpened).toHaveBeenCalledWith(tab);
+        expect(options.isCurrent()).toBe(true);
+        houseCostDisplay.handleMarketplaceCleanup();
+        expect(options.isCurrent()).toBe(false);
+        inventoryState.materialsModule = null;
     });
 });
 
