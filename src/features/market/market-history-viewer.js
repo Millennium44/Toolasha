@@ -2814,6 +2814,7 @@ class MarketHistoryViewer {
         searchInput.placeholder = 'Search items...';
         searchInput.style.cssText = `
             width: 100%;
+            box-sizing: border-box;
             padding: 6px;
             background: #1a1a1a;
             border: 1px solid ${GAME_COLORS.border};

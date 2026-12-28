@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Zone name and history filters fit on a phone
+
+On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen.
+
 ### Guild Trials boxes match the game
 
 The boxes and buttons added to the Guild page's Trials tab now use the game's own colors and corners instead of see-through boxes with blue outlines. Record stays green. The payout figures take less room, and the "Trial scheduled" boxes under every card are gone until a trial starts.
