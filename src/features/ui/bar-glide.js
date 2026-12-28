@@ -51,6 +51,28 @@ export function parseWidth(style) {
     return { value: Number(match[1]), unit: match[2] };
 }
 
+/** What the game's base class gives an inner bar with no inline width */
+const BASE_WIDTH = { value: 100, unit: '%' };
+
+/**
+ * The widths a change went between. A side with no inline width at all has the
+ * base class's 100%, which CSS glides from and to when the other side is a %.
+ * @param {string|null} oldStyle - The style attribute before
+ * @param {string|null} newStyle - The style attribute now
+ * @returns {Array<{value: number, unit: string}|null>} [old, next]; null when unreadable
+ */
+function widthsOf(oldStyle, newStyle) {
+    const sides = [oldStyle, newStyle].map((style) => ({
+        width: parseWidth(style),
+        absent: !/(?:^|;)\s*width\s*:/i.test(style ?? ''),
+    }));
+    return sides.map((side, i) => {
+        if (side.width || !side.absent) return side.width;
+        const other = sides[1 - i];
+        return other.absent || other.width?.unit === '%' ? BASE_WIDTH : null;
+    });
+}
+
 const barGlide = {
     observer: null,
     unregister: null,
@@ -111,18 +133,18 @@ const barGlide = {
                 this._cancel(bar);
                 continue;
             }
-            if (oldStyle !== undefined && bar.isConnected) this._slide(bar, parseWidth(oldStyle));
+            if (oldStyle !== undefined && bar.isConnected) this._slide(bar, oldStyle);
         }
     },
 
     /**
      * Slide a static bar from the width seen now to its new one.
      * @param {Element} bar - The bar
-     * @param {{value: number, unit: string}|null} old - The width it had
+     * @param {string|null} oldStyle - The style attribute it had
      * @private
      */
-    _slide(bar, old) {
-        const next = parseWidth(bar.getAttribute('style'));
+    _slide(bar, oldStyle) {
+        const [old, next] = widthsOf(oldStyle, bar.getAttribute('style'));
         if (!old || !next) {
             this._cancel(bar);
             return;

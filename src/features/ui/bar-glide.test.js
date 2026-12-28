@@ -225,17 +225,37 @@ describe('bar glide', () => {
         expect(animations[0].frames[0]).toEqual({ transform: 'scaleX(0.5)' });
     });
 
-    it('does not slide from a missing or unreadable old width, or to one', async () => {
-        const bare = mount(null);
+    it('does not slide from an unreadable width, or from no width to a px one', async () => {
         const odd = mount(null);
         odd.setAttribute('style', 'width: auto;');
-        const leaving = mount('20%');
+        const bare = mount(null);
+        const untouched = mount(null);
         barGlide.initialize();
-        await setWidth(bare, '50%');
         await setWidth(odd, '50%');
-        leaving.removeAttribute('style');
+        await setWidth(bare, '50px');
+        untouched.setAttribute('style', 'color: red;');
         await flush();
         expect(animations).toHaveLength(0);
+    });
+
+    it('slides from 100% when a static bar gets its first inline width', async () => {
+        const bar = mount(null);
+        barGlide.initialize();
+        await setWidth(bar, '25%');
+        expect(animations[0].frames[0]).toEqual({ transform: 'scaleX(4)' });
+    });
+
+    it('slides to 100% when the inline width of a static bar is removed', async () => {
+        const gone = mount('20%');
+        const emptied = mount('50%');
+        barGlide.initialize();
+        gone.removeAttribute('style');
+        emptied.style.removeProperty('width');
+        await flush();
+        expect(animations.map((a) => a.frames[0])).toEqual([
+            { transform: 'scaleX(0.2)' },
+            { transform: 'scaleX(0.5)' },
+        ]);
     });
 
     it('slides several bars changing at once, each from its own width', async () => {
@@ -270,7 +290,7 @@ describe('bar glide', () => {
         expect(animations).toHaveLength(0);
     });
 
-    it('ends its slide when a bar turns active, and does not slide on turning static', async () => {
+    it('ends its slide when a bar turns active, and slides from 100% on turning static', async () => {
         const bar = mount('20%');
         barGlide.initialize();
         await setWidth(bar, '80%');
@@ -282,9 +302,8 @@ describe('bar glide', () => {
         bar.className = STATIC;
         bar.style.width = '50%';
         await flush();
-        expect(animations).toHaveLength(1);
-        await setWidth(bar, '100%');
         expect(animations).toHaveLength(2);
+        expect(animations[1].frames[0]).toEqual({ transform: 'scaleX(2)' });
     });
 
     it('leaves the glide to the game under reduced motion', async () => {
