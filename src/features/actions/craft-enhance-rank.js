@@ -790,6 +790,7 @@ export function buildCraftEnhanceRow({
                     cost: mix(Number(candidate.enhance.cost), Number(fresh?.cost), share),
                     seconds: mix(Number(candidate.enhance.seconds), Number(fresh?.seconds), share),
                     xp: mix(Number(candidate.enhance.xp), Number(fresh?.xp), share),
+                    attempts: mix(candidate.enhance.attempts, fresh?.attempts, share) ?? undefined,
                     xpKnown: enhanceXpKnown,
                     // The crafted protection copies of the blended hour (an unknown XP stays unknown)
                     selfCopyCrafts: mix(
@@ -1107,6 +1108,19 @@ export function bestLevelByVolume(sweep, candidateLevels, volumeOf) {
     return { best, entries };
 }
 
+/**
+ * What it costs to make one item at a level: crafting plus enhancing. The Cost column, its sort and the cost limits
+ * all read this one figure.
+ *
+ * @param {Object|null|undefined} entry - A level's figures
+ * @returns {number|null} Null unless both halves are known: a missing one is not 0
+ */
+export function costOf(entry) {
+    return Number.isFinite(entry?.craftCostPerUnit) && Number.isFinite(entry?.enhanceCost)
+        ? entry.craftCostPerUnit + entry.enhanceCost
+        : null;
+}
+
 /** The sort keys the window offers, each reading the target level's figure; null sorts behind everything */
 export const SORT_LEVELS = Object.freeze({
     hour: 'target',
@@ -1122,11 +1136,7 @@ export const SORT_LEVELS = Object.freeze({
 export const SORT_KEYS = Object.freeze({
     hour: (row) => row.target.profitPerHour,
     unit: (row) => row.target.profitPerUnit,
-    // Both halves or nothing: a missing one is not 0
-    cost: (row) =>
-        Number.isFinite(row.target.craftCostPerUnit) && Number.isFinite(row.target.enhanceCost)
-            ? row.target.craftCostPerUnit + row.target.enhanceCost
-            : null,
+    cost: (row) => costOf(row.target),
     sale: (row) => row.target.saleAfterTax,
     craft: (row) => row.target.craftCostPerUnit,
     craftXp: (row) => row.target.craftXpPerHour,

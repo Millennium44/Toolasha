@@ -6,6 +6,7 @@
 
 import { formatKMB } from '../../utils/formatters.js';
 import { liquidityShare } from '../planner/market-liquidity.js';
+import { STALE_PRICE_MS } from './production-arbitrage.js';
 import { capBestVariant } from './craft-enhance-rank.js';
 import { goldText } from './craft-enhance-ui.js';
 
@@ -161,6 +162,128 @@ export function figureMarks(row, entry) {
 }
 
 /**
+ * Profit per action for the level shown, saying what was counted. An action here is one craft, or one expected
+ * enhancing attempt, so at +0 it is the item's own figure unless its upgrade item is crafted on the way.
+ *
+ * Empty when the count cannot be told: the row does not know its crafts, the run does not know its attempts, or
+ * protection copies are crafted beside a crafted upgrade item (their own chain is not counted anywhere).
+ *
+ * @param {Object} row - A ranking row, with `craftsPerItem`
+ * @param {Object} entry - The level's shown run
+ * @returns {string}
+ */
+export function perActionNote(row, entry) {
+    const chain = Number(row.craftsPerItem);
+    if (!(chain > 0) || !Number.isFinite(entry?.profitPerUnit)) return '';
+    const round = (value) => Math.round(value * 10) / 10;
+    // A held base has no chain to craft: that share of the items takes one craft
+    const held = entry.routeInfo?.heldBase;
+    const share = held ? Math.min(1, Math.max(0, Number(held.coverage ?? 1))) : 0;
+    const crafts = share + (1 - share) * chain;
+    const parts = [`${round(crafts)} ${round(crafts) === 1 ? 'craft' : 'crafts'}`];
+    let actions = crafts;
+    if (entry.level > 0) {
+        const run = entry.routeInfo?.enhance;
+        const attempts = run?.attempts;
+        const copies = Number(run?.selfCopyCrafts) || 0;
+        if (!(attempts >= 0) || (copies > 0 && chain > 1)) return '';
+        actions += attempts + copies;
+        parts.push(`${round(attempts)} enhancing attempts on average`);
+        if (copies > 0) parts.push(`${round(copies)} crafted protection copies`);
+    }
+    const each = goldText(entry.profitPerUnit / actions);
+    return `Profit per action: ${each} (an item takes ${parts.join(', ')}).`;
+}
+
+/**
+ * That a level's sale price is above what a higher level is offered for, in words.
+ *
+ * @param {Object} row - A ranking row, with `outpriced`
+ * @param {number} level - The level
+ * @param {number} [now] - The time: a price that has grown old since the ranking says nothing
+ * @returns {string} Empty when there is nothing to say
+ */
+export function outpricedNote(row, level, now = Date.now()) {
+    const found = row.outpriced?.[level];
+    const old = (at) => at > 0 && now - at > STALE_PRICE_MS;
+    if (!found || old(found.at) || old(found.higherAt)) return '';
+    const higher = `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}`;
+    return found.basis === 'bid' && !found.custom
+        ? `${higher}, less than the ${goldText(found.price)} buy order this +${level} price rests on: that order ` +
+              'is unlikely to last.'
+        : `${higher}, less than this +${level} price of ${goldText(found.price)}: it is unlikely to sell at that.`;
+}
+
+/**
+ * Whether buying the +0 item ready-made costs less than crafting it, in words.
+ *
+ * Only a real, current price is read as cheaper, and only against a crafting cost that is itself certain: a missing,
+ * estimated, old or barely traded price, and an unknown or estimated crafting cost, are said and not compared. With
+ * owned drops counted at 0 (Sunk), the shown cost is a floor: below it, buying is cheaper however they are counted;
+ * above it but below the cost with every input bought, both figures are said.
+ *
+ * @param {Object} row - A ranking row, with `baseQuote`, `boughtCraftCost` and `inputsAt`
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The +0 traded volume
+ * @param {number} [now] - The time, for the price's age
+ * @returns {{text: string, offer: boolean}|null} `offer` is whether buying it is worth working out; null when there is
+ *   nothing to say (crafting is as cheap or cheaper)
+ */
+export function buyInsteadHint(row, volume, now = Date.now()) {
+    const quote = row.baseQuote;
+    if (!quote) return null;
+    const say = (text, offer = false) => ({ text, offer });
+    const order = quote.basis !== 'ask';
+    if (!(quote.price > 0)) return say(`Buying it at +0: no ${order ? 'buy order' : 'sell offer'} to compare with.`);
+    if (quote.estimated) return say('Buying it at +0: its price is only an estimate, so it is not compared.');
+
+    const custom = quote.source === 'custom';
+    const booked = { ask: 'the lowest sell offer', bid: 'the top buy order', tick: 'one tick above the top buy order' };
+    const what = custom ? 'your custom price' : booked[quote.basis];
+    const price = `${goldText(quote.price)} (${what})`;
+    if (!custom && quote.at > 0 && now - quote.at > STALE_PRICE_MS) {
+        return say(`Buying it at +0: the price, ${price}, is over an hour old, so it is not compared.`);
+    }
+    const craft = row.base?.craftCostPerUnit;
+    if (!Number.isFinite(craft)) {
+        return say(`Buying it at +0 costs ${price}. The crafting cost is not known, so they are not compared.`);
+    }
+    if (row.estimatedInputs?.length || row.caveats?.cost) {
+        return say(`Buying it at +0 costs ${price}. The crafting cost is not certain, so they are not compared.`);
+    }
+    if (row.inputsAt > 0 && now - row.inputsAt > STALE_PRICE_MS) {
+        return say(
+            `Buying it at +0 costs ${price}. A price behind the crafting cost is over an hour old, so they are not ` +
+                'compared.'
+        );
+    }
+
+    const sunk = row.sunkInputs?.length > 0;
+    const bought = row.boughtCraftCost;
+    let text = '';
+    if (quote.price < craft) {
+        text = `Cheaper to buy than to craft: buying it at +0 costs ${price}, crafting it ${goldText(craft)}.`;
+    } else if (sunk && Number.isFinite(bought) && quote.price < bought) {
+        text =
+            `Buying it at +0 costs ${price}: less than the ${goldText(bought)} of crafting it with every input ` +
+            `bought, but not less than ${goldText(craft)} with the drops you hold counted at 0.`;
+    } else {
+        return null;
+    }
+    // Cheaper is only said once the +0 is known to trade: a price nobody can buy at is no saving
+    if (!volume) {
+        return say(`Buying it at +0 costs ${price}. Looking up how many trade a day before comparing.`);
+    }
+    if (!volume.known || volume.unitsPerDay < 1) {
+        const traded = volume.known ? 'less than one a day trades' : 'how many trade a day is not known';
+        return say(
+            `Buying it at +0 costs ${price}, but ${traded}, so it is not counted as cheaper than crafting it ` +
+                `(${goldText(craft)}).`
+        );
+    }
+    return say(text, true);
+}
+
+/**
  * One level of an opened row.
  * @param {Object} row - A ranking row
  * @param {Object} entry - Its sweep entry
@@ -205,6 +328,7 @@ export function levelDetails(row, entry, volume) {
         notes.push('Traded volume could not be measured (not a measured 0), so the hourly figure is not held to it.');
     }
     if (shown.winner === false) notes.push('Shown for the route that earns most once the market volume is counted.');
+    notes.push(outpricedNote(row, entry.level));
     if (enhanced)
         notes.push(routeNote(route, entry.level), planNote(route?.enhance), selfCopyNote(route, row.itemName));
     return { level: entry.level, pairs, notes };

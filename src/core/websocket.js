@@ -195,10 +195,22 @@ const CONTENT_DEDUP_WINDOW_MS = 1000;
 const CONTENT_KEY_FULL_HASH_FROM = 256;
 
 /**
+ * A copy of a piece cut out of a message. An engine may keep a slice or a regex capture as a view into
+ * the whole message, so one that is stored would keep its whole payload (the multi-MB
+ * `init_client_data` among them) in memory.
+ * @param {string} piece - A short part of a message
+ * @returns {string}
+ */
+function freshCopy(piece) {
+    return JSON.parse(JSON.stringify(piece));
+}
+
+/**
  * Key for the content dedup: length, both edges and (for long messages) an FNV-1a hash of every
  * character, so two messages that agree on a prefix, or on both edges, are still told apart. A
  * collision needs the same length, edges and 32-bit hash. One linear pass is cheaper than the
- * JSON.parse the message gets next, and nothing large is retained.
+ * JSON.parse the message gets next.
+ * The edges are copied ({@link freshCopy}), since the key outlives the message.
  * @param {string} message - Raw message text
  * @returns {string}
  */
@@ -208,7 +220,8 @@ function contentDedupKey(message) {
     for (let i = 0; i < message.length; i++) {
         hash = Math.imul(hash ^ message.charCodeAt(i), 0x01000193);
     }
-    return `${message.length}:${hash >>> 0}:${message.slice(0, TTL_KEY_EDGE)}${message.slice(-TTL_KEY_EDGE)}`;
+    const edges = freshCopy(message.slice(0, TTL_KEY_EDGE) + message.slice(-TTL_KEY_EDGE));
+    return `${message.length}:${hash >>> 0}:${edges}`;
 }
 
 /**
@@ -778,7 +791,8 @@ class WebSocketHook {
         try {
             // Quick parse to get type (avoid full parse for duplicates)
             const typeMatch = message.match(/"type":"([^"]+)"/);
-            messageType = typeMatch ? typeMatch[1] : null;
+            // Copied: it becomes part of a key `processedMessages` keeps
+            messageType = typeMatch ? freshCopy(typeMatch[1]) : null;
         } catch {
             // If regex fails, skip deduplication and process normally
             messageType = null;
@@ -864,6 +878,8 @@ class WebSocketHook {
                 return;
             }
             this._dispatch(data, { socket });
+            // After the dispatch: only now has dataManager taken (or refused) this copy
+            if (parsedMessageType === 'init_client_data') this.releaseClientDataText(data);
         } catch (error) {
             console.error('[WebSocket] Failed to process message:', error);
         }
@@ -1100,7 +1116,9 @@ class WebSocketHook {
             } else if (hasGM && messageType === 'init_client_data') {
                 // Held in memory only. Tampermonkey keeps all of a script's GM values as one record that
                 // every GM_setValue rewrites whole, and this payload is several MB of it; it is bridged
-                // to the GM store when a simulator is opened (see bridgeClientData).
+                // to the GM store when a simulator is opened (see bridgeClientData). The text is several
+                // MB too, so it is dropped as soon as dataManager holds the parsed copy (see
+                // releaseClientDataText).
                 this.pendingClientData = { message, fingerprint: null };
             } else if (hasGM && messageType === 'new_battle') {
                 // Throttled, not per fight — see BATTLE_BRIDGE_MIN_INTERVAL_MS. The owner is
@@ -1215,18 +1233,71 @@ class WebSocketHook {
     }
 
     /**
+     * The game data dataManager holds now. Late-bound: data-manager imports this module, so it cannot
+     * be imported here.
+     * @returns {Object|null} The held client data, or null when it cannot be reached or is empty
+     * @private
+     */
+    liveClientData() {
+        try {
+            const data =
+                typeof window !== 'undefined' ? window.Toolasha?.Core?.dataManager?.getInitClientData?.() : null;
+            return data && typeof data === 'object' && Object.keys(data).length > 0 ? data : null;
+        } catch (error) {
+            console.error('[WebSocket] Reading the held client data failed:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Drop the kept `init_client_data` text once dataManager holds that copy; the bridge rebuilds it
+     * from the parsed data when a simulator is opened. When dataManager does not hold it (unreachable,
+     * or it refused the message) the text stays, with the version dataManager held instead.
+     * @param {Object} data - The parsed `init_client_data` message, after its listeners ran
+     * @private
+     */
+    releaseClientDataText(data) {
+        const pending = this.pendingClientData;
+        if (!pending) return;
+        const live = this.liveClientData();
+        if (live && (live === data || (data.versionTimestamp && live.versionTimestamp === data.versionTimestamp))) {
+            this.pendingClientData = null;
+        } else {
+            pending.heldVersion = live?.versionTimestamp ?? null;
+        }
+    }
+
+    /**
+     * Where the client data to bridge comes from, read at each simulator opening: dataManager's copy
+     * changes without a message too (a stored copy another tab wrote).
+     * In order: kept message text dataManager has not moved past, dataManager's copy, the game's stored copy.
+     * @returns {Object|null} As {@link WebSocketHook#cachedClientDataForBridge}
+     * @private
+     */
+    clientDataForBridge() {
+        const live = this.liveClientData();
+        const pending = this.pendingClientData;
+        if (pending) {
+            if (!live || (live.versionTimestamp ?? null) === pending.heldVersion) return pending;
+            this.pendingClientData = null;
+        }
+        if (live) return { message: JSON.stringify(live), fingerprint: null };
+        return this.cachedClientDataForBridge();
+    }
+
+    /**
      * Copy the game's static client data to the GM bridge for the external simulator pages, but only
      * when the stored copy is not already this one. The simulator reads it from GM storage; the game
      * tab never does (it uses dataManager), so nothing else needs it there.
-     * Fingerprint (length + FNV-1a over the raw message) is computed once per received message and
-     * kept in a small separate GM key, so an unchanged copy costs no multi-MB write.
+     * Fingerprint (length + FNV-1a over the text written) is kept in a small separate GM key, so an
+     * unchanged copy costs no multi-MB write.
      * @returns {boolean} True if the client data was written
      */
     bridgeClientData() {
         if (typeof GM_setValue === 'undefined') return false;
-        const pending = this.pendingClientData || this.cachedClientDataForBridge();
-        if (!pending) return false;
         try {
+            const pending = this.clientDataForBridge();
+            if (!pending) return false;
             if (pending.fingerprint === null) {
                 let hash = 2166136261;
                 const text = pending.message;
@@ -1260,8 +1331,8 @@ class WebSocketHook {
     }
 
     /**
-     * The game's own cached init client data, for a load that never received an init_client_data
-     * message: the game replays its cached copy from localStorage unless its data version changed,
+     * The game's own cached init client data, for a load where dataManager holds none and no message
+     * text is kept: the game replays its cached copy from localStorage unless its data version changed,
      * so nothing was pending and the simulator pages saw missing or stale data. Keyed by the data's
      * version timestamp, so an unchanged copy is recognized without serializing it; only a copy with
      * no version is hashed (which costs a serialize, once per sim open).

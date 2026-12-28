@@ -58,6 +58,7 @@ describe('the declared store list', () => {
         expect(ownsKey('combatStats', 'partyConsumableSnapshots_12345')).toBe(false);
         // the labyrinth run being walked stays here; the ledger it ends up in syncs
         expect(ownsKey('labyrinth', 'labyrinthRunInProgress_12345')).toBe(false);
+        expect(ownsKey('labyrinth', 'labyrinthRoomTally_12345')).toBe(false);
         expect(ownsKey('labyrinth', 'labyrinthRunLedger_12345')).toBe(true);
         // order-book depth stays on the device; the prices beside it in the same store sync
         expect(ownsKey('marketListings', 'mooketDepth')).toBe(false);

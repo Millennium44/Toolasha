@@ -247,6 +247,8 @@ export function headerLine(columns, { sort, descending, onSort }) {
  * @param {boolean} [args.noteBad] - The note is a problem
  * @param {string} args.levelText - The level the figures are for
  * @param {string} [args.levelWhy] - Why the level is marked
+ * @param {((level: number) => void)|null} [args.onLevel] - Makes the level a button that opens it on the
+ *   Marketplace; it is handed the level the button shows when pressed
  * @param {Array<Object>} args.columns - The figure columns
  * @param {Array<Figure>} args.figures - One per column
  * @param {boolean} args.open - Whether it is opened
@@ -263,6 +265,7 @@ export function itemRow({
     noteBad = false,
     levelText,
     levelWhy = '',
+    onLevel = null,
     columns,
     figures,
     open,
@@ -289,9 +292,7 @@ export function itemRow({
         name.appendChild(extra);
     }
 
-    const level = element('span', 'mwi-ce-level', levelText);
-    level.setAttribute('data-ce-shown-level', levelText);
-    if (levelWhy) level.title = levelWhy;
+    const level = levelCell(levelText, levelWhy, onLevel, itemName);
 
     const values = element('span', 'mwi-ce-figures');
     columns.forEach((column, index) => {
@@ -332,15 +333,54 @@ export function itemRow({
 }
 
 /**
+ * The level a closed row shows. With `onLevel` it is a button (at least 36 px each way, inside the level column)
+ * that opens that level on the Marketplace.
+ * @param {string} levelText - The level as drawn, "+5" or "+5*"
+ * @param {string} levelWhy - Why it is marked
+ * @param {((level: number) => void)|null} onLevel - Handler
+ * @param {string} itemName - For the label
+ * @param {string} id - The row's id, for keeping keyboard focus through a redraw
+ * @returns {HTMLElement}
+ */
+function levelCell(levelText, levelWhy, onLevel, itemName, id) {
+    const text = element('span', onLevel ? '' : 'mwi-ce-level', levelText);
+    text.setAttribute('data-ce-shown-level', levelText);
+    if (levelWhy) text.title = levelWhy;
+    if (!onLevel) return text;
+
+    const button = element('button', 'mwi-ce-bare mwi-ce-control mwi-ce-level');
+    button.type = 'button';
+    button.style.cssText = 'text-align: left; white-space: nowrap;';
+    const mark = element('span', '', ' \u2197');
+    mark.setAttribute('aria-hidden', 'true');
+    mark.style.color = '#93c5fd';
+    button.append(text, mark);
+    const shown = parseInt(levelText.slice(1), 10);
+    button.setAttribute('data-ce-market', String(shown));
+    // By row alone: the level shown can change when a volume lands, and focus stays with the row's button
+    button.setAttribute('data-ce-focus', `market:${id}`);
+    button.setAttribute('aria-label', `Open ${itemName} +${shown} on the Marketplace`);
+    button.title = [`Open +${shown} on the Marketplace`, levelWhy].filter(Boolean).join('\n');
+    button.addEventListener('click', (event) => {
+        // Not the row's own click: going to the market must not open the row
+        event.stopPropagation();
+        onLevel(Number(button.getAttribute('data-ce-market')));
+    });
+    return button;
+}
+
+/**
  * One level's figures in an opened row.
  * @param {Object} args - What to draw
  * @param {string} args.title - Heading
  * @param {number} args.level - The level
  * @param {Array<[string, string]>} args.pairs - `[label, value]` lines
  * @param {string[]} args.notes - What has to be said about them
+ * @param {(() => void)|null} [args.onMarket] - Adds a "Marketplace" button for this card's level
+ * @param {string} [args.rowId] - The row's id, for that button's focus key
  * @returns {HTMLElement}
  */
-export function levelCard({ title, level, pairs, notes }) {
+export function levelCard({ title, level, pairs, notes, onMarket = null, rowId = '' }) {
     const card = element('div', 'mwi-ce-card');
     card.setAttribute('data-ce-card', String(level));
     const heading = element('div', '', title);
@@ -354,6 +394,13 @@ export function levelCard({ title, level, pairs, notes }) {
         card.appendChild(pair);
     }
     card.append(...noteLines(notes));
+    if (onMarket) {
+        const open = controlButton('Marketplace', onMarket);
+        open.setAttribute('data-ce-card-market', String(level));
+        open.setAttribute('data-ce-focus', `card-market:${rowId}:${level}`);
+        open.setAttribute('aria-label', `Open +${level} on the Marketplace`);
+        card.appendChild(open);
+    }
     return card;
 }
 

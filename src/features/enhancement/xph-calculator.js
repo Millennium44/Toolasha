@@ -593,17 +593,22 @@ class XPHCalculator {
 
     /** The "Enhance any item" header folds its inputs and result away, and the choice is remembered. */
     _setupItemSectionFold() {
+        // A press, or a caller opening the section, is newer than the remembered fold still being read
+        this._itemSectionTouched = false;
         const button = this.panel.querySelector('#mwi-xph-item-fold');
         const body = this.panel.querySelector('#mwi-xph-item-body');
         const chevron = this.panel.querySelector('#mwi-xph-item-chevron');
-        let pressed = false;
         const apply = (folded) => {
             body.style.display = folded ? 'none' : '';
             chevron.textContent = folded ? '▶' : '▼';
             button.setAttribute('aria-expanded', String(!folded));
         };
+        this._unfoldItemSection = () => {
+            this._itemSectionTouched = true;
+            apply(false);
+        };
         button.addEventListener('click', async () => {
-            pressed = true;
+            this._itemSectionTouched = true;
             const folded = body.style.display !== 'none';
             apply(folded);
             try {
@@ -616,7 +621,7 @@ class XPHCalculator {
             try {
                 const folded = await wasCollapsed(ITEM_SECTION_KEY);
                 // A press while storage was answering is newer than what it says
-                if (folded && !pressed) apply(true);
+                if (folded && !this._itemSectionTouched) apply(true);
             } catch (error) {
                 console.error('[XPHCalculator] Restoring the folded section failed:', error);
             }
@@ -667,12 +672,43 @@ class XPHCalculator {
         out.innerHTML = '<div style="color:#888;">Press Route to update</div>';
     }
 
+    /** @returns {boolean} Whether the calculator is on and has its panel, so it can be opened from elsewhere */
+    isAvailable() {
+        return Boolean(this.isInitialized && this.panel);
+    }
+
+    /**
+     * Show the calculator with "Enhance any item" unfolded and filled with one item, from +0, and its route drawn.
+     * @param {string} itemHrid - The item
+     * @param {number|null} [toLevel] - The level to enhance to; the "to" box is left as it is without one above +0
+     * @returns {'opened'|'not-listed'|'off'} `not-listed` for an item with no enhancement recipe
+     */
+    openForItem(itemHrid, toLevel = null) {
+        if (!this.isAvailable()) return 'off';
+        const details = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
+        if (!details?.enhancementCosts?.length || !details.name) return 'not-listed';
+
+        this.panel.style.display = 'flex';
+        if (this.minimizeCtl?.collapsed) this.minimizeCtl.setCollapsed(false);
+        bringPanelToFront(this.panel);
+        clampPanelToViewport(this.panel);
+        this._unfoldItemSection?.();
+        this._populateItemList();
+        this.panel.querySelector('#mwi-xph-item').value = details.name;
+        this.panel.querySelector('#mwi-xph-item-from').value = '0';
+        if (toLevel > 0) this.panel.querySelector('#mwi-xph-item-target').value = String(toLevel);
+        this.panel.querySelector('#mwi-xph-item-paid-wrap').style.display = 'none';
+        // By hrid, not the typed name: two items can share a name
+        this._showItemRoute(itemHrid);
+        return 'opened';
+    }
+
     /**
      * Compute and render the enhancing route for the typed item and target level,
      * regardless of ownership or market listings.
      * @private
      */
-    _showItemRoute() {
+    _showItemRoute(itemHrid = null) {
         const out = this.panel?.querySelector('#mwi-xph-item-route-out');
         if (!out) return;
         out.style.display = 'block';
@@ -680,7 +716,7 @@ class XPHCalculator {
 
         this._populateItemList();
         const name = (this.panel.querySelector('#mwi-xph-item')?.value || '').trim().toLowerCase();
-        const hrid = this._itemsByName?.get(name);
+        const hrid = itemHrid ?? this._itemsByName?.get(name);
         if (!hrid) {
             out.innerHTML = '<div style="color:#888;">Type an enhanceable item name and pick it from the list.</div>';
             return;

@@ -124,7 +124,9 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // `labyrinthRunInProgress_<id>`: the finished floors of the labyrinth run being walked
     // (features/combat/labyrinth-run-ledger.js), so a reload keeps them. A run is walked on one device at a time, and
     // its floors reach the synced ledger when it ends.
-    labyrinth: ['labyrinthRunInProgress'],
+    // `labyrinthRoomTally_<id>`: how many rooms of each kind this device saw on each floor. A pull would replace the
+    // counts whole, and adding two devices' counts would count a run watched on both twice.
+    labyrinth: ['labyrinthRunInProgress', 'labyrinthRoomTally'],
     // `consumableTracker_<id>`, `partyConsumableTrackers_<id>`, `partyConsumableSnapshots_<id>`: the running window
     // of what this device has watched a character consume (combat-stats-data-collector.js), rewritten on every
     // fight tick. It is one device's measurement of one stretch of play; another device's copy is a different
@@ -270,7 +272,8 @@ export const OWNED_KEY_PREFIXES = [
     // Alchemy Best Items: the type last chosen in the modal, and the items hidden per type (both per character)
     'alchemyBestItems_lastType_',
     'alchemyBestItems_hidden_',
-    // Craft & Enhance window: the levels ticked and the items hidden (both per character)
+    // Craft & Enhance window: the levels ticked, the items hidden and the filters kept (all per character)
+    'craftEnhance_filters_',
     'craftEnhance_levels_',
     'craftEnhance_hidden_',
     'bulkSellStatusExpanded',

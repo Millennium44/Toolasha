@@ -69,6 +69,68 @@ const MIN_FIT_SCALE = 0.55;
 /** Clear space kept between the overlay and the Buy button, in CSS pixels */
 const FIT_GAP_PX = 8;
 
+/** The overlay's pinned offset from the top of the item card, in CSS pixels */
+const PANEL_TOP_PX = -20;
+
+/** Clear space kept below the button row, and above the order book, once the overlay has moved down */
+const STACK_GAP_PX = 2;
+
+const NAV_ROW_SELECTOR = '[class*="MarketplacePanel_marketNavButtonContainer"]';
+const ORDER_BOOK_SELECTOR = '[class*="MarketplacePanel_orderBooksContainer"]';
+
+/** Elements that are visible without holding any text of their own */
+const PAINTED_TAGS = new Set(['button', 'input', 'select', 'textarea', 'img', 'svg', 'canvas']);
+
+/**
+ * The nearest match for a selector around an element: each ancestor's subtree in turn.
+ * @param {Element} element - Where to start
+ * @param {string} selector
+ * @returns {Element|null}
+ */
+function findNear(element, selector) {
+    for (let node = element?.parentElement; node; node = node.parentElement) {
+        const found = node.querySelector(selector);
+        if (found) return found;
+    }
+    return null;
+}
+
+/**
+ * Whether an element draws something itself. A bare wrapper or spacer does not, however wide it is.
+ * @param {Element} element
+ * @param {CSSStyleDeclaration} style - Its computed style
+ * @returns {boolean}
+ */
+function isPainted(element, style) {
+    if (PAINTED_TAGS.has(element.tagName.toLowerCase())) return true;
+    for (const node of element.childNodes) {
+        if (node.nodeType === 3 && node.textContent.trim()) return true;
+    }
+    const background = style.backgroundColor;
+    if (background && background !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(background)) return true;
+    if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+    return parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none';
+}
+
+/**
+ * Rects of everything visible inside an element, Toolasha's own and other scripts' alike.
+ * @param {Element} root
+ * @param {DOMRect[]} [rects]
+ * @returns {DOMRect[]}
+ */
+function visibleRects(root, rects = []) {
+    for (const element of root.children) {
+        const style = getComputedStyle(element);
+        if (style.display === 'none' || style.opacity === '0') continue;
+        if (style.visibility !== 'hidden' && isPainted(element, style)) {
+            const rect = element.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) rects.push(rect);
+        }
+        if (element.tagName.toLowerCase() !== 'svg') visibleRects(element, rects);
+    }
+    return rects;
+}
+
 /** Combined Ask/Bid counts text size: the separate counts' size, and the tight-row size */
 export const COMBINED_COUNTS_FONT_FULL = '1.2rem';
 export const COMBINED_COUNTS_FONT_COMPACT = '0.95rem';
@@ -79,7 +141,7 @@ export const COMBINED_COUNTS_FONT_COMPACT = '0.95rem';
  */
 export function isVolumeStatsCompact() {
     const panel = document.querySelector('.mwi-volume-stats');
-    return !!panel && panel.style.transform !== '';
+    return !!panel && panel.dataset.tight === 'true';
 }
 
 /** Where column visibility preferences are kept */
@@ -149,6 +211,12 @@ class MarketVolumeStats {
         this.columnPrefsLoaded = false;
         /** The in-flight initialize() promise, so a second call while one awaits shares it instead of racing */
         this.initPromise = null;
+        /** Pending re-fit from `scheduleFit()` */
+        this.fitTimer = null;
+        /** Re-fits when the button row above the card changes, with what it watches */
+        this.rowObserver = null;
+        this.rowObserved = null;
+        this.rowHostObserved = null;
         /** Whether `watchPanelFit()` has already registered its one teardown cleanup */
         this.fitCleanupRegistered = false;
         /** The current-item element `watchItemChanges()` last attached its observer to */
@@ -345,6 +413,8 @@ class MarketVolumeStats {
         if (key === this.currentKey) {
             const panelBefore = this.panel?.isConnected ? this.panel : null;
             const panelNow = this.attachPanel(currentItemElement);
+            // The order book under the overlay may only have arrived now
+            this.scheduleFit();
             // The loaded marker belongs to a panel, not just an item key: a recreated panel for the same
             // item is empty, so it has to be filled again
             if (panelNow !== panelBefore) this.loadedKey = null;
@@ -586,7 +656,7 @@ class MarketVolumeStats {
             panel = document.createElement('div');
             panel.className = 'mwi-volume-stats';
             panel.style.cssText =
-                'position:absolute;left:100%;top:-20px;margin-left:85px;z-index:20;' +
+                `position:absolute;left:100%;top:${PANEL_TOP_PX}px;margin-left:85px;z-index:20;` +
                 'white-space:nowrap;font-size:13px;line-height:1.5;text-align:left;' +
                 'background:#101116;border-radius:4px;box-shadow:0 2px 10px rgba(0,0,0,0.3);' +
                 'padding:4px 8px;pointer-events:auto;';
@@ -654,6 +724,7 @@ class MarketVolumeStats {
 
     removePanel() {
         this.closeColumnMenu();
+        this.releaseRowWatch();
         // A refetch scheduled for a panel that is gone has nothing to draw into
         this.clearCooldownRetry();
         document.querySelectorAll('.mwi-volume-stats').forEach((el) => el.remove());
@@ -668,6 +739,7 @@ class MarketVolumeStats {
     renderLoading(panel) {
         this.closeColumnMenu();
         panel.innerHTML = '<span style="color:#AAAAAA;font-size:11px;">Loading trade stats…</span>';
+        this.fitPanel(panel);
     }
 
     /**
@@ -695,11 +767,13 @@ class MarketVolumeStats {
             this.refresh();
         });
         panel.appendChild(button);
+        this.fitPanel(panel);
     }
 
     renderStatus(panel, text) {
         this.closeColumnMenu();
         panel.innerHTML = `<span style="color:#FF6B6B;font-size:11px;">${escapeHtml(text)}</span>`;
+        this.fitPanel(panel);
     }
 
     renderTable(panel, windows, source) {
@@ -711,6 +785,7 @@ class MarketVolumeStats {
         const hasAnyData = windows.some(({ stats }) => stats.hasData);
         if (!hasAnyData) {
             panel.innerHTML = '<span style="color:#AAAAAA;font-size:11px;">No trades in this window</span>';
+            this.fitPanel(panel);
             return;
         }
 
@@ -789,17 +864,23 @@ class MarketVolumeStats {
     }
 
     /**
-     * Shrink the overlay so it stops short of the "+ New Buy Listing" button.
+     * Place the overlay clear of the button row, then shrink it to what is left.
      *
-     * The overlay hangs off the item icon at a fixed width; in a narrow window
-     * (the game's pop-out marketplace) that runs it over the Buy button. It is
+     * The overlay hangs off the item icon at a fixed width and reaches a little
+     * above the card. Where something visible in the button row lies under it, it
+     * starts below that row instead, and is then also shrunk to end above the
+     * order book. In a narrow window (the game's pop-out marketplace) it would run
+     * over the "+ New Buy Listing" button, so it is shrunk for that too. It is
      * scaled from its top-left corner rather than clipped or reflowed, so every
-     * column stays readable, down to MIN_FIT_SCALE; wider layouts are untouched.
+     * column stays readable, down to MIN_FIT_SCALE. Every pass starts from the
+     * pinned position, so the same page always gives the same answer.
      * @param {HTMLElement} panel - The overlay
      */
     fitPanel(panel) {
         if (!panel?.isConnected) return;
         panel.style.transform = '';
+        panel.style.top = `${PANEL_TOP_PX}px`;
+        delete panel.dataset.tight;
         if (this.placePanel(panel)) {
             document.querySelectorAll('.mwi-queue-length-combined').forEach((el) => {
                 el.style.fontSize = COMBINED_COUNTS_FONT_FULL;
@@ -807,22 +888,131 @@ class MarketVolumeStats {
             return;
         }
         const buyButton = document.querySelector(GAME.MARKETPLACE_NEW_LISTING_BUTTONS)?.lastElementChild;
-        if (!buyButton) return;
-        const panelRect = panel.getBoundingClientRect();
-        const buyRect = buyButton.getBoundingClientRect();
-        const sharesRows = buyRect.top < panelRect.bottom && buyRect.bottom > panelRect.top;
-        const available = buyRect.left - FIT_GAP_PX - panelRect.left;
-        const fits = !sharesRows || panelRect.width <= 0 || available >= panelRect.width;
-        if (!fits) {
-            const scale = Math.max(MIN_FIT_SCALE, available / panelRect.width);
+        let panelRect = panel.getBoundingClientRect();
+        let widthScale = this.buyButtonScale(panelRect, buyButton);
+        let heightScale = 1;
+
+        const clearTop = this.clearTopFor(panel, panelRect, widthScale);
+        if (clearTop !== null) {
+            panel.style.top = `${PANEL_TOP_PX + clearTop - panelRect.top}px`;
+            panelRect = panel.getBoundingClientRect();
+            widthScale = this.buyButtonScale(panelRect, buyButton);
+            heightScale = this.orderBookScale(panel, panelRect);
+        }
+
+        const scale = Math.max(MIN_FIT_SCALE, Math.min(widthScale, heightScale));
+        if (scale < 1) {
             panel.style.transformOrigin = 'top left';
             panel.style.transform = `scale(${scale.toFixed(3)})`;
         }
-        // The combined Ask/Bid counts follow the same cue: full size in the
-        // expanded view, compact only when the row is tight enough to shrink this
+        if (!buyButton) return;
+        // The combined Ask/Bid counts follow the Buy button's cue only: full size in
+        // the expanded view, compact when that row is tight
+        const fits = widthScale >= 1;
+        if (!fits) panel.dataset.tight = 'true';
         document.querySelectorAll('.mwi-queue-length-combined').forEach((el) => {
             el.style.fontSize = fits ? COMBINED_COUNTS_FONT_FULL : COMBINED_COUNTS_FONT_COMPACT;
         });
+    }
+
+    /**
+     * @param {DOMRect} panelRect - The unscaled overlay
+     * @param {Element} [buyButton]
+     * @returns {number} The scale that stops short of the Buy button, 1 when it already does
+     */
+    buyButtonScale(panelRect, buyButton) {
+        if (!buyButton || panelRect.width <= 0) return 1;
+        const buyRect = buyButton.getBoundingClientRect();
+        const sharesRows = buyRect.top < panelRect.bottom && buyRect.bottom > panelRect.top;
+        const available = buyRect.left - FIT_GAP_PX - panelRect.left;
+        return !sharesRows || available >= panelRect.width ? 1 : available / panelRect.width;
+    }
+
+    /**
+     * Where the overlay has to start to clear the button row above the card.
+     * @param {HTMLElement} panel - The overlay
+     * @param {DOMRect} panelRect - The unscaled overlay at its pinned position
+     * @param {number} widthScale - The Buy button scale it would be drawn at there
+     * @returns {number|null} Viewport y just below the row, or null when nothing in the row is under it
+     */
+    clearTopFor(panel, panelRect, widthScale) {
+        if (panelRect.width <= 0 || panelRect.height <= 0) return null;
+        const row = findNear(this.panelCard || panel, NAV_ROW_SELECTOR);
+        if (!row || row.contains(panel)) return null;
+        const scale = Math.max(MIN_FIT_SCALE, Math.min(1, widthScale));
+        const right = panelRect.left + panelRect.width * scale;
+        const bottom = panelRect.top + panelRect.height * scale;
+        const covered = visibleRects(row).filter(
+            (rect) =>
+                rect.left < right && rect.right > panelRect.left && rect.top < bottom && rect.bottom > panelRect.top
+        );
+        if (!covered.length) return null;
+        const rowBottom = Math.max(row.getBoundingClientRect().bottom, ...covered.map((rect) => rect.bottom));
+        const clearTop = rowBottom + STACK_GAP_PX;
+        return clearTop > panelRect.top ? clearTop : null;
+    }
+
+    /**
+     * @param {HTMLElement} panel - The overlay
+     * @param {DOMRect} panelRect - The unscaled overlay after moving down
+     * @returns {number} The scale that ends above the order book, 1 when it already does
+     */
+    orderBookScale(panel, panelRect) {
+        const book = findNear(this.panelCard || panel, ORDER_BOOK_SELECTOR);
+        const bookRect = book?.getBoundingClientRect();
+        if (!bookRect || bookRect.height <= 0) return 1;
+        if (bookRect.left >= panelRect.right || bookRect.right <= panelRect.left) return 1;
+        const available = bookRect.top - STACK_GAP_PX - panelRect.top;
+        return Math.min(1, available / panelRect.height);
+    }
+
+    /** Re-fit shortly, gathering a burst of changes into one pass */
+    scheduleFit() {
+        if (this.fitTimer) return;
+        this.fitTimer = setTimeout(() => {
+            this.fitTimer = null;
+            if (!this.panel?.isConnected) return;
+            this.watchPanelFit(this.panel);
+            this.fitPanel(this.panel);
+        }, UPDATE_DEBOUNCE_MS);
+    }
+
+    /**
+     * Re-fit when something in the button row above the card appears, grows or
+     * leaves: none of that resizes the order book area.
+     * @param {HTMLElement} panel - The overlay
+     * @param {Element|null} area - The card's info container
+     */
+    watchButtonRow(panel, area) {
+        if (typeof MutationObserver === 'undefined') return;
+        const row = findNear(this.panelCard || panel, NAV_ROW_SELECTOR);
+        // The row's parent too, so a row that is added or replaced is picked up
+        const host = row?.parentElement || area?.parentElement || null;
+        if (this.rowObserved === row && this.rowHostObserved === host) return;
+        this.rowObserver?.disconnect();
+        this.rowObserved = row;
+        this.rowHostObserved = host;
+        this.rowObserver = new MutationObserver(() => this.scheduleFit());
+        if (host) this.rowObserver.observe(host, { childList: true });
+        if (row) {
+            this.rowObserver.observe(row, {
+                subtree: true,
+                childList: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ['style', 'class', 'hidden'],
+            });
+        }
+    }
+
+    /** Drop the button row watch and any re-fit it queued */
+    releaseRowWatch() {
+        this.rowObserver?.disconnect();
+        this.rowObserver = null;
+        this.rowObserved = null;
+        this.rowHostObserved = null;
+        clearTimeout(this.fitTimer);
+        this.fitTimer = null;
     }
 
     /**
@@ -836,6 +1026,7 @@ class MarketVolumeStats {
             this.panelCard?.closest('[class*="MarketplacePanel_infoContainer"]') ||
             panel.closest('[class*="MarketplacePanel_infoContainer"]') ||
             panel.parentElement;
+        this.watchButtonRow(panel, area);
         if (!this.fitResizeCleanup) {
             const resize = () => this.fitPanel(document.querySelector('.mwi-volume-stats'));
             window.addEventListener('resize', resize);
@@ -863,6 +1054,7 @@ class MarketVolumeStats {
             this.fitCleanupRegistered = true;
             this.cleanupRegistry.registerCleanup(() => {
                 this.releaseFitResize?.();
+                this.releaseRowWatch();
                 this.fitObserver?.disconnect();
                 this.fitObserver = null;
                 this.fitObservedArea = null;
