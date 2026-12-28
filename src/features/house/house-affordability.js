@@ -43,6 +43,7 @@ import { roomSkill } from '../../utils/room-skills.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { maxHouseRoomLevel } from '../../utils/game-maximums.js';
 import { registerCommand } from '../../utils/command-registry.js';
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 
 const PANEL_ID = 'toolasha-houses-panel';
 /** Where this panel's size and position are remembered */
@@ -601,6 +602,17 @@ class HousesPanel {
         this.detailEl = document.createElement('div');
         Object.assign(this.detailEl.style, { flex: '1', overflow: 'auto', minWidth: '0' });
 
+        // A phone holds neither the three fixed columns nor the detail beside them: stack the two, each scrolling
+        if (window.matchMedia?.(MARKET_MOBILE_QUERY)?.matches) {
+            body.style.flexDirection = 'column';
+            Object.assign(this.gridEl.style, {
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                flex: '1 1 0',
+                minHeight: '0',
+            });
+            Object.assign(this.detailEl.style, { flex: '0 0 auto', maxHeight: '50%' });
+        }
+
         body.appendChild(this.gridEl);
         body.appendChild(this.detailEl);
         this.panel.appendChild(body);
@@ -873,6 +885,8 @@ class HousesPanel {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                // The figures go under the name where both do not fit, rather than cutting the name
+                flexWrap: 'wrap',
                 gap: '8px',
                 padding: '1px 0',
             });
@@ -915,6 +929,7 @@ class HousesPanel {
                 : `${formatLargeNumber(have)} / ${formatLargeNumber(need)}`;
             amount.style.color = missing ? '#f87171' : COLORS.accent;
             amount.style.whiteSpace = 'nowrap';
+            amount.style.marginLeft = 'auto';
 
             // The headline upgrade cost's own chain (the Buy side, then ask, bid, vendor price), so the
             // shortfall can never read cheaper or dearer than the cost it is a part of

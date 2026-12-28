@@ -659,6 +659,8 @@ class WatchlistPanel {
         Object.assign(header.style, {
             display: 'flex',
             alignItems: 'center',
+            // The switches take a second line where one does not hold them: a phone lost the close button
+            flexWrap: 'wrap',
             gap: '10px',
             cursor: 'move',
             padding: '7px 8px 7px 11px',
@@ -685,6 +687,7 @@ class WatchlistPanel {
         const close = document.createElement('button');
         close.textContent = '✕';
         Object.assign(close.style, {
+            marginLeft: 'auto',
             background: 'none',
             border: 'none',
             color: COLORS.text,

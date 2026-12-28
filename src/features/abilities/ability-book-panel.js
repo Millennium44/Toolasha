@@ -920,7 +920,9 @@ class AbilityBookPanel {
         const line = document.createElement('div');
         Object.assign(line.style, {
             display: 'grid',
-            gridTemplateColumns: '40px 34px minmax(0, 1fr) 84px 62px 78px 62px',
+            // The figure columns give way before the panel does, on a screen narrower than all of them
+            gridTemplateColumns:
+                '40px 34px minmax(56px, 1fr) minmax(0, 84px) minmax(0, 62px) minmax(0, 78px) minmax(0, 62px)',
             gap: '6px',
             alignItems: 'center',
         });
