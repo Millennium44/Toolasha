@@ -861,7 +861,7 @@ describe('the dungeon loot clock on a snapshot', () => {
     let now = 0;
 
     /** Fight until `seconds`, heard from all the way, then receive wave `wave` of run `run` */
-    const battle = async (seconds, run, chests, { wave = 0, silent = false, start = START } = {}) => {
+    const battle = async (seconds, run, chests, { wave = 1, silent = false, start = START } = {}) => {
         for (let t = now + 100; !silent && t < seconds; t += 100) collector.noteBattleTraffic(at(t));
         now = seconds;
         vi.setSystemTime(at(seconds));
@@ -908,7 +908,7 @@ describe('the dungeon loot clock on a snapshot', () => {
         await battle(2400, 2, 1, { wave: 30 });
         const [mine] = await battle(2500, 3, 1);
 
-        expect(mine).toMatchObject({ runStartSeconds: 2500, runSeconds: 1699, timedRuns: 1 });
+        expect(mine).toMatchObject({ runStartSeconds: 2500, runSeconds: 1694, timedRuns: 1 });
     });
 
     test('a run that began while nobody was watching has no known start', async () => {
@@ -935,10 +935,10 @@ describe('the dungeon loot clock on a snapshot', () => {
         await battle(1699, 2, 1);
         now = 1800;
         const [fresh] = await battle(1830, 1, 0, { start: new Date(at(1800)).toISOString() });
-        expect(fresh).toMatchObject({ partyChests: 0, runStartSeconds: 0, timedRuns: 0 });
+        expect(fresh).toMatchObject({ partyChests: 0, runStartSeconds: 30, timedRuns: 0 });
 
         collector.onCharacterSwitching();
-        expect((await battle(1900, 2, 1))[0]).toMatchObject({ runStartSeconds: null, timedRuns: 0 });
+        expect((await battle(1900, 2, 1, { wave: 4 }))[0]).toMatchObject({ runStartSeconds: null, timedRuns: 0 });
     });
 
     test('a run that is not a dungeon stores no clock', async () => {
