@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The sell form follows the real sell offers again
+
+While the game's price ranges are off, a new sell listing could open far above every offer when an item's price had just dropped. The form and Bulk Sell now follow the lowest offer and warn you when it is far below the usual price. To pass over a few stray low offers, turn on "Skip sell offers far below the usual price"; a button then fills the price it skipped if you want it.
+
 ### See how many Loot Log runs are not saved yet
 
 The Loot & XP Log entry in the sidebar now shows about how many runs have finished or started since you last opened it, turning orange from 15. The game keeps only the last 20, so open the log before the older ones are gone. Runs you cancel before their first action finishes are not counted.
