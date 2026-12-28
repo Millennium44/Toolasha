@@ -1615,8 +1615,10 @@ export function recomputeLevelGapDebuffs(players) {
  * @returns {Promise<{players: Array, playerInfo: Array<{hrid: string, name: string}>, selfHrid: string,
  *   missingMembers: Array<string>, missingMemberIds: Array<string>, profileStatus: Array<Object>}>} Empty when the character
  *   changed while the cached profiles were being read
+ * @param {Object} [options]
+ * @param {boolean} [options.selfOnly=false] - Build only this character, in a party or not
  */
-export async function buildAllPlayerDTOs() {
+export async function buildAllPlayerDTOs({ selfOnly = false } = {}) {
     const characterData = dataManager.characterData;
     const clientData = dataManager.getInitClientData();
     const empty = {
@@ -1641,7 +1643,7 @@ export async function buildAllPlayerDTOs() {
     // empty player list for the latter.
     const partyMembers = dataManager.getPartyMembers?.().members || [];
 
-    if (partyMembers.length < 2) {
+    if (selfOnly || partyMembers.length < 2) {
         // Solo mode
         const selfDTO = buildPlayerDTO();
         if (!selfDTO) return empty;

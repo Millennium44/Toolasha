@@ -1151,7 +1151,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                 selfHrid: this.host._editor.getSelfHrid?.() ?? null,
             };
         }
-        const result = await buildAllPlayerDTOs();
+        const result = await buildAllPlayerDTOs({ selfOnly: this.host._editor?.ignoresParty?.() });
         return { playerDTOs: result.players, selfHrid: result.selfHrid ?? null };
     }
 

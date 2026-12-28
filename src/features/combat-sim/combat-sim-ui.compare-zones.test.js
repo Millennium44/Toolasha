@@ -210,6 +210,7 @@ vi.mock('../../core/config.js', () => ({
             if (key === 'profitCalc_patientTickBuy' || key === 'profitCalc_patientTickSell') return mocks.patientTick;
             if (key === 'profitCalc_keyPricingMode') return mocks.keyPricingMode;
             if (key === 'combatSim_autoVerifyCloseCalls') return mocks.autoVerify;
+            if (key === 'combatSim_openWithSelf') return mocks.openWithSelf ?? fallback;
             return fallback;
         },
         getSetting: (key, fallback = false) => {
@@ -1551,5 +1552,22 @@ describe('Compare zones (#547)', () => {
         expect(ui._allPlayersRun.active).toBe('/zones/b|0');
         expect(weightedOf('Sword')).toBe(before);
         expect(ui._upgradeResultsData.ranFor.zoneHrid).toBe('/zones/b');
+    });
+});
+
+describe('open with only you, wired into the panel', () => {
+    test('the editor is handed the setting, read when it is asked', async () => {
+        mocks.openWithSelf = undefined;
+        ui.buildPanel();
+        try {
+            expect(mocks.editorOptions.openWithSelf()).toBe(false);
+            mocks.openWithSelf = true;
+            expect(mocks.editorOptions.openWithSelf()).toBe(true);
+        } finally {
+            mocks.openWithSelf = undefined;
+            // The panel's startup reads are still out; tearing it down under them is not what is tested here
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            ui.destroy();
+        }
     });
 });

@@ -229,6 +229,7 @@ export class SimEditor {
      * @param {boolean} [options.labMode=false] - When true, filters coffees from consumable picker
      * @param {boolean} [options.skillingMode=false] - When true, shows skilling skills/loadouts/token upgrades
      * @param {boolean} [options.soloMode=false] - Initial state of the Solo checkbox (combat mode only)
+     * @param {function(): boolean} [options.openWithSelf] - Whether a load brings in only this character (combat only)
      * @param {Function} [options.onSoloModeChange] - Called with the new boolean whenever the
      *   Solo checkbox is toggled by hand, so the owner can persist it
      * @param {Function} [options.onRender] - Called after every full editor render, so the owner
@@ -255,6 +256,7 @@ export class SimEditor {
         labMode = false,
         skillingMode = false,
         soloMode = false,
+        openWithSelf,
         onSoloModeChange = null,
         onRender = null,
         onScenarioReplaced = null,
@@ -326,6 +328,11 @@ export class SimEditor {
         // simulates only the player whose tab is open here, leaving the loaded
         // roster, fetched loadouts and edits untouched underneath it.
         this._soloMode = Boolean(soloMode);
+        /** Reads the "Open with only you" setting; the lab and skilling editors pass none */
+        this._openWithSelf = typeof openWithSelf === 'function' ? openWithSelf : null;
+        // What the loaded roster was built as: 'self' (only this character, party hints quiet), 'party' (the
+        // game's party, or this character when there is none), null before anything has decided
+        this._partyMode = null;
         this._onSoloModeChange = onSoloModeChange;
         this._onRender = onRender;
         this._onScenarioReplaced = onScenarioReplaced;
@@ -788,11 +795,23 @@ export class SimEditor {
         const partyMoved =
             !this.labMode &&
             !this.skillingMode &&
+            !this.ignoresParty() &&
             this._partyKeyAtLoad !== null &&
             this._partySignature().key !== this._partyKeyAtLoad;
         if (!moved && !partyMoved) return false;
         this.renderEditor();
         return true;
+    }
+
+    /**
+     * Whether "Open with only you" is keeping the party out: the roster was built as only this character, or
+     * nothing is built yet and the setting is on. Turning the setting on or off does not change a roster
+     * already loaded.
+     * @returns {boolean}
+     */
+    ignoresParty() {
+        if (this.labMode || this.skillingMode) return false;
+        return this._partyMode === null ? Boolean(this._openWithSelf?.()) : this._partyMode === 'self';
     }
 
     getPlayerInfo() {
@@ -1092,8 +1111,9 @@ export class SimEditor {
      * @param {boolean} [options.reload=false] - This build puts the live character back in place of whatever was
      *   loaded (Fetch, Reset to Party): the owner is told through `onRosterReloaded`. A first load, and the
      *   automatic rebuild when a party member's profile arrives, are not reloads
+     * @param {boolean} [options.party=false] - Load the party whatever "Open with only you" says
      */
-    async initEditor({ restoreLoadout = true, onlyIf = null, reload = false } = {}) {
+    async initEditor({ restoreLoadout = true, onlyIf = null, reload = false, party = false } = {}) {
         const editorArea = this._editorEl;
         if (!editorArea) return;
 
@@ -1108,10 +1128,11 @@ export class SimEditor {
         // adopted while the build was out is newer than this build, which must
         // not overwrite it (a party-loadout fetch's resetToParty lands here).
         const scenario = this._scenarioToken;
+        const selfOnly = !party && this.ignoresParty();
 
         try {
             const { players, playerInfo, selfHrid, missingMembers, missingMemberIds, profileStatus } =
-                await buildAllPlayerDTOs();
+                await buildAllPlayerDTOs({ selfOnly });
             if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) {
                 // Left uninitialised on purpose: the next show()/initEditor
                 // builds the arriving character's own DTOs
@@ -1150,6 +1171,7 @@ export class SimEditor {
             this._externalNote = '';
             this._partyKeyAtLoad = this._partySignature().key;
             this._rosterFromPaste = false;
+            this._partyMode = selfOnly ? 'self' : 'party';
             this._editorInitialized = true;
             this._scenarioToken++;
             if (reload) this._notifyRosterReloaded();
@@ -2253,6 +2275,8 @@ export class SimEditor {
         this._forgetAppliedLoadouts();
         this._partyKeyAtLoad = this._partySignature().key;
         this._rosterFromPaste = false;
+        // With the setting on, asking for only yourself quiets the party hints again
+        this._partyMode = this._openWithSelf?.() ? 'self' : 'party';
         this._editorInitialized = true;
         this._scenarioToken++;
         this._notifyRosterReloaded();
@@ -2289,7 +2313,9 @@ export class SimEditor {
         const wasLoaded = this._editorInitialized;
         this._editorInitialized = false;
         const builtBefore = this._builtToken;
-        await this.initEditor({ restoreLoadout: false, reload: wasLoaded });
+        // Asked for: a later build (one abandoned by a newer scenario, say) still loads the party
+        this._partyMode = 'party';
+        await this.initEditor({ restoreLoadout: false, reload: wasLoaded, party: true });
         // A character switch or a newer scenario landing inside the build leaves the editor uninitialised, and a
         // reset to self or an import that landed mid-build must win: the scenario must still be the one this build made
         if (
@@ -2464,6 +2490,7 @@ export class SimEditor {
     reset() {
         this._unwatchProfiles();
         this._unwatchRestore();
+        this._partyMode = null;
         this._editorInitialized = false;
         this._editedDTOs = null;
         this._originalDTOs = null;
@@ -2655,6 +2682,7 @@ export class SimEditor {
         // Only where the game can View Loadout at all: a build without it gets no button
         const target =
             inParty &&
+            !this.ignoresParty() &&
             (!this._rosterFromPaste || this._pasteMatchesParty()) &&
             !this.labMode &&
             !this.skillingMode &&
@@ -2693,7 +2721,7 @@ export class SimEditor {
      * @returns {string} HTML for the note, or '' when there is nothing to say
      */
     _renderPartyNote() {
-        if (this.labMode || this.skillingMode) return '';
+        if (this.labMode || this.skillingMode || this.ignoresParty()) return '';
         const { key, count, source } = this._partySignature();
 
         if (this._partyKeyAtLoad !== null && key !== this._partyKeyAtLoad) {
@@ -2828,7 +2856,7 @@ export class SimEditor {
             this.renderEditor();
             return;
         }
-        await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent() });
+        await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent(), party: true });
     }
 
     /**
@@ -2891,7 +2919,7 @@ export class SimEditor {
                 /* a failed write is logged where it happens */
             }
             if (!stillCurrent()) return;
-            await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent() });
+            await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent(), party: true });
             if (!stillCurrent()) return;
             // Still missing: the write had not landed yet; give it one more beat
             await new Promise((resolve) => setTimeout(resolve, 100));

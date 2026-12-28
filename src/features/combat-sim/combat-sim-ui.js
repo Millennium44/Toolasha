@@ -2988,7 +2988,10 @@ export function applyPlanRatesToRows(rows, planZones, counts, minClearPercent = 
  */
 export async function currentGearFingerprint() {
     try {
-        const { players } = await buildAllPlayerDTOs();
+        // Signed over the same players a run would load, or "Open with only you" reads as changed gear in a party
+        const selfOnly =
+            combatSimUI._editor?.ignoresParty?.() ?? config.getSettingValue('combatSim_openWithSelf', false);
+        const { players } = await buildAllPlayerDTOs({ selfOnly });
         return gearFingerprint(players);
     } catch (error) {
         console.error('[CombatSimUI] Reading the current gear fingerprint failed:', error);
@@ -5155,6 +5158,7 @@ class CombatSimUI {
             labMode: false,
             soloMode: config.getSettingValue('combatSim_soloMode', false),
             onSoloModeChange: (value) => config.setSettingValue('combatSim_soloMode', value),
+            openWithSelf: () => config.getSettingValue('combatSim_openWithSelf', false),
             // The Solo zones + party dungeons mode is offered only with a party loaded
             onRender: () => {
                 this._updateSoloPartyOffer();
@@ -8814,7 +8818,7 @@ class CombatSimUI {
                 // run for whoever's tab a past result happened to leave selected.
                 this._activePlayerTab = resolved.selfHrid;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 this._playerInfo = result.playerInfo;
                 this._activePlayerTab = result.selfHrid;
@@ -9524,7 +9528,7 @@ class CombatSimUI {
                     soloNote = soloRunWarning(playerInfo[0]?.name, Object.keys(editedDTOs).length);
                 }
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 playerInfo = result.playerInfo;
                 trueSelfHrid = result.selfHrid;
@@ -9912,7 +9916,7 @@ class CombatSimUI {
                 // run for whoever's tab a past result happened to leave selected.
                 this._activePlayerTab = selectedHrid;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 this._playerInfo = result.playerInfo;
                 this._activePlayerTab = result.selfHrid;
@@ -15305,7 +15309,7 @@ class CombatSimUI {
                 skipped: roster.skipped,
             };
         }
-        const result = await buildAllPlayerDTOs();
+        const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
         const infos = result.playerInfo || [];
         const players = result.players || [];
         const names = players.map((dto, i) => infos.find((info) => info.hrid === dto.hrid)?.name || `Player ${i + 1}`);
@@ -16137,7 +16141,7 @@ class CombatSimUI {
                 playerDTOs = structuredClone(Object.values(editedDTOs));
                 selfHrid = this._editor.getSelfHrid() ?? null;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
@@ -16912,7 +16916,7 @@ class CombatSimUI {
                 playerDTOs = structuredClone(Object.values(editedDTOs));
                 selfHrid = this._editor.getSelfHrid() ?? null;
             } else {
-                const result = await buildAllPlayerDTOs();
+                const result = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
                 playerDTOs = result.players;
                 selfHrid = result.selfHrid ?? null;
             }
@@ -17462,7 +17466,7 @@ class CombatSimUI {
     async _loadTriggerParty(playerIndex) {
         const editedDTOs = this._editor?.getEditedDTOs();
         if (!editedDTOs) {
-            const built = await buildAllPlayerDTOs();
+            const built = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
             const players = built.players;
             return { simDTOs: players, liveDTOs: players, playerIndex, soloApplied: false, selfHrid: built.selfHrid };
         }
