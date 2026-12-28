@@ -460,7 +460,10 @@ function emptyEnding(scene, priced, notPriced) {
 function* compute(state, adapters, { horizonHours, pricings, filter, excluded, onProgress }) {
     const wanted = scheduled(state);
     const actionTypes = wanted.filter((actionType) => adapters.plans?.(actionType) ?? true);
-    const ending = expiringWithin(state, horizonHours);
+    // One on a scheduled skill the roadmap does not plan is in none of its figures
+    const ending = expiringWithin(state, horizonHours).filter(
+        (row) => !row.actionTypes || row.actionTypes.some((actionType) => actionTypes.includes(actionType))
+    );
     const result = {
         status: 'plan',
         horizonHours,
@@ -477,6 +480,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
         notCounted: [...(adapters.notCounted?.(state) || [])],
         ending,
         buffsTried: false,
+        buffsUntried: [],
         orders: { checked: false, choices: 0 },
     };
     if (isIronCow(state)) return { ...result, status: 'ironCow' };
@@ -550,6 +554,7 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     const lasting = walks.length;
     if (cuts.length) walks.push(...walks.map((walk) => ({ ...walk, world: variantOf(walk.world, { cuts }) })));
     result.buffsTried = cuts.length > 0;
+    result.buffsUntried = unknown;
     function* judgeAll() {
         const rows = [];
         for (const walk of walks) {
@@ -567,7 +572,9 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
 
     const gains = verdicts.map(({ plan, stay }) => plan.netWorth - stay.netWorth);
     const sellable = range(verdicts.map(({ plan, stay }) => plan.sellable - stay.sellable));
-    const clear = sellable.low > 0;
+    const ahead = sellable.low > 0;
+    // Without a buff whose effect cannot be worked out it may be worth nothing, and no walk says so
+    const clear = ahead && !unknown.length;
     const days = bandsOf(verdicts, horizonHours);
     const gain = {
         netWorth: range(gains),
@@ -630,7 +637,8 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     }
     let nextHeld = null;
     if (next) next.group = 'next';
-    else if (!clear) nextHeld = 'no-clear-gain';
+    else if (!ahead) nextHeld = 'no-clear-gain';
+    else if (!clear) nextHeld = 'buff-unknown';
     else if (steps[0].doubts.length) nextHeld = 'close-call';
     else if (!steps[0].paysBack) nextHeld = 'not-paid-back';
     else nextHeld = firstAlone ? 'prices-disagree' : 'not-alone';
@@ -760,7 +768,8 @@ export async function planBasis(
  * @param {number} [options.lookMs] - Between two looks at `inputs`
  * @returns {Promise<Object>} `status`, and what goes with it:
  *   - 'plan': `steps`, `gain`, `days`, `nextHeld` (what speaks against the first step when nothing is "next", or null)
- *   - 'no-clear-gain': the same, and in some walk the plan ends no better than carrying on, in coins and gear
+ *   - 'no-clear-gain': the same, and in some walk the plan ends no better than carrying on, in coins and gear, or a
+ *     running buff ends whose effect cannot be worked out (`buffsUntried`, and `nextHeld` 'buff-unknown' when that is all)
  *   - 'not-paid-back': no steps, because no room on offer earns back its price and nothing else is worth buying
  *   - 'nothing-worth-buying', 'nothing-to-buy' (no offers at all), 'purchases-unpriced', 'out-of-reach'
  *     (`outOfReach`: how many wait for coins, how many for a level)
@@ -773,6 +782,7 @@ export async function planBasis(
  *   On all but the last two also `basis` (see {@link planBasis}; null without `inputs`), `skills`, `wearFirst` (owned
  *   gear both lines put on first), `notPriced`, `notJudged` (gear only for skills whose income is unknown),
  *   `notPaidBack` (rooms left out: `{id, purchase, price, short}`), `buffsTried` (some walks have buffs ending),
+ *   `buffsUntried` (rows of `ending` that no walk could take off),
  *   `notCounted`, `ending` (counted buffs that end on the way), `orders.checked` (every order was walked) and `shortAt`
  *   (the hour a skill at a loss has used up the coins). Amounts are changes since the start. After `shortAt`, `gain`
  *   and `worth` go on counting what the skill at a loss would have lost, and `days` does not

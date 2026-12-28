@@ -42,6 +42,7 @@ const NEXT_HELD = {
     'no-clear-gain': 'In some of the cases tried the plan ends no better than carrying on.',
     'close-call': 'The first step is a close call.',
     'not-paid-back': 'The first step earns back its price at your prices, but not in every case tried.',
+    'buff-unknown': 'A running buff ends, and what the plan is worth without it could not be tried.',
     'not-alone': 'The first step pays only together with one after it.',
     'prices-disagree': 'Different prices put a different step first.',
 };
@@ -317,6 +318,18 @@ function ownedGearKey() {
         .sort()
         .join(',');
 }
+
+/** When a counted buff ends, as a clause after its name */
+function endOfBuff({ endsAt }) {
+    if (!known(endsAt)) return 'whose end is not stated';
+    const hours = (endsAt - Date.now()) / 3_600_000;
+    if (hours <= 0) return 'which has ended';
+    if (hours < 48) return `which ends in ${Math.max(1, Math.round(hours))} h`;
+    return `which ends in ${Math.round(hours / 24)} days`;
+}
+
+/** The buffs whose end was tried, when some of them could not be */
+const endingBuffs = ({ buffsUntried }) => (buffsUntried?.length ? 'the other running buffs' : 'the running buffs');
 
 /** What moves before a plan does: the buffs, and everything a price rests on */
 function fingerprint() {
@@ -921,13 +934,13 @@ class RoadmapView {
     }
 
     _drawHeadline(root, result, days, run) {
-        const { status, gain } = result;
+        const { status, gain, buffsUntried = [] } = result;
         const head = (text, color = GAME_COLORS.text) =>
             root.appendChild(line(text, { fontWeight: 'bold', fontSize: '13px', color, marginTop: '8px' }));
         const incomes = run.income?.high > run.income?.low;
         const tried =
             (incomes ? 'every set of prices and level of other income tried' : 'every set of prices tried') +
-            (result.buffsTried ? ', and with the running buffs ending' : '');
+            (result.buffsTried ? `, and with ${endingBuffs(result)} ending` : '');
         const rooms = () =>
             root.appendChild(
                 dim(`Leaving out what goes into house rooms, which cannot be sold: ${spread(gain.sellable, signed)}.`)
@@ -943,10 +956,20 @@ class RoadmapView {
         } else if (status === 'not-paid-back') {
             head(`Nothing on offer earns back its price in ${days} days. Carrying on is the plan.`);
         } else if (status === 'no-clear-gain') {
-            head(`No clear gain in ${days} days.`);
-            root.appendChild(
-                dim(`Against carrying on, the plan ends ${spread(gain.netWorth, signed)} across ${tried}.`)
-            );
+            const ends = `the plan ends ${spread(gain.netWorth, signed)}`;
+            if (gain.sellable.low > 0) {
+                // Ahead in all that was tried: only a buff that could not be tried speaks against it
+                head(`Against carrying on, ${ends} by day ${days}.`);
+                root.appendChild(dim(`At your prices ${signed(gain.netWorth.mid)}. Tried under ${tried}.`));
+            } else {
+                head(`No clear gain in ${days} days.`);
+                root.appendChild(dim(`Against carrying on, ${ends} across ${tried}.`));
+            }
+            for (const row of buffsUntried) {
+                root.appendChild(
+                    warn(`Counts ${row.what}, ${endOfBuff(row)}; what the plan is worth without it could not be tried.`)
+                );
+            }
             // A room counts at its cost there: without it the plan can end below
             if (spread(gain.sellable) !== spread(gain.netWorth)) rooms();
         } else if (status === 'out-of-reach') {
@@ -962,14 +985,7 @@ class RoadmapView {
 
     _drawBuffs(root, result) {
         for (const row of result.ending || []) {
-            let when = 'whose end is not stated';
-            if (known(row.endsAt)) {
-                const hours = (row.endsAt - Date.now()) / 3_600_000;
-                if (hours <= 0) when = 'which has ended';
-                else if (hours < 48) when = `which ends in ${Math.max(1, Math.round(hours))} h`;
-                else when = `which ends in ${Math.round(hours / 24)} days`;
-            }
-            root.appendChild(warn(`The figures count ${row.what}, ${when}: plan again after.`));
+            root.appendChild(warn(`The figures count ${row.what}, ${endOfBuff(row)}: plan again after.`));
         }
     }
 
@@ -1146,7 +1162,7 @@ class RoadmapView {
                 root.appendChild(dim('How often some of what would be bought trades was not measured.'));
             }
             const incomes = run.income?.high > run.income?.low ? ' Each also with less and more other income.' : '';
-            const buffs = result.buffsTried ? ' And each of those with the running buffs ending.' : '';
+            const buffs = result.buffsTried ? ` And each of those with ${endingBuffs(result)} ending.` : '';
             root.appendChild(
                 dim(
                     'Checked at three sets of prices: yours; buying at ask and selling at bid; sales 15% lower.' +

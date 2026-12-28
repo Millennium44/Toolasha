@@ -734,6 +734,74 @@ describe('every ending has its words', () => {
         expect(text()).not.toContain('could not be drawn');
     });
 
+    describe('a running buff whose effect cannot be worked out', () => {
+        const PROCESSING = '/buff_types/processing';
+        const COOKING = '/action_types/cooking';
+        const scroll = (hours, actionTypes, typeHrid = PROCESSING) => ({
+            what: typeHrid === PROCESSING ? 'Scroll Of Processing' : 'Scroll Of Efficiency',
+            endsAt: Date.now() + hours * 3_600_000,
+            actionTypes,
+            buffs: [{ typeHrid, flatBoost: 0.1 }],
+        });
+        const planWith = async (...expiring) => {
+            const { ambient, kits } = account();
+            world.state = account({
+                takenAt: Date.now(),
+                ambient: { ...ambient, expiring },
+                kits: { ...kits, [COOKING]: kits[MILKING] },
+                schedule: { shares: { [MILKING]: 0.9, [COOKING]: 0.1 } },
+            });
+            world.records[KEY] = record({ shares: { value: { [MILKING]: 0.9, [COOKING]: 0.1 }, at: 1 } });
+            if (!view) await open();
+            await plan();
+            expect(text()).not.toContain('could not be drawn');
+        };
+        const FIGURES = /[+-][\d.]+[KM] by day 30/;
+        const untried = 'what the plan is worth without it could not be tried';
+        const isGreen = () => {
+            expect(text()).toMatch(/By day 30 the plan ends \+[\d.]+M ahead of carrying on\./);
+            expect(text()).not.toContain(untried);
+            expect(text()).not.toContain('Scroll Of Processing');
+            expect(text()).not.toContain('effect cannot be worked out');
+            expect(container.querySelector(`[data-roadmap-step="gear:${NECK}"]`).style.borderLeft).toContain('#4ade80');
+        };
+        beforeEach(() => {
+            world.game = simple({ plans: (actionType) => actionType === MILKING });
+        });
+
+        test('on a planned skill: the figures stay, in no green and not as "ahead", and the buff is named', async () => {
+            await planWith(scroll(6, [MILKING]));
+            expect(text()).toMatch(FIGURES);
+            expect(text()).toContain(`Counts Scroll Of Processing, which ends in 6 h; ${untried}.`);
+            expect(text()).toContain(`Nothing yet. A running buff ends, and ${untried}.`);
+            expect(text()).not.toMatch(/ahead of carrying on|Ahead under|No clear gain/);
+            expect(greens()).toHaveLength(0);
+            // One whose effect is known is tried, and the sentence stays about the other
+            await planWith(scroll(6, [MILKING]), scroll(5, [MILKING], '/buff_types/efficiency'));
+            expect(text()).toContain('and with the other running buffs ending');
+            expect(text()).toContain(`Counts Scroll Of Processing, which ends in 6 h; ${untried}.`);
+            expect(text()).not.toContain('Counts Scroll Of Efficiency');
+            expect(greens()).toHaveLength(0);
+            // On every skill
+            await planWith(scroll(6, null));
+            expect(text()).toContain(`Counts Scroll Of Processing, which ends in 6 h; ${untried}.`);
+            expect(greens()).toHaveLength(0);
+        });
+
+        test('on a scheduled skill that is not planned: nothing changes', async () => {
+            await planWith(scroll(6, [COOKING]));
+            isGreen();
+        });
+
+        test('that outlasts the plan: nothing changes, and one that just does not is named', async () => {
+            await planWith(scroll(31 * 24, [MILKING]));
+            isGreen();
+            await planWith(scroll(29 * 24, [MILKING]));
+            expect(text()).toContain(`Counts Scroll Of Processing, which ends in 29 days; ${untried}.`);
+            expect(greens()).toHaveLength(0);
+        });
+    });
+
     test('a room that pays only at your prices: no clear gain, and what the plan is without it', async () => {
         world.pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
         world.state = account({ coins: 100 * M });

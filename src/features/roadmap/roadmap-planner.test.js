@@ -773,7 +773,10 @@ describe('what is held back', () => {
         expect((await plan(strong, { state: withBuffs(buff(0.14)) })).nextHeld).toBeNull();
         const odd = await plan(strong, { state: withBuffs(buff(0.14, '/buff_types/processing')) });
         expect(odd.steps[0].doubts).toEqual(['buff-unknown']);
-        expect(odd.nextHeld).toBe('close-call');
+        expect(odd).toMatchObject({ status: 'no-clear-gain', gain: { clear: false }, buffsTried: false });
+        expect(odd.gain.sellable.low).toBeGreaterThan(0);
+        expect(odd.buffsUntried.map(({ what }) => what)).toEqual(['Scroll']);
+        expect(odd.nextHeld).toBe('buff-unknown');
         // No buffs in the row: it cannot be taken off, so it is not passed over
         const bare = await plan(strong, { state: withBuffs({ ...buff(0), buffs: [] }) });
         expect(bare.steps[0].doubts).toEqual(['buff-unknown']);
