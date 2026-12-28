@@ -119,7 +119,7 @@ describe('a plan', () => {
         expect(result.days[15].carry.mid).toBeCloseTo((INCOME * HOURS) / 2, 0);
     });
 
-    test('purchases whose order makes no difference are "then", and the rest are "later"', async () => {
+    test('purchases whose order makes no difference are "then", and a sure one that is not is "inOrder"', async () => {
         const offers = [
             neck(3 * M),
             ears(3 * M),
@@ -131,7 +131,7 @@ describe('a plan', () => {
         const groups = Object.fromEntries(result.steps.map(({ id, group }) => [id, group]));
         expect(Object.values(groups).filter((group) => group === 'next')).toHaveLength(1);
         expect(Object.values(groups).filter((group) => group === 'then')).toHaveLength(2);
-        expect(groups['gear:gatherer_cape_refined']).toBe('later');
+        expect(groups['gear:gatherer_cape_refined']).toBe('inOrder');
     });
 
     test('more than seven choices are planned by the rules, and the result says so', async () => {

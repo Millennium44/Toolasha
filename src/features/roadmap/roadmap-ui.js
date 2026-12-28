@@ -990,7 +990,7 @@ class RoadmapView {
     }
 
     _drawSteps(root, result, days) {
-        const groups = { next: [], then: [], later: [] };
+        const groups = { next: [], then: [], inOrder: [], later: [] };
         for (const step of result.steps) (groups[step.group] || groups.later).push(step);
         const clear = result.status === 'plan';
         const rest = 'Compared, not advised';
@@ -1006,6 +1006,10 @@ class RoadmapView {
             root.appendChild(heading(clear ? 'Then, in any order' : `${rest}: any order`));
             root.appendChild(dim('At your prices their order changes the result by 1% at most.'));
             for (const step of groups.then) root.appendChild(this._step(step, result, days));
+        }
+        if (groups.inOrder.length) {
+            root.appendChild(heading('Then'));
+            for (const step of groups.inOrder) root.appendChild(this._step(step, result, days));
         }
         if (groups.later.length) {
             root.appendChild(heading(clear ? 'Later, if prices hold' : rest));

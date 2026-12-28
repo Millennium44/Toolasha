@@ -471,17 +471,18 @@ describe('a plan', () => {
             const found = {};
             let title = null;
             for (const node of container.querySelectorAll('*')) {
-                if (!node.children.length && ['Buy next', THEN, LATER].includes(node.textContent)) {
+                if (!node.children.length && ['Buy next', THEN, 'Then', LATER].includes(node.textContent)) {
                     title = node.textContent;
                     found[title] = [];
                 } else if (node.dataset.roadmapStep) found[title].push(node.dataset.roadmapStep);
             }
             return found;
         };
-        const planOf = async (offers, game = {}) => {
+        const planOf = async (offers, { coins = 200 * M, ...game } = {}) => {
             world.pricings = [{ id: 'player' }, { id: 'worse', saleCut: 0.15 }];
-            world.state = account({ coins: 200 * M });
+            world.state = account({ coins });
             world.game = gameOf({ offers, adds, ...game });
+            view?.destroy();
             await open();
             await plan();
             expect(text()).toMatch(/By day 30 the plan ends .* ahead of carrying on/);
@@ -507,9 +508,55 @@ describe('a plan', () => {
             expect(card('gear:boots')).not.toContain('Close call');
         });
 
+        test('one sure step alone stands under "Then", with no word on order or on prices holding', async () => {
+            const found = await planOf([neck(3 * M), piece('earrings'), ring]);
+            expect(found).toEqual({
+                'Buy next': [expect.any(String)],
+                Then: [expect.any(String)],
+                [LATER]: ['gear:ring'],
+            });
+            expect(card(found.Then[0])).not.toContain('Close call');
+            expect(text()).not.toContain('in any order');
+            expect(text()).not.toContain(note);
+            // And no "Later" when nothing can lose
+            expect(Object.keys(await planOf([neck(3 * M), piece('earrings')]))).toEqual(['Buy next', 'Then']);
+        });
+
+        test('sure steps whose order matters stand under "Then" in that order', async () => {
+            // One after the other is saved for: what earns the most for its price comes first
+            const dear = (slot, coins) => gearPurchase(slot, slot, coins * M);
+            const offers = [dear('charm', 120), dear('earrings', 60), neck(3 * M), ring];
+            const found = await planOf(offers, {
+                adds: { [NECK]: 0.5, earrings: 0.6, charm: 0.5, ring: 0.002 },
+                sells: { earrings: 58 * M, charm: 116 * M, ring: 10 * M },
+                coins: 3 * M,
+            });
+            expect(found['Buy next']).toEqual([`gear:${NECK}`]);
+            expect(found[THEN]).toBeUndefined();
+            expect(found.Then).toEqual(['gear:earrings', 'gear:charm']);
+            expect(found[LATER]).toEqual(['gear:ring']);
+            expect(text()).not.toContain(note);
+        });
+
+        test('a sure one that has to come after a close one stays behind it', async () => {
+            // The cheap ring is worn until the dear one can be paid for. Bought after it, it would never be worn
+            const cheap = gearPurchase('ring', 'ring', 3 * M);
+            const better = gearPurchase('ring_of_gathering', 'ring', 60 * M, {
+                replaces: [{ itemHrid: '/items/ring', enhancementLevel: 0, sellPrice: 2.9 * M }],
+            });
+            const found = await planOf([neck(3 * M), cheap, better], {
+                adds: { [NECK]: 0.2, ring: 0.007, ring_of_gathering: 0.3 },
+                sells: { ring: 2.9 * M, ring_of_gathering: 55 * M },
+                coins: 6 * M,
+            });
+            expect(card('gear:ring')).toContain('Close call');
+            expect(card('gear:ring_of_gathering')).not.toContain('Close call');
+            expect(found[LATER]).toEqual(['gear:ring', 'gear:ring_of_gathering']);
+        });
+
         test('with nothing left in it, its heading and its note go', async () => {
             const found = await planOf([neck(3 * M), ring, boots]);
-            expect(found[THEN]).toBeUndefined();
+            expect(Object.keys(found)).toEqual(['Buy next', LATER]);
             expect(found[LATER]).toEqual(['gear:ring', 'gear:boots']);
             expect(text()).not.toContain(note);
         });

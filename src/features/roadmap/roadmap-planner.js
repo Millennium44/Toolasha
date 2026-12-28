@@ -11,9 +11,10 @@
  * - `next`: one purchase, the first in the plan that nothing speaks against: it earns back what it costs in every walk,
  *   in the plan and bought alone, and comes first (or within 1% of first) under every set of prices. None when the
  *   whole plan is not ahead in every walk
- * - `then`: purchases that earn back what they cost in every walk, and whose order among themselves moves the gain by 1%
- *   at most, at the player's own prices. One that depends on a purchase that may lose is not among them
- * - `later`: the rest, if prices hold
+ * - `then`: purchases that earn back what they cost in every walk, also ahead of all that may lose, and whose order among
+ *   themselves moves the gain by 1% at most, at the player's own prices
+ * - `inOrder`: the same, but best bought in the order given, or one alone. Only in a plan that is ahead in every walk
+ * - `later`: what may lose, and what has to come after one of those
  *
  * An end is compared with an end under the same prices. Two bands that overlap on the chart can still be a clear gain,
  * because a week of low prices lowers both.
@@ -30,7 +31,7 @@
  * @typedef {Object} RoadmapStep
  * @property {string} id
  * @property {Purchase} purchase - At the player's own prices
- * @property {'next'|'then'|'later'} group
+ * @property {'next'|'then'|'inOrder'|'later'} group
  * @property {Range} netCost - After what is held and what the old piece sells for
  * @property {Range} day - Days from now; `high` null when it is never reached under some prices
  * @property {Range} worth - Net worth lost by leaving it out
@@ -238,22 +239,61 @@ function* ordersOf(rows) {
 }
 
 /**
+ * The sure steps that can be bought ahead of every one that may lose, in their own order. One that depends on a step
+ * that may lose, pays only after it, or ahead of it would cost the plan more than 1% of its gain in some walk, is not
+ * among them.
+ * @param {Array<Object>} walks - Scenes; the player's own prices first
+ * @param {Object[]} order
+ * @param {Array<Object>} verdicts - Of `order`, one a walk
+ * @param {Object[]} lead - Bought before them
+ * @param {Set<string>} sure - Ids that earn back their price in every walk
+ */
+function* aheadOfClose(walks, order, verdicts, lead, sure) {
+    function* holds(ahead, rows) {
+        for (const [i, { world, start, byId }] of walks.entries()) {
+            const { plan, stay, run: was } = verdicts[i];
+            const priced = rows.map(({ id }) => byId.get(id)).filter(Boolean);
+            const run = yield* walkOrder(world, start, priced);
+            const value = valueOf(run, start).sellable;
+            if (run.bought.length < was.bought.length) return false;
+            if (value < plan.sellable - TIE * Math.max(0, plan.sellable - stay.sellable)) return false;
+            for (const { id } of ahead) {
+                const others = priced.filter((row) => row.id !== id);
+                if (!(value > valueOf(yield* walkOrder(world, start, others), start).sellable)) return false;
+            }
+        }
+        return true;
+    }
+
+    let ahead = lead;
+    for (const purchase of order) {
+        if (!sure.has(purchase.id) || ahead.includes(purchase)) continue;
+        const needs = order.find(({ id }) => id === purchase.after);
+        if (needs && !ahead.includes(needs)) continue;
+        const tried = [...ahead, purchase];
+        const rows = [...tried, ...order.filter((row) => !tried.includes(row))];
+        if (rows.every((row, i) => row === order[i]) || (yield* holds(tried, rows))) ahead = tried;
+    }
+    return ahead.slice(lead.length);
+}
+
+/**
  * The steps, from the front of what is left, that can be bought in any order: at these prices no order of them costs
  * more than 1% of the gain. The ones not `sure` stay behind them.
  * @param {Object} scene
  * @param {Object[]} order
  * @param {number} first - How many of `order` are bought before them
- * @param {Set<string>} sure - Ids that may be among them
+ * @param {Object[]} sure - Those that may be among them
  */
 function* anyOrder(scene, order, first, sure) {
     const lead = order.slice(0, first);
     const rest = order.slice(first);
-    const value = yield* orderValue(scene, order);
+    const value = yield* orderValue(scene, scene.order);
     const least = value - TIE * (value - (yield* orderValue(scene, [])));
     let group = [];
     for (const purchase of rest) {
         if (group.length === TIE_GROUP) break;
-        if (!sure.has(purchase.id)) continue;
+        if (!sure.includes(purchase)) continue;
         const tried = [...group, purchase];
         const others = rest.filter((row) => !tried.includes(row));
         let holds = true;
@@ -650,15 +690,16 @@ function* compute(state, adapters, { horizonHours, pricings, filter, excluded, o
     else if (!steps[0].paysBack) nextHeld = 'not-paid-back';
     else nextHeld = firstAlone ? 'prices-disagree' : 'not-alone';
     const lead = main.order.filter(({ id }) => id === next?.id);
-    // Only what gains in every walk, and waits for nothing that may not
-    const sure = new Set();
-    for (const { id, purchase, paysBack } of steps) {
-        const waits = steps.some((step) => step.id === purchase.after);
-        if (paysBack && (!waits || sure.has(purchase.after))) sure.add(id);
+    // Only what gains in every walk, and still does when nothing that may lose is bought before it
+    const pays = new Set(steps.filter(({ paysBack }) => paysBack).map(({ id }) => id));
+    const sure = yield* aheadOfClose(walks, main.order, verdicts, lead, pays);
+    const late = main.order.filter((row) => !lead.includes(row) && !sure.includes(row));
+    const free = yield* anyOrder(main, [...lead, ...sure, ...late], lead.length, sure);
+    for (const row of sure) {
+        const step = steps.find(({ id }) => id === row.id);
+        if (free.includes(row)) step.group = 'then';
+        else if (clear) step.group = 'inOrder';
     }
-    const inOrder = [...lead, ...main.order.filter(({ id }) => id !== next?.id)];
-    const free = yield* anyOrder(main, inOrder, lead.length, sure);
-    for (const { id } of free) steps.find((step) => step.id === id).group = 'then';
 
     return {
         ...result,
