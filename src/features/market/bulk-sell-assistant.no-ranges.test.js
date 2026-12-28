@@ -396,12 +396,13 @@ describe('Bulk Sell while the price ranges are off', () => {
 
         describe('in the form', () => {
             /** The game's listing form: the price is text until clicked, and Enter is what makes a draft the price */
-            const gameForm = (kind = 'Sell Listing') => {
+            const gameForm = (kind = 'Sell Listing', { best = 3, level = null, short = false } = {}) => {
                 const modal = document.createElement('div');
                 modal.className = 'Modal_modalContainer__1';
                 modal.innerHTML = `<div class="MarketplacePanel_header__1">${kind}</div>
                     <div class="Item_itemContainer__1"><svg><use href="/s.svg#cheese"></use></svg></div>
-                    <div>Best Sell Offer: <span class="MarketplacePanel_bestPrice__1">3</span></div>
+                    ${level === null ? '' : `<div><div>Enhancement Level</div><div><input type="text" value="${level}"></div></div>`}
+                    <div>Best Sell Offer: <span class="MarketplacePanel_bestPrice__1">${best}</span></div>
                     <div class="MarketplacePanel_inputContainer__1"><div class="MarketplacePanel_quantityInputs__1"><input value="1"></div></div>
                     <div class="MarketplacePanel_inputContainer__1"><div class="MarketplacePanel_priceInputs__1">
                         <div class="MarketplacePanel_buttonContainer__1"><button>-</button></div>
@@ -410,9 +411,11 @@ describe('Bulk Sell while the price ranges are off', () => {
                     </div></div>
                     <button class="Button_sell__1">Post Sell Listing</button>`;
                 const cell = modal.querySelector('.MarketplacePanel_input__1');
-                const form = { modal, price: 3, sold: [] };
+                const form = { modal, price: best, sold: [] };
                 const draw = () => {
-                    cell.innerHTML = `<div class="MarketplacePanel_priceDisplay__1">${form.price}</div>`;
+                    // The sleeping control abbreviates the price; only the woken input has it exactly
+                    const text = short ? `${(form.price / 1e6).toFixed(2)}M` : form.price;
+                    cell.innerHTML = `<div class="MarketplacePanel_priceDisplay__1">${text}</div>`;
                     cell.firstChild.addEventListener('click', () => {
                         cell.innerHTML = `<input value="${form.price}">`;
                     });
@@ -425,7 +428,7 @@ describe('Bulk Sell while the price ranges are off', () => {
                     draw();
                 });
                 modal.querySelector('.MarketplacePanel_bestPrice__1').addEventListener('click', () => {
-                    form.price = 3;
+                    form.price = best;
                     draw();
                 });
                 modal
@@ -436,6 +439,11 @@ describe('Bulk Sell while the price ranges are off', () => {
                             form.price,
                         ])
                     );
+                // The game's own step button
+                modal.querySelector('.MarketplacePanel_buttonContainer__1 button').addEventListener('click', () => {
+                    form.price = nextPriceDown(form.price);
+                    draw();
+                });
                 draw();
                 document.body.appendChild(modal);
                 return form;
@@ -624,6 +632,256 @@ describe('Bulk Sell while the price ranges are off', () => {
                 autoFillPrice.handleOrderModal(form.modal);
                 await vi.advanceTimersByTimeAsync(1500);
                 expect(form.price).toBe(price);
+            });
+
+            describe('the form posts what the strip says, or nothing', () => {
+                /** The step decided on one book, with its form opening when the game's newest offer is `best` */
+                const start = async (rows, { count = 25, level = 0, best, short, later } = {}) => {
+                    bulkSell.current = { itemHrid: CHEESE, enhancementLevel: level, count, name: 'Cheese' };
+                    const decided = book(rows.asks, rows.bids ?? []);
+                    const orderBooks = [];
+                    orderBooks[level] = decided;
+                    game.lastBooks = { marketItemOrderBooks: { itemHrid: CHEESE, orderBooks } };
+                    bulkSell._decideAndOpen(decided);
+                    await vi.advanceTimersByTimeAsync(0);
+                    if (later) orderBooks[level] = book(later, rows.bids ?? []);
+                    const form = gameForm('Sell Listing', {
+                        best: best ?? (later ?? rows.asks)[0][0],
+                        level: level || null,
+                        short,
+                    });
+                    autoFillPrice.handleOrderModal(form.modal);
+                    bulkSell._onModal(form.modal);
+                    return form;
+                };
+                const settle = () => vi.advanceTimersByTimeAsync(1500);
+                const type = async (form, price) => {
+                    form.modal.querySelector('.MarketplacePanel_priceDisplay__1').click();
+                    const input = form.modal.querySelector('.MarketplacePanel_priceInputs__1 input');
+                    input.value = String(price);
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                    await settle();
+                    form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '25';
+                };
+                const useButton = () => {
+                    const box = document.createElement('div');
+                    bulkSell._renderOverrideButton(box);
+                    return box.querySelector('button');
+                };
+                const vendorPays = (price, checked = true) => {
+                    settings.market_bulkSellVendorCheck = checked;
+                    game.details = { [CHEESE]: { sellPrice: price } };
+                };
+
+                beforeEach(() => {
+                    settings.market_skipLowSellOffers = false;
+                    arrive(buildOrderBooksNoRanges());
+                });
+
+                test.each([
+                    [1, true, 0],
+                    [400, true, 0],
+                    [400, false, 0],
+                    [400, true, 5],
+                ])(
+                    'an ask of %i under the vendor’s 500 (check %s, +%i) is never posted',
+                    async (ask, checked, level) => {
+                        vendorPays(500, checked);
+                        const form = await start({ asks: [[ask, 1]] }, { level });
+                        await settle();
+                        expect(bulkSell._statusParts()).toMatchObject({
+                            headline: '⚠ Cheese: the lowest sell offer is below what the vendor pays',
+                            detail: expect.stringContaining('Type a price in the form, or press Skip.'),
+                            urgent: true,
+                        });
+                        await confirm();
+                        await settle();
+                        await confirm();
+                        expect(form.sold).toEqual([]);
+                        expect(bulkSell.confirmNote).toContain(
+                            'below what the vendor pays; type a price in the form, or Skip'
+                        );
+                        await type(form, 900);
+                        await confirm();
+                        expect(form.sold).toEqual([[25, 900]]);
+                    }
+                );
+
+                test('undercut never steps onto a refused bid: strip, form and sale are all the ask', async () => {
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    const form = await start({ asks: [[3, 1]], bids: [[2, 100000]] });
+                    await settle();
+                    expect(bulkSell._statusParts().headline).toMatch(/List 25× Cheese @ 3$/);
+                    expect(form.price).toBe(3);
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 3]]);
+                });
+
+                test('a crossed book: an ask under a refused bid is posted only as a typed price', async () => {
+                    const form = await start({ asks: [[3, 3]], bids: [[5, 100]] });
+                    await settle();
+                    await confirm();
+                    expect(form.sold).toEqual([]);
+                    expect(bulkSell.confirmNote).toContain('at or under a buy offer far below the usual price');
+                });
+
+                test('a bid arriving over the price before the press stops it', async () => {
+                    const form = await start({ asks: [[400, 3]], bids: [[2, 100]] });
+                    await settle();
+                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[900, 1]], [[450, 100]]);
+                    await confirm();
+                    expect(form.sold).toEqual([]);
+                    expect(bulkSell.confirmNote).toContain('a buy offer of 450');
+                });
+
+                test.each([
+                    ['match', 990],
+                    ['undercut', 988],
+                ])(
+                    'a bait arriving before the form opens (%s): nothing but the strip’s price',
+                    async (strategy, price) => {
+                        settings.market_autoFillSellStrategy = strategy;
+                        const form = await start(
+                            { asks: [[990, 10]] },
+                            {
+                                later: [
+                                    [3, 1],
+                                    [990, 10],
+                                ],
+                            }
+                        );
+                        await vi.advanceTimersByTimeAsync(130);
+                        await confirm();
+                        expect(form.sold).toEqual([]);
+                        await settle();
+                        expect(form.price).toBe(price);
+                        expect(bulkSell._statusParts().headline).toMatch(new RegExp(`@ ${price}$`));
+                        await confirm();
+                        expect(form.sold).toEqual([[25, price]]);
+                    }
+                );
+
+                test('match, skipping, a bait above a group that drops before the form opens', async () => {
+                    settings.market_skipLowSellOffers = true;
+                    const group = [
+                        [400, 1],
+                        [401, 1],
+                        [402, 1],
+                        [403, 1],
+                        [404, 1],
+                    ];
+                    const form = await start({ asks: [[1, 1], ...group] }, { later: [[3, 1], ...group] });
+                    await settle();
+                    expect(form.price).toBe(400);
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 400]]);
+                });
+
+                test('Confirm straight after "Use N" posts nothing old, then posts N', async () => {
+                    settings.market_skipLowSellOffers = true;
+                    const form = await start({
+                        asks: [
+                            [3, 1],
+                            [990, 10],
+                        ],
+                    });
+                    await settle();
+                    useButton().click();
+                    await confirm();
+                    expect(form.sold).toEqual([]);
+                    await settle();
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 3]]);
+                });
+
+                test('price auto-fill arriving after the override, on a newer book, is written over', async () => {
+                    settings.market_skipLowSellOffers = true;
+                    cheese(25);
+                    const decided = book(
+                        [
+                            [3, 1],
+                            [990, 10],
+                        ],
+                        []
+                    );
+                    game.lastBooks = { marketItemOrderBooks: { itemHrid: CHEESE, orderBooks: [decided] } };
+                    bulkSell._decideAndOpen(decided);
+                    await vi.advanceTimersByTimeAsync(0);
+                    const form = gameForm('Sell Listing', { best: 1 });
+                    bulkSell._onModal(form.modal);
+                    await settle();
+                    useButton().click();
+                    await vi.advanceTimersByTimeAsync(100);
+                    autoFillPrice.handleOrderModal(form.modal);
+                    await settle();
+                    expect(form.price).toBe(3);
+                });
+
+                test('Stop leaves an open form the player’s own, with its button', async () => {
+                    settings.market_skipLowSellOffers = true;
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    const form = await start({
+                        asks: [
+                            [300, 1],
+                            [990, 10],
+                        ],
+                    });
+                    await settle();
+                    bulkSell._clearTransient();
+                    bulkSell.state = 'idle';
+                    await settle();
+                    expect(form.modal.dataset.mwiBulkSell).toBeUndefined();
+                    expect(form.modal.querySelector('.mwi-sell-price-note button')?.textContent).toBe('Use 299');
+                });
+
+                test('the setting switched on mid step waits for the next step', async () => {
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    const form = await start({
+                        asks: [
+                            [300, 3],
+                            [990, 10],
+                        ],
+                    });
+                    await vi.advanceTimersByTimeAsync(10);
+                    settings.market_skipLowSellOffers = true;
+                    await settle();
+                    expect(bulkSell._statusParts().headline).toMatch(/@ 299$/);
+                    expect(form.price).toBe(299);
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 299]]);
+                });
+
+                test('a price the form draws abbreviated is still posted', async () => {
+                    const form = await start({ asks: [[4_032_000, 3]] }, { short: true });
+                    await settle();
+                    await confirm();
+                    expect(form.sold).toEqual([[25, 4_032_000]]);
+                });
+
+                test.each([
+                    ['an ordinary book', [[1000, 10]], [[950, 1]], 0],
+                    ['a crossed book', [[1000, 10]], [[1100, 1]], 0],
+                    ['a low ask under the vendor’s pay', [[950, 10]], [[940, 5]], 0],
+                    ['an enhanced item', [[1000, 10]], [], 5],
+                ])('ranges on, %s: nothing is held or refused', async (_label, asks, bids, level) => {
+                    vendorPays(5000, false);
+                    settings.market_skipLowSellOffers = true;
+                    settings.market_autoFillSellStrategy = 'undercut';
+                    arrive(buildOrderBooksUpdated());
+                    bulkSell.current = { itemHrid: CHEESE, enhancementLevel: level, count: 3, name: 'Cheese' };
+                    const before = bulkSell._evaluateBook(book(asks, bids)).decision;
+                    const form = await start({ asks, bids }, { level, count: 3 });
+                    arrive(buildOrderBooksUpdated());
+                    await settle();
+                    expect(bulkSell.decision.price).toBe(before.price);
+                    expect(bulkSell.decision).not.toHaveProperty('exact');
+                    expect(bulkSell.decision).not.toHaveProperty('blocked');
+                    form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '3';
+                    await confirm();
+                    expect(form.price).toBe(nextPriceDown(asks[0][0]));
+                    expect(form.sold).toEqual([[3, form.price]]);
+                });
             });
 
             test('an insta-sell that falls back to a listing goes in at the same price', async () => {

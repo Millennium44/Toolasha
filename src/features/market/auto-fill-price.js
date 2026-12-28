@@ -144,7 +144,8 @@ function overridden(modal) {
 function pastLowAsk(modal) {
     const form = formBook(modal);
     const strategy = listingAutoFillStrategy('sell');
-    if (!form || strategy === 'match' || overridden(modal)) return null;
+    // A form Bulk Sell opened is priced by its step, decided before the form was: nothing here is to differ from it
+    if (!form || strategy === 'match' || modal.dataset.mwiBulkSell || overridden(modal)) return null;
     return listingPastLowAsk(form.book, form.itemHrid, form.level, strategy === 'undercut');
 }
 
@@ -372,8 +373,7 @@ class AutoFillPrice {
         const line = existing ? note.firstChild : note.appendChild(document.createElement('span'));
         const text = `⚠ ${warning.charAt(0).toUpperCase()}${warning.slice(1)}.`;
         if (line.textContent !== text) line.textContent = text;
-        // A form Bulk Sell opened has its button on the strip, beside its own warning
-        this.refreshOverrideButton(note, modal, skipped && !modal.dataset.mwiBulkSell ? unskippedPrice(modal) : null);
+        this.refreshOverrideButton(note, modal, skipped ? unskippedPrice(modal) : null);
         if (existing) return;
         note.className = SELL_NOTE_CLASS;
         // Zero width with a full-width minimum: a long line wraps instead of widening the dialog
@@ -444,8 +444,9 @@ class AutoFillPrice {
 
     /**
      * With the skip setting on, set a sell form's price past a lowest sell offer too far below the usual price to
-     * follow: beside the next offer that is not, or at the usual price (see `listingPastLowAsk`). Not for a player whose fill setting asks for
-     * exactly the lowest offer, who keeps it with the note, and never over a price the player set.
+     * follow: beside the next offer that is not, or at the usual price (see `listingPastLowAsk`). Not for a player
+     * whose fill setting asks for exactly the lowest offer, who keeps it with the note, and never over a price the
+     * player set.
      * @param {HTMLElement} modal - Modal container element
      * @returns {boolean} Whether the lowest offer is one to pass over, so nothing is to step from it
      */
