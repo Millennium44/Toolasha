@@ -911,7 +911,8 @@ export class SimEditor {
      */
     _dropdownLoadoutId() {
         if (this._loadoutAppliedNames) return this._loadoutAppliedIds?.[this._activeEditPlayer] || '';
-        return this._selectedLoadoutId || '';
+        // Resets clear the name only: an id left behind marked the old loadout over current gear
+        return this._selectedLoadoutName ? this._selectedLoadoutId || '' : '';
     }
 
     /**

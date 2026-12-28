@@ -1250,6 +1250,21 @@ describe('the loadout selection is remembered', () => {
         expect(shown[0].dataset.snapshotId).toBe('11');
     });
 
+    test('Reset to Me after a dropdown pick shows Current Gear, not the loadout picked before', async () => {
+        bridge.snapshots = [{ id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' }];
+        const { el, editor } = await openEditor();
+        const select = el.querySelector('#mwi-csim-loadout-select');
+        select.value = 'Tank';
+        select.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+        expect(editor.getLoadoutIdFor('player1')).toBe('10');
+
+        el.querySelector('[data-reset-players="self"]').click();
+
+        const shown = el.querySelectorAll('#mwi-csim-loadout-select option[selected]');
+        expect([...shown].map((option) => option.value)).toEqual(['']);
+    });
+
     test("only the player's own tab keeps worn gear in a loadout's blank slots", async () => {
         const tank = { id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' };
         bridge.snapshots = [tank];
