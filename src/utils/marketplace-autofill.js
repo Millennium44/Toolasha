@@ -294,6 +294,11 @@ function priceInInput(input) {
  * @returns {number} The level; 0 when the modal has no enhancement field
  */
 function modalEnhancementLevel(modal) {
+    return readEnhancementLevel(modal) ?? 0;
+}
+
+/** The level a modal shows, or null when it has no level field that can be read */
+function readEnhancementLevel(modal) {
     const inputs = Array.from(modal?.querySelectorAll?.('input') || []);
     for (let depth = 0; depth < 4; depth++) {
         for (const input of inputs) {
@@ -302,11 +307,12 @@ function modalEnhancementLevel(modal) {
             if (!parent) continue;
             const text = parent.textContent || '';
             if (text.includes('Enhancement Level') && !text.includes('Quantity')) {
-                return parseInt(String(input.value).replace(/[^0-9-]/g, ''), 10) || 0;
+                const level = parseInt(String(input.value).replace(/[^0-9-]/g, ''), 10);
+                return Number.isFinite(level) ? level : null;
             }
         }
     }
-    return 0;
+    return null;
 }
 
 /**
@@ -550,6 +556,7 @@ export function createAutofillManager(observerId) {
     let activeQuantity = null;
     let pendingCalculation = null;
     let armedItemHrid = null;
+    let armedLevel = null;
     let observerUnregister = null;
     const self = {};
 
@@ -562,6 +569,7 @@ export function createAutofillManager(observerId) {
         activeQuantity = null;
         pendingCalculation = null;
         armedItemHrid = null;
+        armedLevel = null;
         releaseIntent();
     };
 
@@ -579,6 +587,7 @@ export function createAutofillManager(observerId) {
             activeQuantity = quantity;
             pendingCalculation = null;
             armedItemHrid = itemHrid;
+            armedLevel = null;
             latestIntentOwner = self;
         },
 
@@ -594,8 +603,11 @@ export function createAutofillManager(observerId) {
          * @param {Function} fn - Function returning the current quantity to fill
          * @param {Object} [options] - Options
          * @param {string} [options.itemHrid] - Arm for this item only; see `setQuantity`
+         * @param {number} [options.enhancementLevel] - Arm for this level only: a form showing another level is
+         *   left alone. A form whose level cannot be read, and an arming with no level, fill as before
          */
-        setPendingCalculation(fn, { itemHrid = null } = {}) {
+        setPendingCalculation(fn, { itemHrid = null, enhancementLevel = null } = {}) {
+            armedLevel = enhancementLevel;
             pendingCalculation = fn;
             activeQuantity = null;
             armedItemHrid = itemHrid;
@@ -607,6 +619,14 @@ export function createAutofillManager(observerId) {
          */
         clearQuantity() {
             forget();
+        },
+
+        /**
+         * Cancel a lazy arming only while it is still the one standing
+         * @param {Function} fn - The function `setPendingCalculation` was given
+         */
+        clearPending(fn) {
+            if (pendingCalculation === fn) forget();
         },
 
         /**
@@ -649,6 +669,12 @@ export function createAutofillManager(observerId) {
                         forget();
                         return false;
                     }
+                }
+
+                // The same item at another level is another purchase. The arming stays for its own form
+                if (armedLevel !== null) {
+                    const level = readEnhancementLevel(modal);
+                    if (level !== null && level !== armedLevel) return false;
                 }
 
                 const filled = handleBuyModal(

@@ -2425,7 +2425,7 @@ export const settingsGroups = {
                 help:
                     'Consumables Buy links and the Missing Mats Next button open the recommended form (Buy Now or ' +
                     'New Buy Listing), amount filled in. Nothing is bought until you confirm. The Buy all ' +
-                    "walk's Buy button needs this on and is unavailable for Iron Cow. Off, they only open the item.",
+                    "walk's Buy button needs this and is off for Iron Cow. Off, Next only selects it, with the amount set.",
             },
             market_bulkSellVendorCheck: {
                 id: 'market_bulkSellVendorCheck',

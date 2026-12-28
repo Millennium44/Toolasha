@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     toasts: [],
     confirms: 0,
     onMessage: null,
+    modalWatchers: {},
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
@@ -49,28 +50,48 @@ vi.mock('../../core/config.js', () => ({
         onSettingChange: () => () => {},
     },
 }));
-vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (id, className, handler) => {
+            state.modalWatchers[id] = handler;
+            return () => delete state.modalWatchers[id];
+        },
+    },
+}));
 vi.mock('../../core/websocket.js', () => ({
     default: {
+        onSocketEvent: () => {},
         on: (type, handler) => {
             state.onMessage = handler;
         },
         off: () => {},
     },
 }));
-vi.mock('../../utils/marketplace-autofill.js', () => ({
-    createAutofillManager: () => ({
-        initialize: () => {},
-        cleanup: () => {},
-        setPendingCalculation: (fn, { itemHrid }) => {
-            state.armed = { fn, itemHrid };
+// The real autofill manager, watched: what it was last armed with is what the tests read
+vi.mock('../../utils/marketplace-autofill.js', async (importOriginal) => {
+    const real = await importOriginal();
+    return {
+        ...real,
+        createAutofillManager: (id) => {
+            const manager = real.createAutofillManager(id);
+            return {
+                ...manager,
+                setPendingCalculation: (fn, options) => {
+                    state.armed = { fn, ...options };
+                    manager.setPendingCalculation(fn, options);
+                },
+                clearQuantity: () => {
+                    state.armed = null;
+                    manager.clearQuantity();
+                },
+                clearPending: (fn) => {
+                    if (state.armed?.fn === fn) state.armed = null;
+                    manager.clearPending(fn);
+                },
+            };
         },
-        clearQuantity: () => {
-            state.armed = null;
-        },
-    }),
-    findQuantityInput: () => null,
-}));
+    };
+});
 vi.mock('../../utils/action-panel-helper.js', () => ({
     findActionInput: () => null,
     attachInputListeners: () => {},
@@ -116,7 +137,8 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     release: async () => true,
 }));
 
-const { openMaterialsList } = await import('./missing-materials-button.js');
+const { default: missingMaterials, openMaterialsList } = await import('./missing-materials-button.js');
+const { default: realShortcuts } = await import('../market/marketplace-shortcuts.js');
 
 const ESSENCE = '/items/alchemy_essence';
 const CHEESE = '/items/cheese';
@@ -587,5 +609,213 @@ describe('Next on the missing-material tabs', () => {
         await open();
         const css = [...document.querySelectorAll('style')].map((el) => el.textContent).join('');
         expect(css).toContain('html[data-mwi-walk-buying] [data-mwi-next-item] { display: none !important; }');
+    });
+});
+
+/** A buy form as the game draws one for an item at a level, handed to the autofill's observer */
+function handOpenForm(itemHrid, level) {
+    const modal = document.createElement('div');
+    modal.className = 'Modal_modalContainer__f';
+    modal.getClientRects = () => [{}];
+    const slug = itemHrid.split('/').pop();
+    const field = level === null ? '' : `<div>Enhancement Level<input type="text" data-level value="${level}"></div>`;
+    modal.innerHTML =
+        '<div class="MarketplacePanel_header__x">Buy Listing</div>' +
+        `<div class="Item_itemContainer__x"><svg><use href="items_sprite.svg#${slug}"></use></svg></div>` +
+        `${field}<div class="MarketplacePanel_quantityInputs__x">Quantity<input type="text" data-qty value="1"></div>`;
+    document.body.appendChild(modal);
+    Object.values(state.modalWatchers).forEach((watch) => watch(modal));
+    const quantity = modal.querySelector('[data-qty]').value;
+    modal.remove();
+    return quantity;
+}
+
+describe('the armed amount is for one item at one level', () => {
+    beforeEach(() => {
+        missingMaterials.initialize();
+    });
+    afterEach(() => {
+        missingMaterials.cleanup();
+    });
+
+    test('a +10 amount is not typed into a +0 form, and a +0 one not into a +10 form', async () => {
+        await open([
+            { itemHrid: SHIELD, count: 3 },
+            { itemHrid: SHIELD, count: 2, enhancementLevel: 10 },
+        ]);
+        tabFor(SHIELD, 10).click();
+        expect(handOpenForm(SHIELD, 0)).toBe('1');
+        // The arming stands: the right form still gets it
+        expect(handOpenForm(SHIELD, 10)).toBe('2');
+        tabFor(SHIELD).click();
+        expect(handOpenForm(SHIELD, 10)).toBe('1');
+        expect(handOpenForm(SHIELD, 0)).toBe('3');
+        // A form with no level to read is filled as it always was
+        expect(handOpenForm(SHIELD, null)).toBe('3');
+    });
+
+    test('Next arms its item at its level', async () => {
+        await open([{ itemHrid: SHIELD, count: 2, enhancementLevel: 10 }]);
+        await press();
+        closeForm();
+        expect(handOpenForm(SHIELD, 0)).toBe('1');
+        expect(handOpenForm(SHIELD, 10)).toBe('2');
+    });
+});
+
+/** The shortcuts' own polling, pressing real buttons on the page */
+function polledShortcuts({ instant = true, listing = true } = {}) {
+    if (instant) {
+        const buy = document.createElement('button');
+        buy.innerHTML = '<div class="MarketplacePanel_actionButtonText__x">Buy</div>';
+        buy.addEventListener('click', () => openForm('instant'));
+        document.body.appendChild(buy);
+    }
+    if (listing) {
+        const create = document.createElement('button');
+        create.className = 'Button_buy__x';
+        create.textContent = '+ New Buy Listing';
+        create.addEventListener('click', () => openForm('order'));
+        document.body.appendChild(create);
+    }
+    return {
+        currentMarketItem: () => state.page,
+        clickInstantActionButton: (...args) => realShortcuts.clickInstantActionButton(...args),
+        clickListingButton: (...args) => realShortcuts.clickListingButton(...args),
+    };
+}
+
+const game = () => document.getElementById('root')._reactRootContainer.current.stateNode;
+
+/** A click the player made, which a script's `.click()` is not */
+function playerClick(element) {
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'isTrusted', { value: true });
+    element.dispatchEvent(event);
+}
+
+describe('a press the player overtakes', () => {
+    test.each([
+        ['a native tab', () => container.children[1].click()],
+        ['another script tab', () => container.querySelector('[data-mwi-clear-all-tab]').previousSibling],
+        ['a click elsewhere in the marketplace', () => playerClick(document.body)],
+        ['another item opened', () => game().handleGoToMarketplace(SHIELD, 0)],
+    ])('%s during the beat before the form ends it', async (name, overtake) => {
+        window.Toolasha.Market.marketplaceShortcuts = polledShortcuts();
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(100);
+        if (name === 'another script tab') {
+            const other = nativeTab('Ledger');
+            container.appendChild(other);
+            other.click();
+        } else overtake();
+        // The player comes back to the first item: nothing must still be waiting to open
+        await vi.advanceTimersByTimeAsync(600);
+        game().handleGoToMarketplace(ESSENCE, 0);
+        await vi.advanceTimersByTimeAsync(7000);
+        expect(state.opened).toEqual([]);
+        expect(state.toasts).toEqual([]);
+    });
+
+    test('a native tab during the polling ends it, with no toast about a filled amount', async () => {
+        window.Toolasha.Market.marketplaceShortcuts = polledShortcuts({ instant: false, listing: false });
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(1000);
+        container.children[1].click();
+        await vi.advanceTimersByTimeAsync(8000);
+        expect(state.armed).toBeNull();
+        expect(state.toasts).toEqual([]);
+    });
+
+    test('left alone, the polled press opens the form', async () => {
+        window.Toolasha.Market.marketplaceShortcuts = polledShortcuts();
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(state.opened).toEqual([{ kind: 'instant', itemHrid: ESSENCE, enhancementLevel: 0 }]);
+    });
+
+    test('a press ending on a replaced bill leaves a later tab click armed', async () => {
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(100);
+        const replacing = openMaterialsList([{ itemHrid: CHEESE, count: 4 }]);
+        await vi.advanceTimersByTimeAsync(250);
+        await replacing;
+        tabFor(CHEESE).click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect([state.armed?.itemHrid, armedQuantity()]).toEqual([CHEESE, 4]);
+    });
+});
+
+describe('turning Missing Mats off', () => {
+    test('a row pinned by another panel is not left busy when the timers are cleared', async () => {
+        await open();
+        next().click();
+        await vi.advanceTimersByTimeAsync(100);
+        const tabs = [tabFor(ESSENCE), tabFor(CHEESE)];
+        const own = missingMaterials.createNextMaterialControl({
+            referenceTab: container.children[0],
+            getTabs: () => tabs,
+            owner: 'house-cost',
+            isCurrent: () => true,
+            arm: () => {},
+            disarm: () => {},
+        });
+        container.querySelectorAll('[data-mwi-next-item]').forEach((el) => el.remove());
+        container.appendChild(own);
+        own.click();
+        await vi.advanceTimersByTimeAsync(100);
+        missingMaterials.cleanup();
+        // cleanup() takes Missing Mats' own tabs with it; the house's stay on its row
+        container.append(...tabs, own);
+        await vi.advanceTimersByTimeAsync(8000);
+        closeForm();
+        state.opened = [];
+        own.click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(state.opened).toHaveLength(1);
+    });
+
+    test('takes the hide rule with it, and on again brings it back', async () => {
+        missingMaterials.initialize();
+        await open();
+        expect(document.getElementById('mwi-next-material-style')).not.toBeNull();
+        missingMaterials.cleanup();
+        expect(document.getElementById('mwi-next-material-style')).toBeNull();
+        missingMaterials.initialize();
+        await open();
+        expect(document.getElementById('mwi-next-material-style')).not.toBeNull();
+        missingMaterials.cleanup();
+    });
+});
+
+describe('a double click and words', () => {
+    test('with no form to open, a quick second press is a press', async () => {
+        state.settings.market_consumableBuyOpenRecommended = false;
+        await open();
+        next().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        next().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+        expect(state.page.itemHrid).toBe(CHEESE);
+    });
+
+    test('uncollected units on an enhanced line are not called only on order', async () => {
+        state.listings = [
+            order(SHIELD, 1, { enhancementLevel: 10, filledQuantity: 1, unclaimedItemCount: 1, status: 'filled' }),
+        ];
+        await open([{ itemHrid: SHIELD, count: 2, enhancementLevel: 10 }]);
+        expect(next().textContent).toContain('1 of these already on order or waiting to be collected');
+        expect(next().title).toContain('on order or waiting to be collected; Next fills the other 1.');
+    });
+
+    test('the setting help says Next still sets the amount when off', async () => {
+        const { settingsGroups } = await import('../../core/settings-schema.js');
+        const setting = Object.values(settingsGroups)
+            .map((group) => group.settings?.market_consumableBuyOpenRecommended)
+            .find(Boolean);
+        expect(setting.help).toContain('Next only selects it, with the amount set');
+        expect(setting.help.length).toBeLessThanOrEqual(300);
     });
 });
