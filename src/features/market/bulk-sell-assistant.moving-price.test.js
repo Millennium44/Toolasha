@@ -476,6 +476,118 @@ describe('a cheaper offer while the form is open', () => {
     });
 });
 
+describe('an offer more than 5% under the price the form opened at', () => {
+    const FAR = 300000;
+    const goTo = async (ask) => {
+        sendBook([[ask, 3]], [[200000, 9]]);
+        await wait();
+    };
+
+    test('is said and not written into the form, which one press then does and the next one posts', async () => {
+        await opened();
+        await goTo(FAR);
+        expect(price()).toBe('356400');
+        expect(headline()).toContain('⚠');
+        expect(headline()).toContain('@ 356.4K');
+        expect(detail()).toContain('Someone now sells at 300,000');
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('@ 300.0K');
+        expect(price()).toBe('300000');
+        expect(detail()).toContain('press again to post');
+        expect(detail()).not.toContain('Someone now sells');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '300000' })]);
+    });
+
+    test('is not posted by the game’s own button', async () => {
+        await opened();
+        await goTo(FAR);
+        form().querySelector('.confirm').click();
+        expect(world.sales).toEqual([expect.objectContaining({ price: '356400' })]);
+    });
+
+    test('starts past exactly 5%', async () => {
+        await open([[360000, 5]], [[300000, 9]]);
+        await goTo(342000);
+        expect(price()).toBe('342000');
+        await goTo(340800);
+        expect(price()).toBe('342000');
+        expect(detail()).toContain('Someone now sells at 340,800');
+    });
+
+    test('is measured from the opening price, however many small steps lead there', async () => {
+        await opened();
+        await goTo(344400);
+        expect(price()).toBe('344400');
+        await goTo(334800);
+        expect(price()).toBe('344400');
+        expect(detail()).toContain('Someone now sells at 334,800');
+    });
+
+    test('is measured from the price a press went to, after that press', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('main');
+        await goTo(290400);
+        expect(price()).toBe('290400');
+        await goTo(270000);
+        expect(price()).toBe('290400');
+    });
+
+    test('gone again leaves no word of it, and one press posts', async () => {
+        await opened();
+        await goTo(FAR);
+        await goTo(356400);
+        expect(detail()).not.toContain('Someone now sells');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '356400' })]);
+    });
+
+    test('is not counted where the price only comes back from a higher one', async () => {
+        await opened();
+        await goTo(450000);
+        expect(price()).toBe('450000');
+        await goTo(356400);
+        expect(price()).toBe('356400');
+    });
+
+    test('says nothing to a player who then types a price', async () => {
+        await opened();
+        await goTo(FAR);
+        const input = form().querySelector('[class*="priceInputs"] input');
+        input.value = '350000';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
+        expect(detail()).not.toContain('Someone now sells');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '350000' })]);
+    });
+
+    test('counts from the first price there was, where the form opened without one', async () => {
+        await bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'list' }]);
+        await open([], [[200000, 9]]);
+        expect(headline()).toContain('nobody is selling this');
+        await goTo(356400);
+        expect(price()).toBe('356400');
+        await goTo(FAR);
+        expect(price()).toBe('356400');
+        expect(detail()).toContain('Someone now sells at 300,000');
+    });
+
+    test('names both prices where the listing goes in under the offer', async () => {
+        settings.fillMarketOrderPrice = true;
+        settings.market_autoFillSellStrategy = 'follow';
+        settings.profitCalc_pricingMode = 'optimistic';
+        settings.profitCalc_patientTickSell = true;
+        await open([[356400, 5]], [[200000, 9]]);
+        await goTo(FAR);
+        const under = nextPriceDown(FAR, 0).toLocaleString('en-US');
+        expect(detail()).toContain('Someone now sells at 300,000');
+        expect(detail()).toContain(`goes to ${under}`);
+    });
+});
+
 describe('an offer under the player’s own listing while the form is open', () => {
     const beside = async () => {
         game.listings = [mine()];

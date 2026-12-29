@@ -553,6 +553,8 @@ const PRESS_MAX_LAG_MS = 100;
 const RELIST_DEAD_MS = 600;
 /** How long after the price moved under an open form a press may still have been made on the old one */
 const REPRICE_READ_MS = 600;
+/** How far, in percent, an open form follows a drop in price without a press */
+const FOLLOW_DOWN_PCT = 5;
 /** How long a cancel or a collect waits for the game's answer before the strip says there was none */
 const RELIST_ANSWER_WAIT_MS = 8000;
 /** How long units that came back are awaited in the bag, and how long of that a newer order book is */
@@ -747,6 +749,10 @@ class BulkSellAssistant {
         /** When the market last raised this step's price, and whether a press was already held for that */
         this._raisedAt = 0;
         this._raiseHeld = false;
+        /** The price a drop is measured from: what the form opened at, or what a press went to since */
+        this._agreedPrice = 0;
+        /** An offer too far under that to follow by itself: its price, and what the step would list at */
+        this._farOffer = null;
         /** Whether this step's press was already held for an older listing its price went under */
         this._strandTold = false;
         /** Places in the queue left unsold because every listing slot was taken */
@@ -1807,7 +1813,8 @@ class BulkSellAssistant {
             const choiceNote = [d?.choiceNote, this.current.choiceSaveNote].filter(Boolean).map(sentence).join(' ');
             // Units in the bag are in the count above; those that are not would be left out in silence
             const missing = this._missingLines().join(' ');
-            const urgent = Boolean(this.confirmNote || warning || choiceNote || missing);
+            const far = this._confirmSent() ? '' : this._farOfferLine();
+            const urgent = Boolean(this.confirmNote || far || warning || choiceNote || missing);
             const transmute = this._transmuteHint();
             return {
                 // The mark ahead of the progress, so the first row says something needs a look even when the
@@ -1817,12 +1824,13 @@ class BulkSellAssistant {
                 detail: join(
                     sentence(transmute),
                     this.confirmNote ? sentence(`can’t confirm: ${this.confirmNote}`) : '',
+                    far,
                     sentence(warning),
                     choiceNote,
                     missing,
                     sentence(d?.reason),
                     // A refusal is what the player has to act on; the hint to confirm would contradict it
-                    this.confirmNote ? '' : hint
+                    this.confirmNote || far ? '' : hint
                 ),
                 urgent,
             };
@@ -3230,6 +3238,7 @@ class BulkSellAssistant {
         const opSeq = this._opSeq;
         const level = this.current.enhancementLevel || 0;
         this._overrideSeq = opSeq;
+        this._farOffer = null;
         this._book = offer.book;
         this.confirmNote = '';
         const { listFloor: _floor, warning: _warning, blocked: _blocked, ...kept } = this.decision;
@@ -4265,7 +4274,8 @@ class BulkSellAssistant {
                 this._bookAt = Date.now();
                 this._bookStale = false;
             }
-            if (this._followMarket()) this._render();
+            const far = this._farOffer?.price;
+            if (this._followMarket() || far !== this._farOffer?.price) this._render();
         }
         if ((this.state !== 'preparing' && this.state !== 'relisting') || !this.current) return;
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
@@ -4906,12 +4916,17 @@ class BulkSellAssistant {
 
     /**
      * Bring an open listing form to the price the present order book gives, through the same decision as the first
-     * one. Not a price the player typed, nor one taken from an offer they chose to follow, and never down to an offer
-     * far below the usual price. The player's own offers under the price shown are left out: another listing of theirs
-     * never lowers this one.
+     * one. Not a price the player typed, nor one taken from an offer they chose to follow. The player's own offers
+     * under the price shown are left out: another listing of theirs never lowers this one.
+     *
+     * A drop of more than 5% is not written into the form until the player's Confirm asks for it: the game's own
+     * button would post it, and it may be a bait. The floor under the usual price is no help there, as it is known
+     * only while `market_priceChecks` is on.
+     * @param {boolean} [pressed] - Whether this is the player's Confirm, which goes to any price
      * @returns {boolean} Whether the decision changed
      */
-    _followMarket() {
+    _followMarket(pressed = false) {
+        this._farOffer = null;
         const old = this.decision;
         if (this.state !== 'awaiting_confirm' || !this.current || !old || old.insta || old.vendor) return false;
         if (this._confirmSent() || this._overridden()) return false;
@@ -4928,9 +4943,19 @@ class BulkSellAssistant {
         if (offers(book) === offers(others(this._book))) return false;
         const listing = this._evaluateBook(book)?.listing;
         if (!listing || (listing.price === old.price && listing.blocked === old.blocked)) return false;
-        // A bait that turns up under an open form is not followed, whether or not the player has such offers skipped
+        // With price checks on, an offer far below the usual price is a bait and is not followed at all, whether or
+        // not the player has such offers skipped. With them off nothing here can tell
         const usual = this._usualBounds(book);
         if (usual?.usual && listing.price < usual.floor && listing.price < old.price) return false;
+        if (!(this._agreedPrice > 0)) this._agreedPrice = this._stripPrice();
+        if (listing.price < old.price && listing.price * 100 < this._agreedPrice * (100 - FOLLOW_DOWN_PCT)) {
+            if (!pressed) {
+                this._farOffer = { lowest: book.asks[0].price, price: listing.price };
+                this.confirmNote = '';
+                return false;
+            }
+            this._agreedPrice = listing.price;
+        }
         const { price: _price, warning: _warning, listFloor: _floor, blocked: _blocked, exact: _exact, ...kept } = old;
         // Exact: the form is written to and held at this figure, and nothing else is posted
         this.decision = { ...kept, ...listing, ...(listing.blocked ? {} : { exact: true }) };
@@ -4939,6 +4964,16 @@ class BulkSellAssistant {
         this.confirmNote = '';
         this._writeListingPrice(modal);
         return true;
+    }
+
+    /** What the strip says of an offer too far down to follow by itself */
+    _farOfferLine() {
+        if (!this._farOffer) return '';
+        const [lowest, price] = [this._farOffer.lowest, this._farOffer.price].map((value) =>
+            formatWithSeparator(value)
+        );
+        const to = lowest === price ? 'there' : `to ${price}`;
+        return `Someone now sells at ${lowest}. Confirm first goes ${to} and posts nothing yet.`;
     }
 
     /**
@@ -4960,7 +4995,7 @@ class BulkSellAssistant {
      * @returns {boolean} True when this press sells nothing
      */
     _holdForMarket() {
-        const seenNow = this._followMarket();
+        const seenNow = this._followMarket(true);
         const now = Date.now();
         const dropped = now - this._droppedAt < REPRICE_READ_MS;
         const raised = !this._raiseHeld && now - this._raisedAt < REPRICE_READ_MS;
@@ -5446,6 +5481,10 @@ class BulkSellAssistant {
         const mark = (event) => {
             if (!isPlayerPriceEdit(event, modal) && !isBestPricePress(event)) return;
             this._playerPricedForms.add(modal);
+            if (this._farOffer) {
+                this._farOffer = null;
+                this._render();
+            }
             // Read once the game has taken the key or the press
             setTimeout(() => this._noteHeldPrice(modal), 0);
         };
@@ -5805,6 +5844,8 @@ class BulkSellAssistant {
         this._droppedAt = 0;
         this._raisedAt = 0;
         this._raiseHeld = false;
+        this._agreedPrice = 0;
+        this._farOffer = null;
         this._strandTold = false;
         this._changingChoice = false;
         // A form left open is the player's again

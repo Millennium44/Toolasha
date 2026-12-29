@@ -462,11 +462,11 @@ describe('an older listing someone has gone under', () => {
         await cancelOld(115);
         sendBook([[129000, 5]]);
         await wait(2000);
-        sendBook([[120000, 5]]);
+        sendBook([[126000, 5]]);
         await wait();
-        expect(headline()).toContain('List 115× Cheese @ 120.0K');
+        expect(headline()).toContain('List 115× Cheese @ 126.0K');
         await press('main');
-        expect(world.sales[0].price).toBe('120000');
+        expect(world.sales[0].price).toBe('126000');
         expect(world.sales).toHaveLength(1);
     });
 
