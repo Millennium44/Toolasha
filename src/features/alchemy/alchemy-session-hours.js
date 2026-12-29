@@ -8,7 +8,8 @@
  * that action type (divided by efficiency, since a recorded attempt counts efficiency repeats), and
  * the figure is flagged estimated because today's gear is not the gear it ran with.
  */
-import { formatDateTime, formatKMB } from '../../utils/formatters.js';
+import { formatDateTime, formatKMB, isSameLocalDay } from '../../utils/formatters.js';
+import { HISTORY_TYPE_SCALE } from './history-totals-table.js';
 import { TODAYS_PRICE_MARK } from './alchemy-cost-record.js';
 
 /** A session shorter than this has too little time behind it for a per-hour figure to mean anything. */
@@ -53,6 +54,57 @@ export function csvSessionTimes(session) {
         values: [formatDateTime(new Date(Number(session.lastActivityTime))), (spanMs / 60000).toFixed(1)],
         note: '',
     };
+}
+
+/**
+ * A span in the words of a history row: seconds under a minute, then "22m", then "3h 12m".
+ * @param {number} ms
+ * @returns {string}
+ */
+function formatSpan(ms) {
+    if (ms < 60_000) return `${Math.floor(ms / 1000)}s`;
+    const minutes = Math.floor(ms / 60_000);
+    return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/**
+ * The line under a session's start time: when its recorded activity ended and how long that was, over
+ * {@link recordedSpanMs} (first to last recorded activity; a joined row's pauses between parts are inside it).
+ *
+ * @param {Object} session
+ * @param {Object|null} [active] - The tracker's session in progress
+ * @returns {string|null} Null with no recorded end, or nothing recorded after the start, unless the run is going
+ */
+export function describeSessionSpan(session, active = null) {
+    const span = recordedSpanMs(session);
+    const running =
+        Boolean(active?.id) && (active.id === session.id || Boolean(session.mergedFrom?.includes(active.id)));
+    if (running) return span > 0 ? `running · ${formatSpan(span)}` : 'running';
+    if (!(span > 0)) return null;
+    const end = Number(session.lastActivityTime);
+    const at = formatDateTime(new Date(end), {
+        includeDate: !isSameLocalDay(Number(session.startTime), end),
+        includeSeconds: false,
+    });
+    return `to ${at} · ${formatSpan(span)}`;
+}
+
+/**
+ * Put {@link describeSessionSpan} under the start time in a row's first cell.
+ * @param {HTMLTableCellElement} cell
+ * @param {Object} session
+ * @param {Object|null} [active]
+ * @returns {void}
+ */
+export function appendSessionSpan(cell, session, active) {
+    const text = describeSessionSpan(session, active);
+    if (!text) return;
+    const line = document.createElement('div');
+    line.className = 'mwi-alchemy-session-span';
+    line.textContent = text;
+    line.title = 'From the first to the last recorded activity';
+    line.style.cssText = `color: #aaa; font-size: ${HISTORY_TYPE_SCALE.note};`;
+    cell.appendChild(line);
 }
 
 /**
@@ -169,7 +221,8 @@ export function sumHours(entries) {
  * @param {Object} group - Totals group: `net`, `revenueUnpriced`, `inputUnpriced`, `todaysPriceSessions`,
  *   `catalystTodaysPriceSessions`, `impossible`
  * @param {{hours: number, estimated: boolean, unknown: boolean}} hours - Summed session hours
- * @returns {{text: string, title: string|undefined}}
+ * @returns {{text: string, title: string|undefined, value?: number|null}} `value` is the figure behind the text,
+ *   absent where there is none
  */
 export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (group.impossible) {
@@ -204,7 +257,13 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if ((group.catalystEstimatedSessions || 0) > 0) notes.push('◇ A catalyst was estimated, not measured.');
     if (group.revenueUnpriced) notes.push('Includes an unpriced output — this figure is incomplete, not confirmed.');
     if (group.revenueShopValued) notes.push('Includes an output valued at its best Labyrinth Shop conversion.');
-    return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' ') };
+    const missing =
+        group.revenueUnpriced ||
+        group.inputUnpriced ||
+        group.catalystUnpricedSessions > 0 ||
+        group.catalystUnrecordedSessions > 0;
+    const value = net === 0 && missing ? null : net / hours.hours;
+    return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' '), value };
 }
 
 /**

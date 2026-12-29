@@ -32,6 +32,9 @@ import {
     transmuteQueueWalk,
 } from '../../../utils/bundle-bridge.js';
 import { hasTransmutableEntry } from '../../../utils/transmute-queue-items.js';
+import AlchemySortPicks, { anyAlchemySorted, isAlchemySorted } from './custom-tabs-alchemy-sort.js';
+import { hasCoarsePointer } from '../../../utils/mobile.js';
+import { showToast } from '../../../utils/toast.js';
 import { hasOpenableEntry } from '../../../utils/open-loot-items.js';
 import { hasReadableEntry } from '../../../utils/read-book-items.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
@@ -56,6 +59,7 @@ import {
     renameTab,
     setTabColor,
     setTabTransmuteButton,
+    setTabAlchemySort,
     setTabSellButton,
     setTabOpenLootButton,
     setTabReadBooksButton,
@@ -986,6 +990,18 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     return button;
 }
 
+/**
+ * Whether a tab's tiles stand in alchemy order: it asks to, and has no line breaks (such a section keeps the
+ * player's arrangement, as under the value sort).
+ * @param {Object|null} config
+ * @param {string} tabId
+ * @returns {boolean}
+ */
+function ordersByAlchemy(config, tabId) {
+    const tab = tabId && config ? findTab(config, tabId)?.tab : null;
+    return isAlchemySorted(tab) && !tab.items.includes(LINEBREAK_HRID);
+}
+
 export default class CustomTabsUI {
     constructor() {
         this._isActive = false;
@@ -1032,6 +1048,7 @@ export default class CustomTabsUI {
         this._tileObserver = null; // MutationObserver for instant tile visibility on React swaps
         this._layoutSnapshot = null; // What the last completed pass drew, or null
         this._sortedGroups = []; // Runs of tiles the last pass ordered by value
+        this._alchemyPicks = new AlchemySortPicks(); // For tabs sorted by alchemy profit
         this._hiddenPanel = null; // The hidden panel whose showing is being waited for
         this._hiddenPanelObserver = null;
         this._observedContainer = null; // Container currently being observed by _tileObserver
@@ -1206,6 +1223,15 @@ export default class CustomTabsUI {
 
         // A forced reprice rewrites the tiles' values; the section totals and the value-sorted order
         // are computed here, not by the native category pass, so they are redone through the guarded path
+        const redrawSorted = () => {
+            if (this._isActive && anyAlchemySorted(this._config?.tabs)) this._applyLayout();
+        };
+        this._unregisterHandlers.push(
+            ...this._alchemyPicks.listen(redrawSorted),
+            () => this._alchemyPicks.reset(),
+            () => this._unbindGridLeave?.()
+        );
+
         const unregisterReprice = inventoryBadgeManager.onRepriced(() => {
             if (this._isActive) this._applyLayout();
         });
@@ -2469,6 +2495,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // Recorded again at the end; a pass that hands off or throws leaves nothing to skip against
         this._layoutSnapshot = null;
         this._sortedGroups = [];
+        this._refreshAlchemyPicks(invContainer);
 
         // Compare BEFORE assignment — otherwise isSameNode is always true
         const isSameNode = invContainer === this._invContainer;
@@ -2620,6 +2647,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
     /** The layout's inputs that are not on a tile: tabs and settings, sort, the open state and what is owned. */
     _layoutInputs() {
+        const alchemy = anyAlchemySorted(this._config?.tabs) ? this._alchemyPicks.version : '';
         const stacks = (dataManager.getInventory() || [])
             .filter((item) => item.itemLocationHrid === '/item_locations/inventory')
             .map((item) => `${item.itemHrid}+${item.enhancementLevel || 0}:${item.count > 0 ? 1 : 0}`)
@@ -2630,6 +2658,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             this._unorgOpen,
             this._sectionTotalKey(),
             stacks,
+            alchemy,
         ]);
     }
 
@@ -2674,19 +2703,24 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (tile !== drawn.tiles[i] || this._tileKey(tile) !== drawn.keys[i]) return false;
             if (this._tilePlacement(tile) !== drawn.placements[i]) return false;
         }
+        this._refreshAlchemyPicks(invContainer);
         return this._layoutInputs() === drawn.inputs && this._sortOrderHolds();
     }
 
     /** Whether each value-sorted run of tiles is still in the order a fresh sort would give it. */
     _sortOrderHolds() {
-        return this._sortedGroups.every(({ tiles, claimed, valueKey }) =>
-            tiles.every((tile, i) => {
+        return this._sortedGroups.every(({ tiles, claimed, valueKey, byAlchemy }) => {
+            if (byAlchemy) {
+                const again = this._orderSection([...claimed.keys()], valueKey, true);
+                return again.every((tile, i) => tile === tiles[i]);
+            }
+            return tiles.every((tile, i) => {
                 if (i === 0) return true;
                 const before = parseFloat(tiles[i - 1].dataset[valueKey]) || 0;
                 const value = parseFloat(tile.dataset[valueKey]) || 0;
                 return before > value || (before === value && claimed.get(tiles[i - 1]) < claimed.get(tile));
-            })
-        );
+            });
+        });
     }
 
     /**
@@ -3724,7 +3758,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const at = (hrid) => places.get(hrid) ?? Number.MAX_SAFE_INTEGER;
         return {
             entries: [...entries].sort((a, b) => at(a) - at(b)),
-            sorted: ['ask', 'bid'].includes(inventorySort.currentMode),
+            // A tab sorted by alchemy profit does not stand in value order
+            sorted: !ordersByAlchemy(this._config, tab.id) && ['ask', 'bid'].includes(inventorySort.currentMode),
         };
     }
 
@@ -4162,6 +4197,62 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * Keep the alchemy picks current for the tabs that sort by them, and ask for the values some need.
+     * @param {HTMLElement|null} invContainer
+     * @private
+     */
+    _refreshAlchemyPicks(invContainer) {
+        if (!anyAlchemySorted(this._config?.tabs)) return;
+        const redraw = () => {
+            if (this._isActive) this._applyLayout();
+        };
+        // A finger's hover sticks after the tap, so only a mouse holds the order still
+        const isHeld = () =>
+            (!hasCoarsePointer() && Boolean(invContainer?.matches(':hover'))) || Boolean(this._isDragging());
+        this._watchGridLeave(invContainer, redraw);
+        this._alchemyPicks.refresh(isHeld, redraw);
+        this._alchemyPicks.requestValues(redraw);
+    }
+
+    /**
+     * A ranking held under a resting mouse is laid out as soon as the mouse leaves the grid.
+     * @param {HTMLElement} invContainer
+     * @param {Function} redraw
+     * @private
+     */
+    _watchGridLeave(invContainer, redraw) {
+        if (!invContainer || this._leaveBound === invContainer) return;
+        this._unbindGridLeave?.();
+        const left = () => {
+            if (this._alchemyPicks.takeOwed()) redraw();
+        };
+        invContainer.addEventListener('mouseleave', left);
+        this._leaveBound = invContainer;
+        this._unbindGridLeave = () => {
+            invContainer.removeEventListener('mouseleave', left);
+            this._leaveBound = null;
+            this._unbindGridLeave = null;
+        };
+    }
+
+    /**
+     * One section's tiles in the order it shows them: by ask/bid value when the inventory sorts, then, for a tab
+     * sorted by alchemy profit, the alchemy order (which keeps that order for ties and for what it cannot rank).
+     * @param {HTMLElement[]} tiles - In claim order; not changed
+     * @param {string|null} valueKey - The dataset key of the live value sort
+     * @param {boolean} byAlchemy
+     * @returns {HTMLElement[]}
+     * @private
+     */
+    _orderSection(tiles, valueKey, byAlchemy) {
+        const ordered = [...tiles];
+        if (valueKey) {
+            ordered.sort((a, b) => (parseFloat(b.dataset[valueKey]) || 0) - (parseFloat(a.dataset[valueKey]) || 0));
+        }
+        return byAlchemy ? this._alchemyPicks.order(ordered, (tile) => this._getHridFromTile(tile)) : ordered;
+    }
+
+    /**
      * Mark tiles as visible and assign sequential CSS order values,
      * sorting by ask/bid value if inventory sort is active.
      * @param {HTMLElement[]} tiles
@@ -4173,11 +4264,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         if (tiles.length === 0) return startOrder;
 
         const mode = inventorySort.currentMode;
-        if (mode && mode !== 'none') {
-            const valueKey = mode + 'Value';
+        const valueKey = mode && mode !== 'none' ? mode + 'Value' : null;
+        const byAlchemy = ordersByAlchemy(this._config, tabId);
+        if (valueKey || byAlchemy) {
             const claimed = new Map(tiles.map((tile, i) => [tile, i]));
-            tiles.sort((a, b) => (parseFloat(b.dataset[valueKey]) || 0) - (parseFloat(a.dataset[valueKey]) || 0));
-            this._sortedGroups.push({ tiles: [...tiles], claimed, valueKey });
+            tiles.splice(0, tiles.length, ...this._orderSection(tiles, valueKey, byAlchemy));
+            this._sortedGroups.push({ tiles: [...tiles], claimed, valueKey, byAlchemy });
         }
 
         for (const tile of tiles) {
@@ -4204,11 +4296,17 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             e.dataTransfer.setData('application/x-toolasha-tile', payload);
             e.dataTransfer.effectAllowed = 'move';
             tile.classList.add('toolasha-ct-tile-dragging');
+            this._refusedReorder = false;
             this._tileDragData = { hrid, sourceTabId };
             this._dragSource = tile;
         });
 
-        tile.addEventListener('dragend', () => {
+        tile.addEventListener('dragend', (e) => {
+            // A drop elsewhere (another tab) reports 'move'; released on its own tab reports 'none'
+            if (this._refusedReorder && e.dataTransfer?.dropEffect !== 'move') {
+                showToast('This tab is sorted by alchemy profit, so its items cannot be moved within it.');
+            }
+            this._refusedReorder = false;
             tile.classList.remove('toolasha-ct-tile-dragging');
             this._tileDragData = null;
             this._flushPullRelayout();
@@ -4232,6 +4330,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const targetTabId = tile.dataset.toolashaTabId || '';
             // Only allow reorder within the same tab (and not unorganized)
             if (!targetTabId || targetTabId !== this._tileDragData.sourceTabId) return;
+            // Not accepted: the cursor shows it cannot be dropped, and the drag's end says why
+            if (ordersByAlchemy(this._config, targetTabId)) {
+                e.dataTransfer.dropEffect = 'none';
+                // Back over itself is a drag being put down, not a move to explain
+                this._refusedReorder = tile !== this._dragSource;
+                return;
+            }
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             // Determine left/right insertion based on cursor position
@@ -4410,6 +4515,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {string} targetTabId
      */
     async _onTileDropOnTab(hrid, sourceTabId, targetTabId) {
+        this._refusedReorder = false; // Dropped somewhere that takes it: nothing to explain
         if (sourceTabId === targetTabId) return;
         let newConfig;
         if (!sourceTabId) {
@@ -4433,6 +4539,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {string} sourceTabId
      */
     async _onTileDropOnUnorganized(hrid, sourceTabId) {
+        this._refusedReorder = false;
         if (!sourceTabId) return;
         const newConfig = removeItem(this._config, sourceTabId, hrid);
         this._config = newConfig;
@@ -4451,7 +4558,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {boolean} insertAfter - true to insert after target, false for before
      */
     async _onTileReorder(tabId, draggedHrid, targetHrid, insertAfter) {
-        if (draggedHrid === targetHrid) return;
+        if (draggedHrid === targetHrid || ordersByAlchemy(this._config, tabId)) return;
         const result = findTab(this._config, tabId);
         if (!result) return;
         const items = result.tab.items;
@@ -4517,6 +4624,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 <div class="toolasha-ct-swatches"></div>
 
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
+                <label class="toolasha-ct-transmute-opt toolasha-ct-alchsort-opt" style="margin-left:22px${tab.transmuteButton === true ? '' : ';display:none'}"><input type="checkbox" class="toolasha-ct-alchsort-cb"${tab.alchemySort === true ? ' checked' : ''}> Sort this tab by that profit, best first</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-loot-cb"${tab.openLootButton === true ? ' checked' : ''}> Show an Open loot button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-books-cb"${tab.readBooksButton === true ? ' checked' : ''}> Show a Read books button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-sell-cb"${tab.sellButton === true ? ' checked' : ''}> Show a Bulk sell button</label>
@@ -4563,6 +4671,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         modal.querySelector('.toolasha-ct-transmute-cb').addEventListener('change', (event) => {
             this._config = setTabTransmuteButton(this._config, tabId, event.target.checked);
+            modal.querySelector('.toolasha-ct-alchsort-opt').style.display = event.target.checked ? '' : 'none';
+            this._save();
+            this._applyLayout();
+        });
+
+        modal.querySelector('.toolasha-ct-alchsort-cb').addEventListener('change', (event) => {
+            this._config = setTabAlchemySort(this._config, tabId, event.target.checked);
             this._save();
             this._applyLayout();
         });

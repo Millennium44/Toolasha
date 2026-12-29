@@ -215,7 +215,9 @@ describe('coinify history totals: the table that gets drawn', () => {
         loadSessions([makeSession({})]);
         coinifyHistoryViewer.renderTotals();
 
-        const headers = Array.from(coinifyHistoryViewer.modal.querySelectorAll('thead th')).map((th) => th.textContent);
+        const headers = Array.from(coinifyHistoryViewer.modal.querySelectorAll('thead th')).map((th) =>
+            th.textContent.replace(/ [▲▼]$/, '')
+        );
         expect(headers).toEqual([
             'Input Item',
             'Sessions',

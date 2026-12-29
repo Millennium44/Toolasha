@@ -7,6 +7,8 @@
 # so an unformatted or lint-failing file stops the run before the suite and both builds. 2026-11-21: 20
 # unformatted files on five agent port branches failed a full gates run that this catches in seconds.
 set -u
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 
 base="${1:-origin/main}"
 mb="$(git merge-base "$base" HEAD)" || { echo "[fast-check] no merge base with $base" >&2; exit 2; }
