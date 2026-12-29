@@ -167,6 +167,31 @@ describe('Alchemize opens the best action', () => {
         expect(state.profitCalls[0]).toEqual([HOLY_MILK, 0, { honorExcludeSellTax: true }]);
     });
 
+    // Measured in game (2026-12-28): the clear ran 55 ms after the press and a zero timer set before it at 83 ms
+    it('still opens the best tab when the game clears the pressed item before any timer runs', async () => {
+        game.handleAlchemizeItem.mockImplementation((itemHash) => {
+            game.state.alchemyItemOverrideData = { itemHash };
+            drawPanel(itemHash);
+            queueMicrotask(() => (game.state.alchemyItemOverrideData = null));
+        });
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('reads the item later when the click never reaches the window', async () => {
+        const stop = (event) => event.stopPropagation();
+        document.body.addEventListener('click', stop);
+        await press();
+        document.body.removeEventListener('click', stop);
+        expect(clicks).toEqual([2]);
+    });
+
+    it('stops listening on the window when turned off', async () => {
+        openBest.disable();
+        await press();
+        expect(clicks).toEqual([]);
+    });
+
     it('breaks a tie in the walk order', async () => {
         state.profits = { coinify: figure(5), decompose: figure(90), transmute: figure(90) };
         await press();
