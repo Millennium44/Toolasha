@@ -294,7 +294,8 @@ let container;
 
 const flush = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
-    await new Promise((r) => setTimeout(r, 0));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    else await new Promise((r) => setTimeout(r, 0));
 };
 const lastStatus = () => host.statuses[host.statuses.length - 1];
 const el = (name) => tab.root.querySelector(`[data-pf="${name}"]`);
@@ -365,6 +366,7 @@ beforeEach(() => {
 afterEach(() => {
     tab?.detach();
     tab = null;
+    vi.useRealTimers();
 });
 
 describe('setting up', () => {
@@ -810,6 +812,7 @@ describe('every way a search can end', () => {
         tab.start();
         await flush();
         const call = state.calls[0];
+        vi.useFakeTimers();
         call.params.onResult(0, sim(1000, 100));
         call.params.onResult(1, sim(1100, 100));
         tab.stop();
@@ -817,7 +820,7 @@ describe('every way a search can end', () => {
         expect(lastStatus()).toBe('Party search stopped early — 2 of 4 sims.');
         expect(state.calls).toHaveLength(1);
         expect(host.isRunning).toBe(false);
-        await new Promise((r) => setTimeout(r, 300));
+        await vi.advanceTimersByTimeAsync(300);
         expect(resultRows()).toHaveLength(2);
     });
 
@@ -1207,12 +1210,13 @@ describe('redrawing while results stream in', () => {
         await flush();
         const renders = vi.spyOn(tab, '_renderResults');
         const call = state.calls[0];
+        vi.useFakeTimers();
         call.params.onResult(0, sim(1000, 100));
         call.params.onResult(1, sim(1100, 100));
-        await new Promise((r) => setTimeout(r, 400));
+        await vi.advanceTimersByTimeAsync(400);
         call.params.onResult(2, sim(900, 100));
         expect(renders).toHaveBeenCalledTimes(0);
-        await new Promise((r) => setTimeout(r, 800));
+        await vi.advanceTimersByTimeAsync(800);
         expect(renders).toHaveBeenCalledTimes(1);
         call.params.onResult(3, sim(1300, 100));
         call.settled = true;
@@ -1220,7 +1224,7 @@ describe('redrawing while results stream in', () => {
         await flush();
         expect(renders).toHaveBeenCalledTimes(2);
         // The pending streamed redraw was folded into the final one
-        await new Promise((r) => setTimeout(r, 1100));
+        await vi.advanceTimersByTimeAsync(1100);
         expect(renders).toHaveBeenCalledTimes(2);
 
         // One click, one action, however many times the table was rebuilt
@@ -2268,11 +2272,12 @@ describe('include my party', () => {
             await mountTab();
             const onProfile = handlers.find(([type]) => type === 'profile_shared')[1];
             expect(partyRows()[0].querySelector('[data-pf-party-missing]')).not.toBeNull();
+            vi.useFakeTimers();
             onProfile({ profile: { sharableCharacter: { id: 'c1', name: 'Captain' } } });
-            await new Promise((r) => setTimeout(r, 350));
+            await vi.advanceTimersByTimeAsync(350);
             // The write lands well after the first two looks (0 ms and 100 ms) would have given up
             setParty([['c1', 'Captain', build(100)]]);
-            await new Promise((r) => setTimeout(r, 1100));
+            await vi.advanceTimersByTimeAsync(1100);
             expect(partyRows()[0].querySelector('[data-pf-party-missing]')).toBeNull();
             expect(partyChoice('party:c1').value).toBe('always');
             tab.detach();
@@ -2323,6 +2328,7 @@ describe('include my party', () => {
         try {
             await mountTab();
             const onProfile = handlers.find(([type]) => type === 'profile_shared')[1];
+            vi.useFakeTimers();
             onProfile({ profile: { sharableCharacter: { id: 'c1', name: 'Captain' } } });
             onProfile({ profile: { sharableCharacter: { id: 'c2', name: 'Bosun' } } });
             // Bosun's lands at once, which ends Bosun's wait; Captain's lands later
@@ -2330,12 +2336,12 @@ describe('include my party', () => {
                 ['c1', 'Captain', null],
                 ['c2', 'Bosun', build(90)],
             ]);
-            await new Promise((r) => setTimeout(r, 400));
+            await vi.advanceTimersByTimeAsync(400);
             setParty([
                 ['c1', 'Captain', build(100)],
                 ['c2', 'Bosun', build(90)],
             ]);
-            await new Promise((r) => setTimeout(r, 1100));
+            await vi.advanceTimersByTimeAsync(1100);
             expect(partyChoice('party:c1').value).toBe('always');
         } finally {
             onSpy.mockRestore();
