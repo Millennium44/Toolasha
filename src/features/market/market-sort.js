@@ -21,6 +21,11 @@
  * The retransmute mode is the per-hour mode with one change: a transmute counts
  * at `retransmute-value.js`'s figure, the one the item tooltip and Best Items
  * show, which transmutes an output again where that beats selling it.
+ *
+ * Two rules the other alchemy figures hold are held here too (`_judge`). An item whose profit real buyers do not
+ * cover (`alchemy-buyers.js`) ranks after the covered ones and its badge is gray. An hourly figure is held to what
+ * the market trades, by the item tooltip's helper (`alchemy-hour-bound.js`). Neither is cached: both are worked out
+ * again from the cached calculator results on every sort, so held stock, offers, volumes and settings are never stale.
  */
 
 import config from '../../core/config.js';
@@ -43,7 +48,25 @@ import {
     describeRetransmutePolicy,
     retransmuteGoldRate,
     retransmuteClockPlan,
+    retransmutePlanSells,
 } from '../../utils/retransmute-value.js';
+import {
+    BUYERS_TITLE,
+    buyersText,
+    linesBacking,
+    planBacking,
+    resultBacking,
+    saleBuyers,
+} from '../../utils/alchemy-buyers.js';
+import { LIQUIDITY_CAP_SETTING, liquidityCapEnabled, prefetchLiquidity } from '../../utils/liquidity-cap.js';
+import {
+    boundAlchemyHour,
+    boundOnCatalysts,
+    boundResultHour,
+    catalystNote,
+    volumeItemsOf,
+    volumeUnknown,
+} from './alchemy-hour-bound.js';
 import { getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
 
@@ -94,12 +117,16 @@ const ALCHEMY_ACTIONS = [
 
 const ALCHEMY_TOOLTIP =
     'Best alchemy action on this item, priced on your Buy and Sell sides (the Buy/Sell dropdowns) — includes ' +
-    "catalyst cost if the engine's current catalyst setting uses one.";
+    "catalyst cost if the engine's current catalyst setting uses one. A profit nobody would pay near that price for " +
+    'ranks after those with real buyers, in gray. Per hour figures are limited by what the market trades (Settings, ' +
+    'Profit: Cap displayed rates by market volume).';
 
 const RETRANSMUTE_TOOLTIP =
     'Best alchemy action on this item per hour, where a transmute counts outputs transmuted again when that beats ' +
     'both selling them and your gold rate, the extra time counted in the hour. Priced on your Buy and Sell sides. ' +
-    'A leading ≥ marks a figure with some output left out for want of a real sell order. Not capped by market volume.';
+    'A leading ≥ marks a figure with some output left out for want of a real sell order. A profit nobody would pay ' +
+    'near that price for ranks after those with real buyers, in gray. Limited by what the market trades (Settings, ' +
+    'Profit: Cap displayed rates by market volume).';
 
 const NO_GOLD_RATE_NOTE =
     'You have no gold rate set, so retransmuting is not counted and this ranks the same as Alchemy profit/hr. ' +
@@ -112,7 +139,9 @@ const CHAIN_TOOLTIP =
     'Ranked by gold per hour of alchemy time across the whole chain; each step uses the catalyst and tea setup ' +
     'that is best for the chain per hour, skipping setups that need an item with no real order to buy from. ' +
     'Outputs with no real order to sell into (estimated prices) are not sold: they count at zero and mark the ' +
-    'figure a lower bound (≥).';
+    'figure a lower bound (≥). A profit nobody would pay near that price for ranks after those with real buyers, in ' +
+    'gray. The item bought and what is sold are limited by what the market trades (Settings, Profit: Cap displayed ' +
+    'rates by market volume); catalysts and teas are not.';
 
 /**
  * The explanation for a mode's figure.
@@ -156,6 +185,18 @@ export function getSortMode(value) {
  */
 export function isAlchemyMode(value) {
     return getSortMode(value).metric !== null;
+}
+
+/**
+ * Where a judged figure ranks before its size decides: a profit real buyers cover, one nobody would pay for, a loss,
+ * no figure.
+ * @param {{profit: number|null, backing?: {backed: boolean}|null}} row
+ * @returns {number} Lower first
+ */
+function tierOf(row) {
+    if (row.profit === null || row.profit === undefined) return 3;
+    if (row.profit < 0) return 2;
+    return row.backing?.backed === false ? 1 : 0;
 }
 
 /** How long the sort computes before handing the browser a frame */
@@ -258,6 +299,7 @@ class MarketSort {
         this.alchemyCache.clear();
         clearDecomposeChainCaches();
         this.alchemyCacheStamp = null;
+        this.abandonVolumeWait?.();
     }
 
     /**
@@ -289,6 +331,10 @@ class MarketSort {
             ...PATIENT_TICK_SETTING_KEYS,
             IRONCOW_VALUATION_SETTING,
             CAPE_BASE_VALUE_SETTING,
+            // What holds an hourly figure to the market
+            LIQUIDITY_CAP_SETTING,
+            'profitCalc_liquidityShare',
+            'market_pooledHistory',
         ]) {
             const unsubscribe = config.onSettingChange?.(key, () => this.handlePricingChange());
             if (typeof unsubscribe === 'function') this.unregisterHandlers.push(unsubscribe);
@@ -509,9 +555,6 @@ class MarketSort {
         const mode = SORT_MODES.find((entry) => entry.retransmute);
         const option = [...(this.modeSelect?.options ?? [])].find((entry) => entry.value === mode.value);
         if (option) option.textContent = this.modeOptionLabel(mode);
-        for (const key of [...this.profitCache.keys()]) {
-            if (key.startsWith(`${mode.value}:`)) this.profitCache.delete(key);
-        }
         if (this.sortMode !== mode.value) return;
         this.handlePricingChange();
         this.applyModeTooltip();
@@ -528,6 +571,7 @@ class MarketSort {
         if (mode.value === this.sortMode) return;
 
         this.sortMode = mode.value;
+        this.abandonVolumeWait?.();
         config.setSettingValue('marketSort_mode', mode.value);
 
         // The badges on screen are the previous mode's figures
@@ -604,11 +648,22 @@ class MarketSort {
             this.originalOrder = itemDivs.map((div) => tileItemHrid(div) || '/items/');
             this.hasCapturedOrder = true;
         }
+        const wasSorted = this.hasSorted;
         this.hasSorted = true;
 
-        // Calculate profits for all items (using cache when available)
+        // Calculate profits for all items (using cache when available). The single-action alchemy modes only price
+        // here: what a tile shows is judged below, once the volumes are in
+        const mode = getSortMode(this.sortMode);
+        const judged = mode.metric !== null;
         const itemsWithProfit = [];
         let sliceStart = performance.now();
+        // Hands the frame back on a clock; true when the sort was superseded meanwhile
+        const breathe = async () => {
+            if (performance.now() - sliceStart <= SORT_SLICE_MS) return false;
+            await yieldToBrowser();
+            sliceStart = performance.now();
+            return superseded();
+        };
 
         for (const itemDiv of visibleItems) {
             const itemHrid = tileItemHrid(itemDiv);
@@ -617,42 +672,67 @@ class MarketSort {
                 continue;
             }
 
-            // Check cache first. Keyed by mode as well as item: the modes quote
-            // different things about the same tile.
-            const cacheKey = `${this.sortMode}:${itemHrid}`;
-            if (this.profitCache.has(cacheKey)) {
-                itemsWithProfit.push({ element: itemDiv, ...this.profitCache.get(cacheKey), itemHrid });
-                continue;
-            }
+            if (judged && !mode.chain) {
+                itemsWithProfit.push({
+                    element: itemDiv,
+                    itemHrid,
+                    profit: null,
+                    figures: this._figuresOf(itemHrid, mode, alchemyContext),
+                });
+            } else {
+                // Check cache first. Keyed by mode as well as item: the modes quote
+                // different things about the same tile.
+                const cacheKey = `${this.sortMode}:${itemHrid}`;
+                if (this.profitCache.has(cacheKey)) {
+                    itemsWithProfit.push({ element: itemDiv, ...this.profitCache.get(cacheKey), itemHrid });
+                    continue;
+                }
 
-            // Calculate profit
-            const result = await this.calculateItemProfit(itemHrid, gameData, alchemyContext);
-            if (superseded()) {
-                return;
+                // Calculate profit
+                const result = await this.calculateItemProfit(itemHrid, gameData, alchemyContext);
+                if (superseded()) {
+                    return;
+                }
+                this.profitCache.set(cacheKey, result);
+                itemsWithProfit.push({ element: itemDiv, ...result, itemHrid });
             }
-            this.profitCache.set(cacheKey, result);
-            itemsWithProfit.push({ element: itemDiv, ...result, itemHrid });
 
             // ~900 tiles of synchronous calculator work are one long task however many awaits sit between
             // them (resolved promises never leave the microtask queue): hand the frame back on a clock
-            if (performance.now() - sliceStart > SORT_SLICE_MS) {
-                await yieldToBrowser();
+            if (await breathe()) return;
+        }
+
+        if (judged) {
+            // One read of the market's volumes for the whole sort, then one of the buy offers
+            if (mode.metric !== 'profitPerAction') {
+                await this._loadVolumes(itemsWithProfit, mode, superseded);
                 if (superseded()) {
+                    // A first sort that drew nothing is not one to reverse on the next press
+                    if (!wasSorted) this.hasSorted = false;
                     return;
                 }
                 sliceStart = performance.now();
             }
+            const buyers = saleBuyers();
+            for (const item of itemsWithProfit) {
+                if (!item.itemHrid) continue;
+                Object.assign(item, this._judge(item, mode, buyers, alchemyContext));
+                if (await breathe()) return;
+            }
         }
 
-        // Sort items
+        // Sort items: covered profits, then profits nobody would pay for, then losses, then no figure. Ascending
+        // puts the losses first and keeps the uncovered under the covered
+        const descending = this.sortDirection === 'desc';
+        const places = descending ? [0, 1, 2] : [1, 2, 0];
         itemsWithProfit.sort((a, b) => {
             // Items without profit go to the end
             if (a.profit === null && b.profit === null) return 0;
             if (a.profit === null) return 1;
             if (b.profit === null) return -1;
 
-            // Sort by profit
-            return this.sortDirection === 'desc' ? b.profit - a.profit : a.profit - b.profit;
+            const tier = judged ? places[tierOf(a)] - places[tierOf(b)] : 0;
+            return tier || (descending ? b.profit - a.profit : a.profit - b.profit);
         });
 
         // The grid may have re-rendered during a yield (a filter or category change): never re-insert tiles the
@@ -680,7 +760,8 @@ class MarketSort {
                 item.partial === true,
                 item.partialItems,
                 item.note,
-                unpositioned.has(item.element)
+                unpositioned.has(item.element),
+                item
             );
         }
     }
@@ -810,6 +891,7 @@ class MarketSort {
                     profitPerAction,
                     profitPerHour,
                     catalyst: data.winningCatalystHrid || null,
+                    data,
                     // Only a transmute is valued again by the retransmute mode
                     plain: action === 'transmute' ? data : null,
                 });
@@ -883,12 +965,228 @@ class MarketSort {
                 label: result.differs ? 'transmute, then retransmute' : candidate.action,
                 partial: result.partial === true || result.nodeCapHit === true,
                 partialItems: result.partialItems ?? [],
-                note: result.differs ? describeRetransmutePolicy(result) : undefined,
+                note: result.differs
+                    ? describeRetransmutePolicy(result, { volumeChecked: liquidityCapEnabled() })
+                    : undefined,
+                plan: result.differs ? result : null,
             };
         } catch (error) {
             console.error('[Market Sort] Retransmute figure failed:', error);
             return candidate;
         }
+    }
+
+    /**
+     * What an item's tile can be judged from: one entry per alchemy action that priced, a transmute carrying its
+     * retransmute plan in that mode.
+     * @private
+     * @returns {Array<Object>}
+     */
+    _figuresOf(itemHrid, mode, actionContext) {
+        return this.alchemyCandidates(itemHrid, actionContext).map((candidate) =>
+            mode.retransmute && candidate.plain ? this.withRetransmute(candidate) : candidate
+        );
+    }
+
+    /**
+     * Load the daily volumes the hourly figures read and do not have yet: one batch for the whole sort, never a
+     * request per tile. The wait ends early when the sort is superseded; the lookups go on and are kept.
+     * @private
+     * @param {Array<Object>} items - The sort's tiles
+     * @param {Object} mode - The sort mode
+     * @param {() => boolean} superseded
+     * @returns {Promise<void>}
+     */
+    async _loadVolumes(items, mode, superseded) {
+        if (!liquidityCapEnabled()) return;
+        const wanted = new Map();
+        try {
+            for (const item of items) {
+                if (!item.itemHrid) continue;
+                for (const entry of this._tradedBy(item, mode)) {
+                    const level = entry.enhancementLevel || 0;
+                    const key = `${entry.itemHrid}:${level}`;
+                    if (!wanted.has(key) && volumeUnknown(entry.itemHrid, level)) wanted.set(key, entry);
+                }
+            }
+        } catch (error) {
+            console.error('[Market Sort] Listing the volumes to read failed:', error);
+        }
+        if (!wanted.size || superseded()) return;
+
+        await new Promise((resolve) => {
+            let waiting = true;
+            const release = () => {
+                waiting = false;
+                resolve();
+            };
+            this.abandonVolumeWait = release;
+            const progress = (done, total) => {
+                if (!waiting) return;
+                if (superseded()) release();
+                else if (this.sortButton) this.sortButton.textContent = `Checking volume ${done}/${total}`;
+            };
+            prefetchLiquidity([...wanted.values()], progress)
+                .catch((error) => console.error('[Market Sort] Reading market volume failed:', error))
+                .finally(release);
+        });
+        this.abandonVolumeWait = null;
+    }
+
+    /**
+     * The items a tile's hourly figures trade. A figure that earns nothing is never bounded, so asks nothing.
+     * @private
+     * @returns {Array<{itemHrid: string, enhancementLevel?: number}>}
+     */
+    _tradedBy(item, mode) {
+        if (mode.chain) {
+            if (!(item.profit > 0)) return [];
+            const terminals = this.decomposeChain(item.itemHrid)?.terminals ?? [];
+            return [{ itemHrid: item.itemHrid }, ...terminals].filter((entry) => entry.itemHrid !== '/items/coin');
+        }
+        const figures = [];
+        for (const figure of item.figures) {
+            if (figure.data.profitPerHour > 0) figures.push({ result: figure.data });
+            if (figure.plan && figure.profitPerHour > 0) figures.push({ result: figure.data, plan: figure.plan });
+        }
+        return volumeItemsOf(figures).filter((entry) => entry.itemHrid !== '/items/coin');
+    }
+
+    /**
+     * What a tile shows: its best action once buyers, and for an hourly figure the market's trade, are counted.
+     * A covered profit beats one nobody would pay for, which beats a loss.
+     * @private
+     * @returns {Object} `profit`, `detail`, `partial`, `partialItems`, `note`, `backing`, `supply`, `swapped`
+     */
+    _judge(item, mode, buyers, actionContext) {
+        if (mode.chain) return this._judgeChain(item, buyers);
+
+        let best = null;
+        for (const figure of item.figures) {
+            let judged;
+            try {
+                judged =
+                    mode.metric === 'profitPerAction'
+                        ? {
+                              figure,
+                              profit: figure.profitPerAction,
+                              backing: resultBacking(figure.data, buyers),
+                          }
+                        : this._judgeHour(item.itemHrid, figure, buyers, actionContext);
+            } catch (error) {
+                console.error('[Market Sort] Judging a figure failed for', item.itemHrid, error);
+                judged = { figure, profit: figure[mode.metric], backing: null };
+            }
+            const better =
+                !best ||
+                tierOf(judged) < tierOf(best) ||
+                (tierOf(judged) === tierOf(best) && judged.profit > best.profit);
+            if (better) best = judged;
+        }
+        if (!best) return { profit: null, detail: null };
+        const { figure, ...shown } = best;
+        return {
+            ...shown,
+            detail: figure.label ?? figure.action,
+            partial: figure.partial === true,
+            partialItems: figure.partialItems ?? [],
+            note: figure.note,
+        };
+    }
+
+    /**
+     * One action's hourly figure as the market lets it run (the item tooltip's rule, its other catalysts tried where
+     * the one assumed cannot be bought), judged on the buyers of whatever it ends up selling. Retransmuting that the
+     * market leaves no better than selling every output is dropped, as Best Items and the tooltip do.
+     * @private
+     * @returns {Object} `figure`, `profit` (null for a rarely sold item), `supply`, `swapped`, `backing`
+     */
+    _judgeHour(itemHrid, figure, buyers, actionContext) {
+        const onCatalyst = (catalystHrid) =>
+            this._resultOnCatalyst(itemHrid, figure.action, catalystHrid, actionContext);
+        const plain = boundOnCatalysts({
+            actionType: figure.action,
+            first: figure.data,
+            catalystOf: (result) => result.winningCatalystHrid || null,
+            on: onCatalyst,
+            boundOf: (result) => boundResultHour(result),
+        });
+        const answer = (kept, result, backing) => ({
+            figure: kept,
+            profit: result.bound.perHour,
+            supply: result.bound.supply,
+            swapped: result.instead
+                ? catalystNote((result.pick.plain ?? result.pick).winningCatalystHrid || null, result.instead)
+                : '',
+            backing,
+        });
+
+        if (figure.plan) {
+            const looped = boundOnCatalysts({
+                actionType: figure.action,
+                first: { plain: figure.data, plan: figure.plan },
+                catalystOf: (run) => run.plain.winningCatalystHrid || null,
+                on: (catalystHrid) => {
+                    const result = onCatalyst(catalystHrid);
+                    const plan = result ? retransmuteClockPlan(result) : null;
+                    return plan?.status === 'ok' && plan.differs ? { plain: result, plan } : null;
+                },
+                boundOf: (run) => boundResultHour(run.plain, { plan: run.plan }),
+            });
+            const held = looped.bound.supply || plain.bound.supply;
+            if (!held || (looped.bound.perHour ?? -Infinity) > (plain.bound.perHour ?? -Infinity)) {
+                const { plain: result, plan } = looped.pick;
+                const sells = retransmutePlanSells(result, plan);
+                return answer(figure, looped, planBacking(result, plan, sells, buyers));
+            }
+        }
+
+        const selling = figure.plan ? { action: figure.action, partial: false, partialItems: [] } : figure;
+        return answer(selling, plain, resultBacking(plain.pick, buyers));
+    }
+
+    /**
+     * The whole chain held to the supply of its input and what its end items trade, and judged on their buyers. The
+     * chain does not say what catalysts and teas its steps use, so those are not held.
+     * @private
+     * @returns {Object} The tile's `profit`, `supply` and `backing`
+     */
+    _judgeChain(item, buyers) {
+        if (item.profit === null) return {};
+        try {
+            const chain = this.decomposeChain(item.itemHrid);
+            const terminals = chain?.terminals ?? [];
+            const perHour = chain?.seconds > 0 ? 3600 / chain.seconds : 0;
+            const bound = boundAlchemyHour({
+                perHourAt: (pace) => item.profit * pace,
+                itemHrid: item.itemHrid,
+                used: perHour,
+                sells: terminals.map((out) => ({
+                    itemHrid: out.itemHrid,
+                    unitsPerHour: out.expected * perHour,
+                    revenuePerHour: (out.value ?? 0) * perHour,
+                })),
+            });
+            const lines = terminals.map((out) => ({ itemHrid: out.itemHrid, units: out.expected, value: out.value }));
+            return { profit: bound.perHour, supply: bound.supply, backing: linesBacking(lines, buyers) };
+        } catch (error) {
+            console.error('[Market Sort] Judging a decompose chain failed for', item.itemHrid, error);
+            return {};
+        }
+    }
+
+    /**
+     * One action on another catalyst, with the sort's own gear and drinks.
+     * @private
+     * @returns {Object|null}
+     */
+    _resultOnCatalyst(itemHrid, action, catalystHrid, actionContext) {
+        const { method, withEnhancement } = ALCHEMY_ACTIONS.find((entry) => entry.action === action);
+        return alchemyProfitCalculator.restrictedToCatalyst(catalystHrid, () =>
+            withEnhancement
+                ? alchemyProfitCalculator[method](itemHrid, 0, false, null, actionContext)
+                : alchemyProfitCalculator[method](itemHrid, false, null, null, actionContext)
+        );
     }
 
     /**
@@ -927,6 +1225,7 @@ class MarketSort {
      * @param {string[]} [partialItems=[]] - Hrids counted at zero, named in the title
      * @param {string} [note=''] - Which outputs are retransmuted, added to the title
      * @param {boolean} [unpositioned=false] - The tile's computed position is static, so the badge needs it changed
+     * @param {{backing?: Object|null, supply?: Object|null, swapped?: string}} [held] - What holds the figure back
      */
     addProfitIndicator(
         itemDiv,
@@ -935,7 +1234,8 @@ class MarketSort {
         partial = false,
         partialItems = [],
         note = '',
-        unpositioned = false
+        unpositioned = false,
+        { backing = null, supply = null, swapped = '' } = {}
     ) {
         // Remove existing indicator
         const existing = itemDiv.querySelector('.toolasha-profit-indicator');
@@ -948,7 +1248,8 @@ class MarketSort {
         // An item with no alchemy action, or one whose inputs or outputs have no
         // price, has nothing to say — it sorts to the bottom and stays bare
         // rather than claiming a dash means zero.
-        if (profit === null && alchemyMode) {
+        const rarely = supply?.rare === true;
+        if (profit === null && alchemyMode && !rarely) {
             return;
         }
 
@@ -971,6 +1272,8 @@ class MarketSort {
             displayText = partial ? `≥${format(profit)}` : format(profit);
             color = '#F44336';
         }
+        // Nobody would pay what the profit is figured at
+        if (profit > 0 && backing?.backed === false) color = 'rgba(150, 150, 150, 0.8)';
 
         if (alchemyMode && detail) {
             indicator.title = `${detail} — ${modeTooltipText(this.sortMode)}`;
@@ -983,6 +1286,9 @@ class MarketSort {
                     : ' (lower bound: some output or crate content has no real sell order on the side your pricing uses, counted at zero)';
             }
             if (note) indicator.title += `\n${note}`;
+            if (supply) indicator.title += `\n${supply.label}: ${supply.detail}`;
+            if (swapped) indicator.title += `\n${swapped}`;
+            if (backing?.backed === false) indicator.title += `\n${buyersText(backing)}. ${BUYERS_TITLE}`;
         }
 
         indicator.textContent = displayText;

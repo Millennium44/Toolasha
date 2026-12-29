@@ -2099,7 +2099,7 @@ export const settingsGroups = {
                     { value: 'alchemyRetransmutePerHour', label: 'Alchemy profit per hour, with retransmuting' },
                     { value: 'decomposeChainPerHour', label: 'Full decompose chain per hour' },
                 ],
-                help: 'Which figure the marketplace sort button ranks by (its dropdown changes it too). Alchemy modes buy on your Buy side, run the best action and sell on your Sell side. The retransmute mode needs your gold rate set; the chain mode decomposes the item and all it yields.',
+                help: 'Which figure the marketplace sort button ranks by (its dropdown changes it too). Alchemy modes buy on your Buy side, run the best action and sell on your Sell side. They put real buyers first. Retransmute needs your gold rate set; chain decomposes all yields.',
                 requires: 'marketSort',
             },
             fillMarketOrderPrice: {
@@ -2879,10 +2879,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Bounds profit/hr figures (alchemy Best Items and Lookup, item tooltips, action bar, pinned actions, ' +
-                    'all-zones combat) by how fast outputs (in Alchemy, inputs too) trade, from pooled market history; ' +
-                    'capped figures are marked. Needs Market price history data. Never on Iron Cow. Off shows ' +
-                    'raw rates.',
+                    'Bounds profit/hr figures (alchemy Best Items and Lookup, marketplace sort, item tooltips, action ' +
+                    'bar, pinned actions, all-zones combat) by how fast outputs (in Alchemy, inputs too) trade; capped ' +
+                    'figures are marked. Needs Market price history data. Never on Iron Cow. Off shows raw rates.',
             },
             profitCalc_liquidityShare: {
                 id: 'profitCalc_liquidityShare',
