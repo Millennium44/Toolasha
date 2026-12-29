@@ -323,6 +323,8 @@ class InventoryBadgeManager {
             'networth_includeGuildCredits',
             // Labyrinth token and seal tiles are valued only while this is on
             'networth_includeLabyrinthTokens',
+            // Task Crystal tiles likewise
+            'networth_includeTaskTokens',
             ...PATIENT_TICK_SETTING_KEYS,
         ]) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => reprice('token pricing setting change')));

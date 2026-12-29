@@ -942,6 +942,7 @@ describe('a setting that cannot matter is not a change', () => {
             guildTokenHeld: true,
             chestHeld: false,
             boxHeld: false,
+            crystalHeld: false,
             capeHeld: false,
         });
         expect(relevanceContext({}, false)).toEqual({ ironCow: false });

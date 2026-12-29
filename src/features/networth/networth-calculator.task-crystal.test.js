@@ -4,11 +4,11 @@
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ ready: true, data: null }));
+const state = vi.hoisted(() => ({ ready: true, data: null, tokensCount: true }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => true,
+        getSetting: (key) => key !== 'networth_includeTaskTokens' || state.tokensCount,
         getSettingValue: (key, fallback) => fallback,
         isFeatureEnabled: () => true,
         onSettingChange: () => () => {},
@@ -44,7 +44,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     expectedValueCalculator: () => calculator,
 }));
 
-const { calculateItemValueDetailed } = await import('./networth-calculator.js');
+const { calculateItemValueDetailed, networthBaseValue } = await import('./networth-calculator.js');
 
 const badge = (name) => ({ name, categoryHrid: '/item_categories/equipment', isTradable: false });
 state.data = {
@@ -87,6 +87,17 @@ const CRYSTAL = 10_000_000;
 describe('net worth values Task Crystals', () => {
     beforeEach(() => {
         state.ready = true;
+        state.tokensCount = true;
+    });
+
+    test('with task tokens left out, a held stack is worth 0 to net worth and the tiles, and is no floor', async () => {
+        state.tokensCount = false;
+        const held = await calculateItemValueDetailed({ itemHrid: '/items/task_crystal', count: 31 });
+        expect(held).toEqual({ value: 0, partial: false });
+        expect(networthBaseValue('/items/task_crystal', 'ask')).toEqual({ price: 0, partial: false });
+        // A badge is gear, not a pile of tokens: it keeps its crafting cost
+        const badge = await calculateItemValueDetailed({ itemHrid: '/items/basic_task_badge' });
+        expect(badge.value).toBe(CRYSTAL);
     });
 
     test('a held stack counts at its token cost', async () => {

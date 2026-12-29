@@ -71,11 +71,13 @@ const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 
 const isSealScroll = (hrid) => /^\/items\/seal_of_/.test(String(hrid || ''));
 
+const isTaskCrystal = (hrid) => hrid === '/items/task_crystal';
+
 const isPurdorasBox = (hrid) => /^\/items\/purdoras_box_/.test(String(hrid || ''));
 
 /** Which held rows each include switch decides; the rows are the whole of its effect */
 const SEPARABLE = {
-    networth_includeTaskTokens: (hrid) => hrid === '/items/task_token',
+    networth_includeTaskTokens: (hrid) => hrid === '/items/task_token' || isTaskCrystal(hrid),
     // The token and the seal scrolls valued through it (same test as LABYRINTH_VALUED_HRIDS in token-valuation.js,
     // kept here so the history does not load the valuation module)
     networth_includeLabyrinthTokens: (hrid) => hrid === '/items/labyrinth_token' || isSealScroll(hrid),
@@ -114,11 +116,21 @@ export const BASELINE_RULE_VERSION = 1;
  * (`rule:<id>`), so the next reading under the new build is marked like a setting change, and its step is the newly
  * covered rows only.
  *
+ * `whenOff[version]` names rows the version moves while the switch is off; `onlyWhenOff` lists the versions that move
+ * nothing while it is on.
+ *
  * `unversioned(t)` reads a stored signature that has no versions (written before they existed) by the time it was
  * stored at. Version 1 is the coverage when versions arrived; labyrinth version 0 is the token alone.
  */
 export const RULE_VERSIONS = {
-    networth_includeTaskTokens: { version: 1, added: {}, notes: {} },
+    // Version 2: held Task Crystals, which counted whatever the switch said, are left out with the tokens
+    networth_includeTaskTokens: {
+        version: 2,
+        added: { 2: isTaskCrystal },
+        whenOff: { 2: isTaskCrystal },
+        onlyWhenOff: [2],
+        notes: { 2: 'now also covers Task Crystals' },
+    },
     // Version 2 revalues what it covers: a seal at its decompose route instead of the tokens it costs, and the
     // boxes holding tokens and seals. Its step is negative for held seals
     networth_includeLabyrinthTokens: {
@@ -206,17 +218,25 @@ function addedRows(id, from, to) {
 }
 
 /**
- * Whether a coverage change moves anything while its switch is off (`whenOff`).
+ * Whether a coverage change can have moved a reading.
  * @param {string} id - An include switch
  * @param {number} from - Version before
  * @param {number} to - Version after
- * @returns {boolean} True when one of the new versions says it does
+ * @param {boolean} on - Whether the switch counts its rows
+ * @param {{boxHeld?: boolean, crystalHeld?: boolean}} context - From {@link relevanceContext}
+ * @returns {boolean} On: true unless every new version only moves rows while it is off. Off: true when a new version
+ *   moves rows then (`whenOff`) and such a row is held
  */
-function addsWhenOff(id, from, to) {
-    for (let v = from + 1; v <= to; v += 1) {
-        if (RULE_VERSIONS[id]?.whenOff?.[v]) return true;
-    }
-    return false;
+function coverageMoves(id, from, to, on, context) {
+    const rule = RULE_VERSIONS[id];
+    const versions = [];
+    for (let v = from + 1; v <= to; v += 1) versions.push(v);
+    if (on) return versions.length === 0 || versions.some((v) => !rule.onlyWhenOff?.includes(v));
+    const held = [
+        ...(context.boxHeld === true ? ['/items/purdoras_box_combat'] : []),
+        ...(context.crystalHeld === true ? ['/items/task_crystal'] : []),
+    ];
+    return versions.some((v) => held.some((hrid) => rule.whenOff?.[v]?.(hrid)));
 }
 
 /**
@@ -279,7 +299,8 @@ export function readValuationSignature() {
  * "not known", and an unknown reading keeps the setting relevant.
  * @param {Object} data - The calculation
  * @param {boolean} ironCow - Whether this is an Iron Cow character
- * @returns {{ironCow: boolean, chestHeld?: boolean, guildTokenHeld?: boolean, capeHeld?: boolean, boxHeld?: boolean}} Relevance context
+ * @returns {{ironCow: boolean, chestHeld?: boolean, guildTokenHeld?: boolean, capeHeld?: boolean, boxHeld?: boolean,
+ *   crystalHeld?: boolean}} Relevance context
  */
 export function relevanceContext(data, ironCow = false) {
     const held = data?.currentAssets?.inventory?.breakdown;
@@ -300,6 +321,7 @@ export function relevanceContext(data, ironCow = false) {
                       (data.excluded?.items || []).some((e) =>
                           e?.type === 'item' ? isPurdorasBox(e.value) : (e?.amount || 0) !== 0
                       ),
+                  crystalHeld: held.some((item) => isTaskCrystal(item?.itemHrid)),
               }
             : {}),
         ...(typeof data?.valuationFacts?.capeHeld === 'boolean' ? { capeHeld: data.valuationFacts.capeHeld } : {}),
@@ -376,7 +398,7 @@ export function diffSignatures(before, after, context = {}) {
         // widening is already inside that step
         if ((before[id] ?? null) !== (after[id] ?? null)) continue;
         // Coverage of a kind that is not counted moves nothing, unless the version also changes rows outside the kind
-        if (!switchIncludes(id, after[id]) && !(context.boxHeld === true && addsWhenOff(id, from, to))) continue;
+        if (!coverageMoves(id, from, to, switchIncludes(id, after[id]), context)) continue;
         changes.push({ id: key, from, to });
     }
     return changes;

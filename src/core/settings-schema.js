@@ -3102,10 +3102,12 @@ export const settingsGroups = {
             networth_includeTaskTokens: {
                 id: 'networth_includeTaskTokens',
                 needsPrices: true,
-                label: 'Include task tokens in net worth',
+                label: 'Include task tokens and Task Crystals in net worth',
                 type: 'checkbox',
                 default: true,
-                help: 'Value task tokens based on expected value from Task Shop chests. Disable to exclude them from net worth.',
+                help:
+                    'Values task tokens by the best Task Shop chest, and each Task Crystal at the tokens it costs. Off ' +
+                    'leaves both out of net worth, and Task Crystals out of inventory values and value sorting.',
                 requires: 'networth',
             },
             networth_includeLabyrinthTokens: {

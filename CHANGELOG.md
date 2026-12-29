@@ -29,6 +29,10 @@ The bottom of the queue window now puts time, profit and XP on one line, with ca
 
 The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on. On a phone, the filter boxes of the alchemy histories no longer run off the screen.
 
+### Leave Task Crystals out of net worth
+
+The "Include task tokens in net worth" switch now covers Task Crystals too. Turned off, crystals show no value in your inventory and no longer sort to the top. Task badges still count what they cost to craft.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
