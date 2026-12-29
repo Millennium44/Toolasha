@@ -47,7 +47,9 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
-vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
+vi.mock('../../core/storage.js', () => ({
+    default: { tryGet: async () => ({ found: false, value: null }), get: async () => null, set: async () => {} },
+}));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('../inventory/watchlist.js', () => ({ watchlistEntries: () => [] }));
 vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
@@ -168,7 +170,8 @@ describe('Bulk Sell while the price ranges are off', () => {
                 []
             )
         ).decision;
-        expect(listed).toMatchObject({ insta: false, price: 3 });
+        // The offer of 3 is followed, not passed over: the strip names the form's price, one under it
+        expect(listed).toMatchObject({ insta: false, price: 2 });
         expect(listed.warning).toBeUndefined();
 
         settings.market_bulkSellMinListingValue = 1_000_000;
@@ -773,7 +776,7 @@ describe('Bulk Sell while the price ranges are off', () => {
                 test('a bid arriving over the price before the press stops it', async () => {
                     const form = await start({ asks: [[400, 3]], bids: [[2, 100]] });
                     await settle();
-                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[900, 1]], [[450, 100]]);
+                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[400, 3]], [[450, 100]]);
                     await confirm();
                     expect(form.sold).toEqual([]);
                     expect(bulkSell.confirmNote).toContain('a buy offer of 450');
@@ -989,6 +992,12 @@ describe('Bulk Sell while the price ranges are off', () => {
                     await confirm();
                     expect(form.sold).toEqual([]);
                     await vi.advanceTimersByTimeAsync(600);
+                    if (sold.length) {
+                        // The short figure goes onto the strip first; the next press posts it
+                        expect(form.sold).toEqual([]);
+                        await confirm();
+                        await vi.advanceTimersByTimeAsync(600);
+                    }
                     expect(form.sold).toEqual(sold);
                     if (!sold.length) {
                         expect(bulkSell.confirmNote).toContain('the form still says 4,030,000, not 4,032,000');
@@ -1039,7 +1048,9 @@ describe('Bulk Sell while the price ranges are off', () => {
                     expect(bulkSell.decision).not.toHaveProperty('blocked');
                     form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '3';
                     await confirm();
-                    expect(form.price).toBe(nextPriceDown(asks[0][0]));
+                    // One price under would sit on the buy offer of a crossed book, so the form is not stepped there
+                    const crossed = bids[0]?.[0] >= nextPriceDown(asks[0][0]);
+                    expect(form.price).toBe(crossed ? asks[0][0] : nextPriceDown(asks[0][0]));
                     expect(form.sold).toEqual([[3, form.price]]);
                 });
             });

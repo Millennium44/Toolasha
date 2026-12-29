@@ -151,6 +151,43 @@ describe('a main button sized to the widest label it will ever carry', () => {
         expect(widget.main.children.length).toBe(LABELS.length + 1);
     });
 
+    test('a passing label asked to be kept holds its width until a label that does not ask', () => {
+        const widget = createFloatingWidget({ id: 'w', mainLabels: ['✔ Confirm', '▶ Next'] });
+        const places = () => [...widget.main.children].map((span) => span.dataset.label);
+        const shown = () =>
+            [...widget.main.children].filter((span) => span.style.visibility === 'visible').map((s) => s.dataset.label);
+        widget.setMainLabel('Cancel old 55 @ 132,000', { passing: true, keep: true });
+        widget.setMainLabel('Collect 55', { passing: true, keep: true });
+        widget.setMainLabel('Collect 55', { passing: true, keep: true });
+        expect(shown()).toEqual(['Collect 55']);
+        widget.setMainLabel('✔ Confirm', { keep: true });
+        expect(shown()).toEqual(['✔ Confirm']);
+        expect(places()).toEqual(['✔ Confirm', '▶ Next', 'Cancel old 55 @ 132,000', 'Collect 55']);
+        widget.setMainLabel('▶ Next');
+        expect(places()).toEqual(['✔ Confirm', '▶ Next']);
+    });
+
+    test('a passing label takes no lasting place', () => {
+        const widget = createFloatingWidget({ id: 'reserved', mainLabels: LABELS });
+
+        widget.setMainLabel('Cancel old 55 @ 132,000', { passing: true });
+        widget.setMainLabel('Cancel old 40 @ 135,000', { passing: true });
+        expect(widget.main.children.length).toBe(LABELS.length + 1);
+        const shown = [...widget.main.children].filter((span) => span.style.visibility === 'visible');
+        expect(shown.map((span) => span.dataset.label)).toEqual(['Cancel old 40 @ 135,000']);
+
+        widget.setMainLabel('▶ Next');
+        expect([...widget.main.children].map((span) => span.dataset.label)).toEqual(LABELS);
+        expect(widget.main.querySelector('[data-label="▶ Next"]').style.visibility).toBe('visible');
+    });
+
+    test('a declared label set as passing keeps its place', () => {
+        const widget = createFloatingWidget({ id: 'reserved', mainLabels: LABELS });
+        widget.setMainLabel(LABELS[0], { passing: true });
+        widget.setMainLabel('▶ Next');
+        expect([...widget.main.children].map((span) => span.dataset.label)).toEqual(LABELS);
+    });
+
     test('an empty list is no reservation at all', () => {
         const widget = createFloatingWidget({ id: 'reserved', mainLabels: [] });
 

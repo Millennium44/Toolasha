@@ -41,6 +41,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: vi.fn(() => () => {}),
+    getPricingMode: vi.fn(() => 'ask'),
     getItemPrices: vi.fn(),
     getItemPriceInfo: vi.fn(),
 }));

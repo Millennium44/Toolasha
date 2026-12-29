@@ -9,7 +9,10 @@ import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 
-/** How often the countdown redraws. The readout only shows tenths. */
+/**
+ * How often the countdown checks the time left. The readout shows whole seconds, and tenths under one, and is
+ * written only when that text changes; ten checks a second are what the last second needs.
+ */
 const TICK_MS = 100;
 
 /** Longest the countdown runs on from one read of the fill before reading it again. */
@@ -17,6 +20,12 @@ const RESYNC_MS = 1000;
 
 /** Below this many seconds the fill is read on every tick, so the next action's restart is seen at once. */
 const LIVE_REMAINING_SECONDS = 0.15;
+
+/**
+ * A fresh read of the fill can sit a few milliseconds behind the clock's count. A rise smaller than this is
+ * that noise and is not shown; a restart jumps by seconds.
+ */
+const READ_JITTER_SECONDS = 0.25;
 
 /**
  * Events after which the game may have restarted or re-timed the bar: a different action, or a speed change
@@ -85,7 +94,18 @@ function parsePrintedTotal(text) {
 }
 
 /**
- * Whether the readout holds the countdown's own composite ("3.2s / 8.5s"), as written by `_tick`.
+ * The time left as the readout shows it: whole seconds, then tenths in the last second. Both round down, so
+ * the figure only falls and "1.0s" never comes between "1s" and "0.9s".
+ * @param {number} seconds - Time left, not negative
+ * @returns {string} "7s" or "0.9s"
+ */
+function formatRemaining(seconds) {
+    if (seconds >= 1) return `${Math.floor(seconds)}s`;
+    return `${(Math.floor(seconds * 10) / 10).toFixed(1)}s`;
+}
+
+/**
+ * Whether the readout holds the countdown's own composite ("7s / 8.5s"), as written by `_tick`.
  * @param {string} text - The readout's contents
  * @returns {boolean} True for our own text, false for anything the game printed
  */
@@ -140,6 +160,11 @@ class ActionCountdown {
          * @type {{at: number, remaining: number, fillBar: Element, written: string}|null}
          */
         this.anchor = null;
+        /**
+         * The time left last put on the readout and the total it counted to, so a read's noise cannot raise it.
+         * @type {{remaining: number, total: number}|null}
+         */
+        this.lastShown = null;
         this.barChangeHandler = null;
     }
 
@@ -197,6 +222,7 @@ class ActionCountdown {
         this.fillBar = null;
         this.cachedDuration = null;
         this.anchor = null;
+        this.lastShown = null;
         // A new readout starts from what it prints: the previous action's total belongs to a bar that is
         // gone, and carried over it drove a labyrinth room's bar from the skilling action before it
         this.totalTime = 0;
@@ -208,7 +234,7 @@ class ActionCountdown {
     /**
      * Re-read the total the game printed on the bar.
      *
-     * Our own readout is "3.2s / 8.5s", whose leading number is the time
+     * Our own readout is "7s / 8.5s", whose leading number is the time
      * REMAINING. Parsing that back walks the total down towards zero every time
      * this runs, and only `--duration` overwriting it on the next tick hid the
      * damage — the very crutch the cross-check below takes away. A total is a
@@ -293,11 +319,11 @@ class ActionCountdown {
 
     _startLoop() {
         if (this.timerId) return;
-        // The readout shows tenths of a second, so ten redraws a second is all it
-        // can display. A rAF loop re-armed every frame woke the countdown 60–120
-        // times a second to throw all but every sixth wake-up away; a plain
-        // interval asks for exactly the ten it uses, and a background tab gets
-        // the browser's own interval throttling for free.
+        // The finest step the readout shows is a tenth of a second, in the last
+        // second, so ten checks a second is all it needs. A rAF loop re-armed every
+        // frame woke the countdown 60–120 times a second to throw all but every
+        // sixth wake-up away; a plain interval asks for exactly the ten it uses,
+        // and a background tab gets the browser's own interval throttling for free.
         this.timerId = setInterval(() => this._tick(), TICK_MS);
         performanceMonitor.labelTimer(this.timerId, 'actionCountdown.tick');
         this._tick();
@@ -385,8 +411,16 @@ class ActionCountdown {
 
         if (remaining !== undefined) {
             remaining = Math.max(0, remaining);
-            const text = remaining.toFixed(1) + 's / ' + this.totalTime.toFixed(1) + 's';
-            // Only a change is written: each write replaces the text node
+            const last = this.lastShown;
+            const noise =
+                last &&
+                last.total === this.totalTime &&
+                remaining > last.remaining &&
+                remaining - last.remaining < READ_JITTER_SECONDS;
+            const shown = noise ? last.remaining : remaining;
+            this.lastShown = { remaining: shown, total: this.totalTime };
+            const text = formatRemaining(shown) + ' / ' + this.totalTime.toFixed(1) + 's';
+            // Only a change is written: each write replaces the text node and redraws the page
             if (span.textContent !== text) span.textContent = text;
             if (readFromFill) {
                 this.anchor = { at: performance.now(), remaining, fillBar: this.fillBar, written: text };
@@ -496,6 +530,7 @@ class ActionCountdown {
             this.textTotalTime = null;
             this.cachedDuration = null;
             this.anchor = null;
+            this.lastShown = null;
             this.lastCompletedAt = null;
             this.initialized = false;
         } catch (error) {
