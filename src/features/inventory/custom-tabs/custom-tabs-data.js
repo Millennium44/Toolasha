@@ -149,7 +149,8 @@ function ownStampOf(tab) {
 /**
  * When a tab's ITEM ORDER was last edited, for the merge to take the order and line breaks from.
  *
- * A header switch dates the tab (`updatedAt`, so the switch is taken everywhere) without touching its items, so it
+ * An edit that leaves the item list alone (a header switch, a rename or color, anything to its subtabs) dates the
+ * tab (`updatedAt`, so the edit is taken everywhere) without touching its items, so it
  * keeps the order's earlier date in `itemOrderAt`. As the own stamp, it counts only while `itemOrderBase` still
  * equals `updatedAt`: a later stamp by anything else (an order edit, which drops both fields, or an older build)
  * makes `updatedAt` the date again, as for a record without them.
@@ -1478,7 +1479,8 @@ function _stampNode(tabs, id, at, own = false, keepOrder = false) {
             return true;
         }
         if (tab.children?.length && _stampNode(tab.children, id, at, own, keepOrder)) {
-            _restamp(tab, at, false, keepOrder);
+            // An edit further down leaves this tab's own item list as it was
+            _restamp(tab, at, false, true);
             return true;
         }
     }
@@ -1595,7 +1597,7 @@ export function addTab(config, parentId, name) {
         if (result) {
             result.tab.children.push(tab);
             result.tab.open = true;
-            stampTab(c, parentId, now);
+            stampTab(c, parentId, now, { keepOrder: true });
         } else {
             c.tabs.push(tab);
         }
@@ -1622,7 +1624,7 @@ export function removeTab(config, tabId) {
     recordRemoval(c, result.tab, now);
     const parentId = result.parent?.id ?? null;
     _removeFromArray(c.tabs, tabId);
-    if (parentId) stampTab(c, parentId, now);
+    if (parentId) stampTab(c, parentId, now, { keepOrder: true });
     return c;
 }
 
@@ -1733,7 +1735,7 @@ export function renameTab(config, tabId, name) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.name = name;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1750,7 +1752,7 @@ export function setTabColor(config, tabId, color) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.color = color;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1876,7 +1878,7 @@ export function moveTab(config, tabId, newIndex) {
     // Past an order stamp still held from before the clock was corrected, or the stored order wins the fold
     c.orderUpdatedAt = Number(c.orderUpdatedAt) >= now ? stampAfter([c.orderUpdatedAt], now) : now;
     // The parent's child order is one of its own fields
-    if (result.parent) stampTab(c, result.parent.id, now, { own: true });
+    if (result.parent) stampTab(c, result.parent.id, now, { own: true, keepOrder: true });
     return c;
 }
 

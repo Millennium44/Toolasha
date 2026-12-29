@@ -1226,7 +1226,11 @@ export default class CustomTabsUI {
         const redrawSorted = () => {
             if (this._isActive && anyAlchemySorted(this._config?.tabs)) this._applyLayout();
         };
-        this._unregisterHandlers.push(...this._alchemyPicks.listen(redrawSorted), () => this._alchemyPicks.reset());
+        this._unregisterHandlers.push(
+            ...this._alchemyPicks.listen(redrawSorted),
+            () => this._alchemyPicks.reset(),
+            () => this._unbindGridLeave?.()
+        );
 
         const unregisterReprice = inventoryBadgeManager.onRepriced(() => {
             if (this._isActive) this._applyLayout();
@@ -4205,8 +4209,30 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // A finger's hover sticks after the tap, so only a mouse holds the order still
         const isHeld = () =>
             (!hasCoarsePointer() && Boolean(invContainer?.matches(':hover'))) || Boolean(this._isDragging());
+        this._watchGridLeave(invContainer, redraw);
         this._alchemyPicks.refresh(isHeld, redraw);
         this._alchemyPicks.requestValues(redraw);
+    }
+
+    /**
+     * A ranking held under a resting mouse is laid out as soon as the mouse leaves the grid.
+     * @param {HTMLElement} invContainer
+     * @param {Function} redraw
+     * @private
+     */
+    _watchGridLeave(invContainer, redraw) {
+        if (!invContainer || this._leaveBound === invContainer) return;
+        this._unbindGridLeave?.();
+        const left = () => {
+            if (this._alchemyPicks.takeOwed()) redraw();
+        };
+        invContainer.addEventListener('mouseleave', left);
+        this._leaveBound = invContainer;
+        this._unbindGridLeave = () => {
+            invContainer.removeEventListener('mouseleave', left);
+            this._leaveBound = null;
+            this._unbindGridLeave = null;
+        };
     }
 
     /**
@@ -4307,7 +4333,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // Not accepted: the cursor shows it cannot be dropped, and the drag's end says why
             if (ordersByAlchemy(this._config, targetTabId)) {
                 e.dataTransfer.dropEffect = 'none';
-                this._refusedReorder = true;
+                // Back over itself is a drag being put down, not a move to explain
+                this._refusedReorder = tile !== this._dragSource;
                 return;
             }
             e.preventDefault();
