@@ -284,6 +284,17 @@ describe('Task Crystals joining the task token switch', () => {
         });
         expect(marker).toMatchObject({ step: -310_000_000, stepCounted: -310_000_000 });
     });
+
+    test('excluded by name, they leave the total and never the counted line', () => {
+        const marker = buildMarker({
+            changes: [{ id: key, from: 1, to: 2 }],
+            prevRecord: { rows: [], ex: { '/items/task_crystal': 310_000_000 }, exN: { '/items/task_crystal': 31 } },
+            current: { rows: [], ex: { '/items/task_crystal': 0 }, exN: { '/items/task_crystal': 31 } },
+            prevTotal: 1_310_000_000,
+            total: 1_000_000_000,
+        });
+        expect(marker).toMatchObject({ step: -310_000_000, stepCounted: 0 });
+    });
 });
 
 describe('a reading merged in between a widening marker and the reading it was measured against', () => {

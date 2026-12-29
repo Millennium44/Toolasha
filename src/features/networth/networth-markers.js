@@ -321,10 +321,12 @@ export function relevanceContext(data, ironCow = false) {
                       (data.excluded?.items || []).some((e) =>
                           e?.type === 'item' ? isPurdorasBox(e.value) : (e?.amount || 0) !== 0
                       ),
-                  crystalHeld: held.some((item) => isTaskCrystal(item?.itemHrid)),
               }
             : {}),
         ...(typeof data?.valuationFacts?.capeHeld === 'boolean' ? { capeHeld: data.valuationFacts.capeHeld } : {}),
+        ...(typeof data?.valuationFacts?.crystalHeld === 'boolean'
+            ? { crystalHeld: data.valuationFacts.crystalHeld }
+            : {}),
     };
 }
 
@@ -446,14 +448,15 @@ const sumExcluded = (record, predicate) =>
  * @param {{ex?: Object, exN?: Object}} current - This reading
  * @param {{ex?: Object, exN?: Object}} prevRecord - The reading before
  * @param {(hrid: string) => boolean} predicate - Which items
+ * @param {boolean} [leftOut] - The items stopped counting, so a 0 now is their value and not a missing price
  * @returns {{value: number, unknown: boolean}} Coins, and whether some move had to be left out
  */
-function revaluedExcluded(current, prevRecord, predicate) {
+function revaluedExcluded(current, prevRecord, predicate, leftOut = false) {
     let value = 0;
     let unknown = false;
     for (const [hrid, amount] of Object.entries(current?.ex || {})) {
         const was = prevRecord?.ex?.[hrid];
-        if (!predicate(hrid) || !(amount > 0) || !(was > 0)) continue;
+        if (!predicate(hrid) || !(amount > 0 || (leftOut && amount === 0)) || !(was > 0)) continue;
         const now = current.exN?.[hrid];
         const before = prevRecord.exN?.[hrid];
         if (now > 0 && before > 0) value += Math.min(now, before) * (amount / now - was / before);
@@ -527,7 +530,9 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
             const counted = heldAcrossValue(current, prevRecord, added);
             // Excluded items valued under the version before were in the total already, so their revaluation is
             // part of the step (from version 0 they were not, and what they add stays in growth)
-            const whole = counted + (change.from >= 1 ? revaluedExcluded(current, prevRecord, added).value : 0);
+            const leftOut = RULE_VERSIONS[rule].onlyWhenOff?.some((v) => v > change.from && v <= change.to) === true;
+            const whole =
+                counted + (change.from >= 1 ? revaluedExcluded(current, prevRecord, added, leftOut).value : 0);
             step += whole;
             stepCounted += counted;
             separated += 1;

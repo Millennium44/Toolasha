@@ -1970,6 +1970,8 @@ export async function calculateNetworth() {
         // What the character holds that decides whether some settings can matter at all
         valuationFacts: {
             capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)),
+            // Read off the bag, since one excluded by name or category is in no breakdown
+            crystalHeld: characterItems.some((item) => item.itemHrid === TASK_CRYSTAL_HRID),
             switchedBooks,
             bookTax,
         },
