@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
 
+### A lighter dungeon run list
+
+With a long history and several teams shown, the Dungeon Tracker made the game stutter twice every wave, because it kept building the runs inside closed groups. It now builds a group's runs when you open it, and shows the same runs and figures as before.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.

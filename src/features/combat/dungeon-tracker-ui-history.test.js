@@ -96,6 +96,11 @@ function render(history, groups) {
     return runList;
 }
 
+/** Open every group by clicking its header; a closed group holds no rows. */
+function openGroups(root) {
+    for (const header of root.querySelectorAll('.mwi-dt-group-header')) header.click();
+}
+
 beforeEach(() => {
     document.body.innerHTML = '<div class="Chat_chatInputContainer__c"><input /></div>';
     world.character = { id: 'market123', name: 'Marketcow' };
@@ -223,6 +228,7 @@ describe('the run-timestamp attribute is escaped', () => {
         malicious.timestamp = '1970-01-01T00:00:00.000Z"><img src=x onerror=alert(1)>';
 
         const runList = render(history, history.groupByTeam([malicious]));
+        openGroups(runList);
 
         // No stray element escaped into real markup
         expect(runList.querySelector('img')).toBeNull();
@@ -269,6 +275,7 @@ describe('run rendering is capped per group', () => {
         let runList;
         expect(() => {
             runList = render(history, history.groupByTeam(runs));
+            openGroups(runList);
         }).not.toThrow();
 
         expect(runList.querySelectorAll('[data-run-timestamp]')).toHaveLength(MAX_RENDERED_RUNS_PER_GROUP);
@@ -282,6 +289,7 @@ describe('run rendering is capped per group', () => {
         const runs = Array.from({ length: 300 }, (_, i) => bigRun(i));
 
         const runList = render(history, history.groupByTeam(runs));
+        openGroups(runList);
 
         // The newest run (index 0) is #300; the last row actually rendered
         // (the 200th, i.e. index 199) is #101 — never #200, which is what a
@@ -294,6 +302,7 @@ describe('run rendering is capped per group', () => {
     test('a group at or under the cap carries no truncation note', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runList = render(history, history.groupByTeam([run('Aster,Briar')]));
+        openGroups(runList);
 
         expect(runList.textContent).not.toContain('Showing latest');
     });
@@ -303,6 +312,7 @@ describe('run rendering is capped per group', () => {
         const runs = Array.from({ length: MAX_RENDERED_RUNS_PER_GROUP }, (_, i) => bigRun(i));
 
         const runList = render(history, history.groupByTeam(runs));
+        openGroups(runList);
 
         expect(runList.querySelectorAll('[data-run-timestamp]')).toHaveLength(MAX_RENDERED_RUNS_PER_GROUP);
         expect(runList.textContent).not.toContain('Showing latest');
@@ -312,6 +322,7 @@ describe('run rendering is capped per group', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runs = Array.from({ length: 450 }, (_, i) => bigRun(i));
         const runList = render(history, history.groupByTeam(runs));
+        openGroups(runList);
 
         expect(runList.querySelectorAll('[data-run-timestamp]')).toHaveLength(200);
         const firstButton = runList.querySelector('.mwi-dt-show-more');
@@ -338,6 +349,7 @@ describe('run rendering is capped per group', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runs = Array.from({ length: 250 }, (_, i) => bigRun(i));
         const runList = render(history, history.groupByTeam(runs));
+        openGroups(runList);
 
         // Run #1 (the oldest, last in the array) is past the initial 200-row
         // cap and unreachable until "Show more" is clicked
@@ -367,6 +379,7 @@ describe('run rendering is capped per group', () => {
         document.body.appendChild(container);
         await history.update(container);
         const runList = container.querySelector('#mwi-dt-run-list');
+        openGroups(runList);
         expect(runList.querySelector('[data-csv-export]')).not.toBeNull();
         expect(runList.querySelector('[data-json-backup]')).not.toBeNull();
         const barsBefore = [...runList.children].map((el) => el.className || el.dataset.csvExport || el.tagName);
@@ -387,6 +400,7 @@ describe('run rendering is capped per group', () => {
         const onDelete = vi.fn();
         history.onDelete(onDelete);
         const runList = render(history, history.groupByTeam([run('Aster,Briar'), run('Aster,Briar')]));
+        openGroups(runList);
         dungeonTrackerChatAnnotations.refreshRunCounts.mockClear();
 
         runList.querySelector('.mwi-dt-delete-run').click();
@@ -400,6 +414,7 @@ describe('run rendering is capped per group', () => {
         const first = run('Aster,Briar');
         const second = { ...run('Aster,Briar'), duration: 301_000 };
         const runList = render(history, history.groupByTeam([first, second]));
+        openGroups(runList);
         dungeonTrackerStorage.deleteRun.mockClear();
 
         const row = [...runList.querySelectorAll('[data-run-identity]')].find((r) =>
@@ -415,6 +430,7 @@ describe('run rendering is capped per group', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const odd = { ...run('Aster\rBriar\u0000Cove'), timestamp: '2026-08-05T10:00:00.000Z' };
         const runList = render(history, history.groupByTeam([odd]));
+        openGroups(runList);
         // What the real HTML parser would rewrite (CR to LF, NUL to U+FFFD) must never be in the attribute
         const attribute = runList.querySelector('[data-run-identity]').getAttribute('data-run-identity');
         expect(attribute).not.toMatch(/[\r\u0000]/);
@@ -434,6 +450,7 @@ describe('run rendering is capped per group', () => {
         const groups = history.groupByTeam([...solo, ...named]);
         expect(groups.map((g) => g.label)).toEqual(['Solo Runs', 'Solo Runs']);
         const runList = render(history, groups);
+        openGroups(runList);
 
         runList.querySelectorAll('.mwi-dt-show-more')[0].dispatchEvent(new Event('click', { bubbles: true }));
 
@@ -446,6 +463,7 @@ describe('run rendering is capped per group', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runs = Array.from({ length: 450 }, (_, i) => bigRun(i, { teamKey: 'Chimerical Den' }));
         const teamList = render(history, history.groupByTeam(runs));
+        openGroups(teamList);
         teamList.querySelector('.mwi-dt-show-more').dispatchEvent(new Event('click', { bubbles: true }));
         expect(teamList.querySelectorAll('[data-run-timestamp]')).toHaveLength(400);
 
@@ -454,6 +472,7 @@ describe('run rendering is capped per group', () => {
             history,
             history.groupByDungeon(runs.map((r) => ({ ...r, dungeonName: 'Chimerical Den' })))
         );
+        openGroups(dungeonList);
 
         expect(dungeonList.querySelectorAll('[data-run-timestamp]')).toHaveLength(200);
     });
@@ -464,6 +483,7 @@ describe('run rendering is capped per group', () => {
         const smallRuns = [run('Solo,Team')];
 
         const runList = render(history, history.groupByTeam([...grownRuns, ...smallRuns]));
+        openGroups(runList);
         runList.querySelector('.mwi-dt-show-more').dispatchEvent(new Event('click', { bubbles: true }));
 
         // The small group never had a cap to begin with, and growing the
@@ -1090,6 +1110,7 @@ describe('dispose', () => {
         const onDelete = vi.fn();
         history.onDelete(onDelete);
         const runList = render(history, history.groupByTeam([run('Aster,Briar')]));
+        openGroups(runList);
 
         runList.querySelector('.mwi-dt-delete-run').dispatchEvent(new Event('click', { bubbles: true }));
         await Promise.resolve();
@@ -1345,6 +1366,7 @@ describe('failed and canceled attempts in the history', () => {
     test('a list of clears alone reads exactly as it always did', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runList = render(history, history.groupByTeam([clear(300_000, 1), clear(500_000, 2)]));
+        openGroups(runList);
 
         expect(runList.textContent).not.toMatch(/Fails|Canceled|FAILED|CANCELED|Per clear/);
     });
@@ -1355,6 +1377,7 @@ describe('failed and canceled attempts in the history', () => {
             history,
             history.groupByTeam([clear(300_000, 1), attempt('fail', 100_000, 2, { wavesCompleted: 7 })])
         );
+        openGroups(runList);
 
         expect(runList.textContent).toContain('FAILED w7');
         expect(runList.textContent).toContain('Fails: 1 (50%)');
@@ -1367,6 +1390,7 @@ describe('failed and canceled attempts in the history', () => {
             history,
             history.groupByTeam([attempt('fail', 100_000, 1), attempt('cancel', 60_000, 2)])
         );
+        openGroups(runList);
 
         expect(runList.textContent).toContain('No clears | Fails: 1 (100%) | Canceled: 1');
         expect(runList.textContent).not.toMatch(/Runs: 0|Avg:|Best:|Worst:|Per clear/);
