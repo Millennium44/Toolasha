@@ -85,6 +85,7 @@ import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
+    listingSlots,
     ownRowAt,
     ownSellListings,
     uncollectedListings,
@@ -733,6 +734,8 @@ class BulkSellAssistant {
         this._notPosted = false;
         /** The step, by `_opSeq`, that was told its canceled units are not in the bag yet */
         this._missingToldSeq = null;
+        /** Places in the queue left unsold because every listing slot was taken */
+        this._slotless = new Set();
     }
 
     /**
@@ -1744,7 +1747,7 @@ class BulkSellAssistant {
                     sentence(this.statusDetail)
                 ),
                 urgent: false,
-                pinned: Boolean(back),
+                pinned: Boolean(back) || this._slotless.size > 0,
             };
         }
         if (this.state === 'relisting') return this._relistParts(lead, name);
@@ -1837,6 +1840,20 @@ class BulkSellAssistant {
                     headline: `${lead}${name}: checking the bag…`,
                     detail: 'Waiting for the game to report any sale before moving on.',
                     urgent: false,
+                };
+            }
+            if (this._slotless.has(this.index)) {
+                const more = this._passOver().next < this.queue.length;
+                return {
+                    headline: `⚠ ${lead}Skipped ${name} (${this.statusNote})`,
+                    detail: join(
+                        back,
+                        'Collect or cancel a listing in My Listings, then ↻ to list this one.',
+                        more
+                            ? 'Next goes to a stack that may sell without a slot.'
+                            : 'Nothing else in this run is sure to sell without a slot, so Next ends it.'
+                    ),
+                    urgent: true,
                 };
             }
             const retry = this._retryState().offered ? ' Or ↻ to open this one again.' : '';
@@ -3651,7 +3668,7 @@ class BulkSellAssistant {
             if (this._afterCloseWatch) return;
             this._navigatedSinceClick = false;
             // A remainder left by a sale is this same step again, with its live count; anything else moves on
-            if (!(this._sellAgain > 0)) this.index++;
+            if (!(this._sellAgain > 0)) this._advance();
             this.state = 'preparing';
             this._render();
             this._prepareCurrent();
@@ -3950,6 +3967,7 @@ class BulkSellAssistant {
             return;
         }
         this.index = 0;
+        this._slotless.clear();
         // Say so rather than letting the count quietly differ from what is in
         // the inventory
         this.statusNote = this._skipNote({ bare: true });
@@ -4076,12 +4094,19 @@ class BulkSellAssistant {
             this.state = 'done';
             // The skip summary set at Start is cleared by the first step, so the run's end is where
             // it is said: otherwise locked, held and enhanced stacks look silently missing
-            this.statusNote = `Done — ${this.queue.length} stacks processed`;
-            this.statusDetail = this._skipNote({ bare: true });
+            const left = this._slotless.size;
+            const total = this.queue.length;
+            this.statusNote = `Done — ${left ? `${total - left} of ` : ''}${total} stacks processed`;
+            const unlisted = left
+                ? `${left} stack${left === 1 ? ' was' : 's were'} not listed: your listing slots are full. A rule may ` +
+                  'still sell some of them now. Collect or cancel a listing and press Bulk Sell again'
+                : '';
+            this.statusDetail = [unlisted, this._skipNote({ bare: true })].filter(Boolean).join(' · ');
             this._render();
             return;
         }
         this.current = this.queue[this.index];
+        this._slotless.delete(this.index);
         // Read afresh each time the item comes up, except while a press is not known to be saved: that one stays
         // with this entry through Retry and Sell again
         if (!this.current.choiceUnsaved) {
@@ -4266,6 +4291,7 @@ class BulkSellAssistant {
         this._book = book;
         // Vendor pays more than the market path would: the item menu replaces the market form for this step
         if (this._tryVendorSell(result)) return;
+        if (!result.insta && this._refuseForSlots()) return;
         this.decision = result.decision;
         const { insta } = result;
 
@@ -4290,6 +4316,7 @@ class BulkSellAssistant {
                 return;
             }
             // The insta Sell button wasn't there (the bid moved, or went out of range): list instead
+            if (this._refuseForSlots()) return;
             // The decision as it stands now: the choice can have changed while the button was awaited
             const current = this.decision || result.decision;
             const choiceNote =
@@ -4811,6 +4838,86 @@ class BulkSellAssistant {
         if (!lines.length) return;
         const whose = dataManager.isCharacterSwitching ? ' (on the character you left)' : '';
         showToast(`Bulk Sell${whose}: ${lines.join(' ')}`, { kind: 'warn', duration: 0 });
+    }
+
+    /** @returns {{cap: number, used: number}|null} */
+    _listingSlots() {
+        return listingSlots(
+            dataManager.characterData?.characterInfo?.marketListingCap,
+            dataManager.getMarketListings?.()
+        );
+    }
+
+    /**
+     * Leave a step that has to list while every listing slot is taken: the game shows a notice where its sell button
+     * would be. Told by the character's own limit, so in any language.
+     * @returns {boolean} True when the step was left
+     */
+    _refuseForSlots() {
+        const slots = this._listingSlots();
+        if (!slots || slots.used < slots.cap) return false;
+        // The player reads this one before anything else opens
+        this._navigatedSinceClick = true;
+        this._skip(`your listing slots are full, ${slots.used} of ${slots.cap}`);
+        this._slotless.add(this.index);
+        this._render();
+        return true;
+    }
+
+    /** On to the next stack */
+    _advance() {
+        const { next, passed } = this._passOver();
+        for (const index of passed) this._slotless.add(index);
+        this.index = next;
+    }
+
+    /**
+     * Where the run goes on: the next stack, or, once a stack was left for want of a listing slot and there is still
+     * none, the next one that may sell without.
+     * @returns {{next: number, passed: number[]}}
+     */
+    _passOver() {
+        let next = this.index + 1;
+        const passed = [];
+        const slots = this._slotless.size > 0 ? this._listingSlots() : null;
+        if (slots && slots.used >= slots.cap) {
+            while (next < this.queue.length && !this._sellsWithoutSlot(this.queue[next])) passed.push(next++);
+        }
+        return { next, passed };
+    }
+
+    /**
+     * Whether a stack not looked at yet may be sold with no listing slot free: by the player's own Now, by the vendor
+     * or a rule on the cached prices, or because a listing of its own may be canceled or collected first. The rules
+     * that need its order book (supply, queue age) are not asked, as that would be one press a stack.
+     * @param {Object} entry - A place in the queue
+     * @returns {boolean}
+     */
+    _sellsWithoutSlot({ itemHrid, enhancementLevel, count }) {
+        const choice = sellChoices.lookup(itemHrid, enhancementLevel);
+        if (choice === 'now') return true;
+        const listings = dataManager.getMarketListings?.();
+        if (ownSellListings(listings, itemHrid, enhancementLevel).length) return true;
+        if (uncollectedListings(listings, itemHrid, enhancementLevel).length) return true;
+        const { ask, bid } = marketAPI.getPrice(itemHrid, enhancementLevel) || {};
+        if (!(ask > 0) && !(bid > 0)) return choice !== 'list';
+        const tax = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
+        const listed = floorPriceAfterTax(ask > 0 ? ask : bid, tax);
+        const vendor = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.sellPrice || 0;
+        if (config.getSetting('market_bulkSellVendorCheck') && !enhancementLevel && vendor > 0 && vendor >= listed) {
+            return true;
+        }
+        if (choice === 'list' || !(bid > 0)) return false;
+        if (!(ask > 0)) return true;
+        const limit = (key, fallback) => {
+            const raw = Number(config.getSettingValue(key, fallback));
+            return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
+        };
+        return (
+            count * ask < limit('market_bulkSellMinListingValue', 1500000) ||
+            ((ask - bid) / ask) * 100 <= (limit('market_bulkSellMaxSpreadPct', 0) || -1) ||
+            count * (listed - floorPriceAfterTax(bid, tax)) < limit('market_bulkSellMinPatientPremium', 0)
+        );
     }
 
     /** Skip a step whose book has no order it can go by */
@@ -5516,7 +5623,7 @@ class BulkSellAssistant {
             this._render();
             return;
         }
-        this.index++;
+        this._advance();
         this.state = 'preparing';
         // Set before the redraw: the strip tells "moving on" apart from "checking" by this timer
         this.advanceTimeout = setTimeout(() => this._prepareCurrent(), 600);
@@ -5529,6 +5636,7 @@ class BulkSellAssistant {
         this.state = 'idle';
         this.queue = [];
         this.index = 0;
+        this._slotless.clear();
         this.current = null;
         this.decision = null;
         this.statusNote = note || '';

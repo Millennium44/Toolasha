@@ -76,6 +76,18 @@ export function undercutListings({ own, book, newPrice }) {
 }
 
 /**
+ * The character's listing slots. Every listing the game still holds takes one, buys and sold out ones with coins to
+ * collect included.
+ * @param {number|undefined} cap - `characterInfo.marketListingCap`
+ * @param {Array<Object>} listings - Every listing the character has
+ * @returns {{cap: number, used: number}|null} Null while the limit is not known
+ */
+export function listingSlots(cap, listings) {
+    if (!Number.isFinite(cap) || cap <= 0) return null;
+    return { cap, used: new Set((listings || []).map((listing) => listing?.id)).size };
+}
+
+/**
  * What a listing row says about a cancel.
  * @param {Object} row - A row of `market_listings_updated`
  * @returns {{ended: boolean, units: number, toCollect: number}} `units` came back unsold, of which

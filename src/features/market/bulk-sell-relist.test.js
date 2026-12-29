@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { buildCancelledListing, buildPlacedListing } from '../../__fixtures__/wire/market.js';
 import {
     CanceledUnits,
+    listingSlots,
     ownRowAt,
     ownSellListings,
     readListingRow,
@@ -183,5 +184,17 @@ describe('canceled units', () => {
         const none = add(2, 9);
         units.vanished(none);
         expect(units.get(2)).toBeNull();
+    });
+});
+
+describe('listing slots', () => {
+    test('are taken by every listing held, whatever its kind, once each', () => {
+        const rows = [mine(1, 5, 7), mine(2, 5, 7, { isSell: false }), buildCancelledListing({ id: 3 }), mine(1, 5, 7)];
+        expect(listingSlots(28, rows)).toEqual({ cap: 28, used: 3 });
+        expect(listingSlots(28, [])).toEqual({ cap: 28, used: 0 });
+    });
+
+    test.each([undefined, null, 0, NaN, '28'])('are not known for a limit of %s', (cap) => {
+        expect(listingSlots(cap, [])).toBeNull();
     });
 });
