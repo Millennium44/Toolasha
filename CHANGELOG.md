@@ -22,6 +22,10 @@ If you sell by listing, Best Items, Alchemy Lookup, Queue alchemy, tabs sorted b
 
 When an item an action sells is priced at least 25% above what it usually trades at, the tooltip says so and shows what the profit would be at usual prices. The figures themselves are unchanged, and there is no note when an output's recent trades are not known.
 
+### The action countdown shows whole seconds
+
+The live countdown on the action bar now reads "7s / 8.5s" and shows tenths only in the last second. Every change of that text made the whole page redraw, up to ten times a second, so the game has more room to stay smooth while you skill.
+
 ### Missing Mats tabs know your orders and your price
 
 Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
