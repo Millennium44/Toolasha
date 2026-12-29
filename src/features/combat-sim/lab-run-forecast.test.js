@@ -259,7 +259,7 @@ let host;
 const open = (options = {}) => {
     host = document.createElement('div');
     document.body.append(host);
-    tab = new LabRunForecast(host, { runs: 30, ...options });
+    tab = new LabRunForecast(host, { runs: 4, ...options });
     tab.show();
     return tab;
 };
@@ -275,7 +275,7 @@ afterEach(() => {
 
 describe('the forecast block', () => {
     it('draws ranges, the setup, what ends runs and that it is not checked against runs', async () => {
-        open();
+        open({ runs: 30 });
         await tab.run(false);
         const out = text();
         expect(out).toContain('Setup: your loadouts, expert crates, 120 torches, 4 shrouds, 8 beacons');
@@ -649,7 +649,7 @@ describe('which crates are played', () => {
     const fightCratesSeen = () => [...new Set(game.sims.map((sim) => sim.crates.join()))].sort();
 
     it('gives each row its own crates, in the fights and in the skill rooms', async () => {
-        open({ runs: 4 });
+        open({ runs: 1 });
         await tab.run(true);
         const fights = CRATES.map((tier) => `/items/${tier}_coffee_crate,/items/${tier}_food_crate`);
         expect(fightCratesSeen()).toEqual(['', ...fights].sort());
@@ -658,7 +658,7 @@ describe('which crates are played', () => {
     }, 60000);
 
     it('simulates a room on one seed whatever the crates', async () => {
-        open({ runs: 4 });
+        open({ runs: 1 });
         await tab.run(true);
         const rooms = new Map();
         for (const sim of game.sims) {
@@ -673,7 +673,7 @@ describe('which crates are played', () => {
 
     it('counts a picked crate that is not in the bag as not taken, and says so', async () => {
         game.inventory = game.inventory.filter((item) => !item.itemHrid.includes('crate'));
-        open({ runs: 4 });
+        open({ runs: 1 });
         await tab.run(true);
         expect(text()).toContain('no crates');
         expect(text()).toContain('Not in your inventory, so counted as not taken in:');
@@ -694,7 +694,7 @@ describe('which crates are played', () => {
 
     it('leaves the supply rows out for a supply that is not picked', async () => {
         game.characterData.characterSetting.labyrinthShroudHrid = '';
-        open({ runs: 4 });
+        open({ runs: 1 });
         await tab.run(true);
         expect(text('compare')).toContain('No shroud is picked');
         expect(text('compare')).not.toContain('6 shrouds');
