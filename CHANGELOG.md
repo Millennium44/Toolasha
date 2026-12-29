@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Craft & Enhance: clearer figures and quicker trips to the market
+
+- Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.
+- Profit/h is for an hour of work; it is faded with a "*" when the market buys less in a day than you make in that hour, and a loss shows none.
+- A level never sells for more than a higher level is offered at.
+- The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
+
 ### Chat down the left side
 
 A new "Chat: Show chat down the left side" setting, off by default, moves the game's chat into a tall column left of the menu, so the page gets the full height. Drag its edge to change the width. Small windows and phones keep the game's own layout.

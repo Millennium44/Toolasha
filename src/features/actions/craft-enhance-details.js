@@ -5,9 +5,9 @@
  */
 
 import { formatKMB } from '../../utils/formatters.js';
-import { liquidityShare } from '../planner/market-liquidity.js';
+import { absorbablePerHour, liquidityShare } from '../planner/market-liquidity.js';
 import { STALE_PRICE_MS } from './production-arbitrage.js';
-import { capBestVariant } from './craft-enhance-rank.js';
+import { capBestVariant, hourOfWork } from './craft-enhance-rank.js';
 import { goldText } from './craft-enhance-ui.js';
 
 const REASON_LABELS = {
@@ -37,22 +37,36 @@ export function reasonText(level) {
 }
 
 /**
- * A figure held to the market's volume, in words.
- * @param {Object} level - The level's figures
- * @param {{unitsPerDay: number}} volume - The measured volume
- * @param {Object} cap - From capProfitByVolume
- * @param {number} atLevel - The level the volume is for
- * @param {number} bestUncapped - The level's uncapped figure, when another variant is shown
- * @returns {string}
+ * @param {number} perDay - Items a day
+ * @returns {string} "about 3 a day", or under one a day "about 1 every 4 days"
  */
-export function cappedNote(level, volume, cap, atLevel, bestUncapped) {
-    const head = cap.capped
-        ? `Capped by the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel}, and your ` +
-          `${shareText()} share is ${Math.round(cap.unitsPerHourCap * 100) / 100} an hour, fewer than the ` +
-          `${Math.round(level.unitsPerHour * 100) / 100} an hour you could make.`
-        : `Held to your ${shareText()} share of about ${Math.round(volume.unitsPerDay)} traded a day at ` +
-          `+${atLevel}; another route earns more an hour once the volume is counted.`;
-    return `${head} Uncapped: ${formatKMB(Math.round(bestUncapped))} an hour.`;
+function rateText(perDay) {
+    if (perDay >= 10) return `about ${Math.round(perDay)} a day`;
+    if (perDay >= 1) return `about ${Math.round(perDay * 10) / 10} a day`;
+    const days = Math.round(1 / perDay);
+    return days <= 1 ? 'about 1 a day' : `about 1 every ${days} days`;
+}
+
+/**
+ * How much of a gaining level the market takes: your share of what trades, and what that is worth a day. The hourly
+ * figure beside it is an hour of work and is not held to this.
+ *
+ * @param {Object} level - The level's shown figures
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The measured volume
+ * @returns {string} Empty for a level with no gain
+ */
+export function marketLine(level, volume) {
+    if (level?.status !== 'ok' || !(level.profitPerUnit > 0)) return '';
+    if (!volume) return 'Looking up how many the market buys a day.';
+    const perDay = absorbablePerHour(volume) * 24;
+    if (!volume.known || !Number.isFinite(perDay)) {
+        return 'The market limit is not known: how many trade a day could not be measured.';
+    }
+    if (!(perDay > 0)) return `No +${level.level} has traded, so the market buys none from you.`;
+    const takes = `The market buys ${rateText(perDay)} from you`;
+    return perDay >= level.unitsPerHour * 24
+        ? `${takes}, more than you can make.`
+        : `${takes}: about ${formatKMB(Math.round(perDay * level.profitPerUnit))} a day.`;
 }
 
 /**
@@ -196,22 +210,31 @@ export function perActionNote(row, entry) {
 }
 
 /**
- * That a level's sale price is above what a higher level is offered for, in words.
+ * That a level's sale price is above what a higher level is offered for, in words. The row counts it at that offer
+ * (a custom price excepted), so a counted one is said for as long as the row holds it, however old the prices grow.
  *
  * @param {Object} row - A ranking row, with `outpriced`
  * @param {number} level - The level
- * @param {number} [now] - The time: a price that has grown old since the ranking says nothing
+ * @param {number} [now] - The time: a custom price's note is dropped once the offer has grown old
  * @returns {string} Empty when there is nothing to say
  */
 export function outpricedNote(row, level, now = Date.now()) {
     const found = row.outpriced?.[level];
     const old = (at) => at > 0 && now - at > STALE_PRICE_MS;
-    if (!found || old(found.at) || old(found.higherAt)) return '';
-    const higher = `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}`;
-    return found.basis === 'bid' && !found.custom
-        ? `${higher}, less than the ${goldText(found.price)} buy order this +${level} price rests on: that order ` +
-              'is unlikely to last.'
-        : `${higher}, less than this +${level} price of ${goldText(found.price)}: it is unlikely to sell at that.`;
+    if (!found) return '';
+    if (found.custom) {
+        if (old(found.at) || old(found.higherAt)) return '';
+        return (
+            `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}, less than this +${level} price ` +
+            `of ${goldText(found.price)}: it is unlikely to sell at that.`
+        );
+    }
+    const counted =
+        `Counted at ${goldText(found.higherPrice)} before tax: a +${found.higherLevel} is offered for that, so ` +
+        (found.basis === 'bid'
+            ? `the ${goldText(found.price)} buy order is unlikely to last.`
+            : `${goldText(found.price)} is unlikely to sell.`);
+    return counted;
 }
 
 /**
@@ -284,6 +307,39 @@ export function buyInsteadHint(row, volume, now = Date.now()) {
 }
 
 /**
+ * The craft-or-buy letter of a closed row: B only when buying the +0 is surely cheaper (the rules of
+ * {@link buyInsteadHint}), a sure C when crafting is as cheap or cheaper, else an unsure C that says why.
+ *
+ * @param {Object} row - A ranking row
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The +0 traded volume
+ * @param {boolean} asked - Whether that volume is, or will be, looked up
+ * @param {number} [now] - The time, for a price's age
+ * @returns {{letter: 'C'|'B', sure: boolean, text: string}}
+ */
+export function buyMarkFor(row, volume, asked, now = Date.now()) {
+    const quote = row.baseQuote;
+    if (!quote) return { letter: 'C', sure: false, text: 'Not compared with buying it: there is no price for that.' };
+    const both = `Buying it at +0 costs ${goldText(quote.price)}, crafting it ${goldText(row.base?.craftCostPerUnit)}.`;
+    const hint = buyInsteadHint(row, volume, now);
+    if (!hint) {
+        // Sunk, with the cost of buying every input unknown: the shown cost is a floor, so crafting was not compared
+        if (row.sunkInputs?.length && !Number.isFinite(row.boughtCraftCost)) {
+            const text = `${both} That counts the drops you hold at 0; the cost with every input bought is not known.`;
+            return { letter: 'C', sure: false, text };
+        }
+        return { letter: 'C', sure: true, text: both };
+    }
+    if (hint.offer && quote.price < row.base?.craftCostPerUnit) {
+        return { letter: 'B', sure: true, text: `${both} The row's figures are for crafting it.` };
+    }
+    // The hint waits on the volume; a row nothing looks it up for is not waiting
+    if (!volume && !asked && quote.price < row.base?.craftCostPerUnit) {
+        return { letter: 'C', sure: false, text: `${both} Open the row to check that it trades before comparing.` };
+    }
+    return { letter: 'C', sure: false, text: hint.text };
+}
+
+/**
  * One level of an opened row.
  * @param {Object} row - A ranking row
  * @param {Object} entry - Its sweep entry
@@ -308,7 +364,7 @@ export function levelDetails(row, entry, volume) {
             : []),
         ['Sells for (after tax)', goldText(shown.saleAfterTax)],
         ['Profit per item', goldText(shown.profitPerUnit)],
-        ['Profit an hour', goldText(cap.profitPerHour)],
+        ['Profit an hour', goldText(hourOfWork(cap.uncappedPerHour))],
         ['Crafting XP an hour', known(shown.craftXpPerHour)],
         ...(enhanced ? [['Enhancing XP an hour', known(shown.enhanceXpPerHour)]] : []),
         ['Traded a day', volume?.known ? formatKMB(Math.round(volume.unitsPerDay)) : volume ? 'not known' : '…'],
@@ -322,11 +378,7 @@ export function levelDetails(row, entry, volume) {
     }
     const unpriced = (shown.unpricedInputs ?? []).map((input) => plainName(input.itemHrid));
     if (unpriced.length > 0) notes.push(`No price for: ${unpriced.join(', ')}.`);
-    if (cap.capped || (Number.isFinite(cap.profitPerHour) && cap.profitPerHour !== entry.profitPerHour)) {
-        notes.push(cappedNote(shown, volume, cap, entry.level, entry.profitPerHour));
-    } else if (volume && !volume.known && entry.status === 'ok') {
-        notes.push('Traded volume could not be measured (not a measured 0), so the hourly figure is not held to it.');
-    }
+    notes.push(marketLine(shown, volume));
     if (shown.winner === false) notes.push('Shown for the route that earns most once the market volume is counted.');
     notes.push(outpricedNote(row, entry.level));
     if (enhanced)

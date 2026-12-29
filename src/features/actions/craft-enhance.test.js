@@ -785,7 +785,7 @@ describe('crafting XP when the upgrade chain is crafted', () => {
             game.quotes['/items/sword:7'] = quote(550e6);
         });
 
-        test('is found with the cheapest higher offer, and changes no figure', async () => {
+        test('is found with the cheapest higher offer, and the row counts the sale at that offer', async () => {
             const row = await rank();
             expect(row.outpriced).toEqual({
                 5: {
@@ -798,7 +798,24 @@ describe('crafting XP when the upgrade chain is crafted', () => {
                     higherAt: null,
                 },
             });
-            expect(row.target.saleAfterTax).toBeGreaterThan(550e6);
+            // Taxed like any sale; every figure of the level rests on it
+            expect(row.target.saleAfterTax).toBeCloseTo(550e6 * 0.96, 0);
+            expect(row.sweep.find((entry) => entry.level === 5).saleAfterTax).toBeCloseTo(550e6 * 0.96, 0);
+            expect(row.target.profitPerUnit).toBeLessThan(550e6 * 0.96);
+            expect(row.target.profitPerUnit).toBeGreaterThan(550e6 * 0.9);
+        });
+
+        test('a custom price stays as the player set it, with the note', async () => {
+            game.quotes['/items/sword:5'] = quote(700e6, { source: 'custom' });
+            const row = await rank();
+            expect(row.outpriced[5]).toMatchObject({ custom: true });
+            expect(row.target.saleAfterTax).toBeCloseTo(700e6 * 0.96, 0);
+        });
+
+        test('a level of the sweep is counted the same way, +0 included', async () => {
+            game.quotes['/items/sword:0'] = quote(600e6);
+            const row = await rank();
+            expect(row.base.saleAfterTax).toBeCloseTo(550e6 * 0.96, 0);
         });
 
         test('a bid below the higher offer says nothing', async () => {

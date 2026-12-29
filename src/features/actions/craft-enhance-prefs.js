@@ -1,11 +1,11 @@
 /**
- * What the Craft & Enhance window remembers per character: the enhancement levels ticked, the items hidden and the
- * filters that are kept (the cost limits and whether refined items show).
+ * What the Craft & Enhance window remembers per character: the enhancement levels ticked, the items hidden, the
+ * filters that are kept (the cost limits and whether refined items show) and whether the window is pinned open.
  *
  * Per character, like the Alchemy Best Items hides it borrows its record from: what is worth making depends on the
  * character's levels and gear, so one character's list is not another's.
  *
- * ## Three records
+ * ## Four records
  *
  * - `craftEnhance_hidden_<characterId>`: the Best Items hidden record (`{craft: [hrid], __events}`), with the same
  *   folding write and sync merge, so two tabs or devices that hid different items keep both.
@@ -15,6 +15,8 @@
  * - `craftEnhance_filters_<characterId>`: `{maxCost: '100m', minCost: '', refined: true}`, the amounts as typed. Its own record,
  *   since a tick rewrites the whole levels record and would drop a field added to it. A build that does not know
  *   the record ignores it. Each write folds only the fields changed here onto what is stored.
+ * - `craftEnhance_pinned_<characterId>`: `true` when the window stays open on a press outside it. Its own record, so
+ *   a build that does not know it neither reads nor rewrites it (its window never closed on an outside press anyway).
  *
  * The setting itself is never written from here, so a build that knows neither record opens on the level it always had.
  *
@@ -33,6 +35,7 @@ import { applyHiddenChange, listOf, mergeHiddenRecords } from '../alchemy/alchem
 export const HIDDEN_KEY_PREFIX = 'craftEnhance_hidden_';
 export const LEVELS_KEY_PREFIX = 'craftEnhance_levels_';
 export const FILTERS_KEY_PREFIX = 'craftEnhance_filters_';
+export const PINNED_KEY_PREFIX = 'craftEnhance_pinned_';
 const STORE = 'settings';
 
 /** The levels offered to everyone; a ticked level or the setting's own is offered beside them */
@@ -78,6 +81,8 @@ export function createCraftEnhancePrefs({ onChange }) {
     let ticks = null;
     /** Null until the filters record has been read for `owner` */
     let kept = null;
+    /** Null until whether the window is pinned has been read for `owner` */
+    let pin = null;
     /** Filter fields changed here that no write has put down yet */
     let owed = {};
     /** Bumped by every hide, so a write that lands late cannot undo a newer one in memory */
@@ -92,6 +97,7 @@ export function createCraftEnhancePrefs({ onChange }) {
         ticksRead = false;
         ticks = null;
         kept = null;
+        pin = null;
         owed = {};
         version++;
     }
@@ -106,13 +112,14 @@ export function createCraftEnhancePrefs({ onChange }) {
             clear();
             owner = reading;
         }
-        if (hidden !== null && ticksRead && kept !== null) return;
+        if (hidden !== null && ticksRead && kept !== null && pin !== null) return;
         try {
             // Null is a read that failed, apart from a record that is not there
-            const [hiddenRead, levelsRead, filtersRead] = await Promise.all([
+            const [hiddenRead, levelsRead, filtersRead, pinRead] = await Promise.all([
                 hidden === null ? storage.tryGet(HIDDEN_KEY_PREFIX + reading, STORE) : null,
                 ticksRead ? null : storage.tryGet(LEVELS_KEY_PREFIX + reading, STORE),
                 kept !== null ? null : storage.tryGet(FILTERS_KEY_PREFIX + reading, STORE),
+                pin !== null ? null : storage.tryGet(PINNED_KEY_PREFIX + reading, STORE),
             ]);
             // A switch happened while it was read: this is another character's
             if (owner !== reading || reading !== currentOwner()) return;
@@ -130,6 +137,10 @@ export function createCraftEnhancePrefs({ onChange }) {
             }
             if (filtersRead && kept === null) {
                 kept = cleanFilters(filtersRead.found ? filtersRead.value : null);
+                brought = true;
+            }
+            if (pinRead && pin === null) {
+                pin = pinRead.found && pinRead.value === true;
                 brought = true;
             }
             if (brought) onChange();
@@ -186,6 +197,23 @@ export function createCraftEnhancePrefs({ onChange }) {
         return true;
     }
 
+    /** @returns {boolean} Whether the window stays open on a press outside it; false until read */
+    function pinned() {
+        return isMine() && pin === true;
+    }
+
+    /**
+     * Pin or unpin the window and save. Refused until the saved choice is read.
+     * @param {boolean} next - Pinned
+     * @returns {boolean} Whether it was taken
+     */
+    function setPinned(next) {
+        if (!isMine() || pin === null) return false;
+        pin = Boolean(next);
+        void storage.set(PINNED_KEY_PREFIX + owner, pin, STORE, true);
+        return true;
+    }
+
     /**
      * @param {string} view - The table the hide is for
      * @returns {string[]} Hidden items, in the order they were hidden
@@ -236,6 +264,10 @@ export function createCraftEnhancePrefs({ onChange }) {
         toggleLevel,
         filters,
         setFilters,
+        pinned,
+        setPinned,
+        /** @returns {boolean} Whether the pin was read: until then the window is not closed for the player */
+        canPin: () => isMine() && pin !== null,
         hiddenItems,
         setHidden,
         /** @returns {boolean} Whether the hidden list was read, so a hide can be saved */

@@ -36,6 +36,8 @@ const state = vi.hoisted(() => ({
     marketCalls: [],
     marketRefuses: false,
     minimized: 0,
+    hidden: 0,
+    classHandlers: {},
     tokenDungeons: { '/items/chimerical_token': 'Chimerical Den', '/items/pirate_token': 'Pirate Cove' },
 }));
 
@@ -64,14 +66,25 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
-vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (name, classNames, callback) => {
+            state.classHandlers[name] = callback;
+            return () => delete state.classHandlers[name];
+        },
+    },
+}));
 vi.mock('../../utils/simple-panel.js', () => ({
-    createPanel: ({ draw }) => {
+    createPanel: ({ draw, header }) => {
         const panel = document.createElement('div');
+        const slot = document.createElement('div');
         const body = document.createElement('div');
-        panel.appendChild(body);
+        panel.append(slot, body);
+        let folded = false;
         const api = {
             render: () => {
+                slot.replaceChildren();
+                header?.(slot);
                 body.replaceChildren();
                 try {
                     draw(body);
@@ -92,10 +105,20 @@ vi.mock('../../utils/simple-panel.js', () => ({
             get panel() {
                 return panel;
             },
-            expand: () => {},
+            expand: () => {
+                folded = false;
+            },
             minimize: () => {
                 state.minimized++;
+                folded = true;
             },
+            hide: () => {
+                state.hidden++;
+                folded = false;
+                panel.remove();
+            },
+            isOpen: () => panel.isConnected,
+            isMinimized: () => panel.isConnected && folded,
         };
         state.panel = api;
         return api;
@@ -105,7 +128,9 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: vi.fn(() => true),
     navigateToItem: vi.fn(() => true),
 }));
-vi.mock('../../utils/marketplace-tabs.js', () => ({
+// Only the navigation is faked; the return tab is the real one
+vi.mock('../../utils/marketplace-tabs.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     navigateToMarketplace: Object.assign(
         (itemHrid, level) => {
             if (state.marketRefuses) return false;
@@ -259,6 +284,7 @@ beforeEach(() => {
     state.volume = {};
     state.volumeCalls = [];
     state.destroyed = 0;
+    state.hidden = 0;
     state.stamp = 1;
     state.gear = 'a';
     state.rankFails = false;
@@ -305,14 +331,16 @@ describe('the Marketplace button', () => {
         state.minimized = 0;
     });
 
-    test("the closed row's level opens the shown level, without opening the row, and folds the window", async () => {
+    test("the closed row's level opens the shown level, without opening the row, and closes the window", async () => {
         openBoard();
         await flush();
         await flush();
         expect(marketButton('sword').textContent).toBe('+5 \u2197');
         marketButton('sword').click();
         expect(state.marketCalls).toEqual(['/items/sword:5']);
-        expect(state.minimized).toBe(1);
+        // Not pinned: closed, not folded
+        expect(state.hidden).toBe(1);
+        expect(state.minimized).toBe(0);
         expect(rowOf('sword').querySelector('[data-ce-details]')).toBeNull();
     });
 
@@ -355,6 +383,304 @@ describe('the Marketplace button', () => {
         marketButton('sword').click();
         expect(state.marketCalls).toEqual([]);
         expect(state.minimized).toBe(0);
+    });
+});
+
+describe('the size of the Marketplace button', () => {
+    test('the whole level cell is the target, taller on touch', async () => {
+        await opened();
+        const button = rowOf('sword').querySelector('[data-ce-market]');
+        expect(button.classList.contains('mwi-ce-market')).toBe(true);
+        const css = state.panel.panel.querySelector('style').textContent;
+        expect(css).toMatch(
+            /\.mwi-ce-bare\.mwi-ce-market \{ justify-self: stretch;[^}]*min-width: 44px; min-height: 36px;/
+        );
+        expect(css).toContain('@media (pointer: coarse) { .mwi-ce-bare.mwi-ce-market { min-height: 40px; } }');
+    });
+});
+
+describe('the marketplace return tab', () => {
+    const strip = () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="MuiTabs-flexContainer" role="tablist">
+                <button role="tab">Market Listings</button><button role="tab">My Listings</button>
+            </div>`
+        );
+        const el = document.querySelector('.MuiTabs-flexContainer');
+        // happy-dom does no layout: say the strip is on screen
+        Object.defineProperty(el, 'offsetParent', { value: document.body });
+        el.getBoundingClientRect = () => ({ width: 400 });
+        return el;
+    };
+    const back = () => document.querySelector('[data-mwi-craft-enhance-return]');
+    const market = () => rowOf('sword').querySelector('button[data-ce-market]').click();
+    const body = () => state.panel.panel.lastElementChild;
+
+    beforeEach(() => {
+        state.marketRefuses = false;
+    });
+
+    test('brings the window back with its sort, open row and scroll place', async () => {
+        await opened();
+        strip();
+        rowOf('sword').firstElementChild.click();
+        const open = [...board.opened];
+        board.sort = 'name';
+        board.descending = false;
+        body().scrollTop = 120;
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        expect(back().textContent).toContain('Return');
+        expect(back().textContent).toContain('Craft & Enhance');
+        expect(state.panel.panel.isConnected).toBe(false);
+
+        board.sort = 'cost';
+        board.opened.clear();
+        body().scrollTop = 0;
+        back().click();
+        expect(state.panel.panel.isConnected).toBe(true);
+        expect(board.sort).toBe('name');
+        expect([...board.opened]).toEqual(open);
+        expect(body().scrollTop).toBe(120);
+        expect(back()).toBeNull();
+    });
+
+    test('returns to the same row when the rows grow taller after the window is back', async () => {
+        const watched = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(changed) {
+                    watched.push(changed);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        state.rows = [row('sword'), row('robe'), row('bow')];
+        await opened();
+        strip();
+        // happy-dom does no layout: rows of one height, one under the other, moved by the body's scroll
+        let height = 100;
+        const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (!this.hasAttribute('data-ce-row')) return { top: 0, bottom: 400, width: 400 };
+            const index = [...document.querySelectorAll('[data-ce-row]')].indexOf(this);
+            const top = index * height - body().scrollTop;
+            return { top, bottom: top + height, width: 400 };
+        });
+        body().scrollTop = 130;
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        body().scrollTop = 0;
+        back().click();
+        expect(body().scrollTop).toBe(130);
+        // The saved size arrives and the narrower rows are taller: still 30px into the second row
+        height = 150;
+        watched.at(-1)();
+        expect(body().scrollTop).toBe(180);
+        // The player scrolls: it lets go
+        body().dispatchEvent(new Event('touchstart', { bubbles: true }));
+        body().scrollTop = 20;
+        watched.at(-1)();
+        expect(body().scrollTop).toBe(20);
+        boxes.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
+    test('a pinned window folds, and the tab unfolds it', async () => {
+        state.stored.craftEnhance_pinned_c1 = true;
+        state.hidden = 0;
+        state.minimized = 0;
+        await opened();
+        strip();
+        market();
+        expect(state.hidden).toBe(0);
+        expect(state.minimized).toBe(1);
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        back().click();
+        expect(state.panel.isMinimized()).toBe(false);
+    });
+
+    test("leaves another feature's return tab alone and goes with the feature", async () => {
+        await opened();
+        const el = strip();
+        const other = document.createElement('button');
+        other.setAttribute('data-mwi-custom-tab', 'true');
+        other.setAttribute('data-mwi-tab-owner', 'alchemy-best-items');
+        el.appendChild(other);
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        expect(other.isConnected).toBe(true);
+        board.disable();
+        expect(back()).toBeNull();
+        expect(other.isConnected).toBe(true);
+    });
+
+    test('no tab when the game refuses the navigation', async () => {
+        await opened();
+        strip();
+        state.marketRefuses = true;
+        market();
+        await flush();
+        expect(back()).toBeNull();
+        state.marketRefuses = false;
+    });
+});
+
+describe('a press outside the window', () => {
+    const fire = (target, type, x = 5, y = 5, extra = {}) =>
+        target.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y, ...extra })
+        );
+    const press = (target) => {
+        fire(target, 'pointerdown');
+        fire(target, 'pointerup');
+    };
+    const game = () => {
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        return el;
+    };
+    const open = () => state.panel.panel.isConnected;
+    const pin = () => state.panel.panel.querySelector('[data-ce-pin]');
+
+    test('closes the window and leaves the press to the game', async () => {
+        await opened();
+        const outside = game();
+        const clicked = vi.fn();
+        outside.addEventListener('pointerup', clicked);
+        press(outside);
+        expect(open()).toBe(false);
+        expect(clicked).toHaveBeenCalledTimes(1);
+    });
+
+    test('closes nothing for a press inside, a drag out of it, a scroll or a moved pointer', async () => {
+        await opened();
+        const outside = game();
+        press(rowOf('sword'));
+        fire(rowOf('sword'), 'pointerdown');
+        fire(outside, 'pointerup');
+        fire(outside, 'pointerdown');
+        fire(outside, 'pointercancel');
+        fire(outside, 'pointerup');
+        fire(outside, 'pointerdown', 5, 5);
+        fire(outside, 'pointerup', 5, 80);
+        fire(outside, 'pointerdown', 5, 5, { button: 2 });
+        fire(outside, 'pointerup', 5, 5, { button: 2 });
+        // The press that opened the window: its pointer went down before there was a window
+        fire(outside, 'pointerup');
+        expect(open()).toBe(true);
+    });
+
+    test('other Toolasha popups, toasts and the open button are not outside', async () => {
+        await opened();
+        for (const make of [
+            (el) => el.setAttribute('data-toolasha-surface', 'panel'),
+            (el) => (el.id = 'toolasha-toasts'),
+            (el) => (el.className = 'MuiTooltip-popper'),
+            (el) => (el.className = 'mwi-craft-enhance-open'),
+            (el) => (el.className = 'Modal_modalContainer__a1'),
+            (el) => (el.className = 'MuiPopover-root'),
+        ]) {
+            const el = game();
+            make(el);
+            press(el);
+        }
+        expect(open()).toBe(true);
+    });
+
+    test('a minimized window stays', async () => {
+        await opened();
+        state.panel.minimize();
+        press(game());
+        expect(open()).toBe(true);
+    });
+
+    test('the pin keeps it open, is saved for the character, and comes off again', async () => {
+        await opened();
+        expect(pin().getAttribute('aria-pressed')).toBe('false');
+        pin().click();
+        expect(pin().getAttribute('aria-pressed')).toBe('true');
+        expect(state.stored.craftEnhance_pinned_c1).toBe(true);
+        press(game());
+        expect(open()).toBe(true);
+        pin().click();
+        expect(state.stored.craftEnhance_pinned_c1).toBe(false);
+        press(game());
+        expect(open()).toBe(false);
+    });
+
+    test('a saved pin is read, and an unread one closes nothing', async () => {
+        state.stored.craftEnhance_pinned_c1 = true;
+        await opened();
+        press(game());
+        expect(open()).toBe(true);
+        board.disable();
+        state.unreadable.add('craftEnhance_pinned_c1');
+        await opened();
+        expect(pin().disabled).toBe(true);
+        press(game());
+        expect(open()).toBe(true);
+        state.unreadable.clear();
+    });
+
+    test('turning the feature off stops listening', async () => {
+        await opened();
+        board.disable();
+        press(game());
+        expect(state.hidden).toBe(0);
+    });
+});
+
+describe('the Enhancing page tab', () => {
+    // The page as the game builds it, in another language, with another feature's tab already there
+    const page = () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="MainPanel_mainPanel__a">
+                <div><div role="tablist">
+                    <button role="tab" class="Mui-selected"><span class="TabsComponent_badge__x">强化</span></button>
+                    <button role="tab">当前行动</button>
+                    <button role="tab" data-mwi-enhancing-history-tab="true">History</button>
+                </div></div>
+                <div class="EnhancingPanel_enhancingPanel__b"></div>
+            </div>`
+        );
+        return document.querySelector('[role="tablist"]');
+    };
+    const added = () => document.querySelectorAll('[data-mwi-craft-enhance-tab]');
+
+    test('adds one tab after the others, opens the window and survives being seen again', async () => {
+        const strip = page();
+        board.initialize();
+        state.classHandlers['CraftEnhance-EnhancingTab']();
+        expect(added()).toHaveLength(1);
+        expect(strip.lastElementChild).toBe(added()[0]);
+        expect(strip.children).toHaveLength(4);
+        expect(added()[0].textContent).toBe('Craft & Enhance');
+        expect(added()[0].classList.contains('Mui-selected')).toBe(false);
+        added()[0].click();
+        await flush();
+        expect(state.panel.panel.isConnected).toBe(true);
+    });
+
+    test('a page that appears later gets it, and turning the feature off takes it away', () => {
+        board.initialize();
+        const strip = page();
+        state.classHandlers['CraftEnhance-EnhancingTab']();
+        expect(added()).toHaveLength(1);
+        board.disable();
+        expect(added()).toHaveLength(0);
+        expect(strip.children).toHaveLength(3);
+        expect(strip.style.flexWrap).toBe('');
+        expect(state.classHandlers['CraftEnhance-EnhancingTab']).toBeUndefined();
+    });
+
+    test('no tab where there is no Enhancing panel', () => {
+        document.body.insertAdjacentHTML('beforeend', '<div role="tablist"><button role="tab">Alchemy</button></div>');
+        board.initialize();
+        expect(added()).toHaveLength(0);
     });
 });
 
@@ -498,7 +824,7 @@ describe('the table', () => {
     test('an empty ranking says what qualifies', async () => {
         state.rows = [];
         await opened();
-        expect(text()).toContain('takes a dungeon drop or token-shop item');
+        expect(text()).toContain('takes a dungeon or labyrinth input');
     });
 
     test('opening a row keeps the window open; the recipe has its own button', async () => {
@@ -634,8 +960,10 @@ describe('ticked levels', () => {
         await opened();
         expect(names()).toEqual(['bad', 'worse', 'none']);
         expect(shownLevel('bad')).toBe('+7*');
+        // A losing level shows no hour, so turning the sort round does not reorder the losses
+        expect(figure('bad', 'hour').textContent).toBe('—');
         press('[data-ce-sort="hour"]');
-        expect(names()).toEqual(['worse', 'bad', 'none']);
+        expect(names()).toEqual(['bad', 'worse', 'none']);
     });
 
     test('"+ level" ticks any other level up to +20, kept like the rest and unticked at its own button', async () => {
@@ -916,10 +1244,10 @@ describe('cost limits', () => {
             expect(hiddenLine()).toBe('');
             expect(shownLevel('sword')).toBe('+7');
             expect(rowOf('sword').querySelector('[data-ce-figure="cost"]').textContent).toContain('90');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             openRow('sword');
             expect(card('sword', 7)).toContain('+7 · best ticked inside your cost limits');
-            expect(details('sword')).toContain('+10 is better per hour, but is over your max cost.');
+            expect(details('sword')).toContain('+10 is better for what the market buys, but is over your max cost.');
         });
 
         test('no limit in the way leaves the best level, with nothing said', async () => {
@@ -937,7 +1265,7 @@ describe('cost limits', () => {
         test('a minimum passes over a better cheap level the same way', async () => {
             await ladder({ minCost: '60m', maxCost: '100m' }, { five: 5000 });
             expect(shownLevel('sword')).toBe('+7');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             board.disable();
             await ladder({ minCost: '100m', maxCost: '200m' });
             expect(names()).toEqual([]);
@@ -954,14 +1282,14 @@ describe('cost limits', () => {
             // Better than the ticked level that fits, worse than the one that does not
             await measured({ maxCost: '100m' }, 5000);
             expect(shownLevel('sword')).toBe('+0');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             // No ticked level fits: the row is hidden, though +0 is cheap enough
             await measured({ maxCost: '10m' }, 5000);
             expect(names()).toEqual([]);
             // +0 earns most, and is under the minimum: the best ticked level that fits
             await measured({ minCost: '60m', maxCost: '100m' }, 9e10);
             expect(shownLevel('sword')).toBe('+7');
-            expect(levelWhy()).toBe('+0 is better per hour, but is under your min cost.');
+            expect(levelWhy()).toBe('+0 is better for what the market buys, but is under your min cost.');
         });
 
         test('a level that fits but has no full figure does not keep the row', async () => {
@@ -1041,6 +1369,62 @@ describe('buying it at +0 instead', () => {
         expect(calculator.openForItem).toHaveBeenCalledTimes(1);
         expect(rowOf('hood').querySelector('.mwi-ce-level').textContent).toContain('+5');
         expect(calculator.openForItem).toHaveBeenCalledWith('/items/hood', 5);
+    });
+
+    describe('the craft or buy column', () => {
+        const mark = () => rowOf('hood').querySelector('[data-ce-buy-mark]');
+        const shut = async (baseQuote, over) => {
+            state.rows = [buying(baseQuote, over)];
+            await opened();
+            await flush();
+            state.panel.render();
+        };
+
+        test('is an unsure C when held drops count as 0 and the cost of buying them is not known', async () => {
+            await shut(quote(6000), { sunkInputs: ['/items/chimerical_essence'], boughtCraftCost: null });
+            expect(mark().getAttribute('data-ce-buy-mark')).toBe('C?');
+            expect(mark().title).toContain('the cost with every input bought is not known');
+        });
+
+        test('says B with both figures when buying is surely cheaper, in words and not by color', async () => {
+            await shut(quote(1500));
+            expect(mark().textContent).toBe('B');
+            expect(mark().title).toBe(
+                "Buying it at +0 costs 1.5K, crafting it 2.0K. The row's figures are for crafting it."
+            );
+            expect(mark().getAttribute('aria-label')).toBe(`Buy it: ${mark().title}`);
+            expect($('.mwi-ce-head .mwi-ce-mark').textContent).toBe('C/B');
+        });
+
+        test('says a sure C when crafting is as cheap', async () => {
+            await shut(quote(1970));
+            expect(mark().getAttribute('data-ce-buy-mark')).toBe('C');
+            expect(mark().title).toBe('Buying it at +0 costs 2.0K, crafting it 2.0K.');
+        });
+
+        test.each([
+            ['missing', quote(0), 'no sell offer'],
+            ['an estimate', quote(1500, { estimated: true }), 'only an estimate'],
+            ['old', quote(1500, { at: 1 }), 'over an hour old'],
+        ])('says an unsure C, with why, when the price is %s', async (_name, baseQuote, why) => {
+            await shut(baseQuote);
+            expect(mark().getAttribute('data-ce-buy-mark')).toBe('C?');
+            expect(mark().title).toContain(why);
+        });
+
+        test('looks up the +0 volume of a cheaper one that cannot be sold at +0', async () => {
+            const unsold = unpricedLevel(['sale'], { level: 0 });
+            await shut(quote(1500), { base: unsold, sweep: [unsold, level()] });
+            expect(state.volumeCalls).toContain('/items/hood:0');
+        });
+
+        test('takes a column of its own on a phone without widening the row', async () => {
+            await shut(quote(1500));
+            const css = state.panel.panel.querySelector('style').textContent;
+            expect(css).toContain(
+                '.mwi-ce-line.mwi-ce-with-mark { grid-template-columns: minmax(0, 1fr) auto 22px 36px; }'
+            );
+        });
     });
 
     test('nothing is said when crafting is as cheap, and nothing is on the closed row', async () => {
@@ -1156,14 +1540,14 @@ describe('a sale price a higher level undercuts', () => {
         higherAt: Date.now(),
         ...over,
     });
-    const said = 'A +7 is offered for 550.0M, less than this +5 price of 700.0M: it is unlikely to sell at that.';
+    const said = 'Counted at 550.0M before tax: a +7 is offered for that, so 700.0M is unlikely to sell.';
     const marked = (key) => figure('axe', key).textContent.endsWith('*');
     const drawn = async (over) => {
         state.rows = [row('axe', { outpriced: { 5: found(over) } })];
         await opened();
     };
 
-    test('marks the sale and profit figures with the reason, says it on the card, and changes no figure', async () => {
+    test('marks the sale and profit figures with the reason and says it on the card', async () => {
         await drawn();
         expect(figure('axe', 'sale').textContent).toBe('8.6K*');
         for (const key of ['sale', 'hour', 'unit']) {
@@ -1179,8 +1563,7 @@ describe('a sale price a higher level undercuts', () => {
     test('says a buy order when the sale rests on one', async () => {
         await drawn({ basis: 'bid' });
         expect(figure('axe', 'sale').title).toBe(
-            'A +7 is offered for 550.0M, less than the 700.0M buy order this +5 price rests on: ' +
-                'that order is unlikely to last.'
+            'Counted at 550.0M before tax: a +7 is offered for that, so the 700.0M buy order is unlikely to last.'
         );
     });
 
@@ -1191,8 +1574,13 @@ describe('a sale price a higher level undercuts', () => {
         expect(figure('axe', 'unit').textContent).toBe('—');
     });
 
-    test('a price that has grown old since says nothing', async () => {
+    test('a counted price is still said when the offer has grown old since, as the figure still holds it', async () => {
         await drawn({ higherAt: 1 });
+        expect(figure('axe', 'sale').title).toBe(said);
+    });
+
+    test('an old offer says nothing about a custom price', async () => {
+        await drawn({ higherAt: 1, custom: true });
         expect(figure('axe', 'sale').textContent).toBe('8.6K');
         openRow('axe');
         expect(card('axe', 5)).not.toContain('is offered for');
@@ -1590,14 +1978,15 @@ describe('rows past the ones whose volume is looked up', () => {
         expect(volume(39).getAttribute('data-ce-volume')).toBe('unknown');
         expect(volume(40).getAttribute('data-ce-volume')).toBe('not-asked');
         expect(volume(40).textContent).toBe('?');
-        expect(figure('gear_40', 'hour').title).toContain('not held to what the market trades');
+        expect(figure('gear_40', 'hour').title).toContain('not chosen by what the market buys');
         state.volume = { '/items/gear_40': { unitsPerDay: 24, known: true } };
         openRow('gear_40');
         await flush();
         // Landed volumes are drawn together, a quarter of a second after the last time
         await vi.advanceTimersByTimeAsync(300);
         expect(state.volumeCalls.slice(80).sort()).toEqual(['/items/gear_40:0', '/items/gear_40:5']);
-        expect(figure('gear_40', 'hour').textContent).toBe('5.2K*');
+        expect(figure('gear_40', 'hour').textContent).toBe('1.0M*');
+        expect(details('gear_40')).toContain('The market buys about 24 a day from you');
     });
 });
 
@@ -1745,14 +2134,76 @@ describe('the opened row says how +N is reached', () => {
 });
 
 describe('profit per hour held to what the market trades', () => {
-    test('a known volume below the hourly output caps the figure, marked, and the opened row gives both', async () => {
-        // 24 a day is 1 an hour; 37.5 an hour could be made at 5170 each
+    test('Profit/h is an hour of work, and the card says what the market buys a day', async () => {
+        // 24 a day are yours to sell; 37.5 an hour could be made at 5170 each
         state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
         await opened();
-        expect(figure('sword', 'hour').textContent).toBe('5.2K*');
+        expect(figure('sword', 'hour').textContent).toBe('193.9K*');
+        expect($('[data-ce-sort="hour"]').title).toContain('an hour of crafting and enhancing');
         openRow('sword');
-        expect(card('sword', 5)).toContain('about 24 traded a day at +5');
-        expect(card('sword', 5)).toContain('Uncapped: 193.9K an hour');
+        expect(card('sword', 5)).toContain('Profit an hour193.9K');
+        expect(card('sword', 5)).toContain('The market buys about 24 a day from you: about 124.1K a day.');
+    });
+
+    test('under one a day is said as one every few days, and an unmeasured volume as a limit not known', async () => {
+        state.volume = {
+            '/items/sword': { unitsPerDay: 0.25, known: true },
+            '/items/axe': { unitsPerDay: 0, known: false },
+        };
+        state.rows = [row('sword'), row('axe')];
+        await opened();
+        openRow('sword');
+        openRow('axe');
+        expect(card('sword', 5)).toContain('The market buys about 1 every 4 days from you: about 1.3K a day.');
+        expect(card('axe', 5)).toContain('The market limit is not known');
+        expect(figure('axe', 'hour').title).toContain('The market limit is not known.');
+    });
+
+    test('a level shown for what the market buys, not the quickest hour, says so on its figure', async () => {
+        const five = level({ profitPerUnit: 9000, profitPerHour: 9000 });
+        const base = level({ level: 0, profitPerUnit: 10, profitPerHour: 1e6 });
+        state.rows = [row('sword', { base, target: five })];
+        state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
+        await opened();
+        expect(shownLevel('sword')).toBe('+5');
+        expect(figure('sword', 'hour').title).toContain('Best for what the market buys.');
+    });
+
+    test('an hour the market cannot take in a day is muted and starred, and says how few sell', async () => {
+        // 37.5 an hour are made: 37 a day is less than that hour, 38 is not
+        state.volume = {
+            '/items/sword': { unitsPerDay: 37, known: true },
+            '/items/axe': { unitsPerDay: 38, known: true },
+            '/items/bow': { unitsPerDay: 0, known: false },
+        };
+        state.rows = [row('sword'), row('axe'), row('bow')];
+        await opened();
+        await flush();
+        state.panel.render();
+        const hour = (name) => figure(name, 'hour');
+        expect(hour('sword').textContent).toBe('193.9K*');
+        expect(hour('sword').style.color).not.toBe(hour('axe').style.color);
+        expect(hour('sword').title).toContain(
+            'An hour of work. The market buys about 37 a day from you: about 191.3K a day.'
+        );
+        for (const name of ['axe', 'bow']) {
+            expect(hour(name).textContent).toBe('193.9K');
+            expect(hour(name).title).not.toContain('An hour of work.');
+        }
+    });
+
+    test('none sold at any level: starred, and no level is called best for what the market buys', async () => {
+        const five = level({ profitPerUnit: 9000, profitPerHour: 9000 });
+        const base = level({ level: 0, profitPerUnit: 10, profitPerHour: 1e6 });
+        state.rows = [row('sword', { base, target: five })];
+        state.volume = { '/items/sword': { unitsPerDay: 0, known: true } };
+        await opened();
+        await flush();
+        state.panel.render();
+        expect(shownLevel('sword')).toBe('+5');
+        expect(figure('sword', 'hour').textContent).toBe('9.0K*');
+        expect(figure('sword', 'hour').title).toContain('No +5 has traded, so the market buys none from you.');
+        expect(figure('sword', 'hour').title).not.toContain('Best for what the market buys.');
     });
 
     test('every figure of the row and its card describes the one run that wins after the cap (#1053)', async () => {
@@ -1791,7 +2242,7 @@ describe('profit per hour held to what the market trades', () => {
         await opened();
         openRow('sword');
         expect(figure('sword', 'cost').textContent).toBe('2.1K');
-        expect(figure('sword', 'hour').textContent).toBe('290*');
+        expect(figure('sword', 'hour').textContent).toBe('7.0K*');
         expect(card('sword', 5)).toContain('Enhancing50');
         expect(card('sword', 5)).toContain('crafted at craft cost');
         expect(card('sword', 5)).toContain('Shown for the route that earns most once the market volume is counted.');
@@ -1802,7 +2253,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(card('sword', 5)).toContain('100 via base');
     });
 
-    test('a measured zero caps to 0; unknown, pending and ample volumes and a loss cap nothing', async () => {
+    test('no volume changes the hour shown, and a loss shows none', async () => {
         state.rows = [
             row('zero'),
             row('unknown'),
@@ -1819,49 +2270,50 @@ describe('profit per hour held to what the market trades', () => {
         const pending = figure('zero', 'volume').getAttribute('data-ce-volume');
         await flush();
         expect(['pending', 'known']).toContain(pending);
-        expect(figure('zero', 'hour').textContent).toBe('0*');
+        expect(figure('zero', 'hour').textContent).toBe('193.9K*');
         expect(figure('unknown', 'hour').textContent).toBe('193.9K');
         expect(figure('ample', 'hour').textContent).toBe('193.9K');
-        expect(figure('loss', 'hour').textContent).toBe('-3.8K');
+        expect(figure('loss', 'hour').textContent).toBe('—');
+        expect(figure('loss', 'hour').title).toContain('Loses on every item');
         openRow('loss');
-        expect(details('loss')).toContain('An hourly loss is not held to it');
+        expect(details('loss')).toContain('A losing level has no hourly figure');
     });
 
     test('rows are placed by the figure they show once volumes arrive, so the arrow points at a sorted column', async () => {
         state.rows = [row('sword'), row('axe', { target: level({ profitPerUnit: 100, profitPerHour: 3750 }) })];
-        // Capped, the sword would earn far less than the axe
+        // The market takes none of the sword, but the order is by the hour of work
         state.volume = {
             '/items/sword': { unitsPerDay: 0, known: true },
             '/items/axe': { unitsPerDay: 1e9, known: true },
         };
         await opened();
         expect($('[data-ce-sort="hour"]').textContent).toBe('Profit/h ▼');
-        expect(names()).toEqual(['axe', 'sword']);
-        expect(figure('sword', 'hour').textContent).toBe('0*');
+        expect(names()).toEqual(['sword', 'axe']);
+        expect(figure('sword', 'hour').textContent).toBe('193.9K*');
         // Not said to be sorted by another figure any more
         openRow('sword');
         expect(details('sword')).not.toContain('Sorting uses');
         press('[data-ce-filters-toggle]');
-        press('[data-ce-profitable]');
-        expect(names()).toEqual(['axe']);
-        press('[data-ce-sort="hour"]');
+        // Profitable only goes by profit per item, which both have
         press('[data-ce-profitable]');
         expect(names()).toEqual(['sword', 'axe']);
+        press('[data-ce-sort="hour"]');
+        expect(names()).toEqual(['axe', 'sword']);
     });
 
-    test('sorted by profit at +0, that is held to its volume too, and says when it is not known', async () => {
+    test('sorted by profit at +0, the note is the hour of work, with no word on sales', async () => {
         const base = (profitPerUnit) => level({ level: 0, profitPerUnit, profitPerHour: profitPerUnit * 1000 });
         state.rows = [row('sword', { base: base(9000) }), row('axe', { base: base(50) })];
         state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
         board.sort = 'base';
         await opened();
         const note = (name) => rowOf(name).querySelector('[data-ce-item-note]').textContent;
-        expect(names()).toEqual(['axe', 'sword']);
-        expect(note('sword')).toBe(' Profit/h at +0 9.0K');
-        expect(note('axe')).toBe(' Profit/h at +0 50.0K (sales a day not known)');
+        expect(names()).toEqual(['sword', 'axe']);
+        expect(note('sword')).toBe(' Profit/h at +0 9.0M');
+        expect(note('axe')).toBe(' Profit/h at +0 50.0K');
     });
 
-    test('rows that sink bring others into the first ones, each looked up once', async () => {
+    test('rows nothing sells of keep their place by the hour, each level looked up once', async () => {
         state.rows = Array.from({ length: 60 }, (_, i) =>
             row(`gear_${i}`, { target: level({ profitPerHour: 1e6 - i }) })
         );
@@ -1869,9 +2321,8 @@ describe('profit per hour held to what the market trades', () => {
         for (let i = 0; i < 40; i++) state.volume[`/items/gear_${i}`] = { unitsPerDay: 0, known: true };
         await opened();
         await vi.advanceTimersByTimeAsync(700);
-        expect(names()[0]).toBe('gear_40');
+        expect(names()[0]).toBe('gear_0');
         expect(new Set(state.volumeCalls).size).toBe(state.volumeCalls.length);
-        expect(state.volumeCalls).toContain('/items/gear_59:5');
     });
 
     test('+0 takes the row when its own capped figure earns more, and never before its volume is known', async () => {
@@ -1893,7 +2344,7 @@ describe('profit per hour held to what the market trades', () => {
         board.volumes.set('/items/sword:0', { unitsPerDay: 24 * 30, known: true });
         state.panel.render();
         expect(shownLevel('sword')).toBe('+0');
-        expect(figure('sword', 'hour').textContent).toBe('270.0K*');
+        expect(figure('sword', 'hour').textContent).toBe('9.0B');
         // Placed by what it shows, not by the 193.9K of +5
         expect(names()).toEqual(['sword', 'axe']);
         expect(figure('sword', 'volume').textContent).toBe('720');
@@ -1906,7 +2357,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(figure('sword', 'unit').textContent).toBe('9.0K');
     });
 
-    test('Profitable only goes by the +0 a row shows: kept for a gain, dropped for a measured 0', async () => {
+    test('Profitable only goes by the profit an item of the +0 a row shows, whatever sells', async () => {
         const loses = { target: level({ profitPerUnit: -10, profitPerHour: -375 }) };
         const base = () => level({ level: 0, profitPerUnit: 400, profitPerHour: 15000 });
         state.rows = [row('gains', { ...loses, base: base() }), row('unsold', { ...loses, base: base() })];
@@ -1916,10 +2367,10 @@ describe('profit per hour held to what the market trades', () => {
         };
         await opened();
         expect(shownLevel('gains')).toBe('+0');
-        expect(figure('gains', 'hour').textContent).toBe('400*');
+        expect(figure('gains', 'hour').textContent).toBe('15.0K*');
         press('[data-ce-filters-toggle]');
         press('[data-ce-profitable]');
-        expect(names()).toEqual(['gains']);
+        expect(names()).toEqual(['gains', 'unsold']);
     });
 
     test('+0 stands in for ticked levels with no figure only at a measured volume, placed and filtered by it', async () => {
@@ -1937,7 +2388,7 @@ describe('profit per hour held to what the market trades', () => {
         board.volumes.set('/items/sword:0', { unitsPerDay: 24, known: true });
         state.panel.render();
         expect(shownLevel('sword')).toBe('+0*');
-        expect(figure('sword', 'hour').textContent).toBe('9.0M*');
+        expect(figure('sword', 'hour').textContent).toBe('9.0B*');
         expect(names()).toEqual(['sword', 'axe']);
         openRow('sword');
         expect(details('sword')).toContain('No ticked level has a full figure');
@@ -1952,15 +2403,16 @@ describe("the player's share of the traded volume", () => {
         openRow('sword');
         await flush();
         // A quarter of 96 a day is 1 an hour, at 5170 each
-        expect(figure('sword', 'hour').textContent).toBe('5.2K*');
-        expect(details('sword')).toContain('your 25% share is 1 an hour');
+        expect(figure('sword', 'hour').textContent).toBe('193.9K*');
+        expect(details('sword')).toContain('The market buys about 24 a day from you: about 124.1K a day.');
+        expect(details('sword')).toContain('your 25% share of what trades');
         const looked = state.volumeCalls.length;
 
         state.settings.profitCalc_liquidityShare = 50;
         state.listeners.get('profitCalc_liquidityShare')();
         await flush();
-        expect(figure('sword', 'hour').textContent).toBe('10.3K*');
-        expect(details('sword')).toContain('your 50% share is 2 an hour');
+        expect(details('sword')).toContain('The market buys about 48 a day from you: about 248.2K a day.');
+        expect(details('sword')).toContain('your 50% share of what trades');
         expect(state.volumeCalls).toHaveLength(looked);
 
         board.disable();

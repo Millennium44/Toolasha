@@ -9,7 +9,7 @@
  *
  * The ranking is `craft-enhance.js` (the game-facing half) over `craft-enhance-rank.js` (the arithmetic).
  * What is here is the window: the shared `simple-panel` shell, the controls, the table, and the button on
- * the cheesesmithing, crafting and tailoring pages that opens it. The table is drawn with `craft-enhance-ui.js`,
+ * the cheesesmithing, crafting, tailoring and enhancing pages that opens it. The table is drawn with `craft-enhance-ui.js`,
  * the opened row is worded in `craft-enhance-details.js`, and the ticks and hides are kept by
  * `craft-enhance-prefs.js`.
  *
@@ -38,7 +38,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createPanel } from '../../utils/simple-panel.js';
 import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js';
-import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
+import { createMarketplaceReturnTab, navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { showToast } from '../../utils/toast.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
 import { parseKMB } from '../../utils/formatters.js';
@@ -61,15 +61,18 @@ import {
     arrangeCraftEnhanceRows,
     bestLevelByVolume,
     costOf,
+    hourOfWork,
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
+import { absorbablePerHour } from '../planner/market-liquidity.js';
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import {
     buyInsteadHint,
-    cappedNote,
+    buyMarkFor,
     figureMarks,
     levelDetails,
+    marketLine,
     outpricedNote,
     perActionNote,
     reasonText,
@@ -120,18 +123,62 @@ const VIEWS = [
 const MAX_ROWS = 100;
 /** The least time between two redraws for progress or landed volumes, in ms */
 const REDRAW_MS = 250;
+/** How long nothing may be drawn before a held scroll place is let go */
+const HOLD_SETTLE_MS = 2000;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
 /** Why a closed row past them has no volume, and what that means for its hourly figure */
 const NOT_LOOKED_UP_NOTE =
-    `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
-    'held to what the market trades.';
+    `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this row's level was not ` +
+    'chosen by what the market buys.';
+
+/** What the Profit/h figure is, said on its header */
+const HOUR_TITLE =
+    'Profit for an hour of crafting and enhancing. What the market buys a day is in the opened row. A losing level ' +
+    'shows none.';
 
 /** The two cost limits: the stored field, its label and what a hidden row is called */
 const COST_FIELDS = [
     ['maxCost', 'Max cost', 'max-cost'],
     ['minCost', 'Min cost', 'min-cost'],
 ];
+
+const RETURN_TAB_OWNER = 'craft-enhance';
+
+/** How far a pointer may move between down and up and still be a press, not a drag or a scroll */
+const PRESS_SLOP = 8;
+
+/**
+ * Presses that are not "outside" the window: other Toolasha windows, menus and popups (the Enhancing Calculator opened
+ * from here among them), toasts, the game's tooltips, menus and dialogs (the item dictionary opened from here) and
+ * the button that opens this window
+ */
+const NOT_OUTSIDE = [
+    '[data-toolasha-surface]',
+    '#toolasha-toasts',
+    '.MuiTooltip-popper',
+    '.MuiPopover-root',
+    '.MuiModal-root',
+    '[class*="Modal_modalContainer"]',
+    `.${OPEN_BUTTON_CLASS}`,
+].join(', ');
+
+const ENHANCING_PANEL = '[class*="EnhancingPanel_enhancingPanel"]';
+
+/**
+ * The strip holding the Enhancing page's own tabs, found by role so any game language works.
+ * @returns {HTMLElement|null}
+ */
+function findEnhancingTablist() {
+    let node = document.querySelector(ENHANCING_PANEL);
+    for (let depth = 0; node && depth < 5; depth++) {
+        const tablist = node.querySelector('[role="tablist"]');
+        if (tablist) return tablist;
+        if (node.matches('[class*="MainPanel_mainPanel"]')) return null;
+        node = node.parentElement;
+    }
+    return null;
+}
 
 /** Why the filters that are kept cannot be changed yet */
 const FILTERS_UNREAD = 'The saved filters have not been read, so they cannot be changed yet';
@@ -152,10 +199,16 @@ function readAmount(text) {
 const COLUMNS = [
     { key: 'cost', label: 'Cost' },
     { key: 'sale', label: 'Sells for' },
-    { key: 'hour', label: 'Profit/h' },
+    { key: 'hour', label: 'Profit/h', title: HOUR_TITLE },
     { key: 'unit', label: 'Profit/item' },
     { key: 'volume', label: 'Sells/day', sort: false },
 ];
+
+/** The narrow column after Level */
+const BUY_COLUMN = {
+    label: 'C/B',
+    title: 'Whether crafting (C) or buying (B) the +0 item is cheaper. A faded C was not compared.',
+};
 
 /** Every order the window offers; the ones that are no column are picked in Filters and drawn beside the name */
 const SORTS = [
@@ -189,9 +242,9 @@ const BUTTON_SKILLS = PRODUCTION_SKILLS.filter((skill) =>
 
 /** What each owned-drops mode means, for the status line */
 const OWNED_NOTES = {
-    market: 'Dungeon inputs you hold are valued at what they would sell for after tax; the rest are bought at their buy price.',
-    buy: 'Dungeon inputs are valued at their buy price, untaxed (you buy them all; what you hold is ignored); a token-shop item takes the cheaper of that and its token value.',
-    sunk: 'Dungeon inputs you hold are counted at 0 (already owned, sunk); the rest are bought at their buy price.',
+    market: 'Dungeon and labyrinth inputs you hold are valued at what they would sell for after tax; the rest are bought at their buy price.',
+    buy: 'Dungeon and labyrinth inputs are valued at their buy price, untaxed (you buy them all; what you hold is ignored); a token-shop item takes the cheaper of that and its token value.',
+    sunk: 'Dungeon and labyrinth inputs you hold are counted at 0 (already owned, sunk); the rest are bought at their buy price.',
 };
 
 /**
@@ -238,6 +291,8 @@ class CraftEnhanceBoard {
         this.showHidden = false;
         this.showFilters = false;
         this.redrawTimer = null;
+        /** The place being held after a return from the Marketplace, until the player touches the window */
+        this.hold = null;
         this.lastScheduled = -Infinity;
         /** Ticked levels and hidden items */
         this.prefs = createCraftEnhancePrefs({
@@ -245,6 +300,15 @@ class CraftEnhanceBoard {
                 if (this.panel?.panel?.querySelector('[data-ce-table]')) this.redraw();
             },
         });
+        this.unregisterTabObserver = null;
+        /** The Enhancing page's tab strip and the styles it had before this added to it */
+        this.styledTablist = null;
+        /** The marketplace's way back here, made on first use */
+        this.returnTab = null;
+        /** The panel's scrolling body, as last drawn */
+        this.body = null;
+        /** Removes the outside-press listeners */
+        this.unwatchPresses = null;
         /** Which table is shown */
         this.view = 'craft';
         this.decompose = new EnhanceDecomposeView({
@@ -304,7 +368,9 @@ class CraftEnhanceBoard {
             size: { width: 1100, height: 560 },
             refreshMs: 10 * 60_000,
             draw: (body) => this.draw(body),
+            header: (slot) => slot.appendChild(this.drawPin()),
         });
+        this.unwatchPresses = this.watchOutsidePresses();
 
         this.unregisterTitleObserver = domObserver.onClass(
             'CraftEnhance-Title',
@@ -315,10 +381,17 @@ class CraftEnhanceBoard {
             .querySelectorAll('[class*="GatheringProductionSkillPanel_title"]')
             .forEach((titleElement) => this.injectOpenButton(titleElement));
 
-        // The button lives only on three skill pages; the palette reaches the window from anywhere
+        this.unregisterTabObserver = domObserver.onClass(
+            'CraftEnhance-EnhancingTab',
+            ['EnhancingPanel_enhancingPanel', 'MuiTabs-flexContainer'],
+            () => this.addEnhancingTab()
+        );
+        this.addEnhancingTab();
+
+        // The button lives only on three skill pages and the Enhancing page; the palette reaches the window from anywhere
         registerCommand({
             name: COMMAND_NAME,
-            hint: 'Gear from dungeon drops and token-shop items, crafted, enhanced and sold',
+            hint: 'Gear from dungeon drops, token-shop items and labyrinth materials, enhanced and sold',
             run: () => this.open('craft'),
         });
         registerCommand({
@@ -333,13 +406,20 @@ class CraftEnhanceBoard {
         try {
             this.generation++;
             clearTimeout(this.redrawTimer);
+            this.hold?.end();
             unregisterCommand(COMMAND_NAME);
             unregisterCommand(DECOMPOSE_COMMAND_NAME);
             this.decompose.clear();
             this.unregisterTitleObserver?.();
             this.unregisterTitleObserver = null;
+            this.unregisterTabObserver?.();
+            this.unregisterTabObserver = null;
+            this.restoreTablist();
             this.offShareChange?.();
             this.offShareChange = null;
+            this.unwatchPresses?.();
+            this.unwatchPresses = null;
+            this.returnTab?.clear();
             document.querySelectorAll(`.${OPEN_BUTTON_CLASS}`).forEach((button) => button.remove());
             this.panel?.destroy();
         } catch (error) {
@@ -365,6 +445,72 @@ class CraftEnhanceBoard {
         }
     }
 
+    /** @returns {HTMLButtonElement} The title bar's pin */
+    drawPin() {
+        const pinned = this.prefs.pinned();
+        const pin = element('button', '', '📌');
+        pin.type = 'button';
+        pin.disabled = !this.prefs.canPin();
+        pin.style.cssText =
+            'background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; padding: 0 4px; ' +
+            'font-size: 13px; min-height: 26px; min-width: 28px;';
+        pin.style.opacity = pinned ? '1' : '0.45';
+        if (pinned) pin.style.borderColor = 'currentColor';
+        pin.setAttribute('aria-pressed', String(pinned));
+        pin.setAttribute('aria-label', 'Keep the window open');
+        pin.setAttribute('data-ce-pin', 'true');
+        pin.title = pin.disabled
+            ? 'The saved pin has not been read yet'
+            : pinned
+              ? 'Pinned: the window stays open until you close it'
+              : 'A press outside closes the window. Press to keep it open.';
+        pin.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (this.prefs.setPinned(!this.prefs.pinned())) this.panel?.render();
+        });
+        return pin;
+    }
+
+    /**
+     * Close the window on a press outside it, unless it is pinned or folded. A press is a pointer that went down and up
+     * outside without moving: a drag that began inside, and a touch scroll, close nothing. The press is left alone, so it
+     * still does its thing in the game. The press that opened the window began while it was not there, so it is no press.
+     *
+     * @returns {Function} Stop watching
+     */
+    watchOutsidePresses() {
+        let press = null;
+        const closes = () =>
+            Boolean(this.panel?.isOpen()) && !this.panel.isMinimized() && this.prefs.canPin() && !this.prefs.pinned();
+        const outside = (target) =>
+            target instanceof Element && !this.panel.panel.contains(target) && !target.closest(NOT_OUTSIDE);
+        const listeners = {
+            pointerdown: (event) => {
+                press = null;
+                if (event.button !== 0 || !closes() || !outside(event.target)) return;
+                press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            },
+            pointerup: (event) => {
+                const from = press;
+                press = null;
+                if (!from || event.pointerId !== from.id || !closes() || !outside(event.target)) return;
+                if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > PRESS_SLOP) return;
+                this.panel.hide();
+            },
+            // The browser took the pointer for a scroll
+            pointercancel: () => {
+                press = null;
+            },
+        };
+        // Capture: a game handler that stops the event cannot keep the window from hearing it
+        for (const [type, listener] of Object.entries(listeners)) document.addEventListener(type, listener, true);
+        return () => {
+            for (const [type, listener] of Object.entries(listeners)) {
+                document.removeEventListener(type, listener, true);
+            }
+        };
+    }
+
     /**
      * Put a "Craft & Enhance" button on a gear-making skill page's title bar.
      * @param {HTMLElement} titleElement - The page's title element
@@ -377,7 +523,9 @@ class CraftEnhanceBoard {
         button.type = 'button';
         button.className = OPEN_BUTTON_CLASS;
         button.textContent = 'Craft & Enhance';
-        button.title = 'Gear made from dungeon drops or token-shop items, enhanced and sold: ranked by profit and XP';
+        button.title =
+            'Gear made from dungeon drops, token-shop items or labyrinth materials, enhanced and sold: ranked by ' +
+            'profit and XP';
         button.style.cssText = `
             padding: 8px 12px;
             font-size: 14px;
@@ -404,6 +552,50 @@ class CraftEnhanceBoard {
     }
 
     /**
+     * Add a "Craft & Enhance" tab to the Enhancing page's tab strip, beside whatever other features added there.
+     */
+    addEnhancingTab() {
+        const tablist = findEnhancingTablist();
+        if (!tablist || tablist.querySelector(`.${OPEN_BUTTON_CLASS}`)) return;
+        // One of the game's own tabs, never one a feature added
+        const reference = [...tablist.querySelectorAll('[role="tab"]')].find(
+            (tab) => !Object.keys(tab.dataset).some((key) => key.startsWith('mwi'))
+        );
+        if (!reference) return;
+
+        const tab = reference.cloneNode(true);
+        tab.classList.add(OPEN_BUTTON_CLASS);
+        tab.classList.remove('Mui-selected');
+        tab.setAttribute('data-mwi-craft-enhance-tab', 'true');
+        tab.setAttribute('aria-selected', 'false');
+        tab.setAttribute('tabindex', '-1');
+        (tab.querySelector('[class*="TabsComponent_badge"]') || tab).textContent = COMMAND_NAME;
+        tab.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.open('craft');
+        });
+        reference.parentElement.appendChild(tab);
+
+        if (this.styledTablist?.el !== tablist) {
+            const { overflowX, flexWrap } = tablist.style;
+            this.styledTablist = { el: tablist, overflowX, flexWrap };
+        }
+        // One more tab must not wrap the game's strip onto a second line
+        tablist.style.overflowX = 'auto';
+        tablist.style.flexWrap = 'nowrap';
+    }
+
+    /** Put back what {@link addEnhancingTab} changed on the strip */
+    restoreTablist() {
+        if (!this.styledTablist) return;
+        const { el, overflowX, flexWrap } = this.styledTablist;
+        el.style.overflowX = overflowX;
+        el.style.flexWrap = flexWrap;
+        this.styledTablist = null;
+    }
+
+    /**
      * Show the window, computing the ranking if it is not already known
      * @param {string} [view] - The table to show; the one last shown by default
      */
@@ -422,7 +614,7 @@ class CraftEnhanceBoard {
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
     async retryPrefs() {
-        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter()) return;
+        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter() && this.prefs.canPin()) return;
         const generation = this.generation;
         await this.prefs.load();
         // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
@@ -589,12 +781,15 @@ class CraftEnhanceBoard {
      * @param {HTMLElement} body - The panel's body
      */
     draw(body) {
+        this.body = body;
         if (this.view === 'decompose') this.decompose.ensure();
         else this.refreshCraft();
 
         const root = windowBody();
         root.append(this.drawTabs(), this.drawControls(), this.drawFilters(), this.drawStatus(), this.drawTable());
         body.appendChild(root);
+        // After the render has put its own scroll place back
+        if (this.hold) queueMicrotask(() => this.hold?.apply());
     }
 
     /** Start the ranking the first table is missing, or the one that replaces a stale one */
@@ -660,6 +855,8 @@ class CraftEnhanceBoard {
             );
             again?.focus({ preventScroll: true });
         };
+        // In the title bar, which only a whole render redraws: the saved pin arrives after the first one
+        root.querySelector('[data-ce-pin]')?.replaceWith(this.drawPin());
         replace('[data-ce-levels]', () => this.drawLevels());
         // Kept, like the search box: it may be open
         root.querySelector('[data-ce-add-level]').disabled = !this.prefs.canTick();
@@ -675,6 +872,7 @@ class CraftEnhanceBoard {
             const error = root.querySelector('[data-ce-cost-error]');
             if (error) error.textContent = this.costLimits().error;
         }
+        this.hold?.apply();
     }
 
     /** @returns {HTMLElement} What the window is doing, and how its table reads */
@@ -694,9 +892,10 @@ class CraftEnhanceBoard {
         } else {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
-                'Each row is its best ticked level, or +0 when that earns more; tap it for the rest. Sorted by ' +
-                `${label} as shown; rows can move while the traded volumes are looked up. ` +
-                '"—": a price is missing. "*": see why in the row.';
+                'Each row is the ticked level, or +0, that earns most from what the market buys; tap it for the rest. ' +
+                `Profit/h is for an hour of work. Sorted by ${label} as shown; rows can move while the traded ` +
+                'volumes are looked up. "—": a price is missing, or a losing level has no hourly figure. ' +
+                '"*": see why in the row.';
         }
         return status;
     }
@@ -880,7 +1079,7 @@ class CraftEnhanceBoard {
         const dungeon = selectField(
             [['', 'All dungeons'], ...[...dungeons].sort().map((name) => [name, name])],
             this.dungeon || '',
-            'Dungeon an input comes from: a drop, or a shop item bought with its token',
+            'Where an input comes from: a dungeon (a drop, or its token shop) or the labyrinth shop',
             (value) => {
                 this.dungeon = value || null;
                 render();
@@ -1109,7 +1308,9 @@ class CraftEnhanceBoard {
             const open = this.opened.has(row.actionHrid);
             if (!open && index >= VOLUME_ROWS) return;
             // +0 may be the better sale; a closed row whose +0 has no figure has nothing to compare
-            const levels = open || sweepEntry(row, 0)?.status === 'ok' ? [0, ...ticked] : ticked;
+            // A +0 that looks cheaper to buy is only called so once it is known to trade, so it is looked up too
+            const cheaper = row.baseQuote?.price > 0 && row.baseQuote.price < row.base?.craftCostPerUnit;
+            const levels = open || cheaper || sweepEntry(row, 0)?.status === 'ok' ? [0, ...ticked] : ticked;
             for (const level of levels) this.requestVolume(row.itemHrid, level);
         });
     }
@@ -1149,9 +1350,9 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * The row as the window ranks and filters it: `target` is the level it shows with the figures it shows, held to the
-     * market once that is measured, so the order and Profitable only never disagree with the screen. With nothing to show
-     * it is the lowest ticked level, which says why, and the row goes last. `base` is held to its volume the same way.
+     * The row as the window ranks and filters it: `target` is the level it shows with the figures it shows, so the order
+     * and Profitable only never disagree with the screen. With nothing to show it is the lowest ticked level, which says
+     * why, and the row goes last. `profitPerHour` is the hour of work (none for a loss); `base` is the same at +0.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @returns {Object}
@@ -1160,46 +1361,51 @@ class CraftEnhanceBoard {
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         const { best } = this.shownLevel(row, ticked, volumeOf);
         const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
+        // The level is chosen by what the market buys; the hour shown and sorted on is the hour of work
+        const worked = (entry, perHour = entry.profitPerHour) => ({ ...entry, profitPerHour: hourOfWork(perHour) });
         return {
             ...row,
             target: best
-                ? { ...best.entry, level: best.level, profitPerHour: best.profitPerHour }
-                : (sweepEntry(
-                      row,
-                      ticked.find((level) => sweepEntry(row, level))
-                  ) ?? row.target),
-            base: plain ? { ...row.base, profitPerHour: plain.profitPerHour } : row.base,
+                ? worked({ ...best.entry, level: best.level }, best.cap.uncappedPerHour)
+                : worked(
+                      sweepEntry(
+                          row,
+                          ticked.find((level) => sweepEntry(row, level))
+                      ) ?? row.target
+                  ),
+            base: plain ? worked(row.base, plain.cap.uncappedPerHour) : row.base && worked(row.base),
         };
     }
 
     /**
-     * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
-     * unenhanced earns more. +0 is far quicker to make, so its hour is never shown without a measured volume to hold it
-     * to: it would read billions, and outrank everything.
+     * The level a row shows, each rated by what the market buys of it: the best ticked one, or +0 when selling the item
+     * unenhanced earns more. +0 is far quicker to make, so it is never chosen without a measured volume to hold it to:
+     * it would outrank everything.
      *
      * When that level is outside the cost limits, the best ticked one inside them takes its place, by the same rule. With
      * none inside, the row keeps the level it had, and the limits hide it: +0 alone never keeps a row.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
-     * @returns {{best: Object|null, entries: Array<Object>, passed: Object|null}} From bestLevelByVolume; `entries` are
-     *   the ticked levels', `passed` the better level that the cost limits ruled out
+     * @returns {{best: Object|null, entries: Array<Object>, plain: Object|null, passed: Object|null}} From
+     *   bestLevelByVolume; `entries` are the ticked levels', `plain` is +0 when its volume is known, `passed` the better
+     *   level that the cost limits ruled out
      */
     shownLevel(row, ticked, volumeOf) {
         const { best: bestTicked, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
         const plain = volumeOf(0)?.known === true ? bestLevelByVolume(row.sweep || [], [0], volumeOf).best : null;
         const orPlain = (choice, other) => (other && !(choice?.profitPerHour >= other.profitPerHour) ? other : choice);
         const best = orPlain(bestTicked, plain);
-        if (!best || !this.costLimitBroken(best.entry)) return { best, entries, passed: null };
+        if (!best || !this.costLimitBroken(best.entry)) return { best, entries, plain, passed: null };
 
         let inside = null;
         for (const item of entries) {
             if (!Number.isFinite(item.profitPerHour) || this.costLimitBroken(item.entry)) continue;
             if (!inside || item.profitPerHour > inside.profitPerHour) inside = item;
         }
-        if (!inside) return { best, entries, passed: null };
+        if (!inside) return { best, entries, plain, passed: null };
         const plainInside = plain && !this.costLimitBroken(plain.entry) ? plain : null;
-        return { best: orPlain(inside, plainInside), entries, passed: best };
+        return { best: orPlain(inside, plainInside), entries, plain, passed: best };
     }
 
     /**
@@ -1209,7 +1415,7 @@ class CraftEnhanceBoard {
     passedNote(passed) {
         if (!passed) return '';
         const limit = this.costLimitBroken(passed.entry) === 'over' ? 'over your max cost' : 'under your min cost';
-        return `+${passed.level} is better per hour, but is ${limit}.`;
+        return `+${passed.level} is better for what the market buys, but is ${limit}.`;
     }
 
     /**
@@ -1253,25 +1459,24 @@ class CraftEnhanceBoard {
                 ? 'Costing recipes…'
                 : this.rows?.length
                   ? 'No recipes match'
-                  : 'No recipe of yours takes a dungeon drop or token-shop item and makes gear that can be enhanced';
+                  : 'No recipe of yours takes a dungeon or labyrinth input and makes gear that can be enhanced';
             wrap.appendChild(empty);
         } else if (arranged.length) {
             const shown = arranged.slice(0, MAX_ROWS);
             if (!this.computing) this.requestVolumes(shown);
-            wrap.appendChild(
-                headerLine(COLUMNS, {
-                    sort: this.sort,
-                    descending: this.descending,
-                    onSort: (key) => {
-                        if (this.sort === key) this.descending = !this.descending;
-                        else {
-                            this.sort = key;
-                            this.descending = true;
-                        }
-                        this.redraw();
-                    },
-                })
-            );
+            const order = {
+                sort: this.sort,
+                descending: this.descending,
+                onSort: (key) => {
+                    if (this.sort === key) this.descending = !this.descending;
+                    else {
+                        this.sort = key;
+                        this.descending = true;
+                    }
+                    this.redraw();
+                },
+            };
+            wrap.appendChild(headerLine(COLUMNS, order, BUY_COLUMN));
             shown.forEach((row, index) => wrap.appendChild(this.drawRow(row, index, ticked)));
             if (arranged.length > MAX_ROWS) {
                 wrap.appendChild(
@@ -1391,14 +1596,24 @@ class CraftEnhanceBoard {
         const open = this.opened.has(row.actionHrid);
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         // Held to what the market trades at each level: the run, and the level, that earn most then
-        const { best, entries, passed } = this.shownLevel(row, ticked, volumeOf);
+        const { best, entries, plain, passed } = this.shownLevel(row, ticked, volumeOf);
         const ranked = row.target;
         const level = best?.level ?? ranked.level;
         const shown = best?.entry ?? ranked;
         const cap = best?.cap ?? null;
-        const uncappedHour = sweepEntry(row, level)?.profitPerHour ?? null;
-        const held = Boolean(cap) && (cap.capped || cap.profitPerHour !== uncappedHour);
+        const hourly = best ? hourOfWork(cap.uncappedPerHour) : null;
+        // Another level earns more in an hour of work: this one is shown for what the market buys
+        const outworked =
+            hourly !== null &&
+            [...entries, ...(plain ? [plain] : [])].some((item) => hourOfWork(item.cap.uncappedPerHour) > hourly);
         const volume = volumeOf(level);
+        // Fewer a day are bought than one hour of this work makes: the hour is real work, not money to be had
+        const scarce =
+            hourly !== null &&
+            shown.profitPerUnit > 0 &&
+            volume?.known === true &&
+            absorbablePerHour(volume) * 24 < shown.unitsPerHour;
+        const marketBuysNone = volume?.known === true && !(volume.unitsPerDay > 0);
         const asked = open || index < VOLUME_ROWS;
 
         const marks = figureMarks(row, shown);
@@ -1412,24 +1627,27 @@ class CraftEnhanceBoard {
             .filter(Boolean)
             .join('\n');
         const why = [
-            held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
+            best && hourly === null ? 'Loses on every item: see Profit/item.' : '',
+            scarce ? `An hour of work. ${marketLine(shown, volume)}` : '',
+            outworked && !marketBuysNone ? 'Best for what the market buys.' : '',
+            hourly !== null && volume && !volume.known ? 'The market limit is not known.' : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
-            best && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
+            hourly !== null && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
             .join('\n');
-        // The cap changes no per-item figure, but it can switch the run shown to another one
-        const switched = held && sweepEntry(row, level)?.profitPerUnit !== shown.profitPerUnit;
+        // What the market buys can switch the run shown to another one
+        const switched = Boolean(cap) && sweepEntry(row, level)?.profitPerUnit !== shown.profitPerUnit;
         const unitFigure = goldFigure('unit', best ? shown.profitPerUnit : null, {
             signed: true,
             marked: marks.profit || switched,
             why: best
                 ? marks.profit || switched
-                    ? 'Rests on an estimated, partial, sunk or volume-held figure: open the row.'
+                    ? 'Rests on an estimated, partial or sunk figure, or a route chosen for the market: open the row.'
                     : ''
                 : missing,
         });
-        // A sale price a higher level undercuts marks what rests on it; no figure changes
+        // A sale price a higher level undercuts marks what rests on it (the figures already count it at that offer)
         const undercut = outpricedNote(row, level);
         if (undercut && !unitFigure.missing) {
             unitFigure.why = [unitFigure.why, undercut].filter(Boolean).join('\n');
@@ -1443,10 +1661,10 @@ class CraftEnhanceBoard {
                 marked: Boolean(undercut),
                 why: [missing, undercut].filter(Boolean).join('\n'),
             }),
-            goldFigure('hour', best ? best.profitPerHour : null, {
+            goldFigure('hour', hourly, {
                 signed: true,
-                marked: held || marks.profit || Boolean(undercut),
-                muted: held,
+                muted: scarce,
+                marked: scarce || marks.profit || Boolean(undercut),
                 why: [best ? why : missing, undercut].filter(Boolean).join('\n'),
             }),
             unitFigure,
@@ -1472,6 +1690,7 @@ class CraftEnhanceBoard {
             onLevel: navigateToMarketplace.canOpen(row.itemHrid)
                 ? (pressed) => this.openInMarketplace(row, pressed)
                 : null,
+            mark: buyMarkFor(row, this.volumes.get(`${row.itemHrid}:0`), asked),
             columns: COLUMNS,
             figures,
             open,
@@ -1538,17 +1757,124 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * Open one item at one level on the Marketplace. The window folds to its title bar so the market is in view; it
-     * keeps what was opened in it for when it is unfolded.
+     * Open one item at one level on the Marketplace, with a tab there leading back. A pinned window folds to its title
+     * bar so the market is in view; otherwise it closes.
      * @param {Object} row - A ranking row
      * @param {number} level - The level
      */
     openInMarketplace(row, level) {
+        // Read before the window goes: a folded or closed body has no scroll place
+        const place = {
+            view: this.view,
+            sort: this.sort,
+            descending: this.descending,
+            opened: new Set(this.opened),
+            scrollTop: this.body?.scrollTop ?? 0,
+            anchor: this.topRow(),
+        };
         if (!navigateToMarketplace(row.itemHrid, level)) {
             showToast(`Couldn't open ${row.itemName} +${level} on the Marketplace`, { kind: 'warn' });
             return;
         }
-        this.panel?.minimize();
+        // An unread pin folds: closing is only done for a player known not to have pinned
+        if (this.prefs.canPin() && !this.prefs.pinned()) this.panel?.hide();
+        else this.panel?.minimize();
+        this.returnTab ??= createMarketplaceReturnTab({
+            owner: RETURN_TAB_OWNER,
+            attribute: 'data-mwi-craft-enhance-return',
+        });
+        void this.returnTab.arm({ label: COMMAND_NAME, onPress: () => this.returnFromMarketplace(place) });
+    }
+
+    /**
+     * The return tab was pressed: the window as it was left.
+     * @param {{view: string, sort: string, descending: boolean, opened: Set<string>, scrollTop: number,
+     *   anchor: {id: string, offset: number}|null}} place
+     */
+    returnFromMarketplace(place) {
+        this.returnTab?.clear();
+        if (!this.initialized) return;
+        this.sort = place.sort;
+        this.descending = place.descending;
+        this.opened.clear();
+        for (const key of place.opened) this.opened.add(key);
+        this.open(place.view);
+        this.panel?.expand();
+        this.panel?.render();
+        if (this.body) this.body.scrollTop = place.scrollTop;
+        this.holdPlace(place);
+    }
+
+    /**
+     * The row at the top of the view, and how far into it the view begins. A scroll distance alone is lost when rows
+     * change height or order.
+     * @returns {{id: string, offset: number}|null} Null at the very top, or with no row in view
+     */
+    topRow() {
+        if (!(this.body?.scrollTop > 0)) return null;
+        const top = this.body.getBoundingClientRect().top;
+        for (const row of this.body.querySelectorAll('[data-ce-row]')) {
+            const box = row.getBoundingClientRect();
+            if (box.bottom > top) return { id: row.getAttribute('data-ce-row'), offset: top - box.top };
+        }
+        return null;
+    }
+
+    /**
+     * Keep the left place on screen while the window settles: a reopened window draws at its opening width before its
+     * saved size is read (on a phone the rows then grow taller), and new prices can cost every row again. Lets go on
+     * the first touch, wheel or key in the window, or once nothing more is being drawn.
+     * @param {{scrollTop: number, anchor: {id: string, offset: number}|null}} place
+     */
+    holdPlace({ scrollTop, anchor }) {
+        this.hold?.end();
+        const body = this.body;
+        const shell = this.panel?.panel;
+        if (!body || !shell || !(scrollTop > 0)) return;
+        const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+        const busy = () =>
+            this.computing || this.decompose.computing || this.volumePending.size > 0 || this.redrawTimer !== null;
+        let settle = null;
+        let sizes = null;
+        let watched = null;
+        const anchoring = body.style.overflowAnchor;
+        const hold = {
+            apply: () => {
+                if (!body.isConnected) return hold.end();
+                const row =
+                    anchor &&
+                    [...body.querySelectorAll('[data-ce-row]')].find(
+                        (entry) => entry.getAttribute('data-ce-row') === anchor.id
+                    );
+                if (row) {
+                    body.scrollTop +=
+                        row.getBoundingClientRect().top - body.getBoundingClientRect().top + anchor.offset;
+                } else if (!anchor || !busy()) {
+                    body.scrollTop = scrollTop;
+                }
+                // A full redraw brings a new root to watch. Only then: each observe() reports once by itself
+                if (sizes && body.firstElementChild && body.firstElementChild !== watched) {
+                    sizes.disconnect();
+                    watched = body.firstElementChild;
+                    sizes.observe(watched);
+                }
+                clearTimeout(settle);
+                settle = setTimeout(() => (busy() ? hold.apply() : hold.end()), HOLD_SETTLE_MS);
+            },
+            end: () => {
+                clearTimeout(settle);
+                sizes?.disconnect();
+                for (const type of inputs) shell.removeEventListener(type, hold.end, true);
+                body.style.overflowAnchor = anchoring;
+                if (this.hold === hold) this.hold = null;
+            },
+        };
+        this.hold = hold;
+        // The browser's own anchoring would move the view a second time
+        body.style.overflowAnchor = 'none';
+        for (const type of inputs) shell.addEventListener(type, hold.end, { capture: true, passive: true });
+        if (typeof ResizeObserver === 'function') sizes = new ResizeObserver(() => this.hold?.apply());
+        hold.apply();
     }
 
     /**
@@ -1564,9 +1890,7 @@ class CraftEnhanceBoard {
             enhanceXp: row.target.enhanceXpPerHour,
             base: row.base?.profitPerHour,
         }[key];
-        // Not held to the market: said here, since this sort is the one place such a figure is on a closed row
-        const free = key === 'base' && value > 0 && !this.volumes.get(`${row.itemHrid}:0`)?.known;
-        return `${label} ${goldText(value)}${free ? ' (sales a day not known)' : ''}`;
+        return `${label} ${goldText(value)}`;
     }
 
     /**
@@ -1604,8 +1928,9 @@ class CraftEnhanceBoard {
             ...noteLines([
                 beyond,
                 ...rowNotes(row),
-                `An hourly profit counts on selling at most ${shareText()} of what trades. An hourly loss is not held to ` +
-                    'it: it is what a full hour of making them loses.',
+                'Profit and XP an hour are for an hour of crafting and enhancing, however few sell. The row shows the ' +
+                    `level that earns most from what the market buys (your ${shareText()} share of what trades). A ` +
+                    'losing level has no hourly figure.',
                 ticked.every((level) => sweepEntry(row, level)?.status !== 'ok')
                     ? 'No ticked level has a full figure.'
                     : '',
