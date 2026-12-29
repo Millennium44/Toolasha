@@ -210,6 +210,10 @@ A new "Portrait XP" setting, off by default, shows the two combat skills each pl
 
 Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
 
+### Alchemy history shows Profit/h for short runs
+
+Runs under 5 minutes used to show a dash. They now show their hourly profit, faded and marked "?", because a few lucky or unlucky tries can put it far off.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch

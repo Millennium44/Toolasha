@@ -181,11 +181,27 @@ describe.each(VIEWERS)('%s history: Profit/h on a session row', (kind, viewer) =
         expect(cell.title).toContain('estimated');
     });
 
-    test('under 5 minutes is a dash with the reason', () => {
-        draw(viewer, [session({ lastActivityTime: START + 60 * 1000 })]);
+    test('under 5 minutes shows the figure, faded and marked ? with the reason', () => {
+        const s = session({ lastActivityTime: START + 60 * 1000 });
+        draw(viewer, [s]);
         const [cell] = perHourCells(kind);
-        expect(cell.textContent).toBe('—');
-        expect(cell.title).toContain('5 minutes');
+        const hours = (60 + ACTION_SECONDS) / 3600;
+        expect(cell.textContent).toBe(formatKMB(viewer.computeSessionProfit(s).profit / hours, 1) + '?');
+        expect(cell.title).toContain('only 1m of activity');
+        expect(cell.style.opacity).toBe('0.6');
+    });
+
+    test('one action with no readable action time has no hours, so a dash', () => {
+        mocks.timing = null;
+        draw(viewer, [session({ lastActivityTime: START })]);
+        expect(perHourCells(kind)[0].textContent).toBe('—');
+    });
+
+    test('from 5 minutes on there is no mark', () => {
+        draw(viewer, [session({ lastActivityTime: START + 5 * 60 * 1000 })]);
+        const [cell] = perHourCells(kind);
+        expect(cell.textContent).not.toMatch(/[?—]/);
+        expect(cell.style.opacity).toBe('');
     });
 
     test('no end time and no readable action time is a dash, not zero', () => {
@@ -226,14 +242,15 @@ describe('transmute history: sorting by Profit/h', () => {
     test('orders by the per-hour figure, with dashes last in both directions', () => {
         const slow = session({ id: 'slow', hours: 4 });
         const fast = session({ id: 'fast', hours: 1 });
-        const short = session({ id: 'short', lastActivityTime: START + 1000 });
+        // Nothing to tell its hours from: no end time and no attempts
+        const none = session({ id: 'none', lastActivityTime: undefined, totalAttempts: 0 });
         transmuteHistoryViewer.sortColumn = '_profitPerHour';
         transmuteHistoryViewer.sortDirection = 'desc';
-        draw(transmuteHistoryViewer, [slow, short, fast]);
-        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['fast', 'slow', 'short']);
+        draw(transmuteHistoryViewer, [slow, none, fast]);
+        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['fast', 'slow', 'none']);
         transmuteHistoryViewer.sortDirection = 'asc';
         transmuteHistoryViewer.applyFilters();
-        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['slow', 'fast', 'short']);
+        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['slow', 'fast', 'none']);
         transmuteHistoryViewer.sortColumn = 'startTime';
     });
 });
@@ -391,9 +408,13 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         expect(row).toContain('no end time was recorded');
     });
 
-    test('a dash is an empty cell and an estimate says so in the Data Note', () => {
-        draw(viewer, [session({ id: 'short', lastActivityTime: START + 1000 })]);
+    test('a dash is an empty cell; a short run and an estimate say so in the Data Note', () => {
+        draw(viewer, [session({ id: 'none', lastActivityTime: undefined, totalAttempts: 0 })]);
         expect(captureCsv().split('\n')[1].split('","').at(-3)).toBe('');
+        draw(viewer, [session({ id: 'short', lastActivityTime: START + 1000 })]);
+        const short = captureCsv().split('\n')[1];
+        expect(Number(short.split('","').at(-3))).not.toBe(0);
+        expect(short).toContain('under 5 minutes');
         draw(viewer, [session({ lastActivityTime: undefined, totalAttempts: 3600 })]);
         expect(captureCsv().split('\n')[1]).toContain('hours estimated');
     });
@@ -446,21 +467,21 @@ describe('totals Profit/h carries the input and catalyst marks Net is built on',
     });
 });
 
-describe.each(VIEWERS)('%s history: the 5-minute guard applies to a totals row', (kind, viewer) => {
+describe.each(VIEWERS)('%s history: the 5-minute mark applies to a totals row', (kind, viewer) => {
     const MIN = 60 * 1000;
     const short = (id, minutes) =>
         session({ id, lastActivityTime: START + minutes * MIN - ACTION_SECONDS * 1000, startTime: START });
 
-    test('one 1-minute session is a dash on its item row and on All items', () => {
+    test('one 1-minute session is marked on its item row and on All items', () => {
         draw(viewer, [short('a', 1)]);
         for (const { cell } of totalsLastCells(kind)) {
-            expect(cell.textContent).toBe('—');
-            expect(cell.title).toContain('5 minutes');
+            expect(cell.textContent).toMatch(/\d.*\?$/);
+            expect(cell.title).toContain('only 1m of activity');
         }
     });
 
-    test('three 2-minute sessions add up past five minutes and show a figure', () => {
+    test('three 2-minute sessions add up past five minutes and lose the mark', () => {
         draw(viewer, [short('a', 2), short('b', 2), short('c', 2)]);
-        for (const { cell } of totalsLastCells(kind)) expect(cell.textContent).not.toBe('—');
+        for (const { cell } of totalsLastCells(kind)) expect(cell.textContent).not.toMatch(/[?—]/);
     });
 });
