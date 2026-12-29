@@ -21,6 +21,7 @@ import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { cachedItemVolume, liquidityCapEnabled, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
+import { otherCatalysts } from '../../utils/alchemy-buys.js';
 import { createTransmuteSection, loadOpenPref } from '../abilities/book-transmute-section.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 
@@ -64,7 +65,9 @@ function hourlyTitle(figure) {
     const bought = figure?.buysCopies
         ? 'Your own copies count for a day of running; the rest are charged at your buy price.'
         : '';
-    return [figure?.supply?.detail, bought, retransmuteFiguresTitle(figure)].filter(Boolean).join('\n');
+    return [figure?.supply?.detail, figure?.catalystNote, bought, retransmuteFiguresTitle(figure)]
+        .filter(Boolean)
+        .join('\n');
 }
 
 /**
@@ -739,7 +742,7 @@ export class AlchemyLookupPanel {
      * @returns {Promise<void>}
      */
     async checkResale(token) {
-        const rows = this.result?.getIt?.rows || [];
+        const rows = this.visibleRows();
         const items = [];
         for (const row of rows) {
             for (const line of row.lines) {
@@ -778,18 +781,27 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The GET IT rows on screen.
+     * @returns {Array<Object>}
+     */
+    visibleRows() {
+        return this.shownRows?.result === this.result ? this.shownRows.rows : this.result?.getIt?.rows || [];
+    }
+
+    /**
      * The items the hourly limit of the drawn figures reads a traded volume for.
      * @returns {Array<{itemHrid: string, enhancementLevel: number}>}
      */
     supplyItems() {
         if (!liquidityCapEnabled() || !this.result?.useIt) return [];
-        const hrids = new Set((this.result.getIt?.rows || []).map((row) => row.sourceHrid));
+        const hrids = new Set(this.visibleRows().map((row) => row.sourceHrid));
         for (const action of this.result.useIt.actions || []) {
             for (const figure of [action.market, action.choices]) {
                 if (!figure) continue;
                 hrids.add(this.result.itemHrid);
                 for (const line of figure.lines) if (line.role === 'output') hrids.add(line.itemHrid);
                 hrids.add(figure.result?.catalystCost?.itemHrid);
+                for (const catalyst of otherCatalysts(action.actionType, null)) hrids.add(catalyst);
                 for (const tea of figure.result?.consumableCosts ?? []) hrids.add(tea?.itemHrid);
             }
         }
@@ -1277,6 +1289,8 @@ export class AlchemyLookupPanel {
                 table.insertBefore(detail, before);
             }
         };
+        // The rows the player can see: hidden worse options are looked up once their toggle is opened
+        this.shownRows = { result, rows: this.worseOpen ? getIt.rows : getIt.rows.filter((row) => !worse(row)) };
         const losers = [];
         const later = [];
         getIt.rows.forEach((row, index) => {
@@ -1321,6 +1335,7 @@ export class AlchemyLookupPanel {
             toggle.addEventListener('click', () => {
                 this.worseOpen = !this.worseOpen;
                 this.render();
+                if (this.worseOpen) this.checkResale(this.token);
             });
             table.appendChild(toggle);
             if (this.worseOpen) {

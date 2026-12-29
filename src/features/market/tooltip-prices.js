@@ -16,6 +16,11 @@ import {
     boundHeldHour,
     boundResultHour,
     boundSellRouteHour,
+    VOLUME_DWELL_MS,
+    VOLUME_NOT_KNOWN,
+    volumeUnknown,
+    catalystNote,
+    boundOnCatalysts,
     copyPremium,
     tradedByResult,
     volumeItemsOf,
@@ -185,9 +190,6 @@ const INSTEAD_HEADLINE_SETTING = 'itemTooltip_alchemyInsteadHeadline';
 
 /** The "Instead of buying" section's class */
 const INSTEAD_SECTION_CLASS = 'mwi-alchemy-instead';
-
-/** How long a hover rests on an item before the volumes its figures read are looked up */
-const VOLUME_DWELL_MS = 250;
 
 /** A self-use line's hourly figure as printed: the word alone for a rarely sold item */
 function selfUseHourText(bound, lowerBound) {
@@ -1758,15 +1760,6 @@ class TooltipPrices {
             (divided ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' : '<div>') +
             sectionHeading('Instead of selling:');
         for (const route of routes) {
-            const atLeast = route.partlyUnpriced ? '≥' : '';
-            const figure = `${atLeast}${formatKMB(route.valuePerUnit)}/unit`;
-            const perUnit =
-                route.secondsPerUnit > 0 && route.secondsPerUnit < 9.95
-                    ? `${route.secondsPerUnit.toFixed(1)}s`
-                    : timeReadable(route.secondsPerUnit);
-            const parts = [`${atLeast}${formatKMB(route.margin)}/unit more than selling`];
-            if (route.timeCostPerUnit > 0) parts.push(`after ${formatKMB(route.timeCostPerUnit)} time`);
-            parts.push(`${perUnit}/unit`);
             // Per hour of alchemy, like the "Instead of buying" figure: over the gold rate when one is charged
             const fullGain = route.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
             // Copies beyond your own at the buy price, held to what can be had of the item and what the outputs sell
@@ -1774,28 +1767,42 @@ class TooltipPrices {
                 fullGain > 0
                     ? boundSellRouteHour(itemHrid ?? route.result?.requirementCosts?.[0]?.itemHrid, route)
                     : null;
+            // Where the market cannot supply the catalyst, everything on the line is the setup that earns more without it
+            const shown = bounded?.route ?? route;
             const gainPerHour = bounded ? bounded.perHour : fullGain;
+            const atLeast = shown.partlyUnpriced ? '≥' : '';
+            const figure = `${atLeast}${formatKMB(shown.valuePerUnit)}/unit`;
+            const perUnit =
+                shown.secondsPerUnit > 0 && shown.secondsPerUnit < 9.95
+                    ? `${shown.secondsPerUnit.toFixed(1)}s`
+                    : timeReadable(shown.secondsPerUnit);
+            const parts = [`${atLeast}${formatKMB(shown.margin)}/unit more than selling`];
+            if (shown.timeCostPerUnit > 0) parts.push(`after ${formatKMB(shown.timeCostPerUnit)} time`);
+            parts.push(`${perUnit}/unit`);
             const pace = bounded?.pace ?? 1;
             const held = bounded?.supply ? ` (${bounded.supply.label})` : '';
-            const overRate = route.timeCostPerUnit > 0 ? ' over your gold rate' : '';
+            const overRate = shown.timeCostPerUnit > 0 ? ' over your gold rate' : '';
             const hourly = gainPerHour > 0 ? `${atLeast}+${formatKMB(gainPerHour)}/hr${overRate}` : '';
             // Before the time value comes off, to read against the other hourly figures and the gold rate itself
             const totalPerHour =
                 overRate && gainPerHour !== null
-                    ? `${atLeast}${formatKMB(gainPerHour + ((route.timeCostPerUnit * 3600) / route.secondsPerUnit) * pace)}/hr`
+                    ? `${atLeast}${formatKMB(gainPerHour + ((shown.timeCostPerUnit * 3600) / shown.secondsPerUnit) * pace)}/hr`
                     : '';
             if (hourly && totalPerHour) parts.push(`${totalPerHour} more than selling before time value`);
             if (hourly) parts.push(`${atLeast}${formatKMB(gainPerHour)}/hr of alchemy more than selling${overRate}`);
-            const caveat = route.partlyUnpriced
+            const caveat = shown.partlyUnpriced
                 ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
                 : '';
-            const missing = unpricedNote(route.unpriced, nameOf, isCrate);
+            const missing = unpricedNote(shown.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
             if (bounded?.supply) parts.push(bounded.supply.detail);
+            if (bounded?.instead) {
+                parts.push(catalystNote(shown.result?.winningCatalystHrid || null, bounded.instead));
+            }
             if (bounded?.buysCopies) parts.push(BOUGHT_COPIES_NOTE);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
-            html += `<div data-selling-action="${route.actionType}" style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
-            const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
+            html += `<div data-selling-action="${shown.actionType}" style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
+            const label = shown.actionType.charAt(0).toUpperCase() + shown.actionType.slice(1);
             const versus = `vs ${formatKMB(sellValue)} after tax`;
             const bold = (text) =>
                 `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
@@ -2241,11 +2248,15 @@ class TooltipPrices {
         // Personal use sells nothing, so no sale volume holds it
         if (profitData.excludeSellTax) return raw;
         const bounded = capProfitRateCached({ goldPerHour: profitPerHour, sells: sellsFromProfitData(profitData) });
-        if (!bounded.capped) return raw;
+        const unknown = (bounded.unmeasured ?? []).some((entry) =>
+            volumeUnknown(entry.itemHrid, entry.enhancementLevel || 0)
+        );
+        const note = unknown ? ` <span style="opacity: 0.7; font-size: 0.9em;">(${VOLUME_NOT_KNOWN})</span>` : '';
+        if (!bounded.capped) return { ...raw, mark: note };
         return {
             profitPerHour: bounded.goldPerHour,
             profitPerDay: profitPerDay * bounded.limit.throttle,
-            mark: liquidityMarkerHtml(bounded.limit, { compact: true }),
+            mark: liquidityMarkerHtml(bounded.limit, { compact: true }) + note,
         };
     }
 
@@ -3203,6 +3214,7 @@ class TooltipPrices {
             return `${mark}${formatKMB(bound.perHour)}/hr${held}`;
         };
         const supplyTitle = (bound) => (bound.supply ? bound.supply.detail : '');
+        const rowDetail = (bound, note) => [supplyTitle(bound), note].filter(Boolean).join('\n');
         // The buyers figure is bounded as the row it sits on is, so the two compare like for like
         const buyersBounded = (figure, listed) => {
             if (!figure?.result) return buyersHTML(figure, listed.perHour);
@@ -3211,16 +3223,48 @@ class TooltipPrices {
             return buyersHTML({ ...figure, perHour: bound.perHour }, listed.perHour);
         };
 
+        // Each row on the catalyst that earns most once the market's supply of it is counted
+        const onCatalysts = (listed) =>
+            boundOnCatalysts({
+                actionType: listed.actionType,
+                first: listed,
+                catalystOf: (result) => result.winningCatalystHrid || null,
+                on: (catalystHrid) =>
+                    this.alchemyResultOnCatalyst(
+                        itemHrid,
+                        enhancementLevel,
+                        listed.actionType,
+                        catalystHrid,
+                        listed.excludeSellTax
+                    ),
+                boundOf: (result) => boundResultHour(result),
+            });
+
         const render = () => {
-            const bounds = new Map(allProfits.map((p) => [p, boundResultHour(p)]));
+            const picks = allProfits.map(onCatalysts);
+            const bounds = new Map(picks.map((best) => [best.pick, best.bound]));
+            const notes = new Map(
+                picks
+                    .filter((best) => best.instead)
+                    .map((best) => [best.pick, catalystNote(best.pick.winningCatalystHrid || null, best.instead)])
+            );
+            const toBuyers = picks.some((best) => best.instead)
+                ? this.buildBuyersFigures(
+                      picks.map((best) => best.pick),
+                      alchemyProfits?.transmute ?? null,
+                      retransmute
+                  )
+                : buyers;
             const rare = (p) => Number(Boolean(bounds.get(p).supply?.rare));
             // Ranked by what can be had: a rarely sold row never leads
-            const rows = [...allProfits].sort(
-                (a, b) =>
-                    Number(isPartialProfit(a)) - Number(isPartialProfit(b)) ||
-                    rare(a) - rare(b) ||
-                    (bounds.get(b).perHour ?? 0) - (bounds.get(a).perHour ?? 0)
-            );
+            const rows = picks
+                .map((best) => best.pick)
+                .sort(
+                    (a, b) =>
+                        Number(isPartialProfit(a)) - Number(isPartialProfit(b)) ||
+                        rare(a) - rare(b) ||
+                        (bounds.get(b).perHour ?? 0) - (bounds.get(a).perHour ?? 0)
+                );
 
             // Build display
             let html = '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">';
@@ -3257,13 +3301,16 @@ class TooltipPrices {
                     boundMark = mark;
                     const fullTitle = [
                         profit.excludeSellTax ? `${title}. ${SELL_TAX_EXCLUDED_TOOLTIP}` : title,
-                        supplyTitle(bound),
+                        rowDetail(bound, notes.get(profit)),
                     ]
                         .filter(Boolean)
                         .join('\n');
                     html += `<div style="color: ${color};" title="${escapeAttribute(fullTitle)}">• ${label}: ${hourText(bound, mark)}${taxMark} (${note})`;
                 } else {
-                    const held = [profit.excludeSellTax ? SELL_TAX_EXCLUDED_TOOLTIP : '', supplyTitle(bound)]
+                    const held = [
+                        profit.excludeSellTax ? SELL_TAX_EXCLUDED_TOOLTIP : '',
+                        rowDetail(bound, notes.get(profit)),
+                    ]
                         .filter(Boolean)
                         .join('\n');
                     const rowTitle = held ? ` title="${escapeAttribute(held)}"` : taxTitle;
@@ -3277,7 +3324,7 @@ class TooltipPrices {
                 }
 
                 // After the per-action figure, which belongs to the listed price
-                html += buyersBounded(buyers[profit.actionType], bound);
+                html += buyersBounded(toBuyers[profit.actionType], bound);
 
                 // Show item icons for the winning catalyst and/or tea (silence = no modifiers needed)
                 if (profit.winningCatalystHrid || profit.winningTeaUsed) {
@@ -3309,10 +3356,12 @@ class TooltipPrices {
                 // Two rows printing the same hourly figure say nothing the first does not
                 const sameText = again && hourText(again) === hourText(bound);
                 // Retransmuting that the market leaves no better than selling every output is not offered
+                // ...nor one under the figure of a Transmute row that moved to another catalyst
                 const beaten =
                     again &&
                     (again.supply || bound.supply) &&
-                    (again.perHour ?? -Infinity) <= (boundResultHour(retransmute.plain).perHour ?? -Infinity);
+                    (again.perHour ?? -Infinity) <=
+                        ((notes.has(profit) ? bound : boundResultHour(retransmute.plain)).perHour ?? -Infinity);
                 if (again && !sameText && !beaten) {
                     const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
                     const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
@@ -3333,7 +3382,7 @@ class TooltipPrices {
                     const title = [retransmute.title, warning, supplyTitle(again)].filter(Boolean).join('\n');
                     html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${hourText(again, mark)}`;
                     html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
-                    html += buyersBounded(buyers.retransmute, again);
+                    html += buyersBounded(toBuyers.retransmute, again);
                     html += '</div>';
                 }
             }
@@ -3385,6 +3434,29 @@ class TooltipPrices {
         const items = [...volumeItemsOf(figures), ...selfUseItems];
         this.warmVolumes(tooltipElement, profitDiv, items, () => {
             profitDiv.innerHTML = render();
+        });
+    }
+
+    /**
+     * One alchemy action on this item with only one catalyst (or none), as the tooltip's rows are worked out.
+     * @param {string} itemHrid
+     * @param {number} level
+     * @param {string} actionType
+     * @param {string|null} catalystHrid
+     * @param {boolean} excludeSellTax - Whether the row follows the personal-use switch
+     * @returns {Object|null}
+     */
+    alchemyResultOnCatalyst(itemHrid, level, actionType, catalystHrid, excludeSellTax) {
+        const options = excludeSellTax ? { honorExcludeSellTax: true } : {};
+        const calc = alchemyProfitCalculator;
+        return calc.restrictedToCatalyst(catalystHrid, () => {
+            if (actionType === 'coinify') {
+                return calc.calculateCoinifyProfit(itemHrid, level, false, null, null, null, null, options);
+            }
+            if (actionType === 'decompose') {
+                return calc.calculateDecomposeProfit(itemHrid, level, false, null, null, null, null, options);
+            }
+            return calc.calculateTransmuteProfit(itemHrid, false, null, null, null, level, null, options);
         });
     }
 

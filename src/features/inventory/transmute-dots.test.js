@@ -66,6 +66,11 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     pricingSignature: () => 'pricing',
 }));
 vi.mock('../market/alchemy-hour-bound.js', () => ({
+    measureItem: async (hrid) => {
+        world.measured?.push(hrid);
+        return true;
+    },
+    VOLUME_DWELL_MS: 250,
     beatsSellingHourText: (hrid) => {
         world.bounded.push(hrid);
         return `bounded ${hrid}`;
@@ -146,6 +151,24 @@ describe('which tiles get a dot', () => {
         expect(dotOf(a)).not.toBeNull();
         expect(dotOf(a).title).toBe('Transmuting beats selling: +2K/hr over your gold rate');
         expect(dotOf(b)).toBeNull();
+    });
+
+    test('a hover resting on a dot looks that one item up and reads again; a passing one does not', async () => {
+        world.gains['/items/gem'] = '2K';
+        world.measured = [];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        dotOf(a).dispatchEvent(new Event('pointerenter'));
+        dotOf(a).dispatchEvent(new Event('pointerleave'));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(world.measured).toEqual([]);
+        dotOf(a).dispatchEvent(new Event('pointerenter'));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(world.measured).toEqual(['/items/gem']);
+        expect(world.bounded).toHaveLength(3);
+        world.measured = undefined;
     });
 
     test('drawing the inventory holds nothing to supply; only a hover does', () => {

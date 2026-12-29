@@ -81,6 +81,8 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     alchemySetupSignature: () => 'setup',
 }));
 vi.mock('../market/alchemy-hour-bound.js', () => ({
+    measureItem: async () => false,
+    VOLUME_DWELL_MS: 250,
     beatsSellingHourText: () => '',
     boundCraftRouteHour: (hrid) => {
         world.bounded.push(hrid);

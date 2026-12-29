@@ -1577,28 +1577,55 @@ export function liveSellRoutes(itemHrid) {
     // No bid or no action: nothing to run the calculator for
     const bid = realPrice(itemHrid, 'sell');
     if (alchemyActionsOf(dataManager.getItemDetails(itemHrid)).length > 0 && bid !== null) {
-        const { askOf, sellOf, containerValue, sellContainerValue } = makeMarketPricing();
-        // With no ask the calculator cannot price the input, so the run is priced at the bid instead
-        const hasAsk = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' })?.price != null;
         try {
-            found = findAlchemySellRoutes(itemHrid, {
-                getItemDetails: (hrid) => dataManager.getItemDetails(hrid),
-                bidOf: (hrid) => realPrice(hrid, 'sell'),
-                askOf,
-                sellOf,
-                candidatesOf: (actionType, hrid) =>
-                    hasAsk ? liveCandidates(actionType, hrid) : heldCandidates(actionType, hrid, bid),
-                isWanted: () => false,
-                containerValue,
-                sellContainerValue,
-                goldPerHour,
-            });
+            found = findAlchemySellRoutes(itemHrid, sellRouteDeps(itemHrid, bid, goldPerHour));
         } catch (error) {
             console.error('[AlchemyInstead] Selling routes failed for', itemHrid, error);
         }
     }
     sellCache.set(key, found);
     return found;
+}
+
+/** What {@link findAlchemySellRoutes} reads, live */
+function sellRouteDeps(itemHrid, bid, goldPerHour) {
+    const { askOf, sellOf, containerValue, sellContainerValue } = makeMarketPricing();
+    // With no ask the calculator cannot price the input, so the run is priced at the bid instead
+    const hasAsk = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' })?.price != null;
+    return {
+        getItemDetails: (hrid) => dataManager.getItemDetails(hrid),
+        bidOf: (hrid) => realPrice(hrid, 'sell'),
+        askOf,
+        sellOf,
+        candidatesOf: (actionType, hrid) =>
+            hasAsk ? liveCandidates(actionType, hrid) : heldCandidates(actionType, hrid, bid),
+        isWanted: () => false,
+        containerValue,
+        sellContainerValue,
+        goldPerHour,
+    };
+}
+
+/**
+ * One action's "Instead of selling" route on one catalyst (or none).
+ * @param {string} itemHrid
+ * @param {string} actionType
+ * @param {string|null} catalystHrid
+ * @returns {Object|null} Null where that setup does not beat selling
+ */
+export function liveSellRouteOnCatalyst(itemHrid, actionType, catalystHrid) {
+    syncStamps();
+    const bid = realPrice(itemHrid, 'sell');
+    if (bid === null) return null;
+    const deps = sellRouteDeps(itemHrid, bid, resultKey(itemHrid, new Set()).goldPerHour);
+    const found = findAlchemySellRoutes(itemHrid, {
+        ...deps,
+        candidatesOf: (type, hrid) =>
+            type === actionType
+                ? deps.candidatesOf(type, hrid).filter((r) => (r?.winningCatalystHrid || null) === catalystHrid)
+                : [],
+    });
+    return found.routes[0] ?? null;
 }
 
 // ---- The Best Items Lookup tab: the same sources, setups and prices, with its own what-if outputs ----

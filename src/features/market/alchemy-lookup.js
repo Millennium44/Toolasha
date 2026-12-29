@@ -46,7 +46,7 @@ import {
     bonusSourcesOf,
     sourceSupply,
 } from './alchemy-instead-of-buying.js';
-import { boundHeldHour } from './alchemy-hour-bound.js';
+import { boundHeldHour, boundOnCatalysts, catalystNote } from './alchemy-hour-bound.js';
 import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
@@ -390,10 +390,8 @@ export function computeUseIt(itemHrid, deps) {
         const candidates = candidatesOf(actionType, itemHrid);
         const run = (inputPrice, extra) => (result) =>
             alchemyRunValue(result, details, { ...pricing, ...extra, actionType, inputPrice, goldPerHour });
-        const market =
-            itemAsk === null
-                ? null
-                : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
+        const marketRun = run(itemAsk, { isWanted: () => false, isIgnored: () => false });
+        const market = itemAsk === null ? null : bestRun(candidates, marketRun);
         // The returned copy of the item itself is a choice of its own: Keep (its input price) until pressed
         const selfOutput =
             typeof deps.selfModeOf === 'function'
@@ -443,25 +441,51 @@ export function computeUseIt(itemHrid, deps) {
             ).map((line) => ({ itemHrid: line.itemHrid, unitsPerHour: line.qty, revenuePerHour: line.value ?? 0 })),
             buys: buysFromProfitData(result).filter((bought) => bought.itemHrid !== itemHrid),
         });
-        const chosenBy = (modes) =>
-            bestRun(candidates, run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput }));
+        // Where the market cannot supply the catalyst, the run on another one (or none) that earns more is the one
+        const onCatalysts = (evaluate, pick, stock, atHeld) => {
+            if (!pick) return null;
+            const catalystOf = (one) => one.result.winningCatalystHrid || null;
+            const best = boundOnCatalysts({
+                actionType,
+                first: pick,
+                catalystOf,
+                on: (catalystHrid) =>
+                    bestRun(
+                        candidates.filter((r) => (r.winningCatalystHrid || null) === catalystHrid),
+                        evaluate
+                    ),
+                boundOf: (one) => {
+                    const figure = paced(one.result, one.evaluation, stock, atHeld);
+                    return { perHour: figure.netPerHour, supply: figure.supply ?? null, figure };
+                },
+            });
+            const catalyst = best.instead ? catalystNote(catalystOf(best.pick), best.instead) : null;
+            return {
+                ...best.pick,
+                figure: { ...best.bound.figure, ...(catalyst ? { catalystNote: catalyst } : {}) },
+            };
+        };
+        const atHeld = ownBasis === 'held';
+        const chosenBy = (modes) => {
+            const evaluate = run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput });
+            return onCatalysts(evaluate, bestRun(candidates, evaluate), held, atHeld);
+        };
         let choices = ownBasis === null ? null : chosenBy(modeOf);
         if (choices?.evaluation.lines.some((line) => line.retransmuted && modeOf(line.itemHrid) === 'auto')) {
             const sold = chosenBy((hrid) => (modeOf(hrid) === 'auto' ? 'sell' : modeOf(hrid)));
             // Compared as shown, after the supply cut: where the item runs short the hour has room to retransmute in.
             // A rarely sold item has no hourly figure to compare, so its outputs stay on what is worth more each
-            const atHeld = ownBasis === 'held';
-            const soldPerHour = sold ? paced(sold.result, sold.evaluation, held, atHeld).netPerHour : null;
-            const againPerHour = paced(choices.result, choices.evaluation, held, atHeld).netPerHour;
+            const soldPerHour = sold ? sold.figure.netPerHour : null;
+            const againPerHour = choices.figure.netPerHour;
             if (soldPerHour !== null && againPerHour !== null && soldPerHour >= againPerHour) choices = sold;
         }
-        const shape = (pick, inputPrice, stock, atHeld = false) =>
+        const shape = (pick, inputPrice) =>
             pick
                 ? {
                       result: pick.result,
                       inputPrice,
                       netPerAction: pick.evaluation.netPerAction,
-                      ...paced(pick.result, pick.evaluation, stock, atHeld),
+                      ...pick.figure,
                       actionsPerHour: pick.evaluation.actionsPerHour,
                       successRate: pick.evaluation.successRate,
                       bulk: pick.evaluation.bulk,
@@ -473,11 +497,12 @@ export function computeUseIt(itemHrid, deps) {
                       spend: spendBreakdown(pick.result, 1, inputPrice),
                   }
                 : null;
-        const mine = shape(choices, ownPrice, held, ownBasis === 'held');
+        const mine = shape(choices, ownPrice);
+        const bought = market ? onCatalysts(marketRun, market, held, false) : null;
         actions.push({
             actionType,
             // Every copy bought at the buy price; stock you hold still adds to what can be had, as on the tooltip
-            market: shape(market, itemAsk, held),
+            market: shape(bought, itemAsk),
             choices: mine,
             ownBasis,
             belowGoldRate: Boolean(

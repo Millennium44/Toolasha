@@ -27,7 +27,12 @@ import {
     pricingSignature,
 } from '../market/alchemy-instead-of-buying.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText, heldCopiesGainText } from '../market/transmute-beats-selling.js';
-import { beatsSellingHourText, boundCraftRouteHour } from '../market/alchemy-hour-bound.js';
+import {
+    beatsSellingHourText,
+    boundCraftRouteHour,
+    measureItem,
+    VOLUME_DWELL_MS,
+} from '../market/alchemy-hour-bound.js';
 import {
     craftHeldBucket,
     craftRouteGainPerHour,
@@ -316,12 +321,24 @@ function paint(itemElem, win, craft, hrid) {
     figures.forEach((figure, i) => {
         const dot = dots[i] ?? itemElem.appendChild(createDot(i));
         dot.title = title;
-        dot.onpointerenter = () => {
+        const showBounded = () => {
             try {
                 dot.title = titleOf(true);
             } catch (error) {
                 console.error('[TransmuteDots] Hover figure failed for', hrid, error);
             }
+        };
+        dot.onpointerenter = () => {
+            showBounded();
+            // Resting on the dot looks that one item's volume up, as resting on its tooltip does
+            const timer = setTimeout(async () => {
+                try {
+                    if (await measureItem(hrid)) showBounded();
+                } catch (error) {
+                    console.error('[TransmuteDots] Measuring volume failed for', hrid, error);
+                }
+            }, VOLUME_DWELL_MS);
+            dot.onpointerleave = () => clearTimeout(timer);
         };
         dot.style.background = figure.color;
     });

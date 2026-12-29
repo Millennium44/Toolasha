@@ -134,7 +134,9 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
     hasMeasuredVolume: () => false,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
     sellsFromProfitData: () => [],
-    prefetchLiquidity: async () => {},
+    prefetchLiquidity: async (items) => {
+        fakes.asked?.push(...items.map((item) => item.itemHrid));
+    },
     capProfitRate: async ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
     liquidityMarkerHtml: () => '',
     cachedItemVolume: (hrid) => fakes.volumes[hrid] ?? null,
@@ -1161,6 +1163,33 @@ describe('a long GET IT list', () => {
         expect(host.style.minHeight).toBe('900px');
         await tick();
         expect(host.style.minHeight).toBe('');
+    });
+
+    test('volumes are asked for the rows on screen; worse options once their toggle is opened', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const all = rows(23).map((row, i) => ({
+            ...row,
+            sourceHrid: `/items/source_${i}`,
+            netSaved: i < 3 ? 1000 - i : -1 - i,
+            savingPerUnit: i < 3 ? 1 : -1,
+        }));
+        panel.result = { itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows: all } };
+        panel.result.useIt = { actions: [] };
+        panel.getItEl.replaceChildren();
+        panel.drawGetIt(panel.result);
+        const sources = async () => {
+            fakes.asked = [];
+            await panel.checkResale(panel.token);
+            return fakes.asked.filter((hrid) => hrid.startsWith('/items/source_')).length;
+        };
+        expect(await sources()).toBe(3);
+        panel.worseOpen = true;
+        panel.drawGetIt(panel.result);
+        expect(await sources()).toBe(23);
+        panel.worseOpen = false;
+        fakes.asked = undefined;
     });
 
     test('a newer draw stops the slices of the one it replaced', async () => {
