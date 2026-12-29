@@ -1707,3 +1707,69 @@ describe('an open section never widens its card', () => {
         expect(breakdown.minWidth).toBe('calc(100% - 20px)');
     });
 });
+
+// happy-dom does no layout: the widths were measured in Chrome, and this pins what keeps them
+describe('the chest tables fit the card', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('figures are abbreviated with the full number on hover, and rows share one set of columns', async () => {
+        mocks.statsOverride = [
+            {
+                name: 'LiveGuy',
+                isCurrentPlayer: true,
+                isDungeonRun: true,
+                income: { ask: 15234567890, bid: 0 },
+                dailyIncome: { ask: 0, bid: 0 },
+                consumableCosts: { ask: 0, bid: 0 },
+                dailyConsumableCosts: 0,
+                consumableBreakdown: [],
+                dailyProfit: { ask: 0, bid: 0 },
+                keyBreakdown: [],
+                totalExp: 0,
+                expPerHour: 0,
+                deathCount: 0,
+                deathsPerHour: 0,
+                lootList: [],
+                incomeBreakdown: [
+                    {
+                        itemName: 'Constellation Refinement Chest',
+                        count: 3,
+                        evPerChest: 12345678,
+                        totalValue: 37037034,
+                        minimum: false,
+                        drops: [
+                            {
+                                itemName: 'Constellation Refinement Shard',
+                                dropRate: 1,
+                                avgCount: 12000,
+                                priceEach: 1234567890,
+                                expectedValue: 12345678,
+                                hasPriceData: true,
+                            },
+                        ],
+                    },
+                ],
+            },
+        ];
+        await combatStatsUI.showPopup();
+        popup().querySelector('[data-section="LiveGuy|Income"]').click();
+        const chestRow = popup().querySelector('[data-section$="Refinement Chest"]');
+        chestRow.click();
+
+        const each = chestRow.children[2];
+        expect([each.textContent, each.title]).toEqual(['12.3M', '12,345,678']);
+        const table = chestRow.nextSibling;
+        const drop = table.children[1];
+        expect([...drop.children].map((cell) => cell.textContent.trim())).toEqual([
+            'Constellation Refinement Shard',
+            expect.stringMatching(/^100(\.0)?%$/),
+            '12.0K',
+            '1.2B',
+            '12.3M',
+        ]);
+        expect(drop.children[3].title).toBe('1,234,567,890');
+        for (const row of [chestRow, table.children[0], drop]) {
+            expect(row.style.gridTemplateColumns).toBe('subgrid');
+        }
+    });
+});
