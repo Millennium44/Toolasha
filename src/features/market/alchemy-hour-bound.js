@@ -112,14 +112,15 @@ export function boundAlchemyHour({
         full > 0 || perHour > 0 ? { perHour, supply: held } : { perHour: full, supply: null };
     if (!capped.capped) return answered(paced, marked(supply));
     const { kind, note, detail } = capped.limit;
-    // A rest bought at the shop can leave the run at full pace
-    const throttle = capped.limit.throttle ?? 1;
+    // How fast the run goes, not `throttle` (the share of the rate kept): a by-product that does not sell costs revenue
+    // without slowing the run or the copies it buys. A rest bought at the shop can leave the run at full pace
+    const runPace = capped.limit.pace ?? 1;
     const own = `${note}: ${detail}`;
     return answered(
-        // What the shop costs over the market comes off with the figure the cap answered
-        perHourAt(pace * throttle) + (capped.goldPerHour - gross * throttle),
+        // The unsold revenue, and what the shop costs over the market, come off with the figure the cap answered
+        perHourAt(pace * runPace) + (capped.goldPerHour - gross * runPace),
         marked({
-            pace: pace * throttle,
+            pace: pace * runPace,
             rare: false,
             label: kind === 'volume' ? 'vol-capped' : 'buy-capped',
             detail: supply ? `${supply.detail}\n${own}` : own,

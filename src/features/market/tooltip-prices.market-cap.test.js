@@ -1237,6 +1237,56 @@ describe('the bought-copy charge at the pace the run ends at', () => {
     });
 });
 
+describe('a by-product the market will not take, on a run with bought copies', () => {
+    // 100 copies an hour, 50 more for a bought one, and 2,000 an hour of a coproduct that does not trade: the run
+    // is not slowed by it, so it buys as many copies as before and only loses the coproduct's sale
+    const run = (extra = {}) =>
+        boundHeldHour({
+            full: 10_000,
+            premium: 50,
+            copies: 100,
+            used: 100,
+            held: 0,
+            itemHrid: EYE,
+            sells: [{ itemHrid: CHEESE, unitsPerHour: 10, revenuePerHour: 2000 }],
+            supplyOf: null,
+            ...extra,
+        });
+    beforeEach(() => {
+        volumes = { [CHEESE]: 0 };
+        state.game.itemDetailMap[PRIME] = { name: 'Prime Catalyst', isTradable: true };
+    });
+
+    test('charges every bought copy and takes the lost sale off', () => {
+        const bound = run();
+        expect(bound.perHour).toBeCloseTo(3000, 6);
+        expect(bound.supply.pace).toBe(1);
+        expect(bound.supply.label).toBe('vol-capped');
+        expect(bound.buysCopies).toBe(true);
+    });
+
+    test('charges only the copies a day of stock does not give', () => {
+        expect(run({ held: 960 }).perHour).toBeCloseTo(5000, 6);
+    });
+
+    test('with a thin catalyst as well, buys at the pace the catalyst allows', () => {
+        volumes[PRIME] = 960;
+        const bound = run({ buys: [{ itemHrid: PRIME, unitsPerHour: 100, held: 0 }] });
+        // A tenth of the pace: 1,000 less 10 copies at 50, less the 200 the coproduct would have sold for
+        expect(bound.perHour).toBeCloseTo(300, 6);
+        expect(bound.supply.pace).toBeCloseTo(0.1, 9);
+        expect(bound.supply.label).toBe('buy-capped');
+    });
+
+    test('with the catalyst’s rest from the shop, runs at full pace', () => {
+        volumes[PRIME] = 960;
+        const bound = run({ buys: [{ itemHrid: PRIME, unitsPerHour: 100, held: 0, shopExtraPerHour: 2000 }] });
+        // 10,000 less 100 copies at 50, the shop's 2,000 and the coproduct's 2,000
+        expect(bound.perHour).toBeCloseTo(1000, 6);
+        expect(bound.supply.pace).toBe(1);
+    });
+});
+
 describe('a run that loses at any pace', () => {
     const losing = (extra) =>
         boundHeldHour({ full: 1000, premium: 150, copies: 100, held: 0, itemHrid: EYE, used: 100, ...extra });
