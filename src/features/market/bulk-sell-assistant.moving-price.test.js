@@ -604,6 +604,22 @@ describe('an offer under the player’s own listing while the form is open', () 
         expect(detail()).toContain('129,000, under your old 55 @ 132,000');
     };
 
+    test('is named with the new price where one press finds both', async () => {
+        game.listings = [mine()];
+        await open([[132000, 55, 1]]);
+        sendBook([
+            [111000, 20],
+            [132000, 55, 1],
+        ]);
+        await wait();
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('the price just changed to 111,000');
+        expect(detail()).toContain('111,000, under your old 55 @ 132,000');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '111000' })]);
+    });
+
     test('holds the press once, and the next one posts', async () => {
         await beside();
         await press('main');
@@ -682,6 +698,17 @@ describe('the price stays', () => {
         expect(world.sales).toEqual([expect.objectContaining({ price: '400000' })]);
     });
 
+    test('when the player typed a lower one, with no press held for it', async () => {
+        await opened();
+        const input = form().querySelector('[class*="priceInputs"] input');
+        input.value = '340000';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(50);
+        expect(headline()).toContain('@ 340.0K');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '340000' })]);
+    });
+
     test('when a far lower offer is one to skip', async () => {
         await opened();
         world.past = { price: 356400, beside: { price: 356400 }, floor: 200000, warning: 'skipped a far lower offer' };
@@ -755,5 +782,6 @@ describe('the price stays', () => {
         await press('main');
         expect(world.sales).toEqual([]);
         expect(strip()).toContain('pays less after tax than the vendor');
+        expect(detail()).toContain('Can’t confirm: the price just changed; type a price in the form, or press Skip');
     });
 });

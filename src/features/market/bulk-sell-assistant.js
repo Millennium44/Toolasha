@@ -3314,8 +3314,9 @@ class BulkSellAssistant {
             this._skipHeldCurrent();
             return;
         }
+        const shown = this.current.count;
         if (!this._syncLiveCountForConfirm()) return;
-        if (this._holdForCanceled()) return;
+        if (this._holdForCanceled(this.current.count > shown)) return;
         if (this._holdForMarket()) return;
         if (this._awaitExactPrice()) return;
         const target = this._confirmTarget();
@@ -4449,12 +4450,13 @@ class BulkSellAssistant {
     }
 
     /**
-     * Whether the step has to list: a listing of its item was canceled to be posted again, so neither a rule nor the
-     * vendor gets those units. Only the player's own Now does.
+     * Whether the step has to list: units of a canceled listing are in its count, or on their way, to be posted again,
+     * so neither a rule nor the vendor gets them. Only the player's own Now does. Units still in My Listings are in
+     * no count.
      */
     _listsAgain() {
         if (!this.current || this.current.choice === 'now') return false;
-        return this._canceledHere().some((entry) => entry.stage !== 'unanswered');
+        return this._canceledHere().some(({ stage }) => stage === 'sent' || stage === 'bag');
     }
 
     /**
@@ -4851,18 +4853,20 @@ class BulkSellAssistant {
      */
     _relistParts(lead, name) {
         const { phase, listing, more = [], note } = this._relist;
+        const level = this.current.enhancementLevel || 0;
+        const item = level > 0 ? `${name} +${level}` : name;
         const number = formatWithSeparator;
         const old = listing ? `${number(listing.units)} @ ${number(listing.price)}` : '';
         const says = {
             cancel: [
-                `${name}: your older listing${more.length ? ` (1 of ${more.length + 1})` : ''}`,
+                `${item}: your older listing${more.length ? ` (1 of ${more.length + 1})` : ''}`,
                 listing && `Someone sells at ${number(listing.cheaper)}, under your ${old}.`,
             ],
-            canceling: [`${name}: canceling your old ${old}…`, ''],
-            collect: [`${name}: your old listing is canceled`, 'Collect its units to post them with the rest.'],
-            collecting: [`${name}: collecting…`, ''],
-            arriving: [`${name}: checking the bag…`, ''],
-            price: [`${name}: ${number(this._liveCount())} to post`, 'Prices may have moved, so check them first.'],
+            canceling: [`${item}: canceling your old ${old}…`, ''],
+            collect: [`${item}: your old listing is canceled`, 'Collect its units to post them with the rest.'],
+            collecting: [`${item}: collecting…`, ''],
+            arriving: [`${item}: checking the bag…`, ''],
+            price: [`${item}: ${number(this._liveCount())} to post`, 'Prices may have moved, so check them first.'],
         }[phase];
         const back = phase === 'price' ? this._backLines().join(' ') : '';
         return {
@@ -4897,21 +4901,30 @@ class BulkSellAssistant {
     }
 
     /**
-     * A Confirm for a step with units of a canceled listing: held once while some are not in the bag yet.
+     * A Confirm for a step with units of a canceled listing: held once while some are not in the bag yet, and when
+     * some have come in that the strip's count did not have.
+     * @param {boolean} grew - Whether this press found more in the bag than the strip said
      * @returns {boolean} True when this press sells nothing
      */
-    _holdForCanceled() {
-        const back = this._canceledHere();
-        if (!back.length || !this.decision || this.decision.insta || this.decision.vendor) return false;
-        const late = back.some((entry) => entry.stage === 'bag' && !this._canceled.hasArrived(entry));
-        if (late && this._missingToldSeq !== this._opSeq) {
-            this._missingToldSeq = this._opSeq;
-            this.confirmNote =
-                'units of your old listing are not in your inventory yet; press again to post without them';
-            this._render();
-            return true;
-        }
-        return false;
+    _holdForCanceled(grew) {
+        const back = this._canceledHere().filter((entry) => entry.stage === 'bag');
+        if (!back.length || !this.decision || this.decision.vendor) return false;
+        const { insta } = this.decision;
+        const late = !insta && back.some((entry) => !this._canceled.hasArrived(entry));
+        const tellLate = late && this._missingToldSeq !== this._opSeq;
+        const tellCount = grew && back.some((entry) => this._canceled.hasArrived(entry));
+        if (!tellLate && !tellCount) return false;
+        if (tellLate) this._missingToldSeq = this._opSeq;
+        const count = formatWithSeparator(this.current.count);
+        this.confirmNote = [
+            tellCount ? `units of your old listing are in, so this now ${insta ? 'sells' : 'posts'} ${count}` : '',
+            late ? `units of your old listing are not in your inventory yet` : '',
+            `press again to ${insta ? 'sell' : 'post'}${late ? ' without them' : ''}`,
+        ]
+            .filter(Boolean)
+            .join('; ');
+        this._render();
+        return true;
     }
 
     /**
@@ -5003,15 +5016,19 @@ class BulkSellAssistant {
         if (!seenNow && !dropped && !raised && !stranded) return false;
         if (raised) this._raiseHeld = true;
         const number = formatWithSeparator;
+        const { insta, blocked } = this.decision;
+        const says = [];
+        if (blocked) says.push('the price just changed; type a price in the form, or press Skip');
+        else if (seenNow || dropped || raised) says.push(`the price just changed to ${number(this._stripPrice())}`);
         if (stranded) {
             this._strandTold = true;
-            this.confirmNote =
+            says.push(
                 `someone sells at ${number(stranded.cheaper)}, under your old ${number(stranded.units)} @ ` +
-                `${number(stranded.price)}; ↻ to cancel that one first, or press again to post`;
-        } else if (!this.decision.blocked) {
-            const verb = this.decision.insta ? 'sell' : 'post';
-            this.confirmNote = `the price just changed to ${number(this._stripPrice())}; press again to ${verb} at that`;
-        }
+                    number(stranded.price),
+                '↻ to cancel that one first, or press again to post'
+            );
+        } else if (!blocked) says.push(`press again to ${insta ? 'sell' : 'post'} at that`);
+        this.confirmNote = says.join('; ');
         this._render();
         return true;
     }
