@@ -9,7 +9,7 @@
  *
  * The ranking is `craft-enhance.js` (the game-facing half) over `craft-enhance-rank.js` (the arithmetic).
  * What is here is the window: the shared `simple-panel` shell, the controls, the table, and the button on
- * the cheesesmithing, crafting and tailoring pages that opens it. The table is drawn with `craft-enhance-ui.js`,
+ * the cheesesmithing, crafting, tailoring and enhancing pages that opens it. The table is drawn with `craft-enhance-ui.js`,
  * the opened row is worded in `craft-enhance-details.js`, and the ticks and hides are kept by
  * `craft-enhance-prefs.js`.
  *
@@ -150,6 +150,23 @@ const PRESS_SLOP = 8;
  */
 const NOT_OUTSIDE = `[data-toolasha-surface], #toolasha-toasts, .MuiTooltip-popper, .${OPEN_BUTTON_CLASS}`;
 
+const ENHANCING_PANEL = '[class*="EnhancingPanel_enhancingPanel"]';
+
+/**
+ * The strip holding the Enhancing page's own tabs, found by role so any game language works.
+ * @returns {HTMLElement|null}
+ */
+function findEnhancingTablist() {
+    let node = document.querySelector(ENHANCING_PANEL);
+    for (let depth = 0; node && depth < 5; depth++) {
+        const tablist = node.querySelector('[role="tablist"]');
+        if (tablist) return tablist;
+        if (node.matches('[class*="MainPanel_mainPanel"]')) return null;
+        node = node.parentElement;
+    }
+    return null;
+}
+
 /** Why the filters that are kept cannot be changed yet */
 const FILTERS_UNREAD = 'The saved filters have not been read, so they cannot be changed yet';
 
@@ -268,6 +285,9 @@ class CraftEnhanceBoard {
                 if (this.panel?.panel?.querySelector('[data-ce-table]')) this.redraw();
             },
         });
+        this.unregisterTabObserver = null;
+        /** The Enhancing page's tab strip and the styles it had before this added to it */
+        this.styledTablist = null;
         /** The marketplace's way back here, made on first use */
         this.returnTab = null;
         /** The panel's scrolling body, as last drawn */
@@ -346,7 +366,14 @@ class CraftEnhanceBoard {
             .querySelectorAll('[class*="GatheringProductionSkillPanel_title"]')
             .forEach((titleElement) => this.injectOpenButton(titleElement));
 
-        // The button lives only on three skill pages; the palette reaches the window from anywhere
+        this.unregisterTabObserver = domObserver.onClass(
+            'CraftEnhance-EnhancingTab',
+            ['EnhancingPanel_enhancingPanel', 'MuiTabs-flexContainer'],
+            () => this.addEnhancingTab()
+        );
+        this.addEnhancingTab();
+
+        // The button lives only on three skill pages and the Enhancing page; the palette reaches the window from anywhere
         registerCommand({
             name: COMMAND_NAME,
             hint: 'Gear from dungeon drops, token-shop items and labyrinth materials, enhanced and sold',
@@ -369,6 +396,9 @@ class CraftEnhanceBoard {
             this.decompose.clear();
             this.unregisterTitleObserver?.();
             this.unregisterTitleObserver = null;
+            this.unregisterTabObserver?.();
+            this.unregisterTabObserver = null;
+            this.restoreTablist();
             this.offShareChange?.();
             this.offShareChange = null;
             this.unwatchPresses?.();
@@ -503,6 +533,50 @@ class CraftEnhanceBoard {
         }
         const skillName = [...titleElement.children].find((child) => child.tagName === 'DIV');
         titleElement.insertBefore(button, skillName || null);
+    }
+
+    /**
+     * Add a "Craft & Enhance" tab to the Enhancing page's tab strip, beside whatever other features added there.
+     */
+    addEnhancingTab() {
+        const tablist = findEnhancingTablist();
+        if (!tablist || tablist.querySelector(`.${OPEN_BUTTON_CLASS}`)) return;
+        // One of the game's own tabs, never one a feature added
+        const reference = [...tablist.querySelectorAll('[role="tab"]')].find(
+            (tab) => !Object.keys(tab.dataset).some((key) => key.startsWith('mwi'))
+        );
+        if (!reference) return;
+
+        const tab = reference.cloneNode(true);
+        tab.classList.add(OPEN_BUTTON_CLASS);
+        tab.classList.remove('Mui-selected');
+        tab.setAttribute('data-mwi-craft-enhance-tab', 'true');
+        tab.setAttribute('aria-selected', 'false');
+        tab.setAttribute('tabindex', '-1');
+        (tab.querySelector('[class*="TabsComponent_badge"]') || tab).textContent = COMMAND_NAME;
+        tab.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.open('craft');
+        });
+        reference.parentElement.appendChild(tab);
+
+        if (this.styledTablist?.el !== tablist) {
+            const { overflowX, flexWrap } = tablist.style;
+            this.styledTablist = { el: tablist, overflowX, flexWrap };
+        }
+        // One more tab must not wrap the game's strip onto a second line
+        tablist.style.overflowX = 'auto';
+        tablist.style.flexWrap = 'nowrap';
+    }
+
+    /** Put back what {@link addEnhancingTab} changed on the strip */
+    restoreTablist() {
+        if (!this.styledTablist) return;
+        const { el, overflowX, flexWrap } = this.styledTablist;
+        el.style.overflowX = overflowX;
+        el.style.flexWrap = flexWrap;
+        this.styledTablist = null;
     }
 
     /**

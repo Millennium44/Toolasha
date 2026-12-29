@@ -37,6 +37,7 @@ const state = vi.hoisted(() => ({
     marketRefuses: false,
     minimized: 0,
     hidden: 0,
+    classHandlers: {},
     tokenDungeons: { '/items/chimerical_token': 'Chimerical Den', '/items/pirate_token': 'Pirate Cove' },
 }));
 
@@ -65,7 +66,14 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
-vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (name, classNames, callback) => {
+            state.classHandlers[name] = callback;
+            return () => delete state.classHandlers[name];
+        },
+    },
+}));
 vi.mock('../../utils/simple-panel.js', () => ({
     createPanel: ({ draw, header }) => {
         const panel = document.createElement('div');
@@ -321,7 +329,7 @@ describe('the Marketplace button', () => {
         state.minimized = 0;
     });
 
-    test("the closed row's level opens the shown level, without opening the row, and folds the window", async () => {
+    test("the closed row's level opens the shown level, without opening the row, and closes the window", async () => {
         openBoard();
         await flush();
         await flush();
@@ -576,6 +584,57 @@ describe('a press outside the window', () => {
         board.disable();
         press(game());
         expect(state.hidden).toBe(0);
+    });
+});
+
+describe('the Enhancing page tab', () => {
+    // The page as the game builds it, in another language, with another feature's tab already there
+    const page = () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="MainPanel_mainPanel__a">
+                <div><div role="tablist">
+                    <button role="tab" class="Mui-selected"><span class="TabsComponent_badge__x">强化</span></button>
+                    <button role="tab">当前行动</button>
+                    <button role="tab" data-mwi-enhancing-history-tab="true">History</button>
+                </div></div>
+                <div class="EnhancingPanel_enhancingPanel__b"></div>
+            </div>`
+        );
+        return document.querySelector('[role="tablist"]');
+    };
+    const added = () => document.querySelectorAll('[data-mwi-craft-enhance-tab]');
+
+    test('adds one tab after the others, opens the window and survives being seen again', async () => {
+        const strip = page();
+        board.initialize();
+        state.classHandlers['CraftEnhance-EnhancingTab']();
+        expect(added()).toHaveLength(1);
+        expect(strip.lastElementChild).toBe(added()[0]);
+        expect(strip.children).toHaveLength(4);
+        expect(added()[0].textContent).toBe('Craft & Enhance');
+        expect(added()[0].classList.contains('Mui-selected')).toBe(false);
+        added()[0].click();
+        await flush();
+        expect(state.panel.panel.isConnected).toBe(true);
+    });
+
+    test('a page that appears later gets it, and turning the feature off takes it away', () => {
+        board.initialize();
+        const strip = page();
+        state.classHandlers['CraftEnhance-EnhancingTab']();
+        expect(added()).toHaveLength(1);
+        board.disable();
+        expect(added()).toHaveLength(0);
+        expect(strip.children).toHaveLength(3);
+        expect(strip.style.flexWrap).toBe('');
+        expect(state.classHandlers['CraftEnhance-EnhancingTab']).toBeUndefined();
+    });
+
+    test('no tab where there is no Enhancing panel', () => {
+        document.body.insertAdjacentHTML('beforeend', '<div role="tablist"><button role="tab">Alchemy</button></div>');
+        board.initialize();
+        expect(added()).toHaveLength(0);
     });
 });
 
