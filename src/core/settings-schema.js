@@ -141,10 +141,23 @@ export const settingsGroups = {
             },
             chat_leftColumn: {
                 id: 'chat_leftColumn',
-                label: 'Chat: Show chat down the left side',
+                label: 'Chat: Show chat down the side',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts chat in a tall column left of the menu, so the game page gets the full height. Drag its right edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom. Collapsing chat also moves it back there until you expand it. Times are shortened in it.',
+                help: 'Puts chat in a tall column beside the game, so the page gets the full height. Drag its inner edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom, as it does while collapsed. Times are shortened in it.',
+            },
+            chat_columnSide: {
+                id: 'chat_columnSide',
+                label: 'Chat column side',
+                type: 'select',
+                default: 'left',
+                requires: 'chat_leftColumn',
+                options: [
+                    { value: 'left', label: 'Left of the menu' },
+                    { value: 'between', label: 'Between page and inventory' },
+                    { value: 'right', label: 'Right of the inventory' },
+                ],
+                help: 'Where the chat column stands. A change applies at once. Changing the column width resizes only the page in the middle, not the inventory.',
             },
             altClickNavigation: {
                 id: 'altClickNavigation',

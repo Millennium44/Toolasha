@@ -5,7 +5,13 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { _resetDateFieldOrder } from '../../utils/locale-date-order.js';
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, getSettingValue: (key, fallback) => fallback },
+    default: {
+        getSetting: () => true,
+        getSettingValue: (key, fallback) => fallback,
+        onSettingChange: () => {},
+        offSettingChange: () => {},
+        onSettingsLoaded: () => () => {},
+    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
