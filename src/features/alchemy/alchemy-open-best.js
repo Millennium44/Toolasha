@@ -13,12 +13,12 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { requestExpectedValue } from './alchemy-catalyst-mark.js';
-import { alchemyActionBlock, rankAlchemyActions } from './alchemy-best-action.js';
+import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { ALCHEMY_TAB_TYPES, getAlchemyTabElements } from './alchemy-tabs.js';
 import { selectAlchemyTab } from '../../utils/alchemy-navigation.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { parseItemHash } from '../../utils/item-hash.js';
-import { availableAlchemyActions } from '../../utils/transmute-queue-items.js';
+import { alchemyActionBlock, availableAlchemyActions, rankAlchemyActions } from '../../utils/transmute-queue-items.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
 export const SETTING = 'alchemy_openBestAction';
@@ -79,6 +79,8 @@ class AlchemyOpenBest {
         this.timers = createTimerRegistry();
         /** Raised by anything that cancels the press being worked on */
         this.press = 0;
+        /** Settles the poll a cancel is about to unschedule */
+        this.wake = null;
         this.clickHandler = null;
         this.switchHandler = null;
     }
@@ -98,6 +100,8 @@ class AlchemyOpenBest {
     _cancel() {
         this.press += 1;
         this.timers.clearAll();
+        this.wake?.();
+        this.wake = null;
     }
 
     /** @private */
@@ -142,12 +146,14 @@ class AlchemyOpenBest {
             const details = dataManager.getItemDetails?.(itemHrid);
             // A refined item's own action is Unrefine, which this does not weigh
             if (details?.alchemyDetail?.unrefineDetail) return;
-            const candidates = availableAlchemyActions(details).filter((type) => !alchemyActionBlock(type, itemHrid));
+            const candidates = availableAlchemyActions(details).filter(
+                (type) => !alchemyActionBlock(type, itemHrid, alchemyProfitCalculator)
+            );
             if (candidates.length === 0) return;
 
             if (!(await this._expectedValuesReady(stillWanted)) || !stillWanted()) return;
 
-            const rank = rankAlchemyActions(itemHrid, candidates, level);
+            const rank = rankAlchemyActions(itemHrid, candidates, alchemyProfitCalculator, level);
             if (!rank?.settled) return;
             const tab = getAlchemyTabElements()[ALCHEMY_TAB_TYPES.indexOf(rank.action)];
             if (!tab || tab.disabled || tab.getAttribute('aria-disabled') === 'true') return;
@@ -163,6 +169,7 @@ class AlchemyOpenBest {
         requestExpectedValue();
         for (let waited = 0; waited < EXPECTED_VALUE_WAIT_MS; waited += POLL_MS) {
             await new Promise((resolve) => {
+                this.wake = resolve;
                 this.timers.scheduleTimeout(resolve, POLL_MS);
             });
             if (!stillWanted()) return false;

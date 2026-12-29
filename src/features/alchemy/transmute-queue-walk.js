@@ -47,7 +47,6 @@ import {
     PRIME_CATALYST,
     TYPE_CATALYSTS,
 } from './alchemy-catalyst-mark.js';
-import { alchemyActionBlock, rankAlchemyActions } from './alchemy-best-action.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import {
     ALCHEMY_PANEL_SELECTOR,
@@ -73,6 +72,9 @@ import {
     alchemyActionHrid,
     classifyTransmuteEntries,
     heldCounts,
+    alchemyActionBlock,
+    orderByAlchemyPick,
+    rankAlchemyActions as rankPick,
 } from '../../utils/transmute-queue-items.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
@@ -234,32 +236,24 @@ export function planCatalystBuys(wants, owned, askOf) {
 const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
 
 /**
- * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
- * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
- * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
- *
+ * {@link rankPick} with this bundle's calculator: the pick the walk queues.
+ * @param {string} hrid - A base item
+ * @param {Array<string>} candidates - The actions the walk may use for it
+ * @returns {Object|null}
+ */
+export function rankAlchemyActions(hrid, candidates) {
+    return rankPick(hrid, candidates, alchemyProfitCalculator);
+}
+
+/**
+ * {@link orderByAlchemyPick} with the walk's own pick.
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
  * @param {'profit'|'tab'} order
- * @param {Array} [all] - Every step of the walk: the best complete figure is taken from all of them, so sorting the
- *   steps left does not promote a floor that the whole walk's order did not
+ * @param {Array} [all] - Every step of the walk
  * @returns {Array} A new array of the same steps
  */
 export function orderWalkSteps(steps, order, all = steps) {
-    const byTab = [...steps].sort((a, b) => a.tabIndex - b.tabIndex);
-    if (order === 'tab') return byTab;
-    const ranks = new Map(all.map((step) => [step, rankAlchemyActions(step.hrid, step.actions)]));
-    const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
-    const known = rows.filter((row) => row.rank);
-    const byProfit = (a, b) => b.rank.perHour - a.rank.perHour;
-    const complete = known.filter((row) => !row.rank.partial).sort(byProfit);
-    const bestComplete = [...ranks.values()].reduce(
-        (best, rank) => (rank && !rank.partial ? Math.max(best, rank.perHour) : best),
-        -Infinity
-    );
-    const promoted = known.filter((row) => row.rank.bound === '≥' && row.rank.perHour > bestComplete).sort(byProfit);
-    const rest = known.filter((row) => row.rank.partial && !promoted.includes(row)).sort(byProfit);
-    const unknown = rows.filter((row) => !row.rank);
-    return [...promoted, ...complete, ...rest, ...unknown].map((row) => row.step);
+    return orderByAlchemyPick(steps, order, all, (step) => rankAlchemyActions(step.hrid, step.actions));
 }
 
 /**
@@ -416,7 +410,7 @@ class TransmuteQueueWalk {
             const reasons = [];
             const actions = [];
             for (const type of item.actions) {
-                const blocked = alchemyActionBlock(type, item.hrid);
+                const blocked = this._actionBlock(type, item.hrid);
                 if (blocked) reasons.push(blocked);
                 else actions.push(type);
             }
@@ -659,6 +653,11 @@ class TransmuteQueueWalk {
         }
         this._orderFrom(this.index + (this.pause ? 2 : 1));
         this._refreshCatalyst();
+    }
+
+    /** @private */
+    _actionBlock(type, hrid) {
+        return alchemyActionBlock(type, hrid, alchemyProfitCalculator);
     }
 
     /** @private */

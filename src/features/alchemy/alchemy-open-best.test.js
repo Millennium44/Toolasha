@@ -325,6 +325,19 @@ describe('Alchemize opens the best action', () => {
         expect(clicks).toEqual([]);
     });
 
+    it('settles the wait a cancel cuts short', async () => {
+        state.evReady = false;
+        const wait = vi.spyOn(openBest, '_expectedValuesReady');
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(300);
+        const settled = vi.fn();
+        wait.mock.results[0].value.then(settled);
+        openBest.disable();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).toHaveBeenCalledWith(false);
+        wait.mockRestore();
+    });
+
     it('does not catch a trip Toolasha makes itself', async () => {
         openAlchemyOnItem(game, { itemHrid: HOLY_MILK, actionType: 'coinify' });
         await settle();

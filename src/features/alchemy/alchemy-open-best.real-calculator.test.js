@@ -65,7 +65,8 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     },
 }));
 
-const { rankAlchemyActions } = await import('./alchemy-best-action.js');
+const { rankAlchemyActions } = await import('../../utils/transmute-queue-items.js');
+const { default: calculator } = await import('../market/alchemy-profit-calculator.js');
 
 const SWORD = '/items/cheese_sword';
 
@@ -116,8 +117,8 @@ beforeEach(() => {
 
 describe('an enhanced copy', () => {
     test('is priced at its own level, not the plain one', () => {
-        const plain = rankAlchemyActions(SWORD, ['coinify', 'decompose']);
-        const enhanced = rankAlchemyActions(SWORD, ['coinify', 'decompose'], 3);
+        const plain = rankAlchemyActions(SWORD, ['coinify', 'decompose'], calculator);
+        const enhanced = rankAlchemyActions(SWORD, ['coinify', 'decompose'], calculator, 3);
 
         expect(plain.perHour).toBeGreaterThan(0);
         expect(enhanced.perHour).toBeLessThan(0);
@@ -125,6 +126,6 @@ describe('an enhanced copy', () => {
     });
 
     test('with no listing at its level has no pick', () => {
-        expect(rankAlchemyActions(SWORD, ['coinify', 'decompose'], 2)).toBeNull();
+        expect(rankAlchemyActions(SWORD, ['coinify', 'decompose'], calculator, 2)).toBeNull();
     });
 });
