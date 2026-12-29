@@ -18,6 +18,10 @@ Path now treats the last room as the exit even before it is uncovered, instead o
 
 When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches, or with shrouds that could fail on that floor (from about floor 10, any but expert ones), it plans as before. It also works the route out faster.
 
+### Marketplace alchemy sorts put items people will buy first
+
+Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades. One it has not checked yet has a ? after it.
+
 ### Loot log profit counts food, keys and teas
 
 Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
