@@ -18,7 +18,14 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
-import { BUYERS_TITLE, buyersText, linesBacking, saleBuyers, savingTier } from '../../utils/alchemy-buyers.js';
+import {
+    BUYERS_TITLE,
+    buyersText,
+    linesBacking,
+    linesShortfall,
+    saleBuyers,
+    savingTier,
+} from '../../utils/alchemy-buyers.js';
 import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
@@ -99,6 +106,39 @@ function buyersNote(figure) {
     note.setAttribute('data-mwi-buyers-note', 'true');
     note.title = BUYERS_TITLE;
     return note;
+}
+
+/**
+ * Mark an output sold at a price nobody pays near: its figure stands, in gray, and says what buyers pay.
+ * @param {HTMLElement} cell - The output's worth
+ * @param {Object} line
+ * @param {Object|null} buyers - From `saleBuyers`
+ */
+function markUnsold(cell, line, buyers) {
+    if (line.value === null) return;
+    const sale = linesBacking([{ ...line, units: 1 }], buyers);
+    if (!buyersText(sale)) return;
+    cell.style.color = GAME_COLORS.textDim;
+    cell.appendChild(buyersNote(sale));
+}
+
+/**
+ * The route to name as the best one: the first of the ranking, unless one without real buyers saves no less with
+ * everything it sells sold straight to the best buy offers.
+ * @param {Array<Object>} rows - GET IT rows in ranking order
+ * @returns {Object|null}
+ */
+function bestRoute(rows) {
+    const [first] = rows;
+    if (!first || first.backed === false || !(first.netSaved > 0)) return first ?? null;
+    // A route on an estimated input, or with a cost left out, is never named over one costed in full
+    const guesses = (row) => (row.sourceEstimated ? 2 : 0) + (row.spendIncomplete?.length ? 1 : 0);
+    const sure = (row) => row.backed === false && guesses(row) <= guesses(first);
+    return rows.reduce(
+        (best, row) =>
+            sure(row) && row.savedToBuyers >= (best === first ? first.netSaved : best.savedToBuyers) ? row : best,
+        first
+    );
 }
 
 /**
@@ -693,6 +733,10 @@ export class AlchemyLookupPanel {
                 buyers,
                 fig.count
             ),
+            savedToBuyers:
+                priced && fig.saving !== null && buyers
+                    ? fig.saving - (linesShortfall(fig.outputs, buyers) ?? Infinity)
+                    : null,
             netSaved: priced ? fig.saving : null,
             savingPerUnit: priced ? fig.savingPerUnit : null,
             effectiveCost: fig.costPerUnit,
@@ -746,7 +790,9 @@ export class AlchemyLookupPanel {
             (a, b) => guessed(a) - guessed(b) || short(a) - short(b) || tier(a) - tier(b) || rank(b) - rank(a) || 0
         );
         // The calculator shows the top transmute route, so the two name the same input
-        transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
+        const best = bestRoute(rows);
+        const led = best?.actionType === 'transmute' ? best : rows.find((row) => row.actionType === 'transmute');
+        transmute.section.lead?.(led?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
     }
 
@@ -997,7 +1043,7 @@ export class AlchemyLookupPanel {
         // A character that cannot buy (Iron Cow) compares against the market value, same figures
         const valued = this.hooks.canBuy?.() === false;
         if (getIt.targetAsk === null || !getIt.rows?.length || getIt.buyCost === null) return null;
-        const best = getIt.rows[0];
+        const best = bestRoute(getIt.rows);
         const price = money(getIt.buyCost);
         if (best.netSaved === null || !(best.netSaved > 0)) {
             // An unpriced side output only ever adds to a saving, so "nothing beats buying" is not known yet
@@ -1038,10 +1084,11 @@ export class AlchemyLookupPanel {
             const complete = priced.filter((row) => !row.spendIncomplete?.length);
             const pool = complete.length ? complete : priced;
             const covered = pool.filter((row) => row.netSaved > 0 && row.backed !== false);
-            const top = (covered.length ? covered : pool).reduce(
+            const richest = (covered.length ? covered : pool).reduce(
                 (top, row) => (top && top.netSaved >= row.netSaved ? top : row),
                 null
             );
+            const top = richest && bestRoute([richest, ...pool.filter((row) => row !== richest)]);
             // No route that saves anything is no best saving: buying is
             const best = top && top.netSaved > 0 ? top : null;
             // A saving worked out with some input unpriced is a floor, as in the table
@@ -1077,8 +1124,7 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
-            'and Retransmute is worth more (Sell where retransmuting is not offered; a sale counts for what buyers pay ' +
-            'when that is under 70% of your sell price). USE IT starts those on Sell ' +
+            'and Retransmute is worth more (Sell where retransmuting is not offered). USE IT starts those on Sell ' +
             'when selling them all earns more an hour. Transmute rows are costed by the ' +
             'transmute calculator under this table, which starts each output on the same choice.' +
             (result.retransmuteEnabled === false
@@ -1089,7 +1135,8 @@ export class AlchemyLookupPanel {
         head.appendChild(info);
         const verdict = this.verdictText(getIt);
         if (verdict) {
-            const asked = getIt.rows[0]?.netSaved > 0 && Boolean(buyersText(getIt.rows[0]));
+            const named = bestRoute(getIt.rows);
+            const asked = named?.netSaved > 0 && Boolean(buyersText(named));
             const line = el(
                 'div',
                 `font-weight: 600; margin-bottom: 4px; color: ${asked ? GAME_COLORS.textDim : GAME_COLORS.good};`,
@@ -1368,6 +1415,7 @@ export class AlchemyLookupPanel {
             )
         );
         const table = el('table', 'border-collapse: collapse; font-size: 0.75rem;');
+        const buyers = saleBuyers();
         for (const line of row.lines) {
             const tr = el('tr');
             tr.setAttribute('data-mwi-lookup-line', line.itemHrid);
@@ -1381,6 +1429,7 @@ export class AlchemyLookupPanel {
                 // The searched item, returned by its own action: Keep (its input price) until pressed
                 how.appendChild(this.modeButtons(line.itemHrid, line));
                 worth.textContent = this.outputWorthText(line, 'returned, at its input price');
+                markUnsold(worth, line, buyers);
             } else if (line.role === 'self') {
                 how.textContent = 'returned, at its input price';
                 worth.textContent = signed(line.value);
@@ -1390,6 +1439,7 @@ export class AlchemyLookupPanel {
             } else {
                 how.appendChild(this.modeButtons(line.itemHrid, line));
                 worth.textContent = this.outputWorthText(line);
+                markUnsold(worth, line, buyers);
                 const note = forWant ? this.resaleNote(line) : null;
                 if (note) {
                     const flag = el(

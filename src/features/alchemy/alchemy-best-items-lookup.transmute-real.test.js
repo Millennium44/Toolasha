@@ -74,7 +74,11 @@ vi.mock('../../api/marketplace.js', () => ({
         on: () => {},
         off: () => {},
         lastFetchTimestamp: 1,
-        getPrice: (hrid) => (fakes.noOffers?.has(hrid) ? { ask: null, bid: null } : (fakes.prices?.[hrid] ?? null)),
+        getPrice: (hrid) => {
+            if (fakes.noOffers?.has(hrid)) return { ask: null, bid: null };
+            const entry = fakes.prices?.[hrid] ?? null;
+            return entry && fakes.offers?.[hrid] ? { ...entry, bid: fakes.offers[hrid] } : entry;
+        },
     },
 }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: {} }));
@@ -784,6 +788,7 @@ describe('real buyers', () => {
     beforeEach(() => {
         settings.values.alchemy_retransmute = false;
         books.settingGold = 0;
+        fakes.offers = {};
         // Two transmutes to the target: Geode's side output is worth far more, and nobody buys it
         game.items = {
             [TARGET]: single('Provoke', [FRENZY, 1]),
@@ -833,6 +838,34 @@ describe('real buyers', () => {
         await lookUp();
         expect(verdict().textContent).toMatch(/^Best: Transmute Geode .*, at the asking price: no buy offers$/);
         expect(bestItems.minimizedSummary()).toContain('(no buy offers)');
+    });
+
+    test('a route short of enough buyers is still named when it saves more sold straight to them', async () => {
+        // Gem sells at 50,000 here; with the books wanted, 67% of what the route is worth has buyers
+        fakes.offers = { [GEM]: 30_000 };
+        openLookup();
+        await lookUp();
+        // The list keeps its order: the route with buyers first
+        expect(rows()).toEqual([`transmute|${LUMP}`, `transmute|${GEODE}`]);
+        expect(verdict().textContent).toMatch(/^Best: Transmute Geode .*at the asking price: buyers pay/);
+        expect(bestItems.minimizedSummary()).toContain('559.0K');
+        fakes.offers = { [GEM]: 100 };
+        await lookUp();
+        expect(verdict().textContent).toContain('Best: Transmute Lump');
+        expect(bestItems.minimizedSummary()).toContain('80.9K');
+    });
+
+    test('an output sold at a price nobody pays is marked in the outputs, its worth unchanged', async () => {
+        openLookup();
+        await lookUp();
+        q('[data-mwi-lookup-use="transmute"]').click();
+        const worth = () => q(`[data-mwi-lookup-outputs] [data-mwi-lookup-line="${FRENZY}"]`).children[3];
+        const before = worth().textContent;
+        expect(note(worth())).toBeNull();
+        fakes.noOffers.add(FRENZY);
+        await lookUp();
+        expect(note(worth())).toBe('no buy offers');
+        expect(worth().textContent).toBe(`${before}no buy offers`);
     });
 
     test('USE IT marks both figures of an action nobody buys from', async () => {

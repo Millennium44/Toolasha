@@ -15,9 +15,8 @@
  * pays more, unless the saved keep list (`isKeptForSelfUse`) marks it Keep. The modes are never written
  * back to the list.
  *
- * A sale nobody would pay near the asking price for (`alchemy-buyers.js`) is no better than the next choice: an
- * `auto` output is then retransmuted where that beats the buy offers, and a route or action resting on such
- * sales ranks after those with real buyers. No figure changes for it.
+ * A route or action resting on sales nobody would pay near the asking price for (`alchemy-buyers.js`) ranks after
+ * those with real buyers. No figure and no choice changes for it.
  *
  * Lives in the market bundle beside the instead-of-buying module whose caches it shares, and is
  * reached from the Best Items modal (actions bundle) through `Toolasha.Market.alchemyLookup`, so
@@ -27,7 +26,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
-import { linesBacking, saleBuyers, savingTier } from '../../utils/alchemy-buyers.js';
+import { linesBacking, linesShortfall, saleBuyers, savingTier } from '../../utils/alchemy-buyers.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import {
     RETRANSMUTE_SETTING,
@@ -153,20 +152,14 @@ function retransmuteEnabled() {
  * Retransmute is worth T, what one more transmute of the output earns ({@link retransmuteBookValue}),
  * in the setup of the run the output came from and at THIS lookup's gold rate. It is offered only with
  * a gold rate above 0 and a book that has a real sell order and priceable terms; `auto` takes it when
- * T beats the after-tax sell value (what buyers pay, for a book nobody would buy near its asking price), a forced `retransmute` takes it even when it loses. USE IT gives an `auto` that
+ * T beats the after-tax sell value, a forced `retransmute` takes it even when it loses. USE IT gives an `auto` that
  * lowers the hourly figure back to Sell ({@link computeUseIt}).
  * @param {(hrid: string) => string} modeOf - 'keep', 'sell', 'ignore', 'retransmute' or 'auto'
  * @param {number} [goldPerHour=0] - The lookup's gold rate
- * @param {Object|null} [buyers] - From `saleBuyers`
  * @returns {{isWanted: Function, isIgnored: Function, retransmuteOf: Function}}
  */
-function modePricing(modeOf, goldPerHour = 0, buyers = null) {
+function modePricing(modeOf, goldPerHour = 0) {
     const goldRate = Math.max(0, Number(goldPerHour) || 0);
-    // What selling one copy counts for against retransmuting it
-    const saleOf = (hrid, sell) => {
-        const { backed, buyersPay } = linesBacking([{ itemHrid: hrid, units: 1 }], buyers);
-        return backed ? sell : Math.min(sell, calculatePriceAfterTax(buyersPay));
-    };
     const pricing = {
         isWanted: (hrid) => {
             const mode = modeOf(hrid);
@@ -190,7 +183,7 @@ function modePricing(modeOf, goldPerHour = 0, buyers = null) {
             const chosen =
                 mode === 'retransmute' ||
                 mode.startsWith(RETRANSMUTE_ELSE) ||
-                (mode === 'auto' && book.retransmute > saleOf(hrid, book.sell));
+                (mode === 'auto' && book.retransmute > book.sell);
             return { value: book.retransmute, hours: book.hours, partial: book.partial, chosen };
         },
     };
@@ -230,7 +223,8 @@ function modePricing(modeOf, goldPerHour = 0, buyers = null) {
  * @param {number} [deps.goldPerHour=0]
  * @param {boolean} [deps.truncated=false] - The bonus sources were cut to the best few
  * @param {Object|null} [deps.buyers] - From `saleBuyers`; each row then says whether what it sells (side outputs and
- *   the surplus) has real buyers, `backed` and `buyersPay`, and a saving without them ranks after those with
+ *   the surplus) has real buyers, `backed` and `buyersPay`, and a saving without them ranks after those with;
+ *   `savedToBuyers` is the saving with all of it sold straight to the best buy offers
  * @returns {Object} `{targetAsk, want, buyCost, rows, unpricedSources, truncated}`
  */
 export function computeGetIt(targetHrid, deps) {
@@ -276,19 +270,18 @@ export function computeGetIt(targetHrid, deps) {
         const extra = made - want;
         const surplusPrice = extra > 1e-9 ? (sellOf(targetHrid) ?? null) : 0;
         const surplusValue = extra > 1e-9 ? extra * (surplusPrice ?? 0) : 0;
-        const backing = linesBacking(
-            [
-                ...(evaluation.lines || [])
-                    .filter((line) => line.role !== 'target')
-                    .map((line) => ({ ...line, units: line.units * runs, value: (line.value ?? 0) * runs })),
-                { itemHrid: targetHrid, role: 'target', units: want, value: buyCost },
-                { itemHrid: targetHrid, units: extra },
-            ],
-            deps.buyers,
-            runs * (basis?.bulk ?? 1)
-        );
+        const sales = [
+            ...(evaluation.lines || [])
+                .filter((line) => line.role !== 'target')
+                .map((line) => ({ ...line, units: line.units * runs, value: (line.value ?? 0) * runs })),
+            { itemHrid: targetHrid, role: 'target', units: want, value: buyCost },
+            { itemHrid: targetHrid, units: extra, value: surplusValue },
+        ];
+        const netSaved = buyCost === null ? null : buyCost + surplusValue - totalCost;
+        const shortfall = linesShortfall(sales, deps.buyers);
         return {
-            ...backing,
+            ...linesBacking(sales, deps.buyers, runs * (basis?.bulk ?? 1)),
+            savedToBuyers: netSaved === null || shortfall === null ? null : netSaved - shortfall,
             sourceHrid: source.sourceHrid,
             actionType: source.actionType,
             result: pick.result,
@@ -311,7 +304,7 @@ export function computeGetIt(targetHrid, deps) {
             heldDiscount,
             totalCost,
             surplusValue,
-            netSaved: buyCost === null ? null : buyCost + surplusValue - totalCost,
+            netSaved,
             lines: mergeLines(evaluation.lines, runs),
             spend: spendBreakdown(pick.result, runs, inputPrice),
             partlyUnpriced: evaluation.partlyUnpriced || surplusPrice === null,
@@ -320,7 +313,7 @@ export function computeGetIt(targetHrid, deps) {
         };
     };
     const netCost = (row) => row.totalCost - row.surplusValue;
-    const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf, goldPerHour, deps.buyers), goldPerHour };
+    const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf, goldPerHour), goldPerHour };
     for (const source of sources) {
         // Each setup is costed the tooltip's way (costSource), then the lookup picks by the total for the
         // amount wanted: held copies make a failed run cheaper, which can turn a catalyst from a saving
@@ -370,7 +363,7 @@ function bestRun(candidates, evaluate) {
  * Each way picks its own best setup. Per action and per hour of the clock, the time of retransmuting counted in the
  * hour; `belowGoldRate` when the choices figure earns less per hour than the gold rate. Retransmuting can beat selling
  * at the gold rate and still lower the hour where the action itself pays more, so the outputs on `auto` are all sold
- * when that earns more an hour, unless nobody would pay for the sales and retransmuting earns without them.
+ * when that earns more an hour.
  * Each figure says whether what it sells has real buyers (`backed`, `buyersPay`); actions without them come last.
  * With `supplyOf`, each figure carries `supply` when the item cannot be had as fast as an hour of the clock uses it: a
  * positive `netPerHour` is cut to that pace, and is null for a rarely sold one. That cut comes before the choice above.
@@ -408,7 +401,7 @@ export function computeUseIt(itemHrid, deps) {
             typeof deps.selfModeOf === 'function'
                 ? (hrid, result, input) => {
                       const mode = deps.selfModeOf(hrid) || 'keep';
-                      const picked = modePricing(() => mode, goldPerHour, deps.buyers);
+                      const picked = modePricing(() => mode, goldPerHour);
                       return outputPricing(hrid, {
                           priceOf: () => input,
                           sellOf,
@@ -433,7 +426,7 @@ export function computeUseIt(itemHrid, deps) {
             return { netPerHour: supply.rare ? null : perHour * supply.pace, supply };
         };
         const chosenBy = (modes) =>
-            bestRun(candidates, run(ownPrice, { ...modePricing(modes, goldPerHour, deps.buyers), selfOutput }));
+            bestRun(candidates, run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput }));
         const backingOf = ({ evaluation }) => linesBacking(evaluation.lines, deps.buyers, evaluation.bulk);
         let choices = ownBasis === null ? null : chosenBy(modeOf);
         if (choices?.evaluation.lines.some((line) => line.retransmuted && modeOf(line.itemHrid) === 'auto')) {
@@ -442,10 +435,7 @@ export function computeUseIt(itemHrid, deps) {
             // A rarely sold item has no hourly figure to compare, so its outputs stay on what is worth more each
             const soldPerHour = sold ? paced(sold.evaluation, held).netPerHour : null;
             const againPerHour = paced(choices.evaluation, held).netPerHour;
-            const onlyAsked = againPerHour > 0 && backingOf(choices).backed && sold && !backingOf(sold).backed;
-            if (soldPerHour !== null && againPerHour !== null && soldPerHour >= againPerHour && !onlyAsked) {
-                choices = sold;
-            }
+            if (soldPerHour !== null && againPerHour !== null && soldPerHour >= againPerHour) choices = sold;
         }
         const shape = (pick, inputPrice, stock) =>
             pick

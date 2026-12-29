@@ -1,6 +1,6 @@
 /**
  * The Lookup needs real buyers: a route or action whose sales nobody would pay near the asking price for ranks after
- * those with buyers, its automatic choice prefers what does not need them, and every figure stays as it was.
+ * those with buyers, and every figure and automatic choice stays as it was.
  */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -35,6 +35,7 @@ vi.mock('../../utils/market-data.js', () => ({
 // A flat 10% tax keeps the arithmetic readable
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => price * 0.9,
+    calculateValueAfterTax: (value) => value * 0.9,
     calculateActionsPerHour: () => 0,
     calculateTeaCostsPerHour: () => ({ totalCostPerHour: 0 }),
 }));
@@ -109,6 +110,15 @@ describe('GET IT', () => {
         expect(rows[0].netSaved).toBe(before[1].netSaved);
     });
 
+    test('says what a route saves with its side outputs and surplus sold to buyers', () => {
+        world.bids[DUST] = 50_000;
+        const [fair, cheap] = getIt().rows;
+        // 20 runs for 10: 10 Dust an order, listed at 90,000 and bid at 50,000
+        expect(cheap.savedToBuyers).toBeCloseTo(cheap.netSaved - 10 * 40_000 * 0.9, 6);
+        expect(fair.savedToBuyers).toBeCloseTo(fair.netSaved - 10 * 1000 * 0.9, 6);
+        expect(getIt({ buyers: null }).rows[0].savedToBuyers).toBeNull();
+    });
+
     test('a route that loses against buying does not climb over one that saves for having buyers', () => {
         world.asks[FAIR] = 90_000;
         expect(getIt().rows.map((row) => row.sourceHrid)).toEqual([CHEAP, FAIR]);
@@ -150,25 +160,28 @@ describe('USE IT', () => {
             world.books[DUST] = { sell: 81_000, retransmute: 40_000, hours: 0, partial: false };
         });
 
-        test('is retransmuted when nobody buys it near the asking price, and sold when somebody does', () => {
+        test('is credited at the better of its listing and retransmuting, buyers or not, and marked', () => {
+            for (const bid of [undefined, 50_000]) {
+                world.bids[DUST] = bid;
+                expect(line(dust()).retransmuted).toBeUndefined();
+                expect(line(dust()).value).toBe(81_000);
+                expect(dust()).toMatchObject({ backed: false, buyersPay: bid ?? 0 });
+                // The same figures as without the rule
+                const plain = dust({ buyers: null });
+                expect(dust().netPerAction).toBe(plain.netPerAction);
+                expect(dust().netPerHour).toBe(plain.netPerHour);
+            }
+            world.bids[DUST] = 70_000;
+            expect(dust().backed).toBe(true);
+        });
+
+        test('retransmuted where that is worth more, but sold when that earns more an hour, buyers or not', () => {
+            world.books[DUST] = { sell: 81_000, retransmute: 82_000, hours: 1, partial: false };
+            expect(line(dust()).retransmuted).toBeUndefined();
+            expect(dust().netPerHour).toBe(dust({ buyers: null }).netPerHour);
+            world.books[DUST].hours = 0;
             expect(line(dust()).retransmuted).toBe(true);
             expect(dust().backed).toBe(true);
-            world.bids[DUST] = 70_000;
-            expect(line(dust()).retransmuted).toBeUndefined();
-            expect(dust().backed).toBe(true);
-        });
-
-        test('is still sold, and marked, when buyers pay more than retransmuting earns', () => {
-            // 45,000 after tax
-            world.bids[DUST] = 50_000;
-            expect(line(dust()).retransmuted).toBeUndefined();
-            expect(dust()).toMatchObject({ backed: false, buyersPay: 50_000 });
-        });
-
-        test('is sold when retransmuting would lose, however few buyers', () => {
-            world.books[DUST].retransmute = -5;
-            expect(line(dust()).retransmuted).toBeUndefined();
-            expect(dust().backed).toBe(false);
         });
 
         test("the player's own Sell stands, and is marked", () => {
