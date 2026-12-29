@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Production income keeps the action before a quick reconnect
+
+An action that finished just before a quick reconnect is no longer left out of your production income.
+
 ### See who is in a Metz export before you send it
 
 The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
