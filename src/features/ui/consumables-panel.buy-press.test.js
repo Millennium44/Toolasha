@@ -479,6 +479,55 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         expect(consumablesPanel._buyStep || consumablesPanel._buyQueue?.length).toBeTruthy();
     });
 
+    describe('dropping the walk another feature started', () => {
+        const queued = () => (consumablesPanel._buyQueue || []).map((item) => item.itemHrid);
+        const startOwned = async () => {
+            expect(consumablesPanel.startBuyWalk(shortfall, { owner: 'someone' })).toBe(true);
+            await tick(400);
+            openModal();
+            await tick(800);
+            expect(consumablesPanel._buyStep.phase).toBe('ready');
+        };
+
+        test('takes back its queue and the form that is up', async () => {
+            await startOwned();
+            expect(consumablesPanel.dropBuyWalk('someone else')).toBe(false);
+            expect(consumablesPanel.dropBuyWalk('someone')).toBe(true);
+            expect(consumablesPanel._buyStep).toBeNull();
+            expect(queued()).toEqual([]);
+            expect(closeClicks).toBe(1);
+            expect(gameClicks).toBe(0);
+            expect(document.getElementById('toolasha-lab-buy-next')).toBeNull();
+            expect(consumablesPanel.dropBuyWalk('someone')).toBe(false);
+        });
+
+        test('leaves what the owner still wants, and a list the player started', async () => {
+            await startOwned();
+            expect(consumablesPanel.dropBuyWalk('someone', [STAR])).toBe(true);
+            expect(consumablesPanel._buyStep).toBeNull();
+            expect(queued()).toEqual([STAR]);
+            consumablesPanel._startBuyAll([shortfall[1], shortfall[0]]);
+            expect(consumablesPanel.dropBuyWalk('someone')).toBe(false);
+            expect(consumablesPanel.dropBuyWalk(undefined)).toBe(false);
+            expect(consumablesPanel._buyStep.itemHrid).toBe(shortfall[1].itemHrid);
+            expect(queued()).toEqual([shortfall[0].itemHrid]);
+        });
+
+        test('a purchase already sent is waited for, and not offered again without an answer', async () => {
+            await startOwned();
+            consumablesPanel._onBuyConfirmClick();
+            await tick();
+            closeForm();
+            await tick(200);
+            expect(consumablesPanel.dropBuyWalk('someone')).toBe(true);
+            expect(consumablesPanel._buyStep.phase).toBe('waiting');
+            await tick(8200);
+            expect(consumablesPanel._buyStep).toBeNull();
+            expect(queued()).toEqual([]);
+            expect(toasts()).toContain('no answer yet');
+        });
+    });
+
     test('the live New Buy Listing modal: exactly its Post Buy Listing confirm is pressed, once', async () => {
         consumablesPanel._startBuyAll([shortfall[1], shortfall[0]]);
         await tick(400);

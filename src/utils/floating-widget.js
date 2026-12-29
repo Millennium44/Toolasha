@@ -228,6 +228,8 @@ export function createFloatingWidget({
     // real text in the real font, not a number guessed here that a different
     // font would silently break.
     const reservedLabels = Array.isArray(mainLabels) && mainLabels.length ? [...mainLabels] : null;
+    /** The spans of labels set as passing: the one shown, and those kept for their width */
+    let passingLabels = [];
     /**
      * Add one stacked label span to the main button.
      * @param {string} label - The text it carries
@@ -307,16 +309,29 @@ export function createFloatingWidget({
          * — and a label that was not declared is added to the reservation
          * rather than dropped, so a new state cannot make the button blank.
          *
+         * A label that names one passing thing (an amount, a price) would widen the button for good, one
+         * reservation after another. `passing` gives it a place of its own, which is gone with the next label
+         * that does not say `keep`: that one leaves the width as it is.
+         *
          * @param {string} label - What the next press would do
+         * @param {{passing?: boolean, keep?: boolean}} [options]
          */
-        setMainLabel(label) {
+        setMainLabel(label, { passing = false, keep = false } = {}) {
             if (!reservedLabels) {
                 main.textContent = label;
                 return;
             }
-            if (!reservedLabels.includes(label)) {
-                reservedLabels.push(label);
-                addMainLabel(label);
+            const isLabel = (span) => span.dataset.label === label;
+            if (!keep) {
+                for (const span of passingLabels) if (!isLabel(span)) span.remove();
+                passingLabels = passingLabels.filter(isLabel);
+            }
+            if (!reservedLabels.includes(label) && !passingLabels.some(isLabel)) {
+                if (passing) passingLabels.push(addMainLabel(label));
+                else {
+                    reservedLabels.push(label);
+                    addMainLabel(label);
+                }
             }
             for (const span of main.children) {
                 span.style.visibility = span.dataset.label === label ? 'visible' : 'hidden';

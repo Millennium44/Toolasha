@@ -3,10 +3,57 @@
  * for https://tib-san.gitlab.io/mwi-character-sheet/. Food is not present in the modal, so it is
  * emitted as empty entries.
  *
+ * Sections, joined by ';': general, skills, equipment (15 slots, belt last), abilities, consumables, housing,
+ * achievements, talismans (3 slots).
+ *
  * Usage:
  *   import { buildCharacterSheetLink } from './character-sheet.js';
  *   const url = buildCharacterSheetLink(); // assumes modal is open in DOM
  */
+
+import { talismanIconHrid } from '../../utils/talisman-appearance.js';
+import { BELT_LOCATION, COMBAT_TALISMAN_TYPE } from '../../utils/talisman-bonuses.js';
+
+const TALISMAN_SLOTS = 3;
+const TALISMAN_LINES = 4;
+/** The viewer's grades are the wire's: 1 to 6 */
+const TALISMAN_MAX_GRADE = 6;
+// The viewer splits on ';', ',' and '.', so only a plain id may reach the link
+const PLAIN_ID = /^[a-z0-9_]+$/;
+
+/**
+ * The talismans section: three comma-joined slots, each `icon.m1.g1.m2.g2.m3.g3.m4.g4`; an empty slot is an empty
+ * entry. A record another player shared carries no icon, so it draws its type's default, as the game does.
+ * @param {Array<Object>|null|undefined} talismans - Records of the carded character only, with 1-based `slotIndex`
+ * @param {Object} clientData - Init client data, for the icon rules
+ * @param {boolean} combatOnly - Leave out skilling talismans (their slot stays empty)
+ * @returns {string}
+ */
+function formatTalismans(talismans, clientData, combatOnly) {
+    const slots = new Array(TALISMAN_SLOTS).fill('');
+    for (const talisman of Array.isArray(talismans) ? talismans : []) {
+        const type = talisman?.talismanTypeHrid;
+        if (typeof type !== 'string' || (combatOnly && type !== COMBAT_TALISMAN_TYPE)) continue;
+        const index = talisman.slotIndex - 1;
+        if (!Number.isInteger(index) || index < 0 || index >= TALISMAN_SLOTS || slots[index]) continue;
+
+        const icon = String(talismanIconHrid(talisman, clientData) || '')
+            .split('/')
+            .pop();
+        const lines = [];
+        for (const modifier of Array.isArray(talisman.modifiers) ? talisman.modifiers : []) {
+            const id = typeof modifier?.hrid === 'string' ? modifier.hrid.replace('/talisman_modifiers/', '') : '';
+            const grade = modifier?.grade;
+            if (!PLAIN_ID.test(id) || !Number.isInteger(grade) || grade < 1 || grade > TALISMAN_MAX_GRADE) continue;
+            lines.push([id, grade]);
+        }
+
+        const fields = [PLAIN_ID.test(icon) ? icon : ''];
+        for (let i = 0; i < TALISMAN_LINES; i++) fields.push(...(lines[i] || ['', '']));
+        slots[index] = fields.join('.');
+    }
+    return slots.join(',');
+}
 
 /**
  * Extra learned auras used by this character's saved combat or all-skills loadouts.
@@ -63,7 +110,9 @@ function savedLoadoutAuras(characterData, clientData, equippedAbilities) {
  * @param {Object} clientData - Init client data for lookups
  * @param {Object} consumablesData - Optional character data containing consumables (for profile_shared data)
  * @param {number} combatScore - Optional combat score to include in the URL
- * @param {Object} options - Card options; includeLoadoutAuras adds learned auras in slots 6–8
+ * @param {Object} options - Card options. `includeLoadoutAuras` adds learned auras in slots 6–8. `talismans` is the
+ *   carded character's talisman records (never read off `characterData`, which for a loadout card still carries what
+ *   is slotted now); `combatTalismansOnly` (default true) leaves skilling talismans out
  * @returns {Object} Character sheet segments
  */
 export function buildSegmentsFromCharacterData(
@@ -177,6 +226,7 @@ export function buildSegmentsFromCharacterData(
         earrings: '',
         ring: '',
         charm: '',
+        belt: '',
     };
 
     const slotMapping = {
@@ -197,6 +247,7 @@ export function buildSegmentsFromCharacterData(
         '/item_locations/earrings': 'earrings',
         '/item_locations/ring': 'ring',
         '/item_locations/charm': 'charm',
+        [BELT_LOCATION]: 'belt',
     };
 
     if (characterData.characterItems) {
@@ -239,6 +290,7 @@ export function buildSegmentsFromCharacterData(
         equipmentSlots.earrings,
         equipmentSlots.ring,
         equipmentSlots.charm,
+        equipmentSlots.belt,
     ].join(',');
 
     // Extract abilities
@@ -392,13 +444,14 @@ export function buildSegmentsFromCharacterData(
         food,
         housing,
         achievements,
+        talismans: formatTalismans(options.talismans, clientData, options.combatTalismansOnly !== false),
     };
 }
 
 export function buildUrptString(segments) {
     if (!segments) throw new Error('Segments are required to build urpt');
-    const { general, skills, equipment, abilities, food, housing, achievements } = segments;
-    return [general, skills, equipment, abilities, food, housing, achievements].join(';');
+    const { general, skills, equipment, abilities, food, housing, achievements, talismans = ',,' } = segments;
+    return [general, skills, equipment, abilities, food, housing, achievements, talismans].join(';');
 }
 
 /**

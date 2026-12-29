@@ -58,6 +58,7 @@ vi.mock('../../utils/efficiency.js', () => ({
 
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => () => {},
+    getPricingMode: () => 'ask',
     getItemPrices: vi.fn(),
     getItemPriceInfo: vi.fn(() => ({ price: null, source: null, estimated: false })),
 }));
@@ -1020,7 +1021,10 @@ describe('buildLootLogSummaryText, the copy-button text', () => {
     test('a profit figure is appended when one was computed, and omitted when there was none', () => {
         const entry = { actionHrid: '/actions/woodcutting/tree', actionCount: 1, drops: { '/items/log': 1 } };
 
-        const withProfit = buildLootLogSummaryText(entry, { ...resolve, profit: { askProfit: 12, bidProfit: -3 } });
+        const withProfit = buildLootLogSummaryText(entry, {
+            ...resolve,
+            profit: { askRevenue: 12, bidRevenue: -3, askCost: 0, bidCost: 0 },
+        });
         expect(withProfit).toContain('Profit: 12/-3');
 
         const withoutProfit = buildLootLogSummaryText(entry, resolve);
@@ -1071,7 +1075,10 @@ describe('buildLootLogChatLine, the chat-button text', () => {
     };
 
     test('one line: action, the most valuable drops, total, profit', () => {
-        const line = buildLootLogChatLine(entry, { ...resolve, profit: { askProfit: 12, bidProfit: -3 } });
+        const line = buildLootLogChatLine(entry, {
+            ...resolve,
+            profit: { askRevenue: 12, bidRevenue: -3, askCost: 0, bidCost: 0 },
+        });
         expect(line).toBe('Tree × 100 | 10 Log, 50 Coins, 2 Branch +1 more | total 460/358 | profit 12/-3');
         expect(line).not.toContain('\n');
     });
@@ -1147,7 +1154,7 @@ describe('LootLogStats — the 💬 chat button on an entry', () => {
         document.body.innerHTML = '';
         stats = new LootLogStats();
         stats.calculateTotalValue = () => ({ askTotal: 400, bidTotal: 300 });
-        stats.calculateProfit = () => ({ askProfit: 12, bidProfit: -3, inputs: [] });
+        stats.calculateProfit = () => ({ askRevenue: 12, bidRevenue: -3, askCost: 0, bidCost: 0, inputs: [] });
         stats.calculateExpectedRunValue = () => null;
         stats.buildItemBreakdown = () => document.createElement('div');
         stats.resolveItemPricing = () => ({ name: 'Log', askPerItem: 40, bidPerItem: 30 });
@@ -1720,7 +1727,8 @@ describe('LootLogStats marks a figure built over a missing price', () => {
             { actionHrid: '/actions/x', actionCount: 5, drops: { '/items/coin': 100 } },
             { itemInfo: (hrid) => stats.resolveItemPricing(hrid), actionName: () => 'X', profit }
         );
-        expect(text).toMatch(/Profit: [^~\n]+\/~/);
+        // The bid-priced input cost belongs to the patient (first) figure
+        expect(text).toMatch(/Profit: ~[^/~\n]+\/[^~\n]+$/m);
     });
 
     test('fully priced inputs leave the profit unflagged', () => {

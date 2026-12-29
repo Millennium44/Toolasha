@@ -39,8 +39,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import alchemyProfitCalculator from './alchemy-profit-calculator.js';
 import { isKeptForSelfUse, keptSignature } from './self-use-wanted.js';
-import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
-import { treasureTracker } from '../../utils/bundle-bridge.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
 import { cachedItemVolume, liquidityCapEnabled } from '../../utils/liquidity-cap.js';
 import { HELD_STOCK_HOURS, heldCoversBuy } from '../../utils/held-stock.js';
 import { effectiveInventory } from '../../utils/inventory-reservations.js';
@@ -55,7 +54,7 @@ import {
     calculatePriceAfterTax,
     calculateTeaCostsPerHour,
 } from '../../utils/profit-helpers.js';
-import { MIN_BUYER_PERCENT } from '../../utils/profit-constants.js';
+import { alchemyBacking, cowbellWorth, makeBuyerPricing, realPrice } from '../../utils/alchemy-buyers.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { COINIFY_BASE_SUCCESS_RATE, COINIFY_COINS_PER_SELL_PRICE } from '../../utils/ironcow-valuation.js';
 import {
@@ -539,16 +538,6 @@ const COIN_HRID = '/items/coin';
 const COWBELL_HRID = '/items/cowbell';
 
 /**
- * A cowbell's worth as the treasure tracker counts it: a bag of ten's sell price less the bag tax, split ten ways,
- * or 0 when the tracker is set to "Cowbells at zero". Null when that cannot be read (no bag price, no tracker).
- * @returns {number|null}
- */
-function cowbellWorth() {
-    const worth = treasureTracker()?.cowbellWorth?.();
-    return Number.isFinite(worth) ? worth : null;
-}
-
-/**
  * The alchemy actions one item can be put through, from its details.
  * @param {Object|null} details
  * @returns {Array<'decompose'|'transmute'|'coinify'>}
@@ -561,57 +550,6 @@ function alchemyActionsOf(details) {
     if (alchemy.transmuteDropTable?.length) actions.push('transmute');
     if (alchemy.isCoinifiable === true) actions.push('coinify');
     return actions;
-}
-
-/**
- * What one action's outputs are worth at one set of sale prices: everything the route counts as made, the returned
- * copy of a transmute's input aside (it is not sold). Coins count at their face whatever the prices are.
- * @param {'decompose'|'transmute'|'coinify'} actionType
- * @param {Object} result - A calculator result
- * @param {Object} details - The input item's details
- * @param {Object} pricing - As `outputPricing` takes it, every output sold
- * @returns {number} Value per action; an output with no price adds nothing
- */
-function outputsValue(actionType, result, details, pricing) {
-    const basis = alchemyRunBasis(result);
-    if (!basis) return 0;
-    if (actionType === 'coinify') {
-        const made = alchemySourceUnitCost(result, details, {
-            ...pricing,
-            actionType,
-            targetHrid: COIN_HRID,
-            inputPrice: 0,
-        });
-        return made ? made.targetPerAction + made.creditPerAction : 0;
-    }
-    if (actionType === 'decompose') {
-        const step = selfUseDecompose(result, details, { ...pricing, ownUseCost: 0 });
-        return step ? step.outputValuePerHour / basis.actionsPerHour : 0;
-    }
-    const table = details?.alchemyDetail?.transmuteDropTable || [];
-    const others = { alchemyDetail: { transmuteDropTable: table.filter((drop) => drop.itemHrid !== result.itemHrid) } };
-    const held = selfUseTransmuteHeld(result, others, { ...pricing, sellPrice: 0 });
-    return held ? held.outputValuePerHour / basis.actionsPerHour : 0;
-}
-
-/**
- * Whether buy offers cover a run's outputs: what they bring at the best buy offers is at least
- * {@link MIN_BUYER_PERCENT}% of what the same outputs are valued at on the player's sell side, weighted by their
- * expected amounts, both before tax.
- * @param {string} actionType
- * @param {Object} result - A calculator result
- * @param {Object} details - The input item's details
- * @param {Object|null} buyers - `{listed, offered}` output pricing; null when the player sells into buy offers,
- *   which backs every route
- * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is per input unit
- */
-function alchemyBacking(actionType, result, details, buyers) {
-    if (!buyers) return { backed: true, buyersPay: null };
-    const listed = outputsValue(actionType, result, details, buyers.listed);
-    const offered = outputsValue(actionType, result, details, buyers.offered);
-    // A hair of slack, so exactly 70% is not lost to the sums' rounding
-    const backed = offered * 100 >= listed * MIN_BUYER_PERCENT * (1 - 1e-9);
-    return { backed, buyersPay: offered / (alchemyRunBasis(result)?.bulk || 1) };
 }
 
 /**
@@ -993,23 +931,6 @@ export function clearInsteadCache() {
     sourceIndexOf = null;
     bonusIndex = null;
     bonusIndexOf = null;
-}
-
-/**
- * A price you could actually trade at, on one side: the order book's. A value-map
- * estimate is no listing, and neither is a player's custom price override — a route
- * costed on either could not be bought at the figure shown.
- * @param {string} hrid
- * @param {'buy'|'sell'} side - Which of the player's profit prices to read
- * @returns {number|null}
- */
-function realPrice(hrid, side) {
-    // The player's profit pricing for this side (their mode and patient tick), the same
-    // read the Profits lines and self-use lines make. A buy-side override is what the
-    // calculator costs a catalyst or tea with, so the override checked is this side's.
-    const info = getItemPriceInfo(hrid, { context: 'profit', side, marketQuote: true });
-    if (info.price === null || info.price === undefined || info.source !== 'book') return null;
-    return info.price;
 }
 
 /**
@@ -1467,35 +1388,6 @@ function makeMarketPricing() {
         return crates.get(`s|${hrid}`);
     };
     return { askOf, sellOf, containerValue, sellContainerValue };
-}
-
-/**
- * The two output pricings {@link alchemyBacking} compares, before tax: the player's sell side and the best buy offer
- * on the board. Null when the pricing mode already sells into buy offers.
- * @returns {{listed: Object, offered: Object}|null}
- */
-function makeBuyerPricing() {
-    if (getPricingMode('profit', 'sell') === 'bid') return null;
-    const containerDrops = (h) => dataManager.getInitClientData?.()?.openableLootDropMap?.[h] ?? null;
-    const sold = (sellOf) => {
-        // Coins and cowbells have no book: worth the same on both sides
-        const priceOf = (hrid) => (hrid === COIN_HRID ? 1 : hrid === COWBELL_HRID ? cowbellWorth() : sellOf(hrid));
-        const crates = new Map();
-        const sellContainerValue = (hrid) => {
-            if (!crates.has(hrid)) crates.set(hrid, untaxedContainerValue(hrid, { containerDrops, priceOf }));
-            return crates.get(hrid);
-        };
-        return { priceOf: sellOf, sellOf, sellContainerValue, isWanted: () => false };
-    };
-    // The order as it stands, not a value: a price moved into the tradable range is one nobody offered
-    const bestOffer = (hrid) => {
-        const bid = marketAPI.getPrice(hrid, 0, { standing: true })?.bid;
-        return bid > 0 ? bid : null;
-    };
-    const listed = (hrid) => realPrice(hrid, 'sell');
-    // An offer for an output the figure counts as nothing would cover for one it does count
-    const offered = (hrid) => (listed(hrid) === null ? null : bestOffer(hrid));
-    return { listed: sold(listed), offered: sold(offered) };
 }
 
 /**

@@ -798,7 +798,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Open Alchemize on the best action',
                 type: 'checkbox',
                 default: true,
-                help: "After Alchemize in an item's menu, opens the Coinify, Decompose or Transmute tab with the most profit/hr at the best catalyst (the panel uses the slotted one). The game's tab stays if a missing price leaves that unsure, or a +N item has an action with no figure. Nothing is queued.",
+                help: "After Alchemize in an item's menu, opens the tab with the most profit/hr at the best catalyst (the panel uses the slotted one), one with real buyers first. The game's tab stays if a missing price leaves that unsure, or a +N item has an action with no figure. Nothing is queued.",
             },
             alchemy_transmuteHistory: {
                 id: 'alchemy_transmuteHistory',
@@ -1150,6 +1150,21 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Display total value, average time, profit per hour and daily output in loot logs',
+            },
+            lootLogProfitPrices: {
+                id: 'lootLogProfitPrices',
+                label: 'Loot log profit prices',
+                type: 'select',
+                default: 'both',
+                options: [
+                    { value: 'both', label: 'Patient / instant' },
+                    { value: 'settings', label: 'Your price settings' },
+                ],
+                help:
+                    'Patient / instant shows two profits: listing what you sell and buying with your own offers, then ' +
+                    'selling to buy offers and buying at the sell price. Your price settings shows one, on the Buy and ' +
+                    'Sell sides of your profit pricing mode.',
+                requires: 'lootLogStats',
             },
             lootLogHistory: {
                 id: 'lootLogHistory',
@@ -2358,7 +2373,7 @@ export const settingsGroups = {
                 default: 0,
                 min: 0,
                 max: 100,
-                help: 'Insta-sell when the gap between best ask and best bid is at most this percentage of the ask, since a listing earns only a sliver more. E.g. 2 insta-sells when ask and bid are within 2%. 0 turns this rule off. Default: 0.',
+                help: 'Insta-sell when the best bid is within this percentage of the price a listing would go in at, since listing earns only a sliver more. E.g. 2 insta-sells when the two are within 2%. 0 turns this rule off. Default: 0.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellMinPatientPremium: {
@@ -2367,7 +2382,7 @@ export const settingsGroups = {
                 type: 'number',
                 default: 0,
                 min: 0,
-                help: 'Insta-sell when waiting in the sell queue would earn less than this many coins over selling now: (ask − bid) × count, after market tax. 0 turns this rule off. Default: 0.',
+                help: 'Insta-sell when waiting in the sell queue would earn less than this many coins over selling now: (listing price − bid) × count, after market tax. 0 turns this rule off. Default: 0.',
                 requires: 'market_bulkSellAssistant',
             },
             consumables_labPerRunBasis: {
@@ -2427,13 +2442,13 @@ export const settingsGroups = {
             market_consumableBuyOpenRecommended: {
                 id: 'market_consumableBuyOpenRecommended',
                 needsPrices: true,
-                label: 'Market: Consumables buy links and Missing Mats Next open the order form',
+                label: 'Market: Consumables buy links, Missing Mats Next and priced tabs open the order form',
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Consumables Buy links and the Missing Mats Next button open the recommended form (Buy Now or ' +
-                    'New Buy Listing), amount filled in. Nothing is bought until you confirm. The Buy all ' +
-                    "walk's Buy button needs this and is off for Iron Cow. Off, Next only selects it, with the amount set.",
+                    'Consumables Buy links, Missing Mats Next and priced Missing Mats tabs open the order form, filled ' +
+                    'in; you confirm. Units on order are not filled again. The Buy all walk’s Buy button needs this; off ' +
+                    'for Iron Cow. Off, priced tabs only select, and Next only selects it, with the amount set.',
             },
             market_bulkSellVendorCheck: {
                 id: 'market_bulkSellVendorCheck',
@@ -2459,7 +2474,7 @@ export const settingsGroups = {
                 shorthand: true,
                 default: 1500000,
                 min: 0,
-                help: 'Stacks worth less than this (count × ask price) are insta-sold to the best bid instead of using up a sell listing slot. 0 turns this rule off. Default: 1,500,000.',
+                help: 'Stacks worth less than this (count × the price a listing would go in at) are insta-sold to the best bid instead of using up a sell listing slot. 0 turns this rule off. Default: 1,500,000.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellHoldFavorites: {
@@ -3204,7 +3219,7 @@ export const settingsGroups = {
                 type: 'select',
                 default: 'profit',
                 options: [
-                    { value: 'profit', label: 'Most profit first' },
+                    { value: 'profit', label: 'Most profit first, real buyers ahead' },
                     { value: 'tab', label: 'Tab order' },
                 ],
                 requires: 'inventoryTabs',

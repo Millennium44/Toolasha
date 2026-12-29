@@ -13,11 +13,13 @@ import { styleGameButton } from '../../utils/game-look.js';
 import {
     followedSellPrice,
     listingPastLowAsk,
+    nextPriceDown,
     ordersAreOwn,
     sellStepsDown,
     usualPriceBounds,
 } from '../../utils/market-values.js';
 import {
+    buyPriceClaimed,
     isPlayerPriceEdit,
     markSellSkipOverridden,
     modalItemHrid,
@@ -30,6 +32,7 @@ import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { GAME } from '../../utils/selectors.js';
 import { tradableRangeFrom, clampToRange } from '../../utils/tradable-range.js';
+import { ownRowAt, ownSellListings } from './bulk-sell-relist.js';
 
 /**
  * Re-exported from `utils/tradable-range.js`, where the band lives now so the
@@ -124,6 +127,32 @@ function bestOrderIsOwn(modal, isSell) {
     const book = formBook(modal)?.book;
     const rows = (isSell ? book?.asks : book?.bids) || [];
     return ordersAreOwn(rows, rows[0]?.price, isSell);
+}
+
+/**
+ * Whether one price under the lowest offer is on or under the best buy offer, where a listing sells straight into it.
+ * Bulk Sell's listings stay at the lowest offer there, as its strip says.
+ * @param {{level: number, book: Object}|null} form - From `formBook`; no book or no sell offer is not onto a bid
+ * @returns {boolean}
+ */
+function stepsOntoBid(form) {
+    const lowest = form?.book?.asks?.[0]?.price;
+    return lowest > 0 && nextPriceDown(lowest, form.level) <= (form.book.bids?.[0]?.price ?? 0);
+}
+
+/**
+ * Whether the player's own sell listing stands at the lowest offer, alone or beside other sellers. Bulk Sell's
+ * listings go in at that price, as its strip says.
+ * @param {{itemHrid: string, level: number, book: Object}|null} form - From `formBook`
+ * @returns {boolean}
+ */
+function besideOwn(form) {
+    const asks = form?.book?.asks;
+    return ownRowAt(
+        asks,
+        asks?.[0]?.price,
+        ownSellListings(dataManager.getMarketListings?.(), form?.itemHrid, form?.level)
+    );
 }
 
 /**
@@ -293,6 +322,12 @@ class AutoFillPrice {
         const isSellOrder = labelText.includes('best sell');
 
         if (!isBuyOrder && !isSellOrder) {
+            return;
+        }
+
+        // A bill line with its own price or maximum owns this buy form's price, filled or left alone
+        if (isBuyOrder && buyPriceClaimed(modal)) {
+            this.processedModals.add(modal);
             return;
         }
 
@@ -500,7 +535,10 @@ class AutoFillPrice {
             // If 'match', do nothing (use best buy price as-is)
         } else if (isSellOrder) {
             // Set to match, or the lowest offer is the player's own: the best sell price stays as-is
-            if (sellStepsDown(formBook(modal)?.book, listingAutoFillStrategy('sell') === 'undercut')) {
+            const form = formBook(modal);
+            const undercut = listingAutoFillStrategy('sell') === 'undercut';
+            const staysPut = modal.dataset.mwiBulkSell && (stepsOntoBid(form) || besideOwn(form));
+            if (sellStepsDown(form?.book, undercut) && !staysPut) {
                 controls.dec?.click();
             }
         }

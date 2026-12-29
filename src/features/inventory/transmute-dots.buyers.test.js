@@ -220,7 +220,9 @@ describe('a teal dot needs real buyers for the outputs', () => {
         const [line] = await hover(CHARM);
         expect(line.color).toBe(GRAY);
         // (151.2 + 241 + 291) x 0.1
-        expect(line.text).toMatch(/^• Transmute: \+[\d.]+M\/unit at the asking price, buyers pay 68\.32M$/);
+        expect(line.text).toMatch(/^• Transmute: \+[\d.]+M\/unit listed, buyers pay 68\.3M$/);
+        expect(line.text.length).toBeLessThanOrEqual(50);
+        expect(line.title).toContain('at the asking price: buyers pay 68.32M.');
         expect(line.title).toContain('under 70% of their value');
     });
 
@@ -254,7 +256,7 @@ describe('a teal dot needs real buyers for the outputs', () => {
         const charm = tile(CHARM);
         await start(charm);
         expect((await hover(CHARM))[0].color).toBe(GRAY);
-        expect((await hover(CHARM))[0].text).toMatch(/buyers pay 2\.50K/);
+        expect((await hover(CHARM))[0].text).toMatch(/buyers pay 2\.5K$/);
     });
 
     test.each([
@@ -271,7 +273,7 @@ describe('a teal dot needs real buyers for the outputs', () => {
         expect(colors(charm)).toEqual([]);
         const [line] = await hover(CHARM);
         expect(line.color).toBe(GRAY);
-        expect(line.text).toMatch(/Decompose.*buyers pay 5\.00K/);
+        expect(line.text).toMatch(/Decompose.*buyers pay 5\.0K$/);
     });
 
     test('two backed actions still leave the unbacked third its gray line', async () => {
@@ -314,7 +316,7 @@ describe('a teal dot needs real buyers for the outputs', () => {
         expect(colors(charm)).toEqual([]);
         const [line] = await hover(CHARM);
         expect(line.color).toBe(GRAY);
-        expect(line.text).toMatch(/at the asking price, no buy offers$/);
+        expect(line.text).toMatch(/^• Transmute: \+[\d.]+K\/unit listed, no buy offers$/);
     });
 
     test('Coinify counts its coins in full, with no order book', async () => {

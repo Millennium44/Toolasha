@@ -14,6 +14,30 @@ Between routes with the same shrouds and chests, Path now takes the one with few
 
 Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
 
+### Pick Auto, List or Now for each item in Bulk Sell
+
+Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
+
+### Bulk Sell clears an undercut listing first
+
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
+
+### Alchemy rankings put real buyers first
+
+If you sell by listing, Best Items, Alchemy Lookup, Queue alchemy, tabs sorted by alchemy profit and Alchemize now put profits real buyers would pay first. One that rests on an asking price nobody pays goes last, in gray, with what buyers pay, and is only picked for you when it still earns more sold straight to them. The Alchemy panel says the same beside its figure.
+
+### A note when a profit rests on an unusual price
+
+When an item an action sells is priced at least 25% above what it usually trades at, the tooltip says so and shows what the profit would be at usual prices. The figures themselves are unchanged, and there is no note when an output's recent trades are not known.
+
+### The action countdown shows whole seconds
+
+The live countdown on the action bar now reads "7s / 8.5s" and shows tenths only in the last second. Every change of that text made the whole page redraw, up to ten times a second, so the game has more room to stay smooth while you skill.
+
+### Missing Mats tabs know your orders and your price
+
+Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
+
 ### Alchemize opens the best tab
 
 Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
@@ -130,6 +154,14 @@ The window says when your browser's storage is slow or could not be read, and is
 ### Alchemy history: sort totals, see when runs ended
 
 Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
+
+### Loot log profit is fully patient or fully instant
+
+The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting. Alchemy runs also show their total profit, like every other run.
+
+### Character cards show your belt and talismans
+
+View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
 
 <!-- shipped in 3.109.0 -->
 
