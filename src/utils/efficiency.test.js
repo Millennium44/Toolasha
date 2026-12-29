@@ -180,7 +180,11 @@ describe('stackAdditive', () => {
             ['decimal bonuses', [10.5, 20.3, 5.2], 36],
         ];
         const failures = rows
-            .filter(([, bonuses, total]) => !(Math.abs(stackAdditive(...bonuses) - total) < 0.05))
+            // Only the decimal row may miss by a rounding error
+            .filter(([name, bonuses, total]) => {
+                const got = stackAdditive(...bonuses);
+                return name === 'decimal bonuses' ? !(Math.abs(got - total) < 0.05) : got !== total;
+            })
             .map(([name, bonuses, total]) => `${name}: expected ${total}, got ${stackAdditive(...bonuses)}`);
 
         expect(failures).toEqual([]);
