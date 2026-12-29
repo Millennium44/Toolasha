@@ -780,6 +780,8 @@ const ARTISAN_SWING_UNIT_SHARE = 0.05;
  * A craft that pays on average only because Artisan sometimes saves a dear input. Rests on the measured rounding
  * rule: each craft consumes floor or ceil of count x (1 - artisan), never the fraction, so `amount` is the average
  * and a craft with no save consumes its ceil. Everything else in the per-craft figure stays as the calculator has it.
+ * The material mode setting (`actions_artisanMaterialMode`) does not gate this: the calculator never reads it, so the
+ * profit shown is the average in every mode.
  * @param {Object|null} profitData - From `profitCalculator.calculateProfit`
  * @returns {{loss: number, chance: number, units: number, itemHrid: string, itemName: string}|null} `loss` is what a
  *   craft with no save on any input loses, `chance` that the named input is saved, `units` its count without a save
@@ -811,19 +813,40 @@ export function artisanSwing(profitData) {
 }
 
 /**
- * The line under the craft profit for {@link artisanSwing}; none when the sale or a tea is priced off the value map.
+ * Whether the average is positive only thanks to bonus drops priced by estimate. A container counts whole when any of
+ * its contents is estimated. Leaving drops out only lowers both figures, so the craft with no save still loses; the
+ * drop revenue is taken before tax, which leaves out slightly more than the profit counted.
  * @param {Object} profitData - From `profitCalculator.calculateProfit`
+ * @returns {boolean}
+ */
+function restsOnEstimatedDrops(profitData) {
+    const estimatedRevenue = (profitData.bonusRevenue?.bonusDrops ?? [])
+        .filter((drop) =>
+            dataManager.getItemDetails(drop.itemHrid)?.isOpenable
+                ? expectedValueCalculator.calculateExpectedValue(drop.itemHrid)?.estimatedCount > 0
+                : getItemPriceInfo(drop.itemHrid, { context: 'profit', side: 'sell' }).estimated
+        )
+        .reduce((sum, drop) => sum + drop.revenuePerAction, 0);
+    return estimatedRevenue > 0 && !(profitData.profitPerAction - estimatedRevenue > 0);
+}
+
+/**
+ * The line under the craft profit for {@link artisanSwing}; none when the sale or a tea is priced off the value map,
+ * or the gain rests on estimated bonus drops.
+ * @param {Object} profitData - From `profitCalculator.calculateProfit`
+ * @param {string} [size] - Extra style, for the compact view whose block is not already small
  * @returns {string} HTML, or ''
  */
-function artisanSwingLine(profitData) {
+function artisanSwingLine(profitData, size = '') {
     const swing = artisanSwing(profitData);
     if (!swing) return '';
     const estimated = (hrid, side) => getItemPriceInfo(hrid, { context: 'profit', side }).estimated;
     if (estimated(profitData.itemHrid, 'sell')) return '';
     if ((profitData.teaCosts ?? []).some((tea) => estimated(tea.itemHrid, 'buy'))) return '';
+    if (restsOnEstimatedDrops(profitData)) return '';
     const percent = Math.min(99, Math.max(1, Math.round(swing.chance * 100)));
     const which = swing.units === 1 ? 'the' : 'one';
-    return `<div style="color: ${config.COLOR_TOOLTIP_LOSS};">Loses ${formatKMB(swing.loss)} a craft unless Artisan saves ${which} ${swing.itemName} (${percent}% of crafts)</div>`;
+    return `<div style="color: ${config.COLOR_TOOLTIP_LOSS};${size}">Loses ${formatKMB(swing.loss)} a craft unless Artisan saves ${which} ${swing.itemName} (${percent}% of crafts)</div>`;
 }
 
 /**
@@ -2247,6 +2270,8 @@ class TooltipPrices {
             // Show detailed breakdown if enabled
             if (showDetailed) {
                 html += this.buildDetailedProfitDisplay(profitData, true, simulated);
+            } else {
+                html += artisanSwingLine(profitData, ' font-size: 0.85em;');
             }
         } else {
             // No market data - show cost summary (compact) or materials table (detailed)

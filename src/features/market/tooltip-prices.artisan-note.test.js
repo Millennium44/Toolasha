@@ -14,11 +14,14 @@ const mocks = vi.hoisted(() => ({
     drinks: [],
     estimated: new Set(),
     ironCow: false,
+    detailed: true,
+    drops: [],
+    crateEstimates: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (id) => id === 'itemTooltip_detailedProfit' || id === 'itemTooltip_profit',
+        getSetting: (id) => (id === 'itemTooltip_detailedProfit' ? mocks.detailed : id === 'itemTooltip_profit'),
         getSettingValue: (id, fallback) => mocks.settings[id] ?? fallback,
         onSettingChange: () => () => {},
         COLOR_TOOLTIP_INFO: '#abc',
@@ -84,7 +87,19 @@ vi.mock('../../utils/efficiency.js', () => ({
     }),
 }));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
-    calculateBonusRevenue: () => ({ totalBonusRevenue: 0, bonusDrops: [], hasMissingPrices: false }),
+    calculateBonusRevenue: (_action, actionsPerHour) => ({
+        totalBonusRevenue: mocks.drops.reduce((sum, drop) => sum + drop.revenuePerAction * actionsPerHour, 0),
+        bonusDrops: mocks.drops.map((drop) => ({
+            ...drop,
+            revenuePerHour: drop.revenuePerAction * actionsPerHour,
+            dropsPerHour: actionsPerHour,
+            priceEach: drop.revenuePerAction,
+        })),
+        hasMissingPrices: false,
+    }),
+}));
+vi.mock('./expected-value-calculator.js', () => ({
+    default: { calculateExpectedValue: () => ({ estimatedCount: mocks.crateEstimates }) },
 }));
 vi.mock('../actions/tile-scrolls.js', () => ({
     getTileScrolls: () => new Set(),
@@ -156,6 +171,9 @@ beforeEach(() => {
     mocks.drinks = [];
     mocks.estimated = new Set();
     mocks.ironCow = false;
+    mocks.detailed = true;
+    mocks.drops = [];
+    mocks.crateEstimates = 0;
     profitCalculator._itemDetailMap = null;
     profitCalculator._actionDetailMap = null;
     profitCalculator._communityBuffMap = null;
@@ -333,8 +351,10 @@ describe('which input is named', () => {
 });
 
 describe('on a hovered tooltip', () => {
-    test('the line reaches the item tooltip through handleTooltip', async () => {
-        liveCase();
+    const NOTE = "Loses 50.6M a craft unless Artisan saves the Philosopher's Stone (11% of crafts)";
+
+    /** The tooltip after the real hover entry point, and every line on it that carries the note */
+    async function hover() {
         const popper = document.createElement('div');
         popper.className = 'MuiTooltip-popper';
         popper.innerHTML =
@@ -342,8 +362,75 @@ describe('on a hovered tooltip', () => {
             '<div class="ItemTooltipText_name__y"><span>Crushed Stone</span></div></div></div>';
         document.body.replaceChildren(popper);
         await tooltipPrices.handleTooltip(popper);
-        expect(popper.textContent).toContain(
-            "/dayLoses 50.6M a craft unless Artisan saves the Philosopher's Stone (11% of crafts)"
+        const notes = [...popper.querySelectorAll('div')].filter(
+            (div) => !div.children.length && div.textContent.startsWith('Loses ')
         );
+        return { text: popper.textContent, notes };
+    }
+
+    test('detailed view: once, right under the Profit line', async () => {
+        liveCase();
+        const { text, notes } = await hover();
+        expect(notes).toHaveLength(1);
+        expect(notes[0].textContent).toBe(NOTE);
+        expect(notes[0].previousElementSibling.textContent).toMatch(/^Profit: 4\.9M\/action/);
+        expect(text).toContain('/day' + NOTE);
+    });
+
+    test('compact view: once, small, right under Net', async () => {
+        liveCase();
+        mocks.detailed = false;
+        const { text, notes } = await hover();
+        expect(text).not.toContain('Profit: ');
+        expect(notes).toHaveLength(1);
+        expect(notes[0].textContent).toBe(NOTE);
+        expect(notes[0].previousElementSibling.textContent).toMatch(/^Net: /);
+        expect(notes[0].getAttribute('style')).toContain('font-size: 0.85em');
+        expect(notes[0].getAttribute('style')).toContain('#f00');
+    });
+
+    // The live case averages 4.9M a craft before any drop
+    describe.each([
+        ['detailed', true],
+        ['compact', false],
+    ])('%s view with an estimated bonus drop', (_name, detailed) => {
+        const drop = (hrid, revenuePerAction, extra = {}) => {
+            mocks.detailed = detailed;
+            mocks.items[hrid] = { name: 'Drop', ...extra };
+            mocks.books[hrid] = { ask: revenuePerAction, bid: revenuePerAction };
+            mocks.drops = [{ itemHrid: hrid, itemName: 'Drop', revenuePerAction, taxExempt: true }];
+        };
+
+        test('one too small to change the sign keeps the line', async () => {
+            liveCase();
+            drop('/items/essence', 1_000_000);
+            mocks.estimated.add('/items/essence');
+            expect((await hover()).notes).toHaveLength(1);
+        });
+
+        test('one the gain rests on drops the line', async () => {
+            liveCase();
+            mocks.books[OUT] = { ask: 1_830_000, bid: 1_734_000 };
+            drop('/items/essence', 10_000_000);
+            mocks.estimated.add('/items/essence');
+            const { text, notes } = await hover();
+            expect(text).toContain(detailed ? 'Profit: 6.8M/action' : 'Net: ');
+            expect(notes).toHaveLength(0);
+        });
+
+        test('the same drop at a real price keeps it', async () => {
+            liveCase();
+            mocks.books[OUT] = { ask: 1_830_000, bid: 1_734_000 };
+            drop('/items/essence', 10_000_000);
+            expect((await hover()).notes).toHaveLength(1);
+        });
+
+        test('a crate holding an estimated item counts the same way', async () => {
+            liveCase();
+            mocks.books[OUT] = { ask: 1_830_000, bid: 1_734_000 };
+            drop('/items/crate', 10_000_000, { isOpenable: true });
+            mocks.crateEstimates = 1;
+            expect((await hover()).notes).toHaveLength(0);
+        });
     });
 });
