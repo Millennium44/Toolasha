@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { buildLabyrinthUpdated } from '../../__fixtures__/wire/labyrinth.js';
@@ -909,7 +910,8 @@ const old = (() => {
     try {
         execFileSync('git', ['cat-file', '-e', `${OLD_BUILD}^{commit}`], { cwd: here, stdio: 'ignore' });
     } catch {
-        // A shallow clone (CI)
+        // A shallow clone. CI fetches the commit first (ci.yml): a run there is the proof main moves on
+        if (process.env.CI) throw new Error(`${OLD_BUILD} is not in this clone; ci.yml has to fetch it`);
         console.warn(
             `[labyrinth-run-ledger.summary] ${OLD_BUILD} is not in this clone: the old-build tests are skipped`
         );

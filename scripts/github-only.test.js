@@ -58,6 +58,13 @@ describe('missedBy', () => {
     });
 });
 
+it('ci.yml fetches the old build that a saved-data test reads from git', () => {
+    const test = readFileSync(resolve(ROOT, 'src/features/combat/labyrinth-run-ledger.summary.test.js'), 'utf8');
+    const build = /^const OLD_BUILD = '([0-9a-f]{40})';/m.exec(test)[1];
+    const ci = readFileSync(resolve(ROOT, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain(`run: git fetch --depth=1 origin ${build}`);
+});
+
 it('only ci.yml runs on the temporary branch of the gates (scripts/github-suite.sh)', () => {
     const dir = resolve(ROOT, '.github/workflows');
     const onPush = readdirSync(dir).flatMap((name) => {

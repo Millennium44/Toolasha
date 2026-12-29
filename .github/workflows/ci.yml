@@ -58,6 +58,10 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
+            - name: Fetch the old build a saved-data test runs
+              # labyrinth-run-ledger.summary.test.js reads it from git; the checkout holds only the newest commit
+              run: git fetch --depth=1 origin 877a81c42f87fe8f30274393fa1c7a4f7276d606
+
             - name: Run tests (part ${{ matrix.part }} of 4)
               # Every core: the config's half is for a PC that is also running the game
               run: npm test -- --shard=${{ matrix.part }}/4 --maxWorkers=100% --testTimeout=20000
