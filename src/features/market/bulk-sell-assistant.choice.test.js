@@ -189,7 +189,11 @@ async function press(name) {
     part(name).click();
     await wait();
 }
-const choose = (choice) => press(`choice-${choice}`);
+/** Its form replaced, and long enough for the main button to take a press again */
+const choose = async (choice) => {
+    await press(`choice-${choice}`);
+    await wait(700);
+};
 
 /** The game's order book for the step in hand, then the form it leads to */
 async function book(asks = [[100, 50]], bids = [[90, 1000]]) {
@@ -736,6 +740,7 @@ describe('choices made elsewhere, and other characters', () => {
         expect(world.opened).toEqual(['now']);
         document.body.querySelector('[class*="Modal_modalContainer"]').remove();
         bulkSell._stop('');
+        await wait();
         game.id = 'bob';
         await start();
         expect(world.opened).toEqual(['now', 'list']);

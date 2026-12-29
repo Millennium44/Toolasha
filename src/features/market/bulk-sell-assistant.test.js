@@ -224,6 +224,14 @@ beforeEach(() => {
     bulkSell._tabPrefLoaded = false;
 });
 
+/** The moment a changed main button takes no press is over, as it is for anyone who reads the strip first */
+const waitOutHold = () => {
+    // Drawn before too: a test that sets the state by hand has not shown it yet
+    bulkSell._render();
+    bulkSell._releaseMain();
+    bulkSell._render();
+};
+
 const queued = () => bulkSell.queue.map((entry) => entry.itemHrid);
 
 /** A held Enter clicks again on every repeat unless the keydown is prevented. @returns {boolean} */
@@ -1563,7 +1571,7 @@ describe('confirming from the strip', () => {
         bulkSell.state = 'awaiting_confirm';
         bulkSell._buildPanel();
         bulkSell._watchClose();
-        bulkSell._render();
+        waitOutHold();
     };
 
     // Confirm now lives in the primary slot, alongside Next and Bulk Sell —
@@ -1574,6 +1582,7 @@ describe('confirming from the strip', () => {
     const confirmBtn = () => bulkSell.chip.querySelector(`.${CHIP}-main`);
     /** The strip's main button, then the next task, where a market confirm is pressed */
     const pressMain = () => {
+        waitOutHold();
         confirmBtn().click();
         vi.advanceTimersByTime(0);
     };
@@ -1681,6 +1690,7 @@ describe('confirming from the strip', () => {
         reactClicks.calls = [];
         const modal = openModal();
         runAtStep0();
+        waitOutHold();
         const clicksAtRedraw = [];
         const render = bulkSell._render.bind(bulkSell);
         const spy = vi.spyOn(bulkSell, '_render').mockImplementation(() => {
@@ -1688,7 +1698,8 @@ describe('confirming from the strip', () => {
             render();
         });
 
-        pressMain();
+        confirmBtn().click();
+        vi.advanceTimersByTime(0);
         spy.mockRestore();
         expect(gameClicks).toBe(1);
         expect(reactClicks.calls).toHaveLength(1);
@@ -2314,6 +2325,7 @@ describe('confirming from the strip', () => {
             // The watch ends with nothing sold: Next arms and moves on
             vi.advanceTimersByTime(2000);
             expect(bulkSell._afterCloseWatch).toBeNull();
+            vi.advanceTimersByTime(600);
             expect(confirmBtn().disabled).toBe(false);
             pressMain();
             expect(bulkSell.index).toBe(1);
@@ -2743,7 +2755,7 @@ describe('confirming from the strip', () => {
         const vendorRun = () => {
             runAtStep0();
             bulkSell.decision = { insta: false, vendor: true, price: PRICE, reason: 'vendor' };
-            bulkSell._render();
+            waitOutHold();
             bulkSell._trackVendorArming();
             bulkSell._watchClose('[class*="Item_actionMenu"]');
         };
@@ -3814,6 +3826,7 @@ describe('the status bar and its Retry button', () => {
         shortcuts.calls.at(-1).resolve();
         await vi.advanceTimersByTimeAsync(0);
         expect(bulkSell.state).toBe('awaiting_confirm');
+        waitOutHold();
     };
 
     beforeEach(() => {
@@ -4194,6 +4207,7 @@ describe('the status bar and its Retry button', () => {
             expect(gameClicks).toBe(0);
 
             // And the sale is still the player's one press
+            waitOutHold();
             part('main').click();
             vi.advanceTimersByTime(0);
             expect(gameClicks).toBe(1);
@@ -4394,6 +4408,7 @@ describe('the status bar and its Retry button', () => {
                 expect(headline()).toContain('was not sold: the game did not answer');
                 expect(part('main').textContent).toContain('Sell again');
 
+                vi.advanceTimersByTime(600);
                 part('main').click();
                 expect(bulkSell.index).toBe(0);
                 expect(navigations).toEqual([GOLEM, GOLEM]);

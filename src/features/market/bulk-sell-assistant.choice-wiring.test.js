@@ -217,7 +217,11 @@ async function press(name) {
     part(name).click();
     await wait();
 }
-const choose = (choice) => press(`choice-${choice}`);
+/** Its form replaced, and long enough for the main button to take a press again */
+const choose = async (choice) => {
+    await press(`choice-${choice}`);
+    await wait(700);
+};
 
 /** The game's order book for the step in hand, as its event delivers it */
 async function book(asks = [[100, 50]], bids = [[90, 1000]]) {
@@ -329,7 +333,7 @@ describe('Clear reaches the step whatever it is doing', () => {
         part('choice-now').click();
         await vi.advanceTimersByTimeAsync(0);
         clearNow();
-        await wait();
+        await wait(1700);
         expect(pressed()).toBe('Auto');
         await press('main');
         expect(sold()).toEqual(['list']);

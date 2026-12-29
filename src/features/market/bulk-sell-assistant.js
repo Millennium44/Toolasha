@@ -578,6 +578,9 @@ function stripPrice(price) {
     return formatWithSeparator(whole);
 }
 
+/** What a press on an older listing is about: another listing, or other units or price of it, is another question */
+const askKey = (listing) => [listing?.id, listing?.units, listing?.items, listing?.price].join();
+
 /**
  * A fragment of the status line as a sentence: first letter up, a full stop on the end.
  * @param {string} text - A fragment such as a reason or a refusal
@@ -728,6 +731,8 @@ class BulkSellAssistant {
         /** Until when a press on the main button is taken for one meant for its last label */
         this._mainHeldUntil = 0;
         this._mainHoldTimer = null;
+        /** What a press on the main button did when the strip was last drawn (see `_noteMain`) */
+        this._mainDid = null;
         this._relistTimer = null;
         this._relistNoticeOff = null;
         this._leaveButton = null;
@@ -1899,6 +1904,7 @@ class BulkSellAssistant {
     }
 
     _render() {
+        this._noteMain();
         if (!this.chip) return;
         const status = this.chip.querySelector(`.${CHIP_ID}-status`);
         const tabSel = this.chip.querySelector(`.${CHIP_ID}-tab`);
@@ -1953,7 +1959,8 @@ class BulkSellAssistant {
         };
         // The primary slot enables or dims itself the same way in every
         // state, rather than each branch below repeating the three writes.
-        const setMainEnabled = (enabled, title) => {
+        const setMainEnabled = (wanted, title) => {
+            const enabled = wanted && !this._mainHeld();
             mainBtn.disabled = !enabled;
             mainBtn.style.opacity = enabled ? '1' : '0.5';
             mainBtn.style.cursor = enabled ? 'pointer' : 'default';
@@ -1997,7 +2004,7 @@ class BulkSellAssistant {
         } else if (this.state === 'relisting') {
             const { label, title } = this._relistButton();
             setMain(label, { passing: true });
-            setMainEnabled(this._relistOpen() && !this._mainHeld(), title);
+            setMainEnabled(this._relistOpen(), title);
             show(skipBtn, true);
             skipBtn.title = 'Leave this item as it is and move on';
         } else if (this.state === 'awaiting_confirm') {
@@ -2008,8 +2015,6 @@ class BulkSellAssistant {
             // vendor step) shows exactly what this step queued.
             if (this._confirmSent()) {
                 setMainEnabled(false, 'Already confirmed — waiting for the game to close the modal or menu');
-            } else if (this._mainHeld()) {
-                setMainEnabled(false, 'The form has just opened');
             } else if (d?.vendor) {
                 setMainEnabled(
                     true,
@@ -3664,7 +3669,7 @@ class BulkSellAssistant {
      */
     _onMainClick() {
         // A double press meant for the button's last label is not one for this one
-        if ((this.state === 'relisting' || this.state === 'awaiting_confirm') && this._mainHeld()) return;
+        if (this._mainHeld()) return;
         // The flag is cleared only where the click is consumed: an ignored click
         // (a double-click's second press while `preparing`) must not erase the
         // navigation the first press already made, or a book that then fails
@@ -4314,8 +4319,6 @@ class BulkSellAssistant {
         open.then(() => {
             if (isStale() || this.state !== 'preparing') return;
             this.state = 'awaiting_confirm';
-            // The press that led here may have been a double one
-            if (asked) this._holdMain();
             this._render();
             this._watchClose();
         }).catch(() => {
@@ -4412,6 +4415,38 @@ class BulkSellAssistant {
         return this._canceledHere().some((entry) => entry.stage !== 'unanswered');
     }
 
+    /**
+     * What a press on the main button does now.
+     * @returns {string} Empty while it does nothing
+     */
+    _mainDoes() {
+        if (this.state === 'relisting') {
+            const { phase, listing } = this._relist;
+            return this._relistOpen() ? `${phase}:${this.index}:${askKey(listing)}` : '';
+        }
+        if (this.state === 'awaiting_confirm') {
+            const { vendor, insta } = this.decision || {};
+            return `confirm:${this.index}:${vendor ? 'vendor' : insta ? 'now' : 'list'}`;
+        }
+        if (this.state === 'awaiting_next') {
+            if (this._afterCloseWatch) return '';
+            return `${this._sellAgain > 0 ? 'again' : 'next'}:${this.index}`;
+        }
+        return this.state === 'preparing' || this._building ? '' : 'start';
+    }
+
+    /**
+     * Hold the main button whenever what it does has changed or it has come alive, so a double press is never taken
+     * for the next thing. Run by every draw, so it holds whichever way the step came to it.
+     */
+    _noteMain() {
+        const does = this._mainDoes();
+        if (does === this._mainDid) return;
+        const first = this._mainDid === null;
+        this._mainDid = does;
+        if (does && !first) this._holdMain();
+    }
+
     /** Hold the main button for a moment: what it does has just changed under the player's finger */
     _holdMain() {
         this._releaseMain();
@@ -4441,16 +4476,11 @@ class BulkSellAssistant {
      * Put the step on something the player has to press for.
      * @param {Object} next - The new `_relist`
      * @param {Object|null} book - The order book it was decided on
-     * @param {Object|null} before - What was asked until now; the same question keeps its button live
+     * @param {Object|null} before - What was asked until now; the same question keeps its note
      */
     _enterRelist(next, book, before) {
         const { listing } = next;
-        const same =
-            before?.phase === next.phase &&
-            before.listing?.id === listing?.id &&
-            before.listing?.units === listing?.units &&
-            before.listing?.items === listing?.items &&
-            before.listing?.price === listing?.price;
+        const same = before?.phase === next.phase && askKey(before.listing) === askKey(listing);
         this._relist = {
             characterId: dataManager.getCurrentCharacterId?.(),
             baseline: this._rawLiveCount(),
@@ -4460,7 +4490,6 @@ class BulkSellAssistant {
         this._book = book;
         this.decision = null;
         this.state = 'relisting';
-        if (!same) this._holdMain();
         this._render();
     }
 
@@ -5788,6 +5817,8 @@ class BulkSellAssistant {
         noteTeardown(this);
         this._tellCanceled();
         this._stop('');
+        this._releaseMain();
+        this._mainDid = null;
         if (this.watcher) {
             this.watcher();
             this.watcher = null;
