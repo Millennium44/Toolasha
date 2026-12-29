@@ -735,6 +735,10 @@ class BulkSellAssistant {
         this._mainHoldTimer = null;
         /** What a press on the main button did when the strip was last drawn (see `_noteMain`) */
         this._mainDid = null;
+        /** The last thing it did, whatever dead moments came since */
+        this._mainDidLast = '';
+        /** Until when no button of the strip takes a press: what stands under the finger may have changed */
+        this._stripHeldUntil = 0;
         this._relistTimer = null;
         this._relistNoticeOff = null;
         this._leaveButton = null;
@@ -1287,6 +1291,15 @@ class BulkSellAssistant {
         });
         const chip = widget.element;
         this.panelWidget = widget;
+        chip.addEventListener(
+            'click',
+            (event) => {
+                if (Date.now() >= this._stripHeldUntil) return;
+                event.stopPropagation();
+                event.preventDefault();
+            },
+            true
+        );
 
         const tabSel = document.createElement('select');
         tabSel.className = `${CHIP_ID}-tab`;
@@ -1470,6 +1483,8 @@ class BulkSellAssistant {
 
         // On a phone the buttons alone fill the strip and the status line, which gives up its width to
         // them, was left a sliver. Narrow, it takes a row of its own and wraps, so the headline is read whole.
+        // The main button gets the first row to itself there: under a text that wraps, or beside buttons that go to
+        // the next line as its label grows, it moved and left Stop where it had been.
         const statusDesktopCss =
             'flex:1 1 220px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
         const lineCss = 'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; ';
@@ -1479,6 +1494,7 @@ class BulkSellAssistant {
             const narrow = window.innerWidth <= NARROW_SCREEN_PX;
             if (narrow === (widget.status.dataset.narrow === 'true')) return;
             widget.status.dataset.narrow = String(narrow);
+            Object.assign(widget.main.style, { order: narrow ? '-1' : '', flex: narrow ? '1 0 100%' : '' });
             widget.status.style.cssText = narrow
                 ? 'flex:1 1 100%; min-width:0; white-space:normal; overflow-wrap:anywhere;'
                 : statusDesktopCss;
@@ -1927,7 +1943,9 @@ class BulkSellAssistant {
         const detailBox = this.chip.querySelector(`.${CHIP_ID}-detail`);
         const moreBtn = this.chip.querySelector(`.${CHIP_ID}-more`);
         const setMain = (label, options) => {
-            if (this.panelWidget?.setMainLabel) this.panelWidget.setMainLabel(label, options);
+            // Through a run the button keeps the width an offer gave it, so nothing else moves to where it was
+            const keep = this.state !== 'idle' && this.state !== 'done';
+            if (this.panelWidget?.setMainLabel) this.panelWidget.setMainLabel(label, { ...options, keep });
             else mainBtn.textContent = label;
         };
         // The headline in the row; what it lacks underneath when there is any, folded out by the toggle (or
@@ -4491,6 +4509,11 @@ class BulkSellAssistant {
         const first = this._mainDid === null;
         this._mainDid = does;
         if (does && !first) this._holdMain();
+        // A question about an older listing and its answer change what is on the strip, so no other button takes a
+        // press then either: a second tap must never land on Stop
+        const asks = [does, this._mainDidLast].some((what) => /^(cancel|collect|price):/.test(what));
+        if (asks && (does || this.state === 'preparing')) this._stripHeldUntil = Date.now() + RELIST_DEAD_MS;
+        if (does) this._mainDidLast = does;
     }
 
     /** Hold the main button for a moment: what it does has just changed under the player's finger */
@@ -5924,6 +5947,8 @@ class BulkSellAssistant {
         this._stop('');
         this._releaseMain();
         this._mainDid = null;
+        this._mainDidLast = '';
+        this._stripHeldUntil = 0;
         if (this.watcher) {
             this.watcher();
             this.watcher = null;

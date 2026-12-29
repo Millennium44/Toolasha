@@ -1313,6 +1313,83 @@ describe('a press meant for what the button did before', () => {
     });
 });
 
+describe('the strip when the offer turns into the form', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('on a phone keeps the main button on a row of its own at the top, whatever it says', async () => {
+        vi.stubGlobal('innerWidth', 412);
+        bulkSell._buildPanel();
+        const place = () => {
+            const { order, flex } = part('main').style;
+            return { order, flex };
+        };
+        await open();
+        const offered = place();
+        expect(Number(offered.order)).toBeLessThan(0);
+        expect(offered.flex).toBe('1 0 100%');
+        // Every other control of the row comes after it
+        for (const other of part('main').parentElement.children) {
+            if (other !== part('main')) expect(Number(other.style.order || 0)).toBeGreaterThan(Number(offered.order));
+        }
+        await press('leave');
+        expect(headline()).toContain('List 60× Cheese');
+        expect(place()).toEqual(offered);
+        vi.stubGlobal('innerWidth', 1200);
+        window.dispatchEvent(new Event('resize'));
+        expect(place()).toEqual({ order: '', flex: '' });
+    });
+
+    test('keeps the main button as wide as the offer made it until the run is over', async () => {
+        const places = () => [...part('main').children].map((span) => span.dataset.label);
+        await open();
+        expect(places()).toContain(OFFER);
+        await press('leave');
+        expect(label()).toBe('✔ Confirm');
+        expect(places()).toContain(OFFER);
+        await press('stop');
+        expect(places()).not.toContain(OFFER);
+    });
+
+    test('takes no press on any button for a moment', async () => {
+        await open();
+        part('leave').click();
+        for (let tick = 0; tick < 200 && bulkSell.state !== 'awaiting_confirm'; tick++) await wait(10);
+        await wait(100);
+        for (const name of ['stop', 'skip', 'retry', 'choice-now']) part(name).click();
+        await wait(50);
+        expect(bulkSell.state).toBe('awaiting_confirm');
+        expect(headline()).toContain('List 60× Cheese');
+        await wait();
+        await press('stop');
+        expect(bulkSell.state).toBe('idle');
+    });
+
+    test('takes no press as the offer comes up, nor as its prices are asked for', async () => {
+        await press('main');
+        sendBook(UNDERCUT);
+        await wait(100);
+        part('stop').click();
+        expect(label()).toBe(OFFER);
+        await wait();
+        await cancelOld(115);
+        await wait(3000);
+        expect(label()).toBe('▶ Check price');
+        part('main').click();
+        await wait(50);
+        part('stop').click();
+        expect(bulkSell.state).toBe('preparing');
+    });
+
+    test('takes a press on Stop at once where nothing about an older listing changed', async () => {
+        game.listings = [];
+        await press('main');
+        sendBook([[129000, 5]]);
+        for (let tick = 0; tick < 200 && bulkSell.state !== 'awaiting_confirm'; tick++) await wait(10);
+        part('stop').click();
+        expect(bulkSell.state).toBe('idle');
+    });
+});
+
 describe('leaving the old listing', () => {
     test('with Leave it posts the new units and sends no cancel', async () => {
         await open();
