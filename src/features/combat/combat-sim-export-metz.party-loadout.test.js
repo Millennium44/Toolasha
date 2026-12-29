@@ -21,7 +21,10 @@ vi.mock('../../core/storage.js', () => ({
 }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
 vi.mock('../../utils/profile-command.js', () => ({ getGameCore: () => null }));
-vi.mock('./combat-sim-loadouts-metz.js', () => ({ getMetzLoadouts: vi.fn(() => []) }));
+vi.mock('./combat-sim-loadouts-metz.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getMetzLoadouts: vi.fn(() => []),
+}));
 
 const { constructMetzTeamExport } = await import('./combat-sim-export-metz.js');
 const { GM_PARTY_LOADOUTS_KEY } = await import('./combat-sim-party-loadouts-metz.js');

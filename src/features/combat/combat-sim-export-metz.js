@@ -5,8 +5,9 @@
  *
  * Also sent, each only where the game has delivered it, under the names Metz's importer reads
  * (`server/zoneImport.mjs` on the site): `totalLevel`; `skilling.enhancing` with `shrines` and
- * `communityBuffs` as levels and `drinks` as item hrids; and `testServer.loginTalismans`, the
- * character's own combat talismans.
+ * `communityBuffs` as levels and `drinks` as item hrids; `testServer.loginTalismans`, the
+ * character's own combat talismans; `skillExperience`, each combat skill's total XP; `hasMooPass`; and
+ * `loadouts[].groupCombat`, the loadout fought with in a party.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -25,7 +26,7 @@ import {
     sharedProfileWarning,
 } from '../../utils/shared-profile-status.js';
 import { gmGetValue } from '../../utils/gm-traffic.js';
-import { getMetzLoadouts } from './combat-sim-loadouts-metz.js';
+import { buildMetzLoadouts, getMetzLoadouts, markGroupLoadout } from './combat-sim-loadouts-metz.js';
 import { getPartyLoadout } from './combat-sim-party-loadouts-metz.js';
 import { COMBAT_TALISMAN_TYPE } from '../../utils/talisman-bonuses.js';
 
@@ -68,6 +69,8 @@ const SKILL_HRIDS = [
     'ranged',
     'magic',
 ].map((name) => `/skills/${name}`);
+// The combat skills, under the names the importer's `skillExperience` reader takes
+const EXPERIENCE_SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
 const COMBAT_CHARM_HRID = /_(attack|defense|intelligence|stamina|magic|ranged|melee)_charm$/;
 
 function sameCharacterId(left, right) {
@@ -137,6 +140,34 @@ function buildTotalLevel(skills) {
 }
 
 /**
+ * Each combat skill's total XP. A skill with no reading is left out, since the importer would take a
+ * null or an empty string as 0.
+ * @param {Array<Object>|undefined} skills - characterSkills-shaped array
+ * @returns {Object<string, number>|null}
+ */
+function buildSkillExperience(skills) {
+    const out = {};
+    for (const name of EXPERIENCE_SKILLS) {
+        const experience = (skills || []).find((skill) => skill?.skillHrid === `/skills/${name}`)?.experience;
+        if (Number.isFinite(experience) && experience > 0) out[name] = experience;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * The loadout a party slot names, or null: not in a party, none selected (0), or the slot map does not
+ * say (the game empties it for a whole dungeon).
+ */
+function partySlotLoadoutId(characterObj, characterId) {
+    const partyInfo = characterObj?.partyInfo;
+    if (partyInfo?.party?.status === 'disbanded') return null;
+    const slot = Object.values(partyInfo?.partySlotMap || {}).find((entry) =>
+        sameCharacterId(entry?.characterID, characterId)
+    );
+    return slot?.characterLoadoutID || null;
+}
+
+/**
  * Skilling shrine levels. An empty map is not a reading (as in the combat export), so it gives nothing; a
  * map with rows and no row for a shrine says that shrine is at level 0. Both keys go together, since
  * Metz reads a missing one as 0.
@@ -195,14 +226,17 @@ function buildSelfEnhancing(characterObj, live) {
 }
 
 /**
- * A teammate's `skilling.enhancing`: only the shrine levels their own profile carries.
+ * A teammate's `skilling.enhancing`: the shrine levels their own profile carries, and the community
+ * buffs, which are the same for everyone on the server.
  * @param {Object} profile - A `profile_list` entry
- * @returns {{shrines: {tempo: number, scholar: number}}|null}
+ * @param {Object|null} communityBuffs - From buildCommunityBuffs
+ * @returns {Object|null}
  */
-function buildTeammateEnhancing(profile) {
+function buildTeammateEnhancing(profile, communityBuffs) {
     const own = profile.profile?.characterGuildBuffMap;
     const shrines = buildSkillingShrines(own && Object.keys(own).length > 0 ? own : profile.profile?.guildBuffLevelMap);
-    return shrines ? { shrines } : null;
+    const block = { ...(shrines && { shrines }), ...(communityBuffs && { communityBuffs }) };
+    return Object.keys(block).length > 0 ? block : null;
 }
 
 /**
@@ -392,6 +426,7 @@ function metzTalismanBlock(worn, owned = []) {
 
 function toMetzCharacter(name, source, extra = {}) {
     const { hasMooPass, skills, speedGear, owned, enhancing, ownedTalismans } = extra;
+    const skillExperience = buildSkillExperience(skills);
     const { equipment, skilling } = buildSkillingBlock({
         skills,
         equipment: source.player.equipment,
@@ -405,6 +440,7 @@ function toMetzCharacter(name, source, extra = {}) {
         player: { ...playerWithoutTalismans, equipment },
         ...metzTalismanBlock(slottedTalismans, ownedTalismans),
         ...(totalLevel && { totalLevel }),
+        ...(skillExperience && { skillExperience }),
         abilities: dropBlankSlots(source.abilities, 'abilityHrid'),
         triggerMap: source.triggerMap,
         houseRooms: source.houseRooms,
@@ -470,11 +506,73 @@ function buildSelfMetzCharacter(characterObj, clientObj) {
         }),
     });
 
-    // Saved combat loadouts, for Metz's loadout picker. Self-only: a shared profile never carries them.
-    const loadouts = getMetzLoadouts(characterObj.character?.id);
+    // Saved combat loadouts, for Metz's loadout picker
+    const loadouts = markGroupLoadout(
+        getMetzLoadouts(characterObj.character?.id),
+        partySlotLoadoutId(characterObj, characterObj.character?.id),
+        {
+            characterLoadoutMap: characterObj.characterLoadoutMap,
+            items: inventoryItems,
+            abilities: characterObj.characterAbilities,
+            itemDetailMap,
+        }
+    );
     if (loadouts.length) {
         character.loadouts = loadouts;
     }
+    return character;
+}
+
+/**
+ * The View Loadout a teammate is exported in, as their one saved loadout, marked as the group one.
+ * @param {Object} source - `constructPartyPlayer`'s result for the member wearing `loadout`
+ * @param {Object} loadout - The stored View Loadout
+ * @returns {Array<Object>}
+ */
+function viewedGroupLoadouts(source, loadout) {
+    const abilities = loadout.equippedAbilities || [];
+    return buildMetzLoadouts(
+        [
+            {
+                id: 'group-combat',
+                name: 'View Loadout',
+                actionTypeHrid: '/action_types/combat',
+                equipment: source.player.equipment,
+                abilities: abilities.map((ability) => ({ ...ability, slot: ability.slotNumber })),
+                food: source.food?.['/action_types/combat'],
+                drinks: source.drinks?.['/action_types/combat'],
+                abilityCombatTriggersMap: loadout.abilityCombatTriggersMap,
+                consumableCombatTriggersMap: loadout.consumableCombatTriggersMap,
+                talismans: source.player.slottedTalismans,
+            },
+        ],
+        Object.fromEntries(abilities.map((ability) => [ability.abilityHrid, ability.level]))
+    ).map((entry) => ({ ...entry, groupCombat: true }));
+}
+
+/**
+ * A party member or a viewed player in Metz's shape, from their profile, or from a View Loadout over it.
+ * @param {Object} profile - Their `profile_list` entry
+ * @param {{loadout?: Object|null, markLoadout?: boolean, clientObj: Object, battleObj: Object|null,
+ *   communityBuffs: Object|null}} options
+ */
+function buildTeammateMetzCharacter(profile, options) {
+    const { loadout = null, markLoadout = false, clientObj, battleObj, communityBuffs } = options;
+    const worn = loadout ? wearLoadout(profile, loadout) : { profile, battle: battleObj };
+    const source = constructPartyPlayer(worn.profile, clientObj, worn.battle);
+    const mooPass = profile.profile?.sharableCharacter?.hasMooPass;
+    const character = toMetzCharacter(profile.characterName, source, {
+        hasMooPass: typeof mooPass === 'boolean' ? mooPass : undefined,
+        skills: profile.profile?.characterSkills,
+        enhancing: buildTeammateEnhancing(profile, communityBuffs),
+        speedGear: buildSpeedGear(
+            Object.values(worn.profile.profile?.wearableItemMap || {}),
+            [],
+            clientObj?.itemDetailMap
+        ),
+    });
+    const loadouts = loadout && markLoadout ? viewedGroupLoadouts(source, loadout) : [];
+    if (loadouts.length) character.loadouts = loadouts;
     return character;
 }
 
@@ -598,6 +696,7 @@ function wearLoadout(profile, loadout) {
             profile: {
                 ...profile.profile,
                 wearableItemMap: loadout.wearableItemMap || {},
+                combatConsumables: loadout.combatConsumables || [],
                 equippedAbilities: [...(loadout.equippedAbilities || [])].sort((a, b) => slotOf(a) - slotOf(b)),
                 abilityCombatTriggersMap: loadout.abilityCombatTriggersMap || {},
                 consumableCombatTriggersMap: loadout.consumableCombatTriggersMap || {},
@@ -660,20 +759,20 @@ export async function constructMetzTeamExport(
     const self = buildSelfMetzCharacter(characterObj, clientObj);
     const team = [selfLoadoutOverride ? applyLoadoutOverrideToMetzCharacter(self, selfLoadoutOverride) : self];
 
+    const communityBuffs = buildCommunityBuffs(characterObj.communityBuffs, isLiveCharacter(characterObj));
     const members = describePartyProfiles(characterObj, profileList, Date.now(), { sharedLoadouts: true });
-    for (const { name, profile, loadout, warning } of members) {
+    for (const { characterId, name, profile, loadout, loadoutSlotId, warning } of members) {
         if (Array.isArray(warnings) && warning) warnings.push({ name, ...warning });
         if (!profile) continue;
-        const worn = loadout ? wearLoadout(profile, loadout) : { profile, battle: battleObj };
+        // A slot naming another loadout now means they changed their selection since it was viewed
+        const slotId = partySlotLoadoutId(characterObj, characterId);
         team.push(
-            toMetzCharacter(profile.characterName, constructPartyPlayer(worn.profile, clientObj, worn.battle), {
-                skills: profile.profile?.characterSkills,
-                enhancing: buildTeammateEnhancing(profile),
-                speedGear: buildSpeedGear(
-                    Object.values(worn.profile.profile?.wearableItemMap || {}),
-                    [],
-                    clientObj?.itemDetailMap
-                ),
+            buildTeammateMetzCharacter(profile, {
+                loadout,
+                markLoadout: !slotId || !loadoutSlotId || sameCharacterId(slotId, loadoutSlotId),
+                clientObj,
+                battleObj,
+                communityBuffs,
             })
         );
     }
@@ -689,14 +788,10 @@ export async function constructMetzCharacterExport(externalProfileId = null) {
     if (externalProfileId && !sameCharacterId(externalProfileId, characterObj.character?.id)) {
         const profile = (await getProfileList()).find((entry) => sameCharacterId(entry.characterID, externalProfileId));
         if (!profile) return null;
-        return toMetzCharacter(profile.characterName, constructPartyPlayer(profile, clientObj, getBattleData()), {
-            skills: profile.profile?.characterSkills,
-            enhancing: buildTeammateEnhancing(profile),
-            speedGear: buildSpeedGear(
-                Object.values(profile.profile?.wearableItemMap || {}),
-                [],
-                clientObj?.itemDetailMap
-            ),
+        return buildTeammateMetzCharacter(profile, {
+            clientObj,
+            battleObj: getBattleData(),
+            communityBuffs: buildCommunityBuffs(characterObj.communityBuffs, isLiveCharacter(characterObj)),
         });
     }
     return buildSelfMetzCharacter(characterObj, clientObj);
@@ -705,7 +800,8 @@ export async function constructMetzCharacterExport(externalProfileId = null) {
 /**
  * Apply a saved combat loadout without overwriting tools learned from live equipment. `talismans` are the
  * loadout's own: the ones worn now never stay on, since they belong to the belt worn now. The owned list is
- * the character's, so it stays.
+ * the character's, so it stays. A `groupCombat` mark is dropped, or the site would put that loadout on over
+ * the one chosen here.
  */
 export function applyLoadoutOverrideToMetzCharacter(
     character,
@@ -726,6 +822,13 @@ export function applyLoadoutOverrideToMetzCharacter(
             : null;
     return {
         ...characterWithoutOwned,
+        ...(character.loadouts && {
+            loadouts: character.loadouts.map((loadout) => {
+                const unmarked = { ...loadout };
+                delete unmarked.groupCombat;
+                return unmarked;
+            }),
+        }),
         player: { ...character.player, equipment: strippedEquipment },
         ...metzTalismanBlock(talismans, previousTalismans?.loginTalismans?.characterTalismans),
         abilities: filledAbilities,

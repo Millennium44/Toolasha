@@ -155,6 +155,10 @@ The left profit figure now assumes you list what you sell and buy with your own 
 
 View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
 
+### The Metz export sends more of your party
+
+Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party slot uses now come through to the Metz simulator. The Shykai export reads teammates' food and drinks from their profile too.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch

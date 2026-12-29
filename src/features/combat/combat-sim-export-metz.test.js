@@ -51,7 +51,8 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 
-vi.mock('./combat-sim-loadouts-metz.js', () => ({
+vi.mock('./combat-sim-loadouts-metz.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     getMetzLoadouts: vi.fn(() => mocks.loadouts),
 }));
 
@@ -1167,7 +1168,7 @@ describe('Metz export - total level, enhancing setup and owned talismans', () =>
         });
     });
 
-    test('a teammate gets their own shrines only, never your buffs, drinks or talismans', async () => {
+    test('a teammate gets their own shrines and the server community buffs, never your drinks or talismans', async () => {
         mocks.liveDrinkSlots = liveDrinks();
         mocks.characterData = baseCharacter({
             partyInfo: { partySlotMap: { a: { characterID: 'party-1' } } },
@@ -1184,7 +1185,10 @@ describe('Metz export - total level, enhancing setup and owned talismans', () =>
 
         const [, teammate] = await constructMetzTeamExport('self-1');
 
-        expect(teammate.skilling.enhancing).toEqual({ shrines: { tempo: 0, scholar: 6 } });
+        expect(teammate.skilling.enhancing).toEqual({
+            shrines: { tempo: 0, scholar: 6 },
+            communityBuffs: { enhancingSpeed: 0, experience: 9 },
+        });
         expect(teammate.totalLevel).toBe(170);
         expect(teammate).not.toHaveProperty('testServer');
     });
