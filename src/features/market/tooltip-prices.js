@@ -264,6 +264,17 @@ function craftSellingTitle() {
 }
 
 /**
+ * What buyers pay on a gray "Instead of selling" line. The line has to fit one row, so it rounds to one decimal and
+ * the hover gives the closer figure.
+ * @param {number|null} buyersPay
+ * @param {number} [decimals=1]
+ * @returns {string}
+ */
+function offersText(buyersPay, decimals = 1) {
+    return buyersPay > 0 ? `buyers pay ${formatKMB(buyersPay, decimals)}` : 'no buy offers';
+}
+
+/**
  * Units of an input per finished item, which Artisan and a recipe that makes several a craft leave fractional: one
  * gem crushed into 15 is 0.0667 a piece, not "0".
  * @param {number} units
@@ -1835,12 +1846,12 @@ class TooltipPrices {
             const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
             if (route.backed === false) {
                 // Gray and after the rest: the outputs sell far above what anyone offers for them
-                const buyers = route.buyersPay > 0 ? `buyers pay ${formatKMB(route.buyersPay, 2)}` : 'no buy offers';
                 const why =
+                    `The figure is at the asking price: ${offersText(route.buyersPay, 2)}. ` +
                     `Buy offers for the outputs reach under ${MIN_BUYER_PERCENT}% of their value at your sell price. ` +
                     "Buyers pay: what one unit's outputs bring at the best buy offers, before tax.";
                 html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover} · ${escapeAttribute(why)}">`;
-                html += `• ${label}: ${atLeast}+${formatKMB(route.margin)}/unit at the asking price, ${buyers}</div>`;
+                html += `• ${label}: ${atLeast}+${formatKMB(route.margin)}/unit listed, ${offersText(route.buyersPay)}</div>`;
                 continue;
             }
             html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
@@ -1963,9 +1974,10 @@ class TooltipPrices {
             const hover = escapeAttribute(`${craftSellingTitle()}\n${parts.join(' · ')}`);
             if (route.backed === false) {
                 // Gray and after the rest: the figure is at an asking price that buy offers come nowhere near
-                const buyers = route.buyersPay > 0 ? `buyers pay ${formatKMB(route.buyersPay, 2)}` : 'no buy offers';
-                html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover}">`;
-                html += `• Craft ${product}: +${formatKMB(route.margin)}/unit at the asking price, ${buyers}</div>`;
+                const why = `+${formatKMB(route.margin)}/unit at the asking price, ${offersText(route.buyersPay, 2)}${route.buyersPay > 0 ? ' per item' : ''}`;
+                html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover} · ${escapeAttribute(why)}">`;
+                // The product's name takes the room, so the unit and the asking price are in the hover
+                html += `• Craft ${product}: +${formatKMB(route.margin)}, ${offersText(route.buyersPay)}</div>`;
                 continue;
             }
             const bold = (text) =>

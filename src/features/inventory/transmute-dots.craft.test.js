@@ -857,12 +857,13 @@ describe('a sale at the asking price needs real buyers', () => {
         const lines = await hover();
         expect(lines.map((l) => l.text)).toEqual([
             expect.stringMatching(/^• Craft Reforging Orb: \+[\d.]+M\/unit \(/),
-            expect.stringMatching(/^• Craft Mutation Orb: \+[\d.]+M\/unit at the asking price, buyers pay 5\.26M$/),
-            expect.stringMatching(/^• Craft Exchange Orb: \+[\d.]+M\/unit at the asking price, buyers pay 100\.40M$/),
+            expect.stringMatching(/^• Craft Mutation Orb: \+[\d.]+M, buyers pay 5\.3M$/),
+            expect.stringMatching(/^• Craft Exchange Orb: \+[\d.]+M, buyers pay 100\.4M$/),
         ]);
         expect(lines[0].color).not.toBe(GRAY);
         expect(lines.slice(1).map((l) => l.color)).toEqual([GRAY, GRAY]);
         expect(lines[1].title).toContain('under 70% of the asking price');
+        expect(lines[1].title).toMatch(/\+[\d.]+M\/unit at the asking price, buyers pay 5\.26M per item$/);
     });
 
     test('the Change Rune case: both routes unbacked, no dot, both still listed', async () => {
@@ -916,7 +917,10 @@ describe('a sale at the asking price needs real buyers', () => {
         expect(Boolean(dotOf(rune))).toBe(backed);
         const [row] = await hover();
         expect(row.color === GRAY).toBe(!backed);
-        if (bid === null) expect(row.text).toMatch(/at the asking price, no buy offers$/);
+        if (bid === null) {
+            expect(row.text).toMatch(/^• Craft Mutation Orb: \+[\d.]+M, no buy offers$/);
+            expect(row.title).toMatch(/at the asking price, no buy offers$/);
+        }
     });
 
     test('no sell offer: no route when selling by listing, a backed one when selling into buy offers', async () => {
