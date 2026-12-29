@@ -139,6 +139,15 @@ const COST_FIELDS = [
     ['minCost', 'Min cost', 'min-cost'],
 ];
 
+/** How far a pointer may move between down and up and still be a press, not a drag or a scroll */
+const PRESS_SLOP = 8;
+
+/**
+ * Presses that are not "outside" the window: other Toolasha windows, menus and popups (the Enhancing Calculator opened
+ * from here among them), toasts, game tooltips and the button that opens this window
+ */
+const NOT_OUTSIDE = `[data-toolasha-surface], #toolasha-toasts, .MuiTooltip-popper, .${OPEN_BUTTON_CLASS}`;
+
 /** Why the filters that are kept cannot be changed yet */
 const FILTERS_UNREAD = 'The saved filters have not been read, so they cannot be changed yet';
 
@@ -257,6 +266,8 @@ class CraftEnhanceBoard {
                 if (this.panel?.panel?.querySelector('[data-ce-table]')) this.redraw();
             },
         });
+        /** Removes the outside-press listeners */
+        this.unwatchPresses = null;
         /** Which table is shown */
         this.view = 'craft';
         this.decompose = new EnhanceDecomposeView({
@@ -316,7 +327,9 @@ class CraftEnhanceBoard {
             size: { width: 1100, height: 560 },
             refreshMs: 10 * 60_000,
             draw: (body) => this.draw(body),
+            header: (slot) => slot.appendChild(this.drawPin()),
         });
+        this.unwatchPresses = this.watchOutsidePresses();
 
         this.unregisterTitleObserver = domObserver.onClass(
             'CraftEnhance-Title',
@@ -352,6 +365,8 @@ class CraftEnhanceBoard {
             this.unregisterTitleObserver = null;
             this.offShareChange?.();
             this.offShareChange = null;
+            this.unwatchPresses?.();
+            this.unwatchPresses = null;
             document.querySelectorAll(`.${OPEN_BUTTON_CLASS}`).forEach((button) => button.remove());
             this.panel?.destroy();
         } catch (error) {
@@ -375,6 +390,72 @@ class CraftEnhanceBoard {
             clearCraftEnhanceCache();
             this.initialized = false;
         }
+    }
+
+    /** @returns {HTMLButtonElement} The title bar's pin */
+    drawPin() {
+        const pinned = this.prefs.pinned();
+        const pin = element('button', '', '📌');
+        pin.type = 'button';
+        pin.disabled = !this.prefs.canPin();
+        pin.style.cssText =
+            'background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; padding: 0 4px; ' +
+            'font-size: 13px; min-height: 26px; min-width: 28px;';
+        pin.style.opacity = pinned ? '1' : '0.45';
+        if (pinned) pin.style.borderColor = 'currentColor';
+        pin.setAttribute('aria-pressed', String(pinned));
+        pin.setAttribute('aria-label', 'Keep the window open');
+        pin.setAttribute('data-ce-pin', 'true');
+        pin.title = pin.disabled
+            ? 'The saved pin has not been read yet'
+            : pinned
+              ? 'Pinned: the window stays open until you close it'
+              : 'A press outside closes the window. Press to keep it open.';
+        pin.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (this.prefs.setPinned(!this.prefs.pinned())) this.panel?.render();
+        });
+        return pin;
+    }
+
+    /**
+     * Close the window on a press outside it, unless it is pinned or folded. A press is a pointer that went down and up
+     * outside without moving: a drag that began inside, and a touch scroll, close nothing. The press is left alone, so it
+     * still does its thing in the game. The press that opened the window began while it was not there, so it is no press.
+     *
+     * @returns {Function} Stop watching
+     */
+    watchOutsidePresses() {
+        let press = null;
+        const closes = () =>
+            Boolean(this.panel?.isOpen()) && !this.panel.isMinimized() && this.prefs.canPin() && !this.prefs.pinned();
+        const outside = (target) =>
+            target instanceof Element && !this.panel.panel.contains(target) && !target.closest(NOT_OUTSIDE);
+        const listeners = {
+            pointerdown: (event) => {
+                press = null;
+                if (event.button !== 0 || !closes() || !outside(event.target)) return;
+                press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            },
+            pointerup: (event) => {
+                const from = press;
+                press = null;
+                if (!from || event.pointerId !== from.id || !closes() || !outside(event.target)) return;
+                if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > PRESS_SLOP) return;
+                this.panel.hide();
+            },
+            // The browser took the pointer for a scroll
+            pointercancel: () => {
+                press = null;
+            },
+        };
+        // Capture: a game handler that stops the event cannot keep the window from hearing it
+        for (const [type, listener] of Object.entries(listeners)) document.addEventListener(type, listener, true);
+        return () => {
+            for (const [type, listener] of Object.entries(listeners)) {
+                document.removeEventListener(type, listener, true);
+            }
+        };
     }
 
     /**
@@ -436,7 +517,7 @@ class CraftEnhanceBoard {
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
     async retryPrefs() {
-        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter()) return;
+        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter() && this.prefs.canPin()) return;
         const generation = this.generation;
         await this.prefs.load();
         // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
@@ -674,6 +755,8 @@ class CraftEnhanceBoard {
             );
             again?.focus({ preventScroll: true });
         };
+        // In the title bar, which only a whole render redraws: the saved pin arrives after the first one
+        root.querySelector('[data-ce-pin]')?.replaceWith(this.drawPin());
         replace('[data-ce-levels]', () => this.drawLevels());
         // Kept, like the search box: it may be open
         root.querySelector('[data-ce-add-level]').disabled = !this.prefs.canTick();

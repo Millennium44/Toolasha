@@ -278,6 +278,7 @@ export const OWNED_KEY_PREFIXES = [
     'alchemyBestItems_hidden_',
     // Craft & Enhance window: the levels ticked, the items hidden and the filters kept (all per character)
     'craftEnhance_filters_',
+    'craftEnhance_pinned_',
     'craftEnhance_levels_',
     'craftEnhance_hidden_',
     'bulkSellStatusExpanded',

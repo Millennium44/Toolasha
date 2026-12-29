@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
     marketCalls: [],
     marketRefuses: false,
     minimized: 0,
+    hidden: 0,
     tokenDungeons: { '/items/chimerical_token': 'Chimerical Den', '/items/pirate_token': 'Pirate Cove' },
 }));
 
@@ -66,12 +67,16 @@ vi.mock('../../core/storage.js', () => ({
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../utils/simple-panel.js', () => ({
-    createPanel: ({ draw }) => {
+    createPanel: ({ draw, header }) => {
         const panel = document.createElement('div');
+        const slot = document.createElement('div');
         const body = document.createElement('div');
-        panel.appendChild(body);
+        panel.append(slot, body);
+        let folded = false;
         const api = {
             render: () => {
+                slot.replaceChildren();
+                header?.(slot);
                 body.replaceChildren();
                 try {
                     draw(body);
@@ -92,10 +97,20 @@ vi.mock('../../utils/simple-panel.js', () => ({
             get panel() {
                 return panel;
             },
-            expand: () => {},
+            expand: () => {
+                folded = false;
+            },
             minimize: () => {
                 state.minimized++;
+                folded = true;
             },
+            hide: () => {
+                state.hidden++;
+                folded = false;
+                panel.remove();
+            },
+            isOpen: () => panel.isConnected,
+            isMinimized: () => panel.isConnected && folded,
         };
         state.panel = api;
         return api;
@@ -258,6 +273,7 @@ beforeEach(() => {
     state.volume = {};
     state.volumeCalls = [];
     state.destroyed = 0;
+    state.hidden = 0;
     state.stamp = 1;
     state.gear = 'a';
     state.rankFails = false;
@@ -366,6 +382,109 @@ describe('the size of the Marketplace button', () => {
             /\.mwi-ce-bare\.mwi-ce-market \{ justify-self: stretch;[^}]*min-width: 44px; min-height: 36px;/
         );
         expect(css).toContain('@media (pointer: coarse) { .mwi-ce-bare.mwi-ce-market { min-height: 40px; } }');
+    });
+});
+
+describe('a press outside the window', () => {
+    const fire = (target, type, x = 5, y = 5, extra = {}) =>
+        target.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y, ...extra })
+        );
+    const press = (target) => {
+        fire(target, 'pointerdown');
+        fire(target, 'pointerup');
+    };
+    const game = () => {
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        return el;
+    };
+    const open = () => state.panel.panel.isConnected;
+    const pin = () => state.panel.panel.querySelector('[data-ce-pin]');
+
+    test('closes the window and leaves the press to the game', async () => {
+        await opened();
+        const outside = game();
+        const clicked = vi.fn();
+        outside.addEventListener('pointerup', clicked);
+        press(outside);
+        expect(open()).toBe(false);
+        expect(clicked).toHaveBeenCalledTimes(1);
+    });
+
+    test('closes nothing for a press inside, a drag out of it, a scroll or a moved pointer', async () => {
+        await opened();
+        const outside = game();
+        press(rowOf('sword'));
+        fire(rowOf('sword'), 'pointerdown');
+        fire(outside, 'pointerup');
+        fire(outside, 'pointerdown');
+        fire(outside, 'pointercancel');
+        fire(outside, 'pointerup');
+        fire(outside, 'pointerdown', 5, 5);
+        fire(outside, 'pointerup', 5, 80);
+        fire(outside, 'pointerdown', 5, 5, { button: 2 });
+        fire(outside, 'pointerup', 5, 5, { button: 2 });
+        // The press that opened the window: its pointer went down before there was a window
+        fire(outside, 'pointerup');
+        expect(open()).toBe(true);
+    });
+
+    test('other Toolasha popups, toasts and the open button are not outside', async () => {
+        await opened();
+        for (const make of [
+            (el) => el.setAttribute('data-toolasha-surface', 'panel'),
+            (el) => (el.id = 'toolasha-toasts'),
+            (el) => (el.className = 'MuiTooltip-popper'),
+            (el) => (el.className = 'mwi-craft-enhance-open'),
+        ]) {
+            const el = game();
+            make(el);
+            press(el);
+        }
+        expect(open()).toBe(true);
+    });
+
+    test('a minimized window stays', async () => {
+        await opened();
+        state.panel.minimize();
+        press(game());
+        expect(open()).toBe(true);
+    });
+
+    test('the pin keeps it open, is saved for the character, and comes off again', async () => {
+        await opened();
+        expect(pin().getAttribute('aria-pressed')).toBe('false');
+        pin().click();
+        expect(pin().getAttribute('aria-pressed')).toBe('true');
+        expect(state.stored.craftEnhance_pinned_c1).toBe(true);
+        press(game());
+        expect(open()).toBe(true);
+        pin().click();
+        expect(state.stored.craftEnhance_pinned_c1).toBe(false);
+        press(game());
+        expect(open()).toBe(false);
+    });
+
+    test('a saved pin is read, and an unread one closes nothing', async () => {
+        state.stored.craftEnhance_pinned_c1 = true;
+        await opened();
+        press(game());
+        expect(open()).toBe(true);
+        board.disable();
+        state.unreadable.add('craftEnhance_pinned_c1');
+        await opened();
+        expect(pin().disabled).toBe(true);
+        press(game());
+        expect(open()).toBe(true);
+        state.unreadable.clear();
+    });
+
+    test('turning the feature off stops listening', async () => {
+        await opened();
+        board.disable();
+        press(game());
+        expect(state.hidden).toBe(0);
     });
 });
 
