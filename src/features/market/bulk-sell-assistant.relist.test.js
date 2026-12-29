@@ -1183,6 +1183,18 @@ describe('units that came back', () => {
         expect(detail()).toContain('an’t confirm');
     });
 
+    test('late to the bag are said to be once, and the next press posts without them', async () => {
+        await open();
+        part('main').click();
+        await listings(canceled());
+        sendBook([[129000, 5]]);
+        await wait(5000);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        await press('main');
+        expect(world.sales).toMatchObject([{ amount: '60' }]);
+    });
+
     test('in the bag after the word that they are not, are on the strip before they are posted', async () => {
         await open();
         part('main').click();
@@ -1329,6 +1341,35 @@ describe('leaving the old listing', () => {
         expect(headline()).toContain('List 60× Cheese @ 129.0K');
         await press('main');
         expect(world.sales).toHaveLength(1);
+        expect(game.sent).toEqual([]);
+    });
+
+    test('with Now and no buy order lists the new units, and Auto brings the offer back', async () => {
+        await press('main');
+        sendBook(UNDERCUT, []);
+        await wait();
+        expect(label()).toBe(OFFER);
+        await press('choice-now');
+        expect(label()).toBe('✔ Confirm');
+        expect(headline()).toContain('List 60× Cheese @ 129.0K');
+        await wait(1000);
+        await press('choice-auto');
+        await wait(1000);
+        expect(label()).toBe(OFFER);
+        expect(form()).toBeNull();
+        await press('main');
+        expect(game.sent).toEqual([['cancel', 1]]);
+    });
+
+    test.each(['auto', 'list'])('with Leave it stays left when the choice goes to %s', async (choice) => {
+        await bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'list' }]);
+        if (choice === 'list')
+            await bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'auto' }]);
+        await open();
+        await press('leave');
+        await press(`choice-${choice}`);
+        await wait(1000);
+        expect(headline()).toContain('List 60× Cheese');
         expect(game.sent).toEqual([]);
     });
 

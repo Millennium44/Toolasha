@@ -2213,7 +2213,9 @@ class BulkSellAssistant {
               Boolean(old.insta) === Boolean(next.insta) &&
               old.price === next.price &&
               old.blocked === next.blocked &&
-              Boolean(old.exact) === Boolean(next.exact);
+              Boolean(old.exact) === Boolean(next.exact) &&
+              // The old choice can have kept an older listing from being offered for cancel
+              !this._toCancel(result, book).length;
         if (sameForm) {
             this.decision = plan ? { ...old, choiceNote: this._vendorChoiceNote(result) } : next;
             this._book = book;
@@ -4339,7 +4341,7 @@ class BulkSellAssistant {
             return;
         }
         // The vendor takes this step, or a buy offer does: nothing is listed, so no older listing is in the way
-        if (!this._vendorPlan(result) && this._offerCancel(result, book, asked)) return;
+        if (this._offerCancel(result, book, asked)) return;
         // Kept so a stack that grows before the press, or a changed choice, can be walked down the same book again
         this._book = book;
         // Vendor pays more than the market path would: the item menu replaces the market form for this step
@@ -4554,13 +4556,19 @@ class BulkSellAssistant {
         );
     }
 
+    /** The same, where the vendor does not take the step and the game's cancel can be reached */
+    _toCancel(result, book) {
+        if (this._vendorPlan(result) || !this._gameHandler('handleCancelMarketListing')) return [];
+        return this._cancelable(result, book);
+    }
+
     /**
      * Offer to cancel the player's older listing before the new one is posted in front of it.
      * @returns {boolean} True when the step now waits for that answer
      */
     _offerCancel(result, book, before) {
-        const found = this._cancelable(result, book);
-        if (!found.length || !this._gameHandler('handleCancelMarketListing')) return false;
+        const found = this._toCancel(result, book);
+        if (!found.length) return false;
         this._enterRelist({ phase: 'cancel', listing: found[0], more: found.slice(1) }, book, before);
         return true;
     }
