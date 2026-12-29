@@ -576,7 +576,7 @@ describe('lookups follow the draw', () => {
         const container = await press(['steady', 'flood']);
 
         expect(order(container)).toEqual(['flood', 'steady']);
-        expect(badge(container, 'flood').textContent).toBe('+40.0M');
+        expect(badge(container, 'flood').textContent).toBe('+40.0M?');
         expect(badge(container, 'flood').title).toContain('volume not known yet');
         expect(marketSort.isSorting).toBe(false);
         await vi.waitFor(() => expect(marketSort.sortButton.textContent).toMatch(/^Checking volume 0\/\d+$/));
@@ -587,18 +587,25 @@ describe('lookups follow the draw', () => {
         expect(marketSort.sortButton.textContent).toBe('Sort by Alchemy/hr ▼');
     });
 
-    test('never more than 80 lookups for 900 tiles, the leaders first, and the next press goes on', async () => {
+    test('never more than the limit of lookups for 900 tiles, the leaders first, and the next press goes on', async () => {
         const names = many(900);
         // Every leader turns out all but unsellable, so new ones keep taking the lead
         for (const name of names) game.volumes[item(`${name}_out`)] = 24;
-        await press(names);
+        const container = await press(names);
         await marketSort.volumeRun;
         expect(game.lookups).toHaveLength(MAX_VOLUME_LOOKUPS);
-        expect(game.lookups.slice(0, 2).sort()).toEqual([item('n0'), item('n0_out')]);
+        // One item of each leader a round, its input first, after what they all share (the catalysts)
+        const inputs = game.lookups.indexOf(item('n0'));
+        expect(inputs).toBeLessThan(6);
+        expect(game.lookups.slice(inputs, inputs + 30)).toEqual(names.slice(0, 30).map(item));
         const asked = new Set(game.lookups);
         expect(asked.size).toBe(MAX_VOLUME_LOOKUPS);
-        // 30 leaders, two items each: all in the first round
         expect(asked.has(item('n29_out'))).toBe(true);
+        // What the press never got to goes after what it did, however large, and says so
+        const shown = order(container).map((name) => badge(container, name).textContent);
+        const firstUnread = shown.findIndex((text) => text.endsWith('?'));
+        expect(firstUnread).toBeGreaterThan(0);
+        expect(shown.slice(firstUnread).every((text) => text.endsWith('?'))).toBe(true);
 
         // What was learned stays: the next press asks only about others
         game.lookups = [];
@@ -616,7 +623,37 @@ describe('lookups follow the draw', () => {
         await press(names);
         await marketSort.volumeRun;
         expect(game.lookups).toContain(item('n35_out'));
-        expect(game.lookups).toHaveLength(MAX_VOLUME_LOOKUPS);
+        expect(new Set(game.lookups).size).toBe(game.lookups.length);
+    });
+
+    test('an input nobody trades settles its tile alone, and the order is drawn once', async () => {
+        const names = many(100);
+        // The market never sells the first 60, as with most enhanced-gear inputs
+        for (let i = 0; i < 60; i++) game.volumes[item(`n${i}`)] = 0;
+        const container = grid(names);
+        const drawn = vi.spyOn(marketSort, '_drawOrder');
+        marketSort.sortMode = 'alchemyProfitPerHour';
+        marketSort.sortButton = document.createElement('button');
+        await marketSort.handleSortClick();
+        await marketSort.volumeRun;
+
+        expect(game.lookups).not.toContain(item('n0_out'));
+        expect(order(container).slice(0, 3)).toEqual(['n60', 'n61', 'n62']);
+        const leaders = order(container).slice(0, 30);
+        expect(leaders.some((name) => badge(container, name).textContent.endsWith('?'))).toBe(false);
+        expect(drawn).toHaveBeenCalledTimes(2);
+        drawn.mockRestore();
+    });
+
+    test('a volume the history cannot tell leaves the tile in its place, unmarked', async () => {
+        sells('flood', 40_000_000);
+        sells('steady', 200_000);
+        for (const name of ['steady', 'steady_out', 'flood']) game.volumes[item(name)] = 1_000_000;
+        const container = await press(['steady', 'flood']);
+        await marketSort.volumeRun;
+        expect(order(container)).toEqual(['flood', 'steady']);
+        expect(badge(container, 'flood').textContent).toBe('+40.0M');
+        expect(badge(container, 'flood').title).toContain('volume not known yet');
     });
 
     test('ascending order looks nothing up', async () => {
