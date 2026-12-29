@@ -80,6 +80,7 @@ import {
     hoursByInput,
     sumHours,
     totalsProfitPerHour,
+    appendSessionSpan,
 } from './alchemy-session-hours.js';
 import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
@@ -768,6 +769,7 @@ class DecomposeHistoryViewer {
                 dateCell.textContent = formatDateTime(new Date(session.startTime));
                 appendPreFixMarker(dateCell, session, 'decompose');
                 dateCell.style.padding = '6px 10px';
+                appendSessionSpan(dateCell, session, decomposeHistoryTracker.activeSession);
                 row.appendChild(dateCell);
 
                 // Input Item
@@ -794,10 +796,7 @@ class DecomposeHistoryViewer {
                 const successCell = document.createElement('td');
                 const failures = session.totalAttempts - session.totalSuccesses;
                 successCell.textContent = `${session.totalSuccesses} (${failures} failed)`;
-                successCell.style.cssText = `
-                    padding: 6px 10px;
-                    color: ${failures > 0 ? '#fbbf24' : '#4ade80'};
-                `;
+                successCell.style.cssText = 'padding: 6px 10px;';
                 row.appendChild(successCell);
 
                 // Success Rate
@@ -925,6 +924,7 @@ class DecomposeHistoryViewer {
                     columns: columns.length,
                     nameOf: (hrid) => this.getItemName(hrid),
                     state: this.promiseView,
+                    successCell,
                 });
             });
         }
@@ -1532,7 +1532,8 @@ class DecomposeHistoryViewer {
         controls.appendChild(stats);
 
         const rightGroup = document.createElement('div');
-        rightGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+        rightGroup.style.cssText =
+            'display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
 
         // Clear All Filters button (only when filters active)
         if (this.hasAnyFilter()) {
@@ -1568,18 +1569,18 @@ class DecomposeHistoryViewer {
         importBtn.addEventListener('click', () => this.triggerImportBackup());
         rightGroup.appendChild(importBtn);
 
-        // Clear History button
+        // Clear History button: plain, and on its own at the far end, apart from the buttons that keep the history
         const clearBtn = document.createElement('button');
         clearBtn.textContent = 'Clear History';
-        // Red stays: this one throws the history away
-        clearBtn.style.cssText = `
-            padding: 6px 12px; background: #dc2626; color: white;
-            border: none; border-radius: 4px; cursor: pointer;
-        `;
+        styleGameButton(clearBtn, 'quiet', true);
         clearBtn.addEventListener('click', () => this.clearHistory());
-        rightGroup.appendChild(clearBtn);
 
-        controls.appendChild(rightGroup);
+        // Right-hand side: the other buttons where they were, Clear History beyond them; both wrap on a phone
+        const endGroup = document.createElement('div');
+        endGroup.style.cssText =
+            'display: flex; gap: 8px 24px; margin-left: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
+        endGroup.append(rightGroup, clearBtn);
+        controls.appendChild(endGroup);
     }
 
     /**
@@ -1661,6 +1662,9 @@ class DecomposeHistoryViewer {
 
             container.appendChild(el);
         });
+
+        // With no filter on, the row takes no height
+        container.style.display = badges.length > 0 ? 'flex' : 'none';
     }
 
     /**
