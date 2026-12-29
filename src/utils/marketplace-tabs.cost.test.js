@@ -138,6 +138,18 @@ describe('missing tab cost', () => {
         expect(patient).toMatch(/^ · 1\.2M$/);
     });
 
+    test('a line with only a maximum never costs more than its maximum', () => {
+        world.mode = 'hybrid';
+        const usual = missingCostSuffix(mat({ missing: 100 }));
+        expect(usual).toBe(' · 1.5M');
+        expect(missingCostSuffix(mat({ missing: 100, maxUnitPrice: 1000 }))).toBe(' · 100.0K');
+        // A maximum over the market changes nothing, and units on order are not costed again
+        expect(missingCostSuffix(mat({ missing: 100, maxUnitPrice: 10_000_000 }))).toBe(usual);
+        expect(missingCostSuffix(mat({ missing: 100, orderedUnits: 40, maxUnitPrice: 1000 }))).toBe(' · 60.0K');
+        // A named price is the cost, whatever the maximum
+        expect(missingCostSuffix(mat({ missing: 100, unitPrice: 900, maxUnitPrice: 1000 }))).toBe(' · 90.0K');
+    });
+
     test('a value-map estimate is marked', () => {
         world.estimated = true;
         expect(missingCostSuffix(mat({ missing: 100 }))).toBe(' · ~1.5M');
