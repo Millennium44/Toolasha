@@ -604,6 +604,14 @@ describe('sync', () => {
     };
     const ids = () => read().tabs.map((t) => t.id);
 
+    test('switching a tab to the alchemy sort changes what a read is marked with', async () => {
+        const saved = layout();
+        const off = await start(structuredClone(saved)).then(() => read().fingerprint);
+        saved.tabs[0].alchemySort = true;
+        await start(saved);
+        expect(read().fingerprint).not.toBe(off);
+    });
+
     test('a removed tab comes back with its header buttons', async () => {
         const saved = layout();
         const empty = saved.tabs.find((t) => t.id === 'empty');
