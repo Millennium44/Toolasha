@@ -211,7 +211,7 @@ describe('queued alchemy rows with an unpriced input', () => {
         expect(rows[1]).toBe('');
 
         // No row was valued, so the footer has no figure to show and says so, never "+0"
-        expect(figure('Total profit')).toBe('-- ⚠');
+        expect(figure('Total profit')).toBe('profit unknown');
         expect(figure('Total profit')).not.toContain('+0');
         expect(menu.textContent).not.toMatch(/NaN|undefined/);
     });

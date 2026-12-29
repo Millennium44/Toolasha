@@ -385,6 +385,12 @@ const QUEUE_EDIT_MENU_CSS = `
         position: absolute;
         inset: -6px;
     }
+    /* The footer's ⓘ is 20x13: about 40px for a finger, mostly upward, since the popup ends just below it. The
+       margins take back what the padding adds, so its line stays as tall and as wide */
+    #mwi-queue-total-time [data-mwi-queue-note-toggle] {
+        padding: 20px 16px 8px !important;
+        margin: -20px -10px -8px;
+    }
 }
 `;
 
@@ -415,7 +421,8 @@ function queueRateText(total, seconds) {
  * @param {HTMLElement} totalDiv - The footer element; its title, if any, is carried onto each figure
  * @param {Object} parts - What to show
  * @param {string} parts.timeText - The "Total time: …" line
- * @param {{name: string, html: string}|null} [parts.value] - Total profit or estimated value
+ * @param {{name: string, html: string, why?: string}|null} [parts.value] - Total profit or estimated value, and
+ *   why it is unknown when it is
  * @param {{name: string, html: string}|null} [parts.xp] - Total XP
  * @param {{html: string, notes: string[]}|null} [parts.catalysts] - The catalyst line
  * @param {boolean} [parts.noteOpen] - Whether the note was open on the footer this one replaces
@@ -450,7 +457,8 @@ function renderQueueFooter(totalDiv, { timeText, value = null, xp = null, cataly
 
     for (const figure of totalDiv.querySelectorAll('[data-mwi-queue-figure]')) {
         const name = figure.dataset.mwiQueueFigure;
-        figure.title = totalDiv.title ? `${name}. ${totalDiv.title}` : name;
+        const lead = value?.why && name === value.name ? `${name} unknown: ${value.why}` : name;
+        figure.title = totalDiv.title ? `${lead.replace(/\.$/, '')}. ${totalDiv.title}` : lead;
     }
     const button = totalDiv.querySelector('[data-mwi-queue-note-toggle]');
     if (button) {
@@ -6789,11 +6797,17 @@ class ActionTimeDisplay {
                 const incomplete = hasIncompleteProfitData ? ' + [?]' : '';
                 const amount = hasProfitData
                     ? `<span style="color: ${valueColor};">${gapMark(valueTally, { revenue: isEstimatedValue })}${valueSign}${formatLargeNumber(Math.abs(Math.round(totalProfit)))}${valueWord}${rate}</span>${incomplete}${sellTaxMarkerHtml(hasSellTaxExcluded, config.COLOR_WARNING)}`
-                    : `<span style="color: #aaa;">-- ⚠${valueWord}</span>`;
+                    : `<span style="color: #aaa;">${isEstimatedValue ? 'value' : 'profit'} unknown</span>`;
                 renderQueueFooter(totalDiv, {
                     ...footerParts,
                     timeText: baseText,
-                    value: { name: valueLabel, html: amount },
+                    value: {
+                        name: valueLabel,
+                        html: amount,
+                        why: hasProfitData
+                            ? ''
+                            : 'nothing in this total has both an end and a known value. Actions behind an endless one are not counted.',
+                    },
                 });
             }
         } catch (error) {

@@ -271,6 +271,23 @@ describe('profit per hour on the total', () => {
         expect(figure('Total profit')).toBe('+10.00K');
     });
 
+    test.each([
+        ['profit', 'Total profit', 'profit unknown'],
+        ['estimated_value', 'Estimated value', 'value unknown'],
+    ])('a total with nothing to count says so in words and why on hover (%s)', async (mode, name, words) => {
+        game.settings.actionQueue_valueMode = mode;
+        game.gathering[HOLY] = gathering(5000, { missingPrice: true });
+        game.currentActions = [action(1, HOLY, 0), action(2, MILK, 360)];
+        const menu = await draw(['Holy Cow', 'Milk Cow']);
+
+        expect(figure(name)).toBe(words);
+        const title = footer().querySelector(`[data-mwi-queue-figure="${name}"]`).title;
+        expect(title).toContain(`${name} unknown: `);
+        expect(title).toContain('behind an endless one');
+        // The row behind the endless one still has its own figure
+        expect(rows(menu).at(-1)).toMatch(/hr\)$/);
+    });
+
     test('estimated value says so in the figure', async () => {
         game.settings.actionQueue_valueMode = 'estimated_value';
         game.currentActions = [action(1, MILK, 360)];
