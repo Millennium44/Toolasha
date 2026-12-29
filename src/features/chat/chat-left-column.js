@@ -38,7 +38,9 @@ const NAV = '[class*="GamePage_navPanel"]';
 const CONTENT = '[class*="GamePage_contentPanel"]';
 const MIDDLE = '[class*="GamePage_middlePanel"]';
 const CHAT = '[class*="GamePage_chatPanel"]';
-const CHANNEL = '[class*="Chat_chatChannel__"]';
+/** A channel's message list, the node that scrolls (chat-history-extender.js keeps it at the bottom too) */
+const HISTORY = '[class*="ChatHistory_chatHistory"]';
+const MESSAGE = '[class*="ChatMessage_chatMessage"]';
 
 /** True only for a game panel holding every piece the layout moves, with the chat open */
 export const LAYOUT_SCOPE =
@@ -78,8 +80,10 @@ ${COLUMN} [class*="TabsComponent_tabsContainer"] { flex-wrap: wrap; max-height: 
 ${COLUMN} [class*="TabsComponent_tabsContainer"] [class*="MuiTabs-root"],
 ${COLUMN} [class*="TabsComponent_tabsContainer"] [class*="MuiTabs-scroller"] { min-width: 0; }
 ${COLUMN} [class*="TabsComponent_tabsContainer"] [class*="MuiTabs-flexContainer"] { flex-wrap: wrap !important; }
-${COLUMN} ${CHANNEL} { overflow-wrap: anywhere; }
-${COLUMN} ${CHANNEL} > * { min-width: 0; max-width: 100%; }
+${COLUMN} [class*="Chat_chatChannel__"],
+${COLUMN} ${HISTORY} { min-width: 0; }
+${COLUMN} ${MESSAGE} { overflow-wrap: anywhere; }
+${COLUMN} [class*="ChatMessage_linkContainer"] { max-width: 100%; }
 ${COLUMN} [class*="Chat_chatInputContainer"] form,
 ${COLUMN} [class*="Chat_chatInput__"] { min-width: 0; }
 `;
@@ -127,13 +131,13 @@ class ChatLeftColumn {
         this.handle = null;
         this.unregister = [];
         this.drag = null;
-        /** @type {WeakMap<Element, boolean>} chat channel -> was the newest message in view */
+        /** @type {WeakMap<Element, boolean>} message list -> was the newest message in view */
         this.pinned = new WeakMap();
 
         this.onWindowResize = () => this.refresh();
         this.onScroll = (event) => {
             const target = event.target;
-            if (target?.matches?.(CHANNEL)) this.pinned.set(target, isAtBottom(target));
+            if (target?.matches?.(HISTORY)) this.pinned.set(target, isAtBottom(target));
         };
         this.onPointerDown = (event) => this.startDrag(event);
         this.onPointerMove = (event) => this.moveDrag(event);
@@ -224,7 +228,7 @@ class ChatLeftColumn {
     refresh() {
         this.applyFit();
         this.describeHandle();
-        for (const channel of document.querySelectorAll(CHANNEL)) {
+        for (const channel of document.querySelectorAll(HISTORY)) {
             if (this.pinned.get(channel) !== false) channel.scrollTop = channel.scrollHeight;
         }
     }
@@ -234,7 +238,7 @@ class ChatLeftColumn {
      * @param {() => void} change - What alters the chat's width
      */
     keepBottom(change) {
-        const atBottom = Array.from(document.querySelectorAll(CHANNEL)).filter(isAtBottom);
+        const atBottom = Array.from(document.querySelectorAll(HISTORY)).filter(isAtBottom);
         change();
         for (const channel of atBottom) {
             channel.scrollTop = channel.scrollHeight;

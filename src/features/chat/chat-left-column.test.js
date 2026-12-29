@@ -55,7 +55,11 @@ function gamePage({ collapsed = false, renamed = null } = {}) {
                 <div class="GamePage_mainPanel__2njyb" style="height: calc(72.4% - 5px)"></div>
                 <div class="gutter gutter-vertical"></div>
                 <div class="GamePage_chatPanel__mVaVt" style="height: calc(27.6% - 5px)">
-                  <div class="Chat_chat__3DQkj"><div class="Chat_chatChannel__gQ-21"></div></div>
+                  <div class="Chat_chat__3DQkj">
+                    <div class="Chat_chatChannel__gQ-21">
+                      <div class="ChatHistory_chatHistory__1EiG3"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="gutter gutter-horizontal"></div>
@@ -80,9 +84,9 @@ const pointer = (target, type, x, extra = {}) =>
 const key = (name, extra = {}) =>
     handle().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...extra }));
 
-/** A channel 400px tall holding 1000px of lines */
+/** A message list 400px tall holding 1000px of lines */
 function sizeChannel(scrollTop) {
-    const channel = document.querySelector('[class*="Chat_chatChannel__"]');
+    const channel = document.querySelector('[class*="ChatHistory_chatHistory"]');
     Object.defineProperty(channel, 'scrollHeight', { value: 1000, configurable: true });
     Object.defineProperty(channel, 'clientHeight', { value: 400, configurable: true });
     channel.scrollTop = scrollTop;
