@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth ignores absurd sell offers
+
+While the game's price limits are off, a sell offer more than ten times above what an item is worth no longer inflates your net worth: the item counts at its usual value, or at the best buy offer if that is higher. Tooltips, profits and sell forms still show offers as they are.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.

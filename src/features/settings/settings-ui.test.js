@@ -125,6 +125,8 @@ function writeFromElsewhere(id, value) {
 
 // Reached by the pricing dropdowns through patient-tick.js; nothing here prices anything
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     nextPriceUp: (price) => price + 1,
     nextPriceDown: (price) => price - 1,
     clampToBand: (price) => price,

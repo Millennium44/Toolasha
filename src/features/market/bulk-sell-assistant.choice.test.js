@@ -96,6 +96,8 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     reservedElsewhere: () => 0,
 }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     clampToBand: (price) => price ?? null,
     usualPriceBounds: () => world.usual,
     listingPastLowAsk: () => null,

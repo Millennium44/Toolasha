@@ -29,14 +29,15 @@
  * trades — see {@link setTradedAverageSource}.
  *
  * The developer can also switch the ranges off for a whole server (live, 2026-12-27). Its order books then
- * carry no band keys at all, which is how this module knows: see {@link noteRangeState}. While they are off
+ * carry no band keys at all, which is how this module knows: see {@link noteRangeState}. Net worth alone then
+ * also reads an absurd ask as the usual price, whatever the player chose: see {@link holdAbsurdAsk}. While they are off
  * two questions that share one answer otherwise come apart:
  *
  *  - What will the game **accept**? Any price. {@link clampToBand} passes everything through.
  *  - What is a quote **believable** as, for valuing? The range also kept a lone listing at a hundred times the
  *    real price out of net worth and profit, so the market file's trades and the last value can do that job instead:
  *    see {@link holdToTrades}. That is the player's choice, off by default ({@link priceChecksOn}): off, the best
- *    offers are the prices, and nothing warns or refuses.
+ *    offers are the prices (net worth's absurd asks aside), and nothing warns or refuses.
  *
  * The map is reached through the game's own `localStorageUtil.getMarketItemValues()`
  * (via dataManager), which decompresses the localStorage blob for us — reading it
@@ -609,6 +610,59 @@ export function holdToTrades(ask, bid, itemHrid, enhancementLevel = 0, options =
     if (book.ask !== ask) book.askEstimated = true;
     if (book.bid !== bid) book.bidEstimated = true;
     return book;
+}
+
+/** An ask more than this far above what an item is known to be worth is no price to value by */
+const ABSURD_ASK_FACTOR = 10;
+
+/** How many {@link withAbsurdAsksHeld} calls are on the stack */
+let absurdHoldDepth = 0;
+
+/**
+ * Run `fn` with absurd asks held ({@link holdAbsurdAsk}): `marketAPI.getPrice` answers with the held figure inside.
+ * Only net worth enters it, for its totals; tooltips, profit, forms, warnings and badges read the offer as it stands.
+ *
+ * Synchronous only: the scope is global for its duration, so it must never be held across an await. Nesting is safe.
+ * @template T
+ * @param {() => T} fn - Synchronous callback
+ * @returns {T} Whatever `fn` returns
+ */
+export function withAbsurdAsksHeld(fn) {
+    absurdHoldDepth += 1;
+    try {
+        return fn();
+    } finally {
+        absurdHoldDepth -= 1;
+    }
+}
+
+/**
+ * Whether a price read right now may be a held one: inside {@link withAbsurdAsksHeld} with the ranges off. Every
+ * cache such a price can land in, and that is also read outside the scope, keys on this.
+ * @returns {boolean}
+ */
+export function absurdAsksHeld() {
+    return absurdHoldDepth > 0 && rangesOff === true;
+}
+
+/**
+ * An ask as net worth counts it while the game's ranges are off, whether or not the player has price checks on: one
+ * more than {@link ABSURD_ASK_FACTOR} times above the larger of the average paid and the game's value counts as that
+ * larger figure. With only one of the two known it is measured against that one; with neither it stays as quoted.
+ * A held ask never goes below a standing buy offer, which is money somebody is paying: with a bid above the known
+ * worth, the bid is the figure the ask is measured against and held to. Another server's ask is never touched.
+ * @param {number|null} ask - Best ask, or null
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @param {BookOptions & {bid?: number|null}} [options] - `foreign` passes the ask through; `bid` is the best buy offer
+ * @returns {number|null}
+ */
+export function holdAbsurdAsk(ask, itemHrid, enhancementLevel = 0, options = {}) {
+    if (rangesOff !== true || options?.foreign || !(ask > 0)) return ask;
+    const known = knownWorth(itemHrid, enhancementLevel);
+    if (known.length === 0) return ask;
+    const worth = Math.max(...known, options?.bid > 0 ? options.bid : 0);
+    return ask > worth * ABSURD_ASK_FACTOR ? worth : ask;
 }
 
 /** What a player about to sell is told, by what does not add up; see {@link usualPriceBounds} */

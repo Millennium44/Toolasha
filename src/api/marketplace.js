@@ -780,7 +780,8 @@ class MarketAPI {
      * ranges off and the player has price checks on: a value is then held to what the item is really worth
      * (`holdToTrades` in market-values.js) and the side it moved is marked `askEstimated`/`bidEstimated`, since nobody
      * offers that price, where a quote is the price on the board however far out, so a rival's order is never read as
-     * another price.
+     * another price. Inside net worth's `withAbsurdAsksHeld` scope a value's absurd ask also reads as the usual
+     * price, unmarked and with price checks off too (`holdAbsurdAsk`).
      * @param {string} itemHrid - Item HRID (e.g., "/items/cheese")
      * @param {number} enhancementLevel - Enhancement level (default: 0)
      * @param {{quote?: boolean, standing?: boolean}} [options] - `quote` for the order on the board rather than a
@@ -822,7 +823,13 @@ class MarketAPI {
             }
             const book = { ask: normalizeMarketPriceValue(rawAsk), bid: normalizeMarketPriceValue(rawBid) };
             if (options?.quote || !bands?.areTradableRangesOff?.()) return book;
-            return bands.holdToTrades(book.ask, book.bid, itemHrid, enhancementLevel, { foreign: this.liveSourced });
+            const foreign = { foreign: this.liveSourced };
+            const held = bands.holdToTrades(book.ask, book.bid, itemHrid, enhancementLevel, foreign);
+            // Net worth's own reads only: see withAbsurdAsksHeld() in market-values.js
+            if (bands.absurdAsksHeld?.()) {
+                held.ask = bands.holdAbsurdAsk(held.ask, itemHrid, enhancementLevel, { ...foreign, bid: held.bid });
+            }
+            return held;
         };
 
         // Check for fresh patch first

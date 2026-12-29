@@ -48,6 +48,8 @@ vi.mock('../../utils/character-key.js', () => ({
     writeScoped: () => {},
 }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     marketValueFor: () => null,
     getMarketValuesEpoch: () => 0,

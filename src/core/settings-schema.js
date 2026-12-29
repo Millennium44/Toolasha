@@ -2154,7 +2154,7 @@ export const settingsGroups = {
                 label: 'Check offers against the usual price',
                 type: 'checkbox',
                 default: false,
-                help: 'Only while the game’s price ranges are off. An absurd offer then no longer sets a tooltip price, profit or your net worth (an estimate stands in), sell forms warn you, and Bulk Sell refuses far too low buy offers. Off: the best offers are used as they are, with no warnings.',
+                help: 'Only while the game’s price ranges are off. Offers far from the usual price then no longer set tooltip prices, profit or net worth, sell forms warn you, and Bulk Sell refuses far too low buy offers. Off: offers are used as they are, with no warnings; only net worth ignores absurd sell offers.',
             },
             market_skipLowSellOffers: {
                 id: 'market_skipLowSellOffers',

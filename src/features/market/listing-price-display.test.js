@@ -39,6 +39,8 @@ vi.mock('../../core/config.js', () => ({
 }));
 const bandMax = vi.hoisted(() => ({ value: Infinity }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     clampToBand: (price) => (typeof price === 'number' ? Math.min(price, bandMax.value) : price),
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: marketMock }));

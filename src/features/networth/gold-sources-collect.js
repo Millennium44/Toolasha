@@ -54,6 +54,7 @@ import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { characterKey } from '../../utils/character-key.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
+import { withAbsurdAsksHeld } from '../../utils/market-values.js';
 
 /**
  * Where the task reroll tracker keeps the tasks that have left the board, and
@@ -92,7 +93,9 @@ export function createPricer() {
         if (cache.has(key)) return cache.get(key);
         let price = null;
         try {
-            price = getItemPrice(itemHrid, { enhancementLevel: enhancementLevel || 0, context: 'networth' });
+            price = withAbsurdAsksHeld(() =>
+                getItemPrice(itemHrid, { enhancementLevel: enhancementLevel || 0, context: 'networth' })
+            );
         } catch {
             price = null;
         }
@@ -130,7 +133,9 @@ export function createBasisPricer(price = createPricer()) {
             if (cache.has(capeKey)) return cache.get(capeKey);
             let capeBasis = null;
             try {
-                const cape = getUntradableCapeValue(itemHrid, enhancementLevel || 0, { context: 'networth' });
+                const cape = withAbsurdAsksHeld(() =>
+                    getUntradableCapeValue(itemHrid, enhancementLevel || 0, { context: 'networth' })
+                );
                 if (cape?.value > 0 && !cape.partial) capeBasis = cape.value;
             } catch {
                 capeBasis = null;
@@ -156,7 +161,7 @@ export function createBasisPricer(price = createPricer()) {
         try {
             const details = dataManager.getItemDetails?.(itemHrid);
             if (details?.isOpenable && expectedValueCalculator.isInitialized) {
-                const ev = expectedValueCalculator.calculateExpectedValue(itemHrid);
+                const ev = withAbsurdAsksHeld(() => expectedValueCalculator.calculateExpectedValue(itemHrid));
                 // A partial expected value leaves an unpriced drop out: a lower bound, not a carrying
                 // value, so it is left unvalued (the crafting route below may still answer)
                 if (ev?.expectedValue > 0 && !ev.isPartial) fallback = ev.expectedValue;
