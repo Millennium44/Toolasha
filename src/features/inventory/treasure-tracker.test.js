@@ -2782,8 +2782,8 @@ describe('a drop added after most of the boxes were opened', () => {
 
         open();
 
-        expect(item().changed.since).toBe(1);
         expect(item().expectedCount).toBeCloseTo(0.02, 9);
+        expect(item().changed).toBeUndefined();
     });
 
     test('day rows a sync pull brought are read into the copy', async () => {
