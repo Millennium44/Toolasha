@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     stored: {},
     priced: 1,
     priceListeners: new Set(),
+    book: {},
     equipment: new Map(),
     drinks: [],
     rooms: new Map(),
@@ -96,6 +97,7 @@ vi.mock('../../../api/marketplace.js', () => ({
         get lastFetchTimestamp() {
             return state.priced;
         },
+        getPrice: (hrid) => state.book[hrid] ?? null,
         on: (listener) => state.priceListeners.add(listener),
         off: (listener) => state.priceListeners.delete(listener),
     },
@@ -302,6 +304,7 @@ beforeEach(() => {
     state.rooms = new Map();
     state.personal = {};
     state.characterData = {};
+    state.book = {};
     sort.currentMode = 'none';
     bag();
 });
@@ -877,5 +880,37 @@ describe('the saved field', () => {
         const config = record({ transmuteButton: true, alchemySort: true });
         expect(sanitizeImportedConfig(config).tabs[0].alchemySort).toBe(true);
         expect(setTabTransmuteButton(config, 'a', false).tabs[0].alchemySort).toBe(true);
+    });
+});
+
+describe('real buyers', () => {
+    /** A figure for an item whose one output lists at 1,000 and has this buy offer */
+    const sells = (name, perHour, bid) => {
+        state.book[`/items/${name}_out`] = { ask: 1000, bid };
+        state.profits[`/items/${name}`] = {
+            transmute: pays(perHour, {
+                actionType: 'transmute',
+                itemHrid: `/items/${name}`,
+                actionsPerHour: 100,
+                requirementCosts: [{ itemHrid: `/items/${name}`, count: 1 }],
+                dropRevenues: [{ itemHrid: `/items/${name}_out`, dropsPerHour: 100 }],
+            }),
+        };
+    };
+    const TAB = ['high', 'tie_a', 'low', 'tie_b'].map((name) => `/items/${name}`);
+
+    test('a richer item nobody buys from stands under the rest, as the walk queues it, until an offer comes', async () => {
+        sells('high', 90000, null);
+        sells('tie_b', 50, 300);
+        sells('low', 5, 900);
+        bag({}, TAB);
+        await open([tab('a', [...TAB])])._applyLayout();
+        // The two nobody pays near the asking price for follow, the richer first
+        expect(shown('a')).toEqual(['tie_a', 'low', 'high', 'tie_b']);
+        expect(walkOrder('a')).toEqual(shown('a'));
+        state.book['/items/high_out'].bid = 900;
+        state.priceVersion += 1;
+        await ui._applyLayout();
+        expect(shown('a')).toEqual(['high', 'tie_a', 'low', 'tie_b']);
     });
 });

@@ -7,7 +7,8 @@
  * can still run after it (83 ms against 55 ms, measured). Toolasha's own trips click no menu button.
  *
  * Navigation only: one tab click per press. Nothing is queued, started or typed. Whenever the answer is not certain
- * (a missing price, nothing loaded, the player moved on) the game's own tab stays.
+ * (a missing price, nothing loaded, the player moved on) the game's own tab stays. An action whose outputs have real
+ * buyers opens before a richer one without them; when only the second kind is left it opens, and says so.
  */
 
 import config from '../../core/config.js';
@@ -21,7 +22,9 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { alchemyActionBlock, availableAlchemyActions, rankAlchemyActions } from '../../utils/transmute-queue-items.js';
+import { buyersText } from '../../utils/alchemy-buyers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { showToast } from '../../utils/toast.js';
 
 export const SETTING = 'alchemy_openBestAction';
 /** How long expected values may take before the game's tab is left as it is */
@@ -185,6 +188,14 @@ class AlchemyOpenBest {
             const tab = getAlchemyTabElements()[ALCHEMY_TAB_TYPES.indexOf(rank.action)];
             if (!tab || tab.disabled || tab.getAttribute('aria-disabled') === 'true') return;
             await selectAlchemyTab(rank.action, this.timers.scheduleTimeout, stillWanted);
+            // The panel on the opened tab says so itself, unless its profit is turned off
+            const saidByPanel =
+                config.getSetting('alchemy_profitDisplay') && config.getSetting('actionPanel_showProfitDetail');
+            const note = rank.toBuyers ? '' : buyersText(rank);
+            if (note && !saidByPanel) {
+                const action = rank.action.charAt(0).toUpperCase() + rank.action.slice(1);
+                showToast(`${action} is best only at the asking price: ${note}.`);
+            }
         } catch (error) {
             console.error('[AlchemyOpenBest] Opening the best action failed:', error);
         }

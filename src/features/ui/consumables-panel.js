@@ -2334,14 +2334,44 @@ class ConsumablesPanel {
      * Start the Buy-all walk on a list another feature built (the alchemy queue walk's catalysts): the same
      * floating control and one recommended buy form per item, nothing bought until the game's confirm is pressed.
      * @param {Array<{itemHrid: string, count: number}>} items
+     * @param {{owner?: string}} [options] - Who starts it, for {@link dropBuyWalk}
      * @returns {boolean} Whether a walk started
      */
-    startBuyWalk(items) {
+    startBuyWalk(items, { owner } = {}) {
         const queue = (Array.isArray(items) ? items : [])
             .filter((item) => item?.itemHrid && Number(item.count) > 0)
-            .map((item) => ({ itemHrid: item.itemHrid, count: Math.ceil(Number(item.count)) }));
+            .map((item) => ({
+                itemHrid: item.itemHrid,
+                count: Math.ceil(Number(item.count)),
+                ...(owner ? { owner } : {}),
+            }));
         if (!queue.length) return false;
         this._startBuyAll(queue);
+        return true;
+    }
+
+    /**
+     * Stop offering what {@link startBuyWalk} was handed by this owner; anything else on the walk stays. A purchase
+     * already sent is still watched for its answer, but not offered again.
+     * @param {string} owner
+     * @param {Array<string>} [keep] - Item hrids the owner still wants
+     * @returns {boolean} Whether anything was dropped
+     */
+    dropBuyWalk(owner, keep = []) {
+        const dropped = (item) => Boolean(owner) && item?.owner === owner && !keep.includes(item.itemHrid);
+        const queue = this._buyQueue || [];
+        const rest = queue.filter((item) => !dropped(item));
+        const step = dropped(this._buyStep?.item) ? this._buyStep : null;
+        if (!step && rest.length === queue.length) return false;
+        this._buyQueue = rest;
+        if (step?.pressed) {
+            step.dropped = true;
+        } else if (step) {
+            this._closeBuyForm(step);
+            this._endBuyStep(step, '');
+        }
+        this._syncBuyProofListeners();
+        this._refreshBuyUi();
         return true;
     }
 
@@ -2702,12 +2732,17 @@ class ConsumablesPanel {
         this._refreshBuyUi();
     }
 
-    /** The re-offered item's form is open and its first press has now been answered: close it unpressed */
-    _endLateBoughtStep(step) {
+    /** Close a step's form. Only one that is this step's: one the player swapped in is theirs */
+    _closeBuyForm(step) {
         const modal = this._buyFormModal(step);
         if (modal && !buyModalIdentityProblem(modal, step.itemHrid, step.name)) {
             modal.querySelector('[class*="Modal_closeButton"]')?.click();
         }
+    }
+
+    /** The re-offered item's form is open and its first press has now been answered: close it unpressed */
+    _endLateBoughtStep(step) {
+        this._closeBuyForm(step);
         this._buyQueue = (this._buyQueue || []).filter((item) => item.twinOf !== step);
         this._endBuyStep(step, step.watch?.partial || `${step.name} was bought after all.`, true);
     }
@@ -2741,6 +2776,10 @@ class ConsumablesPanel {
      * it again and a late answer takes it out.
      */
     _requeueBuy(step, note) {
+        if (step.dropped) {
+            this._endBuyStep(step, note, true);
+            return;
+        }
         const queue = this._buyQueue || [];
         // A walk started while this step stood may already list the item: one entry, the newer one
         const listed = queue.find((item) => item.itemHrid === step.itemHrid && !item.watch);
@@ -2804,11 +2843,7 @@ class ConsumablesPanel {
             this._endBuyStep(step, `Moved on from ${step.name}; check My Listings and your inventory.`);
             return;
         }
-        const modal = this._buyFormModal(step);
-        // Only a form that is this step's is closed; one the player swapped in is theirs
-        if (modal && !buyModalIdentityProblem(modal, step.itemHrid, step.name)) {
-            modal.querySelector('[class*="Modal_closeButton"]')?.click();
-        }
+        this._closeBuyForm(step);
         this._endBuyStep(step, `Skipped ${step.name}.`);
     }
 
@@ -2935,6 +2970,11 @@ class ConsumablesPanel {
             step.watch = earlier;
             this._stopBuyRefusalWatch(step);
             this._syncBuyProofListeners();
+            if (step.dropped) {
+                this._closeBuyForm(step);
+                this._endBuyStep(step, '');
+                return;
+            }
             this._refuseBuyConfirm(step, why);
         };
         // After this click handler has returned, on the live button re-found from the DOM and checked

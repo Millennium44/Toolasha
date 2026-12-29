@@ -798,7 +798,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Open Alchemize on the best action',
                 type: 'checkbox',
                 default: true,
-                help: "After Alchemize in an item's menu, opens the Coinify, Decompose or Transmute tab with the most profit/hr at the best catalyst (the panel uses the slotted one). The game's tab stays if a missing price leaves that unsure, or a +N item has an action with no figure. Nothing is queued.",
+                help: "After Alchemize in an item's menu, opens the tab with the most profit/hr at the best catalyst (the panel uses the slotted one), one with real buyers first. The game's tab stays if a missing price leaves that unsure, or a +N item has an action with no figure. Nothing is queued.",
             },
             alchemy_transmuteHistory: {
                 id: 'alchemy_transmuteHistory',
@@ -3204,7 +3204,7 @@ export const settingsGroups = {
                 type: 'select',
                 default: 'profit',
                 options: [
-                    { value: 'profit', label: 'Most profit first' },
+                    { value: 'profit', label: 'Most profit first, real buyers ahead' },
                     { value: 'tab', label: 'Tab order' },
                 ],
                 requires: 'inventoryTabs',

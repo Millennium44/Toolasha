@@ -1,6 +1,7 @@
 /**
  * A custom tab sorted by alchemy profit: each item ranked by the pick and figure the tab's "Queue alchemy" walk
- * uses under "Most profit first" (`utils/transmute-queue-items.js`). It is the ranking only: the walk itself also
+ * uses under "Most profit first" (`utils/transmute-queue-items.js`), so items nobody would pay near the asking price
+ * for come after the ones somebody would. It is the ranking only: the walk itself also
  * places a catalyst's users first, and passes over stacks under one action's bulk and items already queued. Market
  * bundle only.
  *
@@ -15,6 +16,7 @@ import dataManager from '../../../core/data-manager.js';
 import marketAPI from '../../../api/marketplace.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from '../../../utils/bundle-bridge.js';
 import { resolveActionContext, withSharedActionContexts } from '../../../utils/action-context.js';
+import { saleBuyers } from '../../../utils/alchemy-buyers.js';
 import {
     alchemyActionBlock,
     availableAlchemyActions,
@@ -64,6 +66,7 @@ export default class AlchemySortPicks {
         this._characterId = null;
         this._itemDetailMap = null;
         this._valuesAsked = false;
+        this._buyers = undefined; // This pass's buy offers
         this._isHeld = () => false;
         this._onDone = () => {};
     }
@@ -152,6 +155,7 @@ export default class AlchemySortPicks {
     _work() {
         const calculator = alchemyProfitCalculator();
         if (!calculator) return;
+        this._buyers = undefined;
         withSharedActionContexts(() => {
             const job = this._rebuild;
             if (job) {
@@ -253,6 +257,7 @@ export default class AlchemySortPicks {
         // A few newcomers to a ranked tab are worked out whatever is left of the slice: leaving one for later
         // would show the whole tab unsorted meanwhile
         const few = rows.filter(({ hrid }) => !this._picks.has(hrid)).length <= FEW;
+        this._buyers = undefined;
         withSharedActionContexts(() => {
             for (const { hrid } of rows) {
                 if (this._picks.has(hrid)) continue;
@@ -283,7 +288,9 @@ export default class AlchemySortPicks {
         const actions = availableAlchemyActions(dataManager.getItemDetails?.(hrid)).filter(
             (type) => !alchemyActionBlock(type, hrid, calculator)
         );
-        const pick = actions.length ? rankAlchemyActions(hrid, actions, calculator) : null;
+        // Read once a pass: undefined until one item needs it, null where buyers do not matter
+        if (actions.length && this._buyers === undefined) this._buyers = saleBuyers();
+        const pick = actions.length ? rankAlchemyActions(hrid, actions, calculator, 0, this._buyers) : null;
         this._left -= performance.now() - start;
         return pick;
     }

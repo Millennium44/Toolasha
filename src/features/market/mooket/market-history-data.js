@@ -116,6 +116,33 @@ export function hasVolumeReading(row) {
     return row?.v !== null && row?.v !== undefined && row?.v !== '' && Number.isFinite(Number(row.v));
 }
 
+/** The days of trades a usual price is read from */
+export const USUAL_PRICE_DAYS = 3;
+/** Fewer units traded in those days are not evidence of what an item usually goes for */
+export const USUAL_PRICE_MIN_UNITS = 5;
+/** Nor are trades from fewer separate hours: one dump into a low order can be every unit of a quiet item */
+export const USUAL_PRICE_MIN_HOURS = 3;
+
+/**
+ * The usual price of an item: the volume-weighted median of the average prices paid over the last
+ * {@link USUAL_PRICE_DAYS} days. Only rows with a traded price and a traded volume count.
+ * @param {Array<Object>} rows - History rows `{p, v, time}` of a source whose `p` is a traded price
+ * @param {number} [now] - Reference time in ms
+ * @returns {number|null} Null when fewer than {@link USUAL_PRICE_MIN_UNITS} units traded, or in fewer than
+ *   {@link USUAL_PRICE_MIN_HOURS} separate hours
+ */
+export function usualTradedPrice(rows, now = Date.now()) {
+    const cutoff = now / 1000 - USUAL_PRICE_DAYS * 86_400;
+    const traded = (Array.isArray(rows) ? rows : [])
+        .filter((row) => row?.p > 0 && row.v > 0 && rowTime(row) >= cutoff)
+        .sort((a, b) => a.p - b.p);
+    const units = traded.reduce((sum, row) => sum + Number(row.v), 0);
+    const hours = new Set(traded.map((row) => Math.floor(rowTime(row) / 3600)));
+    if (!(units >= USUAL_PRICE_MIN_UNITS) || hours.size < USUAL_PRICE_MIN_HOURS) return null;
+    let seen = 0;
+    return traded.find((row) => (seen += Number(row.v)) >= units / 2)?.p ?? null;
+}
+
 /**
  * One string naming a source and its variant, for keys and stale-answer checks.
  * @param {{key: string, variant?: string}} source - A source descriptor
