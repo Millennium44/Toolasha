@@ -95,6 +95,14 @@ The Combat Sim sometimes gave a later Constellation Temple wave the easier monst
 
 Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
 
+### Alchemy history opens right away
+
+The window says when your browser's storage is slow or could not be read, and is usually already loaded when you press it.
+
+### Alchemy history: sort totals, see when runs ended
+
+Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
