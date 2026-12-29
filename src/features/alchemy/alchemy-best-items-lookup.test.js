@@ -261,9 +261,15 @@ const PRICES = {
 
 const { default: bestItems } = await import('./alchemy-best-items.js');
 
+/** A run yields between its steps: move the clock under it, then wait for it */
+async function onClock(pending) {
+    await vi.advanceTimersByTimeAsync(20);
+    return pending;
+}
+
 /** Let the lookup's awaits and the resale check settle */
 async function settle() {
-    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersByTimeAsync(1);
 }
 
 const q = (selector) => bestItems.modal.querySelector(selector);
@@ -287,6 +293,8 @@ async function pick(name) {
 }
 
 beforeEach(() => {
+    // The debounces and the chunked draws run on the fake clock; Date stays real
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     game.items = { ...ITEMS };
     game.owner = 'c1';
     game.loaded = true;
@@ -331,6 +339,7 @@ beforeEach(() => {
 afterEach(() => {
     bestItems.disable();
     document.body.innerHTML = '';
+    vi.useRealTimers();
 });
 
 describe('the Lookup tab', () => {
@@ -577,19 +586,19 @@ describe('the Lookup tab', () => {
             openLookup();
             await pick('Provoke');
             const before = choicesCell();
-            await bestItems.lookupPanel.setAllRows('sell');
+            await onClock(bestItems.lookupPanel.setAllRows('sell'));
             useRow().click();
             expect(modeOfSelf()).toBe('sell');
             expect(choicesCell()).not.toBe(before);
             const sold = choicesCell();
-            await bestItems.lookupPanel.setAllRows('keep');
+            await onClock(bestItems.lookupPanel.setAllRows('keep'));
             expect(modeOfSelf()).toBe('keep');
             // A press on the returned copy wins over the bulk choice
-            await bestItems.lookupPanel.setAllRows('sell');
+            await onClock(bestItems.lookupPanel.setAllRows('sell'));
             selfLine().querySelector('[data-mwi-lookup-mode="keep"]').click();
             await settle();
             expect(modeOfSelf()).toBe('keep');
-            await bestItems.lookupPanel.setAllRows('best');
+            await onClock(bestItems.lookupPanel.setAllRows('best'));
             expect(modeOfSelf()).toBe('keep');
             expect(sold).not.toBe(before);
         });
@@ -706,7 +715,7 @@ describe('the Lookup tab', () => {
             fakes.held[BOOK] = 3;
             bestItems.subscribePricingChanges();
             for (const cb of fakes.inventoryListeners) cb();
-            await new Promise((resolve) => setTimeout(resolve, 900));
+            await vi.advanceTimersByTimeAsync(900);
             await settle();
             expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}`);
             bestItems.unsubscribePricingChanges();
@@ -788,7 +797,7 @@ describe('the Lookup tab', () => {
             const moveBag = async (count) => {
                 fakes.held[BOOK] = count;
                 for (const cb of fakes.inventoryListeners) cb();
-                await new Promise((resolve) => setTimeout(resolve, 900));
+                await vi.advanceTimersByTimeAsync(900);
                 await settle();
             };
             await moveBag(3);
@@ -903,7 +912,7 @@ describe('the Lookup tab', () => {
             fakes.choices = { [FRENZY]: 'ignore' };
             openLookup();
             await pick('Provoke');
-            await bestItems.lookupPanel.setAllRows('retransmute');
+            await onClock(bestItems.lookupPanel.setAllRows('retransmute'));
             expect(startOf(FRENZY)).toBe('retransmute-else:ignore');
             qa('[data-mwi-lookup-source]')
                 .find((r) => r.textContent.includes('Elusiveness'))
@@ -930,13 +939,13 @@ describe('the Lookup tab', () => {
             expect(startOf(SHELL)).toBe('retransmute');
             expect(startOf(FRENZY)).toBe('auto');
             // All rows: Retransmute keeps a saved Retransmute as it is rather than nesting it
-            await bestItems.lookupPanel.setAllRows('retransmute');
+            await onClock(bestItems.lookupPanel.setAllRows('retransmute'));
             expect(startOf(SHELL)).toBe('retransmute');
             expect(startOf(FRENZY)).toBe(`${'retransmute-else:'}auto`);
             // Keep marked in the saved list still wins over nothing: no entry, a mark that means keep
             fakes.choices = {};
             fakes.keptByList = new Set([FRENZY]);
-            await bestItems.lookupPanel.setAllRows('best');
+            await onClock(bestItems.lookupPanel.setAllRows('best'));
             expect(startOf(FRENZY)).toBe('keep');
         });
     });
@@ -1029,13 +1038,13 @@ describe('the Lookup tab', () => {
         // Want empty or 0
         q('[data-mwi-lookup-want]').value = '';
         q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
-        await bestItems.lookupPanel.run();
+        await onClock(bestItems.lookupPanel.run());
         await settle();
         expect(panelText()).toContain('enter how many you want');
 
         // Not loaded
         game.loaded = false;
-        await bestItems.lookupPanel.run();
+        await onClock(bestItems.lookupPanel.run());
         await settle();
         expect(panelText()).toContain('not loaded');
         expect(panelText()).not.toContain('could not be drawn');
@@ -1069,7 +1078,7 @@ describe('the Lookup tab', () => {
         // The bag moves (items_updated), under the default Profit sort
         fakes.held[BOOK_B] = 50;
         for (const cb of fakes.inventoryListeners) cb();
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        await vi.advanceTimersByTimeAsync(900);
         await settle();
         expect(bookRow().textContent).toContain('own 50');
         expect(bookRow().children[4].textContent).not.toBe(before);
@@ -1077,7 +1086,7 @@ describe('the Lookup tab', () => {
         // A plan claims them (no items_updated)
         fakes.held[BOOK_B] = 0;
         for (const cb of fakes.reservationListeners) cb();
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        await vi.advanceTimersByTimeAsync(900);
         await settle();
         expect(bookRow().textContent).not.toContain('own ');
         bestItems.unsubscribePricingChanges();
@@ -1091,7 +1100,7 @@ describe('the Lookup tab', () => {
         // Frenzy is set to Keep in the saved list while the Lookup tab is away
         fakes.keptByList = new Set([FRENZY]);
         q('[data-mwi-panel-tab="lookup"]').click();
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await vi.advanceTimersByTimeAsync(400);
         await settle();
         expect(fakes.lookups.length).toBeGreaterThan(lookups);
         qa('[data-mwi-lookup-source]')[0].click();
@@ -1121,7 +1130,8 @@ describe('the Lookup tab', () => {
 });
 
 describe('a long GET IT list', () => {
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // One timer: one slice of the list
+    const tick = () => vi.advanceTimersToNextTimerAsync();
     const rows = (n) =>
         Array.from({ length: n }, (_, i) => ({
             actionType: 'decompose',
@@ -1295,7 +1305,7 @@ describe('the folded dialog header', () => {
 });
 
 describe('a lookup under way while prices keep arriving', () => {
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = (ms) => vi.advanceTimersByTimeAsync(ms);
     /** A gate that holds each lookup until its release is called */
     const holdLookups = () => {
         const held = [];

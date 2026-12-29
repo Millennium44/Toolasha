@@ -229,7 +229,7 @@ const { default: bestItems } = await import('./alchemy-best-items.js');
 
 /** Let the lookup's awaits and the resale check settle */
 async function settle() {
-    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersByTimeAsync(1);
 }
 
 const q = (selector) => bestItems.modal.querySelector(selector);
@@ -258,7 +258,7 @@ async function typeGold(text) {
     const input = q('[data-mwi-lookup-gold]');
     input.value = text;
     input.dispatchEvent(new Event('input'));
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    await vi.advanceTimersByTimeAsync(350);
     await settle();
 }
 
@@ -280,6 +280,8 @@ const expand = () => {
 };
 
 beforeEach(() => {
+    // The debounces and the chunked draws run on the fake clock; Date stays real
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     game.items = { ...ITEMS };
     game.owner = 'c1';
     game.loaded = true;
@@ -320,6 +322,7 @@ beforeEach(() => {
 afterEach(() => {
     bestItems.disable();
     document.body.innerHTML = '';
+    vi.useRealTimers();
 });
 
 describe('the Retransmute choice on the Lookup tab', () => {
@@ -498,7 +501,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         // Turned off from the settings while the tab is open: the lookup runs again by itself
         settings.values.alchemy_retransmute = false;
         for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
         await settle();
         expand();
         expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'ignore']);
@@ -515,7 +518,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         // Flipped on again mid-lookup: the button comes back and Frenzy starts on Retransmute
         settings.values.alchemy_retransmute = true;
         for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
         await settle();
         expand();
         expect(buttons(FRENZY)).toContain('retransmute');
@@ -533,7 +536,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         const before = fakes.lookups.length;
         settings.values.alchemy_retransmute = false;
         for (const cb of settings.listeners.alchemy_retransmute ?? []) cb();
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
         expect(fakes.lookups.length).toBe(before);
 
         q('[data-mwi-panel-tab="lookup"]').click();

@@ -247,7 +247,7 @@ const { default: bestItems } = await import('./alchemy-best-items.js');
 
 /** Let the lookup's awaits and the resale check settle */
 async function settle() {
-    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 5; i += 1) await vi.advanceTimersByTimeAsync(1);
 }
 
 const q = (selector) => bestItems.modal.querySelector(selector);
@@ -270,6 +270,8 @@ async function pick(name) {
 }
 
 beforeEach(() => {
+    // The debounces and the chunked draws run on the fake clock; Date stays real
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     game.items = { ...ITEMS };
     game.owner = 'c1';
     game.loaded = true;
@@ -310,6 +312,7 @@ beforeEach(() => {
 afterEach(() => {
     bestItems.disable();
     document.body.innerHTML = '';
+    vi.useRealTimers();
 });
 
 const { createTransmuteSection, loadOpenPref, rangeSimulator } = await import('../abilities/book-transmute-section.js');
@@ -363,7 +366,7 @@ const pressedMode = (hrid) =>
     box().querySelector(`.bt-mode[data-hrid="${hrid}"][aria-pressed="true"]`)?.getAttribute('data-mode') ?? null;
 async function redrawn() {
     await settle();
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    await vi.advanceTimersByTimeAsync(350);
     await settle();
 }
 async function want(n) {
@@ -427,7 +430,7 @@ describe('transmute rows through the real lookup', () => {
         expect(fig.heldDiscount).toBe(discount);
         expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving));
         expect(fig.saving).toBe(lookupFigure().saving);
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.advanceTimersByTimeAsync(1);
         // The calculator under it says the same
         expect(box().querySelector('.bt-box-verdict').textContent).toContain(
             `${formatKMB(Math.round(Math.abs(fig.saving)))} total for 25`
@@ -441,7 +444,7 @@ describe('transmute rows through the real lookup', () => {
         const row = transmuteRow();
         expect(row).toBeTruthy();
         expect(cellOf(row)).toBe(signedKMB(lookupFigure().saving));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.advanceTimersByTimeAsync(1);
         expect(box().querySelector('.bt-best').textContent).toContain('Abyssal Essence');
     });
 
@@ -459,7 +462,7 @@ describe('transmute rows through the real lookup', () => {
         async function compare() {
             await openGolem();
             unfoldBox();
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await vi.advanceTimersByTimeAsync(1);
             const dict = await dictionary(25);
             const dictVerdict = squash(dict.element.querySelector('.bt-verdict').textContent);
             const boxVerdict = squash(box().querySelector('.bt-box-verdict').textContent);
@@ -645,7 +648,7 @@ describe('transmute rows through the real lookup', () => {
             const panel = bestItems.lookupPanel;
             const render = vi.spyOn(panel, 'render');
             await want(30);
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            await vi.advanceTimersByTimeAsync(50);
             expect(render).toHaveBeenCalledTimes(1);
         });
 
@@ -659,7 +662,7 @@ describe('transmute rows through the real lookup', () => {
             // The page is drawn with the calculator's figures for 60; the calculator's own lines wait for their task
             expect(need()).toBe(before);
             expect(cellOf(transmuteRow())).toBe(signedKMB(lookupFigure().saving));
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await vi.advanceTimersByTimeAsync(1);
             expect(need()).not.toBe(before);
         });
 
@@ -690,7 +693,7 @@ describe('transmute rows through the real lookup', () => {
             await want(20);
             unfoldBox();
             await want(21);
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await vi.advanceTimersByTimeAsync(1);
             expect(runs).not.toHaveBeenCalled();
             const details = box().querySelector('.bt-details');
             details.open = true;
@@ -727,7 +730,7 @@ describe('transmute rows through the real lookup', () => {
         expect(sold.spareTargets).toBeGreaterThan(10_000);
         const soldCost = 740_000 - sold.saving;
         expect(cellOf(stoneRow())).toBe(signedKMB(sold.saving));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.advanceTimersByTimeAsync(1);
         expect(box().querySelector('.bt-need-summary').textContent).toMatch(/\(leaves ~[\d,]+ spare Star Fragment\)/);
 
         // Kept spares count nothing: the cost is the whole stone and its run, and buying the 50 wins
@@ -741,7 +744,7 @@ describe('transmute rows through the real lookup', () => {
         expect(keptCost - soldCost).toBeCloseTo(kept.spareTargets * 13_440, 0);
         expect(kept.saving).toBeLessThan(0);
         expect(cellOf(stoneRow())).toBe(signedKMB(kept.saving));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.advanceTimersByTimeAsync(1);
         expect(box().querySelector('.bt-box-verdict').textContent).toContain('Buying is cheaper');
     });
 
