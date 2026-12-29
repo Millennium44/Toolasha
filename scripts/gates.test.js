@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { failedJobs, isFullRun, knownRuns, passedRuns, verdict } from './github-runs.mjs';
@@ -81,21 +81,6 @@ describe('what counts as a pass', () => {
     it('never reads an error answer as "no run"', () => {
         expect(() => verdict({ message: 'Not Found' }, SHA)).toThrow('not a list of runs');
     });
-});
-
-it('only ci.yml runs on the temporary branch', () => {
-    const dir = resolve(SCRIPTS, '../.github/workflows');
-    const onPush = readdirSync(dir).flatMap((name) => {
-        const text = readFileSync(join(dir, name), 'utf8')
-            .replace(/\r/g, '')
-            .replace(/^\s*#.*\n/gm, '');
-        const branches = /^ +push:\n +branches: (\[.*\])$/m.exec(text)?.[1];
-        return /^ +push:/m.test(text) ? [[name, branches]] : [];
-    });
-    expect(onPush).toEqual([
-        ['ci.yml', "[main, 'gate/**']"],
-        ['release.yml', '[main]'],
-    ]);
 });
 
 // gates.sh runs for real below, against a local bare origin. gh, npx and Vitest are stubs; the build checks are empty.

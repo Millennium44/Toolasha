@@ -309,9 +309,9 @@ describe('gates_run_watched', { timeout: 60_000 }, () => {
 
     it('keeps a command alive while it keeps printing, and returns its own status', () => {
         const r = inScratch(
-            'gates_run_watched "$DIR/log" bash -c \'for i in 1 2 3 4; do echo tick $i; sleep 1; done; exit 7\'; echo "status=$?"',
-            // A wider limit than FAST: under a loaded machine a 1 s tick can miss a 2 s window (gates, 2026-12-10).
-            'export GATES_SILENCE_SECONDS=8 GATES_WATCH_POLL=1;'
+            'gates_run_watched "$DIR/log" bash -c \'for i in $(seq 1 20); do echo tick $i; sleep 0.2; done; exit 7\'; echo "status=$?"',
+            // Four seconds of ticks against a limit of three: killed unless each line starts the clock again
+            'export GATES_SILENCE_SECONDS=3 GATES_WATCH_POLL=0.1;'
         );
         expect(r.stdout).toContain('status=7');
         expect(r.stdout).not.toContain('killed');

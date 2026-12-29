@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import githubOnlyFiles from '../vitest.github-only.js';
 import { importsOf, leftOut, missedBy } from './github-only.mjs';
 
@@ -56,4 +56,19 @@ describe('missedBy', () => {
         expect(importsOf(resolve(ROOT, NOISE))).not.toContain(far);
         expect(missedBy(githubOnlyFiles, ['related', '--run', far], ROOT)).toContain(NOISE);
     });
+});
+
+it('only ci.yml runs on the temporary branch of the gates (scripts/github-suite.sh)', () => {
+    const dir = resolve(ROOT, '.github/workflows');
+    const onPush = readdirSync(dir).flatMap((name) => {
+        const text = readFileSync(join(dir, name), 'utf8')
+            .replace(/\r/g, '')
+            .replace(/^\s*#.*\n/gm, '');
+        const branches = /^ +push:\n +branches: (\[.*\])$/m.exec(text)?.[1];
+        return /^ +push:/m.test(text) ? [[name, branches]] : [];
+    });
+    expect(onPush).toEqual([
+        ['ci.yml', "[main, 'gate/**']"],
+        ['release.yml', '[main]'],
+    ]);
 });
