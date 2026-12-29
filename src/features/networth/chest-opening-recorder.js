@@ -39,14 +39,13 @@
  * but not this row's. It is left out, and lands in the unattributed residual
  * instead of misnaming it.
  *
- * ## Recorded even when the tracker's UI is off
+ * ## Who it records for
  *
- * The listener is this module's own rather than a hook into
- * `treasure-tracker.js`, because that feature returns early from `initialize`
- * when its setting is off and would then record nothing. A history that only
- * exists when a panel happens to be enabled is a history the attribution cannot
- * rely on. Recording is gated on the gold sources setting, which is the feature
- * this data is for.
+ * The listener is this module's own rather than a hook into `treasure-tracker.js`, and two features rely on the
+ * rows: gold source attribution, and the treasure tracker, which needs to know how many chests were opened since a
+ * drop table changed. So an opening is recorded while either `networth_goldSources` or `treasureTracker` is on,
+ * checked at the moment of the opening. Each starts the recorder for itself (the tracker as it starts, net worth
+ * after its first calculation), and the listener is dropped only when both have let go.
  *
  * ## Storage
  *
@@ -202,6 +201,8 @@ class ChestOpeningRecorder {
         /** Bumped on every character change; rows read under an old one are not ours */
         this._generation = 0;
         this._handlers = null;
+        /** The features that have started the recorder and not yet stopped it */
+        this._owners = new Set();
         this.isActive = false;
     }
 
@@ -228,9 +229,11 @@ class ChestOpeningRecorder {
 
     /**
      * Start recording.
+     * @param {string} [owner] - The feature asking: `networth` or `tracker`
      * @returns {Promise<void>}
      */
-    async initialize() {
+    async initialize(owner = 'networth') {
+        this._owners.add(owner);
         if (this.isActive) return;
 
         this._handlers = {
@@ -245,9 +248,13 @@ class ChestOpeningRecorder {
         await this.load();
     }
 
-    /** Stop recording and drop the listeners. */
-    cleanup() {
-        if (!this._handlers) return;
+    /**
+     * One feature no longer needs the record; the listeners go when none does.
+     * @param {string} [owner] - As given to `initialize`
+     */
+    cleanup(owner = 'networth') {
+        this._owners.delete(owner);
+        if (this._owners.size > 0 || !this._handlers) return;
         webSocketHook.off('loot_opened', this._handlers.lootOpened);
         dataManager.off?.('character_switching', this._handlers.characterSwitching);
         this._handlers = null;
@@ -356,7 +363,7 @@ class ChestOpeningRecorder {
             // split build Core is a separate bundle, and a permissive answer while it is
             // still loading is the same answer an unbound socket gives.
             if (dataManager.isFromActiveSocket?.(context) === false) return;
-            if (!config.getSetting('networth_goldSources')) return;
+            if (!config.getSetting('networth_goldSources') && !config.getSetting('treasureTracker')) return;
             if (storage.isQuotaExceeded?.()) return;
 
             const chestHrid = data?.openedItem?.itemHrid;
@@ -391,7 +398,16 @@ const chestOpeningRecorder = new ChestOpeningRecorder();
 // this module imports the tracker
 treasureTracker?.useOpeningRecord?.({
     load: () => chestOpeningRecorder.load(),
+    fold: foldOpening,
     dayId: localDayId,
+    start: async () => {
+        try {
+            await chestOpeningRecorder.initialize('tracker');
+        } catch (error) {
+            console.error('[ChestOpenings] Starting for the treasure tracker failed:', error);
+        }
+    },
+    stop: () => chestOpeningRecorder.cleanup('tracker'),
 });
 
 export default chestOpeningRecorder;

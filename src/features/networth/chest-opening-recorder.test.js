@@ -10,10 +10,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { foldOpening } from './chest-opening-recorder.js';
 
 /** What the fake chunked store was handed to write, for the ownership tests below */
-const hoisted = vi.hoisted(() => ({ saved: [] }));
+const hoisted = vi.hoisted(() => ({ saved: [], off: new Set() }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true },
+    default: { getSetting: (id) => !hoisted.off.has(id) },
 }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -251,6 +251,34 @@ describe('scrolls are not chests', () => {
             count: 1,
             gained: { '/items/coin': 500 },
         });
+    });
+
+    test('records for the treasure tracker alone, and stops only when both owners have let go', async () => {
+        const { default: webSocketHook } = await import('../../core/websocket.js');
+        const { default: recorder } = await import('./chest-opening-recorder.js');
+        let sent = 0;
+        const open = async () => {
+            // Told apart, or the hook drops a repeat of a message it has just delivered
+            const message = { ...JSON.parse(lootMessage('/items/purple_chest')), sent: (sent += 1) };
+            webSocketHook.processMessage(JSON.stringify(message), socket);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return recorder._rows[0]?.openings['/items/purple_chest'].count ?? 0;
+        };
+        hoisted.off.add('networth_goldSources');
+        await recorder.initialize('tracker');
+        await recorder.initialize();
+        expect(await open()).toBe(1);
+
+        // Net worth switched off while the tracker is on
+        recorder.cleanup();
+        expect(await open()).toBe(2);
+
+        hoisted.off.add('treasureTracker');
+        expect(await open()).toBe(2);
+        hoisted.off.delete('treasureTracker');
+        recorder.cleanup('tracker');
+        expect(await open()).toBe(2);
+        hoisted.off.clear();
     });
 
     test('an item the game data cannot name is recorded, not assumed to be a scroll', async () => {

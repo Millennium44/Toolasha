@@ -322,48 +322,80 @@ export function sameExpected(a, b) {
     return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 }
 
-/**
- * Whether a stored split still describes a bucket: same reset stamp, and no fewer openings than it put before.
- * @param {{openedBefore: number, since: number}|undefined} split
- * @param {Object|undefined} entry - `{ opened, since }` for one chest
- * @returns {boolean} False after a reset, a replacing import or a restored older copy
- */
-export function splitHolds(split, entry) {
-    return Boolean(split) && split.since === sinceOf(entry) && (entry?.opened || 0) >= split.openedBefore;
+/** What the day rows hold of one chest and item from `from` on, up to but not including `to` */
+function openedBetween(days, chestHrid, itemHrid, from, to) {
+    let count = 0;
+    let gained = 0;
+    for (const [day, row] of days) {
+        if (day < from || (to !== undefined && day >= to)) continue;
+        count += row.openings?.[chestHrid]?.count || 0;
+        gained += row.openings?.[chestHrid]?.gained?.[itemHrid] || 0;
+    }
+    return { count, gained };
 }
 
 /**
  * What a whole run owed of one item whose expected count per chest has changed, period by period.
  *
- * The ledger has no dates, so each change keeps how many of the chest's openings came before it
- * (`chest-drop-changes.js`); everything opened since is the difference.
+ * The ledger has no dates, so how many boxes came after the first change is worked out on every read from the per-day
+ * opening record, and is unknown unless that record can say: nothing is stored, so a ledger or rows that arrive later
+ * (a sync) simply give a new answer. A change's whole local day belongs to the new period.
  *
- * @param {Object} entry - `{ opened, since }` for one chest
+ * Accepted: a gap in the rows from before they were kept for the tracker, with no drop of an added item in it, counts
+ * as before the change; rows end after 400 days, and then the item is not recorded; a change first noticed late
+ * (tracker off, a second device) is dated late.
+ *
+ * @param {Object} entry - `{ opened, loot, since }` for one chest
+ * @param {string} chestHrid - The chest
+ * @param {string} itemHrid - The item
  * @param {number} perChestNow - Expected count per chest on the current table
  * @param {Array<{t: number, before: number}>} changes - Oldest first: when, and the expected count per chest until then
- * @param {Object|undefined} splits - `{ [t]: { openedBefore, since } }` for this chest and item
+ * @param {{firstDay: string|null, days: Object}|null} record - Day rows by day id, or null when not loaded
+ * @param {(t: number) => string} dayOf - Local day id of a time
  * @returns {Object|undefined} Undefined with nothing opened or no change. Else `{ changes, now, opened, since,
- *   expected }`: `since` is what was opened after the first change, and `expected` is null when any change has no
- *   split that holds
+ *   expected }`: `since` is what was opened after the first change, and `expected` is null when the record cannot say
  */
-export function changedExpectation(entry, perChestNow, changes, splits) {
+export function changedExpectation(entry, chestHrid, itemHrid, perChestNow, changes, record, dayOf) {
     const opened = entry?.opened || 0;
     if (!opened || !changes?.length) return undefined;
     const info = { changes, now: perChestNow, opened, since: null, expected: null };
+    if (!record?.firstDay) return info;
 
-    const marks = [];
-    for (const change of changes) {
-        const split = splits?.[change.t];
-        if (!splitHolds(split, entry)) return info;
-        marks.push(Math.max(split.openedBefore, marks[marks.length - 1] || 0));
+    const days = Object.entries(record.days);
+    const starts = changes.map((change) => dayOf(change.t));
+    const loot = entry.loot?.[itemHrid] || 0;
+    // A reset or a replacing import on or after the change: only the rows from that day on describe the bucket
+    const stamp = entry.since ? dayOf(entry.since) : null;
+    const restarted = stamp !== null && stamp >= starts[0];
+    const from = restarted ? stamp : starts[0];
+    const rows = openedBetween(days, chestHrid, itemHrid, from);
+
+    let since;
+    if (restarted) {
+        // An import stamps boxes older than itself, so every box and every drop has to be in the rows
+        if (rows.count < opened || rows.gained < loot) return info;
+        since = opened;
+    } else if (rows.count >= opened && rows.gained === loot) {
+        since = opened;
+    } else {
+        if (record.firstDay > starts[0] || !(rows.count > 0)) return info;
+        // An added item cannot have dropped earlier, so rows holding other than the lifetime count of it are not the
+        // openings since
+        if (changes[0].before === 0 && rows.gained !== loot) return info;
+        since = Math.min(rows.count, opened);
     }
-    let expected = marks[0] * changes[0].before;
-    for (let i = 0; i < changes.length; i++) {
-        const last = i + 1 === changes.length;
-        expected += ((last ? opened : marks[i + 1]) - marks[i]) * (last ? perChestNow : changes[i + 1].before);
+
+    const rateAfter = (i) => (i + 1 < changes.length ? changes[i + 1].before : perChestNow);
+    let remaining = since;
+    let expected = (opened - since) * changes[0].before;
+    for (let i = changes.length - 1; i > 0; i--) {
+        const start = starts[i] > from ? starts[i] : from;
+        const count = Math.min(openedBetween(days, chestHrid, itemHrid, start, starts[i + 1]).count, remaining);
+        remaining -= count;
+        expected += count * rateAfter(i);
     }
-    info.since = opened - marks[0];
-    info.expected = expected;
+    info.since = since;
+    info.expected = expected + remaining * rateAfter(0);
     return info;
 }
 

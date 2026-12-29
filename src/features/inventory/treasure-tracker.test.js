@@ -2703,23 +2703,30 @@ describe('the folded header status line', () => {
 describe('a drop added after most of the boxes were opened', () => {
     const BOX = '/items/purdoras_box_skilling';
     const COMPASS = '/items/explorers_compass';
-    const SPLITS = 'toolasha_local_chestDropSplits_char-1';
-    const settingsStore = () => storageMock.storeFor('settings');
     const rows = () => [
         { d: '2026-12-01', openings: {} },
         { d: '2026-12-24', openings: { [BOX]: { count: 675, gained: { [COMPASS]: 7 } } } },
     ];
-    /** Stands in for the recorder */
+    /** Stands in for the recorder: its rows, and its fold */
     const recorder = (held) => ({
         load: async () => held,
         dayId: (t) => new Date(t).toISOString().slice(0, 10),
+        fold: (row, chest, count, items) => {
+            const entry = (row.openings[chest] ??= { count: 0, gained: {} });
+            entry.count += count;
+            for (const item of items) entry.gained[item.itemHrid] = (entry.gained[item.itemHrid] || 0) + item.count;
+        },
     });
     const compassOf = () => treasureTracker._summary().rows.find((r) => r.chestHrid === BOX);
     const item = (hrid = COMPASS) => compassOf().items.find((i) => i.itemHrid === hrid);
+    const open = () =>
+        treasureTracker._onLootOpened({
+            openedItem: { itemHrid: BOX, count: 1 },
+            gainedItems: [{ itemHrid: COMPASS, count: 1 }],
+        });
 
     beforeEach(() => {
         storageMock.reset();
-        dm.characterId = 'char-1';
         dm.dropTables = {
             [BOX]: [
                 { itemHrid: '/items/coin', dropRate: 1, minCount: 1, maxCount: 1 },
@@ -2727,9 +2734,6 @@ describe('a drop added after most of the boxes were opened', () => {
             ],
         };
         treasureTracker.tally = { [BOX]: { opened: 6245, loot: { '/items/coin': 6245, [COMPASS]: 7 } } };
-        treasureTracker.dropRecord = { chests: {}, changes: {} };
-        treasureTracker._ledgerLoaded = true;
-        treasureTracker.openingSource = recorder(rows());
     });
 
     afterEach(() => {
@@ -2742,7 +2746,8 @@ describe('a drop added after most of the boxes were opened', () => {
     });
 
     test('the panel and the profit estimate judge it over the boxes opened since', async () => {
-        await treasureTracker._makeSplits();
+        treasureTracker.openingSource = recorder(rows());
+        await treasureTracker._loadOpeningDays();
 
         const row = compassOf();
         expect(item().expectedCount).toBeCloseTo(13.5, 9);
@@ -2750,62 +2755,41 @@ describe('a drop added after most of the boxes were opened', () => {
         expect(row.ratio).toBeCloseTo((6245 + 7) / (6245 + 13.5), 9);
     });
 
-    test('before the split is read it is left out of both sides', () => {
+    test('before the rows are read it is left out of both sides', () => {
         expect(compassOf().ratio).toBe(1);
     });
 
-    test('the popup counts the box it is showing', async () => {
-        await treasureTracker._makeSplits();
+    test('the popup counts the box it is showing and its drop, also one opened while the rows were read', async () => {
+        let resolve;
+        treasureTracker.openingSource = { ...recorder([]), load: () => new Promise((done) => (resolve = done)) };
+        const loading = treasureTracker._loadOpeningDays();
         config.getSetting.mockImplementation((id) => id === 'treasureTracker_popup');
 
-        treasureTracker._onLootOpened({ openedItem: { itemHrid: BOX, count: 1 }, gainedItems: [] });
+        open();
+        resolve(rows());
+        await loading;
+        open();
 
+        expect(item().changed.since).toBe(677);
         const hover = treasureTracker.popup.querySelectorAll('[data-role="expected-total"]')[1].title;
-        expect(hover).toContain('expected over the 676 opened since that day, not all 6,246');
+        expect(hover).toContain('expected over the 677 opened since that day, not all 6,247');
     });
 
-    test('day rows a sync pull brought let the split be made', async () => {
+    test('day rows a sync pull brought are read into the copy', async () => {
         const held = [];
         treasureTracker.openingSource = recorder(held);
-        await treasureTracker._makeSplits();
+        await treasureTracker._loadOpeningDays();
         expect(item().changed.expected).toBeNull();
 
         held.push(...rows());
+        treasureTracker.isInitialized = true;
         treasureTracker.openingRecordPulled();
 
         await vi.waitFor(() => expect(item().changed.since).toBe(675));
     });
 
-    test('a split record that cannot be read or written is left alone', async () => {
-        settingsStore().set(SPLITS, { kept: true });
-        storageMock.unavailable = true;
-        await treasureTracker._makeSplits();
-        expect(settingsStore().get(SPLITS)).toEqual({ kept: true });
-    });
-
-    test('a character switch during the read writes nothing', async () => {
-        let resolve;
-        treasureTracker.openingSource = { ...recorder([]), load: () => new Promise((done) => (resolve = done)) };
-        const making = treasureTracker._makeSplits();
-        dm.characterId = 'char-2';
-        resolve(rows());
-        await making;
-
-        expect([...settingsStore().keys()]).toEqual([]);
-        dm.characterId = 'char-1';
-    });
-
-    test('an import that adds counts its boxes as before the change', async () => {
-        await treasureTracker._makeSplits();
-
-        const owner = treasureTracker._owner();
-        await treasureTracker._applyImport({ [BOX]: { opened: 100, loot: {} } }, 'append', owner);
-
-        expect(item().expectedCount).toBeCloseTo(13.5, 9);
-    });
-
     test('a changed table is noted and marked; a record that cannot be read is left alone', async () => {
-        const stored = () => settingsStore().get('toolasha_local_chestDropRecord');
+        const stored = () => storageMock.storeFor('settings').get('toolasha_local_chestDropRecord');
         const rerate = (rate) =>
             (dm.dropTables = { [BOX]: [{ itemHrid: '/items/coin', dropRate: rate, minCount: 1, maxCount: 1 }] });
         rerate(1);
@@ -2819,6 +2803,6 @@ describe('a drop added after most of the boxes were opened', () => {
 
         storageMock.unavailable = false;
         await treasureTracker._checkDropTables();
-        expect(item('/items/coin').changed).toMatchObject({ since: 0, changes: [{ before: 1 }] });
+        expect(item('/items/coin').changed.changes).toMatchObject([{ before: 1 }]);
     });
 });
