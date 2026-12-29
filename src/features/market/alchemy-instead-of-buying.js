@@ -74,7 +74,7 @@ export const SELLING_SETTING = 'itemTooltip_alchemyInsteadOfSelling';
 /** Your gold per hour; 0 leaves alchemy time free */
 export const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
-/** Most alternatives shown */
+/** Most alternatives shown; the selling lines keep one unbacked route on top when the backed ones fill it */
 export const MAX_ALTERNATIVES = 2;
 
 /** How long a cached figure lives even without a price refresh (gear and skills move) */
@@ -744,7 +744,11 @@ export function findAlchemySellRoutes(itemHrid, deps) {
         });
     }
     routes.sort((a, b) => Number(b.backed) - Number(a.backed) || b.margin - a.margin);
-    const found = { sellValue, routes: routes.slice(0, deps.limit ?? MAX_ALTERNATIVES) };
+    // The unbacked take what the limit leaves, and the best of them stays even when it leaves nothing
+    const limit = deps.limit ?? MAX_ALTERNATIVES;
+    const covered = routes.filter((route) => route.backed).slice(0, limit);
+    const uncovered = routes.filter((route) => !route.backed).slice(0, Math.max(1, limit - covered.length));
+    const found = { sellValue, routes: [...covered, ...uncovered] };
     // Only when no route wins: the best one that lost,
     // `{actionType, valuePerUnit, sellValue, margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, unpriced}`
     if (!found.routes.length && bestLoser) found.bestLoser = bestLoser;
@@ -1485,7 +1489,10 @@ function makeBuyerPricing() {
         const bid = marketAPI.getPrice(hrid, 0, { standing: true })?.bid;
         return bid > 0 ? bid : null;
     };
-    return { listed: sold((hrid) => realPrice(hrid, 'sell')), offered: sold(bestOffer) };
+    const listed = (hrid) => realPrice(hrid, 'sell');
+    // An offer for an output the figure counts as nothing would cover for one it does count
+    const offered = (hrid) => (listed(hrid) === null ? null : bestOffer(hrid));
+    return { listed: sold(listed), offered: sold(offered) };
 }
 
 /**

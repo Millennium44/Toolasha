@@ -22,6 +22,7 @@ const items = vi.hoisted(() => ({
         },
     },
 }));
+const handlers = vi.hoisted(() => new Map());
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
         calculateCandidateResults: (type, itemHrid) =>
@@ -48,7 +49,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getMarketItemValues: () => ({ version: 1, values: { '/items/orb': { 0: 100_000_000 } } }),
         getCurrentCharacterId: () => 1,
-        on: () => {},
+        on: (event, handler) => handlers.set(event, handler),
         off: () => {},
     },
 }));
@@ -85,13 +86,38 @@ const STATES = [
 
 describe.each(STATES)('%s', (name, arrange) => {
     const off = name === 'ranges off';
+    /** The game's own range for the orb, as an order book message carries it */
+    const sendBand = () =>
+        handlers.get('market_item_order_books_updated')({
+            marketItemOrderBooks: {
+                itemHrid: ORB,
+                orderBooks: { 0: {} },
+                priceBandMins: { 0: 90_000_000 },
+                priceBandMaxs: { 0: 111_000_000 },
+            },
+        });
 
-    test('a stale low buy offer is no buyer at the range edge', () => {
+    test('the sale price the profit uses is what the offer is measured against', () => {
+        arrange();
+        // A stale ask far above the range is pulled to about 110M for the profit; 95M is 86% of that
+        board(500_000_000, 95_000_000);
+        expect(buyerBacking(ORB).backed).toBe(!off);
+    });
+
+    test('a range only worked out from the value drops no offer', () => {
         arrange();
         board(110_000_000, 5_000_000);
+        expect(buyerBacking(ORB)).toEqual({ backed: false, buyersPay: 5_000_000 });
+    });
+
+    test('a buy offer under a range the game sent is no buyer', () => {
+        arrange();
+        // A book with a range says the ranges are on, so this state is then no longer what it was
+        sendBand();
+        board(110_000_000, 5_000_000);
         // The ordinary read lifts it into the range; the test must not
-        if (!off) expect(marketAPI.getPrice(ORB, 0, { quote: true }).bid).toBeGreaterThan(80_000_000);
-        expect(buyerBacking(ORB)).toEqual({ backed: false, buyersPay: off ? 5_000_000 : null });
+        expect(marketAPI.getPrice(ORB, 0, { quote: true }).bid).toBeGreaterThan(80_000_000);
+        expect(buyerBacking(ORB)).toEqual({ backed: false, buyersPay: null });
     });
 
     test('a buy offer inside the range is the buyer it says', () => {
@@ -104,7 +130,7 @@ describe.each(STATES)('%s', (name, arrange) => {
         arrange();
         board(110_000_000, 5_000_000);
         const [route] = liveSellRoutes('/items/charm').routes;
-        expect(route).toMatchObject({ actionType: 'transmute', backed: false, buyersPay: off ? 5_000_000 : 0 });
+        expect(route).toMatchObject({ actionType: 'transmute', backed: false, buyersPay: 5_000_000 });
         board(105_000_000, 95_000_000);
         expect(liveSellRoutes('/items/charm').routes[0]).toMatchObject({ backed: true, buyersPay: 95_000_000 });
     });

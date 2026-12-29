@@ -243,6 +243,35 @@ describe('a teal dot needs real buyers for the outputs', () => {
         expect((await hover(CHARM))[0].color === GRAY).toBe(!lit);
     });
 
+    test('an offer for an output with no sell offer does not cover for a thin one', async () => {
+        // A is all the figure rests on, and buyers pay 5% for it; B counts as nothing, so its offer counts as nothing
+        price(A, 100_000, 5000);
+        price(B, null, 80_000);
+        item(CHARM, [
+            [A, 0.5],
+            [B, 0.5],
+        ]);
+        const charm = tile(CHARM);
+        await start(charm);
+        expect((await hover(CHARM))[0].color).toBe(GRAY);
+        expect((await hover(CHARM))[0].text).toMatch(/buyers pay 2\.50K/);
+    });
+
+    test('two backed actions still leave the unbacked third its gray line', async () => {
+        price(A, 100_000, null);
+        price(B, 10_000, 9000);
+        item(CHARM, [[A, 1]]);
+        Object.assign(world.items[CHARM].alchemyDetail, {
+            decomposeItems: [{ itemHrid: B, count: 1 }],
+            isCoinifiable: true,
+        });
+        world.candidates[`decompose|${CHARM}`] = [setup('decompose', CHARM)];
+        world.candidates[`coinify|${CHARM}`] = [setup('coinify', CHARM, [{ itemHrid: COIN, count: 5000 }])];
+        const lines = await hover(CHARM);
+        expect(lines.map((l) => l.text.split(':')[0])).toEqual(['• Decompose', '• Coinify', '• Transmute']);
+        expect(lines.map((l) => l.color === GRAY)).toEqual([false, false, true]);
+    });
+
     test('a returned copy of the input is no output', async () => {
         price(A, 100_000, null);
         item(CHARM, [

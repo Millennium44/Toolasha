@@ -74,7 +74,7 @@ export const CRAFT_SELLING_SETTING = 'itemTooltip_craftInsteadOfSelling';
 /** The enhancement levels a route is rated at besides +0 */
 export const CRAFT_LEVELS = Object.freeze([0, 5, 7]);
 
-/** Most routes shown */
+/** Most routes shown, except that one unbacked route is kept on top when the backed ones fill it */
 export const MAX_CRAFT_ROUTES = 3;
 
 /** Most recipes costed for one item; backed products first, then the best-selling */
@@ -151,32 +151,45 @@ export function recipesConsuming(itemHrid, gameData) {
  * @returns {number|null}
  */
 export function bookSale(itemHrid, level = 0) {
+    const price = bookSellPrice(itemHrid, level);
+    if (price === null) return null;
+    const net = calculatePriceAfterTax(price);
+    return net > 0 ? net : null;
+}
+
+/**
+ * The price a sale is figured at, before tax: the player's sell side on the book, held to the tradable range as every
+ * profit figure holds it. Null without a real order.
+ * @param {string} itemHrid - The item
+ * @param {number} level - Enhancement level
+ * @returns {number|null}
+ */
+function bookSellPrice(itemHrid, level) {
     const info = getItemPriceInfo(itemHrid, {
         enhancementLevel: level,
         context: 'profit',
         side: 'sell',
         marketQuote: true,
     });
-    if (!(info.price > 0) || info.source !== 'book') return null;
-    const net = calculatePriceAfterTax(info.price);
-    return net > 0 ? net : null;
+    return info.price > 0 && info.source === 'book' ? info.price : null;
 }
 
 /**
- * Whether somebody would buy an item at close to the price a route sells it at: the best buy offer on the board is
- * at least {@link MIN_BUYER_PERCENT}% of the lowest sell offer (both before tax). Always true when the pricing mode
- * sells into buy offers, since the sale is then priced from one.
+ * Whether somebody would buy an item at close to the price a route sells it at: the best buy offer as it stands is
+ * at least {@link MIN_BUYER_PERCENT}% of the sale price the profit uses (both before tax). Always true when the
+ * pricing mode sells into buy offers, since the sale is then priced from one.
  * @param {string} itemHrid - The product
  * @param {number} [level=0] - Enhancement level, each with its own order book
  * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is the best buy offer, null with none
  */
 export function buyerBacking(itemHrid, level = 0) {
-    // The orders as they stand, not values: a price moved into the tradable range is one nobody offered
+    // The offer as it stands, not a value: one moved into the tradable range is one nobody made
     const quote = marketAPI.getPrice(itemHrid, level, { standing: true });
     const buyersPay = quote?.bid > 0 ? quote.bid : null;
     if (getPricingMode('profit', 'sell') === 'bid') return { backed: true, buyersPay };
     // Whole numbers on both sides, so exactly 70% is not lost to rounding
-    const backed = buyersPay !== null && quote.ask > 0 && buyersPay * 100 >= quote.ask * MIN_BUYER_PERCENT;
+    const sale = bookSellPrice(itemHrid, level);
+    const backed = buyersPay !== null && sale !== null && buyersPay * 100 >= sale * MIN_BUYER_PERCENT;
     return { backed, buyersPay };
 }
 
