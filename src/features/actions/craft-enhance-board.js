@@ -68,6 +68,7 @@ import {
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import {
     buyInsteadHint,
+    buyMarkFor,
     figureMarks,
     levelDetails,
     outpricedNote,
@@ -161,6 +162,12 @@ const COLUMNS = [
     { key: 'unit', label: 'Profit/item' },
     { key: 'volume', label: 'Sells/day', sort: false },
 ];
+
+/** The narrow column after Level */
+const BUY_COLUMN = {
+    label: 'C/B',
+    title: 'Whether crafting (C) or buying (B) the +0 item is cheaper. A faded C was not compared.',
+};
 
 /** Every order the window offers; the ones that are no column are picked in Filters and drawn beside the name */
 const SORTS = [
@@ -1117,7 +1124,9 @@ class CraftEnhanceBoard {
             const open = this.opened.has(row.actionHrid);
             if (!open && index >= VOLUME_ROWS) return;
             // +0 may be the better sale; a closed row whose +0 has no figure has nothing to compare
-            const levels = open || sweepEntry(row, 0)?.status === 'ok' ? [0, ...ticked] : ticked;
+            // A +0 that looks cheaper to buy is only called so once it is known to trade, so it is looked up too
+            const cheaper = row.baseQuote?.price > 0 && row.baseQuote.price < row.base?.craftCostPerUnit;
+            const levels = open || cheaper || sweepEntry(row, 0)?.status === 'ok' ? [0, ...ticked] : ticked;
             for (const level of levels) this.requestVolume(row.itemHrid, level);
         });
     }
@@ -1271,20 +1280,19 @@ class CraftEnhanceBoard {
         } else if (arranged.length) {
             const shown = arranged.slice(0, MAX_ROWS);
             if (!this.computing) this.requestVolumes(shown);
-            wrap.appendChild(
-                headerLine(COLUMNS, {
-                    sort: this.sort,
-                    descending: this.descending,
-                    onSort: (key) => {
-                        if (this.sort === key) this.descending = !this.descending;
-                        else {
-                            this.sort = key;
-                            this.descending = true;
-                        }
-                        this.redraw();
-                    },
-                })
-            );
+            const order = {
+                sort: this.sort,
+                descending: this.descending,
+                onSort: (key) => {
+                    if (this.sort === key) this.descending = !this.descending;
+                    else {
+                        this.sort = key;
+                        this.descending = true;
+                    }
+                    this.redraw();
+                },
+            };
+            wrap.appendChild(headerLine(COLUMNS, order, BUY_COLUMN));
             shown.forEach((row, index) => wrap.appendChild(this.drawRow(row, index, ticked)));
             if (arranged.length > MAX_ROWS) {
                 wrap.appendChild(
@@ -1489,6 +1497,7 @@ class CraftEnhanceBoard {
             onLevel: navigateToMarketplace.canOpen(row.itemHrid)
                 ? (pressed) => this.openInMarketplace(row, pressed)
                 : null,
+            mark: buyMarkFor(row, this.volumes.get(`${row.itemHrid}:0`), asked),
             columns: COLUMNS,
             figures,
             open,

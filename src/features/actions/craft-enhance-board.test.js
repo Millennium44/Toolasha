@@ -1043,6 +1043,56 @@ describe('buying it at +0 instead', () => {
         expect(calculator.openForItem).toHaveBeenCalledWith('/items/hood', 5);
     });
 
+    describe('the craft or buy column', () => {
+        const mark = () => rowOf('hood').querySelector('[data-ce-buy-mark]');
+        const shut = async (baseQuote, over) => {
+            state.rows = [buying(baseQuote, over)];
+            await opened();
+            await flush();
+            state.panel.render();
+        };
+
+        test('says B with both figures when buying is surely cheaper, in words and not by color', async () => {
+            await shut(quote(1500));
+            expect(mark().textContent).toBe('B');
+            expect(mark().title).toBe(
+                "Buying it at +0 costs 1.5K, crafting it 2.0K. The row's figures are for crafting it."
+            );
+            expect(mark().getAttribute('aria-label')).toBe(`Buy it: ${mark().title}`);
+            expect($('.mwi-ce-head .mwi-ce-mark').textContent).toBe('C/B');
+        });
+
+        test('says a sure C when crafting is as cheap', async () => {
+            await shut(quote(1970));
+            expect(mark().getAttribute('data-ce-buy-mark')).toBe('C');
+            expect(mark().title).toBe('Buying it at +0 costs 2.0K, crafting it 2.0K.');
+        });
+
+        test.each([
+            ['missing', quote(0), 'no sell offer'],
+            ['an estimate', quote(1500, { estimated: true }), 'only an estimate'],
+            ['old', quote(1500, { at: 1 }), 'over an hour old'],
+        ])('says an unsure C, with why, when the price is %s', async (_name, baseQuote, why) => {
+            await shut(baseQuote);
+            expect(mark().getAttribute('data-ce-buy-mark')).toBe('C?');
+            expect(mark().title).toContain(why);
+        });
+
+        test('looks up the +0 volume of a cheaper one that cannot be sold at +0', async () => {
+            const unsold = unpricedLevel(['sale'], { level: 0 });
+            await shut(quote(1500), { base: unsold, sweep: [unsold, level()] });
+            expect(state.volumeCalls).toContain('/items/hood:0');
+        });
+
+        test('takes a column of its own on a phone without widening the row', async () => {
+            await shut(quote(1500));
+            const css = state.panel.panel.querySelector('style').textContent;
+            expect(css).toContain(
+                '.mwi-ce-line.mwi-ce-with-mark { grid-template-columns: minmax(0, 1fr) auto 22px 36px; }'
+            );
+        });
+    });
+
     test('nothing is said when crafting is as cheap, and nothing is on the closed row', async () => {
         await openedHood(quote(1970));
         expect(hint()).toBeNull();

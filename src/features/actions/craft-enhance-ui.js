@@ -26,6 +26,9 @@ const CSS = `
 .mwi-ce-control { min-height: 36px; min-width: 36px; box-sizing: border-box; }
 .mwi-ce-line { display: grid; align-items: center; column-gap: 6px; min-height: 36px;
   grid-template-columns: minmax(130px, 2.2fr) 58px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
+.mwi-ce-line.mwi-ce-with-mark {
+  grid-template-columns: minmax(130px, 2.2fr) 58px 22px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
+.mwi-ce-mark { text-align: center; }
 .mwi-ce-figures { display: contents; }
 .mwi-ce-figure { text-align: right; white-space: nowrap; }
 .mwi-ce-head { position: sticky; top: -8px; z-index: 1; background: ${GAME_COLORS.background}; }
@@ -42,10 +45,14 @@ const CSS = `
   .mwi-ce-line > .mwi-ce-name { grid-area: 1 / 1; }
   .mwi-ce-line > .mwi-ce-level { grid-area: 1 / 2; }
   .mwi-ce-line > .mwi-ce-hide { grid-area: 1 / 3; }
+  .mwi-ce-line.mwi-ce-with-mark { grid-template-columns: minmax(0, 1fr) auto 22px 36px; }
+  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-mark { grid-area: 1 / 3; }
+  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-hide { grid-area: 1 / 4; }
   .mwi-ce-line > .mwi-ce-figures { grid-area: 2 / 1 / auto / -1; display: grid; column-gap: 4px; padding-bottom: 4px;
     grid-template-columns: repeat(var(--ce-narrow-cols), minmax(0, 1fr)); }
   .mwi-ce-figure.mwi-ce-wide { display: none; }
-  .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-hide { display: none; }
+  .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-mark,
+  .mwi-ce-head > .mwi-ce-hide { display: none; }
   .mwi-ce-head > .mwi-ce-figures { grid-area: 1 / 1 / auto / -1; align-items: center; padding-bottom: 0; }
   .mwi-ce-head .mwi-ce-figure { white-space: normal; min-width: 0; line-height: 1.15; font-size: 11px; }
 }
@@ -208,13 +215,20 @@ const figureClass = (column) => `mwi-ce-figure${column.wide ? ' mwi-ce-wide' : '
  * @param {Array<{key: string, label: string, sort?: boolean, wide?: boolean, title?: string}>} columns - The figure
  *   columns; a `wide` one is left to the opened row when a row takes two lines
  * @param {{sort: string, descending: boolean, onSort: (key: string) => void}} order - The order in force
+ * @param {{label: string, title: string}|null} [mark] - A narrow column after Level, when the rows carry one
  * @returns {HTMLElement}
  */
-export function headerLine(columns, { sort, descending, onSort }) {
+export function headerLine(columns, { sort, descending, onSort }, mark = null) {
     const line = element('div', 'mwi-ce-line mwi-ce-head');
     line.style.cssText = `color: ${MUTED}; border-bottom: 1px solid rgba(255,255,255,0.2);`;
     sizeColumns(line, columns);
     line.append(element('span', 'mwi-ce-name', 'Item'), element('span', 'mwi-ce-level', 'Level'));
+    if (mark) {
+        line.classList.add('mwi-ce-with-mark');
+        const head = element('span', 'mwi-ce-mark', mark.label);
+        head.title = mark.title;
+        line.appendChild(head);
+    }
     const figures = element('span', 'mwi-ce-figures');
     for (const column of columns) {
         if (column.sort === false) {
@@ -249,6 +263,7 @@ export function headerLine(columns, { sort, descending, onSort }) {
  * @param {string} [args.levelWhy] - Why the level is marked
  * @param {((level: number) => void)|null} [args.onLevel] - Makes the level a button that opens it on the
  *   Marketplace; it is handed the level the button shows when pressed
+ * @param {{letter: string, sure: boolean, text: string}|null} [args.mark] - The narrow column after Level
  * @param {Array<Object>} args.columns - The figure columns
  * @param {Array<Figure>} args.figures - One per column
  * @param {boolean} args.open - Whether it is opened
@@ -266,6 +281,7 @@ export function itemRow({
     levelText,
     levelWhy = '',
     onLevel = null,
+    mark = null,
     columns,
     figures,
     open,
@@ -322,7 +338,21 @@ export function itemRow({
         onHide?.();
     });
 
-    line.append(name, level, values, hide);
+    line.append(name, level);
+    if (mark) {
+        line.classList.add('mwi-ce-with-mark');
+        const cell = element('span', 'mwi-ce-mark', mark.letter);
+        cell.setAttribute('data-ce-buy-mark', mark.sure ? mark.letter : `${mark.letter}?`);
+        // Said by the letter and in words, not by color
+        cell.setAttribute('role', 'img');
+        const label = `${mark.letter === 'B' ? 'Buy it' : mark.sure ? 'Craft it' : 'Craft it, not compared'}: ${mark.text}`;
+        cell.setAttribute('aria-label', label);
+        cell.title = mark.text;
+        cell.style.color = mark.sure ? INK : MUTED;
+        if (mark.letter === 'B') cell.style.fontWeight = '700';
+        line.appendChild(cell);
+    }
+    line.append(values, hide);
     row.appendChild(line);
     if (open) {
         const more = details();

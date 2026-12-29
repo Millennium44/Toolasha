@@ -307,6 +307,32 @@ export function buyInsteadHint(row, volume, now = Date.now()) {
 }
 
 /**
+ * The craft-or-buy letter of a closed row: B only when buying the +0 is surely cheaper (the rules of
+ * {@link buyInsteadHint}), a sure C when crafting is as cheap or cheaper, else an unsure C that says why.
+ *
+ * @param {Object} row - A ranking row
+ * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The +0 traded volume
+ * @param {boolean} asked - Whether that volume is, or will be, looked up
+ * @param {number} [now] - The time, for a price's age
+ * @returns {{letter: 'C'|'B', sure: boolean, text: string}}
+ */
+export function buyMarkFor(row, volume, asked, now = Date.now()) {
+    const quote = row.baseQuote;
+    if (!quote) return { letter: 'C', sure: false, text: 'Not compared with buying it: there is no price for that.' };
+    const both = `Buying it at +0 costs ${goldText(quote.price)}, crafting it ${goldText(row.base?.craftCostPerUnit)}.`;
+    const hint = buyInsteadHint(row, volume, now);
+    if (!hint) return { letter: 'C', sure: true, text: both };
+    if (hint.offer && quote.price < row.base?.craftCostPerUnit) {
+        return { letter: 'B', sure: true, text: `${both} The row's figures are for crafting it.` };
+    }
+    // The hint waits on the volume; a row nothing looks it up for is not waiting
+    if (!volume && !asked && quote.price < row.base?.craftCostPerUnit) {
+        return { letter: 'C', sure: false, text: `${both} Open the row to check that it trades before comparing.` };
+    }
+    return { letter: 'C', sure: false, text: hint.text };
+}
+
+/**
  * One level of an opened row.
  * @param {Object} row - A ranking row
  * @param {Object} entry - Its sweep entry
