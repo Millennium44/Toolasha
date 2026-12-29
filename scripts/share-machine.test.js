@@ -8,20 +8,20 @@ const run = { gates: false };
 const gates = { gates: true };
 
 describe('workerShare', () => {
-    it('takes half the threads alone, and splits them with other runs', () => {
-        expect(workerShare({ threads: 16, gates: false, others: [] })).toBe(8);
-        expect(workerShare({ threads: 16, gates: false, others: [run] })).toBe(4);
-        expect(workerShare({ threads: 16, gates: false, others: [run, run, run, run, run] })).toBe(2);
-    });
-
-    it('leaves the full gates their half, and stays small beside them', () => {
-        expect(workerShare({ threads: 16, gates: true, others: [run, run, run] })).toBe(8);
-        expect(workerShare({ threads: 16, gates: false, others: [gates] })).toBe(2);
-    });
-
-    it('never asks for no workers on a small machine', () => {
-        expect(workerShare({ threads: 1, gates: false, others: [run] })).toBe(1);
-        expect(workerShare({ threads: 2, gates: false, others: [gates] })).toBe(1);
+    it.each([
+        ['alone, half the threads up to four', 16, false, [], 4],
+        ['alone on a big machine', 64, false, [], 4],
+        ['alone on a small machine', 6, false, [], 3],
+        ['beside one other run', 16, false, [run], 4],
+        ['beside two', 16, false, [run, run], 2],
+        ['beside five', 16, false, [run, run, run, run, run], 2],
+        ['the full gates beside others', 16, true, [run, run, run], 4],
+        ['the full gates on a small machine', 4, true, [], 2],
+        ['beside the full gates', 16, false, [gates], 2],
+        ['on one thread', 1, false, [run], 1],
+        ['on two threads beside the gates', 2, false, [gates], 1],
+    ])('%s: %i threads, gates %s', (_, threads, isGates, others, workers) => {
+        expect(workerShare({ threads, gates: isGates, others })).toBe(workers);
     });
 });
 

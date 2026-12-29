@@ -264,6 +264,34 @@ merge_pr 7`,
     });
 });
 
+describe('land-stack run_full_checks', () => {
+    const PASS = "echo 'All gates passed.'";
+    it.each([
+        ['a pass', { gates: PASS }, 0, 'gates ran with github'],
+        ['GATES_TESTS=local', { gates: PASS, env: 'local' }, 0, 'gates ran with local'],
+        ['--skip-ci: the suite does not wait for a GitHub that is down', { gates: PASS, skip: 1 }, 0, 'with local'],
+        ['a failure', { gates: 'exit 1' }, 1, 'gates failed'],
+        ['an end without the pass line', { gates: 'true' }, 1, 'did not report'],
+        ['a stack that moved meanwhile', { gates: PASS, head: 'other' }, 1, 'changed while the gates ran'],
+        ['files that changed meanwhile', { gates: PASS, dirty: 1 }, 1, 'changed while the gates ran'],
+    ])('%s', (_, { gates, env = '', skip = 0, head = 'top', dirty = 0 }, status, text) => {
+        const script = `set -euo pipefail
+TOP=top; SKIP_CI=${skip}; INTEG=/integ
+note() { :; }
+die() { echo "FAIL: $*" >&2; exit 1; }
+git() { case "$1" in rev-parse) echo ${head} ;; diff) return ${dirty} ;; esac; }
+bash() { case "$1" in *gates.sh) ran="$GATES_TESTS"; ( ${gates} ) ;; esac; }
+${extractFunction('run_full_checks')}
+run_full_checks; echo "gates ran with $ran"`;
+        const r = spawnSync('bash', ['-c', script], {
+            encoding: 'utf8',
+            env: { ...process.env, GATES_TESTS: env },
+        });
+        expect(r.status, r.stderr).toBe(status);
+        expect(r.stdout + r.stderr).toContain(text);
+    });
+});
+
 describe('land-stack.sh wiring', () => {
     it('asks for the in-game check before taking the lock, and again on the heads it lands', () => {
         const early = SCRIPT.indexOf('do check_live_early "$n"; done');

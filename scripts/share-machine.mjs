@@ -14,6 +14,8 @@ import path from 'node:path';
 const RUNS_DIR = path.join(os.tmpdir(), 'toollennium-test-runs');
 const MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const MIN_WORKERS = 2;
+// A game runs on this machine: no run takes more, however many cores there are (maintainer, 2026-12-29)
+const MAX_WORKERS = 4;
 
 const isAlive = (pid) => {
     try {
@@ -35,10 +37,10 @@ const isAlive = (pid) => {
 export function workerShare({ threads, gates, others }) {
     const half = Math.max(1, Math.floor(threads / 2));
     const least = Math.min(MIN_WORKERS, half);
-    // The full gates hold up every landing behind them, so they keep the usual half
-    if (gates) return half;
+    // The full gates hold up every landing behind them, so they do not split theirs
+    if (gates) return Math.min(MAX_WORKERS, half);
     if (others.some((other) => other.gates)) return least;
-    return Math.max(least, Math.floor(half / (others.length + 1)));
+    return Math.min(MAX_WORKERS, Math.max(least, Math.floor(half / (others.length + 1))));
 }
 
 /**
@@ -87,6 +89,6 @@ export function takeWorkerShare() {
         }
         return workers;
     } catch {
-        return '50%';
+        return workerShare({ threads: os.availableParallelism(), gates: true, others: [] });
     }
 }

@@ -73,7 +73,7 @@ if [ "${#PRS[@]}" -eq 0 ]; then
     echo "  --reviewed <pr>: the maintainer accepted a hand check of a head Codex has not reviewed (repeatable)."
     echo "  --no-sync-others: after a --push, do not merge main into your other open PRs that now conflict on CHANGELOG.md alone."
     echo "  --allow-reverts: land a commit together with its revert; the release notes may then list the reverted change."
-    echo "  --skip-ci: only when GitHub Actions is down and the maintainer said so; the full gates still run."
+    echo "  --skip-ci: only when GitHub Actions is down and the maintainer said so; the full gates still run, tests here."
     echo "  Order of the PR numbers is the landing order. Without --push, stops after gates and prints the plan."
     exit 2
 fi
@@ -681,13 +681,18 @@ check_changelog() {
 
 # --- g. full checks ---------------------------------------------------------------------------------
 run_full_checks() {
-    local log
+    local log tests="${GATES_TESTS:-github}"
+    # --skip-ci says GitHub Actions is down, so the suite must not wait for it
+    [ "$SKIP_CI" -eq 0 ] || tests=local
     log="$(mktemp -d)/land-stack-checks.log"
     note "Fast check: Prettier + ESLint on the stack's changed files"
     bash "scripts/fast-check.sh" origin/main || die "fast check failed (fix formatting/lint before the full gates)"
     note "Running the full checks script (log: $log)"
-    bash "scripts/gates.sh" >"$log" 2>&1 || { tail -30 "$log" >&2; die "gates failed; full log: $log"; }
+    GATES_TESTS="$tests" bash "scripts/gates.sh" >"$log" 2>&1 || { tail -30 "$log" >&2; die "gates failed; full log: $log"; }
     grep -q '^All gates passed\.' "$log" || { tail -30 "$log" >&2; die "gates did not report 'All gates passed.'; log: $log"; }
+    # The suite may have run on GitHub for minutes: what it passed must be what is pushed
+    { [ "$(git rev-parse HEAD)" = "$TOP" ] && git diff --quiet HEAD; } ||
+        die "the stack in $INTEG changed while the gates ran; nothing pushed"
     echo "All gates passed. (log: $log)"
 }
 

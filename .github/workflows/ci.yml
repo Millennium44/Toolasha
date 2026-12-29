@@ -2,7 +2,8 @@ name: CI
 
 on:
     push:
-        branches: [main]
+        # gate/<sha>: the temporary branch scripts/gates.sh tests a commit on before main moves to it
+        branches: [main, 'gate/**']
     pull_request:
         branches: [main]
 
