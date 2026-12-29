@@ -271,6 +271,7 @@ afterEach(() => {
     // A panel remembers what it costed between openings, which is right for a
     // panel and wrong for a test
     ironCowFarmPanel.hide({ remember: false });
+    vi.useRealTimers();
     ironCowFarmPanel.loop = null;
     ironCowFarmPanel.pricedAt = null;
     ironCowFarmPanel.overrides = {};
@@ -446,16 +447,20 @@ describe('what it says', () => {
 
         // 20M spent on the market: 6M spare after fees and buffer is no whole bag
         plan.state = character({ coins: 13_000_000 });
+        vi.useFakeTimers();
         emit('items_updated');
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
+        vi.useRealTimers();
         expect(text()).toContain('0 (0 bags)');
         expect(text()).not.toContain(FAILED);
 
         // A cheaper bag listed, coins and queue unchanged: 26M spare now buys three bags
         loop.pricing = { ...loop.pricing, price: 800_000, bag: 800_000 };
         plan.state = character({ coins: 33_000_000 });
+        vi.useFakeTimers();
         for (const fn of marketListeners) fn();
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
+        vi.useRealTimers();
         expect(text()).toContain('30 (3 bags)');
 
         ironCowFarmPanel.hide();
@@ -475,8 +480,10 @@ describe('what it says', () => {
 
         // The setting moves what the queue walk reserves
         coinWalk.walked = { stages: [{ label: 'Enhance: Cape', coinDelta: -20_000_000 }], stoppedAt: null };
+        vi.useFakeTimers();
         for (const fn of settingListeners.get('actionPanel_enhanceMatLimitProtections') || []) fn(false);
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
+        vi.useRealTimers();
         expect(text()).toContain('10 (1 bag)');
 
         ironCowFarmPanel.hide();
@@ -499,8 +506,10 @@ describe('what it says', () => {
                 stages: [{ label: 'Decompose: Star Fruit', coinDelta: -20_000_000 }],
                 stoppedAt: null,
             };
+            vi.useFakeTimers();
             emit(event);
-            await new Promise((resolve) => setTimeout(resolve, 350));
+            await vi.advanceTimersByTimeAsync(350);
+            vi.useRealTimers();
             expect(text()).toContain('10 (1 bag)');
         }
     );
@@ -514,8 +523,10 @@ describe('what it says', () => {
 
         // The queue now needs more once the success buff is gone
         coinWalk.walked = { stages: [{ label: 'Decompose: Star Fruit', coinDelta: -20_000_000 }], stoppedAt: null };
+        vi.useFakeTimers();
         emit('buffs_updated');
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
+        vi.useRealTimers();
         expect(text()).toContain('10 (1 bag)');
     });
 
@@ -529,8 +540,10 @@ describe('what it says', () => {
         expect(text()).toContain('No market price for a cowbell yet');
 
         loop.pricing = { price: 950_000, source: 'bag', bag: 950_000, pricingMode: 'ask', quoted: true };
+        vi.useFakeTimers();
         for (const fn of marketListeners) fn();
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
+        vi.useRealTimers();
         expect(text()).toContain('30 (3 bags)');
         expect(text()).not.toContain(FAILED);
     });
@@ -1808,7 +1821,11 @@ describe('the queue helper', () => {
             ironCowFarmPanel.show();
             await ironCowFarmPanel.refresh();
         };
-        const settle = () => new Promise((resolve) => setTimeout(resolve, 350));
+        /** Run out the live redraw's wait on the fake clock the caller started before its change */
+        const settle = async () => {
+            await vi.advanceTimersByTimeAsync(350);
+            vi.useRealTimers();
+        };
 
         test('a live queue change redraws the Check card, the walk button and Max, leaving an open input alone', async () => {
             loop.result = withHrids();
@@ -1840,6 +1857,7 @@ describe('the queue helper', () => {
                 stoppedAt: null,
             };
             plan.state = character({ starfruitHeld: 0, holdingsCredited: true });
+            vi.useFakeTimers();
             emit('actions_updated');
             await settle();
 
@@ -1861,6 +1879,7 @@ describe('the queue helper', () => {
             expect(ironCowFarmPanel.batchHours).not.toBe(16);
 
             plan.state = character({ starfruitHeld: 0, essenceHeld: 0, holdingsCredited: true });
+            vi.useFakeTimers();
             emit('items_updated');
             await settle();
 
