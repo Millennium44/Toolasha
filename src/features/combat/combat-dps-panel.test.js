@@ -93,10 +93,12 @@ vi.mock('../../utils/class-weapon.js', () => ({
         tag?.key ? `<svg data-class="${tag.key}"><title>${title}</title></svg>` : '',
 }));
 // Geometry lives in IndexedDB and is never what a panel test is about
+const openFlag = vi.hoisted(() => vi.fn());
+
 vi.mock('../../utils/panel-geometry.js', () => ({
     restoreGeometry: () => {},
     saveGeometry: () => {},
-    saveOpenState: () => {},
+    saveOpenState: openFlag,
     reopenIfLeftOpen: () => {},
     wasCollapsed: async () => false,
     saveCollapsed: () => {},
@@ -1556,5 +1558,41 @@ describe('saved sessions', () => {
     test('with the setting off the live board offers no History', () => {
         opts.enabled = false;
         expect(board().querySelector('[data-action="history"]')).toBeNull();
+    });
+});
+
+describe('whether the panel is open', () => {
+    test('asking builds nothing, and it follows show, the close button and cleanup', () => {
+        expect(feature.isOpen()).toBe(false);
+        expect(document.getElementById(`toolasha-${PANEL_ID}-panel`)).toBeNull();
+        feature.initialize();
+        expect(feature.isOpen()).toBe(false);
+        feature.getPanel().show();
+        expect(feature.isOpen()).toBe(true);
+        [...feature.getPanel().panel.querySelectorAll('button')].find((b) => b.textContent === '✕').click();
+        expect(feature.isOpen()).toBe(false);
+        feature.getPanel().show();
+        feature.cleanup();
+        expect(feature.isOpen()).toBe(false);
+    });
+
+    test('show and hide on the record: nothing while off, and remember false leaves the flag alone', () => {
+        openFlag.mockClear();
+        feature.show({ remember: false });
+        expect(feature.panel).toBeNull();
+        expect(feature.isOpen()).toBe(false);
+        feature.initialize();
+        feature.show({ remember: false });
+        expect(feature.isOpen()).toBe(true);
+        expect(feature.panel.getAttribute('data-toolasha-surface')).toBe('panel');
+        feature.hide({ remember: false });
+        expect(feature.isOpen()).toBe(false);
+        expect(openFlag).not.toHaveBeenCalled();
+        feature.show();
+        feature.hide();
+        expect(openFlag.mock.calls).toEqual([
+            [PANEL_ID, true],
+            [PANEL_ID, false],
+        ]);
     });
 });

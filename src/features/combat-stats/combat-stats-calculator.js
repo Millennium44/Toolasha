@@ -15,6 +15,7 @@ import { ironCowBook, isIronCowCharacter } from '../../utils/ironcow-valuation.j
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { salesTaxNetted } from './sales-tax-view.js';
+import { dungeonLootDuration } from './dungeon-loot-clock.js';
 
 /**
  * Below this many openings a treasure reading is luck, not a rate.
@@ -612,10 +613,14 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     // Use provided duration or default to 0 (will show 0 for rates if no duration)
     const duration = durationSeconds || 0;
 
+    // Dungeon loot and keys are rated over the time the chests cover, leaving out the run in progress.
+    // Food, drink and experience keep the full elapsed time
+    const lootDuration = incomeBreakdownData.isDungeonRun ? dungeonLootDuration(playerData, duration) : duration;
+
     // Calculate daily income
-    const dailyIncomeAsk = duration > 0 ? calculateDailyRate(income.ask, duration) : 0;
-    const dailyIncomeBid = duration > 0 ? calculateDailyRate(income.bid, duration) : 0;
-    const dailyIncomeValue = duration > 0 ? calculateDailyRate(income.value, duration) : 0;
+    const dailyIncomeAsk = lootDuration > 0 ? calculateDailyRate(income.ask, lootDuration) : 0;
+    const dailyIncomeBid = lootDuration > 0 ? calculateDailyRate(income.bid, lootDuration) : 0;
+    const dailyIncomeValue = lootDuration > 0 ? calculateDailyRate(income.value, lootDuration) : 0;
 
     // Calculate consumable costs based on ACTUAL consumption.
     //
@@ -645,7 +650,7 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     );
 
     // Calculate entry key costs (1:1 with regular dungeon chests dropped)
-    const keyData = calculateKeyCosts(playerData.loot, duration);
+    const keyData = calculateKeyCosts(playerData.loot, lootDuration);
     // Keys already follow their own `profitCalc_keyPricingMode` setting rather
     // than the Buy/Sell one — `ask` and `bid` are already the one costed
     // figure (see `calculateKeyCosts`), and `value` is the same number so a
@@ -665,7 +670,7 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         (sum, item) => sum + (item.consumedPerDay || 0) * item.priceBid,
         0
     );
-    const keyDataBid = calculateKeyCosts(playerData.loot, duration, { side: 'bid' });
+    const keyDataBid = calculateKeyCosts(playerData.loot, lootDuration, { side: 'bid' });
     // Keys bought at the ask because nobody bids for them. A crafted key is priced from its materials instead,
     // and a custom price or an Iron Cow value is not read off the book at all
     const offBook = (row) =>
@@ -742,6 +747,8 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         isDungeonRun: incomeBreakdownData.isDungeonRun,
         chestLuckAdjustments,
         duration,
+        // What chests and keys were rated over, for the key countdowns to use the same clear rate
+        lootDuration,
     };
 }
 

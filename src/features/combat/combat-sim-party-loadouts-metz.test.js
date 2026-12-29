@@ -274,3 +274,37 @@ describe('publisher', () => {
         expect(globalThis.GM_setValue).not.toHaveBeenCalled();
     });
 });
+
+describe('the loadout a party slot named at viewing', () => {
+    const slotOf = () => 55;
+
+    test('is kept with a capture that lands now, and not guessed for one read again later', () => {
+        recordPartyLoadouts([capture(7)], NOW, slotOf);
+        expect(getPartyLoadout(100, 7, NOW).slotLoadoutId).toBe(55);
+
+        // The startup pass re-reads the same capture with no slot to hand
+        recordPartyLoadouts([capture(7)], NOW);
+        expect(getPartyLoadout(100, 7, NOW).slotLoadoutId).toBe(55);
+
+        // A newer one nobody read a slot for says nothing about it
+        recordPartyLoadouts([capture(7, { capturedAt: NOW - 500 })], NOW);
+        expect(getPartyLoadout(100, 7, NOW)).not.toHaveProperty('slotLoadoutId');
+    });
+
+    test('the publisher reads it from the live party slot as the loadout arrives', async () => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        dataManager.characterData = { partyInfo: { partySlotMap: { 2: { characterID: 7, characterLoadoutID: 91 } } } };
+        game.core = {
+            handleViewLoadout: (characterId) => {
+                for (const handler of game.handlers.get('loadout_shared') || []) {
+                    handler({ type: 'loadout_shared', loadout: payload(characterId) });
+                }
+            },
+        };
+        startMetzPartyLoadoutPublisher();
+        await fetchLoadout({ characterID: 7 }, VIEW_LOADOUT_CONTEXT.Party, '', { closeGameModal: false });
+
+        expect(getPartyLoadout(100, 7).slotLoadoutId).toBe(91);
+        delete dataManager.characterData;
+    });
+});

@@ -76,13 +76,15 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/config.js', () => ({ default: { Z_FLOATING_PANEL: 1100 } }));
+const openFlag = vi.hoisted(() => vi.fn());
+
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
     savedSize: async () => null,
     restoreGeometry: () => {},
     saveGeometry: () => {},
-    saveOpenState: async () => {},
+    saveOpenState: openFlag,
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
@@ -968,5 +970,32 @@ describe('on a phone', () => {
         const [, , experience, buying] = row.children;
         expect(experience.children[1].lastElementChild.title).toContain('rate');
         expect(buying.children).toHaveLength(2);
+    });
+});
+
+describe('whether the panel is open', () => {
+    test('follows what is on the page: closed, shown, closed by its button, folded, torn off', () => {
+        expect(abilityBookPanel.isOpen()).toBe(false);
+        abilityBookPanel.show();
+        expect(abilityBookPanel.isOpen()).toBe(true);
+        abilityBookPanel.minimizeCtl.setCollapsed(true);
+        expect(abilityBookPanel.minimizeCtl.collapsed).toBe(true);
+        expect(abilityBookPanel.isOpen()).toBe(true);
+        [...abilityBookPanel.panel.querySelectorAll('button')].find((b) => b.textContent === '✕').click();
+        expect(abilityBookPanel.isOpen()).toBe(false);
+        abilityBookPanel.show();
+        abilityBookPanel.panel.remove();
+        expect(abilityBookPanel.isOpen()).toBe(false);
+    });
+
+    test('writes no open flag, with or without remember, and marks its root as a panel', () => {
+        openFlag.mockClear();
+        for (const options of [{ remember: false }, undefined]) {
+            abilityBookPanel.show(options);
+            expect(abilityBookPanel.panel.getAttribute('data-toolasha-surface')).toBe('panel');
+            abilityBookPanel.hide(options);
+            expect(abilityBookPanel.isOpen()).toBe(false);
+        }
+        expect(openFlag).not.toHaveBeenCalled();
     });
 });
