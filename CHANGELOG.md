@@ -17,9 +17,14 @@ While the game's price limits are off, a sell offer more than ten times above wh
 - A level never sells for more than a higher level is offered at.
 - The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
 
-### Chat down the left side
+### Chat down the side
 
-A new "Chat: Show chat down the left side" setting, off by default, moves the game's chat into a tall column left of the menu, so the page gets the full height. Drag its edge to change the width. Small windows and phones keep the game's own layout.
+A new "Chat: Show chat down the side" setting, off by default, moves the game's chat into a tall column so the page gets the full height.
+
+- "Chat column side" puts it left of the menu, between the page and the inventory, or right of the inventory.
+- Drag its edge to change the width. The page makes the room, and the inventory keeps its size.
+- Times in it are short, with a line where a new day starts. Hover a time for the full date.
+- Small windows and phones keep the game's own layout.
 
 ### Queued actions show profit per hour
 

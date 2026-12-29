@@ -16,8 +16,8 @@
  * badges and expand button.
  *
  * The class is also only set while the window has room for every column; the game's own layout applies
- * below that. In the column, stamps are shortened (chat-short-times.js). The width is kept per device with the other panel sizes, and clamped by CSS, so a smaller
- * window never overwrites it.
+ * below that. In the column, stamps are shortened (chat-short-times.js). The width is kept per device with
+ * the other panel sizes, and clamped by CSS, so a smaller window never overwrites it.
  */
 
 import config from '../../core/config.js';
