@@ -88,6 +88,7 @@ vi.mock('../market/mooket/market-history-data.js', () => ({
     // The real `freshestSighting` reduces rows to the newest; the rows the tests
     // hand over are already that, so the mock is the identity on the first one
     freshestSighting: (rows) => rows?.[0] || null,
+    usualTradedPrice: () => null,
 }));
 vi.mock('../market/mooket/index.js', () => ({
     watchedPriceTargets: () => game.pins.map((pin) => ({ ...pin })),

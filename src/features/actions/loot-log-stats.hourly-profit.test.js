@@ -53,10 +53,11 @@ vi.mock('./loot-log-history.js', () => ({ default: { _load: async () => [] } }))
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
 
 const { default: config } = await import('../../core/config.js');
-const { LootLogStats, buildLootLogSummaryText } = await import('./loot-log-stats.js');
+const { LootLogStats, buildLootLogSummaryText, buildLootLogChatLine } = await import('./loot-log-stats.js');
 const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 const { readAlchemyRun } = await import('./loot-log-alchemy.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+const { formatLargeNumber } = await import('../../utils/formatters.js');
 const { AFTER_PATCH } = await import('../../__fixtures__/wire/patch-tables.js');
 
 const hash = (hrid, level = 0) => `1000::/item_locations/inventory::${hrid}::${level}`;
@@ -147,6 +148,12 @@ const profitOf = (entry) => {
     return [profit.askProfit, profit.bidProfit];
 };
 
+/** The patient and instant figures a line shows: inputs bought on the other side of the book from the sales */
+const shownOf = (entry) => {
+    const profit = stats.calculateProfit(entry);
+    return [profit.askRevenue - profit.bidCost, profit.bidRevenue - profit.askCost];
+};
+
 /** Coin fee of a transmute: max(50, sellPrice / 5) per attempt */
 const FEE = 200 * 37;
 
@@ -159,7 +166,7 @@ describe('transmute', () => {
         ]);
     });
 
-    test('draws profit per hour above daily output in one block, as the only profit line', () => {
+    test('draws the profit of the run under total value, and profit per hour above daily output in one block', () => {
         const row = drawNative(transmute());
         const rates = row.querySelector('.mwi-loot-log-rates');
         expect([...rates.children].map((el) => el.className)).toEqual([
@@ -167,9 +174,14 @@ describe('transmute', () => {
             'mwi-loot-log-day-value',
         ]);
         expect(hourly(row).textContent).toMatch(/^Hourly Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? \(at this rate\)$/);
-        expect(hourly(row).title).toContain('Run total');
+        expect(hourly(row).title).toContain('drinks are not taken off');
         expect(hourly(row).title).toContain('too short to be a rate');
-        expect(row.querySelector('.mwi-loot-log-value').textContent).not.toContain('Profit');
+        const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
+            el.textContent.startsWith('Profit: ')
+        );
+        expect(total.textContent).toMatch(/^Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]?$/);
+        expect(total.title).toContain('drinks are not taken off');
+        expect(total.title).toContain('One catalyst is counted per success');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Inputs consumed');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Bash (after 2 returned)×35');
     });
@@ -285,7 +297,8 @@ describe('what cannot be known', () => {
     test('an unpriced input marks the profit, per side', () => {
         game.prices['/items/bash::0'] = { ask: null, bid: 900 };
         const row = drawNative(transmute());
-        expect(hourly(row).textContent).toMatch(/^Hourly Profit: ~[^/]+\/[^~]+/);
+        // The ask-priced input cost belongs to the instant (second) figure
+        expect(hourly(row).textContent).toMatch(/^Hourly Profit: [^~/]+\/~/);
         expect(hourly(row).title).toContain('An input has no price');
     });
 
@@ -309,7 +322,7 @@ describe('the other runs', () => {
             secondaryItemHash: '',
             drops: { '/items/drain::0': 30 },
         });
-        const [ask, bid] = profitOf(entry);
+        const [ask, bid] = shownOf(entry);
         const [hourAsk, hourBid] = perHour(ask, bid, 120);
         const row = drawNative(entry);
         expect(hourAsk).toBeCloseTo((ask * 86400) / 120 / 24);
@@ -321,7 +334,8 @@ describe('the other runs', () => {
             el.textContent.startsWith('Profit: ')
         );
         expect(total.textContent).toBe(`Profit: ${(ask / 1000).toFixed(1)}K/${(bid / 1000).toFixed(1)}K`);
-        expect(hourly(row).title).not.toContain('Run total');
+        expect(total.title).not.toContain('drinks are not taken off');
+        expect(hourly(row).title).not.toContain('drinks are not taken off');
     });
 
     test('enhancing keeps its own line and gets no hourly one', () => {
@@ -365,7 +379,7 @@ describe('the other runs', () => {
         stats.currentLootLogData = [newer];
         stats.processVisibleRows();
         expect(avgTime()).toEqual(['⏱3.50s']);
-        const [ask, bid] = profitOf(newer);
+        const [ask, bid] = shownOf(newer);
         const [hourAsk, hourBid] = perHour(ask, bid, 70);
         const short = (n) => `${(n / 1e6).toFixed(1)}M`;
         expect(hourly(row).textContent).toBe(`Hourly Profit: ${short(hourAsk)}/${short(hourBid)} (at this rate)`);
@@ -405,7 +419,7 @@ describe('the other runs', () => {
         await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
 
         // 17 drains and an essence after tax, less 35 inputs and the fee
-        const ask = 17 * net(5000) + net(100) - (35 * 1000 + FEE);
+        const ask = 17 * net(5000) + net(100) - (35 * 900 + FEE);
         expect(writeText.mock.calls[0][0]).toContain(`Profit: ${(ask / 1000).toFixed(1)}K/`);
         expect(hourly(row).textContent).toContain(`Hourly Profit: ${((ask * 30) / 1e6).toFixed(1)}M/`);
     });
@@ -613,5 +627,221 @@ describe('runs read from a real log, against what the Alchemy History counted fo
             () => ({ alchemyDetail: { bulkMultiplier: 1, transmuteDropTable: table } })
         );
         expect(read).toMatchObject(expected);
+    });
+});
+
+describe('patient, instant and your price settings', () => {
+    const PLANK = '/actions/crafting/plank';
+    const fmt = (value) => formatLargeNumber(value, 1);
+    let settings;
+
+    beforeEach(() => {
+        settings = {};
+        // Colors the DOM keeps, unlike the file's placeholder names
+        Object.assign(config, { COLOR_PROFIT: '#00ff00', COLOR_LOSS: '#ff0000', COLOR_GOLD: '#ffaa00' });
+        config.getSettingValue.mockImplementation((key, fallback) => settings[key] ?? fallback);
+        // Far apart, so the four pairings of a revenue side with a cost side are all different
+        game.prices['/items/bash::0'] = { ask: 1000, bid: 100 };
+        game.prices['/items/drain::0'] = { ask: 5000, bid: 1000 };
+        game.prices['/items/alchemy_essence::0'] = { ask: 100, bid: 10 };
+        game.prices[`${CAT}::0`] = { ask: 200, bid: 20 };
+        game.actions[PLANK] = {
+            hrid: PLANK,
+            inputItems: [
+                { itemHrid: '/items/bash', count: 2 },
+                { itemHrid: '/items/coin', count: 5 },
+            ],
+        };
+    });
+    afterEach(() => {
+        config.getSettingValue.mockImplementation((key, fallback) => fallback);
+        Object.assign(config, { COLOR_PROFIT: '#profit', COLOR_LOSS: '#loss', COLOR_GOLD: '#gold' });
+    });
+
+    const craft = (extra = {}) =>
+        transmute({
+            actionHrid: PLANK,
+            actionCount: 10,
+            primaryItemHash: '',
+            secondaryItemHash: '',
+            drops: { '/items/drain::0': 3, '/items/coin::0': 40 },
+            ...extra,
+        });
+    /** The four run figures, from the book: revenue side then cost side */
+    const craftFigures = () => {
+        const revenue = { ask: 3 * net(5000) + 40, bid: 3 * net(1000) + 40 };
+        const cost = { ask: 20 * 1000 + 50, bid: 20 * 100 + 50 };
+        return (sell, buy) => revenue[sell] - cost[buy];
+    };
+    const alchemyFigures = () => {
+        const revenue = { ask: 17 * net(5000) + net(100), bid: 17 * net(1000) + net(10) };
+        const cost = { ask: 35 * 1000 + 19 * 200 + FEE, bid: 35 * 100 + 19 * 20 + FEE };
+        return (sell, buy) => revenue[sell] - cost[buy];
+    };
+    const totalLine = (row) =>
+        [...row.querySelector('.mwi-loot-log-value').children].find((el) => el.textContent.startsWith('Profit: '));
+    const copied = async (row) => {
+        const writeText = vi.fn(async () => {});
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        row.querySelector('.mwi-loot-log-copy').click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        return writeText.mock.calls[0][0];
+    };
+    const chat = (entry) =>
+        buildLootLogChatLine(entry, {
+            itemInfo: (hrid) => stats.resolveItemPricing(hrid),
+            actionName: () => 'X',
+            profit: stats.calculateProfit(entry),
+        });
+    const hover = (patient, instant, own) =>
+        `Patient (list what you sell, buy with your own offers): ${patient}. ` +
+        `Instant (sell to buy offers, buy at the sell price): ${instant}. Your price settings: ${own}.`;
+
+    test('the calculator fields keep their meaning', () => {
+        const at = craftFigures();
+        const profit = stats.calculateProfit(craft());
+        expect([profit.askProfit, profit.bidProfit]).toEqual([at('ask', 'ask'), at('bid', 'bid')]);
+    });
+
+    test('a production run: every shown pair is patient then instant', async () => {
+        const at = craftFigures();
+        const patient = at('ask', 'bid');
+        const instant = at('bid', 'ask');
+        const run = `${fmt(patient)}/${fmt(instant)}`;
+        const row = drawNative(craft());
+
+        expect(hourly(row).textContent).toBe(`Hourly Profit: ${fmt(patient * 30)}/${fmt(instant * 30)} (at this rate)`);
+        expect(totalLine(row).textContent).toBe(`Profit: ${run}`);
+        // Nothing set: the settings mode reads as the pricing default, ask on both sides
+        expect(totalLine(row).title).toBe(hover(fmt(patient), fmt(instant), fmt(at('ask', 'ask'))));
+        expect(hourly(row).title).toContain(hover(fmt(patient * 30), fmt(instant * 30), fmt(at('ask', 'ask') * 30)));
+        expect(await copied(row)).toContain(`Profit: ${run}`);
+        expect(chat(craft())).toContain(`profit ${run}`);
+    });
+
+    test('an alchemy run with returned copies: hourly, run total, copy and chat agree', async () => {
+        const at = alchemyFigures();
+        const run = `${fmt(at('ask', 'bid'))}/${fmt(at('bid', 'ask'))}`;
+        const row = drawNative(transmute());
+
+        expect(hourly(row).textContent).toBe(
+            `Hourly Profit: ${fmt(at('ask', 'bid') * 30)}/${fmt(at('bid', 'ask') * 30)} (at this rate)`
+        );
+        expect(totalLine(row).textContent).toBe(`Profit: ${run}`);
+        expect(await copied(row)).toContain(`Profit: ${run}`);
+        expect(chat(transmute())).toContain(`profit ${run}`);
+    });
+
+    test.each([
+        ['conservative', 'bid', 'ask'],
+        ['hybrid', 'ask', 'ask'],
+        ['optimistic', 'ask', 'bid'],
+        ['patientBuy', 'bid', 'bid'],
+    ])('your price settings, %s: one figure, sold at %s and bought at %s', async (mode, sell, buy) => {
+        settings.lootLogProfitPrices = 'settings';
+        settings.profitCalc_pricingMode = mode;
+        const at = craftFigures();
+        const own = at(sell, buy);
+        const row = drawNative(craft());
+
+        expect(hourly(row).textContent).toBe(`Hourly Profit: ${fmt(own * 30)} (at this rate)`);
+        expect(totalLine(row).textContent).toBe(`Profit: ${fmt(own)}`);
+        expect(totalLine(row).title).toBe(hover(fmt(at('ask', 'bid')), fmt(at('bid', 'ask')), fmt(own)));
+        expect(totalLine(row).style.color).toBe(own >= 0 ? '#00ff00' : '#ff0000');
+        expect(await copied(row)).toContain(`Profit: ${fmt(own)}`);
+        expect(chat(craft())).toContain(`profit ${fmt(own)}`);
+        expect(chat(craft())).not.toContain(`profit ${fmt(own)}/`);
+
+        const alchemy = drawNative(transmute());
+        const value = alchemyFigures()(sell, buy);
+        expect(hourly(alchemy).textContent).toBe(`Hourly Profit: ${fmt(value * 30)} (at this rate)`);
+        expect(totalLine(alchemy).textContent).toBe(`Profit: ${fmt(value)}`);
+    });
+
+    test('the color is red for a patient loss, gold between, green for an instant gain', () => {
+        const color = (drops) => {
+            document.body.innerHTML = '';
+            return totalLine(drawNative(craft({ drops }))).style.color;
+        };
+        expect(color({ '/items/alchemy_essence::0': 1 })).toBe('#ff0000');
+        expect(color({ '/items/drain::0': 3 })).toBe('#ffaa00');
+        expect(color({ '/items/drain::0': 30 })).toBe('#00ff00');
+    });
+
+    test('an input with no bid marks the patient figure, and only the settings that buy at the bid', () => {
+        game.prices['/items/bash::0'] = { ask: 1000, bid: null };
+        let row = drawNative(craft());
+        expect(totalLine(row).textContent).toMatch(/^Profit: ~[^/~]+\/[^~]+$/);
+        expect(totalLine(row).title).toContain('An input has no price');
+
+        settings.lootLogProfitPrices = 'settings';
+        for (const [mode, marked] of [
+            ['conservative', false],
+            ['hybrid', false],
+            ['optimistic', true],
+            ['patientBuy', true],
+        ]) {
+            settings.profitCalc_pricingMode = mode;
+            document.body.innerHTML = '';
+            row = drawNative(craft());
+            expect([mode, totalLine(row).textContent.includes('~')]).toEqual([mode, marked]);
+            // The patient figure in the hover stays marked whichever one is shown
+            expect(totalLine(row).title).toContain('with your own offers): ~');
+        }
+    });
+
+    test('an input with no ask marks the instant figure', () => {
+        game.prices['/items/bash::0'] = { ask: null, bid: 100 };
+        const row = drawNative(craft());
+        expect(totalLine(row).textContent).toMatch(/^Profit: [^/~]+\/~[^~]+$/);
+        expect(chat(craft())).toMatch(/profit [^/~]+\/~/);
+    });
+
+    test('an output with no bid makes the instant figure a minimum', () => {
+        game.prices['/items/drain::0'] = { ask: 5000, bid: null };
+        const row = drawNative(craft());
+        expect(totalLine(row).textContent).toMatch(/^Profit: [^/≥]+\/≥ /);
+        expect(totalLine(row).title).toContain('Only the instant (second) figure is short a price.');
+    });
+
+    test('a run with no duration has no hourly figure and keeps its run total', () => {
+        const at = craftFigures();
+        const row = drawNative(craft({ endTime: '2026-12-29T00:44:00.000Z' }));
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
+        expect(totalLine(row).textContent).toBe(`Profit: ${fmt(at('ask', 'bid'))}/${fmt(at('bid', 'ask'))}`);
+    });
+
+    test('an Iron Cow on one price a side shows the same figure twice, untaxed, as before', () => {
+        game.ironCow = true;
+        game.prices['/items/bash::0'] = { ask: 100, bid: 100 };
+        game.prices['/items/drain::0'] = { ask: 1000, bid: 1000 };
+        const value = fmt(3 * 1000 + 40 - (20 * 100 + 50));
+        expect(totalLine(drawNative(craft())).textContent).toBe(`Profit: ${value}/${value}`);
+    });
+
+    test('changing the setting or the pricing mode redraws the open log', async () => {
+        const listeners = {};
+        config.onSettingChange.mockImplementation((key, callback) => {
+            (listeners[key] ||= []).push(callback);
+            return () => {};
+        });
+        const change = (key, value) => {
+            settings[key] = value;
+            listeners[key].forEach((callback) => callback(value));
+        };
+        const at = craftFigures();
+        await stats.initialize();
+        const row = drawNative(craft());
+        expect(totalLine(row).textContent).toContain('/');
+
+        change('lootLogProfitPrices', 'settings');
+        expect(totalLine(row).textContent).toBe(`Profit: ${fmt(at('ask', 'ask'))}`);
+        change('profitCalc_pricingMode', 'patientBuy');
+        expect(totalLine(row).textContent).toBe(`Profit: ${fmt(at('bid', 'bid'))}`);
+        expect(hourly(row).textContent).toBe(`Hourly Profit: ${fmt(at('bid', 'bid') * 30)} (at this rate)`);
+
+        stats.cleanup?.();
+        stats.disable?.();
+        config.onSettingChange.mockImplementation(() => () => {});
     });
 });

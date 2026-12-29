@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     profits: {},
     profitCalls: [],
     evReady: true,
+    book: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -56,8 +57,13 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     },
 }));
 vi.mock('./alchemy-catalyst-mark.js', () => ({ requestExpectedValue: vi.fn(async () => {}) }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: { getPrice: (hrid) => state.book[hrid] ?? null, on: () => {}, off: () => {} },
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 
 const { default: openBest, SETTING, EXPECTED_VALUE_WAIT_MS, PANEL_WAIT_MS } = await import('./alchemy-open-best.js');
+const { showToast } = await import('../../utils/toast.js');
 const { openAlchemyOnItem } = await import('../../utils/alchemy-navigation.js');
 
 const figure = (perHour, extra = {}) => ({ profitPerHour: perHour, unpricedOutputs: [], ...extra });
@@ -491,5 +497,114 @@ describe('Alchemize opens the best action', () => {
         openBest.initialize();
         await press();
         expect(clicks).toEqual([]);
+    });
+});
+
+describe('Alchemize wants real buyers', () => {
+    /** A figure whose one output lists at 1,000 and has this buy offer */
+    const sells = (actionType, perHour, bid) => {
+        state.book[`/items/${actionType}_out`] = { ask: 1000, bid };
+        return figure(perHour, {
+            actionType,
+            itemHrid: HOLY_MILK,
+            actionsPerHour: 100,
+            requirementCosts: [{ itemHrid: HOLY_MILK, count: 1 }],
+            dropRevenues: [
+                { itemHrid: `/items/${actionType}_out`, dropsPerHour: 100, price: 1000, revenuePerHour: 96_000 },
+            ],
+        });
+    };
+
+    beforeEach(() => {
+        state.book = {};
+        showToast.mockClear();
+    });
+
+    it('opens the best action somebody buys from, over a richer one nobody does', async () => {
+        state.profits = {
+            coinify: sells('coinify', 5, 900),
+            decompose: sells('decompose', 20, 900),
+            transmute: sells('transmute', 9000, null),
+        };
+        await press();
+        expect(clicks).toEqual([1]);
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('opens the best at the asking price when none has buyers, and says so where the panel cannot', async () => {
+        state.profits = {
+            coinify: figure(-900),
+            decompose: sells('decompose', 20, null),
+            transmute: sells('transmute', 9000, 300),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).toHaveBeenCalledWith('Transmute is best only at the asking price: buyers pay 300/unit.');
+    });
+
+    it('opens the action that earns sold to buyers where none with real buyers earns', async () => {
+        state.profits = {
+            coinify: figure(-5),
+            // Loses 7,200 sold to buyers
+            decompose: sells('decompose', 60_000, 300),
+            // Earns 10,240 sold to buyers
+            transmute: sells('transmute', 40_000, 690),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('leaves saying so to the panel when its profit is shown', async () => {
+        state.settings.actionPanel_showProfitDetail = true;
+        state.settings.alchemy_profitDisplay = true;
+        state.profits = {
+            coinify: figure(-900),
+            decompose: figure(-5),
+            transmute: sells('transmute', 9000, null),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('says so itself when the alchemy panel figure is turned off', async () => {
+        state.settings.actionPanel_showProfitDetail = true;
+        state.settings.alchemy_profitDisplay = false;
+        state.profits = {
+            coinify: figure(-900),
+            decompose: figure(-5),
+            transmute: sells('transmute', 9000, null),
+        };
+        await press();
+        expect(showToast).toHaveBeenCalledWith('Transmute is best only at the asking price: no buy offers.');
+    });
+
+    it('opens the action that earns more even sold straight to buyers, and claims nothing about the asking price', async () => {
+        // 69% of the ask: 96,000 of revenue falls to 66,200
+        state.profits = {
+            coinify: figure(-900),
+            decompose: sells('decompose', 7600, 900),
+            transmute: sells('transmute', 65_200, 690),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).not.toHaveBeenCalled();
+        clicks.length = 0;
+        // Now it would earn 5,400 sold to buyers, less than Decompose
+        state.profits.transmute.profitPerHour = 35_200;
+        await press();
+        expect(clicks).toEqual([1]);
+    });
+
+    it('selling instantly: the richest action, as before', async () => {
+        state.settings.profitCalc_pricingMode = 'conservative';
+        state.profits = {
+            coinify: figure(1),
+            decompose: sells('decompose', 20, 900),
+            transmute: sells('transmute', 9000, 100),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
     });
 });

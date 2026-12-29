@@ -4624,7 +4624,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 <div class="toolasha-ct-swatches"></div>
 
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
-                <label class="toolasha-ct-transmute-opt toolasha-ct-alchsort-opt" style="margin-left:22px${tab.transmuteButton === true ? '' : ';display:none'}"><input type="checkbox" class="toolasha-ct-alchsort-cb"${tab.alchemySort === true ? ' checked' : ''}> Sort this tab by that profit, best first</label>
+                <label class="toolasha-ct-transmute-opt toolasha-ct-alchsort-opt" style="margin-left:22px${tab.transmuteButton === true ? '' : ';display:none'}"><input type="checkbox" class="toolasha-ct-alchsort-cb"${tab.alchemySort === true ? ' checked' : ''}> Sort this tab by that profit, best first, real buyers ahead</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-loot-cb"${tab.openLootButton === true ? ' checked' : ''}> Show an Open loot button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-books-cb"${tab.readBooksButton === true ? ' checked' : ''}> Show a Read books button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-sell-cb"${tab.sellButton === true ? ' checked' : ''}> Show a Bulk sell button</label>

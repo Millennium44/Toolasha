@@ -11,6 +11,8 @@ const world = vi.hoisted(() => ({
     loaded: false,
     meaning: 'sell',
     owner: 'c1',
+    /** The player lists what they sell, instead of selling to buyers */
+    listing: false,
 }));
 
 const ESSENCE = '/items/goblin_essence';
@@ -39,7 +41,9 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
-vi.mock('../../api/marketplace.js', () => ({ default: { lastFetchTimestamp: 1, on: () => {}, off: () => {} } }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: { lastFetchTimestamp: 1, on: () => {}, off: () => {}, getPrice: (hrid) => world.prices[hrid] ?? null },
+}));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
         // 100 actions/hr, full success, no coin, catalyst or tea; every action rolls 10 alchemy essence an hour
@@ -65,11 +69,12 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
         const entry = world.prices[hrid];
-        const price = entry?.[options?.side === 'buy' ? 'ask' : 'bid'];
+        const price = entry?.[options?.side === 'buy' || world.listing ? 'ask' : 'bid'];
         if (price == null) return { price: null, source: null, estimated: false };
         const source = entry.source ?? 'book';
         return { price, source, estimated: source === 'value' };
     },
+    getPricingMode: (_context, side) => (side === 'buy' || world.listing ? 'ask' : 'bid'),
     withProfitPricingMode: (_mode, fn) => fn(),
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
@@ -143,6 +148,7 @@ beforeEach(() => {
     world.loaded = false;
     world.meaning = 'sell';
     world.owner = 'c1';
+    world.listing = false;
 });
 
 describe('the live lookup', () => {
@@ -223,5 +229,26 @@ describe('the live lookup', () => {
         expect(alchemyLookup.resolveItem('gobo boomstick')).toBe(BOOMSTICK);
         expect(alchemyLookup.resolveItem(BOOMSTICK)).toBe(BOOMSTICK);
         expect(alchemyLookup.resolveItem('nope')).toBeNull();
+    });
+});
+
+describe('real buyers', () => {
+    test('a lookup says whether somebody buys what an action makes, and sees an offer that came since', async () => {
+        world.listing = true;
+        world.prices[ESSENCE].bid = null;
+        const decompose = async () =>
+            (await alchemyLookup.lookup(BOOMSTICK, { want: 1, modeOf: () => 'sell' })).useIt.actions.find(
+                (action) => action.actionType === 'decompose'
+            ).market;
+        const before = await decompose();
+        // Leather's two at 90 and a tenth of an Alchemy Essence at 4,500
+        expect(before.backed).toBe(false);
+        expect(before.buyersPay).toBeCloseTo(630, 6);
+        world.prices[ESSENCE].bid = 280;
+        const after = await decompose();
+        expect(after.backed).toBe(true);
+        expect(after.netPerHour).toBe(before.netPerHour);
+        world.listing = false;
+        expect((await decompose()).backed).toBe(true);
     });
 });

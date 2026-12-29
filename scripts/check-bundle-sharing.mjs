@@ -169,6 +169,11 @@ const ALLOWLIST = new Map([
         'Pure arithmetic over a calculator result and the price readers handed to it; no module state to share.',
     ],
     [
+        'src/utils/alchemy-buyers.js',
+        // The dots, tooltip lines, Lookup and tab sort (market) and Best Items, the walk and the panel (actions)
+        'Pure reads of the market and arithmetic; the prices a pass reads live on the object it is handed, not here.',
+    ],
+    [
         'src/utils/queue-slots.js',
         // The Iron Bell queue walk (ui) and the transmute queue walk (actions) read the queue header through it
         'One pure DOM read; no module state to share.',

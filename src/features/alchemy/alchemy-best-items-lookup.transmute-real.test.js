@@ -69,7 +69,18 @@ vi.mock('../../core/storage.js', () => ({
         set: async () => true,
     },
 }));
-vi.mock('../../api/marketplace.js', () => ({ default: { on: () => {}, off: () => {}, lastFetchTimestamp: 1 } }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        on: () => {},
+        off: () => {},
+        lastFetchTimestamp: 1,
+        getPrice: (hrid) => {
+            if (fakes.noOffers?.has(hrid)) return { ask: null, bid: null };
+            const entry = fakes.prices?.[hrid] ?? null;
+            return entry && fakes.offers?.[hrid] ? { ...entry, bid: fakes.offers[hrid] } : entry;
+        },
+    },
+}));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: {} }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../market/tooltip-prices.js', () => ({ default: {} }));
@@ -131,6 +142,7 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
 // The live lookup: the real arithmetic over the fixture's prices and setups
 vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
     const real = await importOriginal();
+    const { saleBuyers } = await import('../../utils/alchemy-buyers.js');
     const priceDeps = () => ({
         getItemDetails: (hrid) => game.items[hrid] ?? null,
         askOf: (hrid) => fakes.prices[hrid]?.ask ?? null,
@@ -156,7 +168,13 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                 if (!game.loaded) return { status: 'notLoaded', itemHrid: hrid };
                 const sources = fakes.sources[hrid] ?? [];
                 const goldPerHour = opts.goldPerHour ?? books.settingGold;
-                const deps = { ...priceDeps(), modeOf: opts.modeOf, heldOf: opts.heldOf, goldPerHour };
+                const deps = {
+                    ...priceDeps(),
+                    modeOf: opts.modeOf,
+                    heldOf: opts.heldOf,
+                    goldPerHour,
+                    buyers: saleBuyers(),
+                };
                 return {
                     status: 'ok',
                     itemHrid: hrid,
@@ -264,6 +282,7 @@ beforeEach(() => {
     fakes.keptByList = new Set();
     fakes.markedSell = new Set();
     fakes.held = {};
+    fakes.noOffers = new Set();
     fakes.inventoryListeners = [];
     fakes.reservationListeners = [];
     fakes.run = (itemHrid) => ({
@@ -745,3 +764,125 @@ function fakeNumber(text) {
     const scale = { '': 1, K: 1e3, M: 1e6, B: 1e9 }[match[3]];
     return (match[1] === '-' ? -1 : 1) * Number(match[2].replace(/,/g, '')) * scale;
 }
+
+describe('real buyers', () => {
+    const GEM = '/items/gem';
+    const LUMP = '/items/lump';
+    const GEODE = '/items/geode';
+    const verdict = () => q('[data-mwi-lookup-verdict]');
+    const rows = () => qa('[data-mwi-lookup-source]').map((row) => row.getAttribute('data-mwi-lookup-source'));
+    const row = (key) => q(`[data-mwi-lookup-source="${key}"]`);
+    const note = (el) => el.querySelector('[data-mwi-buyers-note]')?.textContent ?? null;
+    const lookUp = async () => {
+        await pick('Provoke');
+        await want(10);
+    };
+    const single = (name, ...drops) => ({
+        name,
+        alchemyDetail: {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 1,
+            transmuteDropTable: drops.map(([itemHrid, dropRate]) => ({ itemHrid, dropRate, minCount: 1, maxCount: 1 })),
+        },
+    });
+
+    beforeEach(() => {
+        settings.values.alchemy_retransmute = false;
+        books.settingGold = 0;
+        fakes.offers = {};
+        // Two transmutes to the target: Geode's side output is worth far more, and nobody buys it
+        game.items = {
+            [TARGET]: single('Provoke', [FRENZY, 1]),
+            [GEODE]: single('Geode', [TARGET, 0.5], [GEM, 0.5]),
+            [LUMP]: single('Lump', [TARGET, 0.5], [SHELL, 0.5]),
+            [GEM]: { name: 'Gem' },
+            [SHELL]: { name: 'Spike Shell' },
+            [FRENZY]: { name: 'Frenzy' },
+        };
+        fakes.prices = {
+            [TARGET]: { ask: 10_000, bid: 9000 },
+            [GEODE]: { ask: 1000, bid: 900 },
+            [LUMP]: { ask: 1000, bid: 900 },
+            [GEM]: { ask: 60_000, bid: 50_000 },
+            [SHELL]: { ask: 300, bid: 200 },
+            [FRENZY]: { ask: 20_000, bid: 18_000 },
+        };
+        fakes.sources = { [TARGET]: [GEODE, LUMP].map((sourceHrid) => ({ sourceHrid, actionType: 'transmute' })) };
+        fakes.actions = { [TARGET]: ['transmute'] };
+    });
+
+    test("GET IT ranks and names the best route with buyers; the other stands under it, gray, with the calculator's figure", async () => {
+        openLookup();
+        await lookUp();
+        expect(rows()[0]).toBe(`transmute|${GEODE}`);
+        const saving = row(`transmute|${GEODE}`).children[4].textContent;
+        expect(verdict().textContent).toContain('Transmute Geode');
+
+        fakes.noOffers.add(GEM);
+        await lookUp();
+        expect(rows()).toEqual([`transmute|${LUMP}`, `transmute|${GEODE}`]);
+        expect(verdict().textContent).toContain('Best: Transmute Lump');
+        expect(verdict().textContent).not.toContain('buy offers');
+        const geode = row(`transmute|${GEODE}`);
+        expect(note(geode)).toBe('no buy offers');
+        expect(geode.children[4].textContent).toBe(saving);
+        expect(note(row(`transmute|${LUMP}`))).toBeNull();
+        expect(geode.children[4].style.color).not.toBe(row(`transmute|${LUMP}`).children[4].style.color);
+        expect(bestItems.minimizedSummary()).not.toContain('buy offers');
+    });
+
+    test('only routes nobody buys from: the best of them is named, and says so', async () => {
+        fakes.sources[TARGET].pop();
+        delete game.items[LUMP];
+        fakes.noOffers.add(GEM);
+        openLookup();
+        await lookUp();
+        expect(verdict().textContent).toMatch(/^Best: Transmute Geode .*, at the asking price: no buy offers$/);
+        expect(bestItems.minimizedSummary()).toContain('(no buy offers)');
+    });
+
+    test('a route short of enough buyers is still named when it saves more sold straight to them', async () => {
+        // Gem sells at 50,000 here; with the books wanted, 67% of what the route is worth has buyers
+        fakes.offers = { [GEM]: 30_000 };
+        openLookup();
+        await lookUp();
+        // The list keeps its order: the route with buyers first
+        expect(rows()).toEqual([`transmute|${LUMP}`, `transmute|${GEODE}`]);
+        expect(verdict().textContent).toMatch(/^Best: Transmute Geode .*at the asking price: buyers pay/);
+        expect(bestItems.minimizedSummary()).toContain('559.0K');
+        fakes.offers = { [GEM]: 100 };
+        await lookUp();
+        expect(verdict().textContent).toContain('Best: Transmute Lump');
+        expect(bestItems.minimizedSummary()).toContain('80.9K');
+    });
+
+    test('an output sold at a price nobody pays is marked in the outputs, its worth unchanged', async () => {
+        openLookup();
+        await lookUp();
+        q('[data-mwi-lookup-use="transmute"]').click();
+        const worth = () => q(`[data-mwi-lookup-outputs] [data-mwi-lookup-line="${FRENZY}"]`).children[3];
+        const before = worth().textContent;
+        expect(note(worth())).toBeNull();
+        fakes.noOffers.add(FRENZY);
+        await lookUp();
+        expect(note(worth())).toBe('no buy offers');
+        expect(worth().textContent).toBe(`${before}no buy offers`);
+    });
+
+    test('USE IT marks both figures of an action nobody buys from', async () => {
+        fakes.noOffers.add(FRENZY);
+        openLookup();
+        await lookUp();
+        const action = q('[data-mwi-lookup-use="transmute"]');
+        expect([...action.children].map((cell) => note(cell))).toEqual([
+            null,
+            null,
+            'no buy offers',
+            null,
+            'no buy offers',
+        ]);
+        fakes.noOffers.clear();
+        await lookUp();
+        expect(note(q('[data-mwi-lookup-use="transmute"]'))).toBeNull();
+    });
+});

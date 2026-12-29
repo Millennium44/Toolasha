@@ -416,6 +416,11 @@ function prepareRun(plain, setup, options) {
     const maxNodes = options.maxNodes ?? MAX_NODES;
     const root = { rootHrid, rootTable, buyPrice, bulk, maxNodes };
     const actionContext = options.actionContext ?? null;
+    if (options.sellCaps) {
+        // Capped prices are no key of the shared clock cache, so this answer is worked out and not kept
+        const capped = { ...root, sellCaps: options.sellCaps };
+        return { goldRate, key: null, solveAt: (rate) => work(plain, calcSetup, setupKey, rate, capped) };
+    }
     if (actionContext) {
         // A context holds Maps and talisman bonuses that no key here stands for, so its terms live for this call only.
         // Added to the setup after `setupKey` is built, which would stringify those Maps as empty
@@ -684,6 +689,7 @@ function solveBooks({
     maxNodes,
     bookOnly,
     cache,
+    sellCaps,
 }) {
     // Every book reachable through the drop tables, breadth first, up to the cap
     const nodes = new Map();
@@ -700,7 +706,9 @@ function solveBooks({
             continue;
         }
         const table = tableOf(hrid);
-        const sell = sellValueOf(hrid, bookOnly);
+        let sell = sellValueOf(hrid, bookOnly);
+        const cap = sellCaps?.get(hrid);
+        if (sell !== null && cap > 0) sell = Math.min(sell, calculatePriceAfterTax(cap));
         const node = { hrid, table, sell, terms: null, value: sell, retransmute: false, retransmuteValue: null };
         nodes.set(hrid, node);
         // A book with no price cannot be sold, and one with neither price nor table is nothing to value
@@ -843,8 +851,15 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
  *   cache?: Map<string, Object|null>}} root
  * @returns {Object}
  */
-function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes, cache }) {
+function work(
+    plain,
+    calcSetup,
+    setupKey,
+    goldRate,
+    { rootHrid, rootTable, buyPrice, bulk, maxNodes, cache, sellCaps }
+) {
     const solved = solveBooks({
+        sellCaps,
         seeds: rootTable.map((drop) => drop.itemHrid),
         rootOutputHrids: new Set(rootTable.map((drop) => drop.itemHrid)),
         estimatedByPlain: new Set(Array.isArray(plain.estimatedOutputs) ? plain.estimatedOutputs : []),
