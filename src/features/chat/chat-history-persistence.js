@@ -221,6 +221,7 @@ import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { openPlayerProfile, VALID_PLAYER_NAME_RE } from '../../utils/profile-command.js';
 import { RANK_BADGE_ATTR, RANK_BADGE_SELECTOR } from '../../utils/rank-badge-data.js';
 import { stripOtherAdditions } from './chat-other-scripts.js';
+import { stripShortTimes } from './chat-short-times.js';
 import {
     isWireLine,
     WHISPER_CHANNEL,
@@ -414,6 +415,8 @@ export function serializeMessage(node) {
     copy.querySelectorAll(RANK_BADGE_SELECTOR).forEach((badge) => badge.remove());
     // Another script's buttons and short stamp are its own to redraw.
     stripOtherAdditions(copy);
+    // The chat column's short times and day lines belong to the page, not the record.
+    stripShortTimes(copy);
 
     const html = copy.outerHTML;
     if (typeof html !== 'string' || !html || html.length > MAX_MESSAGE_CHARS) return null;
@@ -535,6 +538,7 @@ export function parseStoredMessage(html) {
     el.querySelectorAll(RANK_BADGE_SELECTOR).forEach((badge) => badge.remove());
     // Likewise for another script's buttons, whose clicks nothing would answer without it.
     stripOtherAdditions(el);
+    stripShortTimes(el);
 
     // Mark it as scrollback from a previous session. The dungeon tracker scans
     // every `ChatMessage_chatMessage` in the document, buffer included, and

@@ -10,7 +10,7 @@
  * selector, which hands it back to the game's own strip under the page, tabs, badges and expand button.
  *
  * The root class is only set while the window has room for every column; the game's own layout applies
- * below that. The width is kept per device with the other panel sizes, and clamped by CSS, so a smaller
+ * below that. In the column, stamps are shortened (chat-short-times.js). The width is kept per device with the other panel sizes, and clamped by CSS, so a smaller
  * window never overwrites it.
  */
 
@@ -18,6 +18,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { allGeometry, clearSize, saveGeometry } from '../../utils/panel-geometry.js';
+import { ChatShortTimes, shortTimesCss } from './chat-short-times.js';
 
 const SETTING = 'chat_leftColumn';
 const STYLE_ID = 'toolasha-chat-left-column';
@@ -90,7 +91,7 @@ ${COLUMN} [class*="Chat_chatChannel__"] > div:not([class*="Chat_"]):not(${HISTOR
 ${COLUMN} [class*="ChatMessage_linkContainer"] { max-width: 100%; }
 ${COLUMN} [class*="Chat_chatInputContainer"] form,
 ${COLUMN} [class*="Chat_chatInput__"] { min-width: 0; }
-`;
+${shortTimesCss(COLUMN)}`;
 
 /**
  * Whether the window has room for the column beside the game's minimum widths.
@@ -137,6 +138,10 @@ class ChatLeftColumn {
         this.drag = null;
         /** @type {WeakMap<Element, boolean>} message list -> was the newest message in view */
         this.pinned = new WeakMap();
+        this.times = new ChatShortTimes((list, change) => {
+            const follow = this.pinned.get(list) ?? isAtBottom(list);
+            if (change() && follow) list.scrollTop = list.scrollHeight;
+        });
 
         this.onWindowResize = () => this.refresh();
         this.onScroll = (event) => {
@@ -190,6 +195,7 @@ class ChatLeftColumn {
             panel.appendChild(this.handle);
         }
         this.describeHandle();
+        this.times.observe(panel);
     }
 
     buildHandle() {
@@ -327,6 +333,7 @@ class ChatLeftColumn {
             document.documentElement.classList.remove(ROOT_CLASS);
             document.documentElement.style.removeProperty(WIDTH_VAR);
             removeStyles(STYLE_ID);
+            this.times.stop();
         });
         this.pinned = new WeakMap();
         this.width = null;

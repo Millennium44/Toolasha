@@ -144,7 +144,7 @@ export const settingsGroups = {
                 label: 'Chat: Show chat down the left side',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts chat in a tall column left of the menu, so the game page gets the full height. Drag its right edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom. Collapsing chat also moves it back there until you expand it.',
+                help: 'Puts chat in a tall column left of the menu, so the game page gets the full height. Drag its right edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom. Collapsing chat also moves it back there until you expand it. Times are shortened in it.',
             },
             altClickNavigation: {
                 id: 'altClickNavigation',
