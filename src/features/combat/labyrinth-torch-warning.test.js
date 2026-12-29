@@ -368,6 +368,17 @@ describe('the line in the bar', () => {
             expect(line().style.top).toBe('calc(100% + 1px)');
         });
 
+        test('with a part of the bar it is placed by missing: under the bar, whichever it is, and no throw', async () => {
+            for (const folded of [true, false]) {
+                for (const part of ['toggle', 'button', 'status']) {
+                    build({ folded, mapTop: folded ? 36 : 83 });
+                    bar().querySelector(`[class$="-${part}"]`).remove();
+                    await send(10, 40, 35);
+                    expect(line().style.top, `${part}, folded ${folded}`).toBe('calc(100% + 1px)');
+                }
+            }
+        });
+
         test('open with the map close under it: the strip of the progress bar, down to the map', async () => {
             build({ folded: false, mapTop: 83 });
             await send(10, 40, 35);

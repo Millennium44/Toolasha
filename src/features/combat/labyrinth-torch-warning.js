@@ -15,7 +15,8 @@
  * - under the bar, where the map leaves a line free (a phone with the bar folded, a tall panel);
  * - bar folded: the empty end of its one row, from the last button in sight to the right edge, two lines at most;
  * - bar open: its last strip, which holds only the calculation's progress bar.
- * With no more than a sliver free in a folded row, it goes under the bar all the same, over the edge of what is there.
+ * With no more than a sliver free in a folded row, or a part of the bar it is placed by not found, it goes under the bar
+ * all the same, over the edge of what is there: never over a button.
  * It says as much as fits, down to the sign alone. Opened by a tap, the text hangs from the bar over the map until it is tapped again.
  *
  * ## Told once
@@ -128,6 +129,9 @@ function freeFrom(bar) {
         .map((button) => button.getBoundingClientRect().right - left);
     return Math.max(7, ...ends.map((end) => Math.ceil(end) + 6));
 }
+
+/** Whether every part of the bar the line is placed by is there; without one, what it would cover is not known */
+const isKnown = (bar) => ['toggle', 'button', 'status'].every((name) => bar.querySelector(`.${BAR_CLASS}-${name}`));
 
 /** Whether a folded bar's row has a free end to put the line in */
 const hasSlot = (bar) => bar.getBoundingClientRect().width - 7 - freeFrom(bar) >= MIN_SLOT_PX;
@@ -366,7 +370,7 @@ class LabyrinthTorchWarning {
                 ? 'top:100%; left:0; right:0; padding:4px 6px; line-height:15px; white-space:pre-line; ' +
                   'overflow-wrap:anywhere; box-shadow:0 2px 8px rgba(0,0,0,0.45);' +
                   (size ? ` min-height:${Math.ceil(size.height)}px;` : '')
-                : isFreeUnder(bar) || (folded && !hasSlot(bar))
+                : !isKnown(bar) || isFreeUnder(bar) || (folded && !hasSlot(bar))
                   ? `top:calc(100% + 1px); left:0; right:0; height:${LINE_PX}px; ${ONE_LINE}`
                   : folded
                     ? `top:0; bottom:0; right:7px; left:${freeFrom(bar)}px; padding:0 4px; max-height:28px; margin:auto 0; ` +
