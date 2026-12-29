@@ -79,6 +79,7 @@ const COMMAND_ELSEWHERE = {
  */
 const NOT_A_PALETTE_PANEL = {
     'actions/tea-recommendation.js': 'popup anchored to the action panel it advises; has nothing to show elsewhere',
+    'chat/chat-left-column.js': 'a layout switch for the game chat, not a panel; the palette finds its setting by name',
     'chat/mention-popup.js': 'popup for one chat channel, opened from that channel’s own mention badge',
     'chat/pop-out-chat.js': 'opens or focuses a browser window (no toggle), and only from the chat tab’s button',
     'collection/collection-navigation.js': 'buttons injected into the game’s collection popover, not a panel',

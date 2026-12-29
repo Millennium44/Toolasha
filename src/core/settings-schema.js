@@ -139,6 +139,13 @@ export const settingsGroups = {
                 default: false,
                 help: 'Rewrites chat message timestamps using your Market date/time format settings (24-hour or 12-hour, MM-DD or DD-MM) instead of the browser default',
             },
+            chat_leftColumn: {
+                id: 'chat_leftColumn',
+                label: 'Chat: Show chat down the left side',
+                type: 'checkbox',
+                default: false,
+                help: 'Puts chat in a tall column left of the menu, so the game page gets the full height. Drag its right edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom. Collapsing chat also moves it back there until you expand it.',
+            },
             altClickNavigation: {
                 id: 'altClickNavigation',
                 label: 'Alt+click items to navigate to crafting/gathering or dictionary',
