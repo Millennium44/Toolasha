@@ -503,6 +503,17 @@ function wireBandFor(itemHrid, enhancementLevel) {
 }
 
 /**
+ * The band the game itself sent for one item and level, while fresh and while the ranges are on. A computed band is a
+ * guess about what the game accepts; this one is what it said.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @returns {{min:number, max:number}|null}
+ */
+export function sentBandFor(itemHrid, enhancementLevel = 0) {
+    return rangesOff === true ? null : wireBandFor(itemHrid, enhancementLevel);
+}
+
+/**
  * The item's vendor sell price, or 0 when the item data is not at hand.
  * @param {string} itemHrid - Item HRID
  * @returns {number}

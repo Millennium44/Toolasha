@@ -34,7 +34,8 @@ function gainOf(route) {
 }
 
 /**
- * The alchemy action that beats selling by the most per hour over the gold rate, if any clearly does.
+ * The alchemy action that beats selling by the most per hour over the gold rate, if any clearly does. Routes whose
+ * outputs buy offers do not cover are passed over (the tooltip lists them in gray).
  *
  * @param {string} itemHrid
  * @returns {{gainPerHour: number, gainPerUnit: number, actionType: 'transmute'|'coinify'|'decompose'}|null}
@@ -46,7 +47,8 @@ export function alchemyBeatsSelling(itemHrid) {
     const { routes } = liveSellRoutes(itemHrid);
     let best = null;
     for (const route of routes || []) {
-        if (!ACTIONS.includes(route.actionType)) continue;
+        // A route buy offers do not cover is shown in the tooltip only
+        if (!ACTIONS.includes(route.actionType) || route.backed === false) continue;
         const gainPerHour = gainOf(route);
         if (gainPerHour !== null && (!best || gainPerHour > best.gainPerHour)) {
             best = { gainPerHour, gainPerUnit: route.margin, actionType: route.actionType };
