@@ -991,6 +991,22 @@ describe('dungeon tokens', () => {
     });
 });
 
+describe('Task Crystals', () => {
+    test.each([
+        ['left out by the task token switch: no missing price', false, undefined],
+        ['counted, with no token value yet: a missing price', true, 'Task Crystal'],
+    ])('%s', async (_name, on, expectPrice) => {
+        mocks.initData = { itemDetailMap: { '/items/task_crystal': { name: 'Task Crystal' } } };
+        mocks.settings.networth_includeTaskTokens = on;
+        const el = document.createElement('div');
+        el.className = 'Item_itemContainer';
+        el.innerHTML =
+            '<svg><use href="/static/items_sprite.svg#task_crystal"></use></svg><div class="Item_count">31</div>';
+        await inventoryBadgeManager.calculateItemPrices([el], [], new Map());
+        expect([el.dataset.askValue, el.dataset.expectPrice]).toEqual(['0', expectPrice]);
+    });
+});
+
 describe('guild credits', () => {
     const CREDIT = '/items/brown_guild_credit';
 

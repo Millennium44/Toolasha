@@ -59,6 +59,7 @@ import chatBlockList from '../features/chat/chat-block-list.js';
 import chatHistoryExtender from '../features/chat/chat-history-extender.js';
 import chat24hrTimestamps from '../features/chat/chat-24hr-timestamps.js';
 import chatCalculator from '../features/chat/chat-calculator.js';
+import chatLeftColumn from '../features/chat/chat-left-column.js';
 
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
@@ -109,6 +110,7 @@ toolashaRoot.Guild = {
     chatHistoryExtender,
     chat24hrTimestamps,
     chatCalculator,
+    chatLeftColumn,
 };
 
 // Console-driven debug tools, kept out of the feature namespaces because

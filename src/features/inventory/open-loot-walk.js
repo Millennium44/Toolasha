@@ -7,7 +7,14 @@
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { TabWalk, mostFirst } from './tab-walk.js';
-import { closeLootModal, findItemMenu, findOpenButton, lootModals, setAmount } from './open-loot-game.js';
+import {
+    closeLootModal,
+    findItemMenu,
+    findOpenButton,
+    lootModals,
+    rightClickOpenTile,
+    setAmount,
+} from './open-loot-game.js';
 import { classifyLootEntries, lootName, openableNow } from '../../utils/open-loot-items.js';
 import { expectedValueCalculator, treasureTracker } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
@@ -235,6 +242,18 @@ export const lootKind = {
             notes.push('sells for more unopened');
         }
         return { title, warnTitle, notes, worse };
+    },
+
+    /** A stack that one press opens, by a right click of its tile: see `TabWalk#_isDirect` */
+    single: {
+        eligible(step) {
+            if (step.count !== 1 || lootKind.describe(step).notes.length > 0) return false;
+            // Until the calculator has started, a chest that could be sold may still have its warning to come
+            const calculator = expectedValueCalculator();
+            const unknown = calculator && !calculator.isInitialized && !isIronCowCharacter();
+            return !(unknown && dataManager.getItemDetails?.(step.hrid)?.isTradable);
+        },
+        open: (hrid) => rightClickOpenTile(hrid),
     },
 
     /** The closing words: what was opened, what it was worth, and any chest left for want of a key. */

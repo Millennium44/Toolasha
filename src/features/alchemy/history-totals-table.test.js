@@ -23,6 +23,7 @@ import {
     groupSessionsByInputItem,
     poolEquivalentGroups,
     renderTotalsSection,
+    createTotalsSort,
     totalsRowStyle,
 } from './history-totals-table.js';
 
@@ -270,5 +271,34 @@ describe('taxedHistoryTotal', () => {
         const { taxedHistoryTotal } = await import('./history-totals-table.js');
         expect(taxedHistoryTotal(505, 50)).toBeCloseTo(505 * 0.96);
         expect(taxedHistoryTotal(500, 0)).toBeCloseTo(480);
+    });
+});
+
+describe('a totals table with its own name column and fold-open rows', () => {
+    test('starts on the given column, sorts a name column A to Z, and keeps each detail row under its line', () => {
+        const container = document.createElement('div');
+        const rows = [
+            ['Cape', 2],
+            ['Belt', 1],
+        ].map(([name, last]) => {
+            const row = document.createElement('tr');
+            row.appendChild(createTotalsCell(name, { sort: name }));
+            row.appendChild(createTotalsCell(String(last), { sort: last }));
+            row.totalsDetail = document.createElement('tr');
+            row.totalsDetail.textContent = `runs of ${name}`;
+            return row;
+        });
+        const sort = createTotalsSort('Last', 'desc');
+        renderTotalsSection(container, {
+            heading: 'By Item',
+            columns: [{ label: 'Item', ascFirst: true }, { label: 'Last' }],
+            rows,
+            sort,
+        });
+        const lines = () => [...container.querySelectorAll('tbody tr')].map((row) => row.textContent);
+        expect(lines()).toEqual(['Cape2', 'runs of Cape', 'Belt1', 'runs of Belt']);
+        container.querySelector('th button').click();
+        expect(sort).toEqual({ label: 'Item', direction: 'asc' });
+        expect(lines()).toEqual(['Belt1', 'runs of Belt', 'Cape2', 'runs of Cape']);
     });
 });

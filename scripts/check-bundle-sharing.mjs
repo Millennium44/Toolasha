@@ -110,6 +110,21 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/features/alchemy/alchemy-history-filters.js',
+        // Alchemy History (actions) and Enhancing History (ui)
+        'stateless: DOM builders and pure functions; all state is passed in by the caller',
+    ],
+    [
+        'src/features/alchemy/history-totals-table.js',
+        // Alchemy History (actions) and Enhancing History (ui)
+        'stateless: DOM builders and pure functions; all state is passed in by the caller',
+    ],
+    [
+        'src/features/alchemy/history-window.js',
+        // Alchemy History (actions) and Enhancing History (ui)
+        'stateless: DOM builders and pure functions; all state is passed in by the caller',
+    ],
+    [
         'src/utils/alchemy-buys.js',
         // What the volume cap buys for an alchemy row: Best Items (actions) and the tooltip and Lookup (market)
         'stateless: constants and functions that read the game data and held stock through shared modules',

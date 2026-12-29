@@ -205,10 +205,12 @@ export function describePace(session, detail, split, timing) {
     if (!(pace > 0)) return [];
     const { promise } = split;
     const parts = [`promised ${money(split.perAttempt * pace)} at ${count(pace)} attempts`];
-    const real = split.got === undefined ? null : sessionProfitPerHour(session, detail, timing).perHour;
+    const measured = split.got === undefined ? null : sessionProfitPerHour(session, detail, timing);
+    const real = measured?.perHour ?? null;
     const hours = getSessionHours(session, timing);
     if (real !== null && hours && !hours.estimated) {
-        parts.push(`got ${money(real)} at ${count(split.attempts / hours.hours)} attempts`);
+        const short = measured.short ? ' (under 5 minutes, so it can be far off)' : '';
+        parts.push(`got ${money(real)} at ${count(split.attempts / hours.hours)} attempts${short}`);
     }
     const panel = Number.isFinite(promise.panelPerHour)
         ? `The alchemy panel said ${money(promise.panelPerHour)}: it also counts essence and crate drops ` +

@@ -24,6 +24,89 @@ export function tradePriceTitle(side, observedAt, now = Date.now()) {
     return `Your last ${label} price — recorded ${formatRelativeTime(Math.max(0, now - at)).toLowerCase()} ago`;
 }
 
+// What both forms of the chip share. The nav row is the game's own and may also carry another
+// script's bar; whatever squeezes the row, an item Toolasha put there must hold its size rather
+// than wrap.
+const CHIP_CSS = `
+    margin-left: 12px;
+    font-size: 0.85rem;
+    color: #888;
+    background: rgba(0,0,0,0.8);
+    border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+`;
+
+/** One row is the default; the stacked form is two rows, labels and prices each in a column */
+const FORM_CSS = {
+    row: `
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 6px 12px;
+        ${CHIP_CSS}
+    `,
+    stack: `
+        display: inline-grid;
+        grid-template-columns: auto auto;
+        align-content: center;
+        column-gap: 8px;
+        line-height: 1.3;
+        padding: 4px 10px;
+        ${CHIP_CSS}
+    `,
+};
+
+/**
+ * Put the chip in one of its forms, on the same node.
+ * @param {HTMLElement} chip - The chip
+ * @param {{row: string, stack: string|null}} html - Markup of each form
+ * @param {'row'|'stack'} form - Which one
+ */
+function applyForm(chip, html, form) {
+    if (chip.dataset.mwiForm === form) return;
+    chip.dataset.mwiForm = form;
+    chip.style.cssText = FORM_CSS[form];
+    chip.innerHTML = html[form];
+}
+
+/**
+ * Has the chip wrapped below the row's first line? The line is judged from the other items, which
+ * may be centered on it at different heights: it runs on while the next item starts above the
+ * lowest bottom so far.
+ * @param {HTMLElement} row - The nav row
+ * @param {HTMLElement} chip - The chip
+ * @returns {boolean}
+ */
+function isBelowFirstLine(row, chip) {
+    let bottom = null;
+    for (const el of row.children) {
+        if (el === chip) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const { position } = getComputedStyle(el);
+        if (position === 'absolute' || position === 'fixed') continue;
+        if (bottom !== null && rect.top >= bottom - 0.5) break;
+        bottom = bottom === null ? rect.bottom : Math.max(bottom, rect.bottom);
+    }
+    return bottom !== null && chip.getBoundingClientRect().top >= bottom - 0.5;
+}
+
+/**
+ * What decides where the row wraps: its width and the number and widths of the other items. Heights
+ * are left out, since the chip changing form changes those itself.
+ * @param {HTMLElement} row - The nav row
+ * @param {HTMLElement} chip - The chip
+ * @returns {string}
+ */
+function fitSignature(row, chip) {
+    const widths = Array.from(row.children)
+        .filter((el) => el !== chip)
+        .map((el) => Math.round(el.getBoundingClientRect().width));
+    return `${Math.round(row.getBoundingClientRect().width)}|${widths.join(',')}`;
+}
+
 class TradeHistoryDisplay {
     constructor() {
         this.isActive = false;
@@ -42,6 +125,10 @@ class TradeHistoryDisplay {
         this.unregisterSettingChange = null;
         // The wait for the history to be read, while there is one; see redrawWhenHistoryLoaded()
         this.historyWait = null;
+        // The watch that picks the chip's form, while a chip that can stack is on screen
+        this.fit = null;
+        // Row width and form last measured: the first guess for a redrawn chip, so it does not jump
+        this.lastFit = null;
     }
 
     /**
@@ -243,6 +330,7 @@ class TradeHistoryDisplay {
      */
     updateDisplay(panel, history) {
         // Remove existing display
+        this.stopFit();
         const existing = document.querySelectorAll('.mwi-trade-history');
         existing.forEach((el) => el.remove());
 
@@ -274,32 +362,19 @@ class TradeHistoryDisplay {
         const historyDiv = document.createElement('div');
         historyDiv.className = 'mwi-trade-history';
 
-        // The nav row is the game's own and may also carry another script's bar; whatever
-        // squeezes the row, an item Toolasha put there must hold its size rather than wrap.
-        historyDiv.style.cssText = `
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            margin-left: 12px;
-            font-size: 0.85rem;
-            color: #888;
-            padding: 6px 12px;
-            background: rgba(0,0,0,0.8);
-            border-radius: 4px;
-            white-space: nowrap;
-            flex-shrink: 0;
-        `;
-
         // Build content
+        const cell = (color, side, at, text) =>
+            `<span style="color: ${color}; font-weight: 600;" title="${tradePriceTitle(side, at)}">${text}</span>`;
         const parts = [];
+        const cells = [];
         parts.push(`<span style="color: #aaa; font-weight: 500;">Last:</span>`);
 
         if (history.buy) {
             const buyColor = this.getBuyColor(history.buy, currentPrices, comparisonMode);
-            parts.push(
-                `<span style="color: ${buyColor}; font-weight: 600;" title="${tradePriceTitle('buy', history.buyAt)}">Buy ${formatKMB3Digits(history.buy)}</span>`
-            );
+            const price = formatKMB3Digits(history.buy);
+            parts.push(cell(buyColor, 'buy', history.buyAt, `Buy ${price}`));
+            cells.push(cell(buyColor, 'buy', history.buyAt, 'Last Buy'));
+            cells.push(cell(buyColor, 'buy', history.buyAt, price));
         }
 
         if (history.buy && history.sell) {
@@ -308,21 +383,111 @@ class TradeHistoryDisplay {
 
         if (history.sell) {
             const sellColor = this.getSellColor(history.sell, currentPrices, comparisonMode);
-            parts.push(
-                `<span style="color: ${sellColor}; font-weight: 600;" title="${tradePriceTitle('sell', history.sellAt)}">Sell ${formatKMB3Digits(history.sell)}</span>`
-            );
+            const price = formatKMB3Digits(history.sell);
+            parts.push(cell(sellColor, 'sell', history.sellAt, `Sell ${price}`));
+            cells.push(cell(sellColor, 'sell', history.sellAt, 'Last Sell'));
+            cells.push(cell(sellColor, 'sell', history.sellAt, price));
         }
 
-        historyDiv.innerHTML = parts.join('');
+        // Two rows need both prices; with one there is only ever the one row
+        const html = { row: parts.join(''), stack: history.buy && history.sell ? cells.join('') : null };
+        const rowWidth = Math.round(buttonContainer.getBoundingClientRect().width);
+        const guessStacked = html.stack && this.lastFit?.form === 'stack' && this.lastFit.width === rowWidth;
+        applyForm(historyDiv, html, guessStacked ? 'stack' : 'row');
 
         // Lets the row wrap rather than squeeze the game's own buttons; see market-nav-row.js.
         allowNavRowToWrap();
         // Append to button container
         buttonContainer.appendChild(historyDiv);
+        if (html.stack) this.startFit(buttonContainer, historyDiv, html);
 
         this.drawnFrom = this.drawInputs(history);
         // Clear retry flag since we successfully displayed
         this.needsPriceDataRetry = false;
+    }
+
+    /**
+     * Keep the chip in one row while it fits on the nav row's first line, two stacked rows while only
+     * that fits, and one row where neither does. Measured on an animation frame after the draw and
+     * whenever the row's width or other items change.
+     * @param {HTMLElement} row - The nav row
+     * @param {HTMLElement} chip - The chip just appended to it
+     * @param {{row: string, stack: string}} html - Markup of each form
+     * @returns {void}
+     */
+    startFit(row, chip, html) {
+        if (typeof requestAnimationFrame !== 'function') return;
+        const fit = { frame: null, signature: null, resize: null, mutation: null };
+        this.fit = fit;
+
+        const schedule = () => {
+            if (this.fit !== fit || fit.frame !== null) return;
+            fit.frame = requestAnimationFrame(() => {
+                fit.frame = null;
+                if (this.fit !== fit) return;
+                // The game replaced the row, or something else removed the chip
+                if (!row.isConnected || !chip.isConnected) {
+                    this.stopFit();
+                    return;
+                }
+                this.measureFit(fit, row, chip, html);
+            });
+        };
+        const observeSizes = () => {
+            if (!fit.resize) return;
+            fit.resize.disconnect();
+            fit.resize.observe(row);
+            for (const el of row.children) {
+                if (el !== chip) fit.resize.observe(el);
+            }
+        };
+
+        if (typeof ResizeObserver === 'function') fit.resize = new ResizeObserver(schedule);
+        if (typeof MutationObserver === 'function') {
+            fit.mutation = new MutationObserver(() => {
+                observeSizes();
+                schedule();
+            });
+            fit.mutation.observe(row, { childList: true });
+        }
+        observeSizes();
+        schedule();
+    }
+
+    /**
+     * Try one row, then two, within one frame, so nothing in between is painted.
+     * @param {Object} fit - The running watch
+     * @param {HTMLElement} row - The nav row
+     * @param {HTMLElement} chip - The chip
+     * @param {{row: string, stack: string}} html - Markup of each form
+     * @returns {void}
+     */
+    measureFit(fit, row, chip, html) {
+        const width = Math.round(row.getBoundingClientRect().width);
+        // Hidden or not laid out: nothing to judge
+        if (width <= 0 || fitSignature(row, chip) === fit.signature) return;
+
+        applyForm(chip, html, 'row');
+        if (isBelowFirstLine(row, chip)) {
+            applyForm(chip, html, 'stack');
+            if (isBelowFirstLine(row, chip)) applyForm(chip, html, 'row');
+        }
+
+        this.lastFit = { width, form: chip.dataset.mwiForm };
+        fit.signature = fitSignature(row, chip);
+    }
+
+    /**
+     * Drop the watch on the nav row and any measure it queued.
+     * @returns {void}
+     */
+    stopFit() {
+        const fit = this.fit;
+        if (!fit) return;
+        this.fit = null;
+        if (fit.frame !== null) cancelAnimationFrame(fit.frame);
+        fit.resize?.disconnect();
+        fit.mutation?.disconnect();
     }
 
     /**
@@ -438,6 +603,9 @@ class TradeHistoryDisplay {
                 this.unregisterWebSocket();
                 this.unregisterWebSocket = null;
             }
+
+            this.stopFit();
+            this.lastFit = null;
 
             // Remove all displays
             document.querySelectorAll('.mwi-trade-history').forEach((el) => el.remove());

@@ -217,7 +217,10 @@ function installRoot() {
         get() {
             let child = null;
             for (const el of document.querySelectorAll('*')) {
-                if (el._onClick) child = { stateNode: el, memoizedProps: { onClick: el._onClick }, sibling: child };
+                if (el._onClick || el._onContextMenu) {
+                    const memoizedProps = { onClick: el._onClick, onContextMenu: el._onContextMenu };
+                    child = { stateNode: el, memoizedProps, sibling: child };
+                }
             }
             return { current: { child } };
         },
@@ -1044,5 +1047,139 @@ describe('sells for more unopened', () => {
         expect(note()).toBe('sells for more unopened');
         expect(role('open').title).toContain('Sells for more unopened: 1.9K each after tax, opening averages 1.0K');
         expect(role('skip').style.color).not.toBe(role('open').style.color);
+    });
+});
+
+describe('a single chest takes one press', () => {
+    /** Every right click the game's tile handler acted on, under its own condition */
+    const rights = [];
+    beforeEach(() => {
+        rights.length = 0;
+        // No values: the order of the tab
+        state.calculator.calculateContainerValue = () => ({ expectedValue: null });
+        for (const tile of document.querySelectorAll('[class*="Item_item__x"]')) {
+            const hrid = [SMALL, BIG, CHIM].find((h) => tile.innerHTML.includes(`#${h.split('/').pop()}"`));
+            tile._onContextMenu = (event) => {
+                if (event.nativeEvent?.pointerType === 'mouse' || event.button === 2) rights.push(hrid);
+            };
+        }
+    });
+    const answer = async (hrid) => {
+        opened(hrid, 1);
+        await tick(1000);
+    };
+
+    test('the header press opens a single first stack, with no popup', async () => {
+        hold({ [SMALL]: 1, [BIG]: 3 });
+        await start();
+        expect(rights).toEqual([SMALL]);
+        expect(menus()).toHaveLength(0);
+        expect(presses).toEqual([]);
+    });
+
+    test.each([
+        [
+            'two singles in a row: one press each, then Done',
+            { [SMALL]: 1, [BIG]: 1 },
+            async () => {
+                await answer(SMALL);
+                expect(label()).toBe('Open 1 · 2/2');
+                expect(role('open').title).toContain('Next: Large Treasure Chest');
+                await press();
+                expect(rights).toEqual([SMALL, BIG]);
+                await answer(BIG);
+                expect(label()).toBe('Done · 2/2');
+            },
+        ],
+        [
+            'two taps around a fast answer open only the first',
+            { [SMALL]: 1, [BIG]: 1 },
+            async () => {
+                opened(SMALL, 1);
+                await press();
+                expect(rights).toEqual([SMALL]);
+                expect(label()).toBe('Open 1 · 2/2');
+            },
+        ],
+        [
+            'Skip beside "Open 1" leaves that single out',
+            { [SMALL]: 1, [BIG]: 1 },
+            async () => {
+                await answer(SMALL);
+                await skip();
+                expect(rights).toEqual([SMALL]);
+                expect(walk.skipped.map((item) => item.hrid)).toEqual([BIG]);
+                expect(walk.active).toBe(false);
+            },
+        ],
+        [
+            'a double click on Done does not open a skipped single from the header',
+            { [SMALL]: 1, [BIG]: 1 },
+            async () => {
+                await answer(SMALL);
+                // The last stack's Skip ends the walk; the header button is under the pointer at once
+                tap(role('skip'));
+                expect(walk.active).toBe(false);
+                tap(drawHeader([SMALL, BIG]));
+                await tick(1000);
+                expect(rights).toEqual([SMALL]);
+                expect(label()).toBe('Open 1 · 1/2');
+            },
+        ],
+        [
+            'no answer: said, and the next press tries again',
+            { [SMALL]: 1, [BIG]: 3 },
+            async () => {
+                await tick(4000);
+                expect(note()).toBe('no answer, press again');
+                await press();
+                expect(rights).toEqual([SMALL, SMALL]);
+            },
+        ],
+        [
+            'a single that grew to 3 before the press gets the popup step',
+            { [SMALL]: 3, [BIG]: 1 },
+            async () => {
+                await press();
+                opened(SMALL, 3);
+                await tick(1000);
+                hold({ [BIG]: 3 });
+                await press();
+                await tick(2000);
+                expect(rights).toEqual([]);
+                expect(label()).toBe('Open 3 · 2/2');
+                expect(menus()).toHaveLength(1);
+            },
+        ],
+        [
+            'a single that left before the press is dropped',
+            { [SMALL]: 1, [BIG]: 1 },
+            async () => {
+                await answer(SMALL);
+                hold({});
+                await press();
+                expect(rights).toEqual([SMALL]);
+                expect(walk.skipped.map((item) => item.reason)).toEqual(['not in the inventory']);
+            },
+        ],
+    ])('%s', async (_name, held, run) => {
+        hold(held);
+        await start();
+        await run();
+    });
+
+    test.each([
+        ['it sells for more unopened', () => (state.prices = { [SMALL]: { bid: 2000 } })],
+        ['the calculator has not started', () => (state.calculator.isInitialized = false)],
+        ['its tile has no handler', () => delete document.querySelector('[class*="Item_item__x"]')._onContextMenu],
+    ])('two presses when %s', async (_name, arrange) => {
+        state.calculator.calculateContainerValue = () => ({ expectedValue: 1000, missingCount: 0, estimatedCount: 0 });
+        arrange();
+        hold({ [SMALL]: 1 });
+        await start([SMALL]);
+        expect(rights).toEqual([]);
+        expect(menus()).toHaveLength(1);
+        await press();
+        expect(presses).toEqual([{ hrid: SMALL, count: 1 }]);
     });
 });

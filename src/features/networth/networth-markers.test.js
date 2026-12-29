@@ -935,13 +935,15 @@ describe('a setting that cannot matter is not a change', () => {
     test('relevanceContext reads what is held from the calculation', () => {
         const held = {
             currentAssets: { inventory: { breakdown: [{ itemHrid: '/items/guild_token' }] } },
-            valuationFacts: { capeHeld: false },
+            // Held but excluded: in no breakdown
+            valuationFacts: { capeHeld: false, crystalHeld: true },
         };
         expect(relevanceContext(held, true)).toEqual({
             ironCow: true,
             guildTokenHeld: true,
             chestHeld: false,
             boxHeld: false,
+            crystalHeld: true,
             capeHeld: false,
         });
         expect(relevanceContext({}, false)).toEqual({ ironCow: false });

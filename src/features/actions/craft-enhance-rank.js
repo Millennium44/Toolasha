@@ -64,6 +64,9 @@ export const MAX_TARGET_LEVEL = 10;
 
 const SECONDS_PER_HOUR = 3600;
 
+/** What the dungeon filter calls materials from the labyrinth shop */
+export const LABYRINTH_SOURCE = 'Labyrinth';
+
 /**
  * Clamp a requested target to what the window offers.
  * @param {*} value - A stored or typed level
@@ -99,6 +102,11 @@ export function normalizeOwnedMode(value) {
  * or another item says nothing clean about what a token buys and is left out, as
  * `calculateDungeonTokenValue` leaves it out. Costs are read through the token valuation's own `shopCosts`,
  * so both spellings (`costs` array, single `cost`) are understood.
+ *
+ * A labyrinth material (a Lodestone, the Explorer's Compass, the Labyrinth Refinement Shard) is what the labyrinth
+ * shop sells that no production makes and that is not itself equipment. It counts as a drop of
+ * {@link LABYRINTH_SOURCE}: held it is valued at its sale, otherwise bought on the market. The action's category says
+ * nothing (Pathfinder Boots sit in `tailoring/feet`), so the shop is what names them.
  *
  * @param {Object} gameData - The game's `initClientData`
  * @returns {{drops: Map<string, {dungeons: string[]}>, tokenShop: Map<string, {tokenHrid: string,
@@ -139,6 +147,11 @@ export function buildDungeonInputIndex(gameData) {
     for (const zone of combatZones(gameData?.actionDetailMap)) {
         if (!zone.isDungeon) continue;
         for (const drop of zoneDrops(zone.hrid, gameData)) walk(drop.hrid, zone.name, new Set());
+    }
+
+    for (const line of Object.values(gameData?.labyrinthShopItemDetailMap || {})) {
+        const hrid = line?.itemHrid;
+        if (hrid && !gameData?.itemDetailMap?.[hrid]?.equipmentDetail) note(hrid, LABYRINTH_SOURCE);
     }
 
     for (const [key, line] of Object.entries(gameData?.shopItemDetailMap || {})) {
@@ -196,7 +209,9 @@ export function recipeDungeons(action, index) {
     const hrids = (action?.inputItems || []).map((input) => input?.itemHrid);
     if (action?.upgradeItemHrid) hrids.push(action.upgradeItemHrid);
     const everyDungeon = new Set();
-    for (const { dungeons } of index?.drops?.values() || []) for (const name of dungeons || []) everyDungeon.add(name);
+    for (const { dungeons } of index?.drops?.values() || []) {
+        for (const name of dungeons || []) if (name !== LABYRINTH_SOURCE) everyDungeon.add(name);
+    }
     const names = new Set();
     for (const hrid of hrids) {
         if (!hrid) continue;
@@ -1049,6 +1064,17 @@ export function capProfitByVolume(level, volume) {
 }
 
 /**
+ * The hourly figure the window shows: profit for an hour of crafting and enhancing, not held to what sells. A losing
+ * level has none (its loss is its profit per item): a full hour of making losses is not a number to act on.
+ *
+ * @param {number|null|undefined} perHour - A level's uncapped hour
+ * @returns {number|null}
+ */
+export function hourOfWork(perHour) {
+    return Number.isFinite(perHour) && perHour >= 0 ? perHour : null;
+}
+
+/**
  * A level's best route-and-protection variant once each is held to the market's volume, not only the one that won
  * uncapped: a variant that earns more per item but makes fewer of them an hour can win after the cap. Each variant of
  * the level's `variants` goes through {@link capProfitByVolume}; the best capped hour is chosen and a tie keeps the
@@ -1186,7 +1212,7 @@ export function arrangeCraftEnhanceRows(
         }
         if (profitableOnly) {
             // Only a full figure can be profitable: an unpriced row has no profit to be above zero
-            if (row.target.status !== 'ok' || !(row.target.profitPerHour > 0)) return false;
+            if (row.target.status !== 'ok' || !(row.target.profitPerUnit > 0)) return false;
         }
         return true;
     });

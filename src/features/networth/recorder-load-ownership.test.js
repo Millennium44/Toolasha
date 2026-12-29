@@ -30,7 +30,7 @@ vi.mock('./gold-sources.js', () => ({
     dayStart: (time) => Date.parse(new Date(time).toISOString().slice(0, 10)),
     GATHERING_ACTION_TYPES: new Set(),
 }));
-vi.mock('../inventory/treasure-tracker.js', () => ({ isScrollItem: () => false }));
+vi.mock('../inventory/treasure-tracker.js', () => ({ default: {}, isScrollItem: () => false }));
 vi.mock('../../utils/offline-economics-calculator.js', () => ({ calculateOfflineEconomics: () => null }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},

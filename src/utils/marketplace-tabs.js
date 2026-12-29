@@ -987,6 +987,88 @@ export function setupMarketplaceCleanupObserver(onCleanup, tabsArray) {
 }
 
 /**
+ * A "↩ Return" tab in the marketplace's tab strip, leading back to the window that sent the player there. Each caller
+ * has its own `owner`, so two callers' tabs stand side by side and clearing one leaves the other.
+ *
+ * @param {Object} options
+ * @param {string} options.owner - Stamped on the tab; only this owner's tab is removed by `clear`
+ * @param {string} options.attribute - A `data-` attribute marking the caller's tab
+ * @param {(fn: Function, ms: number) => void} [options.schedule] - Waits for the strip on the caller's timers
+ * @returns {{arm: (tab: {label: string, onPress: Function}) => Promise<void>, clear: () => void,
+ *   armed: boolean}} `arm` puts the tab up once the strip exists, replacing an earlier one
+ */
+export function createMarketplaceReturnTab({ owner, attribute, schedule = (fn, ms) => setTimeout(fn, ms) }) {
+    let token = 0;
+    let current = null;
+    let stopWatching = null;
+
+    function clear() {
+        token++;
+        stopWatching?.();
+        stopWatching = null;
+        removeMaterialTabs({ owner });
+        current?.remove();
+        current = null;
+    }
+
+    async function arm({ label, onPress }) {
+        clear();
+        const mine = ++token;
+        let container = visibleTabsContainer();
+        for (let i = 0; i < 30 && !container; i++) {
+            await new Promise((resolve) => {
+                schedule(resolve, 100);
+            });
+            if (mine !== token) return;
+            container = visibleTabsContainer();
+        }
+        if (mine !== token || !container) return;
+        // "My Listings" by name first; any native tab on a client in another language, since only its look is copied
+        const native = Array.from(container.children).filter((tab) => !tab.hasAttribute('data-mwi-custom-tab'));
+        const reference = native.find((tab) => tab.textContent?.includes('My Listings')) || native[native.length - 1];
+        if (!reference) return;
+
+        const tab = reference.cloneNode(true);
+        tab.setAttribute('data-mwi-custom-tab', 'true');
+        tab.setAttribute('data-mwi-tab-owner', owner);
+        tab.setAttribute(attribute, 'true');
+        tab.classList.remove('Mui-selected');
+        tab.setAttribute('aria-selected', 'false');
+        tab.setAttribute('tabindex', '-1');
+        const badge = tab.querySelector('[class*="TabsComponent_badge"]') || tab;
+        badge.textContent = '';
+        const box = document.createElement('div');
+        box.style.textAlign = 'center';
+        const top = document.createElement('div');
+        top.textContent = '↩ Return';
+        const sub = document.createElement('div');
+        sub.style.cssText = 'font-size: 0.75em; color: #60a5fa;';
+        sub.textContent = label;
+        box.append(top, sub);
+        badge.appendChild(box);
+        tab.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onPress();
+        });
+
+        container.style.flexWrap = 'wrap';
+        insertTabInOrder(container, tab, 'return');
+        current = tab;
+        // Leaving the marketplace (or another feature's "clear all") retires the tab
+        stopWatching = setupMarketplaceCleanupObserver(clear, [tab]);
+    }
+
+    return {
+        arm,
+        clear,
+        get armed() {
+            return Boolean(current || stopWatching);
+        },
+    };
+}
+
+/**
  * Get game object via React fiber
  * @returns {Object|null} Game component instance
  */

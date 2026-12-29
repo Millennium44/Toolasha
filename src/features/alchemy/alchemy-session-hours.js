@@ -12,18 +12,21 @@ import { formatDateTime, formatKMB, isSameLocalDay } from '../../utils/formatter
 import { HISTORY_TYPE_SCALE } from './history-totals-table.js';
 import { TODAYS_PRICE_MARK } from './alchemy-cost-record.js';
 
-/** A session shorter than this has too little time behind it for a per-hour figure to mean anything. */
+/** A session shorter than this shows its per-hour figure marked: a few actions' luck is in it many times over. */
 export const MIN_PROFIT_PER_HOUR_SECONDS = 5 * 60;
 
-/** Footnote line for the ≈ the Profit/h column carries. */
+/** What a Profit/h figure from under {@link MIN_PROFIT_PER_HOUR_SECONDS} carries. */
+export const SHORT_SESSION_MARK = '?';
+
+/** Footnote line for the marks only the Profit/h column carries. */
 export const PROFIT_PER_HOUR_LEGEND =
     "≈ on Profit/h: priced at today's market, or hours estimated from attempts at today's action speed " +
-    '(the session has no recorded end time)';
+    '(the session has no recorded end time). ? on Profit/h: under 5 minutes, so it can be far off';
 
 /** Tooltip on a Profit/h header. */
 export const PROFIT_PER_HOUR_HEADER_TITLE =
     "Profit divided by the session's hours: first to last action plus one action. Sessions without a recorded " +
-    'end time use attempts × today\'s action time (marked ≈). Sessions under 5 minutes show "—".';
+    'end time use attempts × today\'s action time (marked ≈). Sessions under 5 minutes are marked "?".';
 
 /**
  * Recorded length of a session: first to last activity.
@@ -128,11 +131,22 @@ export function getSessionHours(session, timing) {
 }
 
 /**
+ * Whether a per-hour figure rests on too little time to be trusted, and the sentence that says so.
+ * @param {number} hours
+ * @returns {string|null} Null from five minutes on
+ */
+function shortSpanNote(hours) {
+    if (hours * 3600 >= MIN_PROFIT_PER_HOUR_SECONDS) return null;
+    return `${SHORT_SESSION_MARK} only ${formatSpan(hours * 3_600_000)} of activity, so it can be far off.`;
+}
+
+/**
  * Profit/h cell for one session row.
  * @param {Object} session
  * @param {Object} detail - The viewer's per-session profit detail
  * @param {{actionTime: number, efficiency: number}|null} timing
- * @returns {{text: string, title: string|undefined, perHour: number|null, estimated?: boolean}}
+ * @returns {{text: string, title: string|undefined, perHour: number|null, estimated?: boolean, short?: boolean}}
+ *   `short` for a figure from under five minutes
  */
 export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } = {}) {
     const hoursInfo = getSessionHours(session, timing);
@@ -143,12 +157,13 @@ export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } 
             title: "No end time was recorded for this session and today's action time could not be read.",
         };
     }
-    if (hoursInfo.hours * 3600 < MIN_PROFIT_PER_HOUR_SECONDS) {
-        return { text: '—', perHour: null, title: 'Under 5 minutes of activity — too short for a per-hour figure.' };
+    if (!(hoursInfo.hours > 0)) {
+        return { text: '—', perHour: null, title: 'No time was recorded for this session.' };
     }
     if (!Number.isFinite(detail.profit)) return { text: '—', perHour: null, title: undefined };
     const perHour = detail.profit / hoursInfo.hours;
     const todays = detail.inputAtTodaysPrice || detail.catalystAtTodaysPrice;
+    const short = shortSpanNote(hoursInfo.hours);
     // The same marks the Profit cell carries, in the same order
     const mark =
         (detail.inputUnpriced ? '*' : '') +
@@ -157,8 +172,9 @@ export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } 
         (detail.catalystUnrecorded ? '‡' : '') +
         (detail.catalystEstimated ? '◇' : '') +
         (detail.revenueUnpriced ? '¶' : '') +
-        (detail.revenueShopValued ? shopMark : '');
-    const notes = [];
+        (detail.revenueShopValued ? shopMark : '') +
+        (short ? SHORT_SESSION_MARK : '');
+    const notes = short ? [short] : [];
     if (detail.inputUnpriced) notes.push('* an input is unpriced — profit is incomplete, not zero-cost.');
     if (detail.revenueUnpriced) notes.push('¶ an output is unpriced — incomplete, not zero.');
     if (detail.catalystUnpriced) notes.push('† a catalyst could not be priced — excluded, not zero.');
@@ -172,7 +188,8 @@ export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } 
         text: formatKMB(perHour, 1) + mark,
         perHour,
         estimated: hoursInfo.estimated,
-        title: `${(hoursInfo.hours * 60).toFixed(0)} min${notes.length ? `\n${notes.join(' ')}` : ''}`,
+        short: Boolean(short),
+        title: `${short ? formatSpan(hoursInfo.hours * 3_600_000) : `${(hoursInfo.hours * 60).toFixed(0)} min`}${notes.length ? `\n${notes.join(' ')}` : ''}`,
     };
 }
 
@@ -231,13 +248,11 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (hours.unknown || !(hours.hours > 0)) {
         return { text: '—', title: "Some sessions have no end time and today's action time could not be read." };
     }
-    if (hours.hours * 3600 < MIN_PROFIT_PER_HOUR_SECONDS) {
-        return { text: '—', title: 'Under 5 minutes of activity — too short for a per-hour figure.' };
-    }
     const net = group.net;
     if (!Number.isFinite(net)) return { text: '—', title: undefined };
     const todays = (group.todaysPriceSessions || 0) > 0 || (group.catalystTodaysPriceSessions || 0) > 0;
-    // The marks the Net cell carries, plus ≈
+    const short = shortSpanNote(hours.hours);
+    // The marks the Net cell carries, plus ≈ and ?
     // Net also sums unpriced inputs and unpriced, unrecorded or estimated catalysts, so a figure built on
     // them carries the cells' marks for the same gaps even where the Net cell itself omits them
     const mark =
@@ -247,8 +262,11 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
         ((group.catalystUnrecordedSessions || 0) > 0 ? '‡' : '') +
         ((group.catalystEstimatedSessions || 0) > 0 ? '◇' : '') +
         (group.revenueUnpriced ? '¶' : '') +
-        (group.revenueShopValued ? shopMark : '');
-    const notes = [`Net over ${hours.hours.toFixed(1)} hours of recorded session time.`];
+        (group.revenueShopValued ? shopMark : '') +
+        (short ? SHORT_SESSION_MARK : '');
+    const notes = short
+        ? [`Net over recorded session time: ${short}`]
+        : [`Net over ${hours.hours.toFixed(1)} hours of recorded session time.`];
     if (hours.estimated) notes.push("Some sessions' hours are estimated from attempts at today's action speed.");
     if (todays) notes.push("Some inputs are priced at today's market.");
     if (group.inputUnpriced) notes.push('* An input is unpriced — this figure is incomplete, not fully costed.');
@@ -275,18 +293,18 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
  * @returns {HTMLTableCellElement}
  */
 export function createProfitPerHourCell(session, detail, timing, colors, options = {}) {
-    const { text, title, perHour } = sessionProfitPerHour(session, detail, timing, options);
+    const { text, title, perHour, short } = sessionProfitPerHour(session, detail, timing, options);
     const td = document.createElement('td');
     td.textContent = text;
     const color = perHour === null ? '#888' : perHour >= 0 ? colors.profit : colors.loss;
-    td.style.cssText = `padding: 6px 10px; font-weight: bold; color: ${color};`;
+    td.style.cssText = `padding: 6px 10px; font-weight: bold; color: ${color};${short ? ' opacity: 0.6;' : ''}`;
     if (title) td.title = title;
     return td;
 }
 
 /**
  * The CSV pair for a session: the Profit/h value ('' for "—") and the note a spreadsheet reader needs
- * where the hours were estimated.
+ * where the hours were estimated or the session was short.
  * @param {Object} session
  * @param {Object} detail
  * @param {{actionTime: number, efficiency: number}|null} timing
@@ -297,8 +315,13 @@ export function csvProfitPerHour(session, detail, timing) {
     if (result.perHour === null) return { value: '', note: '' };
     return {
         value: Math.round(result.perHour),
-        note: result.estimated
-            ? "Profit/h hours estimated from attempts at today's action speed (no end time recorded)"
-            : '',
+        note: [
+            result.estimated
+                ? "Profit/h hours estimated from attempts at today's action speed (no end time recorded)"
+                : '',
+            result.short ? 'Profit/h from under 5 minutes, so it can be far off' : '',
+        ]
+            .filter(Boolean)
+            .join('; '),
     };
 }

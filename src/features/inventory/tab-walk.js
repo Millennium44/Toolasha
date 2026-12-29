@@ -21,7 +21,11 @@
  * the one on the main button while it acts, which would close the popup it is about to press. A popup that is still
  * up anyway is pressed outside by the walk before it brings up the next one.
  *
- * **Two presses per stack, one game action.** The first (the header button, then Next) brings up the game's own item
+ * **A single chest takes one press.** Where the kind has `single` and it says the stack would open exactly one with
+ * nothing to warn of, no popup is brought up: the press that starts the walk or moves on ("Open 1") calls the game's
+ * right click on its tile. Moving on opens only when the button said "Open 1" as it was pressed.
+ *
+ * **Else two presses per stack, one game action.** The first (the header button, then Next) brings up the game's own item
  * popup for the stack, with the amount set: client state only. The second presses the game's button once, on the
  * live button found again on the next task, through its own React handler. The stack is finished only when the
  * server answers, so a press the game ignores is reported, never assumed. A press of the game's own button counts
@@ -70,6 +74,8 @@ const MAX_DISMISSALS = 2;
 /** How often the header is checked for the tab's button, and how long it may be missing (a redraw) */
 const WATCH_MS = 250;
 const HEADER_GONE_MS = 1000;
+/** A press this soon after "Open 1" appeared is the tail of a double tap, not a decision to open */
+export const REPRESS_MS = 500;
 /** How long Done stays after the last stack, so a second click of a double click still lands on it */
 export const DONE_MS = 2000;
 /** How long the closing summary stays when nothing is pressed */
@@ -144,6 +150,8 @@ export class TabWalk {
         this.watch = createTimerRegistry();
         this.unsubscribers = [];
         this.summaryCleanup = null;
+        /** When the walk last ended: a double click on Done lands its second click on the header button below */
+        this.endedAt = 0;
         this._reset();
     }
 
@@ -162,6 +170,8 @@ export class TabWalk {
         this.again = false;
         /** When `result` was last set */
         this.finishedAt = 0;
+        /** With `result`: the single the main button says it will open ("Open 1"), as `{hrid, index, name}` */
+        this.offer = null;
         /** Whether the steps came in the order the tab shows a value sort in */
         this.sorted = false;
         /** A state to say, as `[sentence, few words]` */
@@ -233,6 +243,9 @@ export class TabWalk {
         this._watchHeader();
         this.kind.started(this);
         this._beginStep(0);
+        // A single first stack is opened by this very press, unless it is the tail of a double click on Done
+        const first = this.currentStep();
+        if (first?.direct && Date.now() - this.endedAt >= REPRESS_MS) this._openOne(first);
         return { started: true, message: '' };
     }
 
@@ -276,7 +289,11 @@ export class TabWalk {
     /** @private */
     _listen() {
         this.unsubscribers.push(...this.kind.listen(this));
-        const onItems = () => this.kind.itemsChanged(this);
+        const onItems = () => {
+            this.kind.itemsChanged(this);
+            // What "Next" or "Open 1" stands for follows the bag
+            if (this.kind.single && this.result) this._render();
+        };
         dataManager.on('items_updated', onItems);
         this.unsubscribers.push(() => dataManager.off?.('items_updated', onItems));
         const onSwitch = () => this._end('switched');
@@ -348,6 +365,7 @@ export class TabWalk {
         }
         Object.assign(step, now);
         step.gone = false;
+        step.popupOnly = false;
         this.kind.begin(step);
         this._present(step);
     }
@@ -362,6 +380,16 @@ export class TabWalk {
         this.timers.clearAll();
         this.kind.beforePresent();
         step.problem = null;
+        step.direct = this._isDirect(step);
+        if (step.direct) {
+            // No popup: the press on the main button opens it from the tile
+            step.shownAt = Date.now();
+            if (itemMenus().length) this._dismiss();
+            // Closing windows may have clicked for the walk: the open keeps the same gap from that
+            this.syntheticAt = step.shownAt;
+            this._render();
+            return;
+        }
         let settleFrom = null;
         let startedAt = null;
         let clicks = 0;
@@ -412,13 +440,86 @@ export class TabWalk {
         this._render();
     }
 
+    /** Whether one press opens this stack, with no popup. @private */
+    _isDirect(step) {
+        return Boolean(step && !step.popupOnly && this.kind.single?.eligible(step));
+    }
+
+    /**
+     * The next stack that can still be opened, when one press would open it.
+     * @returns {{hrid: string, index: number, name: string}|null}
+     * @private
+     */
+    _nextSingle() {
+        if (!this.kind.single || !this.result || this.again) return null;
+        for (let index = this.index + 1; index < this.steps.length; index++) {
+            const { hrid, name } = this.steps[index];
+            const now = this.kind.now(hrid);
+            if (now.count <= 0) continue;
+            const probe = { ...this.steps[index], ...now, popupOnly: false };
+            return this._isDirect(probe) ? { hrid, index, name } : null;
+        }
+        return null;
+    }
+
+    /**
+     * Send one single's open. A stack that no longer qualifies, or whose tile has no handler, gets the popup step
+     * instead, with nothing sent.
+     * @param {Object} step
+     * @returns {boolean} Whether a press was sent on its way to the game
+     * @private
+     */
+    _openOne(step) {
+        if (!this._isDirect(step)) return false;
+        const blocked = this.kind.blocked();
+        if (blocked) return this._say(blocked);
+        this.timers.clearAll();
+        this.waiting = true;
+        this.message = null;
+        this.kind.sending(step);
+        this._render();
+        // On the next task, after closing windows: every check again on what is there then
+        this.timers.scheduleTimeout(
+            () => {
+                if (this.currentStep() !== step || !this.waiting || !this._sameCharacter()) return;
+                const now = this.kind.now(step.hrid);
+                if (now.count <= 0) {
+                    this._drop(step, now.reason);
+                    return;
+                }
+                Object.assign(step, now);
+                const stopped = this.kind.blocked();
+                if (!stopped && this._isDirect(step) && this.kind.single.open(step.hrid)) return;
+                this.waiting = false;
+                if (stopped) {
+                    this._say(stopped);
+                    return;
+                }
+                step.popupOnly = true;
+                this._present(step);
+            },
+            Math.max(0, this.syntheticAt + SYNTHETIC_GAP_MS - Date.now())
+        );
+        this._awaitAnswer(step);
+        return true;
+    }
+
+    /** Say so when the server does not answer a press. @private */
+    _awaitAnswer(step) {
+        this.timers.scheduleTimeout(() => {
+            if (this.currentStep() !== step || !this.waiting) return;
+            this.waiting = false;
+            this._say(this.text.noAnswer);
+        }, ACCEPT_TIMEOUT_MS);
+    }
+
     /** @private */
     _dismiss() {
         if (dismissItemMenus()) this.syntheticAt = Date.now();
     }
 
     /**
-     * The player's main button: Next after a finished stack, else Open.
+     * The player's main button: Next or "Open 1" after a finished stack, else Open.
      * @returns {boolean} Whether a press was sent to the game
      */
     press() {
@@ -428,12 +529,15 @@ export class TabWalk {
             return false;
         }
         if (this.active && this.result) {
-            // Next, or Done on the last stack
-            if (this._sameCharacter()) {
-                this.kind.beforePresent();
-                this._beginStep(this.again ? this.index : this.index + 1);
-            }
-            return false;
+            // Next, "Open 1", or Done on the last stack
+            if (!this._sameCharacter()) return false;
+            const offer = this.offer;
+            if (offer && Date.now() - this.finishedAt < REPRESS_MS) return false;
+            this.kind.beforePresent();
+            this._beginStep(this.again ? this.index : this.index + 1);
+            // Only what the button promised is opened; anything else is a plain Next
+            const landed = this.currentStep();
+            return offer && landed?.hrid === offer.hrid ? this._openOne(landed) : false;
         }
         const step = this.currentStep();
         if (!step || !this._sameCharacter() || this.waiting) return false;
@@ -446,6 +550,16 @@ export class TabWalk {
             return false;
         }
         Object.assign(step, now);
+        if (this._isDirect(step)) {
+            if (step.direct && Date.now() - step.shownAt < REPRESS_MS) return false;
+            return this._openOne(step);
+        }
+        if (step.direct) {
+            // No longer a plain single: the popup step, with nothing sent
+            this.message = null;
+            this._present(step);
+            return false;
+        }
         const menu = findItemMenu(step.hrid);
         if (!menu) {
             // Closed, or showing another item: bring it back and leave the open to the next press
@@ -489,16 +603,20 @@ export class TabWalk {
             },
             Math.max(0, this.syntheticAt + SYNTHETIC_GAP_MS - Date.now())
         );
-        this.timers.scheduleTimeout(() => {
-            if (this.currentStep() !== step || !this.waiting) return;
-            this.waiting = false;
-            this._say(this.text.noAnswer);
-        }, ACCEPT_TIMEOUT_MS);
+        this._awaitAnswer(step);
         return true;
     }
 
     /** The player's Skip: the next stack's popup, nothing sent. */
     skip() {
+        const offer = this.offer;
+        if (this.active && this.result && offer) {
+            // Skip beside "Open 1": move to that stack and leave it out
+            if (!this._sameCharacter()) return;
+            this.kind.beforePresent();
+            this._beginStep(this.index + 1);
+            if (this.currentStep()?.hrid !== offer.hrid) return;
+        }
         const step = this.currentStep();
         if (!step || this.waiting || !this._sameCharacter()) return;
         this.skipped.push({ hrid: step.hrid, name: step.name, reason: 'skipped' });
@@ -551,6 +669,8 @@ export class TabWalk {
      */
     _end(how) {
         const unconfirmed = this.waiting;
+        // 'replaced' is the start of another walk, not a press that may still be a double click
+        if (how !== 'replaced') this.endedAt = Date.now();
         this.timers.clearAll();
         this.watch.clearAll();
         this.unsubscribers.forEach((fn) => fn());
@@ -820,8 +940,9 @@ export class TabWalk {
         const title = [];
         const notes = [];
         let worse = null;
-        // Only an "Open N" press keeps itself from the game (see _ensureControls)
-        open.dataset.opens = step ? 'true' : '';
+        // Only an "Open N" press that needs the popup keeps itself from the game (see _ensureControls)
+        open.dataset.opens = step && !this._isDirect(step) ? 'true' : '';
+        this.offer = step ? null : this._nextSingle();
         if (step) {
             const info = this.kind.describe(step);
             // A press that takes fewer than the stack says so: "Read 1 of 470"
@@ -844,13 +965,15 @@ export class TabWalk {
             const left = this.again ? this.kind.now(this.steps[this.index].hrid).count : 0;
             if (left > 0) {
                 open.textContent = `${this.kind.verb} ${formatWithSeparator(left)} more · ${this.index + 1}/${this.steps.length}`;
+            } else if (this.offer) {
+                open.textContent = `${this.kind.verb} 1 · ${this.offer.index + 1}/${this.steps.length}`;
             } else {
                 open.textContent = next
                     ? `Next · ${this.index + 2}/${this.steps.length}`
                     : `Done · ${this.steps.length}/${this.steps.length}`;
             }
             title.push(this.result);
-            if (next && !left) title.push(`Next: ${next.name}`);
+            if (next && !left) title.push(`Next: ${(this.offer || next).name}`);
             if (this.message) notes.push(this.message[1]);
         }
         title.push(...this._skippedLines());
@@ -858,7 +981,7 @@ export class TabWalk {
         open.disabled = this.waiting;
         // Dimmed, not see-through: the header's own button lies behind it
         open.style.filter = this.waiting ? 'brightness(0.6)' : '';
-        skip.hidden = !step;
+        skip.hidden = !step && !this.offer;
         skip.disabled = this.waiting;
         // A warning colors the button it is about: Skip when selling beats opening
         const mark = (button, on) => {
@@ -913,6 +1036,7 @@ export class TabWalk {
         this.unsubscribers = [];
         this.active = false;
         this._removeControls();
+        this.endedAt = 0;
         this._reset();
     }
 }

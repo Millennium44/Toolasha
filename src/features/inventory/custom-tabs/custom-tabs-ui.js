@@ -36,6 +36,7 @@ import AlchemySortPicks, { anyAlchemySorted, isAlchemySorted } from './custom-ta
 import { hasCoarsePointer } from '../../../utils/mobile.js';
 import { showToast } from '../../../utils/toast.js';
 import { hasOpenableEntry } from '../../../utils/open-loot-items.js';
+import { blockHeldKey } from '../../../utils/action-press.js';
 import { hasReadableEntry } from '../../../utils/read-book-items.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
 function getLoadoutSnapshot() {
@@ -976,6 +977,8 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     button.dataset.tabId = tab.id;
     button.title = title;
     button.draggable = false;
+    // The press may open a chest: a held Enter is one press
+    blockHeldKey(button);
     button.addEventListener('click', (event) => {
         // The header's own click opens and closes the tab; the game's popups close on a press outside them
         event.stopPropagation();
@@ -3813,8 +3816,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
     /**
      * The header's "Open loot" button, for a tab the player turned it on for (stored as `openLootButton`) that
-     * holds at least one stack the walk can open. A press starts the walk and brings up the first stack's popup;
-     * it opens nothing. The walk lives in the actions bundle and is reached through the bundle bridge.
+     * holds at least one stack the walk can open. A press starts the walk: it opens a single first chest, else
+     * brings up the first stack's popup. The walk lives in the actions bundle and is reached through the bundle bridge.
      * @param {Object} tab
      * @returns {HTMLButtonElement|null}
      */
