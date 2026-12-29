@@ -2282,6 +2282,11 @@ class BulkSellAssistant {
         if (this.state !== 'awaiting_confirm' || !this.current) return { why: 'there is no sale waiting' };
         if (this.decision?.vendor) return this._vendorConfirmTarget();
 
+        // Whatever left the step this way, a chosen listing is never pressed as a sale to the buy orders
+        if (this.current.choice === 'list' && this.decision?.insta) {
+            return { why: 'List is chosen, but this step sells to the buy orders; Retry, or Skip' };
+        }
+
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
         if (!modal) return { why: 'the sell modal is not open' };
         const wrong = this._modalIdentityProblem(modal);
@@ -2323,31 +2328,47 @@ class BulkSellAssistant {
     }
 
     /**
-     * For a step sold by the player's choice, the price the form holds is checked too: price auto-fill or a moved
-     * book can leave one the choice must never sell at. A price the player typed is theirs.
+     * For a step sold by the player's choice, the book and the price the form holds are checked at the press: price
+     * auto-fill or a moved book can leave one the choice must never sell at. A chosen listing never goes in where it
+     * would sell into a buy order, typed price or not; a typed price is otherwise the player's.
      * @param {HTMLElement} modal - The open sell modal
      * @returns {string|null} Why it may not be pressed
      */
     _choiceFormProblem(modal) {
         const route = this.decision?.choiceRoute;
-        if (!route || this._overridden() || this._playerPricedForms.has(modal)) return null;
+        if (!route) return null;
         const shown = shownFormPrice(modal);
+        const bid = this._latestBook()?.bids?.[0]?.price ?? 0;
         if (route === 'list') {
-            const vendor = this._vendorPays();
-            if (!(vendor > 0)) return null;
             // A shortened figure that would not wake may stand for less than it reads
             if (!Number.isFinite(shown) || priceIsAbbreviated(modal)) {
                 return 'the price in the form cannot be read exactly; press the price, then Confirm';
             }
-            if (floorPriceAfterTax(shown, this._taxRate()) >= vendor) return null;
+            if (bid > 0 && shown <= bid) {
+                return (
+                    `List: ${formatWithSeparator(shown)} would sell straight to the buy order at ` +
+                    `${formatWithSeparator(bid)}; type a higher price, or Skip`
+                );
+            }
+            if (this._overridden() || this._playerPricedForms.has(modal)) return null;
+            const vendor = this._vendorPays();
+            if (!(vendor > 0) || floorPriceAfterTax(shown, this._taxRate()) >= vendor) return null;
             return (
                 `List: ${formatWithSeparator(shown)} in the form pays less after tax than the vendor ` +
                 `(${formatWithSeparator(vendor)}); type a price, or Skip`
             );
         }
+        if (!this.decision.insta) return null;
         const usual = this._usualBounds(this._latestBook());
-        if (!usual || !(shown < usual.floor)) return null;
-        return `Now: ${formatWithSeparator(shown)} in the form is far below the usual price; Retry, or Skip`;
+        if (usual && shown < usual.floor) {
+            return `Now: ${formatWithSeparator(shown)} in the form is far below the usual price; Retry, or Skip`;
+        }
+        const price = this.decision.price;
+        if (bid < price) {
+            return `Now: the buy order at ${formatWithSeparator(price)} is gone; Retry to see what is left, or Skip`;
+        }
+        if (formShows(modal, price)) return null;
+        return `Now: the form does not hold ${formatWithSeparator(price)}; Retry, or Skip`;
     }
 
     /** @returns {number} What the vendor pays for one of the step's item */
@@ -3746,9 +3767,11 @@ class BulkSellAssistant {
         }
         this.current = this.queue[this.index];
         // Read afresh each time the item comes up
-        delete this.current.choice;
-        delete this.current.choicePinned;
-        delete this.current.choiceSaveNote;
+        // One that could not be saved exists only here, so it stays with this step through Retry
+        if (!this.current.choiceSaveNote) {
+            delete this.current.choice;
+            delete this.current.choicePinned;
+        }
         this.decision = null;
         this.state = 'preparing';
         this._render();
@@ -3820,6 +3843,8 @@ class BulkSellAssistant {
     _vendorPlan(result) {
         if (!config.getSetting('market_bulkSellVendorCheck')) return null;
         if (this.current.enhancementLevel !== 0) return null;
+        // A chosen listing with no sell offer is the player's to price; there is no listing figure to weigh
+        if (result?.decision?.choiceRoute === 'list' && !result.askPrice) return null;
         // The vendor menu's "All" sells the whole stack, which would sell what is being kept back
         if (this._keptNow() > 0) return null;
         const vendorPrice = dataManager.getInitClientData()?.itemDetailMap?.[this.current.itemHrid]?.sellPrice || 0;
@@ -3975,7 +4000,8 @@ class BulkSellAssistant {
             const clamped = clampToBand(row.price, this.current.itemHrid, this.current.enhancementLevel);
             return !(clamped > row.price) && !(usual && row.price < usual.floor);
         });
-        if (!asks.length && !bids.length) return null;
+        // A chosen listing needs no offer to be opened: the player prices it
+        if (!asks.length && !bids.length && this.current.choice !== 'list') return null;
 
         const remaining = (rows) =>
             rows.reduce(
@@ -4061,8 +4087,7 @@ class BulkSellAssistant {
                 choiceNote = `Now: the buy orders are ${why}, so this lists instead`;
             }
         } else if (choice === 'list') {
-            if (asks.length) choiceRoute = 'list';
-            else choiceNote = 'List: there is no sell offer to price from, so this is decided as Auto';
+            choiceRoute = 'list';
         }
         const ruled = supplyTriggered || ageTriggered || valueTriggered || spreadTriggered || premiumTriggered;
         // An override is of a listing's price: it never turns the step into selling into the bids
@@ -4118,6 +4143,11 @@ class BulkSellAssistant {
                     `List: ${formatWithSeparator(price)} pays less after tax than the vendor ` +
                     `(${formatWithSeparator(vendor)})`;
             }
+        }
+        // With no sell offer there is nothing to price a listing from, and the buy price would sell it on the spot
+        if (choiceRoute === 'list' && !asks.length) {
+            price = 0;
+            blocked = 'List: nobody is selling this, so set your own price';
         }
         const warning = blocked || (overridden && this._belowVendor(book, price) ? BELOW_VENDOR : listWarning);
         const listing = {

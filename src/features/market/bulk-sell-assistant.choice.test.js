@@ -26,6 +26,7 @@ const world = vi.hoisted(() => ({
     navigations: 0,
     noSellButton: false,
     noListButton: false,
+    lastBooks: null,
     price: null,
     usual: null,
     onModal: null,
@@ -44,7 +45,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => ({ itemDetailMap: game.details }),
         getCurrentActions: () => [],
         getItemDetails: () => null,
-        getLastOrderBooks: () => null,
+        getLastOrderBooks: () => (world.lastBooks ? { marketItemOrderBooks: world.lastBooks } : null),
         get characterItems() {
             return game.items;
         },
@@ -224,6 +225,7 @@ beforeEach(() => {
         '/items/bound': { name: 'Bound', isTradable: false },
     };
     game.favorite = new Set();
+    world.lastBooks = null;
     Object.assign(store, { unreadable: false, failWrites: false, writes: 0 });
     store.data.clear();
     Object.assign(world, {
@@ -434,12 +436,98 @@ describe('where safety or the book stops a choice', () => {
         expect(detail()).toContain('Now: the game showed no Sell button, so this lists instead');
     });
 
-    test('List with no sell offer is decided as Auto and says so', async () => {
+    /** The player typing a price into the open form */
+    const type = (price) => {
+        const input = document.querySelector('[class*="MarketplacePanel_priceInputs"] input');
+        input.value = String(price);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    test.each([
+        ['only a buy order', [[90, 1000]]],
+        ['an empty book', []],
+    ])('List with no sell offer (%s) opens a listing and posts nothing until a price is typed', async (_case, bids) => {
         rulesSayNow();
+        world.price = 90;
+        store.data.set(KEY, record({ [CHEESE]: chosen('list') }));
+        await start([], bids);
+        expect(world.opened).toEqual(['list']);
+        expect(headline()).toContain('nobody is selling this, so set your own price');
+        await press('main');
+        expect(world.sales).toEqual([]);
+        type(150);
+        await press('main');
+        expect(world.sales).toMatchObject([{ route: 'list', price: '150' }]);
+    });
+
+    test('List with no sell offer does not take a typed price that sells into the buy order', async () => {
+        store.data.set(KEY, record({ [CHEESE]: chosen('list') }));
         await start([], [[90, 1000]]);
+        type(90);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('would sell straight to the buy order at 90');
+    });
+
+    test('List refuses a form filled at or under the buy order', async () => {
+        world.price = 90;
+        await start();
         await choose('list');
-        expect(world.opened).toEqual(['now']);
-        expect(detail()).toContain('List: there is no sell offer to price from, so this is decided as Auto');
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('would sell straight to the buy order');
+    });
+
+    test('List chosen before the order book arrives never sells, and skips when none comes', async () => {
+        rulesSayNow();
+        await press('main');
+        await choose('list');
+        await press('main');
+        await wait(5000);
+        expect(world.opened).toEqual([]);
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('no market data');
+    });
+
+    test('List is never pressed on a sell-now step, however the step got there', async () => {
+        rulesSayNow();
+        await start();
+        bulkSell.current.choice = 'list';
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('List is chosen, but this step sells to the buy orders');
+    });
+
+    test('a List that could not be saved still holds through Retry', async () => {
+        rulesSayNow();
+        await start();
+        store.failWrites = true;
+        await choose('list');
+        await press('retry');
+        await book();
+        expect(world.opened.at(-1)).toBe('list');
+        expect(pressed()).toBe('List');
+    });
+
+    test.each([
+        ['gone', [], 'is gone'],
+        ['moved lower', [[80, 1000]], 'is gone'],
+    ])('Now refuses when its buy order is %s before Confirm', async (_case, bids, why) => {
+        await start();
+        await choose('now');
+        world.lastBooks = { itemHrid: CHEESE, orderBooks: [{ asks: rows([[100, 50]]), bids: rows(bids) }] };
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain(why);
+    });
+
+    test('Now refuses a form that no longer holds the price shown', async () => {
+        await start();
+        await choose('now');
+        document.querySelector('[class*="MarketplacePanel_priceInputs"] input').value = '80';
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('the form does not hold 90');
     });
 
     test('List below the vendor price posts nothing', async () => {
