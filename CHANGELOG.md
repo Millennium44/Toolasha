@@ -14,6 +14,10 @@ Between routes with the same shrouds and chests, Path now takes the one with few
 
 Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
 
+### A lighter dungeon run list
+
+With a long history and several teams shown, the Dungeon Tracker made the game stutter twice every wave, because it kept building the runs inside closed groups. It now builds a group's runs when you open it, and shows the same runs and figures as before.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.

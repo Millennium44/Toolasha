@@ -178,6 +178,7 @@ describe('the run list, when the switch lands inside its run read', () => {
 
         await switchInsideRead(history.update(container), release);
 
+        for (const header of container.querySelectorAll('.mwi-dt-group-header')) header.click();
         const text = container.querySelector('#mwi-dt-run-list').textContent;
         // One run listed, and it is the ten-minute one MarketCow recorded
         expect(text).not.toContain('No runs yet');
