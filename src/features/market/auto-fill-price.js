@@ -130,11 +130,12 @@ function bestOrderIsOwn(modal, isSell) {
 /**
  * Whether one price under the lowest offer is on or under the best buy offer, where a listing sells straight into it.
  * Bulk Sell's listings stay at the lowest offer there, as its strip says.
- * @param {{level: number, book: Object}} form - From `formBook`, with a sell offer
+ * @param {{level: number, book: Object}|null} form - From `formBook`; no book or no sell offer is not onto a bid
  * @returns {boolean}
  */
-function stepsOntoBid({ level, book }) {
-    return nextPriceDown(book.asks[0].price, level) <= (book.bids?.[0]?.price ?? 0);
+function stepsOntoBid(form) {
+    const lowest = form?.book?.asks?.[0]?.price;
+    return lowest > 0 && nextPriceDown(lowest, form.level) <= (form.book.bids?.[0]?.price ?? 0);
 }
 
 /**

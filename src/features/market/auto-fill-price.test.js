@@ -875,6 +875,15 @@ describe('the best order is your own listing', () => {
         const mark = (modal) => (modal.dataset.mwiBulkSell = '1');
         expect(openForm('sell', { mark })).toEqual(pressed);
     });
+
+    test.each([
+        ['no book at all', () => {}],
+        ['no sell offer', () => sendBook([{ bids: [row(2, 700)] }])],
+    ])('a Bulk Sell listing with %s steps as any other form does', (_case, arrange) => {
+        arrange();
+        const mark = (modal) => (modal.dataset.mwiBulkSell = '1');
+        expect(openForm('sell', { mark })).toEqual(['-']);
+    });
 });
 
 describe('a sell form whose price nothing backs up, while the price ranges are off', () => {

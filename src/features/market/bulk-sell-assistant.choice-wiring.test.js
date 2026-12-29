@@ -335,6 +335,51 @@ describe('Clear reaches the step whatever it is doing', () => {
         expect(sold()).toEqual(['list']);
     });
 
+    test('pressed while the vendor menu is on its way, Confirm does not sell to the vendor', async () => {
+        bulkSell.statusExpanded = true;
+        settings.market_bulkSellVendorCheck = true;
+        // Now nets 48 and goes to the vendor at 70; Auto lists, which nets 96
+        game.details[CHEESE].sellPrice = 70;
+        const inventory = document.createElement('div');
+        inventory.innerHTML =
+            '<div class="Inventory_items__a"><div class="Item_itemContainer__a">' +
+            '<div class="Item_item__a"><svg><use href="/items.svg#cheese"></use></svg></div></div></div>';
+        document.body.appendChild(inventory);
+        const sales = [];
+        inventory.querySelector('.Item_item__a').addEventListener('click', () => {
+            const menu = document.createElement('div');
+            menu.className = 'Item_actionMenu__a';
+            menu.innerHTML =
+                '<svg><use href="/items.svg#cheese"></use></svg><input value="100"><button>All</button>' +
+                '<button class="Button_sell__a">Confirm Sell For 7000 Coins</button>';
+            menu.querySelector('.Button_sell__a').addEventListener('click', () => sales.push('vendor'));
+            document.body.appendChild(menu);
+        });
+        saved('list');
+        await start([[100, 50]], [[50, 1000]]);
+        part('choice-now').click();
+        await vi.advanceTimersByTimeAsync(700);
+        expect(bulkSell._vendorMenuPending).toBe(true);
+        clearNow();
+        await wait(3000);
+        await press('main');
+        expect(sales).toEqual([]);
+        expect(sold()).toEqual(['list']);
+    });
+
+    test('a Clear given up on that lands later takes its failure line back', async () => {
+        bulkSell.statusExpanded = true;
+        saved('now');
+        await start();
+        store.late = true;
+        clearNow();
+        await wait();
+        expect(part('clear-failed')).not.toBeNull();
+        store.land();
+        await wait();
+        expect(part('clear-failed')).toBeNull();
+    });
+
     test('a write that is still in flight does not let the next entry read the old choice', async () => {
         bulkSell.statusExpanded = true;
         game.items = [stack(CHEESE), stack(MILK)];

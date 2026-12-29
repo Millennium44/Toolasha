@@ -355,7 +355,8 @@ describe('the listing price the strip names', () => {
         const ask = 1_235_000;
         const step = nextPriceDown(ask, 0);
         await listed(ask, 1_000_000, step);
-        expect(headline()).toContain(`@ ${step.toLocaleString('en-US')}`);
+        expect(step).toBe(1_230_000);
+        expect(headline()).toContain('@ 1.23M');
     });
 
     test('follows the form when it ends up holding another', async () => {
@@ -378,7 +379,7 @@ describe('the rules and the vendor use that price', () => {
 
     test('the premium of waiting is the stepped one', async () => {
         patientMinusOne();
-        // Per unit after 2% tax: 129,850 at the offer, 129,360 one step under; the buy offer nets 117,600
+        // Per unit after 4% tax: 127,200 at the offer, 126,720 one step under, 115,200 at the buy offer
         settings.market_bulkSellMinPatientPremium = 1_200_000;
         await listed(132_500, 120_000, 132_000);
         expect(world.opened).toEqual(['now']);
@@ -387,7 +388,8 @@ describe('the rules and the vendor use that price', () => {
     test('a vendor between the two after tax takes the step', async () => {
         patientMinusOne();
         settings.market_bulkSellVendorCheck = true;
-        game.details[CHEESE].sellPrice = 129_500;
+        // Between what a listing nets after tax one step under (126,720) and at the offer (127,200)
+        game.details[CHEESE].sellPrice = 127_000;
         const inventory = document.createElement('div');
         inventory.innerHTML =
             '<div class="Inventory_items__a"><div class="Item_itemContainer__a">' +

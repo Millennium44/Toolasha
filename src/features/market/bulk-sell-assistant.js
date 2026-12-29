@@ -537,15 +537,18 @@ const PRESS_MAX_LAG_MS = 100;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
 
 /**
- * A price as the strip says it: shortened only when the short form is the exact figure, so a step of one price is
- * never rounded out of sight.
+ * A price as the strip says it: the shortest short form that is the exact figure, else every digit, so a step of one
+ * price is never rounded out of sight.
  * @param {number} price
  * @returns {string}
  */
 function stripPrice(price) {
     const whole = Math.round(price);
-    const short = formatKMB(whole);
-    return Math.round(parseItemCount(short, NaN)) === whole ? short : formatWithSeparator(whole);
+    for (const decimals of [1, 2, 3]) {
+        const short = formatKMB(whole, decimals);
+        if (Math.round(parseItemCount(short, NaN)) === whole) return short;
+    }
+    return formatWithSeparator(whole);
 }
 
 /**
@@ -1708,7 +1711,7 @@ class BulkSellAssistant {
             const shown = listed ?? (d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0);
             const action = d?.blocked
                 ? `${name}: ${d.blocked}`
-                : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${d?.insta ? '~' : ''}${stripPrice(shown)}`;
+                : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${d?.insta ? `~${formatKMB(shown)}` : stripPrice(shown)}`;
             // A warning the refusal already carries is not said twice
             const warning = d?.warning && !this.confirmNote.includes(d.warning) ? d.warning : '';
             const hint = this._confirmSent()
@@ -2174,7 +2177,12 @@ class BulkSellAssistant {
         const token = this._pinChoice(this._runEntries(), null);
         if (had) this._applyChoice();
         else this._render();
-        const result = await sellChoices.clearAll({ onLanded: () => this._settlePins(token, true) });
+        const result = await sellChoices.clearAll({
+            onLanded: () => {
+                this._clearNote = '';
+                this._settlePins(token, true);
+            },
+        });
         if (!result.ok) this._clearNote = `${result.why}, so nothing was cleared`;
         this._settlePins(token, result.ok);
     }
@@ -4513,6 +4521,8 @@ class BulkSellAssistant {
                     // Not over one typed while the control was waking
                     if (this._playerPricedForms.has(modal)) return;
                     setReactInputValue(priceInput, String(price), { focus: false });
+                    // Left as typed, the box shows the price while the game still sells at the old one
+                    commitPriceInput(priceInput);
                 }, 150);
             }, 200);
         }
