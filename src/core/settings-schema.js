@@ -2427,13 +2427,13 @@ export const settingsGroups = {
             market_consumableBuyOpenRecommended: {
                 id: 'market_consumableBuyOpenRecommended',
                 needsPrices: true,
-                label: 'Market: Consumables buy links and Missing Mats Next open the order form',
+                label: 'Market: Consumables buy links, Missing Mats Next and priced tabs open the order form',
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Consumables Buy links and the Missing Mats Next button open the recommended form (Buy Now or ' +
-                    'New Buy Listing), amount filled in. Nothing is bought until you confirm. The Buy all ' +
-                    "walk's Buy button needs this and is off for Iron Cow. Off, Next only selects it, with the amount set.",
+                    'Consumables Buy links, Missing Mats Next and priced Missing Mats tabs open the order form, filled ' +
+                    'in; you confirm. Units on order are not filled again. The Buy all walk’s Buy button needs this; off ' +
+                    'for Iron Cow. Off, priced tabs only select, and Next only selects it, with the amount set.',
             },
             market_bulkSellVendorCheck: {
                 id: 'market_bulkSellVendorCheck',
