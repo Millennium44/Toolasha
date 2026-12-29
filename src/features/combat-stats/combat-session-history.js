@@ -571,6 +571,9 @@ export function combineSessions(sessions) {
                 });
             }
             const combined = byName.get(name);
+            // One run's clock says nothing about the summed time of several; of one, it still holds
+            combined.runCount = (combined.runCount || 0) + 1;
+            if (combined.runCount > 1) combined.dungeonClock = undefined;
             combined.deathCount += player.deathCount || 0;
             combined.durationSeconds += sessionDuration;
 
@@ -610,6 +613,7 @@ export function combineSessions(sessions) {
     // The daily burn is the summed use over the player's own summed time, not
     // the rate of whichever session came first
     for (const combined of byName.values()) {
+        delete combined.runCount;
         for (const line of combined.consumables) {
             if (combined.durationSeconds > 0) {
                 line.consumedPerDay = Math.ceil(((line.consumed || 0) / combined.durationSeconds) * 86400);

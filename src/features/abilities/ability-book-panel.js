@@ -437,6 +437,11 @@ class AbilityBookPanel {
         this._remove();
     }
 
+    /** @returns {boolean} Whether the panel is on the page now; a folded panel counts */
+    isOpen() {
+        return Boolean(this.panel && document.body?.contains(this.panel));
+    }
+
     toggle() {
         if (this.panel) this.hide();
         else this.show();
