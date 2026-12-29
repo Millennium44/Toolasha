@@ -310,10 +310,10 @@ const QUEUE_EDIT_MENU_CSS = `
         font-size: 0.9em;
     }
 }
-/* A phone's popup is about 348px: the figures are tightened so time, profit and XP can share line two. XP and
-   catalysts stay whole (the time may still wrap, or a dated clock would be cut off), catalysts sit on line one beside
-   "Use:", and the Profit/Value word goes (the sign and color stay). Profit carries its rate, so it may wrap between
-   its figures, never inside one. */
+/* A phone's popup is about 348px: the figures are tightened so time, profit and XP can share line two. XP
+   stays whole (the time may still wrap, or a dated clock would be cut off), and the Profit/Value word goes (the sign
+   and color stay). An alchemy row leaves its catalyst to the footer, which names each with its count. Profit
+   carries its rate, so it may wrap between its figures, never inside one. */
 @media (pointer: coarse) and (max-width: 600px) {
     /* 16px wider than the desktop formula gives a 412px phone: line two needs it */
     .${COMPACT_MENU} {
@@ -345,13 +345,19 @@ const QUEUE_EDIT_MENU_CSS = `
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
         font-size: 10.5px !important;
     }
-    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-xp,
-    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-xp {
         white-space: nowrap;
         overflow-wrap: normal;
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
-        order: 1;
+        display: none;
+    }
+    /* The game's "Use: <catalyst>" line, only where our count was drawn: that is what puts it in the footer */
+    .${COMPACT_MENU}
+        [class*="QueuedActions_actionText"]:has(> .mwi-queue-action-catalysts)
+        > [class*="QueuedActions_text__"]
+        + div:has(+ div:not([class*="mwi-"])):not([class*="mwi-"]) {
+        display: none;
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-profit {
         overflow-wrap: normal;

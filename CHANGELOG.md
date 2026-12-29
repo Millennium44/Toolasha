@@ -37,6 +37,10 @@ The Enhancing page has a History tab. It lists your past runs by item, which ope
 
 The "Include task tokens in net worth" switch now covers Task Crystals too. Turned off, crystals show no value in your inventory and no longer sort to the top. Task badges still count what they cost to craft.
 
+### Queued alchemy fits on two lines on a phone
+
+With compact rows on a phone, an alchemy row now has room for the item's name instead of cutting both the item and the catalyst short. The catalyst and how many the queue needs are at the bottom of the window.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
