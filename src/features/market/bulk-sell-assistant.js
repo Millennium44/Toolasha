@@ -778,6 +778,10 @@ class BulkSellAssistant {
         this._strandTold = false;
         /** Places in the queue left unsold because every listing slot was taken */
         this._slotless = new Set();
+        /** Places in the queue that were skipped, or whose form was closed with nothing sold */
+        this._skippedSteps = new Set();
+        /** Places in the queue of which something was sold, whatever became of the rest */
+        this._soldSteps = new Set();
     }
 
     /**
@@ -794,14 +798,15 @@ class BulkSellAssistant {
     _skipNote({ bare = false } = {}) {
         const parts = [];
         if (this.heldCount > 0) {
+            const held = formatWithSeparator(this.heldCount);
             // "in a loadout" is only one of the reasons when loadouts were among
             // the things looked at
             const names = this.heldLoadouts.length ? `: ${this.heldLoadouts.join(', ')}` : '';
             const unlimited = this.heldUnlimited > 0 ? '; an unlimited queued action keeps its inputs whole' : '';
             parts.push(
                 this.loadoutsChecked
-                    ? `${this.heldCount} held back (used by a loadout${names}, or claimed elsewhere${unlimited})`
-                    : `${this.heldCount} held back (claimed elsewhere${unlimited})`
+                    ? `${held} held back (used by a loadout${names}, or claimed elsewhere${unlimited})`
+                    : `${held} held back (claimed elsewhere${unlimited})`
             );
         }
         // Said even though it is not a count: silence here, and a bare "0 held
@@ -810,13 +815,17 @@ class BulkSellAssistant {
         // loadout is wearing
         if (!this.loadoutsChecked) parts.push('loadouts not checked (Loadout Snapshot is off)');
         if (this.enhancedSkipped > 0) {
-            parts.push(`${this.enhancedSkipped} enhanced item${this.enhancedSkipped === 1 ? '' : 's'} skipped`);
+            parts.push(
+                `${formatWithSeparator(this.enhancedSkipped)} enhanced item${this.enhancedSkipped === 1 ? '' : 's'} skipped`
+            );
         }
         if (this.favoriteSkipped > 0) {
-            parts.push(`${this.favoriteSkipped} held: Favorite`);
+            parts.push(`${formatWithSeparator(this.favoriteSkipped)} held: Favorite`);
         }
         if (this.lockedSkipped > 0) {
-            parts.push(`${this.lockedSkipped} locked item${this.lockedSkipped === 1 ? '' : 's'} skipped`);
+            parts.push(
+                `${formatWithSeparator(this.lockedSkipped)} locked item${this.lockedSkipped === 1 ? '' : 's'} skipped`
+            );
         }
         if (this.keptToTransmute.length > 0) parts.push(`Kept for alchemy: ${this.keptToTransmute.join(', ')}`);
         if (!parts.length) return '';
@@ -1936,12 +1945,16 @@ class BulkSellAssistant {
                     urgent: true,
                 };
             }
-            const retry = this._retryState().offered ? ' Or ↻ to open this one again.' : '';
+            const more = this._passOver().next < this.queue.length;
+            const retry = this._retryState().offered;
+            const what = more
+                ? `Press Next for the next item.${retry ? ' Or ↻ to open this one again.' : ''}`
+                : retry && 'Press ↻ to open this one again.';
             const headline = this.statusNote
                 ? `${lead}Skipped ${name}${this.statusNote === 'skipped' ? '' : ` (${this.statusNote})`}`
                 : `${lead}${name} dealt with`;
             const unsaved = sentence(this.current?.choiceSaveNote);
-            const detail = join(back, unsaved, `Press Next for the next item.${retry}`);
+            const detail = join(back, unsaved, what);
             return { headline, detail, urgent: Boolean(unsaved || back) };
         }
         return { headline: '', detail: '', urgent: false };
@@ -4096,6 +4109,8 @@ class BulkSellAssistant {
         }
         this.index = 0;
         this._slotless.clear();
+        this._skippedSteps.clear();
+        this._soldSteps.clear();
         // Say so rather than letting the count quietly differ from what is in
         // the inventory
         this.statusNote = this._skipNote({ bare: true });
@@ -4224,7 +4239,12 @@ class BulkSellAssistant {
             // it is said: otherwise locked, held and enhanced stacks look silently missing
             const left = this._slotless.size;
             const total = this.queue.length;
-            this.statusNote = `Done — ${left ? `${total - left} of ` : ''}${total} stacks processed`;
+            const unsold = [...this._skippedSteps].filter((index) => !this._soldSteps.has(index));
+            const skipped = new Set([...this._slotless, ...unsold]).size;
+            const stacks = `${total} stack${total === 1 ? '' : 's'} handled`;
+            this.statusNote = skipped
+                ? `Done — ${total - skipped} of ${stacks}, ${skipped} skipped`
+                : `Done — ${stacks}`;
             const unlisted = left
                 ? `${left} stack${left === 1 ? ' was' : 's were'} not listed: your listing slots are full. A rule may ` +
                   'still sell some of them now. Collect or cancel a listing and press Bulk Sell again'
@@ -4235,6 +4255,7 @@ class BulkSellAssistant {
         }
         this.current = this.queue[this.index];
         this._slotless.delete(this.index);
+        this._skippedSteps.delete(this.index);
         // Read afresh each time the item comes up, except while a press is not known to be saved: that one stays
         // with this entry through Retry and Sell again
         if (!this.current.choiceUnsaved) {
@@ -5179,7 +5200,10 @@ class BulkSellAssistant {
             formatWithSeparator(value)
         );
         const to = lowest === price ? 'there' : `to ${price}`;
-        return `Someone now sells at ${lowest}. Confirm first goes ${to} and posts nothing yet.`;
+        return (
+            `Someone now sells at ${lowest}. Your first press moves the price ${to} and posts nothing; ` +
+            'press again to post.'
+        );
     }
 
     /**
@@ -5930,6 +5954,7 @@ class BulkSellAssistant {
             if (this.state !== 'awaiting_next' || this._stepKey() !== key) return true;
             // A sale is the bag falling below its peak; what is left to sell again excludes what is kept back
             if (this._rawLiveCount() >= peak) return false;
+            this._soldSteps.add(this.index);
             const live = this._liveCount();
             this._canceled.sold(this.current.itemHrid, this.current.enhancementLevel || 0, live);
             if (live > 0) {
@@ -5950,6 +5975,7 @@ class BulkSellAssistant {
             if (answered || Date.now() >= until) {
                 if (!answered && sent) this._offerUnsold(peak);
                 else if (!answered) this._offerNotPosted();
+                if (!answered) this._skippedSteps.add(this.index);
                 // Nothing sold: Next comes by the wait running out, not by a sale the player made
                 this._mainAsked = answered;
                 clearInterval(this._afterCloseWatch);
@@ -5989,6 +6015,7 @@ class BulkSellAssistant {
             this._lateSaleWatch = null;
             if (gone) return;
             this._unsold = false;
+            this._soldSteps.add(this.index);
             this._sellAgain = this._liveCount();
             this._canceled.sold(this.current.itemHrid, this.current.enhancementLevel || 0, this._sellAgain);
             if (this._sellAgain > 0) this.current.count = this._sellAgain;
@@ -6020,6 +6047,7 @@ class BulkSellAssistant {
     }
 
     _skip(note, closeModal = true) {
+        this._skippedSteps.add(this.index);
         this._clearTransient();
         this._dismissOpenSurfaces(closeModal);
         this.statusNote = note || '';
@@ -6049,6 +6077,8 @@ class BulkSellAssistant {
         this.queue = [];
         this.index = 0;
         this._slotless.clear();
+        this._skippedSteps.clear();
+        this._soldSteps.clear();
         this.current = null;
         this.decision = null;
         this.statusNote = note || '';

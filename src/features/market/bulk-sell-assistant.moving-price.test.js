@@ -489,7 +489,9 @@ describe('an offer more than 5% under the price the form opened at', () => {
         expect(price()).toBe('356400');
         expect(headline()).toContain('⚠');
         expect(headline()).toContain('@ 356.4K');
-        expect(detail()).toContain('Someone now sells at 300,000');
+        expect(detail()).toContain(
+            'Someone now sells at 300,000. Your first press moves the price there and posts nothing; press again to post.'
+        );
         await press('main');
         expect(world.sales).toEqual([]);
         expect(headline()).toContain('@ 300.0K');
@@ -693,7 +695,7 @@ describe('an offer more than 5% under the price the form opened at', () => {
         await goTo(FAR);
         const under = nextPriceDown(FAR, 0).toLocaleString('en-US');
         expect(detail()).toContain('Someone now sells at 300,000');
-        expect(detail()).toContain(`goes to ${under}`);
+        expect(detail()).toContain(`moves the price to ${under} and posts nothing`);
     });
 });
 

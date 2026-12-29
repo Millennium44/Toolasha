@@ -1518,6 +1518,67 @@ describe('a plain run', () => {
     });
 });
 
+describe('the end of a run', () => {
+    /** Sell the step in hand, the bag then holding these */
+    const sell = async (...left) => {
+        sendBook([[129000, 5]]);
+        await wait();
+        part('main').click();
+        await wait(10);
+        game.items = left;
+        await wait();
+    };
+    beforeEach(() => {
+        game.listings = [];
+        game.items = [stack(CHEESE, 60), stack(MILK, 4), stack(SWORD, 2)];
+    });
+
+    test('says how many stacks were sold and how many skipped', async () => {
+        await press('main');
+        await wait(3000);
+        expect(headline()).toContain('no market data');
+        expect(detail()).toContain('Press Next for the next item.');
+        await press('main');
+        await sell(stack(CHEESE, 60), stack(SWORD, 2));
+        await press('main');
+        await sell(stack(CHEESE, 60));
+        expect(headline()).toContain('dealt with');
+        expect(detail()).not.toContain('Press Next');
+        await press('main');
+        expect(headline()).toBe('Done — 2 of 3 stacks handled, 1 skipped');
+    });
+
+    test('counts a stack skipped at first and sold after ↻ as handled, and one closed unsold as skipped', async () => {
+        await press('main');
+        await wait(3000);
+        await press('retry');
+        await sell(stack(MILK, 4), stack(SWORD, 2));
+        await press('main');
+        sendBook([[129000, 5]]);
+        await wait();
+        form().remove();
+        await wait(3000);
+        await press('main');
+        await wait(3000);
+        expect(headline()).toContain('no market data');
+        expect(detail()).toBe('Press ↻ to open this one again.');
+        await press('main');
+        expect(headline()).toBe('Done — 1 of 3 stacks handled, 2 skipped');
+    });
+
+    test('counts a stack sold in part as handled where the rest was skipped', async () => {
+        game.items = [stack(CHEESE, 60)];
+        await press('main');
+        await sell(stack(CHEESE, 9));
+        expect(headline()).toContain('9 left after the sale');
+        await press('main');
+        await press('skip');
+        await wait();
+        if (bulkSell.state !== 'done') await press('main');
+        expect(headline()).toBe('Done — 1 stack handled');
+    });
+});
+
 describe('the panel’s ✕', () => {
     const close = () => document.querySelector(`.${CHIP}-close`).click();
     const running = () => !['idle', 'done'].includes(bulkSell.state);

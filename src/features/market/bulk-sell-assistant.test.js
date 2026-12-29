@@ -902,6 +902,7 @@ describe('gear saved into a loadout', () => {
         await bulkSell._start();
 
         expect(bulkSell.heldCount).toBe(1000);
+        expect(bulkSell._skipNote()).toContain('1,000 held back');
     });
 });
 
@@ -923,7 +924,7 @@ describe('the progress strip counts stacks, not items', () => {
         bulkSell.loadoutsChecked = true;
         bulkSell._prepareCurrent();
 
-        expect(bulkSell.statusNote).toBe('Done — 2 stacks processed');
+        expect(bulkSell.statusNote).toBe('Done — 2 stacks handled');
     });
 
     test('the finished message keeps the locked-skip summary the first step cleared', () => {
@@ -937,7 +938,7 @@ describe('the progress strip counts stacks, not items', () => {
         bulkSell.loadoutsChecked = true;
         bulkSell._prepareCurrent();
 
-        expect(bulkSell.statusNote).toBe('Done — 1 stacks processed');
+        expect(bulkSell.statusNote).toBe('Done — 1 stack handled');
         expect(bulkSell.statusDetail).toBe('12 locked items skipped');
     });
 });
@@ -4115,7 +4116,7 @@ describe('the status bar and its Retry button', () => {
             bulkSell.lockedSkipped = 12;
             bulkSell._prepareCurrent();
             expect(bulkSell.state).toBe('done');
-            expect(headline()).toBe('Done — 2 stacks processed');
+            expect(headline()).toBe('Done — 2 stacks handled');
             expect(detail()).toBe('12 locked items skipped.');
             wellFormed('done');
             bulkSell.lockedSkipped = 0;

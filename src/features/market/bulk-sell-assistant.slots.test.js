@@ -405,7 +405,7 @@ describe('with every listing slot taken', () => {
         expect(detail()).toContain('Nothing else in this run is sure to sell without a slot, so Next ends it.');
         await press('main');
         expect(world.navigations).toBe(1);
-        expect(headline()).toContain('Done — 0 of 4 stacks processed');
+        expect(headline()).toContain('Done — 0 of 4 stacks handled, 4 skipped');
         expect(detail()).toContain('4 stacks were not listed: your listing slots are full');
     });
 
