@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pick Auto, List or Now for each item in Bulk Sell
+
+Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
+
+### Bulk Sell clears an undercut listing first
+
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
+
 ### Alchemy rankings put real buyers first
 
 If you sell by listing, Best Items, Alchemy Lookup, Queue alchemy, tabs sorted by alchemy profit and Alchemize now put profits real buyers would pay first. One that rests on an asking price nobody pays goes last, in gray, with what buyers pay, and is only picked for you when it still earns more sold straight to them. The Alchemy panel says the same beside its figure.

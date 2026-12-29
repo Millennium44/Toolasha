@@ -277,6 +277,8 @@ export const OWNED_KEY_PREFIXES = [
     'craftEnhance_levels_',
     'craftEnhance_hidden_',
     'bulkSellStatusExpanded',
+    // Bulk Sell's Auto / List / Now choice per item and level, per character (features/market/bulk-sell-choices.js)
+    'bulkSellChoices_',
     'watchlist',
     'tradeHistory',
     'tradeLedger',
