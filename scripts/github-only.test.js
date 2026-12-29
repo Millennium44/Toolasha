@@ -8,14 +8,9 @@ const ROOT = resolve(import.meta.dirname, '..');
 const [NOISE] = githubOnlyFiles;
 const sorted = (files) => [...files].sort();
 
-// Listed before the branch that creates it has landed. Integrator: once this file is on main, make this an empty list,
-// or a later rename of the file would go unnoticed.
-const NOT_LANDED_YET = ['src/features/combat-sim/leveling-route-combat.engine.test.js'];
-
 describe('vitest.github-only.js', () => {
     it('names only files that exist', () => {
-        const missing = githubOnlyFiles.filter((file) => !existsSync(resolve(ROOT, file)));
-        expect(missing.filter((file) => !NOT_LANDED_YET.includes(file))).toEqual([]);
+        expect(githubOnlyFiles.filter((file) => !existsSync(resolve(ROOT, file)))).toEqual([]);
     });
 });
 
@@ -39,12 +34,15 @@ describe('leftOut', () => {
 });
 
 describe('missedBy', () => {
-    const there = githubOnlyFiles.filter((file) => existsSync(resolve(ROOT, file)));
     // A module the noise test reaches only through another one
     const far = importsOf(resolve(ROOT, 'src/features/combat/labyrinth-run-sim.js'))[0];
     it.each([
-        ['a full run', ['run'], there],
-        ['a folder', ['run', 'src/features/combat/'], there.filter((file) => file.startsWith('src/features/combat/'))],
+        ['a full run', ['run'], githubOnlyFiles],
+        [
+            'a folder',
+            ['run', 'src/features/combat/'],
+            githubOnlyFiles.filter((file) => file.startsWith('src/features/combat/')),
+        ],
         ['a file of its own', ['run', 'src/utils/formatters.test.js'], []],
         ['related to something else', ['related', '--run', 'scripts/claim.mjs'], []],
     ])('%s', (_, words, expected) => {
@@ -58,11 +56,16 @@ describe('missedBy', () => {
     });
 });
 
-it('ci.yml fetches the old build that a saved-data test reads from git', () => {
-    const test = readFileSync(resolve(ROOT, 'src/features/combat/labyrinth-run-ledger.summary.test.js'), 'utf8');
-    const build = /^const OLD_BUILD = '([0-9a-f]{40})';/m.exec(test)[1];
-    const ci = readFileSync(resolve(ROOT, '.github/workflows/ci.yml'), 'utf8');
-    expect(ci).toContain(`run: git fetch --depth=1 origin ${build}`);
+it('ci.yml fetches every old commit that a test reads from git', () => {
+    const read = (file) => readFileSync(resolve(ROOT, file), 'utf8');
+    const commits = [
+        ...read('src/features/combat/labyrinth-run-ledger.summary.test.js').matchAll(/^const OLD_BUILD = '(\w+)'/gm),
+        ...read('src/utils/init-ownership-coverage.test.js').matchAll(/^ {8}\['([0-9a-f]{7,40})', 'src/gm),
+        ...read('src/utils/teardown-pairing-coverage.test.js').matchAll(/^ {8}\['([^']+)', 'src/gm),
+    ].map(([, commit]) => commit);
+    expect(commits).toHaveLength(10);
+    const fetched = /git fetch --depth=2 origin((?: \\\n +[0-9a-f]{40})+)\n/.exec(read('.github/workflows/ci.yml'))[1];
+    expect(commits.filter((commit) => !fetched.includes(` ${commit}`))).toEqual([]);
 });
 
 it('only ci.yml runs on the temporary branch of the gates (scripts/github-suite.sh)', () => {

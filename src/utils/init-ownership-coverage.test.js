@@ -594,7 +594,9 @@ describe('the matcher against a site that really was leaking', () => {
         if (source === null) {
             // Not a silent pass: a tree without history (a tarball, a shallow
             // clone) cannot answer, and pretending it did would be the same
-            // hollow green the self-test above exists to prevent.
+            // hollow green the self-test above exists to prevent. CI fetches
+            // these commits (ci.yml), so there it is a failure.
+            if (process.env.CI) throw new Error(`${commit}~1 is not in this clone; ci.yml has to fetch it`);
             console.warn(`[init-ownership-coverage] skipped ${path}: git could not read ${commit}~1`);
             return;
         }

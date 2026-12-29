@@ -615,16 +615,13 @@ describe('the matcher against the pairs that really were leaking', () => {
      * rather than pasted, so it is the source that actually shipped the bug.
      *
      * Each entry names the commit that *fixed* the pair; the check runs against
-     * that commit and its parent. The two older ones are named by hash because
-     * they are already on `main`. The two from this session are named by a
-     * fragment of their subject instead, which survives the cherry-pick onto
-     * `main` that a hash would not.
+     * that commit and its parent. A new one goes in ci.yml's fetch as well.
      */
     const PRE_FIX = [
         ['d86ec6125', 'src/features/house/house-panel-observer.js', 'houseCostDisplay'],
         ['95d15e357', 'src/features/guild/guild-roster-view.js', 'guildLoadoutCapture'],
-        ['stop the guild member-skills tracker', 'src/features/guild/guild-trials.js', 'guildMemberSkills'],
-        ['stop the guild trial chat alerts', 'src/features/guild/guild-trials.js', 'guildTrialAlerts'],
+        ['a6d6540e3', 'src/features/guild/guild-trials.js', 'guildMemberSkills'],
+        ['57bfb2024', 'src/features/guild/guild-trials.js', 'guildTrialAlerts'],
     ];
 
     /**
@@ -645,21 +642,6 @@ describe('the matcher against the pairs that really were leaking', () => {
     }
 
     /**
-     * @param {string} spec - A commit hash, or a fragment of a commit subject
-     * @returns {string|null} The commit hash, or null when it cannot be found
-     */
-    function commitFor(spec) {
-        // A hash spec is used as-is: `git show <spec>~1:<path>` resolves it
-        // directly, so a separate `rev-parse --verify` round trip only to
-        // confirm what `git show` would tell us anyway is a subprocess this
-        // scan does not need. An invalid hash still fails safely — `unpairedAt`
-        // returns null and the case reports itself skipped, exactly as it does
-        // today for a spec `rev-list` cannot find.
-        if (/^[0-9a-f]{7,40}$/.test(spec)) return spec;
-        return git(['rev-list', '-1', '--fixed-strings', `--grep=${spec}`, 'HEAD'])?.trim() || null;
-    }
-
-    /**
      * @param {string} revision - A git revision
      * @param {string} path - Repo-relative path to the module
      * @returns {Array<string>} The sub-modules that revision's copy starts and never stops
@@ -673,7 +655,7 @@ describe('the matcher against the pairs that really were leaking', () => {
     }
 
     /**
-     * One `commitFor` plus two `git show`s per `PRE_FIX` entry, fetched once
+     * Two `git show`s per `PRE_FIX` entry, fetched once
      * here rather than inside each `test.each` body.
      *
      * The subprocesses are the point of this describe block — it exists to run
@@ -690,12 +672,8 @@ describe('the matcher against the pairs that really were leaking', () => {
      */
     const fetched = new Map();
     beforeAll(() => {
-        for (const [spec, path] of PRE_FIX) {
-            const commit = commitFor(spec);
-            fetched.set(spec, {
-                before: commit && unpairedAt(`${commit}~1`, path),
-                after: commit && unpairedAt(commit, path),
-            });
+        for (const [commit, path] of PRE_FIX) {
+            fetched.set(commit, { before: unpairedAt(`${commit}~1`, path), after: unpairedAt(commit, path) });
         }
     }, 30000);
 
@@ -703,9 +681,10 @@ describe('the matcher against the pairs that really were leaking', () => {
         const { before, after } = fetched.get(spec);
         if (!before || !after) {
             // Not a silent pass: a tree without history (a tarball, a shallow
-            // clone, a rewritten subject) cannot answer, and pretending it did
-            // would be the same hollow green the self-test above exists to
-            // prevent.
+            // clone) cannot answer, and pretending it did would be the same
+            // hollow green the self-test above exists to prevent. CI fetches
+            // these commits (ci.yml), so there it is a failure.
+            if (process.env.CI) throw new Error(`${spec} is not in this clone; ci.yml has to fetch it`);
             console.warn(`[teardown-pairing-coverage] skipped ${path}: git could not read ${spec}`);
             return;
         }

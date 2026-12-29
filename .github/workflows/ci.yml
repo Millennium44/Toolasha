@@ -58,9 +58,20 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
-            - name: Fetch the old build a saved-data test runs
-              # labyrinth-run-ledger.summary.test.js reads it from git; the checkout holds only the newest commit
-              run: git fetch --depth=1 origin 877a81c42f87fe8f30274393fa1c7a4f7276d606
+            - name: Fetch the old commits that tests read
+              # The checkout holds only the newest commit. The first is the old build of labyrinth-run-ledger.summary.test.js;
+              # the others, each with its parent, are fixes that init-ownership- and teardown-pairing-coverage.test.js check
+              run: |
+                  git fetch --depth=2 origin \
+                  877a81c42f87fe8f30274393fa1c7a4f7276d606 \
+                  52582fea29f81117577f7a283fd643f5bbef3aee \
+                  a104def79a3717d1bdce299812af4adaa03e2e3d \
+                  fde5372cac12e9de3aea2c94b1b84295257e91d2 \
+                  55ac400f9536267e707831c73e9c5d70038b0bfb \
+                  d86ec61256af26d965cbdbc041d316ce08c5b15b \
+                  95d15e35744f6a4b99a7a85ffb153a107be9ab1b \
+                  a6d6540e32be5bdf6c7a96330f6951687b13b983 \
+                  57bfb202440ce53803f50964b01afabfc6aa8f72
 
             - name: Run tests (part ${{ matrix.part }} of 4)
               # Every core: the config's half is for a PC that is also running the game
