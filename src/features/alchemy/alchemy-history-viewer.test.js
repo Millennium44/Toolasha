@@ -295,7 +295,8 @@ describe('Alchemy History tab', () => {
         initializeAll();
         historyTab().click();
 
-        await vi.waitFor(() => expect(alchemyHistoryViewer.isOpen()).toBe(true));
+        await vi.waitFor(() => expect(alchemyHistoryViewer.activeType).toBe('transmute'));
+        expect(alchemyHistoryViewer.isOpen()).toBe(true);
         expect(title()).toBe('Transmute History');
     });
 });

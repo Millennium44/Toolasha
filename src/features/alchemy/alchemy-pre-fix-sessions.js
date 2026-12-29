@@ -80,6 +80,25 @@ function storageKey(kind) {
     return `alchemyHistory_includePreFix_${kind}`;
 }
 
+/** The toggles read or saved this page load, by window */
+const knownToggles = new Map();
+
+/**
+ * @param {string} kind - The window
+ * @returns {boolean|undefined} The toggle as last read or saved, without touching storage
+ */
+export function knownIncludePreFix(kind) {
+    return knownToggles.get(kind);
+}
+
+/**
+ * Drop one window's remembered toggle, so the next read is from storage.
+ * @param {string} kind - The window
+ */
+export function forgetIncludePreFix(kind) {
+    knownToggles.delete(kind);
+}
+
 /**
  * Read one window's remembered toggle state; true when never set or unreadable.
  * @param {string} kind - The window
@@ -87,7 +106,9 @@ function storageKey(kind) {
  */
 export async function loadIncludePreFix(kind) {
     try {
-        return (await storage.get(storageKey(kind), 'settings', true)) !== false;
+        const include = (await storage.get(storageKey(kind), 'settings', true)) !== false;
+        knownToggles.set(kind, include);
+        return include;
     } catch (error) {
         console.error('[AlchemyPreFixSessions] Failed to read toggle state:', error);
         return true;
@@ -101,6 +122,7 @@ export async function loadIncludePreFix(kind) {
  * @returns {Promise<void>}
  */
 export async function saveIncludePreFix(kind, include) {
+    knownToggles.set(kind, !!include);
     try {
         await storage.set(storageKey(kind), !!include, 'settings');
     } catch (error) {

@@ -50,6 +50,8 @@ import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-exp
 import {
     appendPreFixMarker,
     createPreFixToggle,
+    forgetIncludePreFix,
+    knownIncludePreFix,
     loadIncludePreFix,
     preFixDataNote,
     preFixLegend,
@@ -208,6 +210,8 @@ class DecomposeHistoryViewer {
         this.modal = null;
         this.sessions = [];
         this.filteredSessions = [];
+        /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
+        this.loadGeneration = 0;
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -264,6 +268,10 @@ class DecomposeHistoryViewer {
      * Disable the viewer
      */
     disable() {
+        this.loadGeneration++;
+        forgetIncludePreFix('decompose');
+        this.sessions = [];
+        this.filteredSessions = [];
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -284,17 +292,32 @@ class DecomposeHistoryViewer {
     // ─── Pane ────────────────────────────────────────────────────────────────
 
     /**
+     * Read this history and its toggle into memory ahead of an open.
+     * @returns {Promise<void>}
+     */
+    async preload() {
+        await Promise.all([decomposeHistoryTracker.loadSessions(), loadIncludePreFix('decompose')]);
+    }
+
+    /**
      * Load sessions and draw this type's pane. Called by the Alchemy History window,
      * which decides when the pane is visible.
+     * @returns {Promise<false|undefined>} False when the history could not be read and nothing was drawn
      */
     async openModal() {
+        const generation = ++this.loadGeneration;
         // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
         // the new attempts beside the profit worked out for the old ones
-        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
-        this.includePreFix = await loadIncludePreFix('decompose');
-        // Torn down (character switch, feature off) while loading: drawing now would
+        const [sessions, includePreFix] = await Promise.all([
+            alchemyHistoryViewer.readSessions(decomposeHistoryTracker),
+            knownIncludePreFix('decompose') ?? loadIncludePreFix('decompose'),
+        ]);
+        // Torn down (character switch, feature off) or opened again while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
-        if (!this.isInitialized) return;
+        if (!this.isInitialized || generation !== this.loadGeneration) return;
+        if (!sessions) return false;
+        this.sessions = sessions;
+        this.includePreFix = includePreFix;
         this.promiseView = createPromiseViewState();
         this.profitCache.clear();
         this.cachedDateRange = null;
@@ -2159,12 +2182,16 @@ class DecomposeHistoryViewer {
         try {
             // Name what is deleted, never what is kept: the tracker removes only these ids from the
             // list as it stands, so a session saved or pulled while the modal was open is not erased
-            const fresh = await decomposeHistoryTracker.loadSessions();
+            const fresh = await alchemyHistoryViewer.readSessions(decomposeHistoryTracker);
+            if (!fresh) {
+                alert('Your history could not be read, so nothing was deleted. Try again.');
+                return;
+            }
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await decomposeHistoryTracker.deleteSessions(ids);
             dropMatchedSales(this.promiseView);
-            this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
+            this.sessions = (await alchemyHistoryViewer.readSessions(decomposeHistoryTracker)) ?? this.sessions;
             this.profitCache.clear();
         } catch (error) {
             console.error('[DecomposeHistoryViewer] Failed to delete session:', error);
@@ -2317,6 +2344,11 @@ class DecomposeHistoryViewer {
     async exportBackup() {
         const characterId = dataManager.getCurrentCharacterId();
         const stored = await decomposeHistoryTracker.loadStoredSessions();
+        // An unread history is an empty list here, and a backup of it would look like a good one
+        if (decomposeHistoryTracker.storedHistoryUnreadable?.()) {
+            alert('Your history could not be read, so no backup was made. Try again.');
+            return;
+        }
         const envelope = buildAlchemyBackupEnvelope({ kind: 'decompose', characterId, sessions: stored });
         const date = new Date().toISOString().slice(0, 10);
         downloadFile(
@@ -2467,7 +2499,7 @@ class DecomposeHistoryViewer {
             return;
         }
 
-        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
+        this.sessions = (await alchemyHistoryViewer.readSessions(decomposeHistoryTracker)) ?? this.sessions;
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
@@ -2497,7 +2529,11 @@ class DecomposeHistoryViewer {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
-            if (!(await decomposeHistoryTracker.clearHistory())) {
+            await decomposeHistoryTracker.loadStoredSessions?.();
+            if (
+                decomposeHistoryTracker.storedHistoryUnreadable?.() ||
+                !(await decomposeHistoryTracker.clearHistory())
+            ) {
                 alert('Decompose history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
