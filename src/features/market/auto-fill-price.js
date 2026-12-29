@@ -18,6 +18,7 @@ import {
     usualPriceBounds,
 } from '../../utils/market-values.js';
 import {
+    buyPriceClaimed,
     isPlayerPriceEdit,
     markSellSkipOverridden,
     modalItemHrid,
@@ -293,6 +294,12 @@ class AutoFillPrice {
         const isSellOrder = labelText.includes('best sell');
 
         if (!isBuyOrder && !isSellOrder) {
+            return;
+        }
+
+        // A bill line with its own price or maximum owns this buy form's price, filled or left alone
+        if (isBuyOrder && buyPriceClaimed(modal)) {
+            this.processedModals.add(modal);
             return;
         }
 
