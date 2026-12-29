@@ -239,8 +239,8 @@ const PATH_CHOICES = [
             'What Path prefers between routes with the same shrouds and chests: fewer torches and then less ' +
             'expected fighting, or more hidden rooms uncovered, which can cost extra torches',
         choices: [
-            ['time', 'Equal routes: Faster'],
-            ['reveals', 'Equal routes: More reveals'],
+            ['time', 'Route: Faster'],
+            ['reveals', 'Route: More reveals'],
         ],
     },
     {

@@ -3755,7 +3755,7 @@ export const settingsGroups = {
             },
             labyrinthPathTieBreak: {
                 id: 'labyrinthPathTieBreak',
-                label: 'Labyrinth: Path between equal routes',
+                label: 'Labyrinth: Path route',
                 type: 'select',
                 default: 'time',
                 options: [

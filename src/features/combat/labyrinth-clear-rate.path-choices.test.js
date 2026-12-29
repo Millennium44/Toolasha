@@ -183,8 +183,8 @@ describe('Equal routes', () => {
         mount(floor());
         expect(q(SUFFIX).value).toBe('time');
         expect([...q(SUFFIX).options].map((o) => [o.value, o.textContent])).toEqual([
-            ['time', 'Equal routes: Faster'],
-            ['reveals', 'Equal routes: More reveals'],
+            ['time', 'Route: Faster'],
+            ['reveals', 'Route: More reveals'],
         ]);
         // Something else in storage reads as the default, in the select and for the planner
         settings.map.set('labyrinthPathTieBreak', 'fastest');
