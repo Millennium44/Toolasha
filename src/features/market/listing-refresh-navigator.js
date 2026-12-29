@@ -87,7 +87,7 @@ class ListingRefreshNavigator {
         this.watcher = null;
         this.refreshBtn = null;
         this.session = null; // { items: [{itemHrid, enhancementLevel, listingId}], currentIndex }
-        this.wait = null; // { from: {itemHrid, enhancementLevel}|null, timer } while a press loads
+        this.wait = null; // { from: {itemHrid, enhancementLevel}|null, byRefresh, timer } while a press loads
         /** Set by listing-next-navigator.js: { openItem(), expired() } */
         this.waitHooks = null;
     }
@@ -112,13 +112,13 @@ class ListingRefreshNavigator {
         this.wait = null;
     }
 
-    _beginWait(from) {
+    _beginWait(from, byRefresh) {
         this.endWait();
         const timer = setTimeout(() => {
             this.wait = null;
             this.waitHooks?.expired();
         }, OPEN_WAIT_MS);
-        this.wait = { from, timer };
+        this.wait = { from, byRefresh, timer };
     }
 
     initialize() {
@@ -152,7 +152,9 @@ class ListingRefreshNavigator {
             btn.className = BTN_CLASS;
             btn.textContent = 'Refresh';
             btn.addEventListener('click', () => {
-                if (!this.isWaiting()) this._startSession();
+                // Only its own wait holds it back: pressing it during a Next press means the player
+                // came back to My Listings, which can stay mounted (so the row is not drawn again)
+                if (!this.wait?.byRefresh) this._startSession();
             });
 
             // A newly drawn count row means the player is back on My Listings, so nothing is loading
@@ -231,7 +233,7 @@ class ListingRefreshNavigator {
         }
 
         this.session = { items, currentIndex: startIndex };
-        this._navigateToCurrent();
+        this._navigateToCurrent(true);
     }
 
     /**
@@ -248,14 +250,15 @@ class ListingRefreshNavigator {
         return (row) => byId.get(String(idsByRow.get(row)));
     }
 
-    _navigateToCurrent() {
+    /** @param {boolean} [byRefresh] - Whether the Refresh button was pressed */
+    _navigateToCurrent(byRefresh = false) {
         const item = this.session?.items[this.session.currentIndex];
         if (!item?.itemHrid) return;
         const from = this.waitHooks?.openItem() ?? null;
         if (navigateToMarketplace(item.itemHrid, item.enhancementLevel) === false) {
             this.endWait();
         } else {
-            this._beginWait(from);
+            this._beginWait(from, byRefresh);
         }
     }
 

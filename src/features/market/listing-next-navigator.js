@@ -23,13 +23,8 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
 import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
-import listingRefreshNavigator, {
-    ensureListingButtonStyles,
-    LISTING_BTN_STYLE_ID,
-    NEXT_BTN_ID,
-} from './listing-refresh-navigator.js';
+import listingRefreshNavigator, { ensureListingButtonStyles, NEXT_BTN_ID } from './listing-refresh-navigator.js';
 import { fiberFor } from '../../utils/react-click.js';
-import { removeStyles } from '../../utils/dom.js';
 
 const CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 const BTN_CLASS = 'Button_button__1Fe9z Button_small__3fqC7';
@@ -231,7 +226,6 @@ class ListingNextNavigator {
             }
             this._restore();
             listingRefreshNavigator.waitHooks = null;
-            removeStyles(LISTING_BTN_STYLE_ID);
         } catch (error) {
             console.error('[Listing Next Navigator] Disable failed part-way:', error);
         } finally {

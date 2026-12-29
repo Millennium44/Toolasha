@@ -299,6 +299,26 @@ describe('one spot while stepping through', () => {
         expect(nativeRefresh().style.display).toBe('none');
     });
 
+    test('Refresh on a count row that stayed mounted takes a press during a Next wait', () => {
+        const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Refresh');
+        refreshNavigator.endWait();
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="MarketplacePanel_currentItem__3ercC">
+                <svg><use href="/static/media/items_sprite.svg#plank"></use></svg>
+            </div>
+            <div class="MarketplacePanel_marketNavButtonContainer__q"><button>Refresh</button></div>`
+        );
+        nextNavigator._update();
+        nextButton().click();
+        mocks.navigate.mockClear();
+
+        refresh.click();
+        refresh.click();
+
+        expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    });
+
     test('restores the row when the wanted item never opens', () => {
         vi.useFakeTimers();
         session(THREE);
@@ -348,6 +368,8 @@ describe('one spot while stepping through', () => {
         nextButton().click();
         expect(document.getElementById('toolasha-listing-step-buttons')).not.toBeNull();
         nextNavigator.cleanup();
+        // The sheet is Refresh's too, so Next switching off alone leaves it
+        expect(document.getElementById('toolasha-listing-step-buttons')).not.toBeNull();
         refreshNavigator.cleanup();
 
         expect(nextButton()).toBeNull();
