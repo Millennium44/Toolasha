@@ -9,6 +9,7 @@ import dataManager from '../../core/data-manager.js';
 import { buildCharacterSheetLink } from './character-sheet.js';
 import { calculateCombatScore } from './score-calculator.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
+import { resolveLoadoutTalismans } from '../../utils/talisman-bonuses.js';
 import { BUTTON_LOOK } from '../../utils/game-look.js';
 
 const PROFILE_MODAL_SELECTOR = '.SharableProfile_modal__2OmCQ';
@@ -169,6 +170,11 @@ export async function handleViewCardClick(profileData, { open = true } = {}) {
               }
             : characterData;
 
+        // Own talismans only for the worn build or a verified own profile; another player's card carries what
+        // their profile lists and nothing otherwise. A live card is a combat card.
+        const useOwnTalismans = (!profileData?.profile || isOwnProfile) && dataManager.hasTalismansLoaded();
+        const talismans = useOwnTalismans ? dataManager.getCharacterTalismans() : characterData.slottedTalismans;
+
         // Build character sheet link using cached data (preferred) or DOM fallback
         const url = buildCharacterSheetLink(
             _modal,
@@ -177,7 +183,7 @@ export async function handleViewCardClick(profileData, { open = true } = {}) {
             clientData,
             consumablesData,
             combatScore,
-            { includeLoadoutAuras: config.getSetting('characterCard_extraAuras') === true }
+            { includeLoadoutAuras: config.getSetting('characterCard_extraAuras') === true, talismans }
         );
 
         // Open in new tab
@@ -308,6 +314,10 @@ export async function handleViewCardFromSnapshot(snapshotName, snapshotId, { ope
                 includeLoadoutAuras:
                     config.getSetting('characterCard_extraAuras') === true &&
                     snapshot.actionTypeHrid === '/action_types/combat',
+                // The loadout's own talismans, to go with its own belt, never the ones slotted now. A skilling
+                // loadout's card shows the skilling ones it names.
+                talismans: resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans()),
+                combatTalismansOnly: snapshot.actionTypeHrid === '/action_types/combat',
             }
         );
 

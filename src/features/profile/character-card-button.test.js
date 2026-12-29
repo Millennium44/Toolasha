@@ -23,6 +23,8 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         getInitClientData: () => ({ itemDetailMap: {} }),
         getCurrentCharacterId: () => game.characterId,
+        hasTalismansLoaded: () => false,
+        getCharacterTalismans: () => [],
         get characterGuildBuffMap() {
             return game.guildBuffs;
         },
@@ -176,7 +178,7 @@ describe('character card button', () => {
         expect(card.characterLoadoutMap).toBe(game.characterData.characterLoadoutMap);
         expect(card.equippedAbilities).toBe(own.profile.equippedAbilities);
         expect(own.profile).not.toHaveProperty('characterAbilities');
-        expect(options).toEqual({ includeLoadoutAuras: true });
+        expect(options).toMatchObject({ includeLoadoutAuras: true });
     });
 
     test.each(['other', undefined])('never borrows local auras for a shared profile with id %s', async (id) => {
@@ -196,7 +198,7 @@ describe('character card button', () => {
         game.extraAuras = false;
         game.resolveScore({ total: 1 });
         await pending;
-        expect(buildCharacterSheetLink.mock.calls[0][6]).toEqual({ includeLoadoutAuras: false });
+        expect(buildCharacterSheetLink.mock.calls[0][6]).toMatchObject({ includeLoadoutAuras: false });
     });
 
     test('snapshot exports preserve the current character’s learned/loadout data for extra auras', async () => {
@@ -219,7 +221,7 @@ describe('character card button', () => {
         const [, , card, , , , options] = buildCharacterSheetLink.mock.calls[0];
         expect(card.characterAbilities).toBe(game.characterData.characterAbilities);
         expect(card.characterLoadoutMap).toBe(game.characterData.characterLoadoutMap);
-        expect(options).toEqual({ includeLoadoutAuras: true });
+        expect(options).toMatchObject({ includeLoadoutAuras: true });
     });
 
     test.each([
@@ -243,7 +245,7 @@ describe('character card button', () => {
         const pending = handleViewCardFromSnapshot('Main', 1);
         game.resolveScore({ total: 1 });
         await pending;
-        expect(buildCharacterSheetLink.mock.calls[0][6]).toEqual({ includeLoadoutAuras: expected });
+        expect(buildCharacterSheetLink.mock.calls[0][6]).toMatchObject({ includeLoadoutAuras: expected });
     });
 
     test('a loadout card and the worn-build card score the shrine levels held now, not the login snapshot', async () => {
