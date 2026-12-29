@@ -30,6 +30,11 @@ vi.mock('../../api/marketplace.js', () => ({
     },
 }));
 
+vi.mock('../../utils/talisman-reroll-solver.js', async (importOriginal) => {
+    const real = await importOriginal();
+    const { sharedSolves } = await import('../../__fixtures__/talisman-reroll.js');
+    return { ...real, solveSteps: sharedSolves(real.solveSteps) };
+});
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     ...(await importOriginal()),
     isTestServer: () => true,

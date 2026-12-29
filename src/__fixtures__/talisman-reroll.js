@@ -986,3 +986,22 @@ export function talismanRow(id, modifiers, extra = {}) {
         ...extra,
     };
 }
+
+/**
+ * `solveSteps` that solves each distinct problem once per test file, for a `vi.mock` of the solver: the advisor's own
+ * caches are still cleared between tests, so it still asks for the solve and gets it through the same slices
+ * @param {function} solveSteps The real generator
+ * @returns {function}
+ */
+export function sharedSolves(solveSteps) {
+    const done = new Map();
+    const exact = (_key, value) => {
+        if (value instanceof Map || value instanceof Set) return [...value];
+        return typeof value === 'number' && !Number.isFinite(value) ? String(value) : value;
+    };
+    return function* (...args) {
+        const key = JSON.stringify(args, exact);
+        if (!done.has(key)) done.set(key, yield* solveSteps(...args));
+        return done.get(key);
+    };
+}
