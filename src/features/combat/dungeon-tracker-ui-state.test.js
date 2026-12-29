@@ -35,6 +35,7 @@ describe('hasActiveFilters', () => {
         dungeonTrackerUIState.filterTeam = 'all';
         dungeonTrackerUIState.isDungeonFilterManual = false;
         dungeonTrackerUIState.isTierFilterManual = false;
+        dungeonTrackerUIState.isTeamFilterManual = false;
     });
 
     test('false when all filters are all', () => {
@@ -53,8 +54,9 @@ describe('hasActiveFilters', () => {
         expect(dungeonTrackerUIState.hasActiveFilters()).toBe(true);
     });
 
-    test('true when only the team filter is set', () => {
+    test('true when only the team filter is set by hand', () => {
         dungeonTrackerUIState.filterTeam = 'Solo';
+        dungeonTrackerUIState.isTeamFilterManual = true;
         expect(dungeonTrackerUIState.hasActiveFilters()).toBe(true);
     });
 
@@ -62,6 +64,7 @@ describe('hasActiveFilters', () => {
         dungeonTrackerUIState.filterDungeon = 'Chimeratos Lair';
         dungeonTrackerUIState.isDungeonFilterManual = true;
         dungeonTrackerUIState.filterTeam = 'Solo';
+        dungeonTrackerUIState.isTeamFilterManual = true;
         expect(dungeonTrackerUIState.hasActiveFilters()).toBe(true);
     });
 
@@ -103,8 +106,12 @@ describe('autoScopeToRun', () => {
     beforeEach(() => {
         dungeonTrackerUIState.filterDungeon = 'all';
         dungeonTrackerUIState.filterTier = 'all';
+        dungeonTrackerUIState.filterTeam = 'all';
         dungeonTrackerUIState.isDungeonFilterManual = false;
         dungeonTrackerUIState.isTierFilterManual = false;
+        dungeonTrackerUIState.isTeamFilterManual = false;
+        // Already following this run, so a hand pick below is one made during it
+        dungeonTrackerUIState.scopedRun = { dungeon: 'Chimerical Den', tier: '3', team: null };
     });
 
     test('points Dungeon and Tier at the run and reports a change', () => {

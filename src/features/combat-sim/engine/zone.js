@@ -9,6 +9,12 @@ import Monster from './monster.js';
  */
 export const LOWER_TABLE_RATE = 1 / 8;
 
+/**
+ * Dungeons whose waves only ever come from the highest table reached. Measured per dungeon, not read off the
+ * game data, which holds nothing that sets them apart — see the note in `getNextWave`.
+ */
+export const HIGHEST_TABLE_ONLY = new Set(['/actions/combat/constellation_temple']);
+
 class Zone {
     constructor(hrid, difficultyTier) {
         this.hrid = hrid;
@@ -140,6 +146,11 @@ class Zone {
         // them loses by 25 in log-likelihood, and the earlier waves agreed (24).
         // Nor does the weight taper with distance below the current key: 0.122
         // one step below and 0.120 two steps below.
+        //
+        // Constellation Temple (keys 0/15/30) does not do this. None of its
+        // recorded waves with a choice of tables needs a lower one, the fit
+        // puts the rate at 0 and 1/8 is far outside its interval, so it is in
+        // HIGHEST_TABLE_ONLY. Its waves are held in the same test.
         const randomSpawnInfoMap = this.dungeonSpawnInfo.randomSpawnInfoMap;
 
         if (!randomSpawnInfoMap || typeof randomSpawnInfoMap !== 'object') {
@@ -176,7 +187,8 @@ class Zone {
                 // uniform draw over all eligible tables instead. It never binds
                 // below eight lower tables, so it cannot move any dungeon in the
                 // game today: the deepest has three tables.
-                const rate = Math.min(LOWER_TABLE_RATE, 1 / eligibleKeys.length);
+                const lowerRate = HIGHEST_TABLE_ONLY.has(this.hrid) ? 0 : LOWER_TABLE_RATE;
+                const rate = Math.min(lowerRate, 1 / eligibleKeys.length);
                 const roll = randomSpawn();
                 if (roll < rate * lowerCount) {
                     const index = Math.min(Math.floor(roll / rate), lowerCount - 1);
