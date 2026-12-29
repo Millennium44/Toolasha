@@ -1672,3 +1672,105 @@ describe('the window updates live', () => {
         expect(drawn()).not.toBe(before);
     });
 });
+
+// happy-dom does no layout, so this pins the rule that keeps content out of the card's width, not the width
+describe('an open section never widens its card', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('the drop list and an open breakdown take no part in the card width', async () => {
+        mocks.statsOverride = [
+            {
+                name: 'LiveGuy',
+                isCurrentPlayer: true,
+                income: { ask: 0, bid: 0 },
+                dailyIncome: { ask: 0, bid: 0 },
+                consumableCosts: { ask: 0, bid: 0 },
+                dailyConsumableCosts: 0,
+                consumableBreakdown: [],
+                dailyProfit: { ask: 0, bid: 0 },
+                keyBreakdown: [],
+                totalExp: 0,
+                expPerHour: 0,
+                deathCount: 0,
+                deathsPerHour: 0,
+                lootList: [{ count: 1, itemHrid: '/items/x', itemName: 'A Long Item Name', rarity: 0 }],
+            },
+        ];
+        await combatStatsUI.showPopup();
+        const row = popup().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+        row.click();
+
+        const list = popup().querySelector('[data-drop-list]').style;
+        expect([list.width, list.minWidth]).toEqual(['0px', '100%']);
+        const breakdown = row.nextSibling.style;
+        expect(breakdown.width).toBe('0px');
+        expect(breakdown.minWidth).toBe('calc(100% - 20px)');
+    });
+});
+
+// happy-dom does no layout: the widths were measured in Chrome, and this pins what keeps them
+describe('the chest tables fit the card', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('figures are abbreviated with the full number on hover, and rows share one set of columns', async () => {
+        mocks.statsOverride = [
+            {
+                name: 'LiveGuy',
+                isCurrentPlayer: true,
+                isDungeonRun: true,
+                income: { ask: 15234567890, bid: 0 },
+                dailyIncome: { ask: 0, bid: 0 },
+                consumableCosts: { ask: 0, bid: 0 },
+                dailyConsumableCosts: 0,
+                consumableBreakdown: [],
+                dailyProfit: { ask: 0, bid: 0 },
+                keyBreakdown: [],
+                totalExp: 0,
+                expPerHour: 0,
+                deathCount: 0,
+                deathsPerHour: 0,
+                lootList: [],
+                incomeBreakdown: [
+                    {
+                        itemName: 'Constellation Refinement Chest',
+                        count: 3,
+                        evPerChest: 12345678,
+                        totalValue: 37037034,
+                        minimum: false,
+                        drops: [
+                            {
+                                itemName: 'Constellation Refinement Shard',
+                                dropRate: 1,
+                                avgCount: 12000,
+                                priceEach: 1234567890,
+                                expectedValue: 12345678,
+                                hasPriceData: true,
+                            },
+                        ],
+                    },
+                ],
+            },
+        ];
+        await combatStatsUI.showPopup();
+        popup().querySelector('[data-section="LiveGuy|Income"]').click();
+        const chestRow = popup().querySelector('[data-section$="Refinement Chest"]');
+        chestRow.click();
+
+        const each = chestRow.children[2];
+        expect([each.textContent, each.title]).toEqual(['12.3M', '12,345,678']);
+        expect(popup().querySelector('[title="15,234,567,890"]')?.textContent).toBe('15.2B');
+        const table = chestRow.nextSibling;
+        const drop = table.children[1];
+        expect([...drop.children].map((cell) => cell.textContent.trim())).toEqual([
+            'Constellation Refinement Shard',
+            expect.stringMatching(/^100(\.0)?%$/),
+            '12.0K',
+            '1.2B',
+            '12.3M',
+        ]);
+        expect(drop.children[3].title).toBe('1,234,567,890');
+        for (const row of [chestRow, table.children[0], drop]) {
+            expect(row.style.gridTemplateColumns).toBe('subgrid');
+        }
+    });
+});

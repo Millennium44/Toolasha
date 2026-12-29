@@ -19,8 +19,9 @@
  *   supply this one.
  * - **How fast they go**: the same session measurement the panel's cost figures
  *   already use. `calculateKeyCosts` counts one entry key per regular chest the
- *   run dropped, and dividing that by the session's duration is a measured clear
- *   rate. Raw regular-chest counts retain that measurement when a missing price
+ *   run dropped, and dividing that by the seconds those chests cover (the
+ *   caller's `durationSeconds`: `lootDuration` of `calculatePlayerStats`, which
+ *   leaves out the dungeon run in progress) is a measured clear rate. Raw regular-chest counts retain that measurement when a missing price
  *   excludes the key from the priced breakdown; without a count the rate is unknown.
  */
 
@@ -79,7 +80,7 @@ export function heldInInventory(items, itemHrid) {
  * An entry key shaped like a `consumableBreakdown` row, ready for `forecast()`.
  *
  * The rate comes from the session's key breakdown — one entry key per regular
- * chest, over the session's duration — which is the same measurement the combat
+ * chest, over `durationSeconds` — which is the same measurement the combat
  * stats already price keys with. Raw regular-chest counts fill in when a
  * missing price excludes the key row. No matching count means unknown;
  * an explicit zero-count row remains a known zero.
@@ -90,7 +91,7 @@ export function heldInInventory(items, itemHrid) {
  * @param {number} input.held - How many are in the inventory
  * @param {Array<Object>} [input.keyBreakdown] - `keyBreakdown` from `calculatePlayerStats`
  * @param {Object} [input.lootMap] - Raw player loot, including chests skipped from priced key rows
- * @param {number} [input.durationSeconds] - The session the breakdown covers
+ * @param {number} [input.durationSeconds] - The seconds the breakdown's chests are rated over
  * @param {number|null} [input.fallbackPrice] - Price when the breakdown has none
  * @param {Object} [input.lootKeyTable] - Chest hrid to the key it implies; entry keys by default,
  *   `DUNGEON_CHEST_CHEST_KEYS` for a chest key (regular and refinement chests both count)
