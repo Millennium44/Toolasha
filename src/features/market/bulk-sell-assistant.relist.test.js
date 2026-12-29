@@ -1485,6 +1485,42 @@ describe('a plain run', () => {
     });
 });
 
+describe('the panel’s ✕', () => {
+    const close = () => document.querySelector(`.${CHIP}-close`).click();
+    const running = () => !['idle', 'done'].includes(bulkSell.state);
+    beforeEach(() => {
+        bulkSell.panelVisible = true;
+        game.listings = [];
+    });
+
+    test('closes it before a run', () => {
+        close();
+        expect(document.getElementById(CHIP)).toBeNull();
+        expect(bulkSell.panelVisible).toBe(false);
+    });
+
+    test('closes it after one', async () => {
+        await open([[129000, 5]]);
+        part('main').click();
+        await wait(10);
+        game.items = [];
+        await wait();
+        await press('main');
+        expect(bulkSell.state).toBe('done');
+        close();
+        expect(document.getElementById(CHIP)).toBeNull();
+        expect(bulkSell.panelVisible).toBe(false);
+    });
+
+    test('closes it and ends a run in progress', async () => {
+        await open([[129000, 5]]);
+        expect(running()).toBe(true);
+        close();
+        expect(document.getElementById(CHIP)).toBeNull();
+        expect(running()).toBe(false);
+    });
+});
+
 describe('a market page already open on the item, whose book the game does not send again', () => {
     /** The page was opened this long ago, before the run */
     const pageOpen = (asks, ago = 20000, itemHrid = CHEESE) => {

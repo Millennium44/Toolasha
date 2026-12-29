@@ -1420,9 +1420,10 @@ class BulkSellAssistant {
         // progress one click away.
         widget.close.title = 'Close the panel. This also stops a run in progress.';
         widget.close.addEventListener('click', () => {
-            if (this.state === 'idle' || this.state === 'done') return;
-            this._mainAsked = true;
-            this._stop('Stopped');
+            if (this.state !== 'idle' && this.state !== 'done') {
+                this._mainAsked = true;
+                this._stop('Stopped');
+            }
             this._togglePanel();
         });
 
