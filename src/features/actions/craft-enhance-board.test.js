@@ -632,8 +632,10 @@ describe('ticked levels', () => {
         await opened();
         expect(names()).toEqual(['bad', 'worse', 'none']);
         expect(shownLevel('bad')).toBe('+7*');
+        // A losing level shows no hour, so turning the sort round does not reorder the losses
+        expect(figure('bad', 'hour').textContent).toBe('—');
         press('[data-ce-sort="hour"]');
-        expect(names()).toEqual(['worse', 'bad', 'none']);
+        expect(names()).toEqual(['bad', 'worse', 'none']);
     });
 
     test('"+ level" ticks any other level up to +20, kept like the rest and unticked at its own button', async () => {
@@ -914,10 +916,10 @@ describe('cost limits', () => {
             expect(hiddenLine()).toBe('');
             expect(shownLevel('sword')).toBe('+7');
             expect(rowOf('sword').querySelector('[data-ce-figure="cost"]').textContent).toContain('90');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             openRow('sword');
             expect(card('sword', 7)).toContain('+7 · best ticked inside your cost limits');
-            expect(details('sword')).toContain('+10 is better per hour, but is over your max cost.');
+            expect(details('sword')).toContain('+10 is better for what the market buys, but is over your max cost.');
         });
 
         test('no limit in the way leaves the best level, with nothing said', async () => {
@@ -935,7 +937,7 @@ describe('cost limits', () => {
         test('a minimum passes over a better cheap level the same way', async () => {
             await ladder({ minCost: '60m', maxCost: '100m' }, { five: 5000 });
             expect(shownLevel('sword')).toBe('+7');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             board.disable();
             await ladder({ minCost: '100m', maxCost: '200m' });
             expect(names()).toEqual([]);
@@ -952,14 +954,14 @@ describe('cost limits', () => {
             // Better than the ticked level that fits, worse than the one that does not
             await measured({ maxCost: '100m' }, 5000);
             expect(shownLevel('sword')).toBe('+0');
-            expect(levelWhy()).toBe('+10 is better per hour, but is over your max cost.');
+            expect(levelWhy()).toBe('+10 is better for what the market buys, but is over your max cost.');
             // No ticked level fits: the row is hidden, though +0 is cheap enough
             await measured({ maxCost: '10m' }, 5000);
             expect(names()).toEqual([]);
             // +0 earns most, and is under the minimum: the best ticked level that fits
             await measured({ minCost: '60m', maxCost: '100m' }, 9e10);
             expect(shownLevel('sword')).toBe('+7');
-            expect(levelWhy()).toBe('+0 is better per hour, but is under your min cost.');
+            expect(levelWhy()).toBe('+0 is better for what the market buys, but is under your min cost.');
         });
 
         test('a level that fits but has no full figure does not keep the row', async () => {
@@ -1592,14 +1594,15 @@ describe('rows past the ones whose volume is looked up', () => {
         expect(volume(39).getAttribute('data-ce-volume')).toBe('unknown');
         expect(volume(40).getAttribute('data-ce-volume')).toBe('not-asked');
         expect(volume(40).textContent).toBe('?');
-        expect(figure('gear_40', 'hour').title).toContain('not held to what the market trades');
+        expect(figure('gear_40', 'hour').title).toContain('not chosen by what the market buys');
         state.volume = { '/items/gear_40': { unitsPerDay: 24, known: true } };
         openRow('gear_40');
         await flush();
         // Landed volumes are drawn together, a quarter of a second after the last time
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(state.volumeCalls.slice(80).sort()).toEqual(['/items/gear_40:0', '/items/gear_40:5']);
-        expect(figure('gear_40', 'hour').textContent).toBe('5.2K*');
+        expect(figure('gear_40', 'hour').textContent).toBe('1.0M');
+        expect(details('gear_40')).toContain('The market buys about 24 a day from you');
     });
 });
 
@@ -1747,14 +1750,39 @@ describe('the opened row says how +N is reached', () => {
 });
 
 describe('profit per hour held to what the market trades', () => {
-    test('a known volume below the hourly output caps the figure, marked, and the opened row gives both', async () => {
-        // 24 a day is 1 an hour; 37.5 an hour could be made at 5170 each
+    test('Profit/h is an hour of work, and the card says what the market buys a day', async () => {
+        // 24 a day are yours to sell; 37.5 an hour could be made at 5170 each
         state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
         await opened();
-        expect(figure('sword', 'hour').textContent).toBe('5.2K*');
+        expect(figure('sword', 'hour').textContent).toBe('193.9K');
+        expect($('[data-ce-sort="hour"]').title).toContain('an hour of crafting and enhancing');
         openRow('sword');
-        expect(card('sword', 5)).toContain('about 24 traded a day at +5');
-        expect(card('sword', 5)).toContain('Uncapped: 193.9K an hour');
+        expect(card('sword', 5)).toContain('Profit an hour193.9K');
+        expect(card('sword', 5)).toContain('The market buys about 24 a day from you: about 124.1K a day.');
+    });
+
+    test('under one a day is said as one every few days, and an unmeasured volume as a limit not known', async () => {
+        state.volume = {
+            '/items/sword': { unitsPerDay: 0.25, known: true },
+            '/items/axe': { unitsPerDay: 0, known: false },
+        };
+        state.rows = [row('sword'), row('axe')];
+        await opened();
+        openRow('sword');
+        openRow('axe');
+        expect(card('sword', 5)).toContain('The market buys about 1 every 4 days from you: about 1.3K a day.');
+        expect(card('axe', 5)).toContain('The market limit is not known');
+        expect(figure('axe', 'hour').title).toContain('The market limit is not known.');
+    });
+
+    test('a level shown for what the market buys, not the quickest hour, says so on its figure', async () => {
+        const five = level({ profitPerUnit: 9000, profitPerHour: 9000 });
+        const base = level({ level: 0, profitPerUnit: 10, profitPerHour: 1e6 });
+        state.rows = [row('sword', { base, target: five })];
+        state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
+        await opened();
+        expect(shownLevel('sword')).toBe('+5');
+        expect(figure('sword', 'hour').title).toContain('Best for what the market buys.');
     });
 
     test('every figure of the row and its card describes the one run that wins after the cap (#1053)', async () => {
@@ -1793,7 +1821,7 @@ describe('profit per hour held to what the market trades', () => {
         await opened();
         openRow('sword');
         expect(figure('sword', 'cost').textContent).toBe('2.1K');
-        expect(figure('sword', 'hour').textContent).toBe('290*');
+        expect(figure('sword', 'hour').textContent).toBe('7.0K');
         expect(card('sword', 5)).toContain('Enhancing50');
         expect(card('sword', 5)).toContain('crafted at craft cost');
         expect(card('sword', 5)).toContain('Shown for the route that earns most once the market volume is counted.');
@@ -1804,7 +1832,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(card('sword', 5)).toContain('100 via base');
     });
 
-    test('a measured zero caps to 0; unknown, pending and ample volumes and a loss cap nothing', async () => {
+    test('no volume changes the hour shown, and a loss shows none', async () => {
         state.rows = [
             row('zero'),
             row('unknown'),
@@ -1821,49 +1849,50 @@ describe('profit per hour held to what the market trades', () => {
         const pending = figure('zero', 'volume').getAttribute('data-ce-volume');
         await flush();
         expect(['pending', 'known']).toContain(pending);
-        expect(figure('zero', 'hour').textContent).toBe('0*');
+        expect(figure('zero', 'hour').textContent).toBe('193.9K');
         expect(figure('unknown', 'hour').textContent).toBe('193.9K');
         expect(figure('ample', 'hour').textContent).toBe('193.9K');
-        expect(figure('loss', 'hour').textContent).toBe('-3.8K');
+        expect(figure('loss', 'hour').textContent).toBe('—');
+        expect(figure('loss', 'hour').title).toContain('Loses on every item');
         openRow('loss');
-        expect(details('loss')).toContain('An hourly loss is not held to it');
+        expect(details('loss')).toContain('A losing level has no hourly figure');
     });
 
     test('rows are placed by the figure they show once volumes arrive, so the arrow points at a sorted column', async () => {
         state.rows = [row('sword'), row('axe', { target: level({ profitPerUnit: 100, profitPerHour: 3750 }) })];
-        // Capped, the sword would earn far less than the axe
+        // The market takes none of the sword, but the order is by the hour of work
         state.volume = {
             '/items/sword': { unitsPerDay: 0, known: true },
             '/items/axe': { unitsPerDay: 1e9, known: true },
         };
         await opened();
         expect($('[data-ce-sort="hour"]').textContent).toBe('Profit/h ▼');
-        expect(names()).toEqual(['axe', 'sword']);
-        expect(figure('sword', 'hour').textContent).toBe('0*');
+        expect(names()).toEqual(['sword', 'axe']);
+        expect(figure('sword', 'hour').textContent).toBe('193.9K');
         // Not said to be sorted by another figure any more
         openRow('sword');
         expect(details('sword')).not.toContain('Sorting uses');
         press('[data-ce-filters-toggle]');
-        press('[data-ce-profitable]');
-        expect(names()).toEqual(['axe']);
-        press('[data-ce-sort="hour"]');
+        // Profitable only goes by profit per item, which both have
         press('[data-ce-profitable]');
         expect(names()).toEqual(['sword', 'axe']);
+        press('[data-ce-sort="hour"]');
+        expect(names()).toEqual(['axe', 'sword']);
     });
 
-    test('sorted by profit at +0, that is held to its volume too, and says when it is not known', async () => {
+    test('sorted by profit at +0, by the hour of work, saying when its sales are not known', async () => {
         const base = (profitPerUnit) => level({ level: 0, profitPerUnit, profitPerHour: profitPerUnit * 1000 });
         state.rows = [row('sword', { base: base(9000) }), row('axe', { base: base(50) })];
         state.volume = { '/items/sword': { unitsPerDay: 24, known: true } };
         board.sort = 'base';
         await opened();
         const note = (name) => rowOf(name).querySelector('[data-ce-item-note]').textContent;
-        expect(names()).toEqual(['axe', 'sword']);
-        expect(note('sword')).toBe(' Profit/h at +0 9.0K');
+        expect(names()).toEqual(['sword', 'axe']);
+        expect(note('sword')).toBe(' Profit/h at +0 9.0M');
         expect(note('axe')).toBe(' Profit/h at +0 50.0K (sales a day not known)');
     });
 
-    test('rows that sink bring others into the first ones, each looked up once', async () => {
+    test('rows nothing sells of keep their place by the hour, each level looked up once', async () => {
         state.rows = Array.from({ length: 60 }, (_, i) =>
             row(`gear_${i}`, { target: level({ profitPerHour: 1e6 - i }) })
         );
@@ -1871,9 +1900,8 @@ describe('profit per hour held to what the market trades', () => {
         for (let i = 0; i < 40; i++) state.volume[`/items/gear_${i}`] = { unitsPerDay: 0, known: true };
         await opened();
         await new Promise((resolve) => setTimeout(resolve, 700));
-        expect(names()[0]).toBe('gear_40');
+        expect(names()[0]).toBe('gear_0');
         expect(new Set(state.volumeCalls).size).toBe(state.volumeCalls.length);
-        expect(state.volumeCalls).toContain('/items/gear_59:5');
     });
 
     test('+0 takes the row when its own capped figure earns more, and never before its volume is known', async () => {
@@ -1895,7 +1923,7 @@ describe('profit per hour held to what the market trades', () => {
         board.volumes.set('/items/sword:0', { unitsPerDay: 24 * 30, known: true });
         state.panel.render();
         expect(shownLevel('sword')).toBe('+0');
-        expect(figure('sword', 'hour').textContent).toBe('270.0K*');
+        expect(figure('sword', 'hour').textContent).toBe('9.0B');
         // Placed by what it shows, not by the 193.9K of +5
         expect(names()).toEqual(['sword', 'axe']);
         expect(figure('sword', 'volume').textContent).toBe('720');
@@ -1908,7 +1936,7 @@ describe('profit per hour held to what the market trades', () => {
         expect(figure('sword', 'unit').textContent).toBe('9.0K');
     });
 
-    test('Profitable only goes by the +0 a row shows: kept for a gain, dropped for a measured 0', async () => {
+    test('Profitable only goes by the profit an item of the +0 a row shows, whatever sells', async () => {
         const loses = { target: level({ profitPerUnit: -10, profitPerHour: -375 }) };
         const base = () => level({ level: 0, profitPerUnit: 400, profitPerHour: 15000 });
         state.rows = [row('gains', { ...loses, base: base() }), row('unsold', { ...loses, base: base() })];
@@ -1918,10 +1946,10 @@ describe('profit per hour held to what the market trades', () => {
         };
         await opened();
         expect(shownLevel('gains')).toBe('+0');
-        expect(figure('gains', 'hour').textContent).toBe('400*');
+        expect(figure('gains', 'hour').textContent).toBe('15.0K');
         press('[data-ce-filters-toggle]');
         press('[data-ce-profitable]');
-        expect(names()).toEqual(['gains']);
+        expect(names()).toEqual(['gains', 'unsold']);
     });
 
     test('+0 stands in for ticked levels with no figure only at a measured volume, placed and filtered by it', async () => {
@@ -1939,7 +1967,7 @@ describe('profit per hour held to what the market trades', () => {
         board.volumes.set('/items/sword:0', { unitsPerDay: 24, known: true });
         state.panel.render();
         expect(shownLevel('sword')).toBe('+0*');
-        expect(figure('sword', 'hour').textContent).toBe('9.0M*');
+        expect(figure('sword', 'hour').textContent).toBe('9.0B');
         expect(names()).toEqual(['sword', 'axe']);
         openRow('sword');
         expect(details('sword')).toContain('No ticked level has a full figure');
@@ -1954,15 +1982,16 @@ describe("the player's share of the traded volume", () => {
         openRow('sword');
         await flush();
         // A quarter of 96 a day is 1 an hour, at 5170 each
-        expect(figure('sword', 'hour').textContent).toBe('5.2K*');
-        expect(details('sword')).toContain('your 25% share is 1 an hour');
+        expect(figure('sword', 'hour').textContent).toBe('193.9K');
+        expect(details('sword')).toContain('The market buys about 24 a day from you: about 124.1K a day.');
+        expect(details('sword')).toContain('your 25% share of what trades');
         const looked = state.volumeCalls.length;
 
         state.settings.profitCalc_liquidityShare = 50;
         state.listeners.get('profitCalc_liquidityShare')();
         await flush();
-        expect(figure('sword', 'hour').textContent).toBe('10.3K*');
-        expect(details('sword')).toContain('your 50% share is 2 an hour');
+        expect(details('sword')).toContain('The market buys about 48 a day from you: about 248.2K a day.');
+        expect(details('sword')).toContain('your 50% share of what trades');
         expect(state.volumeCalls).toHaveLength(looked);
 
         board.disable();

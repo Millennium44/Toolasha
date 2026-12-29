@@ -61,13 +61,13 @@ import {
     arrangeCraftEnhanceRows,
     bestLevelByVolume,
     costOf,
+    hourOfWork,
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import {
     buyInsteadHint,
-    cappedNote,
     figureMarks,
     levelDetails,
     outpricedNote,
@@ -124,8 +124,13 @@ const REDRAW_MS = 250;
 const VOLUME_ROWS = 40;
 /** Why a closed row past them has no volume, and what that means for its hourly figure */
 const NOT_LOOKED_UP_NOTE =
-    `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
-    'held to what the market trades.';
+    `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this row's level was not ` +
+    'chosen by what the market buys.';
+
+/** What the Profit/h figure is, said on its header */
+const HOUR_TITLE =
+    'Profit for an hour of crafting and enhancing. What the market buys a day is in the opened row. A losing level ' +
+    'shows none.';
 
 /** The two cost limits: the stored field, its label and what a hidden row is called */
 const COST_FIELDS = [
@@ -152,7 +157,7 @@ function readAmount(text) {
 const COLUMNS = [
     { key: 'cost', label: 'Cost' },
     { key: 'sale', label: 'Sells for' },
-    { key: 'hour', label: 'Profit/h' },
+    { key: 'hour', label: 'Profit/h', title: HOUR_TITLE },
     { key: 'unit', label: 'Profit/item' },
     { key: 'volume', label: 'Sells/day', sort: false },
 ];
@@ -696,9 +701,10 @@ class CraftEnhanceBoard {
         } else {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
-                'Each row is its best ticked level, or +0 when that earns more; tap it for the rest. Sorted by ' +
-                `${label} as shown; rows can move while the traded volumes are looked up. ` +
-                '"—": a price is missing. "*": see why in the row.';
+                'Each row is the ticked level, or +0, that earns most from what the market buys; tap it for the rest. ' +
+                `Profit/h is for an hour of work. Sorted by ${label} as shown; rows can move while the traded ` +
+                'volumes are looked up. "—": a price is missing, or a losing level has no hourly figure. ' +
+                '"*": see why in the row.';
         }
         return status;
     }
@@ -1151,9 +1157,9 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * The row as the window ranks and filters it: `target` is the level it shows with the figures it shows, held to the
-     * market once that is measured, so the order and Profitable only never disagree with the screen. With nothing to show
-     * it is the lowest ticked level, which says why, and the row goes last. `base` is held to its volume the same way.
+     * The row as the window ranks and filters it: `target` is the level it shows with the figures it shows, so the order
+     * and Profitable only never disagree with the screen. With nothing to show it is the lowest ticked level, which says
+     * why, and the row goes last. `profitPerHour` is the hour of work (none for a loss); `base` is the same at +0.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @returns {Object}
@@ -1162,46 +1168,51 @@ class CraftEnhanceBoard {
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         const { best } = this.shownLevel(row, ticked, volumeOf);
         const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
+        // The level is chosen by what the market buys; the hour shown and sorted on is the hour of work
+        const worked = (entry, perHour = entry.profitPerHour) => ({ ...entry, profitPerHour: hourOfWork(perHour) });
         return {
             ...row,
             target: best
-                ? { ...best.entry, level: best.level, profitPerHour: best.profitPerHour }
-                : (sweepEntry(
-                      row,
-                      ticked.find((level) => sweepEntry(row, level))
-                  ) ?? row.target),
-            base: plain ? { ...row.base, profitPerHour: plain.profitPerHour } : row.base,
+                ? worked({ ...best.entry, level: best.level }, best.cap.uncappedPerHour)
+                : worked(
+                      sweepEntry(
+                          row,
+                          ticked.find((level) => sweepEntry(row, level))
+                      ) ?? row.target
+                  ),
+            base: plain ? worked(row.base, plain.cap.uncappedPerHour) : row.base && worked(row.base),
         };
     }
 
     /**
-     * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
-     * unenhanced earns more. +0 is far quicker to make, so its hour is never shown without a measured volume to hold it
-     * to: it would read billions, and outrank everything.
+     * The level a row shows, each rated by what the market buys of it: the best ticked one, or +0 when selling the item
+     * unenhanced earns more. +0 is far quicker to make, so it is never chosen without a measured volume to hold it to:
+     * it would outrank everything.
      *
      * When that level is outside the cost limits, the best ticked one inside them takes its place, by the same rule. With
      * none inside, the row keeps the level it had, and the limits hide it: +0 alone never keeps a row.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
-     * @returns {{best: Object|null, entries: Array<Object>, passed: Object|null}} From bestLevelByVolume; `entries` are
-     *   the ticked levels', `passed` the better level that the cost limits ruled out
+     * @returns {{best: Object|null, entries: Array<Object>, plain: Object|null, passed: Object|null}} From
+     *   bestLevelByVolume; `entries` are the ticked levels', `plain` is +0 when its volume is known, `passed` the better
+     *   level that the cost limits ruled out
      */
     shownLevel(row, ticked, volumeOf) {
         const { best: bestTicked, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
         const plain = volumeOf(0)?.known === true ? bestLevelByVolume(row.sweep || [], [0], volumeOf).best : null;
         const orPlain = (choice, other) => (other && !(choice?.profitPerHour >= other.profitPerHour) ? other : choice);
         const best = orPlain(bestTicked, plain);
-        if (!best || !this.costLimitBroken(best.entry)) return { best, entries, passed: null };
+        if (!best || !this.costLimitBroken(best.entry)) return { best, entries, plain, passed: null };
 
         let inside = null;
         for (const item of entries) {
             if (!Number.isFinite(item.profitPerHour) || this.costLimitBroken(item.entry)) continue;
             if (!inside || item.profitPerHour > inside.profitPerHour) inside = item;
         }
-        if (!inside) return { best, entries, passed: null };
+        if (!inside) return { best, entries, plain, passed: null };
         const plainInside = plain && !this.costLimitBroken(plain.entry) ? plain : null;
-        return { best: orPlain(inside, plainInside), entries, passed: best };
+        return { best: orPlain(inside, plainInside), entries, plain, passed: best };
     }
 
     /**
@@ -1211,7 +1222,7 @@ class CraftEnhanceBoard {
     passedNote(passed) {
         if (!passed) return '';
         const limit = this.costLimitBroken(passed.entry) === 'over' ? 'over your max cost' : 'under your min cost';
-        return `+${passed.level} is better per hour, but is ${limit}.`;
+        return `+${passed.level} is better for what the market buys, but is ${limit}.`;
     }
 
     /**
@@ -1393,13 +1404,16 @@ class CraftEnhanceBoard {
         const open = this.opened.has(row.actionHrid);
         const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
         // Held to what the market trades at each level: the run, and the level, that earn most then
-        const { best, entries, passed } = this.shownLevel(row, ticked, volumeOf);
+        const { best, entries, plain, passed } = this.shownLevel(row, ticked, volumeOf);
         const ranked = row.target;
         const level = best?.level ?? ranked.level;
         const shown = best?.entry ?? ranked;
         const cap = best?.cap ?? null;
-        const uncappedHour = sweepEntry(row, level)?.profitPerHour ?? null;
-        const held = Boolean(cap) && (cap.capped || cap.profitPerHour !== uncappedHour);
+        const hourly = best ? hourOfWork(cap.uncappedPerHour) : null;
+        // Another level earns more in an hour of work: this one is shown for what the market buys
+        const outworked =
+            hourly !== null &&
+            [...entries, ...(plain ? [plain] : [])].some((item) => hourOfWork(item.cap.uncappedPerHour) > hourly);
         const volume = volumeOf(level);
         const asked = open || index < VOLUME_ROWS;
 
@@ -1414,20 +1428,22 @@ class CraftEnhanceBoard {
             .filter(Boolean)
             .join('\n');
         const why = [
-            held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
+            best && hourly === null ? 'Loses on every item: see Profit/item.' : '',
+            outworked ? 'Best for what the market buys.' : '',
+            hourly !== null && volume && !volume.known ? 'The market limit is not known.' : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
-            best && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
+            hourly !== null && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
             .join('\n');
-        // The cap changes no per-item figure, but it can switch the run shown to another one
-        const switched = held && sweepEntry(row, level)?.profitPerUnit !== shown.profitPerUnit;
+        // What the market buys can switch the run shown to another one
+        const switched = Boolean(cap) && sweepEntry(row, level)?.profitPerUnit !== shown.profitPerUnit;
         const unitFigure = goldFigure('unit', best ? shown.profitPerUnit : null, {
             signed: true,
             marked: marks.profit || switched,
             why: best
                 ? marks.profit || switched
-                    ? 'Rests on an estimated, partial, sunk or volume-held figure: open the row.'
+                    ? 'Rests on an estimated, partial or sunk figure, or a route chosen for the market: open the row.'
                     : ''
                 : missing,
         });
@@ -1445,10 +1461,9 @@ class CraftEnhanceBoard {
                 marked: Boolean(undercut),
                 why: [missing, undercut].filter(Boolean).join('\n'),
             }),
-            goldFigure('hour', best ? best.profitPerHour : null, {
+            goldFigure('hour', hourly, {
                 signed: true,
-                marked: held || marks.profit || Boolean(undercut),
-                muted: held,
+                marked: marks.profit || Boolean(undercut),
                 why: [best ? why : missing, undercut].filter(Boolean).join('\n'),
             }),
             unitFigure,
@@ -1606,8 +1621,9 @@ class CraftEnhanceBoard {
             ...noteLines([
                 beyond,
                 ...rowNotes(row),
-                `An hourly profit counts on selling at most ${shareText()} of what trades. An hourly loss is not held to ` +
-                    'it: it is what a full hour of making them loses.',
+                'Profit and XP an hour are for an hour of crafting and enhancing, however few sell. The row shows the ' +
+                    `level that earns most from what the market buys (your ${shareText()} share of what trades). A ` +
+                    'losing level has no hourly figure.',
                 ticked.every((level) => sweepEntry(row, level)?.status !== 'ok')
                     ? 'No ticked level has a full figure.'
                     : '',

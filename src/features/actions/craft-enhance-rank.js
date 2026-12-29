@@ -1064,6 +1064,17 @@ export function capProfitByVolume(level, volume) {
 }
 
 /**
+ * The hourly figure the window shows: profit for an hour of crafting and enhancing, not held to what sells. A losing
+ * level has none (its loss is its profit per item): a full hour of making losses is not a number to act on.
+ *
+ * @param {number|null|undefined} perHour - A level's uncapped hour
+ * @returns {number|null}
+ */
+export function hourOfWork(perHour) {
+    return Number.isFinite(perHour) && perHour >= 0 ? perHour : null;
+}
+
+/**
  * A level's best route-and-protection variant once each is held to the market's volume, not only the one that won
  * uncapped: a variant that earns more per item but makes fewer of them an hour can win after the cap. Each variant of
  * the level's `variants` goes through {@link capProfitByVolume}; the best capped hour is chosen and a tie keeps the
@@ -1201,7 +1212,7 @@ export function arrangeCraftEnhanceRows(
         }
         if (profitableOnly) {
             // Only a full figure can be profitable: an unpriced row has no profit to be above zero
-            if (row.target.status !== 'ok' || !(row.target.profitPerHour > 0)) return false;
+            if (row.target.status !== 'ok' || !(row.target.profitPerUnit > 0)) return false;
         }
         return true;
     });
