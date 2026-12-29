@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     partySkills: [],
     profiles: null,
     battleRoster: null,
+    liveGuildBuffMap: undefined,
+    liveDrinkSlots: undefined,
     loadouts: [],
     // `${ownerId}|${memberId}` -> {capturedAt, loadout}, as combat-sim-party-loadouts-metz.js answers
     partyLoadouts: {},
@@ -25,6 +27,12 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         // The game page's own character; nothing on an external simulator page
         getCurrentCharacterId: vi.fn(() => (mocks.onGamePage ? (mocks.characterData?.character?.id ?? null) : null)),
+        get characterGuildBuffMap() {
+            return mocks.liveGuildBuffMap;
+        },
+        get actionTypeDrinkSlotsMap() {
+            return mocks.liveDrinkSlots;
+        },
         getInventory: vi.fn(() => mocks.inventory),
         getMooPassBuffs: vi.fn(() => mocks.mooPassBuffs),
         getMooPassExpireTime: vi.fn(() => mocks.mooPassExpireTime),
@@ -1030,5 +1038,191 @@ describe('partymates in their stored View Loadout', () => {
 
         expect(plain[0]).toMatchObject({ gearSource: 'profile', loadout: null, warning: null });
         expect(metz[0]).toMatchObject({ gearSource: 'loadout', loadoutCapturedAt: expect.any(Number) });
+    });
+});
+
+describe('Metz export - total level, enhancing setup and owned talismans', () => {
+    const SKILL_NAMES = [
+        'milking',
+        'foraging',
+        'woodcutting',
+        'cheesesmithing',
+        'crafting',
+        'tailoring',
+        'cooking',
+        'brewing',
+        'alchemy',
+        'enhancing',
+        'stamina',
+        'intelligence',
+        'attack',
+        'melee',
+        'defense',
+        'ranged',
+        'magic',
+    ];
+    const skills = () => SKILL_NAMES.map((name) => ({ skillHrid: `/skills/${name}`, level: 10 }));
+    const future = () => new Date(Date.now() + 3600_000).toISOString();
+    const talisman = (id, type, slotIndex, grade = 3) => ({
+        id,
+        characterID: 'self-1',
+        talismanTypeHrid: `/talisman_types/${type}`,
+        modifiers: [{ hrid: '/talisman_modifiers/armor', grade }],
+        slotIndex,
+    });
+    const liveDrinks = () => new Map([['/action_types/enhancing', [{ itemHrid: '/items/ultra_enhancing_tea' }, null]]]);
+
+    beforeEach(() => {
+        mocks.characterData = baseCharacter();
+        mocks.onGamePage = true;
+        mocks.inventory = [];
+        mocks.itemDetailMap = {};
+        mocks.mooPassBuffs = [];
+        mocks.mooPassExpireTime = null;
+        mocks.selfEquipment = [];
+        mocks.selfAbilities = [];
+        mocks.partyEquipment = [];
+        mocks.partySkills = [];
+        mocks.profiles = null;
+        mocks.battleRoster = null;
+        mocks.loadouts = [];
+        mocks.partyLoadouts = {};
+        mocks.liveGuildBuffMap = undefined;
+        mocks.liveDrinkSlots = undefined;
+    });
+
+    test('total level comes from the total_level row, else from every skill, else is left out', async () => {
+        const total = async (rows) => {
+            mocks.characterData = baseCharacter({ characterSkills: rows });
+            return (await constructMetzCharacterExport()).totalLevel;
+        };
+
+        expect(await total([...skills(), { skillHrid: '/skills/total_level', level: 1234 }])).toBe(1234);
+        expect(await total(skills())).toBe(170);
+        expect(await total(skills().slice(1))).toBeUndefined();
+        expect(await total([])).toBeUndefined();
+    });
+
+    test('speed gear covers each stat the Enhancing tab picks a piece for', async () => {
+        const stats = ['enhancingSuccess', 'enhancingExperience', 'skillingExperience', 'drinkConcentration'];
+        mocks.itemDetailMap = Object.fromEntries(
+            stats.map((stat) => [`/items/${stat}`, { equipmentDetail: { noncombatStats: { [stat]: 0.01 } } }])
+        );
+        mocks.selfEquipment = stats.map((stat) => ({
+            itemLocationHrid: '/item_locations/neck',
+            itemHrid: `/items/${stat}`,
+            enhancementLevel: 1,
+        }));
+
+        const character = await constructMetzCharacterExport();
+
+        expect(character.skilling.speedGear.map((item) => item.itemHrid)).toEqual(stats.map((s) => `/items/${s}`));
+    });
+
+    test('your own enhancing block carries shrine and buff levels and the drink hrids', async () => {
+        mocks.liveGuildBuffMap = {
+            '/guild_buffs/tempo_skilling': { guildBuffHrid: '/guild_buffs/tempo_skilling', level: 4 },
+        };
+        mocks.liveDrinkSlots = liveDrinks();
+        mocks.characterData = baseCharacter({
+            communityBuffs: [{ hrid: '/community_buff_types/enhancing_speed', level: 7, expireTime: future() }],
+        });
+
+        const character = await constructMetzCharacterExport();
+
+        expect(character.skilling.enhancing).toEqual({
+            shrines: { tempo: 4, scholar: 0 },
+            communityBuffs: { enhancingSpeed: 7, experience: 0 },
+            drinks: ['/items/ultra_enhancing_tea'],
+        });
+    });
+
+    test('nothing the game has not delivered is written as zero', async () => {
+        mocks.liveGuildBuffMap = {};
+        mocks.liveDrinkSlots = new Map();
+
+        expect((await constructMetzCharacterExport()).skilling?.enhancing).toBeUndefined();
+    });
+
+    test('a simulator page reads the bridged maps, and says nothing about an expired buff', async () => {
+        mocks.onGamePage = false;
+        mocks.liveGuildBuffMap = { '/guild_buffs/tempo_skilling': { level: 20 } };
+        mocks.characterData = baseCharacter({
+            characterGuildBuffMap: { '/guild_buffs/scholar_skilling': { level: 2 } },
+            actionTypeDrinkSlotsMap: { '/action_types/enhancing': [{ itemHrid: '/items/blessed_tea' }] },
+            communityBuffs: [
+                {
+                    hrid: '/community_buff_types/experience',
+                    level: 9,
+                    expireTime: new Date(Date.now() - 1000).toISOString(),
+                },
+            ],
+        });
+
+        const character = await constructMetzCharacterExport();
+
+        expect(character.skilling.enhancing).toEqual({
+            shrines: { tempo: 0, scholar: 2 },
+            drinks: ['/items/blessed_tea'],
+        });
+    });
+
+    test('a teammate gets their own shrines only, never your buffs, drinks or talismans', async () => {
+        mocks.liveDrinkSlots = liveDrinks();
+        mocks.characterData = baseCharacter({
+            partyInfo: { partySlotMap: { a: { characterID: 'party-1' } } },
+            communityBuffs: [{ hrid: '/community_buff_types/experience', level: 9, expireTime: future() }],
+            characterTalismans: [talisman(1, 'combat', 0)],
+        });
+        mocks.profiles = [
+            {
+                characterID: 'party-1',
+                characterName: 'Teammate',
+                profile: { characterSkills: skills(), guildBuffLevelMap: { '/guild_buffs/scholar_skilling': 6 } },
+            },
+        ];
+
+        const [, teammate] = await constructMetzTeamExport('self-1');
+
+        expect(teammate.skilling.enhancing).toEqual({ shrines: { tempo: 0, scholar: 6 } });
+        expect(teammate.totalLevel).toBe(170);
+        expect(teammate).not.toHaveProperty('testServer');
+    });
+
+    test('every owned combat talisman is listed, twins included, beside an explicit worn list', async () => {
+        const { constructSelfPlayer } = await import('./combat-sim-export.js');
+        const source = playerShape([], []);
+        source.player.slottedTalismans = [];
+        constructSelfPlayer.mockReturnValueOnce(source);
+        mocks.characterData = baseCharacter({
+            characterTalismans: [talisman(1, 'combat', 0), talisman(2, 'combat', 0), talisman(3, 'skilling', 1)],
+        });
+
+        const character = await constructMetzCharacterExport();
+        const { profileTalismans, loginTalismans } = character.testServer;
+
+        // Stated even when empty: without it Metz wears the slotted rows of the owned list
+        expect(profileTalismans).toEqual({ slottedTalismans: [] });
+        expect(loginTalismans.characterTalismans.map((row) => row.id)).toEqual([1, 2]);
+        expect(loginTalismans.characterTalismans[0]).not.toHaveProperty('characterID');
+    });
+
+    test('a saved loadout keeps the owned talismans and replaces only the worn ones', () => {
+        const owned = [talisman(1, 'combat', 1)];
+        const worn = {
+            name: 'Self',
+            player: { equipment: [] },
+            testServer: {
+                profileTalismans: { slottedTalismans: owned },
+                loginTalismans: { characterTalismans: owned },
+            },
+        };
+
+        const overridden = applyLoadoutOverrideToMetzCharacter(worn, { equipment: [], talismans: [] });
+
+        expect(overridden.testServer).toEqual({
+            profileTalismans: { slottedTalismans: [] },
+            loginTalismans: { characterTalismans: owned },
+        });
     });
 });

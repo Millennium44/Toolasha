@@ -47,6 +47,8 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 // Geometry is held in IndexedDB, which is not what this file is about
+const openFlag = vi.hoisted(() => vi.fn());
+
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
@@ -55,7 +57,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     saveGeometry: () => {},
     clampPanelToViewport: () => null,
     markPanelInteracted: () => {},
-    saveOpenState: async () => {},
+    saveOpenState: openFlag,
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
@@ -1225,5 +1227,32 @@ describe('opening, folding and switching', () => {
         const duringTheGap = readSessionTotal();
         expect(duringTheGap).not.toContain('50.0M');
         expect(duringTheGap).not.toContain('50M');
+    });
+});
+
+describe('whether the panel is open', () => {
+    test('follows what is on the page: closed, shown, closed by its button, folded, torn off', () => {
+        expect(combatLevelPanel.isOpen()).toBe(false);
+        combatLevelPanel.show();
+        expect(combatLevelPanel.isOpen()).toBe(true);
+        combatLevelPanel.minimizeCtl.setCollapsed(true);
+        expect(combatLevelPanel.minimizeCtl.collapsed).toBe(true);
+        expect(combatLevelPanel.isOpen()).toBe(true);
+        [...combatLevelPanel.panel.querySelectorAll('button')].find((b) => b.textContent === '✕').click();
+        expect(combatLevelPanel.isOpen()).toBe(false);
+        combatLevelPanel.show();
+        combatLevelPanel.panel.remove();
+        expect(combatLevelPanel.isOpen()).toBe(false);
+    });
+
+    test('writes no open flag, with or without remember, and marks its root as a panel', () => {
+        openFlag.mockClear();
+        for (const options of [{ remember: false }, undefined]) {
+            combatLevelPanel.show(options);
+            expect(combatLevelPanel.panel.getAttribute('data-toolasha-surface')).toBe('panel');
+            combatLevelPanel.hide(options);
+            expect(combatLevelPanel.isOpen()).toBe(false);
+        }
+        expect(openFlag).not.toHaveBeenCalled();
     });
 });

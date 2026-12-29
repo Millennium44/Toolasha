@@ -643,7 +643,7 @@ function playerBreakdown(stats, banked) {
     const rateLine = document.createElement('div');
     Object.assign(rateLine.style, { fontSize: '11px', color: ROW_COLORS.dim, marginTop: '2px' });
     const sessionLength = Number.isFinite(stats.duration) && stats.duration > 0 ? shortDuration(stats.duration) : '—';
-    rateLine.textContent = `${gapMarked(`${formatKMB(Math.round(stats.dailyProfit.value))}/day`, gaps.all)} over ${sessionLength}`;
+    rateLine.textContent = `${gapMarked(`${formatKMB(Math.round(stats.dailyProfit.value))}/day`, gaps.all)} · session ${sessionLength}`;
     wrap.appendChild(rateLine);
 
     return wrap;

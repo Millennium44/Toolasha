@@ -246,3 +246,14 @@ describe('helpers', () => {
         expect(withLiveCounts(breakdown, { isCurrentPlayer: true }, [])).toBe(breakdown);
     });
 });
+
+describe('the key clear rate leaves out the run in progress', () => {
+    test('your entry and chest keys are used up at the rate the daily key cost uses', () => {
+        // The hour holds 45 minutes of chests and a run still under way
+        const rows = build({ rest: { statsOf: () => ({ keyBreakdown: [], lootDuration: 2700 }) } });
+        const mine = rowOf(rows, 'Me');
+
+        expect(mine.entry.perDay).toBeCloseTo((4 / 2700) * 86400, 0);
+        expect(mine.chest.perDay).toBeCloseTo((8 / 2700) * 86400, 0);
+    });
+});
