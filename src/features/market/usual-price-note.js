@@ -204,16 +204,10 @@ export function retransmuteUsualNote(figure, solved = {}) {
         const inflated = inflatedSales(planSales(plain, figure.plan));
         if (!inflated?.length) return '';
         const caps = new Map(inflated.map((entry) => [entry.itemHrid, entry.usual]));
-        for (const { itemHrid, action } of figure.plan.policy ?? []) {
+        for (const { itemHrid } of figure.plan.policy ?? []) {
             // The hovered item's book is also its buy price, and a copy coming back is no sale: never held
             if (itemHrid === plain.itemHrid || !soldAtMarket(itemHrid)) continue;
-            const reading = usualReading(itemHrid);
-            // A book retransmuted at listed prices may be sold at usual ones: unmeasured, it could not be held
-            if (!reading) {
-                if (action === 'retransmute') return '';
-                continue;
-            }
-            const usual = reading.price;
+            const usual = usualReading(itemHrid)?.price ?? null;
             if (usual !== null && priceOf(itemHrid) >= usual * (1 + USUAL_PREMIUM_MIN)) caps.set(itemHrid, usual);
         }
         const lowered = atPrices(plain, caps);
@@ -232,8 +226,9 @@ export function retransmuteUsualNote(figure, solved = {}) {
         }
         const plan = solved.plan;
         if (plan?.status !== 'ok' || plan.partial) return '';
-        // What it sells only at usual prices has to be measured as well
-        if (plan.differs && !inflatedSales(planSales(lowered, plan))) return '';
+        // Whatever it sells at usual prices has to be measured, a book it only retransmuted before too. A book it never
+        // reaches needs no reading: the policy names every one down the drop tables
+        if (!inflatedSales(planSales(lowered, plan))) return '';
         const after = plan.differs ? plan.clockPerAction : lowered.profitPerHour / lowered.actionsPerHour;
         return changesAnswer(figure.perAction, after) ? noteHtml(inflated, after, 'action') : '';
     } catch (error) {

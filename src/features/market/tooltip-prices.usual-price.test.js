@@ -542,12 +542,41 @@ describe('the note under the Retransmute line', () => {
         expect(notes(await hover()).at(-1)).toContain(`At usual prices: ${formatKMB(usual)}/action`);
     });
 
-    test('no note where a book it retransmutes has no reading', async () => {
+    /** The note right under the Retransmute line, or null */
+    const under = async () => {
+        const rows = [...(await hover()).querySelectorAll('div')];
+        const next = rows.find((div) => div.textContent.startsWith('• Retransmute')).nextElementSibling;
+        return next?.classList.contains('mwi-usual-price-note') ? next.textContent : null;
+    };
+
+    test('no note where a book with no reading is sold once prices are usual', async () => {
+        // The pearl is not worth making at its usual price, so the gem is sold, at a price nobody checked
+        delete history[GEM];
+        history[PEARL] = { p: 1000 };
+        await measureAll();
+        expect(await under()).toBe(null);
+    });
+
+    test('a book with no reading that is retransmuted either way holds nothing back', async () => {
         delete history[GEM];
         await measureAll();
-        const el = await hover();
-        expect(el.textContent).toContain('Retransmute:');
-        expect(notes(el)).toEqual([]);
+        const usual = at({ [PEARL]: 300_000 }, () => retransmuteClockPlan(transmute(), {}).clockPerAction);
+        clearRetransmuteCaches();
+        expect(await under()).toContain(`At usual prices: ${formatKMB(usual)}/action`);
+    });
+
+    test('a book with no reading that the plan never reaches holds nothing back', async () => {
+        // The pearl is sold, and what it could be turned into is another chain
+        state.game.itemDetailMap[PEARL] = { ...transmutes([drop(MILK)], 0.01), name: 'Pearl' };
+        state.game.itemDetailMap[MILK] = { ...transmutes([drop(CHEESE)], 1), name: 'Milk' };
+        state.books[CHEESE] = { ask: 20_000_000, bid: 800_000 };
+        delete history[MILK];
+        await measureAll();
+        const reached = retransmuteClockPlan(transmute(), {}).policy.map((node) => `${node.itemHrid}:${node.action}`);
+        expect(reached).toContain(`${MILK}:retransmute`);
+        expect(reached).toContain(`${PEARL}:sell`);
+        clearRetransmuteCaches();
+        expect(await under()).toContain('At usual prices:');
     });
 
     test('no note where the plan at usual prices sells a book with no reading', async () => {
