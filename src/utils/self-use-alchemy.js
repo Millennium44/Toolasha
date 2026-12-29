@@ -159,8 +159,8 @@ function bonusDrops(result) {
  *   flagged 0 (handed the run's result, for an ignore that only applies where a retransmute does not)
  * @param {(hrid: string, result: Object) => ({value: number, hours?: number, partial: boolean, chosen: boolean}|null)} [opts.retransmuteOf]
  *   - A what-if "retransmute this output": null when the output cannot be retransmuted under the run's setup
- *   (`result`), else its figure (`value` per copy, may be negative; `partial` a lower bound) and whether this
- *   output is valued at it (`chosen`). An output not chosen is priced as usual and only flagged `retransmutable`
+ *   (`result`), else its figure (`value` per copy, may be negative; `partial` a lower bound; `sells`, what one copy
+ *   ends up sold as) and whether this output is valued at it (`chosen`). An output not chosen is priced as usual and only flagged `retransmutable`
  * @param {Object} [opts.result] - The calculator result of the run the output belongs to (its setup)
  * @returns {{priceOf: (hrid: string) => number|null, containerValue: Function|undefined, kept: boolean,
  *   marked: boolean, ignored?: boolean, retransmuted?: boolean, retransmutable?: boolean, partial?: boolean}}
@@ -186,6 +186,7 @@ export function outputPricing(
             retransmuted: true,
             hours: Number(retransmute.hours) || 0,
             partial: Boolean(retransmute.partial),
+            ...(retransmute.sells ? { sells: retransmute.sells } : {}),
             ...offered,
         };
     }
@@ -662,6 +663,7 @@ function retransmuteFlags(pricing) {
         flags.retransmuted = true;
         flags.retransmuteHours = pricing.hours;
         flags.partial = Boolean(pricing.partial);
+        if (pricing.sells) flags.sells = pricing.sells;
     }
     return flags;
 }

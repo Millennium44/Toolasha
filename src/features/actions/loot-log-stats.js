@@ -8,7 +8,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
-import { getItemPrices, getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
+import { getItemPrices, getItemPriceInfo, getPricingMode, onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { priceInputWithRefinementFallback } from '../../utils/refined-item-cost.js';
 import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
@@ -40,7 +40,7 @@ import {
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
 import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
-import { describeChestValue, markedPair, sideMinimums } from '../../utils/chest-value-minimum.js';
+import { describeChestValue, markedPair, sideMinimums, valueMark } from '../../utils/chest-value-minimum.js';
 import { lootEntryIdentity } from './loot-log-analytics.js';
 import {
     reconstructEnhancingRun,
@@ -64,8 +64,19 @@ import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonus
  * would see different numbers for the same run.
  */
 const ALCHEMY_PREFIX = '/actions/alchemy/';
+const ALCHEMY_NOTE = 'After market tax and what was used; drinks are not taken off.';
 const CATALYST_NOTE = 'One catalyst is counted per success; a run that ran out of them cost less.';
 const COMBAT_NOTE = 'Food, drinks and keys are not taken off.';
+/**
+ * What an alchemy run's profit leaves out, for the hover of its profit lines.
+ * @param {Object} logData - Log entry
+ * @param {Object} profit - From `calculateProfit`
+ * @returns {string[]} Empty for any other action
+ */
+const alchemyNotes = (logData, profit) =>
+    logData.actionHrid?.startsWith(ALCHEMY_PREFIX)
+        ? [ALCHEMY_NOTE, ...(profit.catalysts > 0 ? [CATALYST_NOTE] : [])]
+        : [];
 const noValueReason = (name) => `${name} cannot be sold and has no assumed value, so its worth is unknown.`;
 const PROTECT_ASSUMED_NOTE =
     'Protect-from is not recorded in the loot log: both columns assume the cost-optimal ' +
@@ -93,17 +104,78 @@ export const LOOT_LOG_CSV_COLUMNS = [
 ];
 
 /**
- * A profit pair as text, with each side marked on its own: a side whose cost leaves out an unpriced input reads
- * "~", the other keeps whatever minimum or guess mark the figure carries.
- * @param {number} ask - Ask-side figure
- * @param {number} bid - Bid-side figure
+ * A run's profit with revenue taken on one side of the book and inputs on another, and the flags of those two
+ * halves only: a floor comes from the revenue side, an overstatement from an input the cost side cannot price.
  * @param {Object} profit - From `calculateProfit`
- * @returns {{text: string, title: string}} `ask/bid` with marks, and the tooltip
+ * @param {'ask'|'bid'} sell - The side the drops are sold on
+ * @param {'ask'|'bid'} buy - The side the inputs are bought on
+ * @returns {{value: number, minimum: boolean, unpriced: boolean}}
  */
-function profitPair(ask, bid, profit, { shared = false } = {}) {
-    // Shared text has no hover to explain the Conservation floor, so it carries no mark for it
-    const flags = { ...profit, conserved: !shared && profit.conservation };
-    return markedPair(formatLargeNumber(ask, 1), formatLargeNumber(bid, 1), flags);
+function profitOnBook(profit, sell, buy) {
+    const minimum = sell === 'ask' ? profit.minimumAsk : profit.minimumBid;
+    return {
+        value: profit[`${sell}Revenue`] - profit[`${buy}Cost`],
+        minimum: Boolean(minimum ?? profit.minimum),
+        unpriced: Boolean(buy === 'ask' ? profit.unpricedAsk : profit.unpricedBid),
+    };
+}
+
+/**
+ * The profit a loot log line shows: patient/instant, or one figure on the player's profit pricing sides
+ * (`lootLogProfitPrices`). Patient lists what it sells and buys with its own offers; instant sells to buy
+ * offers and buys at the sell price.
+ * @param {Object} profit - From `calculateProfit`
+ * @param {Object} [options]
+ * @param {number} [options.scale=1] - Multiplier on the run figures (per hour)
+ * @param {boolean} [options.shared=false] - Text that leaves the panel
+ * @returns {{text: string, title: string, colorBy: number[]}} The marked text, the hover naming all three
+ *   figures, and the patient/instant values `getProfitColor` takes
+ */
+function shownProfit(profit, { scale = 1, shared = false } = {}) {
+    const patient = profitOnBook(profit, 'ask', 'bid');
+    const instant = profitOnBook(profit, 'bid', 'ask');
+    const own = profitOnBook(profit, getPricingMode('profit', 'sell'), getPricingMode('profit', 'buy'));
+    const flags = {
+        guess: profit.guess,
+        assumed: profit.assumed,
+        catalystsEstimated: profit.catalystsEstimated,
+        // Shared text has no hover to explain the Conservation floor, so it carries no mark for it
+        conserved: !shared && profit.conservation,
+    };
+    const format = (side) => formatLargeNumber(side.value * scale, 1);
+    const marked = (side) =>
+        valueMark({ ...flags, minimum: side.minimum, unpricedInput: side.unpriced }).prefix + format(side);
+
+    const single = config.getSettingValue?.('lootLogProfitPrices', 'both') === 'settings';
+    const pair = markedPair(format(patient), format(instant), {
+        ...flags,
+        minimumAsk: patient.minimum,
+        minimumBid: instant.minimum,
+        unpricedAsk: patient.unpriced,
+        unpricedBid: instant.unpriced,
+    });
+    const sides = [patient, instant, own];
+    const title = [
+        `Patient (list what you sell, buy with your own offers): ${marked(patient)}. ` +
+            `Instant (sell to buy offers, buy at the sell price): ${marked(instant)}. ` +
+            `Your price settings: ${marked(own)}.`,
+        valueMark({
+            ...flags,
+            minimum: sides.some((side) => side.minimum),
+            unpricedInput: sides.some((side) => side.unpriced),
+        }).title,
+        !single && patient.minimum !== instant.minimum
+            ? `Only the ${patient.minimum ? 'patient (first)' : 'instant (second)'} figure is short a price.`
+            : '',
+    ]
+        .filter(Boolean)
+        .join(' ');
+
+    return {
+        text: single ? marked(own) : pair.text,
+        title,
+        colorBy: single ? [own.value, own.value] : [patient.value, instant.value],
+    };
 }
 
 /**
@@ -189,7 +261,7 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
  * @param {Object} resolve - How to read the entry
  * @param {Function} resolve.itemInfo - `(baseHrid) => {name, askPerItem, bidPerItem}`
  * @param {Function} resolve.actionName - `(actionHrid) => string`
- * @param {{askProfit: number, bidProfit: number}|null} [resolve.profit] - From `calculateProfit`
+ * @param {Object|null} [resolve.profit] - From `calculateProfit`
  * @returns {string}
  */
 export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit } = {}) {
@@ -233,7 +305,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     });
     lines.push(`Total: ${total.text} (ask/bid)`);
     if (profit) {
-        lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit, { shared: true }).text}`);
+        lines.push(`Profit: ${shownProfit(profit, { shared: true }).text}`);
     }
 
     return lines.join('\n');
@@ -251,7 +323,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
  * @param {Object} resolve
  * @param {Function} resolve.itemInfo - `(baseHrid) => {name, askPerItem, bidPerItem}`
  * @param {Function} resolve.actionName - `(actionHrid) => string`
- * @param {{askProfit: number, bidProfit: number}|null} [resolve.profit]
+ * @param {Object|null} [resolve.profit]
  * @param {number|null} [resolve.luckPercentile] - In [0, 1]; omitted when not finite
  * @param {number} [resolve.topDrops=3] - How many drops to name, at most — cut further to
  *   fit `maxBytes` before anything else gives way
@@ -310,7 +382,7 @@ export function buildLootLogChatLine(
         const total = markedPair(formatLargeNumber(askTotal, 1), formatLargeNumber(bidTotal, 1), flags);
         parts.push(`total ${total.text}`);
         if (profit) {
-            parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit, { shared: true }).text}`);
+            parts.push(`profit ${shownProfit(profit, { shared: true }).text}`);
         }
         const luck = luckPart();
         if (luck) parts.push(luck);
@@ -431,8 +503,8 @@ class LootLogStats {
         }
 
         // The enhancing summary prices inputs on the player's Buy side and the piece on their Sell side;
-        // a drawn row is stamped by its entry alone, so a moved side has to redraw it
-        for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
+        // a drawn row is stamped by its entry alone, so a moved side (or the profit lines' choice) has to redraw it
+        for (const key of ['profitCalc_pricingMode', 'lootLogProfitPrices', ...PATIENT_TICK_SETTING_KEYS]) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this.repriceStampedRows()));
         }
 
@@ -1505,9 +1577,9 @@ class LootLogStats {
     }
 
     /**
-     * Pick a display color for an ask/bid profit pair.
-     * @param {number} askProfit
-     * @param {number} bidProfit
+     * Pick a display color for a patient/instant profit pair (one figure is passed as both).
+     * @param {number} askProfit - The patient figure
+     * @param {number} bidProfit - The instant figure
      * @returns {string} CSS color
      */
     getProfitColor(askProfit, bidProfit) {
@@ -1653,13 +1725,12 @@ class LootLogStats {
             this.shareLootLogToChat(logData, profit, chatButton);
         });
         wrapper.appendChild(chatButton);
-        // Alchemy rows have no run-total line: theirs is in the hover of the hourly line
-        if (profit && !logData.actionHrid?.startsWith(ALCHEMY_PREFIX)) {
+        if (profit) {
             const profitLine = document.createElement('div');
-            profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
-            const profitMark = profitPair(profit.askProfit, profit.bidProfit, profit);
-            profitLine.textContent = `Profit: ${profitMark.text}`;
-            if (profitMark.title) profitLine.title = profitMark.title;
+            const shown = shownProfit(profit);
+            profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(...shown.colorBy)};`;
+            profitLine.textContent = `Profit: ${shown.text}`;
+            profitLine.title = [shown.title, ...alchemyNotes(logData, profit)].join(' ');
             wrapper.appendChild(profitLine);
         }
 
@@ -1909,7 +1980,7 @@ class LootLogStats {
     /**
      * Copy one session's summary to the clipboard, flashing the button to say whether it landed.
      * @param {Object} logData - The loot log entry the button sits next to
-     * @param {{askProfit: number, bidProfit: number}|null} profit - From `calculateProfit`
+     * @param {Object|null} profit - From `calculateProfit`
      * @param {HTMLElement} button - The button clicked, for feedback
      */
     async copyLootLogSummary(logData, profit, button) {
@@ -1934,7 +2005,7 @@ class LootLogStats {
     /**
      * Put one session in the chat box as a single line; copy it when chat is hidden.
      * @param {Object} logData - The loot log entry the button sits next to
-     * @param {{askProfit: number, bidProfit: number}|null} profit - From `calculateProfit`
+     * @param {Object|null} profit - From `calculateProfit`
      * @param {HTMLElement} button - The button clicked, for feedback
      * @returns {Promise<string>} Where the line went: 'chat' | 'clipboard' | 'failed'
      */
@@ -2444,7 +2515,6 @@ class LootLogStats {
     buildHourlyProfit(logData, duration) {
         const line = document.createElement('div');
         line.className = 'mwi-loot-log-hour-profit';
-        const isAlchemy = Boolean(logData.actionHrid?.startsWith(ALCHEMY_PREFIX));
         const profit = this.profitOrReason(logData);
 
         if (!profit || profit.unknown || !(duration > 0)) {
@@ -2456,23 +2526,16 @@ class LootLogStats {
             return line;
         }
 
-        const ask = (profit.askProfit * 3600) / duration;
-        const bid = (profit.bidProfit * 3600) / duration;
-        const mark = profitPair(ask, bid, profit);
+        const shown = shownProfit(profit, { scale: 3600 / duration });
         const short = !this.isDailyRateMeaningful(duration);
-        line.textContent = `Hourly Profit: ${mark.text}` + (short ? ' (at this rate)' : '');
+        line.textContent = `Hourly Profit: ${shown.text}` + (short ? ' (at this rate)' : '');
 
-        const notes = [mark.title];
+        const notes = [shown.title];
         if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
-        if (isAlchemy) {
-            const run = profitPair(profit.askProfit, profit.bidProfit, profit);
-            notes.push(`Run total ${run.text}, after market tax and what was used; drinks are not taken off.`);
-            if (profit.catalysts > 0) notes.push(CATALYST_NOTE);
-        }
+        notes.push(...alchemyNotes(logData, profit));
         if (logData.actionHrid?.startsWith('/actions/combat/')) notes.push(COMBAT_NOTE);
-        const title = notes.filter(Boolean).join(' ');
-        if (title) line.title = title;
-        line.style.color = this.getProfitColor(ask, bid);
+        line.title = notes.join(' ');
+        line.style.color = this.getProfitColor(...shown.colorBy);
         return line;
     }
 

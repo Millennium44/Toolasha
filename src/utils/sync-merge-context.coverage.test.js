@@ -687,6 +687,12 @@ const FIXTURES = {
         a: { v: 1, items: { '/items/milk': { mode: 'ignore', basis: 'marked', at: EARLIER } } },
         b: { v: 1, items: { '/items/holy_sword': { mode: 'retransmute', basis: 'marked', at: LATER } } },
     },
+    'Bulk Sell choices': {
+        store: 'settings',
+        key: `bulkSellChoices_${CHAR}`,
+        a: { v: 1, items: { '/items/milk': { choice: 'now', at: EARLIER } } },
+        b: { v: 1, items: { '/items/holy_sword+5': { choice: 'list', at: LATER } } },
+    },
     'Personal trade prices': {
         store: 'settings',
         key: `tradeHistory_${CHAR}`,

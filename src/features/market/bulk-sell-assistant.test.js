@@ -66,6 +66,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        tryGet: async () => ({ found: false, value: null }),
         get: async (key, _store, fallback = null) => store.data[key] ?? fallback,
         set: async (key, value) => {
             store.data[key] = value;
@@ -222,6 +223,15 @@ beforeEach(() => {
     store.data = {};
     bulkSell._tabPrefLoaded = false;
 });
+
+/** The moment a changed main button, or a lower price, takes no press is over, as it is for anyone who reads the strip first */
+const waitOutHold = () => {
+    // Drawn before too: a test that sets the state by hand has not shown it yet
+    bulkSell._render();
+    bulkSell._releaseMain();
+    bulkSell._droppedAt = 0;
+    bulkSell._render();
+};
 
 const queued = () => bulkSell.queue.map((entry) => entry.itemHrid);
 
@@ -892,6 +902,7 @@ describe('gear saved into a loadout', () => {
         await bulkSell._start();
 
         expect(bulkSell.heldCount).toBe(1000);
+        expect(bulkSell._skipNote()).toContain('1,000 held back');
     });
 });
 
@@ -913,7 +924,7 @@ describe('the progress strip counts stacks, not items', () => {
         bulkSell.loadoutsChecked = true;
         bulkSell._prepareCurrent();
 
-        expect(bulkSell.statusNote).toBe('Done — 2 stacks processed');
+        expect(bulkSell.statusNote).toBe('Done — 2 stacks handled');
     });
 
     test('the finished message keeps the locked-skip summary the first step cleared', () => {
@@ -927,7 +938,7 @@ describe('the progress strip counts stacks, not items', () => {
         bulkSell.loadoutsChecked = true;
         bulkSell._prepareCurrent();
 
-        expect(bulkSell.statusNote).toBe('Done — 1 stacks processed');
+        expect(bulkSell.statusNote).toBe('Done — 1 stack handled');
         expect(bulkSell.statusDetail).toBe('12 locked items skipped');
     });
 });
@@ -1562,7 +1573,7 @@ describe('confirming from the strip', () => {
         bulkSell.state = 'awaiting_confirm';
         bulkSell._buildPanel();
         bulkSell._watchClose();
-        bulkSell._render();
+        waitOutHold();
     };
 
     // Confirm now lives in the primary slot, alongside Next and Bulk Sell —
@@ -1573,6 +1584,7 @@ describe('confirming from the strip', () => {
     const confirmBtn = () => bulkSell.chip.querySelector(`.${CHIP}-main`);
     /** The strip's main button, then the next task, where a market confirm is pressed */
     const pressMain = () => {
+        waitOutHold();
         confirmBtn().click();
         vi.advanceTimersByTime(0);
     };
@@ -1680,6 +1692,7 @@ describe('confirming from the strip', () => {
         reactClicks.calls = [];
         const modal = openModal();
         runAtStep0();
+        waitOutHold();
         const clicksAtRedraw = [];
         const render = bulkSell._render.bind(bulkSell);
         const spy = vi.spyOn(bulkSell, '_render').mockImplementation(() => {
@@ -1687,7 +1700,8 @@ describe('confirming from the strip', () => {
             render();
         });
 
-        pressMain();
+        confirmBtn().click();
+        vi.advanceTimersByTime(0);
         spy.mockRestore();
         expect(gameClicks).toBe(1);
         expect(reactClicks.calls).toHaveLength(1);
@@ -1866,13 +1880,42 @@ describe('confirming from the strip', () => {
             expect(bulkSell.current.count).toBe(18);
         });
 
-        test('grew: rewrites the modal and sells the whole live stack', () => {
+        test('grew: one press shows the new count, and the next sells the whole live stack', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(25);
             pressMain();
             expect(modal.querySelector('input').value).toBe('25');
             expect(bulkSell.current.count).toBe(25);
+            expect(gameClicks).toBe(0);
+            expect(statusText()).toMatch(/changed from 18 to 25; press again to sell that/);
+            pressMain();
+            expect(gameClicks).toBe(1);
+        });
+
+        test('keeps growing: only the first press is held, and the next sells the count on the strip', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            pressMain();
+            setCheese(26);
+            pressMain();
+            expect(gameClicks).toBe(1);
+            expect(modal.querySelector('input').value).toBe('25');
+            expect(bulkSell.current.count).toBe(25);
+        });
+
+        test('shrinks after it grew: held again, for no more than there is', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            pressMain();
+            setCheese(9);
+            pressMain();
+            expect(gameClicks).toBe(0);
+            expect(modal.querySelector('input').value).toBe('9');
+            expect(statusText()).toMatch(/changed from 25 to 9/);
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
@@ -1908,12 +1951,14 @@ describe('confirming from the strip', () => {
             expect(bulkSell.confirmNote).toContain('+3');
         });
 
-        test('shrank: sells what is there', () => {
+        test('shrank: one press shows it, and the next sells what is there', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(7);
             pressMain();
             expect(modal.querySelector('input').value).toBe('7');
+            expect(gameClicks).toBe(0);
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
@@ -2313,6 +2358,7 @@ describe('confirming from the strip', () => {
             // The watch ends with nothing sold: Next arms and moves on
             vi.advanceTimersByTime(2000);
             expect(bulkSell._afterCloseWatch).toBeNull();
+            vi.advanceTimersByTime(600);
             expect(confirmBtn().disabled).toBe(false);
             pressMain();
             expect(bulkSell.index).toBe(1);
@@ -2384,6 +2430,8 @@ describe('confirming from the strip', () => {
             runAtStep0();
             setCheese(25);
             loseThePoll();
+            // The first press shows the new count, the second sells it
+            pressMain();
             pressMain();
             setCheese(7);
             modal.remove();
@@ -2742,7 +2790,7 @@ describe('confirming from the strip', () => {
         const vendorRun = () => {
             runAtStep0();
             bulkSell.decision = { insta: false, vendor: true, price: PRICE, reason: 'vendor' };
-            bulkSell._render();
+            waitOutHold();
             bulkSell._trackVendorArming();
             bulkSell._watchClose('[class*="Item_actionMenu"]');
         };
@@ -3519,7 +3567,7 @@ describe('the strip does not move its controls', () => {
      * `display` is exactly "would the things beside this have moved".
      */
     const layout = () =>
-        [...bulkSell.chip.querySelector(`.${CHIP}-status`).parentElement.children].map(
+        [...bulkSell.chip.querySelector(`.${CHIP}-line`).parentElement.children].map(
             (element) => `${element.className}:${element.style.display}`
         );
 
@@ -3631,12 +3679,12 @@ describe('the strip does not move its controls', () => {
     });
 
     test('the status line is a fixed slot rather than one that follows its text', () => {
-        const status = bulkSell.chip.querySelector(`.${CHIP}-status`);
-        expect(status.style.width).toBe('340px');
-        // Grows to exactly 340px, and gives width up only when the strip hits its
+        const status = bulkSell.chip.querySelector(`.${CHIP}-line`);
+        expect(status.style.width).toBe('440px');
+        // Grows to exactly 440px, and gives width up only when the strip hits its
         // screen-width cap on a phone
         expect(status.style.flex).toBe('1 1 0px');
-        expect(status.style.maxWidth).toBe('340px');
+        expect(status.style.maxWidth).toBe('440px');
 
         enter('idle');
         const short = status.style.width;
@@ -3644,7 +3692,7 @@ describe('the strip does not move its controls', () => {
 
         expect(status.style.width).toBe(short);
         // and it is never taken out of the row, however little it has to say
-        expect(status.style.display).toBe('');
+        expect(status.style.display).toBe('flex');
     });
 });
 
@@ -3706,7 +3754,7 @@ describe('the folded-out status line', () => {
         expect(detail().textContent).not.toContain('Crimson Cheese');
         expect(status().title).toBe(`${status().textContent}\n${detail().textContent}`);
         // Downwards, never sideways: capped at the status line's own width
-        expect(detail().style.maxWidth).toBe('340px');
+        expect(detail().style.maxWidth).toBe('440px');
         expect(detail().style.whiteSpace).toBe('normal');
         expect(more().textContent).toBe('▴');
         expect(more().getAttribute('aria-expanded')).toBe('true');
@@ -3813,6 +3861,7 @@ describe('the status bar and its Retry button', () => {
         shortcuts.calls.at(-1).resolve();
         await vi.advanceTimersByTimeAsync(0);
         expect(bulkSell.state).toBe('awaiting_confirm');
+        waitOutHold();
     };
 
     beforeEach(() => {
@@ -4067,7 +4116,7 @@ describe('the status bar and its Retry button', () => {
             bulkSell.lockedSkipped = 12;
             bulkSell._prepareCurrent();
             expect(bulkSell.state).toBe('done');
-            expect(headline()).toBe('Done — 2 stacks processed');
+            expect(headline()).toBe('Done — 2 stacks handled');
             expect(detail()).toBe('12 locked items skipped.');
             wellFormed('done');
             bulkSell.lockedSkipped = 0;
@@ -4193,6 +4242,7 @@ describe('the status bar and its Retry button', () => {
             expect(gameClicks).toBe(0);
 
             // And the sale is still the player's one press
+            waitOutHold();
             part('main').click();
             vi.advanceTimersByTime(0);
             expect(gameClicks).toBe(1);
@@ -4393,6 +4443,7 @@ describe('the status bar and its Retry button', () => {
                 expect(headline()).toContain('was not sold: the game did not answer');
                 expect(part('main').textContent).toContain('Sell again');
 
+                vi.advanceTimersByTime(600);
                 part('main').click();
                 expect(bulkSell.index).toBe(0);
                 expect(navigations).toEqual([GOLEM, GOLEM]);
@@ -4616,7 +4667,8 @@ describe('the status bar and its Retry button', () => {
 
         test('on a wide screen it keeps its fixed width, and follows a resize either way', () => {
             const status = part('status');
-            expect(status.style.width).toBe('340px');
+            const line = part('line');
+            expect(line.style.width).toBe('440px');
             expect(status.style.whiteSpace).toBe('nowrap');
 
             window.innerWidth = 400;
@@ -4625,7 +4677,7 @@ describe('the status bar and its Retry button', () => {
 
             window.innerWidth = 1280;
             window.dispatchEvent(new Event('resize'));
-            expect(status.style.width).toBe('340px');
+            expect(line.style.width).toBe('440px');
             expect(status.style.whiteSpace).toBe('nowrap');
         });
 

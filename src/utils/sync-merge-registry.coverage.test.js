@@ -45,6 +45,7 @@ await import('./inventory-reservations.js');
 await import('./watchlist.js');
 await import('../features/market/listing-pins.js');
 await import('../features/market/trade-history.js');
+await import('../features/market/bulk-sell-choices.js');
 await import('../features/market/trade-ledger-store.js');
 await import('../features/market/estimated-listing-age.js');
 await import('../features/combat-stats/combat-session-history.js');
@@ -158,6 +159,9 @@ const corpus = [
     { store: 'guildHistory', key: `guildTrialAbilities_char_${CHAR}`, label: 'Guild trial ability session' },
     { store: 'guildHistory', key: 'guildTrialAbilityPlan_Some Guild', label: 'Guild trial ability plan' },
     { store: 'guildHistory', key: 'guildTrialAbilityPlan_default', label: 'Guild trial ability plan' },
+
+    // market/bulk-sell-choices.js — scoped only; the strip's other `bulkSell` settings keys stay unclaimed
+    { store: 'settings', key: `bulkSellChoices_${CHAR}`, label: 'Bulk Sell choices' },
 
     // market/trade-history.js
     { store: 'settings', key: 'tradeHistory', label: 'Personal trade prices' },

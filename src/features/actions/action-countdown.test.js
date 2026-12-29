@@ -238,7 +238,7 @@ describe('trusting the animation', () => {
         actionCountdown.initialize();
 
         const span = document.querySelector('[class*="ProgressBar_text"] span');
-        expect(span.textContent).toBe('4.3s / 8.5s');
+        expect(span.textContent).toBe('4s / 8.5s');
         expect(actionCountdown.totalTime).toBeCloseTo(8.51764572272224, 6);
     });
 
@@ -265,7 +265,7 @@ describe('trusting the animation', () => {
         actionCountdown._tick();
 
         const span = document.querySelector('[class*="ProgressBar_text"] span');
-        expect(span.textContent).toBe('23.0s / 28.0s');
+        expect(span.textContent).toBe('23s / 28.0s');
         expect(actionCountdown.totalTime).toBe(28);
     });
 
@@ -277,7 +277,7 @@ describe('trusting the animation', () => {
         actionCountdown._tick();
 
         const span = document.querySelector('[class*="ProgressBar_text"] span');
-        expect(span.textContent).toBe('23.0s / 28.0s');
+        expect(span.textContent).toBe('23s / 28.0s');
         expect(actionCountdown.cachedDuration).toBeNull();
     });
 
@@ -288,14 +288,14 @@ describe('trusting the animation', () => {
         expect(actionCountdown._durationTrusted(3)).toBe(false);
     });
 
-    // Our own readout is "3.2s / 8.5s"; re-parsing it took the time REMAINING
+    // Our own readout is "7s / 8.5s"; re-parsing it took the time REMAINING
     // for the total, and only `--duration` overwriting it hid the damage.
     test("our own composite readout is never mistaken for the game's total", () => {
         const textEl = mountAnimatedBar({ text: '28.0s', scaleX: 1, duration: 3 });
         actionCountdown.initialize();
         expect(actionCountdown.textTotalTime).toBe(28);
 
-        textEl.querySelector('span').textContent = '4.0s / 28.0s';
+        textEl.querySelector('span').textContent = '4s / 28.0s';
         actionCountdown._parseTotalTime();
         expect(actionCountdown.textTotalTime).toBe(28);
     });
@@ -341,7 +341,7 @@ describe('a total that legitimately changes', () => {
     test('a longer next action is followed, not frozen at the previous total', () => {
         const bar = mountChangeableBar({ text: '8.5s', scaleX: 0.5, duration: 8.5 });
         actionCountdown.initialize();
-        expect(bar.span.textContent).toBe('4.3s / 8.5s');
+        expect(bar.span.textContent).toBe('4s / 8.5s');
 
         // The action completes 80 ms into a tick period and the game renders
         // the next one, which is twenty seconds rather than eight and a half.
@@ -355,20 +355,20 @@ describe('a total that legitimately changes', () => {
 
         expect(actionCountdown.textTotalTime).toBe(20);
         // This fake fill stands still, so the clock may have moved the readout on since the read
-        expect(bar.span.textContent).toMatch(/^(20\.0|19\.9)s \/ 20\.0s$/);
+        expect(bar.span.textContent).toMatch(/^(20|19)s \/ 20\.0s$/);
     });
 
     test('a mid-action speed change is followed once the game reprints the bar', () => {
         const bar = mountChangeableBar({ text: '30.0s', scaleX: 0, duration: 30 });
         actionCountdown.initialize();
-        expect(bar.span.textContent).toBe('30.0s / 30.0s');
+        expect(bar.span.textContent).toBe('30s / 30.0s');
 
         // A drink lands: same action, half the time, and the game reprints
         bar.set({ text: '15.0s', scaleX: 0, duration: 15 });
         vi.advanceTimersByTime(100);
 
         expect(actionCountdown.textTotalTime).toBe(15);
-        expect(bar.span.textContent).toBe('15.0s / 15.0s');
+        expect(bar.span.textContent).toBe('15s / 15.0s');
     });
 });
 
@@ -411,7 +411,7 @@ describe('a bar printing progress rather than a total', () => {
         vi.advanceTimersByTime(100);
 
         expect(actionCountdown.textTotalTime).toBe(8.5);
-        expect(bar.span.textContent).toBe('4.3s / 8.5s');
+        expect(bar.span.textContent).toBe('4s / 8.5s');
     });
 });
 
@@ -491,7 +491,7 @@ describe('a skilling action followed by a labyrinth room', () => {
         const bar = mountChangeableBar({ text: '11.6s', scaleX: 0.5, duration: 11.6 });
         actionCountdown.initialize();
         handlers.actionCompleted();
-        expect(bar.span.textContent).toBe('5.8s / 11.6s');
+        expect(bar.span.textContent).toBe('5s / 11.6s');
 
         bar.set({ text: 'Automating...', scaleX: 1, duration: 0 });
         vi.advanceTimersByTime(100);
@@ -505,7 +505,7 @@ describe('a skilling action followed by a labyrinth room', () => {
         // The next skilling action prints a bare total again and is counted down as before
         bar.set({ text: '8.5s', scaleX: 0.5, duration: 8.5 });
         vi.advanceTimersByTime(100);
-        expect(bar.span.textContent).toBe('4.3s / 8.5s');
+        expect(bar.span.textContent).toBe('4s / 8.5s');
     });
 
     test('a readout the game redraws does not inherit the previous action total', () => {
