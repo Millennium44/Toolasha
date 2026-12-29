@@ -58,7 +58,7 @@ import storage from '../../core/storage.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
-import { isScrollItem } from '../inventory/treasure-tracker.js';
+import treasureTracker, { isScrollItem } from '../inventory/treasure-tracker.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { localDayId, dayStart } from './gold-sources.js';
 import { registerDayRowRetention, pruneDayRows, foldPulledDays } from './day-row-retention.js';
@@ -384,4 +384,13 @@ class ChestOpeningRecorder {
 }
 
 const chestOpeningRecorder = new ChestOpeningRecorder();
+
+// The tracker's expectations need the dates its ledger has none of. Handed over rather than imported by it, since
+// this module imports the tracker
+treasureTracker?.useOpeningRecord?.({
+    load: () => chestOpeningRecorder.load(),
+    fold: foldOpening,
+    dayId: localDayId,
+});
+
 export default chestOpeningRecorder;

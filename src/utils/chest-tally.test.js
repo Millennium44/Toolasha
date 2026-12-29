@@ -10,7 +10,9 @@ import {
     summariseTally,
     tallyTotals,
     sortSummary,
+    changedExpectation,
 } from './chest-tally.js';
+import { noteDropTables, chestChanges, ADDED_DROPS } from './chest-drop-changes.js';
 
 const CHEST = '/items/small_chest';
 const dropTable = [
@@ -578,5 +580,169 @@ describe('a reset made after a device with a fast clock reset the same chest', (
     test('deleting everything survives the next pull', () => {
         const reset = resetTally(ahead, undefined, 1_800_000);
         expect(mergeStoredTally(reset, ahead)[CHEST].opened).toBe(0);
+    });
+});
+
+const BOX = '/items/purdoras_box_skilling';
+const COMPASS = '/items/explorers_compass';
+const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+/** Day rows from `[day, boxes opened, compasses gained]` */
+const dayRecord = (rows) => ({
+    firstDay: rows[0]?.[0] ?? null,
+    days: Object.fromEntries(
+        rows.map(([d, count, got = 0]) => [d, { openings: { [BOX]: { count, gained: { [COMPASS]: got } } } }])
+    ),
+});
+const compassTable = (rate) => [
+    { itemHrid: '/items/coin', dropRate: 1, minCount: 1, maxCount: 1 },
+    ...(rate ? [{ itemHrid: COMPASS, dropRate: rate, minCount: 1, maxCount: 1 }] : []),
+];
+/** The expected compasses and whether the row is marked, as the panel would have them */
+function judged({ entry, rows, record = null, testServer = false, rate = 0.02 }) {
+    const changes = chestChanges(record, BOX, testServer)[COMPASS];
+    const info = changedExpectation(entry, BOX, COMPASS, rate, changes, rows && dayRecord(rows), dayOf);
+    const performance = chestPerformance(entry, compassTable(rate), () => 1, { [COMPASS]: info });
+    const item = performance.items.find((i) => i.itemHrid === COMPASS);
+    return { expected: item.changed?.expected === null ? null : item.expectedCount, marked: Boolean(item.changed) };
+}
+const box = (opened, compasses, extra = {}) => ({ opened, loot: { [COMPASS]: compasses }, ...extra });
+const BEFORE = ['2026-12-01', 100];
+const AFTER = ['2026-12-24', 675, 7];
+const at = (day) => Date.parse(`${day}T12:00:00Z`);
+const changed = (...list) => ({ chests: {}, changes: { [BOX]: { [COMPASS]: list } } });
+
+describe('a drop added or re-rated after the boxes were opened', () => {
+    test.each([
+        ['the reported box', { entry: box(6245, 7), rows: [BEFORE, AFTER] }, 13.5, true],
+        ['no day rows', { entry: box(6245, 7), rows: null }, null, true],
+        ['rows that begin after the change', { entry: box(6245, 7), rows: [['2026-12-25', 675, 7]] }, null, true],
+        [
+            'rows short of the lifetime loot',
+            { entry: box(6245, 7), rows: [BEFORE, ['2026-12-24', 675, 3]] },
+            null,
+            true,
+        ],
+        [
+            'reset after the change',
+            { entry: box(100, 2, { since: at('2026-12-26') }), rows: [BEFORE, AFTER] },
+            2,
+            false,
+        ],
+        [
+            'import-replace stamp on older counts',
+            { entry: box(6245, 7, { since: at('2026-12-26') }), rows: [BEFORE, AFTER] },
+            13.5,
+            true,
+        ],
+        ['more rows than opened', { entry: box(600, 7), rows: [BEFORE, AFTER] }, 12, false],
+        [
+            'the test server date',
+            { entry: box(6245, 7), rows: [BEFORE, ['2026-12-19', 200], AFTER], testServer: true },
+            17.5,
+            true,
+        ],
+        ['nothing opened', { entry: box(0, 0), rows: [BEFORE, AFTER] }, 0, false],
+        [
+            'a rate that doubled',
+            {
+                entry: box(6245, 70),
+                rows: [BEFORE, ['2027-01-10', 500, 69], ['2027-03-03', 675, 1]],
+                record: changed({ t: at('2027-03-03'), before: 0.01 }),
+                rate: 0.02,
+            },
+            // The built-in addition comes first: none owed before Dec 24, 0.01 until Mar 3, 0.02 since
+            500 * 0.01 + 675 * 0.02,
+            true,
+        ],
+    ])('%s', (name, input, expected, marked) => {
+        const got = judged(input);
+        if (expected === null) expect(got.expected).toBeNull();
+        else expect(got.expected).toBeCloseTo(expected, 9);
+        expect(got.marked).toBe(marked);
+    });
+
+    const RATED = '/items/rare';
+    const rated = (rate, changes) => {
+        const rows = dayRecord([BEFORE, ['2027-03-03', 500], ['2027-04-02', 175]]);
+        const info = changedExpectation(box(6245, 0), BOX, RATED, rate, changes, rows, dayOf);
+        return info.expected;
+    };
+
+    test.each([
+        ['a doubled rate', 0.02, [{ t: at('2027-03-03'), before: 0.01 }], 5570 * 0.01 + 675 * 0.02],
+        ['a removed item', 0, [{ t: at('2027-03-03'), before: 0.02 }], 5570 * 0.02],
+        [
+            'two changes to one item',
+            0.04,
+            [
+                { t: at('2027-03-03'), before: 0.01 },
+                { t: at('2027-04-02'), before: 0.02 },
+            ],
+            5570 * 0.01 + 500 * 0.02 + 175 * 0.04,
+        ],
+    ])('expected is summed over the periods: %s', (name, rate, changes, expected) => {
+        expect(rated(rate, changes)).toBeCloseTo(expected, 9);
+    });
+
+    test('a chest with no changed entry is figured exactly as before', () => {
+        const entry = box(6245, 7);
+        expect(chestChanges(null, CHEST, false)).toEqual({});
+        expect(chestPerformance(entry, compassTable(0.02), () => 1, {})).toStrictEqual(
+            chestPerformance(entry, compassTable(0.02), () => 1)
+        );
+    });
+});
+
+describe('noting drop table changes', () => {
+    const version = '2027-03-03T02:06:56.874059347Z';
+    const t = Date.parse('2027-03-03T02:06:56.874Z');
+    const first = noteDropTables(undefined, { [BOX]: compassTable(0.01) }, '2026-12-25T00:00:00Z', 0);
+    const note = (map, record = first) => noteDropTables(record, map, version, 0);
+
+    test('the first run stores the tables and notes nothing', () => {
+        expect(first.changes).toEqual({});
+        expect(first.chests[BOX][COMPASS]).toBe(0.01);
+    });
+
+    test.each([
+        [
+            'an added item',
+            { [BOX]: [...compassTable(0.01), { itemHrid: '/items/new', dropRate: 0.5, minCount: 1, maxCount: 1 }] },
+            '/items/new',
+            0,
+        ],
+        ['a changed rate', { [BOX]: compassTable(0.02) }, COMPASS, 0.01],
+        ['a removed item', { [BOX]: compassTable(0) }, COMPASS, 0.01],
+    ])('notes %s with the time of the data', (name, map, item, before) => {
+        expect(note(map).changes[BOX][item]).toEqual([{ t, before }]);
+    });
+
+    test('a new chest is stored with nothing noted', () => {
+        const next = note({ [BOX]: compassTable(0.01), [CHEST]: dropTable });
+        expect(next.chests[CHEST]).toBeDefined();
+        expect(next.changes).toEqual({});
+    });
+
+    test.each([
+        ['no tables', undefined, first],
+        ['an empty map', {}, first],
+        ['an empty chest table', { [BOX]: [] }, first],
+        ['a float written differently', { [BOX]: compassTable(0.01 + 1e-15) }, first],
+        ['a stored value that is not a record', { [BOX]: compassTable(0.02) }, 'garbled'],
+    ])('writes nothing for %s', (name, map, record) => {
+        expect(note(map, record)).toBeUndefined();
+    });
+
+    test('data older than the record is another tab running behind, and writes nothing', () => {
+        const newer = note({ [BOX]: compassTable(0.02) });
+        expect(noteDropTables(newer, { [BOX]: compassTable(0.01) }, '2026-12-25T00:00:00Z', 0)).toBeUndefined();
+    });
+
+    test('the built-in time wins over the same addition noticed, and later changes are kept', () => {
+        const record = changed({ t: at('2027-01-05'), before: 0 }, { t: at('2027-03-03'), before: 0.01 });
+        expect(chestChanges(record, BOX, false)[COMPASS]).toEqual([
+            { t: ADDED_DROPS[BOX][COMPASS].live, before: 0 },
+            { t: at('2027-03-03'), before: 0.01 },
+        ]);
     });
 });

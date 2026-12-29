@@ -58,6 +58,12 @@ const storageMock = vi.hoisted(() => {
             return true;
         },
         getAllKeys: async (store = 'settings') => Array.from(storeFor(store).keys()),
+        update: async (key, mutate, store = 'settings') => {
+            if (storageMock.unavailable) return null;
+            const next = mutate(structuredClone(storeFor(store).get(key)));
+            if (next !== undefined) storeFor(store).set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(storeFor(store).get(key)) };
+        },
     };
 });
 vi.mock('../../core/storage.js', () => ({ default: storageMock }));
@@ -2691,5 +2697,82 @@ describe('the folded header status line', () => {
         delete treasureTracker._waitForChestData;
         delete treasureTracker._refreshToggles;
         treasureTracker.contentEl = null;
+    });
+});
+
+describe('a drop added after most of the boxes were opened', () => {
+    const BOX = '/items/purdoras_box_skilling';
+    const COMPASS = '/items/explorers_compass';
+    const day = (t) => new Date(t).toISOString().slice(0, 10);
+    /** Stands in for the recorder: its rows, and its fold */
+    const recorder = (rows) => ({
+        load: async () => rows,
+        dayId: day,
+        fold: (row, chest, count, items) => {
+            const entry = (row.openings[chest] ??= { count: 0, gained: {} });
+            entry.count += count;
+            for (const item of items) entry.gained[item.itemHrid] = (entry.gained[item.itemHrid] || 0) + item.count;
+        },
+    });
+    const rows = () => [
+        { d: '2026-12-01', openings: {} },
+        { d: '2026-12-24', openings: { [BOX]: { count: 675, gained: { [COMPASS]: 7 } } } },
+    ];
+    const compassOf = () => treasureTracker._summary().rows.find((r) => r.chestHrid === BOX);
+
+    beforeEach(() => {
+        dm.dropTables[BOX] = [
+            { itemHrid: '/items/coin', dropRate: 1, minCount: 1, maxCount: 1 },
+            { itemHrid: COMPASS, dropRate: 0.02, minCount: 1, maxCount: 1 },
+        ];
+        treasureTracker.tally = { [BOX]: { opened: 6245, loot: { '/items/coin': 6245, [COMPASS]: 7 } } };
+    });
+
+    afterEach(() => {
+        treasureTracker.disable();
+        treasureTracker.openingSource = null;
+        treasureTracker.dropRecord = null;
+        dm.dropTables = {};
+        document.body.innerHTML = '';
+    });
+
+    test('the panel and the profit estimate judge it over the boxes opened since', async () => {
+        treasureTracker.openingSource = recorder(rows());
+        await treasureTracker._loadOpeningDays();
+
+        const row = compassOf();
+        expect(row.items.find((i) => i.itemHrid === COMPASS).expectedCount).toBeCloseTo(13.5, 9);
+        expect(treasureTracker.measuredReturn(BOX).ratio).toBe(row.ratio);
+        expect(row.ratio).toBeCloseTo((6245 + 7) / (6245 + 13.5), 9);
+    });
+
+    test('before the rows are read it is left out of both sides', () => {
+        expect(compassOf().ratio).toBe(1);
+    });
+
+    test('the popup counts the box it is showing, also one opened while the rows were being read', async () => {
+        let resolve;
+        const source = recorder(rows());
+        source.load = () => new Promise((done) => (resolve = done));
+        treasureTracker.openingSource = source;
+        const loading = treasureTracker._loadOpeningDays();
+        config.getSetting.mockImplementation((id) => id === 'treasureTracker_popup');
+        const open = () =>
+            treasureTracker._onLootOpened({
+                openedItem: { itemHrid: BOX, count: 1 },
+                gainedItems: [{ itemHrid: COMPASS, count: 1 }],
+            });
+
+        open();
+        resolve(rows());
+        await loading;
+        open();
+
+        const changedItem = () => compassOf().items.find((i) => i.itemHrid === COMPASS);
+        expect(changedItem().changed.since).toBe(677);
+        expect(treasureTracker.popup.textContent).toContain('All 6247 opened');
+        const hover = treasureTracker.popup.querySelectorAll('[data-role="expected-total"]')[1].title;
+        expect(hover).toContain('expected over the 677 opened since that day, not all 6,247');
+        config.getSetting.mockImplementation(() => false);
     });
 });

@@ -313,6 +313,66 @@ export function expectedLootPerChest(dropTable) {
 }
 
 /**
+ * Whether two expected counts are the same figure, allowing for a float written differently.
+ * @param {number} a
+ * @param {number} b
+ * @returns {boolean}
+ */
+export function sameExpected(a, b) {
+    return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/**
+ * What a whole run owed of one item whose expected count per chest has changed, period by period.
+ *
+ * The ledger has no dates, so the boxes opened in each period come from the per-day opening record. A change's
+ * whole local day belongs to the new period. The oldest period is whatever of `opened` the later ones leave.
+ *
+ * @param {Object} entry - `{ opened, loot }` for one chest
+ * @param {string} chestHrid - The chest
+ * @param {string} itemHrid - The item
+ * @param {number} perChestNow - Expected count per chest on the current table
+ * @param {Array<{t: number, before: number}>} changes - Oldest first: when, and the expected count per chest until then
+ * @param {{firstDay: string|null, days: Object}|null} record - Day rows by day id, or null when not loaded
+ * @param {(t: number) => string} dayOf - Local day id of a time
+ * @returns {Object|undefined} Undefined with nothing opened or no change. Else `{ changes, now, opened, since,
+ *   expected }`: `since` is what was opened from the first change's day on, and `expected` is null when the record
+ *   cannot say
+ */
+export function changedExpectation(entry, chestHrid, itemHrid, perChestNow, changes, record, dayOf) {
+    const opened = entry?.opened || 0;
+    if (!opened || !changes?.length) return undefined;
+    const info = { changes, now: perChestNow, opened, since: null, expected: null };
+    if (!record?.firstDay) return info;
+    const starts = changes.map((change) => dayOf(change.t));
+    if (record.firstDay > starts[0]) return info;
+
+    let remaining = opened;
+    let expected = 0;
+    let gained = 0;
+    const days = Object.entries(record.days);
+    for (let i = changes.length - 1; i >= 0; i--) {
+        let count = 0;
+        for (const [day, row] of days) {
+            if (day < starts[i] || (i + 1 < starts.length && day >= starts[i + 1])) continue;
+            const opening = row.openings?.[chestHrid];
+            count += opening?.count || 0;
+            gained += opening?.gained?.[itemHrid] || 0;
+        }
+        count = Math.min(Math.max(count, 0), remaining);
+        remaining -= count;
+        expected += count * (i + 1 < changes.length ? changes[i + 1].before : perChestNow);
+    }
+    // An item that did not exist before cannot have dropped before, so rows holding fewer of it than the lifetime
+    // loot are incomplete (another device, recording off)
+    if (changes[0].before === 0 && gained < (entry.loot?.[itemHrid] || 0)) return info;
+
+    info.since = opened - remaining;
+    info.expected = expected + remaining * changes[0].before;
+    return info;
+}
+
+/**
  * How one chest has treated you.
  *
  * Items are returned whether they dropped or not: a rare that never came up is
@@ -322,16 +382,20 @@ export function expectedLootPerChest(dropTable) {
  * @param {Object} entry - `{ opened, loot }` for one chest
  * @param {Array<Object>} dropTable - That chest's drop table
  * @param {Function} priceOf - `(itemHrid) => number|null`
+ * @param {Object} [changed] - `{ [itemHrid]: changedExpectation(...) }` for items whose table entry has changed
  * @returns {Object} `{ opened, actualValue, expectedValue, difference, ratio, items }`
- *   where `ratio` is null until something has been opened
+ *   where `ratio` is null until something has been opened. An item owed something other than the current table says
+ *   carries `changed`; with `changed.expected` null it is left out of both totals
  */
-export function chestPerformance(entry, dropTable, priceOf) {
+export function chestPerformance(entry, dropTable, priceOf, changed) {
     const opened = entry?.opened || 0;
     const loot = entry?.loot || {};
     const perChest = expectedLootPerChest(dropTable);
 
-    const hrids = new Set([...Object.keys(perChest), ...Object.keys(loot)]);
+    const hrids = new Set([...Object.keys(perChest), ...Object.keys(loot), ...Object.keys(changed || {})]);
     const items = [];
+    /** Expected on the current table alone, which orders the rows however much is known */
+    const fullOf = (itemHrid) => (perChest[itemHrid] || 0) * opened;
     let actualValue = 0;
     let expectedValue = 0;
 
@@ -345,9 +409,14 @@ export function chestPerformance(entry, dropTable, priceOf) {
         const priced = price > 0;
 
         const actualCount = loot[itemHrid] || 0;
-        const expectedCount = (perChest[itemHrid] || 0) * opened;
+        const info = changed?.[itemHrid];
+        const differs = info && (info.expected === null || !sameExpected(info.expected, fullOf(itemHrid)));
+        // Removed from the table, never dropped and owed nothing: no row
+        if (!differs && !(itemHrid in perChest) && !(itemHrid in loot)) continue;
+        const leftOut = differs && info.expected === null;
+        const expectedCount = differs ? (info.expected ?? 0) : fullOf(itemHrid);
 
-        if (priced) {
+        if (priced && !leftOut) {
             actualValue += actualCount * price;
             expectedValue += expectedCount * price;
         }
@@ -358,7 +427,8 @@ export function chestPerformance(entry, dropTable, priceOf) {
             expectedCount,
             unpriced: !priced,
             actualValue: priced ? actualCount * price : 0,
-            expectedValue: priced ? expectedCount * price : 0,
+            expectedValue: priced && !leftOut ? expectedCount * price : 0,
+            ...(differs ? { changed: info } : {}),
         });
     }
 
@@ -375,7 +445,7 @@ export function chestPerformance(entry, dropTable, priceOf) {
     // An item that dropped but is not in the table is owed nothing and goes
     // last; the hrid tie-break is only there so that group has a fixed order
     // rather than the map's.
-    items.sort((a, b) => b.expectedCount - a.expectedCount || a.itemHrid.localeCompare(b.itemHrid));
+    items.sort((a, b) => fullOf(b.itemHrid) - fullOf(a.itemHrid) || a.itemHrid.localeCompare(b.itemHrid));
 
     return {
         opened,
@@ -398,17 +468,16 @@ export function chestPerformance(entry, dropTable, priceOf) {
  * @param {Object} entry - `{ opened, loot, last }` for one chest
  * @param {Array<Object>} dropTable - That chest's drop table
  * @param {Function} priceOf - `(itemHrid) => number|null`
+ * @param {Object} [changed] - As for `chestPerformance`; the last opening is judged on the current table
  * @returns {Object} `{ last, total, perChestValue, items }` where each item carries
  *   its last, total and expected figures together
  */
-export function chestBreakdown(entry, dropTable, priceOf) {
-    const total = chestPerformance(entry, dropTable, priceOf);
+export function chestBreakdown(entry, dropTable, priceOf, changed) {
+    const total = chestPerformance(entry, dropTable, priceOf, changed);
     const last = chestPerformance(entry?.last, dropTable, priceOf);
     const perChest = expectedLootPerChest(dropTable);
 
     const lastByItem = new Map(last.items.map((item) => [item.itemHrid, item]));
-    const opened = entry?.opened || 0;
-
     const items = total.items.map((item) => {
         const price = priceOf(item.itemHrid) || 0;
         const perOne = perChest[item.itemHrid] || 0;
@@ -428,8 +497,9 @@ export function chestBreakdown(entry, dropTable, priceOf) {
             totalRatio: item.expectedValue > 0 ? item.actualValue / item.expectedValue : null,
             expectedPerChest: perOne,
             expectedPerChestValue: perOne * price,
-            expectedTotal: perOne * opened,
+            expectedTotal: item.expectedCount,
             expectedTotalValue: item.expectedValue,
+            ...(item.changed ? { changed: item.changed } : {}),
         };
     });
 
@@ -459,17 +529,18 @@ export function chestBreakdown(entry, dropTable, priceOf) {
  * @param {Function} priceOf - `(itemHrid) => number|null`
  * @param {Function} [chosenZero] - `(itemHrid) => boolean`, an item a setting counts as nothing: not a missing
  *   price
+ * @param {Function} [changedOf] - `(chestHrid) => changed|undefined`, as for `chestPerformance`
  * @returns {Array<Object>} Performances, each with `chestHrid`, `perChestValue` and `perChestMinimum` (a drop
  *   has no price, so the per-chest figure is a floor)
  */
-export function summariseTally(tally, dropTables, priceOf, chosenZero = () => false) {
+export function summariseTally(tally, dropTables, priceOf, chosenZero = () => false, changedOf = () => undefined) {
     // Every chest the game knows about, plus anything in the tally that the game
     // has since stopped listing — history should not vanish on a game update
     const chestHrids = new Set([...Object.keys(dropTables || {}), ...Object.keys(tally || {})]);
 
     const rows = [...chestHrids].map((chestHrid) => {
         const dropTable = dropTables?.[chestHrid];
-        const performance = chestPerformance((tally || {})[chestHrid], dropTable, priceOf);
+        const performance = chestPerformance((tally || {})[chestHrid], dropTable, priceOf, changedOf(chestHrid));
         const perChest = expectedLootPerChest(dropTable);
         const perChestValue = Object.entries(perChest).reduce(
             (sum, [itemHrid, count]) => sum + count * (priceOf(itemHrid) || 0),
