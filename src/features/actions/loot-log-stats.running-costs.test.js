@@ -400,6 +400,20 @@ describe('food and drinks of a fight', () => {
     });
 });
 
+describe('a run that dropped nothing', () => {
+    test('shows what its food cost', async () => {
+        game.sessions = [fight()];
+        const row = await draw(fly({ drops: {} }));
+        expect(row.textContent).toContain('Total Value: —');
+        expect(totalLine(row).textContent).toBe(`Profit: -${short(FOOD_BID)}/-${short(FOOD_ASK)}`);
+    });
+
+    test('is left as it was when nothing is known to have been spent', async () => {
+        const row = await draw(fly({ drops: {} }));
+        expect(row.querySelector('.mwi-loot-log-value').textContent).toBe('Total Value: —');
+    });
+});
+
 describe('dungeon entry keys', () => {
     const den = (chests, extra = {}) =>
         fly({

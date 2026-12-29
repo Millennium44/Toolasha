@@ -2000,6 +2000,21 @@ class LootLogStats {
     }
 
     /**
+     * The "Profit" line of one run, under its total value.
+     * @param {Object} logData - Log entry
+     * @param {Object} profit - From `takeRunningCosts`
+     * @returns {HTMLElement}
+     */
+    buildProfitLine(logData, profit) {
+        const line = document.createElement('div');
+        const shown = shownProfit(profit);
+        line.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(...shown.colorBy)};`;
+        line.textContent = `Profit: ${shown.text}`;
+        line.title = [shown.title, ...alchemyNotes(logData, profit), ...runningCostNotes(profit.running)].join(' ');
+        return line;
+    }
+
+    /**
      * Inject expandable total value into second div
      * @param {HTMLElement} secondDiv - Second div element
      * @param {Object} logData - Log data object
@@ -2025,10 +2040,18 @@ class LootLogStats {
         const header = document.createElement('span');
         header.style.cssText = `color: ${config.COLOR_GOLD}; font-weight: bold;`;
 
+        // Profit line (revenue after tax minus what the run used)
+        const base = this.calculateProfit(logData);
+        const profit = base && this.takeRunningCosts(logData, base);
+
         // A flagged zero is a minimum of nothing real, which is not the same as no data
         if (askTotal === 0 && bidTotal === 0 && !minimum) {
             header.textContent = 'Total Value: —';
             wrapper.appendChild(header);
+            // A run that dropped nothing still spent what it spent, priced or not
+            if (profit && (profit.askCost || profit.bidCost || profit.unpricedAsk || profit.unpricedBid)) {
+                wrapper.appendChild(this.buildProfitLine(logData, profit));
+            }
             secondDiv.appendChild(wrapper);
             return;
         }
@@ -2037,10 +2060,6 @@ class LootLogStats {
         if (totalMark.title) header.title = totalMark.title;
         header.style.cursor = 'pointer';
         wrapper.appendChild(header);
-
-        // Profit line (revenue after tax minus what the run used)
-        const base = this.calculateProfit(logData);
-        const profit = base && this.takeRunningCosts(logData, base);
 
         // A copy affordance for this one session — the same figures the panel shows, as text
         // that pastes straight into a chat message rather than a screenshot.
@@ -2069,18 +2088,7 @@ class LootLogStats {
             this.shareLootLogToChat(logData, profit, chatButton);
         });
         wrapper.appendChild(chatButton);
-        if (profit) {
-            const profitLine = document.createElement('div');
-            const shown = shownProfit(profit);
-            profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(...shown.colorBy)};`;
-            profitLine.textContent = `Profit: ${shown.text}`;
-            profitLine.title = [
-                shown.title,
-                ...alchemyNotes(logData, profit),
-                ...runningCostNotes(profit.running),
-            ].join(' ');
-            wrapper.appendChild(profitLine);
-        }
+        if (profit) wrapper.appendChild(this.buildProfitLine(logData, profit));
 
         // Actual-vs-expected line — only available for actions with a static drop table
         // (gathering); combat and production have no comparable per-action baseline here.

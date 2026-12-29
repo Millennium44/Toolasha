@@ -196,6 +196,18 @@ describe('transmute', () => {
         expect(hourly(row).textContent).toContain(`-${(((1000 + 200) * 30) / 1000).toFixed(1)}K`);
     });
 
+    test('a run that dropped nothing draws its loss under total value', () => {
+        const row = drawNative(transmute({ actionCount: 1, drops: {} }));
+        const value = row.querySelector('.mwi-loot-log-value');
+        expect(value.textContent).toContain('Total Value: —');
+        // One bash, one catalyst-free failure and the fee: patient buys at the bid, instant at the ask
+        const total = [...value.children].find((el) => el.textContent.startsWith('Profit: '));
+        expect(total.textContent).toBe(
+            `Profit: -${formatLargeNumber(900 + 200, 1)}/-${formatLargeNumber(1000 + 200, 1)}`
+        );
+        expect(total.title).toContain('After market tax and what was used.');
+    });
+
     test('a catalyst that also drops is revenue and only the successes are spent', () => {
         game.items['/items/bash'].alchemyDetail.transmuteDropTable.push({ itemHrid: CAT, minCount: 1, maxCount: 1 });
         const [ask] = profitOf(transmute({ drops: { [`${CAT}::0`]: 3 } }));
