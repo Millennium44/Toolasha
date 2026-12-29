@@ -222,6 +222,17 @@ function withRunningCosts(profit, costs) {
 }
 
 /**
+ * A fight lost before its first completed battle still ate its food. Its entry counts 0 actions, which the profit
+ * reads as nothing to price; a fight names no inputs, so one action prices the same nothing without the refusal.
+ * @param {Object} logData - Log entry
+ * @returns {Object} The entry itself, or that copy
+ */
+function startedRun(logData) {
+    const unfinished = logData?.actionHrid?.startsWith(COMBAT_PREFIX) && !logData.actionCount;
+    return unfinished ? { ...logData, actionCount: 1 } : logData;
+}
+
+/**
  * One added cost as the hover states it. Patient buys on the bid and instant on the ask; a single figure when
  * the two read the same, or when the player's price settings show only one.
  * @param {number} ask - The amount bought at the ask
@@ -264,6 +275,8 @@ function runningCostNotes(costs) {
         notes.push(`Food and drinks (estimated from ${from}): ${food}.`);
     } else if (food) {
         notes.push(`Food and drinks: ${food}.`);
+    } else if (fight) {
+        notes.push('This fight used no food or drinks.');
     }
 
     const keys = total('keys');
@@ -2043,7 +2056,7 @@ class LootLogStats {
         header.style.cssText = `color: ${config.COLOR_GOLD}; font-weight: bold;`;
 
         // Profit line (revenue after tax minus what the run used)
-        const base = this.calculateProfit(logData);
+        const base = this.calculateProfit(startedRun(logData));
         const profit = base && this.takeRunningCosts(logData, base);
 
         // A flagged zero is a minimum of nothing real, which is not the same as no data
@@ -2614,7 +2627,8 @@ class LootLogStats {
 
     /**
      * One titled block of cost rows in the breakdown. A line marked `estimated` leads with `~`, and a negative
-     * total is money saved.
+     * total is money saved. Each pair reads patient/instant, as the drops and the profit do: a patient buy fills on
+     * the bid, so the columns add up straight down.
      * @param {HTMLElement} container - The breakdown
      * @param {string} title - The block's heading
      * @param {Array<Object>} [lines] - [{hrid, name, count, askTotal, bidTotal, estimated}]
@@ -2631,6 +2645,7 @@ class LootLogStats {
             font-size: 0.9em;
         `;
         divider.textContent = title;
+        divider.title = 'Bought with your own buy orders / bought from sellers right away';
         container.appendChild(divider);
 
         for (const line of lines) {
@@ -2659,7 +2674,9 @@ class LootLogStats {
 
             if (line.count !== null) {
                 const qtySpan = document.createElement('span');
-                qtySpan.textContent = `×${numberFormatter(Math.round(line.count * 10) / 10)}`;
+                // A short run drinks a fraction of a tea, which must not read as none
+                const digits = Number.isInteger(line.count) || line.count >= 100 ? 0 : line.count < 1 ? 2 : 1;
+                qtySpan.textContent = `×${numberFormatter(line.count, digits)}`;
                 qtySpan.style.cssText = 'color: #aaa; flex-shrink: 0;';
                 row.appendChild(qtySpan);
             }
@@ -2673,7 +2690,7 @@ class LootLogStats {
             const costSpan = document.createElement('span');
             costSpan.style.cssText = `color: ${saved ? config.COLOR_PROFIT : config.COLOR_LOSS}; flex-shrink: 0; text-align: right;`;
             if (line.askTotal || line.bidTotal) {
-                costSpan.textContent = `${sign}${formatLargeNumber(Math.abs(line.askTotal), 1)}/${sign}${formatLargeNumber(Math.abs(line.bidTotal), 1)}`;
+                costSpan.textContent = `${sign}${formatLargeNumber(Math.abs(line.bidTotal), 1)}/${sign}${formatLargeNumber(Math.abs(line.askTotal), 1)}`;
             } else {
                 costSpan.textContent = '—';
             }
@@ -2890,8 +2907,12 @@ class LootLogStats {
     buildHourlyProfit(logData, duration) {
         const line = document.createElement('div');
         line.className = 'mwi-loot-log-hour-profit';
-        const base = this.profitOrReason(logData);
-        const profit = base && !base.unknown ? this.takeRunningCosts(logData, base) : base;
+        const base = this.profitOrReason(startedRun(logData));
+        let profit = base && !base.unknown ? this.takeRunningCosts(logData, base) : base;
+        // A fight with nothing finished and no record of its food has no figure, rather than a profit of 0
+        if (!logData.actionCount && ['none', 'thin'].includes(profit?.running?.usage.fight?.state)) {
+            profit = { unknown: runningCostNotes(profit.running)[0] };
+        }
 
         if (!profit || profit.unknown || !(duration > 0)) {
             line.textContent = 'Hourly Profit: —';

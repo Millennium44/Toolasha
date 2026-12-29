@@ -262,7 +262,7 @@ describe('food and drinks of a fight', () => {
         expect(hourly(row).title).toContain(note);
         const value = row.querySelector('.mwi-loot-log-value').textContent;
         expect(value).toContain('Running costs');
-        expect(value).toContain(`Donut×100−${short(50000)}/−${short(40000)}`);
+        expect(value).toContain(`Donut×100−${short(40000)}/−${short(50000)}`);
     });
 
     test('your price settings shows one amount, on the buy side', async () => {
@@ -401,6 +401,26 @@ describe('food and drinks of a fight', () => {
 });
 
 describe('a run that dropped nothing', () => {
+    test('a fight lost before its first finished battle shows the food it cost', async () => {
+        game.sessions = [fight()];
+        const row = await draw(fly({ drops: {}, actionCount: 0 }));
+        expect(totalLine(row).textContent).toBe(`Profit: -${short(FOOD_BID)}/-${short(FOOD_ASK)}`);
+        expect(hourly(row).textContent).not.toContain('—');
+    });
+
+    test('one that used nothing either says so and shows no profit line', async () => {
+        game.sessions = [fight({}, [])];
+        const row = await draw(fly({ drops: {}, actionCount: 0 }));
+        expect(totalLine(row)).toBeUndefined();
+        expect(hourly(row).title).toContain('This fight used no food or drinks.');
+    });
+
+    test('one nobody recorded has no hourly figure, rather than 0', async () => {
+        const row = await draw(fly({ drops: {}, actionCount: 0 }));
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
+        expect(hourly(row).title).toBe('Food and drinks are not counted: no record of this fight.');
+    });
+
     test('shows what its food cost', async () => {
         game.sessions = [fight()];
         const row = await draw(fly({ drops: {} }));
@@ -493,6 +513,13 @@ describe('teas and Artisan', () => {
         expect(row.textContent).toContain('~Tea A×2');
     });
 
+    test('part of a tea reads as that part, not as none', async () => {
+        game.drinks = [{ itemHrid: '/items/tea_a' }];
+        const row = await draw({ ...forage(), totalActiveMillis: 84 * 1000 });
+        expect(row.textContent).toContain('~Tea A×0.28');
+        expect((await draw({ ...forage(), totalActiveMillis: 330 * 1000 })).textContent).toContain('~Tea A×1.1');
+    });
+
     test('drink concentration drinks them faster', async () => {
         game.drinks = [{ itemHrid: '/items/tea_a' }];
         game.equipment = new Map([['/item_locations/pouch', { itemHrid: '/items/pouch', enhancementLevel: 0 }]]);
@@ -508,7 +535,7 @@ describe('teas and Artisan', () => {
         expect(totalLine(row).title).toContain(
             `Artisan savings added back (estimated from your loadout): ${short(8000)} patient, ${short(10000)} instant.`
         );
-        expect(row.textContent).toContain(`~Artisan savings+${short(10000)}/+${short(8000)}`);
+        expect(row.textContent).toContain(`~Artisan savings+${short(8000)}/+${short(10000)}`);
         expect(row.textContent).toContain('Leaf×1,000');
     });
 
