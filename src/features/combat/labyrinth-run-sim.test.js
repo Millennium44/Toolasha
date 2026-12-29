@@ -524,21 +524,23 @@ describe('a setup that would need a guess is refused', () => {
 
 describe('compareRuns', () => {
     const wall = { setup: SETUP, table: WALL, settings: { ...SETTINGS, skipLevels: WALL_SKIP }, runs: 40, seed: 11 };
+    // As few runs as are judged, and no beacons to plan, which half the time went on
+    const quick = { runs: 30, setup: { ...SETUP, supplies: { torch: 150, shroud: 6, beacon: 0 } } };
 
     test('a change that changes nothing has no difference, and none is clear', async () => {
-        const { base, rows, stopped } = await compareRuns(wall, [{ label: 'same', settings: { ...wall.settings } }]);
+        const { base, rows, stopped } = await compareRuns({ ...wall, ...quick }, [
+            { label: 'same', settings: { ...wall.settings } },
+        ]);
         expect(stopped).toBe(false);
         expect(rows[0].result.outcomes).toEqual(base.outcomes);
         for (const gap of Object.values(rows[0].differences)) {
             expect(gap).toEqual({ mean: 0, low: 0, high: 0, clear: false });
         }
-        expect(rows[0]).toMatchObject({ label: 'same', pairs: 40, cutShare: 0, judged: true });
+        expect(rows[0]).toMatchObject({ label: 'same', pairs: 30, cutShare: 0, judged: true });
     });
 
     test('a real change is clear, on the same floors, and each figure is judged by itself', async () => {
-        // As few runs as are judged, and no beacons to plan, which half the time went on
-        const runs = 30;
-        const setup = { ...SETUP, supplies: { torch: 150, shroud: 6, beacon: 0 } };
+        const { runs, setup } = quick;
         const { base, rows } = await compareRuns({ ...wall, setup, runs }, [
             { label: 'more shrouds', setup: { ...setup, supplies: { ...setup.supplies, shroud: 20 } } },
             { label: 'dearer', setup: { ...setup, prices: { ...setup.prices, crates: 5000 } } },
@@ -572,7 +574,7 @@ describe('compareRuns', () => {
 
     test('a change less is known about is not called worse', async () => {
         const table = tableOf((level, subject) => (subject === IMP ? null : 1));
-        const free = { ...wall, table: SURE, settings: SETTINGS };
+        const free = { ...wall, ...quick, table: SURE, settings: SETTINGS };
         const { rows } = await compareRuns(free, [{ label: 'no loadout', table }]);
         expect(rows[0]).toMatchObject({ pairs: 0, cutShare: 1, judged: false });
         expect(rows[0].differences.depth).toEqual({ mean: null, low: null, high: null, clear: false });

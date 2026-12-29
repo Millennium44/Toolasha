@@ -97,6 +97,15 @@ const { contentHash } = await import('./sync-payload.js');
 const { isPartFileName } = await import('./sync-layout.js');
 const { default: syncManager } = await import('./sync-manager.js');
 
+// The real key derivation at a thousandth of its rounds, which took 14 of this file's 17 seconds. A share and not one
+// fixed number, so two keys made with different round counts still differ
+for (const name of ['deriveKey', 'deriveBits']) {
+    const { subtle } = globalThis.crypto;
+    const real = subtle[name].bind(subtle);
+    subtle[name] = (how, ...rest) =>
+        real(how.name === 'PBKDF2' ? { ...how, iterations: Math.ceil(how.iterations / 1000) } : how, ...rest);
+}
+
 const GIST = 'g1';
 const RAW_HOST = 'https://gist.githubusercontent.com/someone/g1/raw';
 let gist;
