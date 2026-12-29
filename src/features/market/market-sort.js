@@ -1314,8 +1314,17 @@ class MarketSort {
             on: onCatalyst,
             boundOf: (result) => boundResultHour(result),
         });
-        const answer = (kept, result, backing) => ({
-            figure: kept,
+        // On another catalyst the figure is that run's, so comparisons and lookups read what the tile shows
+        const kept = (from, result) => {
+            if (!result.instead) return from;
+            const data = result.pick.plain ?? result.pick;
+            const { profitPerHour, profitPerAction = profitPerHour / data.actionsPerHour } = data;
+            const catalyst = data.winningCatalystHrid || null;
+            const moved = { ...from, data, plain: from.plain && data, catalyst, profitPerHour, profitPerAction };
+            return result.pick.plan ? this.withRetransmute(moved) : moved;
+        };
+        const answer = (from, result, backing) => ({
+            figure: kept(from, result),
             profit: result.bound.perHour,
             supply: result.bound.supply,
             swapped: result.instead

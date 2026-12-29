@@ -469,6 +469,27 @@ describe('hourly figures held to what the market trades', () => {
         expect(badge(container, 'book').title).toContain('No catalyst used');
     });
 
+    test('a transmute left without its catalyst is compared on that run, not on the one it cannot make', async () => {
+        const catalyst = item('catalyst_of_transmutation');
+        // On its catalyst it would earn about 500K from buyers, without one it loses to them
+        sells('book', 1_000_000, {
+            bid: 500_000,
+            winningCatalystHrid: catalyst,
+            catalystCost: { itemHrid: catalyst, price: 10, costPerHour: 1000 },
+        });
+        game.onCatalyst[`${item('book')}|null`] = result('book', 50_000);
+        game.volumes[catalyst] = 0.96;
+        game.measured.set(catalyst, { itemHrid: catalyst, unitsPerDay: 0.96, known: true });
+        game.asks[item('gold')] = 100_000;
+        game.bids[item('gold')] = 100_000;
+        game.answers[item('book')].coinify = result('book', 100_000, { out: 'gold', actionType: 'coinify' });
+
+        const container = await sort(['book']);
+        expect(badge(container, 'book').textContent).toContain('+100.0K');
+        expect(badge(container, 'book').title).toContain('coinify');
+        expect(badge(container, 'book').style.color).not.toBe(GRAY);
+    });
+
     test('retransmuting the market leaves no better than selling is dropped', async () => {
         sells('book', 500_000);
         game.asks[item('final')] = 7100;
