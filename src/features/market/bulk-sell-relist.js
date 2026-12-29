@@ -153,7 +153,7 @@ export class CanceledUnits {
         this._entries = new Map();
         /** Every listing seen to end, for rows a book still carries */
         this._ended = new Set();
-        /** Every sell listing on the market when last looked, with the units it offered */
+        /** Every sell listing on the market when last looked, with the units it offered and its item */
         this._live = new Map();
     }
 
@@ -181,27 +181,39 @@ export class CanceledUnits {
      * ended, and its row in an older book is not another seller's.
      * @param {Array<Object>} listings - Every listing the character has now
      * @param {Array<Object>} [rows] - Rows the game just sent, some of which the list no longer has
+     * @returns {Array<{itemHrid: string, level: number}>} The item of each listing that ended or sold in part since
+     *   last looked: an order book from before that is no longer the market's
      */
     follow(listings, rows = []) {
+        const moved = rows.filter(
+            (row) => row?.isSell && (this.shrank(row) || (row.status !== ACTIVE && !this.ended(row.id)))
+        );
         const live = new Map();
         for (const row of [...rows, ...(listings || [])]) {
             if (!row?.isSell) continue;
             const id = String(row.id);
-            if (row.status === ACTIVE && openUnits(row) > 0) live.set(id, openUnits(row));
-            else {
+            if (row.status === ACTIVE && openUnits(row) > 0) {
+                if (this.shrank(row)) moved.push(row);
+                live.set(id, { units: openUnits(row), itemHrid: row.itemHrid, enhancementLevel: row.enhancementLevel });
+            } else {
                 live.delete(id);
                 this._ended.add(id);
             }
         }
         // Gone with no row to say so, as after a reconnect
-        for (const id of this._live.keys()) if (!live.has(id)) this._ended.add(id);
+        for (const [id, row] of this._live) {
+            if (live.has(id)) continue;
+            this._ended.add(id);
+            moved.push(row);
+        }
         for (const id of live.keys()) this._ended.delete(id);
         this._live = live;
+        return moved.map(({ itemHrid, enhancementLevel }) => ({ itemHrid, level: enhancementLevel || 0 }));
     }
 
     /** Whether a row says fewer units are on offer than when last looked: somebody bought, or it has ended */
     shrank(row) {
-        const before = this._live.get(String(row?.id));
+        const before = this._live.get(String(row?.id))?.units;
         return before !== undefined && (row.status !== ACTIVE || openUnits(row) < before);
     }
 

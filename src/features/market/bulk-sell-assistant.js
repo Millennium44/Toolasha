@@ -731,6 +731,8 @@ class BulkSellAssistant {
         this._canceled = new CanceledUnits((itemHrid, level) => this._bagCount(itemHrid, level));
         /** Whether a listing of the step's item ended, or sold in part, since the order book in hand was sent */
         this._bookStale = false;
+        /** When a sell listing of the player's last ended or sold in part, by `holdKey`: no older book is a price */
+        this._listingMovedAt = new Map();
         /** When the order book of the step in hand came in */
         this._bookAt = 0;
         /** Whether that book is one from before the step (see `_onNoBook`) */
@@ -4237,17 +4239,28 @@ class BulkSellAssistant {
 
     /**
      * The game sent no book for the step. With the item's page open already it may not, so the last one it sent for
-     * the item serves while it is recent; an older one is asked for again, by a press and once a step.
+     * the item serves while it is recent; an older one is asked for again, by a press and once a step. One from before
+     * a listing of the player's own ended never serves: its lowest offer can be the very one that is gone.
      */
     _onNoBook() {
         const sent = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
         const at = dataManager.getLastOrderBooksAt?.() || 0;
-        const recent = Date.now() - at <= REUSED_BOOK_MAX_AGE_MS;
-        if (sent?.itemHrid !== this.current.itemHrid || (!recent && this.current.askedAgain)) {
+        this._followListings();
+        const { itemHrid, enhancementLevel } = this.current;
+        const outdated = at <= (this._listingMovedAt.get(holdKey(itemHrid, enhancementLevel || 0)) ?? -1);
+        const recent = !outdated && Date.now() - at <= REUSED_BOOK_MAX_AGE_MS;
+        if (sent?.itemHrid !== itemHrid || (!recent && !outdated && this.current.askedAgain)) {
             this._skip('no market data');
             return;
         }
         this.bookTimeout = null;
+        // Nor does a choice pressed while the prices are asked for go by it
+        this._bookStale = !recent;
+        if (outdated) {
+            const note = 'the prices could not be refreshed: the game sent none; press again, or Skip';
+            this._enterRelist({ phase: 'price', note }, this._latestBook(), null);
+            return;
+        }
         this._bookAt = at;
         this._bookReused = true;
         if (recent) this._decideAndOpen(this._latestBook());
@@ -4500,7 +4513,10 @@ class BulkSellAssistant {
 
     /** Take in which of the player's listings are still on the market */
     _followListings(rows = []) {
-        if (!dataManager.isCharacterSwitching) this._canceled.follow(dataManager.getMarketListings?.(), rows);
+        if (dataManager.isCharacterSwitching) return;
+        for (const { itemHrid, level } of this._canceled.follow(dataManager.getMarketListings?.(), rows)) {
+            this._listingMovedAt.set(holdKey(itemHrid, level), Date.now());
+        }
     }
 
     /** Units of canceled listings of the step's item that are not posted again, by what became of them */
@@ -5161,6 +5177,7 @@ class BulkSellAssistant {
     _tellCanceled() {
         const lines = this._canceled.lines({ named: true });
         this._canceled.clear();
+        this._listingMovedAt.clear();
         this._bookStale = false;
         if (!lines.length) return;
         const whose = dataManager.isCharacterSwitching ? ' (on the character you left)' : '';

@@ -1588,6 +1588,67 @@ describe('a market page already open on the item, whose book the game does not s
         expect(headline()).toContain('no market data');
     });
 
+    test('is never priced from a book older than the end of one’s own listing', async () => {
+        await open();
+        world.lastBooksAt = Date.now() - 1000;
+        await cancelOld(115);
+        await wait(2000);
+        expect(label()).toBe('▶ Check price');
+        // The page is open already and the game sends nothing, however often it is asked
+        for (let asked = 0; asked < 3; asked++) {
+            await press('main');
+            await wait(3000);
+            expect(form()).toBeNull();
+            expect(label()).toBe('▶ Check price');
+            expect(detail()).toContain('The prices could not be refreshed');
+            expect(detail()).toContain('55 from the old listing are in your inventory.');
+        }
+        expect(world.navigations).toBe(4);
+        await press('main');
+        sendBook([[126000, 5]]);
+        await wait();
+        expect(headline()).toContain('List 115× Cheese @ 126.0K');
+    });
+
+    test('is not priced from it either once a choice is pressed there', async () => {
+        await open();
+        world.lastBooksAt = Date.now() - 1000;
+        await cancelOld(115);
+        await wait(2000);
+        await press('main');
+        await wait(3000);
+        await press('choice-list');
+        await wait();
+        expect(form()).toBeNull();
+        expect(label()).toBe('▶ Check price');
+    });
+
+    test('is not used where one’s own listing sold in part or was gone after a reconnect since', async () => {
+        await open([[132000, 55, 1]]);
+        world.lastBooksAt = Date.now();
+        await press('stop');
+        await listings(mine({ filledQuantity: 5 }));
+        await wait();
+        await start();
+        expect(label()).toBe('▶ Check price');
+        expect(detail()).toContain('could not be refreshed');
+        await press('stop');
+        world.lastBooksAt = Date.now();
+        game.listings = [];
+        await start();
+        expect(label()).toBe('▶ Check price');
+    });
+
+    test('is used where only a listing of another item or level ended', async () => {
+        game.listings = [mine(), mine({ id: 2, enhancementLevel: 3 }), mine({ id: 3, itemHrid: MILK })];
+        await open([[132000, 55, 1]]);
+        world.lastBooksAt = Date.now();
+        await press('stop');
+        await listings(canceled({ id: 2, enhancementLevel: 3 }), canceled({ id: 3, itemHrid: MILK }));
+        await start();
+        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+    });
+
     test('is asked for again in the next run too', async () => {
         pageOpen(UNDERCUT);
         await start();
