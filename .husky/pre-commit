@@ -1,3 +1,4 @@
 node scripts/check-version-bump.js
 node scripts/check-root-files.js
-npx lint-staged
+# Its few related tests skip the line of heavy jobs (scripts/heavy-queue.mjs): a commit that waits there can be killed
+TOOLLENNIUM_HEAVY_TURN=pre-commit npx lint-staged

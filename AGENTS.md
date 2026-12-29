@@ -29,6 +29,7 @@ npm test -- -t "numberFormatter"
 ```
 
 **Pre-commit hooks:** ESLint + Prettier + tests related to the staged files run on commit (no builds; `scripts/gates.sh` and CI build).
+These tests do not wait in the line of heavy jobs (below), so a commit never hangs behind another chat's build.
 **Manual testing:** Install `dist/Toolasha-dev.user.js` in Tampermonkey and open <https://test.milkywayidle.com/game>.
 
 ### Committing a multi-line message
@@ -423,7 +424,7 @@ line is retried once by the script; a run that printed a summary keeps its resul
 served: a full Vitest run, `related`, a run of a folder or of more than 20 files, every Rollup build, and the gates'
 lint-and-build step. They wait by themselves (`scripts/heavy-queue.mjs`) and print who has the turn and their place in
 line; never start one again because it waits. Small runs, watch mode and CI do not wait. A job that ends or is killed
-gives its turn back. For another long job of your own: `node scripts/heavy-queue.mjs --label "<what>" -- <command>`.
+gives its turn back, and one that still holds it after an hour is passed. For another long job of your own: `node scripts/heavy-queue.mjs --label "<what>" -- <command>`.
 Never wait for GitHub or for the integ lock inside one.
 
 **Test runs share the machine**: `scripts/share-machine.mjs` gives each Vitest run fewer workers while others are going

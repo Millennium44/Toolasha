@@ -13,13 +13,13 @@
  * The line is a folder of numbered tickets in the temp folder. The turn belongs to the lowest number still in use, so
  * there is no lock to break: numbers only go up, a number is taken by an atomic hard link, and a job that sees every
  * lower number finished can never see an unfinished one appear below it. A ticket is finished when its file is empty
- * (the job gave the turn back) or its process is gone.
+ * (the job gave the turn back) or its process is gone. A job that still has the turn after an hour is passed.
  *
  * What a job starts takes part in its turn (TOOLLENNIUM_HEAVY_TURN) and never waits, or a job would wait for itself.
  * Never wait for anything else while holding a turn. CI and watch mode take no part. Whatever goes wrong in here, the
  * job goes on without a turn: a slow PC is better than a job that never starts.
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +30,7 @@ const POLL_MS = 1000;
 const SAY_AGAIN_MS = 60_000; // A waiting job must keep printing, or a watchdog takes it for dead
 const CHECK_START_MS = 5 * 60_000; // Looking up when a process started takes most of a second
 const FIRST_CHECK_MS = 10_000;
-const MOST_HELD_MS = 4 * 60 * 60_000;
+const MOST_HELD_MS = 60 * 60_000; // Behind the same job for an hour: it hangs
 const START_SLACK_MS = 5000;
 const KEPT = 20; // Finished tickets stay this long, so a number is never taken twice
 const MANY_FILES = 20;
@@ -110,11 +110,13 @@ function finish(dir, number) {
  */
 export function takeNumber(dir, ticket, next = 0) {
     const own = path.join(dir, `new-${process.pid}-${Math.random().toString(36).slice(2)}`);
-    fs.writeFileSync(own, JSON.stringify(ticket));
     try {
         for (let tries = 0; tries < 200; tries++) {
             let number;
             try {
+                // A new file for each try: a ticket given up is emptied, and it is this same file under another name
+                fs.rmSync(own, { force: true });
+                fs.writeFileSync(own, JSON.stringify(ticket));
                 number = next || (numbers(dir).at(-1) ?? 0) + 1;
                 next = 0;
                 fs.linkSync(own, ticketFile(dir, number));
@@ -256,7 +258,7 @@ export async function takeTurn(
                 }
             }
             if (heldMs >= MOST_HELD_MS) {
-                say(`[heavy-queue] passing a job that has not moved for hours: ${describe(holder)}`);
+                say(`[heavy-queue] passing a job that has held the turn for an hour: ${describe(holder)}`);
                 finish(dir, front);
                 continue;
             }
@@ -284,7 +286,8 @@ export async function takeTurn(
 const TAKES_A_VALUE = new Set(
     (
         '-t --testNamePattern -c --config -r --root --dir --shard --maxWorkers --pool --reporter --outputFile --exclude ' +
-        '--project --environment --testTimeout --hookTimeout --teardownTimeout --retry --bail --mode'
+        '--project --environment --testTimeout --hookTimeout --teardownTimeout --retry --bail --mode ' +
+        '--changed --maxConcurrency --minWorkers --slowTestThreshold --vmMemoryLimit --execArgv --sequence.seed'
     ).split(' ')
 );
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -301,6 +304,7 @@ function testFiles(root, below = '') {
 
 /**
  * What to call a Vitest run in the line, or '' when it needs no turn.
+ * A file that does not exist is no reason to wait: Vitest finds nothing and ends.
  * @param {string[]} words - The words after `vitest`
  * @param {string} cwd
  * @param {boolean} canWatch - Vitest watches when run without `run` in a terminal
@@ -316,19 +320,22 @@ export function heavyVitest(words, cwd, canWatch) {
     if (command === 'list' && has('--filesOnly')) return '';
     if (command === 'related') return 'tests related to a change';
     const filters = plain.map((word) => word.replace(/\\/g, '/').replace(/^\.\//, '').replace(/:\d+$/, ''));
+    if (filters.length === 0) return 'the full test suite';
+    const flag = words.findIndex((word) => /^(?:-r|--root)(?:=|$)/.test(word));
+    const named = flag < 0 ? '' : words[flag].includes('=') ? words[flag].replace(/^[^=]*=/, '') : words[flag + 1];
+    const root = path.resolve(cwd, named || '');
     const files = new Set();
     let all;
     for (const filter of filters) {
-        const stat = fs.statSync(path.resolve(cwd, filter), { throwIfNoEntry: false });
+        const stat = fs.statSync(path.resolve(root, filter), { throwIfNoEntry: false });
         if (stat?.isDirectory()) return `the tests in ${filter}`;
         if (stat) files.add(filter);
         else {
             // Part of a path, as Vitest matches it
-            all ??= testFiles(cwd);
+            all ??= testFiles(root);
             all.filter((file) => file.includes(filter)).forEach((file) => files.add(file));
         }
     }
-    if (files.size === 0) return 'the full test suite';
     return files.size > MANY_FILES ? `${files.size} test files` : '';
 }
 
@@ -357,6 +364,38 @@ export async function waitForTurn(kind) {
     }
 }
 
+/**
+ * End a process and all it started, and wait until they are gone. A signal to a script alone leaves its jobs running.
+ * @param {number} pid
+ */
+export async function endTree(pid) {
+    const all = [pid];
+    if (process.platform === 'win32') {
+        try {
+            execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
+        } catch {
+            // Gone already
+        }
+    } else {
+        const signal = (one, name) => {
+            try {
+                process.kill(one, name);
+            } catch {
+                // Gone already
+            }
+        };
+        // Each is stopped before its children are listed, so it cannot start another one meanwhile
+        for (let i = 0; i < all.length; i++) {
+            signal(all[i], 'SIGSTOP');
+            const table = execFileSync('ps', ['-eo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n');
+            const rows = table.map((row) => row.trim().split(/\s+/).map(Number));
+            all.push(...rows.filter(([, parent]) => parent === all[i]).map(([child]) => child));
+        }
+        all.forEach((one) => signal(one, 'SIGKILL'));
+    }
+    for (let i = 0; i < 100 && all.some(isAlive); i++) await sleep(50);
+}
+
 /** Run a command as one heavy job and end as it does. */
 async function runCommand(argv) {
     const dashes = argv.indexOf('--');
@@ -377,14 +416,28 @@ async function runCommand(argv) {
     }
     return new Promise((done) => {
         const child = spawn(command, args, { stdio: 'inherit', env });
-        // The turn lasts as long as the command does. A terminal sends Ctrl+C to the command as well
-        process.on('SIGINT', () => {});
-        for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+        // The turn lasts as long as anything the command started. Ctrl+C too: a script's background jobs ignore it
+        let ending = false;
+        for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+            process.on(signal, async () => {
+                if (ending) return;
+                ending = true;
+                try {
+                    await endTree(child.pid);
+                } catch (error) {
+                    console.error(`[heavy-queue] ${error.message}`);
+                    child.kill('SIGKILL');
+                }
+                done(128 + os.constants.signals[signal]);
+            });
+        }
         child.on('error', (error) => {
             console.error(`[heavy-queue] ${command}: ${error.message}`);
             done(127);
         });
-        child.on('exit', (code, signal) => done(code ?? 128 + (os.constants.signals[signal] || 0)));
+        child.on('exit', (code, signal) => {
+            if (!ending) done(code ?? 128 + (os.constants.signals[signal] || 0));
+        });
     });
 }
 
