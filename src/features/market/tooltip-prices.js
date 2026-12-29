@@ -782,9 +782,12 @@ const ARTISAN_SWING_UNIT_SHARE = 0.05;
  * and a craft with no save consumes its ceil. Everything else in the per-craft figure stays as the calculator has it.
  * The material mode setting (`actions_artisanMaterialMode`) does not gate this: the calculator never reads it, so the
  * profit shown is the average in every mode.
+ * Each input's save is taken as independent of the others'. One input is named only when its save alone decides the
+ * craft: saving it is enough, and saving every other reduced input together still loses.
  * @param {Object|null} profitData - From `profitCalculator.calculateProfit`
- * @returns {{loss: number, chance: number, units: number, itemHrid: string, itemName: string}|null} `loss` is what a
- *   craft with no save on any input loses, `chance` that the named input is saved, `units` its count without a save
+ * @returns {{loss: number, named: boolean, chance: number, units: number, itemHrid: string, itemName: string}|null}
+ *   `loss` is what a craft with no save on any input loses. `named` says the dearest input decides it; `chance` is
+ *   then that it is saved, and otherwise that nothing is. `units` is its count without a save
  */
 export function artisanSwing(profitData) {
     // Under Invigoration the amounts are a mix of two outcomes, whose ceil is not either one's craft
@@ -808,8 +811,11 @@ export function artisanSwing(profitData) {
         .filter((row) => row.askPrice >= ARTISAN_SWING_UNIT_SHARE * profitData.totalMaterialCost)
         .sort((a, b) => b.askPrice - a.askPrice);
     if (!dearest) return null;
-    const { chance, units, itemHrid, itemName } = dearest;
-    return { loss: -loss, chance, units, itemHrid, itemName };
+    const { units, itemHrid, itemName } = dearest;
+    const others = swinging.filter((row) => row !== dearest);
+    const named = loss + dearest.askPrice >= 0 && others.reduce((sum, row) => sum + row.askPrice, loss) < 0;
+    const chance = named ? dearest.chance : swinging.reduce((none, row) => none * (1 - row.chance), 1);
+    return { loss: -loss, named, chance, units, itemHrid, itemName };
 }
 
 /**
@@ -846,7 +852,8 @@ function artisanSwingLine(profitData, size = '') {
     if (restsOnEstimatedDrops(profitData)) return '';
     const percent = Math.min(99, Math.max(1, Math.round(swing.chance * 100)));
     const which = swing.units === 1 ? 'the' : 'one';
-    return `<div style="color: ${config.COLOR_TOOLTIP_LOSS};${size}">Loses ${formatKMB(swing.loss)} a craft unless Artisan saves ${which} ${swing.itemName} (${percent}% of crafts)</div>`;
+    const when = swing.named ? `unless Artisan saves ${which} ${swing.itemName}` : 'when Artisan saves nothing';
+    return `<div style="color: ${config.COLOR_TOOLTIP_LOSS};${size}">Loses ${formatKMB(swing.loss)} a craft ${when} (${percent}% of crafts)</div>`;
 }
 
 /**

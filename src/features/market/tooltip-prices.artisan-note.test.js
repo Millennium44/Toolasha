@@ -433,4 +433,47 @@ describe('on a hovered tooltip', () => {
             expect((await hover()).notes).toHaveLength(0);
         });
     });
+
+    describe.each([
+        ['detailed', true],
+        ['compact', false],
+    ])('%s view with several units or inputs', (_name, detailed) => {
+        const GEM = ['/items/gem', 'Gem', 1, { ask: 100_000, bid: 90_000 }];
+        const CROWNS = ['/items/crown', 'Crown', 3, { ask: 300_000, bid: 290_000 }];
+        const PEARL = ['/items/pearl', 'Pearl', 1, { ask: 100_000, bid: 90_000 }];
+        const LOGS = ['/items/log', 'Log', 3, { ask: 10, bid: 9 }];
+
+        test.each([
+            [
+                'neither deciding: the other alone pays',
+                [GEM, CROWNS],
+                940_000,
+                'Loses 97.6K a craft when Artisan saves nothing (59% of crafts)',
+            ],
+            [
+                'two dear inputs that each pay alone',
+                [GEM, PEARL],
+                195_000,
+                'Loses 12.8K a craft when Artisan saves nothing (79% of crafts)',
+            ],
+            [
+                'a dear input beside a cheap fractional one',
+                [GEM, LOGS],
+                95_000,
+                'Loses 8.8K a craft unless Artisan saves the Gem (11% of crafts)',
+            ],
+            [
+                'three of the named one',
+                [CROWNS],
+                850_000,
+                'Loses 84.0K a craft unless Artisan saves one Crown (34% of crafts)',
+            ],
+        ])('%s', async (_case, inputs, ask, expected) => {
+            recipe(inputs, { count: 1, output: { ask, bid: ask } });
+            mocks.artisan = 0.112;
+            mocks.detailed = detailed;
+            const { notes } = await hover();
+            expect(notes.map((note) => note.textContent)).toEqual([expected]);
+        });
+    });
 });
