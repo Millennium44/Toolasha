@@ -122,6 +122,8 @@ vi.mock('./alchemy-profit.js', () => ({
 const { default: bestItems } = await import('./alchemy-best-items.js');
 const { default: display } = await import('./alchemy-profit-display.js');
 const { default: calculator } = await import('../market/alchemy-profit-calculator.js');
+const { profitToBuyers, saleBuyers } = await import('../../utils/alchemy-buyers.js');
+const { rankAlchemyActions } = await import('../../utils/transmute-queue-items.js');
 // How the actions bundle reaches the calculator
 window.Toolasha = { Market: { alchemyProfitCalculator: calculator } };
 
@@ -345,6 +347,32 @@ describe('Best Items', () => {
         expect(bestItems.cachedRankings.transmute.find((row) => row.itemHrid === ALPHA).retransmute).toBeTruthy();
         expect(note('Alpha')).toBe('no buy offers');
     });
+});
+
+test('the pick on real calculator figures: an ask of 2M and a buy offer of 1.39M', () => {
+    const CHARM = '/items/charm';
+    world.items[CHARM] = thing('Charm', {
+        alchemyDetail: {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 1,
+            transmuteDropTable: [{ itemHrid: DUST, dropRate: 1, minCount: 1, maxCount: 1 }],
+            decomposeItems: [{ itemHrid: PLANK, count: 1 }],
+        },
+    });
+    world.book[CHARM] = { ask: 100_000, bid: 90_000 };
+    world.book[DUST] = { ask: 2_000_000, bid: 1_390_000 };
+    world.book[PLANK] = { ask: 400_000, bid: 380_000 };
+    const pick = () => rankAlchemyActions(CHARM, ['decompose', 'transmute'], calculator);
+    const { transmute, decompose } = calculator.calculateAllProfits(CHARM, 0, { honorExcludeSellTax: true });
+    expect(decompose.profitPerHour).toBeGreaterThan(0);
+    // Sold to buyers as the calculator itself works it out, the setup kept
+    expect(profitToBuyers(transmute, saleBuyers())).toBeCloseTo(
+        calculator.resultAtBuyersPrices(transmute, { honorExcludeSellTax: true }).profitPerHour,
+        4
+    );
+    expect(pick()).toMatchObject({ action: 'transmute', backed: false, toBuyers: true });
+    world.book[DUST].bid = 200_000;
+    expect(pick()).toMatchObject({ action: 'decompose', backed: true, toBuyers: false });
 });
 
 describe('the Alchemy panel', () => {

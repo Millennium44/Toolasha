@@ -114,10 +114,11 @@ export function makeBuyerPricing() {
     );
     // A crate without an offer of its own is worth its contents
     const bidFor = (hrid, level) => bids(hrid, level) ?? toBuyers.sellContainerValue(hrid)?.value ?? 0;
-    const unitOf = once((hrid, level) => ({
-        listed: listed(hrid, level) ?? sides.listed.sellContainerValue(hrid)?.value ?? 0,
-        offered: bidFor(hrid, level),
-    }));
+    const unitOf = once((hrid, level) => {
+        const worth = listed(hrid, level) ?? sides.listed.sellContainerValue(hrid)?.value ?? 0;
+        // Counted as nothing, so its offer must not cover for an output that is counted
+        return { listed: worth, offered: worth > 0 ? bidFor(hrid, level) : 0 };
+    });
     const creditedUnitOf = (hrid, level, credited, opened) => {
         // The calculator's worth of a bonus crate is after its contents' tax, so its contents are counted here
         const contents = opened && credited > 0 ? (credit.sellContainerValue(hrid)?.value ?? null) : null;
@@ -227,7 +228,8 @@ export function linesShortfall(lines, buyers) {
         let short = 0;
         for (const line of lines || []) {
             if (!counts(line) || !isSold(line)) continue;
-            const unit = unitFor(buyers, line, line.credited);
+            // Sold straight to buyers, an output with no listing brings its buy offer
+            const unit = unitFor(buyers, line, line.credited ?? 0);
             if (!unit.unsold) short += (Number(line.value) || 0) - line.units * earned(buyers, unit, line);
         }
         return short;

@@ -270,6 +270,12 @@ describe('a list of outputs with choices', () => {
         expect(linesShortfall([], null)).toBeNull();
     });
 
+    test('an output the figure counts as nothing, for want of a listing, never covers for another', () => {
+        world.book['/items/c'] = { ask: null, bid: 1_000_000 };
+        const figure = judge({ itemHrid: A, units: 1, value: 960 }, { itemHrid: '/items/c', units: 1, value: 0 });
+        expect(figure).toEqual({ backed: false, buyersPay: 100 });
+    });
+
     test('an ignored output and a returned copy count on neither side; a returned copy the player sells does', () => {
         const sold = { itemHrid: B, units: 1, role: 'output' };
         expect(judge(sold, { itemHrid: A, units: 9, ignored: true }).backed).toBe(true);
