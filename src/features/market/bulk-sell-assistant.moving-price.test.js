@@ -379,15 +379,58 @@ describe('a cheaper offer while the form is open', () => {
         expect(world.sales).toEqual([expect.objectContaining({ price: '355200' })]);
     });
 
-    test('does not hold press after press when the book changes at every one', async () => {
+    /** A press this long after the book went to a price */
+    const pressAfter = async (ask, ms) => {
+        sendBook([[ask, 3]], [[300000, 9]]);
+        await wait(ms);
+        part('main').click();
+        await wait(50);
+    };
+
+    test('holds a press made just after every drop, not only the first', async () => {
         await opened();
-        for (const ask of [355200, 354000, 352800]) {
-            sendBook([[ask, 3]], [[300000, 9]]);
-            await wait(400);
-            part('main').click();
-            await wait(50);
-        }
-        expect(world.sales).toEqual([expect.objectContaining({ price: '354000' })]);
+        await pressAfter(355200, 50);
+        await wait();
+        await pressAfter(354000, 50);
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('354,000');
+        await pressAfter(352800, 500);
+        expect(world.sales).toEqual([]);
+        await wait();
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '352800' })]);
+    });
+
+    test('holds the second press of a double one made on the old price', async () => {
+        await opened();
+        world.lastBooks = { itemHrid: CHEESE, orderBooks: [{ asks: [{ price: 355200, quantity: 1, listingId: 9 }] }] };
+        part('main').click();
+        await wait(100);
+        part('main').click();
+        await wait(100);
+        expect(world.sales).toEqual([]);
+        await wait();
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '355200' })]);
+    });
+
+    test('holds one press only where the price goes up at every one', async () => {
+        await opened();
+        await pressAfter(357600, 400);
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('357,600');
+        await pressAfter(358800, 400);
+        expect(world.sales).toEqual([expect.objectContaining({ price: '358800' })]);
+    });
+
+    test('holds a press after a drop that went up again in part', async () => {
+        await opened();
+        await pressAfter(357600, 400);
+        await wait();
+        sendBook([[354000, 3]], [[300000, 9]]);
+        await wait(200);
+        await pressAfter(355200, 200);
+        expect(world.sales).toEqual([]);
     });
 
     test('is stepped under where the player’s listings are', async () => {

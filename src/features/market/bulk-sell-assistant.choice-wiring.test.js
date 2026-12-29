@@ -645,6 +645,7 @@ describe('nothing goes out at a price the strip did not show', () => {
         await press('main');
         expect(sold()).toEqual([]);
         expect(headline()).toContain('@ 4.03M');
+        await wait(600);
         await press('main');
         expect(sold()).toEqual(['list']);
     });
@@ -656,6 +657,11 @@ describe('nothing goes out at a price the strip did not show', () => {
         part('main').click();
         expect(world.sales).toEqual([]);
         expect(headline()).toContain('@ 125.0K');
+        // The other half of a double press comes before the new price can be read
+        await wait(100);
+        part('main').click();
+        expect(world.sales).toEqual([]);
+        await wait(600);
         await press('main');
         expect(world.sales).toMatchObject([{ price: '125000' }]);
     });

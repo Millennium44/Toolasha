@@ -224,11 +224,12 @@ beforeEach(() => {
     bulkSell._tabPrefLoaded = false;
 });
 
-/** The moment a changed main button takes no press is over, as it is for anyone who reads the strip first */
+/** The moment a changed main button, or a lower price, takes no press is over, as it is for anyone who reads the strip first */
 const waitOutHold = () => {
     // Drawn before too: a test that sets the state by hand has not shown it yet
     bulkSell._render();
     bulkSell._releaseMain();
+    bulkSell._droppedAt = 0;
     bulkSell._render();
 };
 

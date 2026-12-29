@@ -741,9 +741,12 @@ class BulkSellAssistant {
         this._notPosted = false;
         /** The step, by `_opSeq`, that was told its canceled units are not in the bag yet */
         this._missingToldSeq = null;
-        /** When the market last moved this step's listing price, and whether a press was already held for it */
-        this._repricedAt = 0;
-        this._repriceHeld = false;
+        /** The price the strip last named, by step, and when it last went down */
+        this._priceShown = null;
+        this._droppedAt = 0;
+        /** When the market last raised this step's price, and whether a press was already held for that */
+        this._raisedAt = 0;
+        this._raiseHeld = false;
         /** Whether this step's press was already held for an older listing its price went under */
         this._strandTold = false;
         /** Places in the queue left unsold because every listing slot was taken */
@@ -1785,7 +1788,7 @@ class BulkSellAssistant {
             const d = this.decision;
             const verb = d?.vendor ? 'Vendor-sell' : d?.insta ? 'Insta-sell' : 'List';
             const held = d?.vendor ? null : this._heldPrice();
-            const shown = held ?? (d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0);
+            const shown = this._stripPrice();
             const average = d?.insta && held === null ? '~' : '';
             // A blocked step says why until the player has typed a price of their own
             const action =
@@ -1905,6 +1908,7 @@ class BulkSellAssistant {
 
     _render() {
         this._noteMain();
+        this._notePriceShown();
         if (!this.chip) return;
         const status = this.chip.querySelector(`.${CHIP_ID}-status`);
         const tabSel = this.chip.querySelector(`.${CHIP_ID}-tab`);
@@ -3081,6 +3085,22 @@ class BulkSellAssistant {
     /** @returns {number} The price the strip names for the step; for an untyped Sell Now, the form's minimum */
     _shownPrice() {
         return this._heldPrice() ?? this.decision.price;
+    }
+
+    /** @returns {number} The figure on the strip: a Sell Now step names what the orders pay on average */
+    _stripPrice() {
+        const { decision } = this;
+        return this._heldPrice() ?? (decision?.insta && decision.avgPrice ? decision.avgPrice : decision?.price || 0);
+    }
+
+    /** Run by every draw: when the price on the strip goes down, whatever took it down but the player's own typing */
+    _notePriceShown() {
+        if (this.state !== 'awaiting_confirm' || !this.decision || this.decision.vendor) return;
+        const price = this._stripPrice();
+        const typed = this._heldPrice() !== null && this._formPrice.typed;
+        const before = this._priceShown;
+        if (before?.step === this._opSeq && price < before.price && !typed) this._droppedAt = Date.now();
+        this._priceShown = { step: this._opSeq, price };
     }
 
     _stopHoldingListingPrice() {
@@ -4902,7 +4922,7 @@ class BulkSellAssistant {
         // Exact: the form is written to and held at this figure, and nothing else is posted
         this.decision = { ...kept, ...listing, ...(listing.blocked ? {} : { exact: true }) };
         this._book = book;
-        this._repricedAt = Date.now();
+        if (listing.price > old.price) this._raisedAt = Date.now();
         this.confirmNote = '';
         this._writeListingPrice(modal);
         return true;
@@ -4921,16 +4941,19 @@ class BulkSellAssistant {
     }
 
     /**
-     * Hold a press made on a price the market has moved from: always when the move is only seen now, and once a step
-     * when it came a moment before the press, or went under an older listing of the player's. A book that changes at every press does not hold every one.
+     * Hold a press made on a price that has moved: always when it went down a moment before, once a step when it went
+     * up, and always when the move is only seen now, as the form has not taken the new price yet. Once a step too
+     * when it went under an older listing of the player's.
      * @returns {boolean} True when this press sells nothing
      */
     _holdForMarket() {
         const seenNow = this._followMarket();
-        const justMoved = !this._repriceHeld && Date.now() - this._repricedAt < REPRICE_READ_MS;
+        const now = Date.now();
+        const dropped = now - this._droppedAt < REPRICE_READ_MS;
+        const raised = !this._raiseHeld && now - this._raisedAt < REPRICE_READ_MS;
         const stranded = this._strandedByForm();
-        if (!seenNow && !justMoved && !stranded) return false;
-        if (seenNow || justMoved) this._repriceHeld = true;
+        if (!seenNow && !dropped && !raised && !stranded) return false;
+        if (raised) this._raiseHeld = true;
         const number = formatWithSeparator;
         if (stranded) {
             this._strandTold = true;
@@ -4938,7 +4961,8 @@ class BulkSellAssistant {
                 `someone sells at ${number(stranded.cheaper)}, under your old ${number(stranded.units)} @ ` +
                 `${number(stranded.price)}; ↻ to cancel that one first, or press again to post`;
         } else if (!this.decision.blocked) {
-            this.confirmNote = `the lowest offer changed, so the price is now ${number(this.decision.price)}; press again to post at that`;
+            const verb = this.decision.insta ? 'sell' : 'post';
+            this.confirmNote = `the price just changed to ${number(this._stripPrice())}; press again to ${verb} at that`;
         }
         this._render();
         return true;
@@ -5764,8 +5788,10 @@ class BulkSellAssistant {
         this._relist = null;
         this._releaseMain();
         this._notPosted = false;
-        this._repricedAt = 0;
-        this._repriceHeld = false;
+        this._priceShown = null;
+        this._droppedAt = 0;
+        this._raisedAt = 0;
+        this._raiseHeld = false;
         this._strandTold = false;
         this._changingChoice = false;
         // A form left open is the player's again
