@@ -394,10 +394,10 @@ describe('Next on the missing-material tabs', () => {
         await press();
         expect(armedQuantity()).toBe(7);
         expect(next().title).toContain('5 of these are already on order; Next fills the other 7.');
-        // The tab's badge and a plain click on it are the whole shortfall, as before
+        // The tab's attribute stays the whole shortfall; a plain click on it fills what is not on order too
         expect(tabFor(CHEESE).getAttribute('data-missing-quantity')).toBe('12');
         tabFor(CHEESE).click();
-        expect(armedQuantity()).toBe(12);
+        expect(armedQuantity()).toBe(7);
     });
 
     test('the amount is worked out again when the form is filled', async () => {
