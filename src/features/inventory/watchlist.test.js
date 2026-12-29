@@ -118,13 +118,15 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 
+const openFlag = vi.hoisted(() => vi.fn());
+
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
     savedSize: async () => null,
     restoreGeometry: () => {},
     saveGeometry: () => {},
-    saveOpenState: async () => {},
+    saveOpenState: openFlag,
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
@@ -1467,5 +1469,32 @@ describe('a belt saved under both of its names', () => {
         watchItem('/items/orions_belt', "Orion's Belt");
         expect(watchlistEntries().map((e) => e.hrid)).toEqual(['/items/large_talisman_belt']);
         expect(isWatched('/items/orions_belt')).toBe(true);
+    });
+});
+
+describe('whether the panel is open', () => {
+    test('follows what is on the page: closed, shown, closed by its button, torn off, disabled', () => {
+        expect(watchlistPanel.isOpen()).toBe(false);
+        watchlistPanel.show();
+        expect(watchlistPanel.isOpen()).toBe(true);
+        watchlistPanel.closeBtn.click();
+        expect(watchlistPanel.isOpen()).toBe(false);
+        watchlistPanel.show();
+        watchlistPanel.panel.remove();
+        expect(watchlistPanel.isOpen()).toBe(false);
+        watchlistPanel.show();
+        watchlist.cleanup();
+        expect(watchlistPanel.isOpen()).toBe(false);
+    });
+
+    test('writes no open flag, with or without remember, and marks its root as a panel', () => {
+        openFlag.mockClear();
+        for (const options of [{ remember: false }, undefined]) {
+            watchlistPanel.show(options);
+            expect(watchlistPanel.panel.getAttribute('data-toolasha-surface')).toBe('panel');
+            watchlistPanel.hide(options);
+            expect(watchlistPanel.isOpen()).toBe(false);
+        }
+        expect(openFlag).not.toHaveBeenCalled();
     });
 });

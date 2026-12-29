@@ -84,6 +84,8 @@ vi.mock('../../core/storage.js', () => ({
         isQuotaExceeded: () => false,
     },
 }));
+const openFlag = vi.hoisted(() => vi.fn());
+
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
@@ -92,7 +94,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
         panel.style.width = `${geometry.width ?? fallback.width}px`;
     },
     saveGeometry: () => {},
-    saveOpenState: async () => {},
+    saveOpenState: openFlag,
     wasOpen: async () => false,
     reopenIfLeftOpen: async () => {},
 }));
@@ -1474,5 +1476,38 @@ describe('the bid cost cases', () => {
         expect(profitPanel.panel.textContent).toContain('Revenue (Ask) - Cost (Ask)');
         expect(profitPanel.panel.textContent).not.toContain('keys at bid');
         spy.mockRestore();
+    });
+});
+
+describe('whether a panel is open', () => {
+    test.each([
+        ['IHurt', deathsPanel],
+        ['Combat Profit', profitPanel],
+    ])('%s follows what is on the page: closed, shown, closed by its button, torn off', (_name, panel) => {
+        expect(panel.isOpen()).toBe(false);
+        panel.show();
+        expect(panel.isOpen()).toBe(true);
+        [...panel.panel.querySelectorAll('button')].find((b) => b.textContent === '✕').click();
+        expect(panel.isOpen()).toBe(false);
+        panel.show();
+        panel.panel.remove();
+        expect(panel.isOpen()).toBe(false);
+    });
+
+    test.each([
+        ['IHurt', deathsPanel, 'deathsPanel'],
+        ['Combat Profit', profitPanel, 'profitPanel'],
+    ])('%s leaves the open flag alone with remember false, and writes it without', (_name, panel, key) => {
+        openFlag.mockClear();
+        panel.show({ remember: false });
+        expect(panel.panel.getAttribute('data-toolasha-surface')).toBe('panel');
+        panel.hide({ remember: false });
+        expect(openFlag).not.toHaveBeenCalled();
+        panel.show();
+        panel.hide();
+        expect(openFlag.mock.calls).toEqual([
+            [key, true],
+            [key, false],
+        ]);
     });
 });

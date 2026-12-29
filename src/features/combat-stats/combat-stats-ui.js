@@ -53,6 +53,25 @@ import {
     PANEL_Z_CAP,
 } from '../../utils/panel-z-index.js';
 
+/** A row of a breakdown table, sharing the columns of the table's grid */
+const SUBGRID_ROW = 'display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;';
+
+/** @param {number} value @returns {string} At most six characters or so */
+function shortNumber(value) {
+    return Math.abs(value) < 10000 ? formatWithSeparator(Math.round(value)) : formatKMB(value);
+}
+
+/**
+ * A table figure, abbreviated from 10,000 up so the columns fit the card; the hover has it in full.
+ * @param {HTMLElement} cell
+ * @param {number} value
+ * @param {string} [prefix]
+ */
+function setShortNumber(cell, value, prefix = '') {
+    cell.textContent = `${prefix}${shortNumber(value)}`;
+    cell.title = formatWithSeparator(Math.round(value));
+}
+
 /**
  * Which of the ask/bid-only stats fields (income, dailyIncome, dailyProfit) to
  * display. It follows the profit pricing mode's sell side, since income is what
@@ -1782,7 +1801,13 @@ class CombatStatsUI {
                     if (isExpanded) {
                         // Create breakdown
                         breakdownDiv = document.createElement('div');
+                        // width: 0 with a min-width keeps the table out of the card's own width, so opening it
+                        // never widens the card. A table too wide to squeeze scrolls inside itself
                         breakdownDiv.style.cssText = `
+                            box-sizing: border-box;
+                            width: 0;
+                            min-width: calc(100% - 20px);
+                            overflow-x: auto;
                             margin-left: 20px;
                             margin-top: 5px;
                             margin-bottom: 10px;
@@ -1793,6 +1818,11 @@ class CombatStatsUI {
                         `;
 
                         if (row.incomeBreakdown) {
+                            // Five columns have to fit a 300px card, so this section indents less
+                            breakdownDiv.style.marginLeft = '4px';
+                            breakdownDiv.style.padding = '10px 6px';
+                            breakdownDiv.style.minWidth = 'calc(100% - 4px)';
+
                             // Pricing mode label
                             const pricingMode = config.getSettingValue('profitCalc_pricingMode') || 'hybrid';
                             const pricingNote = document.createElement('div');
@@ -1805,11 +1835,20 @@ class CombatStatsUI {
                             breakdownDiv.appendChild(pricingNote);
 
                             // Column header
+                            // One grid for all rows, so the columns are as wide as their widest figure
+                            // and the name takes what is left
+                            const incomeGrid = document.createElement('div');
+                            incomeGrid.style.cssText = `
+                                display: grid;
+                                grid-template-columns: minmax(0, 1fr) auto auto auto;
+                                column-gap: 6px;
+                                font-size: 12px;
+                            `;
+                            breakdownDiv.appendChild(incomeGrid);
+
                             const incomeHeader = document.createElement('div');
                             incomeHeader.style.cssText = `
-                                display: grid;
-                                grid-template-columns: 2fr 1fr 1fr 1fr;
-                                gap: 10px;
+                                ${SUBGRID_ROW}
                                 font-weight: bold;
                                 margin-bottom: 5px;
                                 padding-bottom: 5px;
@@ -1818,19 +1857,17 @@ class CombatStatsUI {
                             `;
                             incomeHeader.innerHTML = `
                                 <span>Chest</span>
-                                <span style="text-align: right;">Received</span>
+                                <span style="text-align: right;">Qty</span>
                                 <span style="text-align: right;">EV Each</span>
                                 <span style="text-align: right;">Total EV</span>
                             `;
-                            breakdownDiv.appendChild(incomeHeader);
+                            incomeGrid.appendChild(incomeHeader);
 
                             // One row per chest type
                             for (const chest of row.incomeBreakdown) {
                                 const chestRow = document.createElement('div');
                                 chestRow.style.cssText = `
-                                    display: grid;
-                                    grid-template-columns: 2fr 1fr 1fr 1fr;
-                                    gap: 10px;
+                                    ${SUBGRID_ROW}
                                     margin-bottom: 3px;
                                     color: ${textColor};
                                     cursor: pointer;
@@ -1842,16 +1879,17 @@ class CombatStatsUI {
                                 let chestBreakdownDiv = null;
 
                                 const nameCell = document.createElement('span');
+                                nameCell.style.overflowWrap = 'break-word';
                                 nameCell.textContent = `▶ ${chest.itemName}`;
                                 const countCell = document.createElement('span');
                                 countCell.style.textAlign = 'right';
-                                countCell.textContent = formatNum(chest.count);
+                                setShortNumber(countCell, chest.count);
                                 const evCell = document.createElement('span');
                                 evCell.style.textAlign = 'right';
-                                evCell.textContent = `${chestMark.prefix}${formatNum(chest.evPerChest)}`;
+                                setShortNumber(evCell, chest.evPerChest, chestMark.prefix);
                                 const totalCell = document.createElement('span');
                                 totalCell.style.textAlign = 'right';
-                                totalCell.textContent = `${chestMark.prefix}${formatNum(chest.totalValue)}`;
+                                setShortNumber(totalCell, chest.totalValue, chestMark.prefix);
                                 if (chestMark.title) chestRow.title = chestMark.title;
 
                                 // Marked, never silent: this EV is the drop
@@ -1863,6 +1901,13 @@ class CombatStatsUI {
                                         ...chest.luckAdjustment,
                                     });
                                     chestRow.title = [luckNote, chestMark.title].filter(Boolean).join('\n');
+                                }
+
+                                // A cell's own hover would hide the row's note, so it carries both
+                                if (chestRow.title) {
+                                    for (const cell of [countCell, evCell, totalCell]) {
+                                        cell.title = `${cell.title}\n${chestRow.title}`;
+                                    }
                                 }
 
                                 chestRow.appendChild(nameCell);
@@ -1879,20 +1924,22 @@ class CombatStatsUI {
                                     if (chestExpanded) {
                                         chestBreakdownDiv = document.createElement('div');
                                         chestBreakdownDiv.style.cssText = `
-                                            margin-left: 20px;
+                                            display: grid;
+                                            grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+                                            grid-column: 1 / -1;
+                                            align-content: start;
+                                            column-gap: 4px;
                                             margin-top: 4px;
                                             margin-bottom: 8px;
-                                            padding: 8px;
+                                            padding: 6px 3px;
                                             background: #111;
                                             border-left: 2px solid #4a4a4a;
-                                            font-size: 12px;
+                                            font-size: 11px;
                                             color: ${textColor};
                                         `;
                                         const subHeader = document.createElement('div');
                                         subHeader.style.cssText = `
-                                            display: grid;
-                                            grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
-                                            gap: 8px;
+                                            ${SUBGRID_ROW}
                                             font-weight: bold;
                                             margin-bottom: 4px;
                                             padding-bottom: 4px;
@@ -1901,7 +1948,7 @@ class CombatStatsUI {
                                         subHeader.innerHTML = `
                                             <span>Item</span>
                                             <span style="text-align: right;">Rate</span>
-                                            <span style="text-align: right;">Avg Qty</span>
+                                            <span style="text-align: right;">Qty</span>
                                             <span style="text-align: right;">@</span>
                                             <span style="text-align: right;">EV</span>
                                         `;
@@ -1911,17 +1958,15 @@ class CombatStatsUI {
                                             const guess = drop.estimated || drop.estimatedCount > 0 ? '~' : '';
                                             const dropRow = document.createElement('div');
                                             dropRow.style.cssText = `
-                                                display: grid;
-                                                grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
-                                                gap: 8px;
+                                                ${SUBGRID_ROW}
                                                 margin-bottom: 2px;
                                             `;
                                             dropRow.innerHTML = `
-                                                <span>${drop.itemName}</span>
-                                                <span style="text-align: right;">${formatPercentage(drop.dropRate, 1)}</span>
-                                                <span style="text-align: right;">${drop.avgCount.toFixed(2)}</span>
-                                                <span style="text-align: right;">${drop.hasPriceData ? guess + formatNum(drop.priceEach) : '—'}</span>
-                                                <span style="text-align: right;">${drop.hasPriceData ? guess + formatNum(drop.expectedValue) : '—'}</span>
+                                                <span style="overflow-wrap: break-word;">${drop.itemName}</span>
+                                                <span style="text-align: right;">${formatPercentage(drop.dropRate, Number.isInteger(+(drop.dropRate * 100).toFixed(6)) ? 0 : 1)}</span>
+                                                <span style="text-align: right;">${drop.avgCount >= 10000 ? formatKMB(drop.avgCount) : drop.avgCount.toFixed(drop.avgCount >= 100 ? 0 : 2)}</span>
+                                                <span style="text-align: right;" title="${drop.hasPriceData ? formatWithSeparator(Math.round(drop.priceEach)) : ''}">${drop.hasPriceData ? guess + shortNumber(drop.priceEach) : '—'}</span>
+                                                <span style="text-align: right;" title="${drop.hasPriceData ? formatWithSeparator(Math.round(drop.expectedValue)) : ''}">${drop.hasPriceData ? guess + shortNumber(drop.expectedValue) : '—'}</span>
                                             `;
                                             chestBreakdownDiv.appendChild(dropRow);
                                         }
@@ -1931,18 +1976,13 @@ class CombatStatsUI {
                                             padding-top: 4px;
                                             border-top: 1px solid #3a3a3a;
                                             font-weight: bold;
-                                            display: grid;
-                                            grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
-                                            gap: 8px;
+                                            ${SUBGRID_ROW}
                                         `;
                                         // The drop rows above sum to the drop-table EV; the total is
                                         // that sum scaled by the measured ratio, and says so
                                         evTotalRow.innerHTML = `
-                                            <span>Total${chest.luckAdjustment ? ' (luck-adjusted)' : ''}${chest.drops.some((drop) => drop.estimated || drop.estimatedCount > 0) ? ' (without ~ prices)' : ''}</span>
-                                            <span></span>
-                                            <span></span>
-                                            <span></span>
-                                            <span style="text-align: right;">${chestMark.prefix}${formatNum(chest.evPerChest)}${chest.luckAdjustment ? '*' : ''}</span>
+                                            <span style="grid-column: 1 / span 4;">Total${chest.luckAdjustment ? ' (luck-adjusted)' : ''}${chest.drops.some((drop) => drop.estimated || drop.estimatedCount > 0) ? ' (without ~ prices)' : ''}</span>
+                                            <span style="text-align: right;" title="${formatWithSeparator(Math.round(chest.evPerChest))}">${chestMark.prefix}${shortNumber(chest.evPerChest)}${chest.luckAdjustment ? '*' : ''}</span>
                                         `;
                                         chestBreakdownDiv.appendChild(evTotalRow);
                                         chestRow.after(chestBreakdownDiv);
@@ -1952,15 +1992,13 @@ class CombatStatsUI {
                                     }
                                 };
 
-                                breakdownDiv.appendChild(chestRow);
+                                incomeGrid.appendChild(chestRow);
                             }
 
                             // Grand total
                             const incomeTotalRow = document.createElement('div');
                             incomeTotalRow.style.cssText = `
-                                display: grid;
-                                grid-template-columns: 2fr 1fr 1fr 1fr;
-                                gap: 10px;
+                                ${SUBGRID_ROW}
                                 margin-top: 5px;
                                 padding-top: 5px;
                                 border-top: 1px solid #4a4a4a;
@@ -1968,12 +2006,10 @@ class CombatStatsUI {
                                 color: ${textColor};
                             `;
                             incomeTotalRow.innerHTML = `
-                                <span>Total</span>
-                                <span></span>
-                                <span></span>
-                                <span style="text-align: right;">${row.value}</span>
+                                <span style="grid-column: 1 / span 3;">Total</span>
+                                <span style="text-align: right;" title="${formatWithSeparator(Math.round(stats.income[priceKey]))}">${shortNumber(stats.income[priceKey])}</span>
                             `;
-                            breakdownDiv.appendChild(incomeTotalRow);
+                            incomeGrid.appendChild(incomeTotalRow);
                         } else if (row.breakdown && row.breakdown.length > 0) {
                             // Add key pricing note if applicable
                             if (row.showKeyPricingNote) {
@@ -2166,7 +2202,11 @@ class CombatStatsUI {
 
             const dropList = document.createElement('div');
             dropList.dataset.dropList = stats.name;
+            // As the breakdowns: long item names wrap rather than widen the card
             dropList.style.cssText = `
+                box-sizing: border-box;
+                width: 0;
+                min-width: 100%;
                 font-size: 13px;
                 max-height: 200px;
                 overflow-y: auto;
