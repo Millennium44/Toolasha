@@ -78,6 +78,7 @@ import {
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
+import { setReactInputValue } from '../../utils/react-input.js';
 import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import {
@@ -663,6 +664,10 @@ class BulkSellAssistant {
         this._changingChoice = false;
         /** Whether Clear (every item's choice) is waiting for its confirm */
         this._clearAsked = false;
+        this._clearNote = '';
+        /** The choice the step's decision was made under */
+        this._decidedFor = null;
+        this._decidedFor = null;
         this._unwatchChoices = null;
     }
 
@@ -1794,19 +1799,29 @@ class BulkSellAssistant {
         const { headline, detail, urgent, pinned } = this._statusParts();
         // The transmute hint is held open: it is a reason to press Skip, so it is not folded away
         const remembered = sellChoices.count();
-        if (!remembered) this._clearAsked = false;
-        const open = Boolean(detail && (urgent || pinned)) || Boolean((detail || remembered) && this.statusExpanded);
+        const clearable = Boolean(remembered) || sellChoices.malformed();
+        if (!clearable) this._clearAsked = false;
+        const open =
+            Boolean(this._clearNote) ||
+            Boolean(detail && (urgent || pinned)) ||
+            Boolean((detail || clearable) && this.statusExpanded);
         status.textContent = headline;
         status.title = detail ? `${headline}\n${detail}` : headline;
         if (detailBox) {
             detailBox.textContent = detail;
             detailBox.style.display = open ? '' : 'none';
             this._renderOverrideButton(detailBox);
-            if (remembered && this.statusExpanded) this._renderClearLine(detailBox, remembered);
+            if (this._clearNote) {
+                const failed = document.createElement('div');
+                failed.className = `${CHIP_ID}-clear-failed`;
+                failed.textContent = sentence(this._clearNote);
+                detailBox.appendChild(failed);
+            }
+            if (clearable && this.statusExpanded) this._renderClearLine(detailBox, remembered);
         }
         this._renderChoice();
         if (moreBtn) {
-            moreBtn.style.visibility = (detail || remembered) && !urgent && !pinned ? 'visible' : 'hidden';
+            moreBtn.style.visibility = (detail || clearable) && !urgent && !pinned ? 'visible' : 'hidden';
             moreBtn.textContent = open ? '▴' : '▾';
             moreBtn.title = open ? 'Fold the details away' : 'Show the details under the headline';
             moreBtn.setAttribute('aria-expanded', String(open));
@@ -1953,23 +1968,76 @@ class BulkSellAssistant {
         if (this._shownChoice() === choice) return;
         const step = this.current;
         const { itemHrid, enhancementLevel } = step;
-        this._takeChoice(choice);
-        const result = await sellChoices.write([{ itemHrid, enhancementLevel, choice }]);
-        if (!result.ok && this.current === step) {
+        const key = holdKey(itemHrid, enhancementLevel);
+        const same = this._runEntries().filter((entry) => holdKey(entry.itemHrid, entry.enhancementLevel) === key);
+        const token = this._pinChoice(same, choice);
+        this._applyChoice();
+        const result = await sellChoices.write([{ itemHrid, enhancementLevel, choice }], {
+            onLanded: () => this._settlePins(token, true),
+        });
+        if (!result.ok && step.choiceUnsaved === token) {
             step.choiceSaveNote = `${result.why}, so it applies to this step only`;
-            this._render();
         }
+        this._settlePins(token, result.ok);
+    }
+
+    /** @returns {Array<Object>} The queue's entries, the step in hand among them */
+    _runEntries() {
+        return [...new Set([this.current, ...this.queue])].filter(Boolean);
     }
 
     /**
-     * Apply a choice the player just pressed to the step in hand.
+     * Put a choice the player just pressed on queue entries ahead of its save, so that no entry is decided from what
+     * is still stored meanwhile.
+     * @param {Array<Object>} entries
      * @param {'list'|'now'|null} choice
+     * @returns {Object} The mark `_settlePins` knows this save by
      */
-    _takeChoice(choice) {
-        this.current.choice = choice;
-        this.current.choicePinned = true;
-        this.current.choiceSaveNote = '';
-        if (this.state === 'awaiting_confirm' && this._choiceOpen()) this._redecide();
+    _pinChoice(entries, choice) {
+        const token = {};
+        for (const entry of entries) {
+            entry.choice = choice;
+            entry.choicePinned = true;
+            entry.choiceUnsaved = token;
+            entry.choiceSaveNote = '';
+        }
+        return token;
+    }
+
+    /**
+     * How a save ended. Saved: the other entries read it when they come up. Not saved: the step in hand keeps the
+     * choice, through Retry and Sell again, and the others go back to what is stored.
+     * @param {Object} token - From `_pinChoice`
+     * @param {boolean} saved
+     */
+    _settlePins(token, saved) {
+        for (const entry of this._runEntries()) {
+            if (entry.choiceUnsaved !== token) continue;
+            const inHand = entry === this.current;
+            if (saved) {
+                delete entry.choiceUnsaved;
+                entry.choiceSaveNote = '';
+            }
+            if (!inHand) {
+                delete entry.choice;
+                delete entry.choicePinned;
+                delete entry.choiceUnsaved;
+            }
+        }
+        this._render();
+    }
+
+    /**
+     * Bring the step in hand in line with the choice just put on it: decided again, its form or item menu replaced,
+     * one still being opened included. A sale already sent is left alone.
+     */
+    _applyChoice() {
+        const deciding =
+            this.state === 'preparing' &&
+            !this.advanceTimeout &&
+            !this.retryTimeout &&
+            Boolean(this.decision || this._vendorMenuPending);
+        if (deciding || (this.state === 'awaiting_confirm' && !this._confirmSent())) this._redecide();
         else this._render();
     }
 
@@ -1978,11 +2046,13 @@ class BulkSellAssistant {
      * the other route is closed and the right one opened, from the order book already here.
      */
     _redecide() {
-        const book = this._latestBook();
+        const book = this._latestBook() || { asks: [], bids: [] };
         this._overrideSeq = null;
-        const result = book ? this._evaluateBook(book) : null;
+        const result = this._evaluateBook(book);
         if (!result) {
-            this._render();
+            // Nothing this choice can go by: the form of the old choice must not stay under the new one
+            this._navigatedSinceClick = true;
+            this._skipNoOrders(book);
             return;
         }
         const plan = this._vendorPlan(result);
@@ -1999,6 +2069,7 @@ class BulkSellAssistant {
         if (sameForm) {
             this.decision = plan ? { ...old, choiceNote: this._vendorChoiceNote(result) } : next;
             this._book = book;
+            this._decidedFor = this.current.choice ?? null;
             this.confirmNote = '';
             this._render();
             return;
@@ -2048,7 +2119,10 @@ class BulkSellAssistant {
         row.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:4px;';
         const text = document.createElement('span');
         const items = count === 1 ? '1 item has its own choice' : `${count} items have their own choice`;
-        text.textContent = this._clearAsked ? `Set ${count === 1 ? 'it' : `all ${count}`} back to Auto?` : items;
+        const question = count === 1 ? 'Set it back to Auto?' : `Set all ${count} back to Auto?`;
+        if (count) text.textContent = this._clearAsked ? question : items;
+        else
+            text.textContent = this._clearAsked ? 'Replace them and start again?' : 'Your saved choices cannot be read';
         row.appendChild(text);
         const add = (label, onPress) => {
             const button = document.createElement('button');
@@ -2078,16 +2152,22 @@ class BulkSellAssistant {
     /** Confirmed Clear: every item back to Auto, the step in hand included */
     async _onClearChoices() {
         this._clearAsked = false;
-        if (this._choiceOpen() && this._shownChoice()) this._takeChoice(null);
-        const result = await sellChoices.clearAll();
-        if (!result.ok) this.confirmNote = `${result.why}, so nothing was cleared`;
-        this._render();
+        this._clearNote = '';
+        const had = Boolean(this.current) && Boolean(this._shownChoice() || this._decidedFor);
+        // Every entry of the run is Auto from this press on, whenever the write lands
+        const token = this._pinChoice(this._runEntries(), null);
+        if (had) this._applyChoice();
+        else this._render();
+        const result = await sellChoices.clearAll({ onLanded: () => this._settlePins(token, true) });
+        if (!result.ok) this._clearNote = `${result.why}, so nothing was cleared`;
+        this._settlePins(token, result.ok);
     }
 
     /**
      * For another script on the page: the choices this character has saved. The caller gets a copy.
-     * @returns {Promise<Array<{itemHrid: string, enhancementLevel: number, choice: 'list'|'now'}>|null>} Null when
-     *   Bulk Sell is off or the choices cannot be read; an item not listed is Auto
+     * @returns {Promise<{characterId: *,
+     *   choices: Array<{itemHrid: string, enhancementLevel: number, choice: 'list'|'now'}>}|null>} Whose they are and
+     *   what they are, or null when Bulk Sell is off or the choices cannot be read; an item not listed is Auto
      */
     async getSellChoices() {
         if (!config.getSetting('market_bulkSellAssistant')) return null;
@@ -2098,15 +2178,19 @@ class BulkSellAssistant {
      * For another script on the page: set or clear several choices at once. The caller asks the player before
      * calling. Only the saved choices change: a step already in hand stays as it was decided, and nothing is sold.
      *
+     * @param {*} characterId - Whose choices these are, as `getSellChoices` named them
      * @param {Array<{itemHrid: string, enhancementLevel: number, choice: 'auto'|'list'|'now'}>} list
      * @returns {Promise<{ok: boolean, why?: string, set: number, cleared: number,
      *   refused: Array<{itemHrid: *, enhancementLevel: *, choice: *, why: string}>}>} `set` and `cleared` count
-     *   what was saved; a refused entry is named with why. `ok` false means nothing was saved
+     *   what was stored (`cleared`: choices that were there and are Auto now); a refused entry is named with why. `ok` false means nothing was saved
      */
-    async setSellChoices(list) {
+    async setSellChoices(characterId, list) {
         const refused = [];
         const fail = (why) => ({ ok: false, why, set: 0, cleared: 0, refused });
         if (!config.getSetting('market_bulkSellAssistant')) return fail('Bulk Sell is off');
+        if (dataManager.isCharacterSwitching) return fail('a character switch is in progress');
+        const current = dataManager.getCurrentCharacterId?.();
+        if (!current || String(characterId) !== String(current)) return fail('the character does not match');
         if (!Array.isArray(list)) return fail('a list of choices is needed');
         const details = dataManager.getInitClientData()?.itemDetailMap;
         if (!details) return fail('the game data is not loaded');
@@ -2137,12 +2221,10 @@ class BulkSellAssistant {
             const [{ itemHrid, enhancementLevel, choice }] = entries;
             changes.push({ itemHrid, enhancementLevel, choice: choice === 'auto' ? null : choice });
         }
-        if (changes.length) {
-            const result = await sellChoices.write(changes);
-            if (!result.ok) return fail(result.why);
-        }
-        const cleared = changes.filter((change) => change.choice === null).length;
-        return { ok: true, set: changes.length - cleared, cleared, refused };
+        if (!changes.length) return { ok: true, set: 0, cleared: 0, refused };
+        const result = await sellChoices.write(changes, { characterId: current });
+        if (!result.ok) return fail(result.why);
+        return { ok: true, set: result.set, cleared: result.cleared, refused };
     }
 
     /**
@@ -2280,6 +2362,9 @@ class BulkSellAssistant {
      */
     _confirmTarget() {
         if (this.state !== 'awaiting_confirm' || !this.current) return { why: 'there is no sale waiting' };
+        if (this.current.choicePinned && (this.current.choice ?? null) !== this._decidedFor) {
+            return { why: 'the choice changed; Retry, or Skip' };
+        }
         if (this.decision?.vendor) return this._vendorConfirmTarget();
 
         // Whatever left the step this way, a chosen listing is never pressed as a sale to the buy orders
@@ -2328,47 +2413,60 @@ class BulkSellAssistant {
     }
 
     /**
-     * For a step sold by the player's choice, the book and the price the form holds are checked at the press: price
-     * auto-fill or a moved book can leave one the choice must never sell at. A chosen listing never goes in where it
-     * would sell into a buy order, typed price or not; a typed price is otherwise the player's.
+     * The book and the price the form holds are checked at the press, for every sale to the buy orders and for a
+     * chosen listing: price auto-fill or a moved book can leave one that must never be sold at. A chosen listing
+     * never goes in where it would sell into a buy order, typed price or not; a typed price is otherwise the player's.
      * @param {HTMLElement} modal - The open sell modal
      * @returns {string|null} Why it may not be pressed
      */
     _choiceFormProblem(modal) {
-        const route = this.decision?.choiceRoute;
-        if (!route) return null;
+        if (this.decision?.insta) return this._sellNowFormProblem(modal);
+        if (this.decision?.choiceRoute !== 'list') return null;
         const shown = shownFormPrice(modal);
         const bid = this._latestBook()?.bids?.[0]?.price ?? 0;
-        if (route === 'list') {
-            // A shortened figure that would not wake may stand for less than it reads
-            if (!Number.isFinite(shown) || priceIsAbbreviated(modal)) {
-                return 'the price in the form cannot be read exactly; press the price, then Confirm';
-            }
-            if (bid > 0 && shown <= bid) {
-                return (
-                    `List: ${formatWithSeparator(shown)} would sell straight to the buy order at ` +
-                    `${formatWithSeparator(bid)}; type a higher price, or Skip`
-                );
-            }
-            if (this._overridden() || this._playerPricedForms.has(modal)) return null;
-            const vendor = this._vendorPays();
-            if (!(vendor > 0) || floorPriceAfterTax(shown, this._taxRate()) >= vendor) return null;
+        // A shortened figure that would not wake may stand for less than it reads
+        if (!Number.isFinite(shown) || priceIsAbbreviated(modal)) {
+            return 'the price in the form cannot be read exactly; press the price, then Confirm';
+        }
+        if (bid > 0 && shown <= bid) {
             return (
-                `List: ${formatWithSeparator(shown)} in the form pays less after tax than the vendor ` +
-                `(${formatWithSeparator(vendor)}); type a price, or Skip`
+                `List: ${formatWithSeparator(shown)} would sell straight to the buy order at ` +
+                `${formatWithSeparator(bid)}; type a higher price, or Skip`
             );
         }
-        if (!this.decision.insta) return null;
+        if (this._overridden() || this._playerPricedForms.has(modal)) return null;
+        const vendor = this._vendorPays();
+        if (!(vendor > 0) || floorPriceAfterTax(shown, this._taxRate()) >= vendor) return null;
+        return (
+            `List: ${formatWithSeparator(shown)} in the form pays less after tax than the vendor ` +
+            `(${formatWithSeparator(vendor)}); type a price, or Skip`
+        );
+    }
+
+    /**
+     * A Sell Now form fills every buy order at or above the price it names, so it must name the strip's: one typed by
+     * the player is theirs, though never below the usual-price floor.
+     * @param {HTMLElement} modal - The open sell modal
+     * @returns {string|null} Why it may not be pressed
+     */
+    _sellNowFormProblem(modal) {
+        const chosen = this.decision.choiceRoute === 'now';
+        const price = this.decision.price;
+        if (!modal.querySelector('div[class*="MarketplacePanel_priceInputs"]')) {
+            return chosen ? 'Now: the form shows no price; Retry, or Skip' : null;
+        }
+        const shown = shownFormPrice(modal);
         const usual = this._usualBounds(this._latestBook());
         if (usual && shown < usual.floor) {
-            return `Now: ${formatWithSeparator(shown)} in the form is far below the usual price; Retry, or Skip`;
+            return `${formatWithSeparator(shown)} in the form is far below the usual price; Retry, or Skip`;
         }
-        const price = this.decision.price;
-        if (bid < price) {
+        if (this._playerPricedForms.has(modal) && Number.isFinite(shown)) return null;
+        if (chosen && (this._latestBook()?.bids?.[0]?.price ?? 0) < price) {
             return `Now: the buy order at ${formatWithSeparator(price)} is gone; Retry to see what is left, or Skip`;
         }
         if (formShows(modal, price)) return null;
-        return `Now: the form does not hold ${formatWithSeparator(price)}; Retry, or Skip`;
+        const held = Number.isFinite(shown) ? formatWithSeparator(shown) : 'no price';
+        return `the form says ${held}, not ${formatWithSeparator(price)}; Retry, or Skip`;
     }
 
     /** @returns {number} What the vendor pays for one of the step's item */
@@ -2698,8 +2796,7 @@ class BulkSellAssistant {
             input = row.querySelector('input');
         }
         if (!input) return false;
-        nativeInputValueSetter.call(input, String(price));
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        setReactInputValue(input, String(price), { focus: false });
         // A field that shows the price abbreviated cannot be read back; one that shows digits must match
         const shown = String(input.value);
         if (!/[a-z]/i.test(shown) && parseInt(shown.replace(/[^0-9]/g, ''), 10) !== price) return false;
@@ -2902,8 +2999,9 @@ class BulkSellAssistant {
         if (this._priceWait) return true;
         if (this._priceWaited) return false;
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
-        // A chosen listing is judged against the vendor price on what the form holds, so it needs the exact one too
-        const judged = modal && (this._listingPriceIsOurs(modal) || this.decision?.choiceRoute === 'list');
+        // A chosen listing and a sale to the buy orders are judged on what the form holds, so they need it exact too
+        const judged =
+            modal && (this._listingPriceIsOurs(modal) || this.decision?.choiceRoute === 'list' || this.decision?.insta);
         if (!judged || this._modalIdentityProblem(modal)) return false;
         wakeAbbreviatedPrice(modal);
         if (!priceIsAbbreviated(modal)) return false;
@@ -3385,6 +3483,7 @@ class BulkSellAssistant {
     }
 
     async _start() {
+        this._clearNote = '';
         const building = {};
         this._building = building;
         // The picker and the button wait: a source picked now would show while the run sells the earlier one
@@ -3766,11 +3865,12 @@ class BulkSellAssistant {
             return;
         }
         this.current = this.queue[this.index];
-        // Read afresh each time the item comes up
-        // One that could not be saved exists only here, so it stays with this step through Retry
-        if (!this.current.choiceSaveNote) {
+        // Read afresh each time the item comes up, except while a press is not known to be saved: that one stays
+        // with this entry through Retry and Sell again
+        if (!this.current.choiceUnsaved) {
             delete this.current.choice;
             delete this.current.choicePinned;
+            delete this.current.choiceSaveNote;
         }
         this.decision = null;
         this.state = 'preparing';
@@ -3904,10 +4004,10 @@ class BulkSellAssistant {
         if (!this.current.choicePinned) {
             this.current.choice = sellChoices.lookup(this.current.itemHrid, this.current.enhancementLevel);
         }
+        this._decidedFor = this.current.choice ?? null;
         const result = this._evaluateBook(book);
         if (!result) {
-            const farBids = book?.bids?.length > 0 && this._usualBounds(book) !== null;
-            this._skip(farBids ? 'only bids far below the usual price' : 'no orders');
+            this._skipNoOrders(book);
             return;
         }
         // Kept so a stack that grows before the press, or a changed choice, can be walked down the same book again
@@ -3959,6 +4059,12 @@ class BulkSellAssistant {
                     if (!isStale()) this._skip('sell button not found');
                 });
         });
+    }
+
+    /** Skip a step whose book has no order it can go by */
+    _skipNoOrders(book) {
+        const farBids = book?.bids?.length > 0 && this._usualBounds(book) !== null;
+        this._skip(farBids ? 'only bids far below the usual price' : 'no orders');
     }
 
     /**
@@ -4279,6 +4385,17 @@ class BulkSellAssistant {
     }
 
     /** Prefill the quantity when the sell modal opens during a run */
+    /**
+     * Note a price the player types or presses into this step's form. What Toolasha writes does not count.
+     * @param {HTMLElement} modal - The open sell modal
+     */
+    _watchPlayerPrice(modal) {
+        const mark = (event) => {
+            if (isPlayerPriceEdit(event, modal) || isBestPricePress(event)) this._playerPricedForms.add(modal);
+        };
+        for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
+    }
+
     _onModal(modal) {
         if (this.state !== 'preparing' && this.state !== 'awaiting_confirm') return;
         if (!this.current) return;
@@ -4325,10 +4442,7 @@ class BulkSellAssistant {
             if (this._overridden()) {
                 markSellSkipOverridden(modal, this.current.itemHrid, this.current.enhancementLevel || 0);
             }
-            const mark = (event) => {
-                if (isPlayerPriceEdit(event, modal) || isBestPricePress(event)) this._playerPricedForms.add(modal);
-            };
-            for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
+            this._watchPlayerPrice(modal);
             setTimeout(() => {
                 if (opSeq === this._opSeq) this._writeListingPrice(modal);
             }, 200);
@@ -4341,6 +4455,7 @@ class BulkSellAssistant {
         // The rebuilt price control sleeps as a display div until clicked, so
         // wake it first and write on the next beat.
         if (text.includes('Sell Now') && this.decision?.insta && this.decision.price > 0) {
+            this._watchPlayerPrice(modal);
             const price = this.decision.price;
             setTimeout(() => {
                 if (opSeq !== this._opSeq) return;
@@ -4355,8 +4470,9 @@ class BulkSellAssistant {
                     if (opSeq !== this._opSeq) return;
                     const priceInput = priceRow.querySelector('input');
                     if (!priceInput) return;
-                    nativeInputValueSetter.call(priceInput, String(price));
-                    priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    // Not over one typed while the control was waking
+                    if (this._playerPricedForms.has(modal)) return;
+                    setReactInputValue(priceInput, String(price), { focus: false });
                 }, 150);
             }, 200);
         }

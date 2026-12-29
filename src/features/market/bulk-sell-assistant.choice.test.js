@@ -527,7 +527,7 @@ describe('where safety or the book stops a choice', () => {
         document.querySelector('[class*="MarketplacePanel_priceInputs"] input').value = '80';
         await press('main');
         expect(world.sales).toEqual([]);
-        expect(detail()).toContain('the form does not hold 90');
+        expect(detail()).toContain('the form says 80, not 90');
     });
 
     test('List below the vendor price posts nothing', async () => {
@@ -681,7 +681,7 @@ describe('a confirm on its way, and what cannot be changed', () => {
         await start();
         expect(world.opened).toEqual(['list']);
         await expect(
-            bulkSell.setSellChoices([{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'list' }])
+            bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'list' }])
         ).resolves.toMatchObject({ ok: false });
         expect(store.data.get(KEY)).toEqual(newer);
     });
@@ -741,7 +741,7 @@ describe('choices made elsewhere, and other characters', () => {
         settings.market_bulkSellAssistant = false;
         await expect(bulkSell.getSellChoices()).resolves.toBeNull();
         await expect(
-            bulkSell.setSellChoices([{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' }])
+            bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' }])
         ).resolves.toMatchObject({ ok: false, why: 'Bulk Sell is off' });
         expect(store.writes).toBe(0);
     });
@@ -770,7 +770,7 @@ describe('the page API', () => {
     test('sets and clears many in one write, and refuses the rest by name', async () => {
         store.data.set(KEY, record({ [MILK]: chosen('now') }));
         const entry = (itemHrid, enhancementLevel, choice) => ({ itemHrid, enhancementLevel, choice });
-        const result = await bulkSell.setSellChoices([
+        const result = await bulkSell.setSellChoices('alice', [
             entry(CHEESE, 0, 'now'),
             entry(SWORD, 5, 'list'),
             entry(MILK, 0, 'auto'),
@@ -795,26 +795,28 @@ describe('the page API', () => {
             [SWORD, 'listed twice with different choices'],
         ]);
         expect(store.writes).toBe(1);
-        const copy = await bulkSell.getSellChoices();
+        const read = await bulkSell.getSellChoices();
+        expect(read.characterId).toBe('alice');
+        const copy = read.choices;
         expect(copy).toEqual([
             { itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' },
             { itemHrid: SWORD, enhancementLevel: 5, choice: 'list' },
         ]);
         copy[0].choice = 'list';
-        expect((await bulkSell.getSellChoices())[0].choice).toBe('now');
+        expect((await bulkSell.getSellChoices()).choices[0].choice).toBe('now');
     });
 
     test('changes nothing but the record: the step in hand stays as decided', async () => {
         await start();
-        await bulkSell.setSellChoices([{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' }]);
+        await bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' }]);
         await wait();
         expect(world.opened).toEqual(['list']);
         expect(world.sales).toEqual([]);
     });
 
     test('a list that is not one, and an empty one, write nothing', async () => {
-        await expect(bulkSell.setSellChoices('now')).resolves.toMatchObject({ ok: false });
-        await expect(bulkSell.setSellChoices([])).resolves.toMatchObject({ ok: true, set: 0, cleared: 0 });
+        await expect(bulkSell.setSellChoices('alice', 'now')).resolves.toMatchObject({ ok: false });
+        await expect(bulkSell.setSellChoices('alice', [])).resolves.toMatchObject({ ok: true, set: 0, cleared: 0 });
         expect(store.writes).toBe(0);
     });
 });
