@@ -428,7 +428,7 @@ describe('a labyrinth run across a reload', () => {
     test('floors played with no page watching leave the spend untrusted, and lend nothing to the one joined', async () => {
         await begin();
         await walk();
-        // A beacon placed, then a purchase: the record now holds both for floor 2
+        // A beacon placed, then a count that rises: the record now holds both for floor 2
         send({ beacon: world.beacon - 1, rows: LIT });
         send({ torch: world.torch + 20 });
         await settle();
@@ -454,7 +454,7 @@ describe('a labyrinth run across a reload', () => {
         expect(ring()[0]).toMatchObject({ startTrusted: false });
     });
 
-    test('a room lost before the reload leaves the floor partial, on floor 1 and after a purchase', async () => {
+    test('a room lost before the reload leaves the floor partial, on floor 1 and after a count that rose', async () => {
         await begin();
         send({ torch: world.torch - 1, rows: LOST });
         await load();
@@ -462,7 +462,7 @@ describe('a labyrinth run across a reload', () => {
         await end();
         expect(ring()[0].floors[1]).toMatchObject({ partial: true });
         expect(ring()[0].floors[1].gain).toBeUndefined();
-        // The record written at the purchase knows of the torch even when the counts no longer show it
+        // The record written at the rise knows of the torch even when the counts no longer show it
         await begin(NEXT_RUN);
         await walk();
         send({ torch: world.torch - 1 });

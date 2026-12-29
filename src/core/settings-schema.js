@@ -3592,6 +3592,14 @@ export const settingsGroups = {
                 help: "Records each run's ending (supplies left, deepest floor) and each floor's shrouds, beacons and loot. The Consumables panel then says whether the rush-for-exit floor could come down and, after 8 runs with each of two beacon counts, how extra beacons did. Kept per character, last 30 runs.",
                 requiresRefresh: true,
             },
+            labyrinthTorchWarning: {
+                id: 'labyrinthTorchWarning',
+                label: 'Labyrinth: Warn when torches run short for the usual depth',
+                type: 'checkbox',
+                default: true,
+                help: 'A line in the labyrinth bar while full automation clears floors, when finishing them would leave fewer torches than your last floors usually need: where to stop and what to set. Needs the clear rate calculator (its bar), the run ledger, and 2 recorded runs that went past those floors.',
+                requires: 'labyrinthRunLedger',
+            },
             labyrinthTracker: {
                 id: 'labyrinthTracker',
                 label: 'Labyrinth best level tracker',
@@ -5839,6 +5847,14 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help: 'Notifies when your current action leaves the labyrinth: the queued rooms ran out or a fight was lost. Reports the deepest floor reached and what the character is doing instead (no reason is available). Once per stop; queuing the labyrinth again re-arms it.',
+            },
+            notifications_labyrinthTorches: {
+                id: 'notifications_labyrinthTorches',
+                label: 'Notify when labyrinth torches run short for the usual depth',
+                type: 'checkbox',
+                default: false,
+                help: 'Notifies when full automation is clearing floors your torches will not cover and still leave what your last floors usually need: once ahead of time, once when it is time to stop. Needs 2 whole runs in the run ledger that went past those floors. At most twice a run.',
+                requires: 'labyrinthRunLedger',
             },
             notifications_combatConsumableLow: {
                 id: 'notifications_combatConsumableLow',

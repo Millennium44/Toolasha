@@ -1498,6 +1498,7 @@ describe('the registry entries the entrypoint hands over', () => {
         'priceTargetAlerts',
         'emptyQueueNotification',
         'labyrinthRunAlerts',
+        'labyrinthTorchWarning',
         'combatConsumableAlerts',
         'labyrinthEntryAlerts',
         'combatDeathAlerts',

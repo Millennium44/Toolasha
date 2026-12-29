@@ -107,6 +107,8 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  *   running consumption window and the party counters behind it; only the device that watched them can read them.
  * - `labyrinth` `labyrinthRunInProgress`: the finished floors of the run being walked, until it ends and goes into
  *   the synced run ledger (`features/combat/labyrinth-run-ledger.js`).
+ * - `labyrinth` `labyrinthTorchTold`: which torch warnings of the run being walked were notified on this device
+ *   (`features/combat/labyrinth-torch-warning.js`).
  * - `marketListings` `mooketDepth`: the order-book levels this device last saw per item, beside the
  *   synced `mooketPrices` rather than inside it (`features/market/mooket/market-price-store.js`).
  * - `networthHistory` `networthMovers`: the per-item value maps behind the
@@ -126,7 +128,9 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // its floors reach the synced ledger when it ends.
     // `labyrinthRoomTally_<id>`: how many rooms of each kind this device saw on each floor. A pull would replace the
     // counts whole, and adding two devices' counts would count a run watched on both twice.
-    labyrinth: ['labyrinthRunInProgress', 'labyrinthRoomTally'],
+    // `labyrinthTorchTold_<id>`: the floors of the run being walked whose torch warning this device has notified
+    // (features/combat/labyrinth-torch-warning.js). Notices are per device, so another's word on them is not this one's.
+    labyrinth: ['labyrinthRunInProgress', 'labyrinthRoomTally', 'labyrinthTorchTold'],
     // `consumableTracker_<id>`, `partyConsumableTrackers_<id>`, `partyConsumableSnapshots_<id>`: the running window
     // of what this device has watched a character consume (combat-stats-data-collector.js), rewritten on every
     // fight tick. It is one device's measurement of one stretch of play; another device's copy is a different

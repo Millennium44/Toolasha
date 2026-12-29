@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A warning when a labyrinth run is short on torches
+
+When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
+
 ### Labyrinth Path takes the faster route
 
 Between routes with the same shrouds and chests, Path now takes the one with fewer torches, then less fighting, and chests come before uncovering rooms when torches are short. The labyrinth's ⚙ menu has a new Path group: a route that uncovers more rooms (it can cost extra torches), which chests to go for, and whether they come before the way out.

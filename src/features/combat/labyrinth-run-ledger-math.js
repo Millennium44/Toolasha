@@ -188,14 +188,10 @@ export function rushFloorTable(deepestFloor, torchCap, preserve = 0) {
  *
  * Prefers the run's `spent` figure — the sum of sighting-to-sighting
  * *decreases*, accumulated as the run was watched (see `foldSighting`) —
- * over `start - left`. The labyrinth shop sells more of all three supplies
- * for points earned mid-run, so `left` does not fall monotonically: a run
- * that buys back up partway through has `start - left` net against the
- * purchase, reading as spending less than it did, sometimes negative. `spent`
- * only counts falls, so a mid-run top-up cannot erase the drops that came
- * before it. Older records carry no `spent` field and fall back to
- * `start - left`, which is exactly `spent` would have been for a run that
- * never bought back in.
+ * over `start - left`. A run keeps the supplies it was entered with (buying
+ * more does not add to it), so the two agree; `spent` only counts falls, so a
+ * count that rose anyway could not erase the drops that came before it. Older
+ * records carry no `spent` field and fall back to `start - left`.
  *
  * @param {Array<Object>} runs - Ledger records
  * @param {string} kind - 'torch' | 'shroud' | 'beacon'

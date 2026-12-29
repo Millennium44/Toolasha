@@ -321,11 +321,10 @@ export function foldSighting(state, labyrinth, nowMs) {
             beacon: previous?.start?.beacon ?? left.beacon,
         };
         // True spend, accumulated sighting to sighting: a fall in `left` is a
-        // room entered and is added in, a rise is a mid-run shop purchase (the
-        // labyrinth shop sells more supplies for points earned in the run) and
-        // is left alone rather than netted against past spending. See
-        // observedUse for why this beats `start - left` once a run can buy
-        // back in.
+        // room entered and is added in. A run keeps the supplies it was entered
+        // with (buying more does not add to it), so no rise is expected, and
+        // none was seen in four recorded runs; one that came anyway is left
+        // alone rather than netted against past spending.
         const spent = {};
         for (const kind of ['torch', 'shroud', 'beacon']) {
             const prevLeft = previous?.left?.[kind];
@@ -547,7 +546,7 @@ function resumeRun(run, kept) {
     }
     const floors = { ...run.floors };
     const joined = Math.min(...Object.keys(floors).map(Number));
-    // A floor went by unseen, and a purchase on it with it: the counts can fall by less than was spent
+    // A floor went by unseen, and with it any rise of a count on it: the counts can fall by less than was spent
     if (!(joined <= kept.floor)) measured = false;
     if (floors[joined]) {
         // A room entered and lost before the reload clears nothing, so the floor can still look untouched
@@ -860,7 +859,7 @@ class LabyrinthRunLedger {
             };
         }
         const kept = this.kept;
-        // Bought supplies hide what is spent after them, so the counts kept must include every purchase
+        // A count that rose hides what is spent after it, so the counts kept must include every rise
         if (run && before?.key === run.key && SUPPLIES.some((kind) => run.left[kind] > before.left[kind]))
             kept.rose = true;
         if (kept.ready) this._keepRun(kept);

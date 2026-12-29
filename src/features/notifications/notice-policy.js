@@ -68,6 +68,7 @@ export const NOTICE_KINDS = [
     { prefix: 'task-slots', category: 'tasks', noun: { one: 'slot warning', many: 'slot warnings' } },
     { prefix: 'labyrinth-entry', category: 'labyrinth', noun: { one: 'entry ready', many: 'entries ready' } },
     { prefix: 'labyrinth-stopped', category: 'labyrinth', noun: { one: 'run finished', many: 'runs finished' } },
+    { prefix: 'labyrinth-torches', category: 'labyrinth', noun: { one: 'torch warning', many: 'torch warnings' } },
     { prefix: 'guild-trial-start', category: 'guild', noun: { one: 'trial starting', many: 'trials starting' } },
     { prefix: 'guild-trial-signup', category: 'guild', noun: { one: 'sign-up missing', many: 'sign-ups missing' } },
     { prefix: 'guild-trial-results', category: 'guild', noun: { one: 'trial finished', many: 'trials finished' } },
