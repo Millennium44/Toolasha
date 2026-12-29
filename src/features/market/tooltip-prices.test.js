@@ -105,6 +105,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('./craft-instead-of-selling.js', () => ({
     CRAFT_SELLING_SETTING: 'itemTooltip_craftInsteadOfSelling',
+    MIN_BUYER_PERCENT: 70,
     liveCraftRoutes: () => ({ pending: craftState.pending, routes: craftState.routes }),
     settleCraftRoutes: async () => craftState.settled,
     clearCraftSellCache: () => {},
@@ -232,7 +233,7 @@ vi.mock('../../core/data-manager.js', () => {
             getItemDetails: (hrid) => itemDetailMap[hrid] || null,
             getCurrentCharacterGameMode: () => settings.gameMode ?? 'standard',
             getActionDrinkSlots: () => [],
-            getInventory: () => [],
+            getInventory: () => settings.inventory ?? [],
             getEquipment: () => new Map(),
             get characterData() {
                 return characterState.data;
@@ -322,6 +323,11 @@ vi.mock('../actions/gathering-profit.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    getPricingMode: (_context, side) =>
+        (({ optimistic: ['bid', 'ask'], patientBuy: ['bid', 'bid'], hybrid: ['ask', 'ask'] })[settings.pricingMode] ?? [
+            'ask',
+            'bid',
+        ])[side === 'buy' ? 0 : 1],
     // Book prices by mode, for the instead-of-buying lines: `{hrid: {ask, bid}}`
     getItemPriceInfo: (hrid, options) => {
         // Profit context with no mode: the player's mode picks the book side, a buy-side tick adds 1
@@ -2288,6 +2294,17 @@ describe('instead of selling', () => {
         settings.insteadOfSelling = true;
         priceState.info = { '/items/cheese': { ask: 10, bid: 9 }, '/items/cheese_sword': { ask: 50, bid: 45 } };
         alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
+        // A day's stock of the swords, so no hour has to buy any (market-cap.test covers the copies that are bought)
+        settings.inventory = ['/items/cheese_sword', '/items/twin_sword'].map((itemHrid) => ({
+            itemHrid,
+            count: 1_000_000,
+            enhancementLevel: 0,
+            itemLocationHrid: '/item_locations/inventory',
+        }));
+    });
+
+    afterEach(() => {
+        settings.inventory = undefined;
     });
 
     test('a character the game says cannot trade sees no line', async () => {

@@ -193,7 +193,9 @@ function skillName(skillHrid) {
  * @returns {Object}
  */
 export function buildRowView(row) {
-    const { askTotal, bidTotal, minimum, minimumAsk, minimumBid, guess } = lootLogStats.calculateTotalValue(row.drops);
+    const { askTotal, bidTotal, minimum, minimumAsk, minimumBid, guess, assumed } = lootLogStats.calculateTotalValue(
+        row.drops
+    );
     // The per-hour gold counts only the entries that have a duration, like the hours it divides by
     const timedTotals = row.timedDrops ? lootLogStats.calculateTotalValue(row.timedDrops) : null;
     const rates = computeRowRates(row, askTotal, bidTotal, skillSortIndex, timedTotals);
@@ -219,11 +221,13 @@ export function buildRowView(row) {
         minimumAsk,
         minimumBid,
         guess,
+        assumed,
         // The same for the gold per hour, which is built from the timed entries' drops alone
         goldMinimum: (timedTotals ?? { minimum }).minimum,
         goldMinimumAsk: (timedTotals ?? { minimumAsk }).minimumAsk,
         goldMinimumBid: (timedTotals ?? { minimumBid }).minimumBid,
         goldGuess: (timedTotals ?? { guess }).guess,
+        goldAssumed: (timedTotals ?? { assumed }).assumed,
         ...rates,
     };
 }
@@ -275,9 +279,9 @@ export function buildPivotCsvRows(views) {
         goldPerHourAsk: Math.round(view.goldPerHourAsk),
         goldPerHourBid: Math.round(view.goldPerHourBid),
         minimum: view.minimum ? 'yes' : '',
-        guess: view.guess ? 'yes' : '',
+        guess: view.guess || view.assumed ? 'yes' : '',
         goldMinimum: view.goldMinimum ? 'yes' : '',
-        goldGuess: view.goldGuess ? 'yes' : '',
+        goldGuess: view.goldGuess || view.goldAssumed ? 'yes' : '',
     }));
 }
 
@@ -495,6 +499,7 @@ function drawRow(tbody, view) {
         minimumAsk: view.goldMinimumAsk,
         minimumBid: view.goldMinimumBid,
         guess: view.goldGuess,
+        assumed: view.goldAssumed,
     };
     tr.appendChild(pairCell(view.goldPerHourAsk, view.goldPerHourBid, goldFlags));
     tbody.appendChild(tr);
@@ -618,6 +623,7 @@ function drawFooter(body, views) {
             minimumAsk: views.some((view) => view.minimumAsk ?? view.minimum),
             minimumBid: views.some((view) => view.minimumBid ?? view.minimum),
             guess: views.some((view) => view.guess),
+            assumed: views.some((view) => view.assumed),
         },
         ' / '
     );

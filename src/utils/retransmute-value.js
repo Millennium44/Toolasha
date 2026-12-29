@@ -573,7 +573,8 @@ export async function warmBookTerms(hrids, result, options) {
  *   (the setup the book would be retransmuted under)
  * @param {{goldRate: number, maxNodes?: number}} options
  * @returns {{sell: number, retransmute: number, value: number, hours: number, partial: boolean,
- *   partialItems: string[], nodeCapHit: boolean}|null} `hours` is the time that attempt and every one after it take per
+ *   partialItems: string[], nodeCapHit: boolean, sells: Array<Object>, extraCatalysts: Array<Object>}|null} `sells` and
+ *   `extraCatalysts` are what one copy ends up selling and using up, as {@link salesFlow} counts them; `hours` is the time that attempt and every one after it take per
  *   copy, which `retransmute` is charged for at the gold rate. Null when there is no figure: gold rate 0, no table, no
  *   real sell order for the book, terms that cannot be priced, a self-drop that never ends, or values that did not settle. `partial` marks a
  *   lower bound (some book of the chain has no real sell order, or the walk hit the node cap)
@@ -629,13 +630,25 @@ export function retransmuteBookValue(hrid, result, options = {}) {
             if (!out || out.value === null) continue;
             returned += drop.dropRate * ((drop.minCount + drop.maxCount) / 2) * out.value;
         }
+        const flow = salesFlow(solved.nodes, hrid, node.table, true, successRate);
         figure = {
             sell: node.sell,
+            sells: flow.sells,
+            // The attempt on this copy itself, then those on what it makes
+            extraCatalysts: [
+                ...(node.terms.catalystHrid && node.terms.catalystUnitsPerAttempt > 0
+                    ? [
+                          {
+                              itemHrid: node.terms.catalystHrid,
+                              units: node.terms.catalystUnitsPerAttempt / (bulkMultiplier || 1),
+                          },
+                      ]
+                    : []),
+                ...flow.extraCatalysts,
+            ],
             retransmute: successRate * returned - cost,
             value: node.value,
-            hours:
-                (actionsPerHour > 0 ? 1 / actionsPerHour / (bulkMultiplier || 1) : 0) +
-                salesFlow(solved.nodes, hrid, node.table, true, successRate).extraHours,
+            hours: (actionsPerHour > 0 ? 1 / actionsPerHour / (bulkMultiplier || 1) : 0) + flow.extraHours,
             partial: solved.partialItems.size > 0 || solved.nodeCapHit,
             partialItems: [...solved.partialItems],
             nodeCapHit: solved.nodeCapHit,

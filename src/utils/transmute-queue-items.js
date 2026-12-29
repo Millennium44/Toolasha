@@ -160,16 +160,20 @@ export function alchemyActionBlock(type, hrid, calculator) {
  * unpriced output or tea) sorts after every complete one, then higher profit per hour first; a tie keeps the
  * Coinify, Decompose, Transmute order.
  *
- * @param {string} hrid - A base item
+ * `settled` says whether that pick holds whatever the missing prices turn out to be: the winner is complete or a
+ * floor, and every other candidate is complete or a ceiling no higher than it.
+ *
+ * @param {string} hrid - The item
  * @param {Array<string>} candidates - The actions the walk may use for it
  * @param {Object} calculator - The alchemy profit calculator of the caller's bundle
- * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean}|null} Null when no candidate
- *   has a figure
+ * @param {number} [enhancementLevel=0] - The copy's enhancement level
+ * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean,
+ *   settled: boolean}|null} Null when no candidate has a figure
  */
-export function rankAlchemyActions(hrid, candidates, calculator) {
+export function rankAlchemyActions(hrid, candidates, calculator, enhancementLevel = 0) {
     let profits = null;
     try {
-        profits = calculator?.calculateAllProfits?.(hrid, 0, { honorExcludeSellTax: true }) || null;
+        profits = calculator?.calculateAllProfits?.(hrid, enhancementLevel, { honorExcludeSellTax: true }) || null;
     } catch (error) {
         console.error('[AlchemyQueue] Profit figures failed:', error);
     }
@@ -196,7 +200,16 @@ export function rankAlchemyActions(hrid, candidates, calculator) {
     const loses = candidates.every(
         (type) => profits?.[type] && !isPartial(profits[type]) && profits[type].profitPerHour < 0
     );
-    return { action: top.type, perHour: top.profit.profitPerHour, partial, bound, loses };
+    const perHour = top.profit.profitPerHour;
+    const settled =
+        (bound === '' || bound === '≥') &&
+        candidates.every((type) => {
+            if (type === top.type) return true;
+            const row = rows.find((entry) => entry.type === type);
+            // Complete, or an unpriced tea alone (a ceiling)
+            return Boolean(row) && !missingOutput(row.profit) && row.profit.profitPerHour <= perHour;
+        });
+    return { action: top.type, perHour, partial, bound, loses, settled };
 }
 
 /**
