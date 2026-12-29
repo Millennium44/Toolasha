@@ -1374,9 +1374,9 @@ export const settingsGroups = {
                 default: true,
                 requires: 'itemTooltip_alchemyInsteadOfSelling',
                 help:
-                    'Under Instead of selling, names what you could craft from a held item (+0, +5 or +7) when that pays ' +
-                    'more than selling it, with time at your gold rate. Needs real prices. Products whose best buy offer ' +
-                    'is under 70% of the asking price come last, in gray.',
+                    'Under Instead of selling, names what you could craft with a held item, finished at +0, +5 or +7, ' +
+                    'when that pays more than selling it, time at your gold rate. Needs real prices. If you sell by ' +
+                    'listing, a product with buy offers under 70% of the asking price is gray and last.',
             },
             inventory_transmuteDots: {
                 id: 'inventory_transmuteDots',

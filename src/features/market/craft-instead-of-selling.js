@@ -171,8 +171,8 @@ export function bookSale(itemHrid, level = 0) {
  * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is the best buy offer, null with none
  */
 export function buyerBacking(itemHrid, level = 0) {
-    // The order on the board, not a value: an estimate is no buyer
-    const quote = marketAPI.getPrice(itemHrid, level, { quote: true });
+    // The orders as they stand, not values: a price moved into the tradable range is one nobody offered
+    const quote = marketAPI.getPrice(itemHrid, level, { standing: true });
     const buyersPay = quote?.bid > 0 ? quote.bid : null;
     if (getPricingMode('profit', 'sell') === 'bid') return { backed: true, buyersPay };
     // Whole numbers on both sides, so exactly 70% is not lost to rounding
@@ -416,11 +416,14 @@ export function rateCraftRecipe({
  * The best few craft routes out of every recipe's.
  * @param {Array<Object>} routes - Every route from {@link rateCraftRecipe}
  * @param {number} [limit] - Most routes kept
- * @returns {Array<Object>} Routes with real buyers first, then the rest; best margin first within each
+ * @returns {Array<Object>} Routes with real buyers first, then the rest; best margin first within each. The rest
+ *   take what the limit leaves, and the best of them is kept even when it leaves nothing
  */
 export function bestCraftRoutes(routes, limit = MAX_CRAFT_ROUTES) {
-    const unbacked = (route) => Number(route.backed === false);
-    return [...routes].sort((a, b) => unbacked(a) - unbacked(b) || b.margin - a.margin).slice(0, limit);
+    const best = [...routes].sort((a, b) => b.margin - a.margin);
+    const backed = best.filter((route) => route.backed !== false).slice(0, limit);
+    const unbacked = best.filter((route) => route.backed === false);
+    return [...backed, ...unbacked.slice(0, Math.max(1, limit - backed.length))];
 }
 
 // ---- Live wiring ----
