@@ -76,6 +76,7 @@ import {
     getItemsSpriteUrl,
     parseLocalDate,
     renderHistoryPagination,
+    keepPopupInWindow,
 } from './history-window.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
@@ -1314,9 +1315,16 @@ class CoinifyHistoryViewer {
         this.activeFilterPopup = popup;
         this.activeFilterButton = buttonElement;
         // The table redraws its header buttons, so the button is found again by its column
-        this.stopPopupFollow = followAnchorOnScroll(popup, () =>
-            buttonElement.isConnected ? buttonElement : this.modal?.querySelector(`[data-filter-column="${columnKey}"]`)
-        );
+        const findButton = () =>
+            buttonElement.isConnected
+                ? buttonElement
+                : this.modal?.querySelector(`[data-filter-column="${columnKey}"]`);
+        const stopFollow = followAnchorOnScroll(popup, findButton);
+        const stopKeeping = keepPopupInWindow(popup, findButton);
+        this.stopPopupFollow = () => {
+            stopKeeping();
+            stopFollow();
+        };
 
         this.popupCloseHandler = (e) => {
             if (e.target.type === 'date' || e.target.closest?.('input[type="date"]')) return;

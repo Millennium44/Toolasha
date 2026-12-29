@@ -27,7 +27,7 @@ The bottom of the queue window now puts time, profit and XP on one line, with ca
 
 ### Enhancing history with your luck
 
-The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on.
+The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on. On a phone, the filter boxes of the alchemy histories no longer run off the screen.
 
 ### A warning when a labyrinth run is short on torches
 

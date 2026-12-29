@@ -561,8 +561,12 @@ class EnhancingHistoryViewer {
     /** Every run of one item, newest first, under its line */
     buildItemRuns(group) {
         const list = document.createElement('div');
-        // contain: these long lines wrap to the table's width instead of widening the window
-        list.style.cssText = 'contain: inline-size; padding: 4px 10px 8px 32px;';
+        // contain: these long lines wrap to the table's width instead of widening the window. Where the table is wider
+        // than the window and scrolls sideways (a phone), they stop at the visible width and stay in view: the window's
+        // own widest (95vw, or an 8px gutter a side) less its padding and border
+        list.style.cssText =
+            'contain: inline-size; box-sizing: border-box; position: sticky; left: 0; ' +
+            'max-width: calc(min(95vw, 100vw - 56px) - 42px); padding: 4px 10px 8px 32px;';
         const note = (text, title) => {
             const element = document.createElement('div');
             element.textContent = text;

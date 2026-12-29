@@ -209,6 +209,51 @@ export function createPopupButtonRow(onApply, onClear) {
     return row;
 }
 
+/** How far a filter popup stays from each edge of the window, in px */
+const POPUP_MARGIN = 8;
+
+/**
+ * Hold a filter popup under its button and inside the window: it is moved back from the right and left, goes above a
+ * button near the bottom when there is room, and is placed again when its own size, the window or the page's scroll
+ * changes. Call after the popup is on the page and after {@link followAnchorOnScroll}.
+ * @param {HTMLElement} popup - A fixed popup
+ * @param {() => HTMLElement|null} findAnchor - Its button, found again after a redraw
+ * @returns {() => void} Stop
+ */
+export function keepPopupInWindow(popup, findAnchor) {
+    const place = () => {
+        const anchor = findAnchor();
+        if (!anchor?.isConnected) return;
+        // A popup inside a zoomed panel has its left, top and limits multiplied by the zoom
+        const zoom = popup.currentCSSZoom || 1;
+        popup.style.boxSizing = 'border-box';
+        popup.style.maxWidth = `${(window.innerWidth - 2 * POPUP_MARGIN) / zoom}px`;
+        popup.style.maxHeight = `${(window.innerHeight - 2 * POPUP_MARGIN) / zoom}px`;
+        popup.style.overflowY = 'auto';
+        const button = anchor.getBoundingClientRect();
+        const { width, height } = popup.getBoundingClientRect();
+        const within = (value, size, limit) => Math.max(POPUP_MARGIN, Math.min(value, limit - POPUP_MARGIN - size));
+        const below = button.bottom + 5;
+        const above = button.top - 5 - height;
+        const top = below + height > window.innerHeight - POPUP_MARGIN && above >= POPUP_MARGIN ? above : below;
+        popup.style.left = `${within(button.left, width, window.innerWidth) / zoom}px`;
+        popup.style.top = `${within(top, height, window.innerHeight) / zoom}px`;
+    };
+    const onScroll = (event) => {
+        if (!popup.contains(event.target)) place();
+    };
+    place();
+    const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    sizes?.observe(popup);
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+        sizes?.disconnect();
+        window.removeEventListener('resize', place);
+        document.removeEventListener('scroll', onScroll, { capture: true });
+    };
+}
+
 /** The date range popup, over `viewer.sessions[].startTime` and `viewer.filters`. */
 export function createDateFilterPopup(viewer) {
     const popup = viewer.createPopupBase('Filter by Date');
@@ -332,6 +377,12 @@ export function createInputItemFilterPopup(viewer) {
             row.appendChild(nameSpan);
             listContainer.appendChild(row);
         });
+        if (!visible.length) {
+            const none = document.createElement('div');
+            none.textContent = 'No items match';
+            none.style.cssText = 'color: #888; padding: 4px 2px;';
+            listContainer.appendChild(none);
+        }
     };
 
     searchInput.addEventListener('input', () => renderList(searchInput.value));
@@ -395,9 +446,14 @@ export function showFilterPopup(viewer, columnKey, buttonElement) {
     viewer.activeFilterPopup = popup;
     viewer.activeFilterButton = buttonElement;
     // The table redraws its header buttons, so the button is found again by its column
-    viewer.stopPopupFollow = followAnchorOnScroll(popup, () =>
-        buttonElement.isConnected ? buttonElement : viewer.modal?.querySelector(`[data-filter-column="${columnKey}"]`)
-    );
+    const findButton = () =>
+        buttonElement.isConnected ? buttonElement : viewer.modal?.querySelector(`[data-filter-column="${columnKey}"]`);
+    const stopFollow = followAnchorOnScroll(popup, findButton);
+    const stopKeeping = keepPopupInWindow(popup, findButton);
+    viewer.stopPopupFollow = () => {
+        stopKeeping();
+        stopFollow();
+    };
 
     viewer.popupCloseHandler = (e) => {
         if (e.target.type === 'date' || e.target.closest?.('input[type="date"]')) return;

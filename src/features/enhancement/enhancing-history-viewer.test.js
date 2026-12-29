@@ -284,6 +284,59 @@ describe('the window', () => {
         expect(q('.mwi-enhancing-history-body').style.display).toBe('none');
     });
 
+    test('a filter popup stays inside a narrow window, also after its size changes', () => {
+        const resized = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(changed) {
+                    resized.push(changed);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        addRun({});
+        open();
+        // happy-dom does no layout: a 412x800 window, the button near its right and bottom edges
+        vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(412);
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800);
+        let height = 250;
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (this.dataset.filterColumn) return { left: 303, right: 390, top: 700, bottom: 730 };
+            return { left: 0, top: 0, width: 220, height };
+        });
+        const button = q('[data-filter-column="inputItemHrid"]');
+        button.click();
+        const popup = viewer.activeFilterPopup;
+        expect(popup.style.left).toBe('184px');
+        expect(popup.style.top).toBe('445px');
+        height = 100;
+        resized.at(-1)();
+        expect(popup.style.top).toBe('595px');
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    test('an item search with no match says so', () => {
+        addRun({});
+        open();
+        q('[data-filter-column="inputItemHrid"]').click();
+        const search = viewer.activeFilterPopup.querySelector('input[type="text"]');
+        search.value = 'zzz';
+        search.dispatchEvent(new Event('input'));
+        expect(viewer.activeFilterPopup.textContent).toContain('No items match');
+    });
+
+    test("an opened item's run lines stop at the window's visible width", () => {
+        addRun({});
+        open();
+        itemRows()[0].click();
+        const list = q('.mwi-enhancing-history-run').parentElement;
+        expect(list.style.position).toBe('sticky');
+        expect(list.getAttribute('style')).toContain('max-width');
+    });
+
     test('closes on the button and on the backdrop', () => {
         open();
         const modal = q('.mwi-enhancing-history-modal');
