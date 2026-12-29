@@ -83,6 +83,10 @@ ${COLUMN} [class*="TabsComponent_tabsContainer"] [class*="MuiTabs-flexContainer"
 ${COLUMN} [class*="Chat_chatChannel__"],
 ${COLUMN} ${HISTORY} { min-width: 0; }
 ${COLUMN} ${MESSAGE} { overflow-wrap: anywhere; }
+/* A row another script puts above its own channel's messages, such as a legend of names */
+${COLUMN} [class*="Chat_chatChannel__"] > div:not([class*="Chat_"]):not(${HISTORY}) {
+    flex-wrap: wrap; row-gap: 4px; min-width: 0;
+}
 ${COLUMN} [class*="ChatMessage_linkContainer"] { max-width: 100%; }
 ${COLUMN} [class*="Chat_chatInputContainer"] form,
 ${COLUMN} [class*="Chat_chatInput__"] { min-width: 0; }
