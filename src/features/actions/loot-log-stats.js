@@ -2448,7 +2448,7 @@ class LootLogStats {
         const profit = this.profitOrReason(logData);
 
         if (!profit || profit.unknown || !(duration > 0)) {
-            line.textContent = 'Profit: —';
+            line.textContent = 'Hourly Profit: —';
             line.title =
                 duration > 0
                     ? profit?.unknown || 'What this action used is not known.'
@@ -2460,7 +2460,7 @@ class LootLogStats {
         const bid = (profit.bidProfit * 3600) / duration;
         const mark = profitPair(ask, bid, profit);
         const short = !this.isDailyRateMeaningful(duration);
-        line.textContent = `Profit: ${mark.text} per hour` + (short ? ' (at this rate)' : '');
+        line.textContent = `Hourly Profit: ${mark.text}` + (short ? ' (at this rate)' : '');
 
         const notes = [mark.title];
         if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);

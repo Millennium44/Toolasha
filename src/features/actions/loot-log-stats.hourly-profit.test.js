@@ -166,7 +166,7 @@ describe('transmute', () => {
             'mwi-loot-log-hour-profit',
             'mwi-loot-log-day-value',
         ]);
-        expect(hourly(row).textContent).toMatch(/^Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? per hour \(at this rate\)$/);
+        expect(hourly(row).textContent).toMatch(/^Hourly Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? \(at this rate\)$/);
         expect(hourly(row).title).toContain('Run total');
         expect(hourly(row).title).toContain('too short to be a rate');
         expect(row.querySelector('.mwi-loot-log-value').textContent).not.toContain('Profit');
@@ -176,7 +176,7 @@ describe('transmute', () => {
 
     test('ten minutes or more drops the "at this rate"', () => {
         const row = drawNative(transmute({ endTime: '2026-12-29T00:54:00.000Z' }));
-        expect(hourly(row).textContent).toMatch(/per hour$/);
+        expect(hourly(row).textContent).toMatch(/^Hourly Profit: [^(]+$/);
     });
 
     test('a run that only failed still shows its loss', () => {
@@ -263,7 +263,7 @@ describe('what cannot be known', () => {
         ['no completed action', { actionCount: 0 }, 'No completed action'],
     ])('%s reads as a dash that says why', (_name, extra, why) => {
         const row = drawNative(transmute(extra));
-        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(hourly(row).title).toContain(why);
     });
 
@@ -272,20 +272,20 @@ describe('what cannot be known', () => {
         const row = drawNative(
             transmute({ actionHrid: '/actions/alchemy/decompose', primaryItemHash: hash('/items/milk', 3) })
         );
-        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(hourly(row).title).toContain('catalysts used are unknown');
     });
 
     test('a run with no duration has no rate', () => {
         const row = drawNative(transmute({ endTime: '2026-12-29T00:44:00.000Z' }));
-        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(hourly(row).title).toContain('no duration');
     });
 
     test('an unpriced input marks the profit, per side', () => {
         game.prices['/items/bash::0'] = { ask: null, bid: 900 };
         const row = drawNative(transmute());
-        expect(hourly(row).textContent).toMatch(/^Profit: ~[^/]+\/[^~]+ per hour/);
+        expect(hourly(row).textContent).toMatch(/^Hourly Profit: ~[^/]+\/[^~]+/);
         expect(hourly(row).title).toContain('An input has no price');
     });
 
@@ -314,9 +314,9 @@ describe('the other runs', () => {
         const row = drawNative(entry);
         expect(hourAsk).toBeCloseTo((ask * 86400) / 120 / 24);
         expect(hourly(row).textContent).toBe(
-            `Profit: ${(hourAsk / 1e6).toFixed(1)}M/${(hourBid / 1e6).toFixed(1)}M per hour (at this rate)`
+            `Hourly Profit: ${(hourAsk / 1e6).toFixed(1)}M/${(hourBid / 1e6).toFixed(1)}M (at this rate)`
         );
-        // The run total keeps its own line under Total Value; only the hourly one says "per hour"
+        // The run total keeps its own line under Total Value; the hourly one is named apart
         const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
             el.textContent.startsWith('Profit: ')
         );
@@ -333,7 +333,7 @@ describe('the other runs', () => {
 
     test('a historical entry draws the same lines', () => {
         const el = stats.renderHistoricalEntry(transmute());
-        expect(hourly(el).textContent).toContain('per hour');
+        expect(hourly(el).textContent).toContain('Hourly Profit: ');
         expect(el.querySelectorAll('.mwi-loot-log-hour-profit')).toHaveLength(1);
     });
 
@@ -368,7 +368,7 @@ describe('the other runs', () => {
         const [ask, bid] = profitOf(newer);
         const [hourAsk, hourBid] = perHour(ask, bid, 70);
         const short = (n) => `${(n / 1e6).toFixed(1)}M`;
-        expect(hourly(row).textContent).toBe(`Profit: ${short(hourAsk)}/${short(hourBid)} per hour (at this rate)`);
+        expect(hourly(row).textContent).toBe(`Hourly Profit: ${short(hourAsk)}/${short(hourBid)} (at this rate)`);
         expect(row.querySelectorAll('.mwi-loot-log-rates')).toHaveLength(1);
         // On the duration line, not inside the block above it
         expect(row.children[2].querySelector('.mwi-loot-log-rates')).not.toBeNull();
@@ -407,7 +407,7 @@ describe('the other runs', () => {
         // 17 drains and an essence after tax, less 35 inputs and the fee
         const ask = 17 * net(5000) + net(100) - (35 * 1000 + FEE);
         expect(writeText.mock.calls[0][0]).toContain(`Profit: ${(ask / 1000).toFixed(1)}K/`);
-        expect(hourly(row).textContent).toContain(`Profit: ${((ask * 30) / 1e6).toFixed(1)}M/`);
+        expect(hourly(row).textContent).toContain(`Hourly Profit: ${((ask * 30) / 1e6).toFixed(1)}M/`);
     });
 });
 
@@ -472,12 +472,12 @@ describe('items nobody can sell', () => {
                 drops: { '/items/drain::0': 1 },
             })
         );
-        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(stats.missingPricesMoved()).toBe(false);
         game.capes['/items/cape_refined'] = 500_000;
         expect(stats.missingPricesMoved()).toBe(true);
         stats.repriceStampedRows();
-        expect(hourly(row).textContent).toContain('per hour');
+        expect(hourly(row).textContent).toContain('Hourly Profit: ');
     });
 
     test.each([
@@ -491,7 +491,7 @@ describe('items nobody can sell', () => {
     ])('%s with no assumed value reads as a dash naming it', (_n, capes, entry) => {
         Object.assign(game.capes, capes);
         const row = drawNative(entry());
-        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(hourly(row).title).toContain('no assumed value');
     });
 });
