@@ -17,6 +17,8 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { addStyles } from '../../utils/dom.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
+import { runInBackground } from '../../utils/background-work.js';
+import dataManager from '../../core/data-manager.js';
 
 import { findAlchemyTablist, getAlchemyTabElements } from './alchemy-tabs.js';
 
@@ -39,6 +41,12 @@ export const LAST_TYPE_STORAGE_KEY = 'alchemyHistory_lastType';
 const TAB_LABEL = 'Alchemy History';
 
 const STYLE_ID = 'mwi-alchemy-history-styles';
+
+/** How long a load runs before the window says storage is slow */
+const SLOW_NOTICE_MS = 3000;
+
+/** How long after a viewer registers its history is read into memory: past login, when storage is busiest */
+export const PRELOAD_DELAY_MS = 20_000;
 
 // On a phone a session's outputs run three to a column and on sideways, inside the table's own scroll,
 // instead of one per line: a transmute row with many outputs was as tall as the screen
@@ -66,6 +74,10 @@ class AlchemyHistoryViewer {
         this.showToken = 0;
         /** @type {string|null} the type a switch is still loading */
         this.pendingType = null;
+        /** The type last picked, once read or saved, so an open need not wait on storage for it */
+        this.lastType = null;
+        this.slowTimer = null;
+        this.preloadTimer = null;
         /** @type {{el: HTMLElement, overflowX: string, flexWrap: string}|null} the tablist's own styles */
         this.tablistStyled = null;
     }
@@ -79,13 +91,54 @@ class AlchemyHistoryViewer {
     }
 
     /**
+     * A tracker's sessions as copies, or null when the stored history could not be read: an unread
+     * history comes back as an empty list, which must never be drawn or written as one.
+     * @param {Object} tracker - `loadSessions()`, and `storedHistoryUnreadable()`
+     * @returns {Promise<Array<Object>|null>}
+     */
+    async readSessions(tracker) {
+        const sessions = await tracker.loadSessions();
+        return tracker.storedHistoryUnreadable?.() ? null : structuredClone(sessions);
+    }
+
+    /**
+     * Read every enabled history (and the last picked type) into memory, a while after login, so opening
+     * the window does not wait on storage.
+     */
+    schedulePreload() {
+        clearTimeout(this.preloadTimer);
+        this.preloadTimer = setTimeout(() => {
+            this.preloadTimer = null;
+            runInBackground('alchemyHistoryPreload', () => this.preload());
+        }, PRELOAD_DELAY_MS);
+    }
+
+    /**
+     * One type at a time. Skipped before login, when there is no character whose history to read.
+     * @returns {Promise<void>}
+     */
+    async preload() {
+        if (this.viewers.size === 0 || !dataManager.getCurrentCharacterId()) return;
+        if (!this.lastType) this.lastType = await this.loadLastType();
+        for (const type of this.enabledTypes) {
+            try {
+                await this.viewers.get(type)?.preload?.();
+            } catch (error) {
+                console.error(`[AlchemyHistoryViewer] Failed to read the ${type} history ahead:`, error);
+            }
+        }
+    }
+
+    /**
      * Add a type to the window; the first registration injects the tab.
      * @param {'transmute'|'coinify'|'decompose'} type
-     * @param {Object} viewer - The type's viewer: openModal(), closeActiveFilterPopup() and `modal` (its pane)
+     * @param {Object} viewer - The type's viewer: openModal() (false when the history could not be read),
+     *   preload(), closeActiveFilterPopup() and `modal` (its pane)
      */
     register(type, viewer) {
         this.viewers.set(type, viewer);
         this.addAlchemyTab();
+        this.schedulePreload();
         if (this.modal) this.renderSwitcher();
     }
 
@@ -104,8 +157,11 @@ class AlchemyHistoryViewer {
             this.teardown();
             return;
         }
-        if (this.activeType === type) {
-            this.activeType = null;
+        // The type gone is the one on screen, or the one a load is still going for
+        const wasShowing = (this.pendingType ?? this.activeType) === type;
+        if (this.activeType === type) this.activeType = null;
+        if (wasShowing) {
+            this.pendingType = null;
             if (this.isOpen()) {
                 this.showType(this.enabledTypes[0]);
                 return;
@@ -119,6 +175,10 @@ class AlchemyHistoryViewer {
      */
     teardown() {
         this.showToken++;
+        this.clearSlowTimer();
+        clearTimeout(this.preloadTimer);
+        this.preloadTimer = null;
+        this.lastType = null;
         if (this.tabWatcher) {
             this.tabWatcher();
             this.tabWatcher = null;
@@ -258,6 +318,7 @@ class AlchemyHistoryViewer {
      * @returns {Promise<void>}
      */
     async saveLastType(type) {
+        this.lastType = type;
         try {
             await storage.set(LAST_TYPE_STORAGE_KEY, type, 'settings');
         } catch (error) {
@@ -267,27 +328,35 @@ class AlchemyHistoryViewer {
 
     /**
      * Open the window on the type showing last this page load, else the type last
-     * picked in the switcher, else the first registered type.
+     * picked in the switcher, else the first registered type. The window is on screen
+     * before anything is read; closing it during the load leaves it closed.
      * @returns {Promise<void>}
      */
     async openModal() {
-        let type = this.viewers.has(this.activeType) ? this.activeType : null;
-        if (!type) {
-            const remembered = await this.loadLastType();
+        if (this.viewers.size === 0) return;
+        this.ensureModal();
+        this.modal.style.display = 'flex';
+
+        let type = this.pendingType ?? this.activeType;
+        if (!this.viewers.has(type)) {
+            let remembered = this.lastType;
+            if (!remembered) {
+                const token = ++this.showToken;
+                this.pendingType = null;
+                this.showLoading();
+                remembered = await this.loadLastType();
+                if (token !== this.showToken) return;
+                this.lastType = remembered;
+            }
             const enabled = this.enabledTypes;
             type = enabled.includes(remembered) ? remembered : enabled[0];
         }
-        if (!type) return;
-
-        const shown = await this.showType(type);
-        if (!shown || !this.modal) return;
-        this.modal.style.display = 'flex';
+        if (type) await this.showType(type);
     }
 
     /**
-     * Load and draw one type, then make it the visible pane. The window's chrome
-     * changes only once the type has drawn, so a slow load leaves the previous
-     * type on screen rather than a blank window.
+     * Switch to a type: the chrome follows at once, with a loading line until the type has
+     * drawn. A history that could not be read says so, with a Try again button.
      * @param {string} type
      * @returns {Promise<boolean>} Whether this type now owns the window
      */
@@ -297,23 +366,93 @@ class AlchemyHistoryViewer {
         const token = ++this.showToken;
         // The type a switch is loading, so a click back to the shown type is not taken as a no-op
         this.pendingType = type;
+        for (const other of this.viewers.values()) other.closeActiveFilterPopup();
+        this.ensureModal();
+        this.showLoading();
 
-        await viewer.openModal();
+        let drawn;
+        try {
+            drawn = await viewer.openModal();
+        } catch (error) {
+            console.error(`[AlchemyHistoryViewer] Failed to show the ${type} history:`, error);
+            drawn = false;
+        }
 
         // Superseded by a later switch, or torn down while loading
-        if (token !== this.showToken || this.viewers.get(type) !== viewer || !viewer.modal) return false;
-        this.pendingType = null;
-
-        const previous = this.activeType;
-        if (previous && previous !== type) {
-            this.viewers.get(previous)?.closeActiveFilterPopup();
+        if (token !== this.showToken || this.viewers.get(type) !== viewer) return false;
+        if (drawn === false) {
+            this.showFailed(type);
+            return false;
         }
+        if (!viewer.modal) return false;
+        this.pendingType = null;
         this.activeType = type;
-        this.ensureModal();
+        this.clearSlowTimer();
+        this.setStatus(null);
         this.renderTitle();
         this.renderSwitcher();
         this.syncPaneVisibility();
         return true;
+    }
+
+    /**
+     * Switch to a type and, once the switch has taken, remember it: a superseded or failed one is not the pick.
+     * @param {string} type
+     * @returns {Promise<void>}
+     */
+    async pick(type) {
+        if (await this.showType(type)) this.saveLastType(type);
+    }
+
+    /**
+     * The window as it is while a history is being read. No pane shows, so nothing can be deleted,
+     * imported or cleared from a history that has not been read yet.
+     */
+    showLoading() {
+        this.renderTitle();
+        this.renderSwitcher();
+        this.setStatus('Loading history...');
+        this.syncPaneVisibility();
+        if (this.slowTimer) return;
+        this.slowTimer = setTimeout(() => {
+            this.slowTimer = null;
+            this.setStatus("Your browser's storage is slow right now. Still loading...");
+        }, SLOW_NOTICE_MS);
+    }
+
+    /**
+     * @param {string} type - The history that could not be read
+     */
+    showFailed(type) {
+        this.clearSlowTimer();
+        this.setStatus(`Your ${type} history could not be read.`, () => this.pick(type));
+    }
+
+    /**
+     * @param {string|null} text - The line to show, or null to take the status away
+     * @param {Function} [onRetry] - Adds a Try again button that calls this
+     */
+    setStatus(text, onRetry) {
+        const status = this.modal?.querySelector('.mwi-alchemy-history-status');
+        if (!status) return;
+        status.textContent = '';
+        status.style.display = text ? '' : 'none';
+        if (!text) return;
+        const line = document.createElement('div');
+        line.textContent = text;
+        status.appendChild(line);
+        if (!onRetry) return;
+        const retry = document.createElement('button');
+        retry.textContent = 'Try again';
+        styleGameButton(retry, 'primary');
+        retry.style.marginTop = '10px';
+        retry.addEventListener('click', onRetry);
+        status.appendChild(retry);
+    }
+
+    clearSlowTimer() {
+        clearTimeout(this.slowTimer);
+        this.slowTimer = null;
     }
 
     /**
@@ -323,6 +462,7 @@ class AlchemyHistoryViewer {
         if (this.modal) {
             this.modal.style.display = 'none';
         }
+        this.clearSlowTimer();
         for (const viewer of this.viewers.values()) {
             viewer.closeActiveFilterPopup();
         }
@@ -337,7 +477,7 @@ class AlchemyHistoryViewer {
     mountPane(type, pane) {
         this.ensureModal();
         pane.dataset.mwiAlchemyHistoryType = type;
-        pane.style.display = type === this.activeType ? '' : 'none';
+        pane.style.display = type === this.activeType && !this.pendingType ? '' : 'none';
 
         const host = this.modal.querySelector('.mwi-alchemy-history-panes');
         const order = ALCHEMY_HISTORY_TYPES.indexOf(type);
@@ -348,13 +488,14 @@ class AlchemyHistoryViewer {
     }
 
     /**
-     * Show the active type's pane and hide the rest.
+     * Show the active type's pane and hide the rest; none while a load is pending.
      */
     syncPaneVisibility() {
         if (!this.modal) return;
         const host = this.modal.querySelector('.mwi-alchemy-history-panes');
         for (const pane of host.children) {
-            pane.style.display = pane.dataset.mwiAlchemyHistoryType === this.activeType ? '' : 'none';
+            const shown = !this.pendingType && pane.dataset.mwiAlchemyHistoryType === this.activeType;
+            pane.style.display = shown ? '' : 'none';
         }
     }
 
@@ -431,6 +572,11 @@ class AlchemyHistoryViewer {
         switcher.className = 'mwi-alchemy-history-switcher';
         switcher.style.cssText = 'display: flex; gap: 6px; margin-bottom: 14px; flex: 0 0 auto;';
 
+        const status = document.createElement('div');
+        status.className = 'mwi-alchemy-history-status';
+        status.setAttribute('role', 'status');
+        status.style.cssText = `display: none; padding: 20px; text-align: center; color: ${GAME_COLORS.text};`;
+
         const panes = document.createElement('div');
         panes.className = 'mwi-alchemy-history-panes';
         // The only part that scrolls, so the title and its close button stay where they are
@@ -438,6 +584,7 @@ class AlchemyHistoryViewer {
 
         content.appendChild(header);
         content.appendChild(switcher);
+        content.appendChild(status);
         content.appendChild(panes);
         this.modal.appendChild(content);
         markToolashaSurface(this.modal, 'modal');
@@ -455,7 +602,7 @@ class AlchemyHistoryViewer {
     renderTitle() {
         const title = this.modal?.querySelector('.mwi-alchemy-history-title');
         if (!title) return;
-        title.textContent = `${TYPE_LABELS[this.activeType] || 'Alchemy'} History`;
+        title.textContent = `${TYPE_LABELS[this.pendingType ?? this.activeType] || 'Alchemy'} History`;
     }
 
     /**
@@ -477,15 +624,14 @@ class AlchemyHistoryViewer {
             const btn = document.createElement('button');
             btn.textContent = TYPE_LABELS[type];
             btn.dataset.mwiAlchemyHistorySwitch = type;
-            const active = type === this.activeType;
+            const active = type === (this.pendingType ?? this.activeType);
             btn.setAttribute('aria-pressed', active ? 'true' : 'false');
             styleGameButton(btn, active ? 'primary' : 'quiet');
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => {
                 // Clicking the shown type is a no-op, unless another type is still loading: then it is
                 // the way back, and must supersede that load
                 if (type === this.activeType && !this.pendingType) return;
-                // Remembered only once the switch has taken: a superseded or failed one is not the pick
-                if (await this.showType(type)) this.saveLastType(type);
+                return this.pick(type);
             });
             switcher.appendChild(btn);
         }

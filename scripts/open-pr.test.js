@@ -103,7 +103,42 @@ function branchWith(files, name = 'pr/x') {
 }
 const edited = () => readFileSync(`${repo}/src/a.js`, 'utf8').replace('v3 = 3', 'v3 = 33');
 
+/** Vitest that dies before its summary on the first `crashes` calls, as it does under load on Windows. */
+function crashingVitest(crashes) {
+    write(
+        'node_modules/.bin/vitest',
+        `#!/usr/bin/env bash
+echo "vitest $*" >>"${calls}"
+[ "$(grep -c '^vitest ' "${calls}")" -gt ${crashes} ] && exit 0
+echo "Native stack trace"
+exit 3
+`,
+        `${top}/Toolasha-integ`
+    );
+}
+
 describe('open-pr.sh', { timeout: 120_000 }, () => {
+    it('runs tests that crashed before reporting once more, and opens the PR when they then pass', () => {
+        branchWith({ 'src/a.js': edited() });
+        crashingVitest(1);
+        const r = openPr('pr/x');
+        expect(r.stdout + r.stderr).toContain('crashed before reporting (exit 3); running it once more');
+        expect(r.status).toBe(0);
+        expect(log().match(/^vitest related/gm)).toHaveLength(2);
+        expect(log()).toContain('gh pr create');
+    });
+
+    it('gives up after the second crash and pushes nothing', () => {
+        branchWith({ 'src/a.js': edited() });
+        crashingVitest(9);
+        const r = openPr('pr/x');
+        expect(r.status).not.toBe(0);
+        expect(r.stdout + r.stderr).toContain('a test that reaches the change failed');
+        expect(log().match(/^vitest related/gm)).toHaveLength(2);
+        expect(remoteSha('pr/x')).toBe('');
+        expect(log()).not.toContain('gh pr create');
+    });
+
     it('rebases a branch that was never pushed, keeps every entry and edit, and opens the PR', () => {
         branchWith({
             'src/a.js': edited(),

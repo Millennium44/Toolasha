@@ -897,10 +897,13 @@ test('the hourly line keeps speed out of the split', async () => {
     const session = played.session();
     session.lastActivityTime = session.startTime + 3_600_000;
     const split = splitOf('transmute', session);
-    const line = describePace(session, detailOf('transmute', session), split, { actionTime: 0, efficiency: 0 });
+    const [line, panel] = describePace(session, detailOf('transmute', session), split, {
+        actionTime: 0,
+        efficiency: 0,
+    });
     expect(line.note).toContain(`at ${Math.round(session.promise.attemptsPerHour)} attempts`);
     expect(line.note).toContain('at 100 attempts');
-    expect(line.note).toContain('The alchemy panel said');
+    expect(panel.note).toContain('The alchemy panel said');
 });
 
 describe('in the history windows', () => {
@@ -1042,7 +1045,7 @@ describe('in the history windows', () => {
         const block = modal.querySelector('.mwi-alchemy-promise').lastElementChild.textContent;
         expect(block).toMatch(/sold about \d+% for/);
         expect(block).toContain('at the booked price');
-        expect(block).toContain('you already owned');
+        expect(block).toMatch(/you already owned \d+ of the items it made before the run/);
         close('decompose');
 
         const unread = { matches: null, reason: 'sessions', unread: false, paused: false };
