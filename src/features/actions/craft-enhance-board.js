@@ -38,7 +38,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createPanel } from '../../utils/simple-panel.js';
 import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js';
-import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
+import { createMarketplaceReturnTab, navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { showToast } from '../../utils/toast.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
 import { parseKMB } from '../../utils/formatters.js';
@@ -138,6 +138,8 @@ const COST_FIELDS = [
     ['maxCost', 'Max cost', 'max-cost'],
     ['minCost', 'Min cost', 'min-cost'],
 ];
+
+const RETURN_TAB_OWNER = 'craft-enhance';
 
 /** How far a pointer may move between down and up and still be a press, not a drag or a scroll */
 const PRESS_SLOP = 8;
@@ -266,6 +268,10 @@ class CraftEnhanceBoard {
                 if (this.panel?.panel?.querySelector('[data-ce-table]')) this.redraw();
             },
         });
+        /** The marketplace's way back here, made on first use */
+        this.returnTab = null;
+        /** The panel's scrolling body, as last drawn */
+        this.body = null;
         /** Removes the outside-press listeners */
         this.unwatchPresses = null;
         /** Which table is shown */
@@ -367,6 +373,7 @@ class CraftEnhanceBoard {
             this.offShareChange = null;
             this.unwatchPresses?.();
             this.unwatchPresses = null;
+            this.returnTab?.clear();
             document.querySelectorAll(`.${OPEN_BUTTON_CLASS}`).forEach((button) => button.remove());
             this.panel?.destroy();
         } catch (error) {
@@ -684,6 +691,7 @@ class CraftEnhanceBoard {
      * @param {HTMLElement} body - The panel's body
      */
     draw(body) {
+        this.body = body;
         if (this.view === 'decompose') this.decompose.ensure();
         else this.refreshCraft();
 
@@ -1647,17 +1655,49 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * Open one item at one level on the Marketplace. The window folds to its title bar so the market is in view; it
-     * keeps what was opened in it for when it is unfolded.
+     * Open one item at one level on the Marketplace, with a tab there leading back. A pinned window folds to its title
+     * bar so the market is in view; otherwise it closes.
      * @param {Object} row - A ranking row
      * @param {number} level - The level
      */
     openInMarketplace(row, level) {
+        // Read before the window goes: a folded or closed body has no scroll place
+        const place = {
+            view: this.view,
+            sort: this.sort,
+            descending: this.descending,
+            opened: new Set(this.opened),
+            scrollTop: this.body?.scrollTop ?? 0,
+        };
         if (!navigateToMarketplace(row.itemHrid, level)) {
             showToast(`Couldn't open ${row.itemName} +${level} on the Marketplace`, { kind: 'warn' });
             return;
         }
-        this.panel?.minimize();
+        // An unread pin folds: closing is only done for a player known not to have pinned
+        if (this.prefs.canPin() && !this.prefs.pinned()) this.panel?.hide();
+        else this.panel?.minimize();
+        this.returnTab ??= createMarketplaceReturnTab({
+            owner: RETURN_TAB_OWNER,
+            attribute: 'data-mwi-craft-enhance-return',
+        });
+        void this.returnTab.arm({ label: COMMAND_NAME, onPress: () => this.returnFromMarketplace(place) });
+    }
+
+    /**
+     * The return tab was pressed: the window as it was left.
+     * @param {{view: string, sort: string, descending: boolean, opened: Set<string>, scrollTop: number}} place
+     */
+    returnFromMarketplace(place) {
+        this.returnTab?.clear();
+        if (!this.initialized) return;
+        this.sort = place.sort;
+        this.descending = place.descending;
+        this.opened.clear();
+        for (const key of place.opened) this.opened.add(key);
+        this.open(place.view);
+        this.panel?.expand();
+        this.panel?.render();
+        if (this.body) this.body.scrollTop = place.scrollTop;
     }
 
     /**

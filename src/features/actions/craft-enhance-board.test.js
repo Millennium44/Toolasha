@@ -120,7 +120,9 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: vi.fn(() => true),
     navigateToItem: vi.fn(() => true),
 }));
-vi.mock('../../utils/marketplace-tabs.js', () => ({
+// Only the navigation is faked; the return tab is the real one
+vi.mock('../../utils/marketplace-tabs.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     navigateToMarketplace: Object.assign(
         (itemHrid, level) => {
             if (state.marketRefuses) return false;
@@ -326,7 +328,9 @@ describe('the Marketplace button', () => {
         expect(marketButton('sword').textContent).toBe('+5 \u2197');
         marketButton('sword').click();
         expect(state.marketCalls).toEqual(['/items/sword:5']);
-        expect(state.minimized).toBe(1);
+        // Not pinned: closed, not folded
+        expect(state.hidden).toBe(1);
+        expect(state.minimized).toBe(0);
         expect(rowOf('sword').querySelector('[data-ce-details]')).toBeNull();
     });
 
@@ -382,6 +386,93 @@ describe('the size of the Marketplace button', () => {
             /\.mwi-ce-bare\.mwi-ce-market \{ justify-self: stretch;[^}]*min-width: 44px; min-height: 36px;/
         );
         expect(css).toContain('@media (pointer: coarse) { .mwi-ce-bare.mwi-ce-market { min-height: 40px; } }');
+    });
+});
+
+describe('the marketplace return tab', () => {
+    const strip = () => {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            `<div class="MuiTabs-flexContainer" role="tablist">
+                <button role="tab">Market Listings</button><button role="tab">My Listings</button>
+            </div>`
+        );
+        const el = document.querySelector('.MuiTabs-flexContainer');
+        // happy-dom does no layout: say the strip is on screen
+        Object.defineProperty(el, 'offsetParent', { value: document.body });
+        el.getBoundingClientRect = () => ({ width: 400 });
+        return el;
+    };
+    const back = () => document.querySelector('[data-mwi-craft-enhance-return]');
+    const market = () => rowOf('sword').querySelector('button[data-ce-market]').click();
+    const body = () => state.panel.panel.lastElementChild;
+
+    beforeEach(() => {
+        state.marketRefuses = false;
+    });
+
+    test('brings the window back with its sort, open row and scroll place', async () => {
+        await opened();
+        strip();
+        rowOf('sword').firstElementChild.click();
+        const open = [...board.opened];
+        board.sort = 'name';
+        board.descending = false;
+        body().scrollTop = 120;
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        expect(back().textContent).toContain('Return');
+        expect(back().textContent).toContain('Craft & Enhance');
+        expect(state.panel.panel.isConnected).toBe(false);
+
+        board.sort = 'cost';
+        board.opened.clear();
+        body().scrollTop = 0;
+        back().click();
+        expect(state.panel.panel.isConnected).toBe(true);
+        expect(board.sort).toBe('name');
+        expect([...board.opened]).toEqual(open);
+        expect(body().scrollTop).toBe(120);
+        expect(back()).toBeNull();
+    });
+
+    test('a pinned window folds, and the tab unfolds it', async () => {
+        state.stored.craftEnhance_pinned_c1 = true;
+        state.hidden = 0;
+        state.minimized = 0;
+        await opened();
+        strip();
+        market();
+        expect(state.hidden).toBe(0);
+        expect(state.minimized).toBe(1);
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        back().click();
+        expect(state.panel.isMinimized()).toBe(false);
+    });
+
+    test("leaves another feature's return tab alone and goes with the feature", async () => {
+        await opened();
+        const el = strip();
+        const other = document.createElement('button');
+        other.setAttribute('data-mwi-custom-tab', 'true');
+        other.setAttribute('data-mwi-tab-owner', 'alchemy-best-items');
+        el.appendChild(other);
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        expect(other.isConnected).toBe(true);
+        board.disable();
+        expect(back()).toBeNull();
+        expect(other.isConnected).toBe(true);
+    });
+
+    test('no tab when the game refuses the navigation', async () => {
+        await opened();
+        strip();
+        state.marketRefuses = true;
+        market();
+        await flush();
+        expect(back()).toBeNull();
+        state.marketRefuses = false;
     });
 });
 
