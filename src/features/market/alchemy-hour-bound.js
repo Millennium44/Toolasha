@@ -107,22 +107,25 @@ export function boundAlchemyHour({
     const capped = capProfitRateCached({ goldPerHour: gross, sells: sells.map(atPace), buys: buys.map(atPace) });
     // An output, catalyst or tea with no measured volume bounds nothing, and the figure says so
     unknown ||= (capped.unmeasured ?? []).some((entry) => volumeUnknown(entry.itemHrid, entry.enhancementLevel || 0));
-    if (!capped.capped) return { perHour: paced, supply: full > 0 || paced > 0 ? marked(supply) : null };
+    // A loss at full speed that is still one at the pace it would end at reads as it always did
+    const answered = (perHour, held) =>
+        full > 0 || perHour > 0 ? { perHour, supply: held } : { perHour: full, supply: null };
+    if (!capped.capped) return answered(paced, marked(supply));
     const { kind, note, detail } = capped.limit;
     // A rest bought at the shop can leave the run at full pace
     const throttle = capped.limit.throttle ?? 1;
     const own = `${note}: ${detail}`;
-    return {
+    return answered(
         // What the shop costs over the market comes off with the figure the cap answered
-        perHour: perHourAt(pace * throttle) + (capped.goldPerHour - gross * throttle),
-        supply: marked({
+        perHourAt(pace * throttle) + (capped.goldPerHour - gross * throttle),
+        marked({
             pace: pace * throttle,
             rare: false,
             label: kind === 'volume' ? 'vol-capped' : 'buy-capped',
             detail: supply ? `${supply.detail}\n${own}` : own,
             limit: capped.limit,
-        }),
-    };
+        })
+    );
 }
 
 /**

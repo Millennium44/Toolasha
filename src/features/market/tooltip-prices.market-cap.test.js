@@ -1061,6 +1061,11 @@ describe('every surface reads the same hour', () => {
         },
         'a slow input': () => (volumes[EYE] = 960),
         'a slow output': () => (volumes[GEM] = 240),
+        'held copies on a slow output': () => {
+            volumes[GEM] = 240;
+            state.settings.profitCalc_pricingMode = 'conservative';
+            state.inventory = [stack(EYE, 240)];
+        },
         'a thin catalyst': () => {
             const [used] = plainCatalysts();
             volumes[used] = 24;
@@ -1087,6 +1092,14 @@ describe('every surface reads the same hour', () => {
             }
             expect(new Set(Object.values(found.profit)).size).toBe(1);
             expect(new Set(Object.values(found.selling)).size).toBe(1);
+            if (name === 'held copies on a slow output') {
+                // Held copies cover the slow pace: the three read the route's own margin, no bought copy charged
+                const route = liveSellRoutes(EYE).routes.find((one) => one.actionType === 'transmute');
+                const sold = boundSellRouteHour(EYE, route);
+                expect(sold.buysCopies).toBe(false);
+                expect(sold.perHour).toBeCloseTo(((route.margin * 3600) / route.secondsPerUnit) * sold.pace, 4);
+                expect(found.selling.dot).toBe(formatKMB(sold.perHour));
+            }
         });
     }
 });
@@ -1125,6 +1138,25 @@ describe('the bought-copy charge at the pace the run ends at', () => {
         });
         expect(bound.perHour).toBeCloseTo(1000, 6);
         expect(bound.supply.label).toBe('buy-capped');
+    });
+});
+
+describe('a run that loses at any pace', () => {
+    const losing = (extra) =>
+        boundHeldHour({ full: 1000, premium: 150, copies: 100, held: 0, itemHrid: EYE, used: 100, ...extra });
+
+    test('reads its full-speed loss, unlabeled, when its input slows it', () => {
+        const bound = losing({ supplyOf: () => ({ pace: 0.5, rare: false, label: 'buy-capped', detail: 'slow' }) });
+        expect(bound.perHour).toBe(-14_000);
+        expect(bound.supply).toBeNull();
+    });
+
+    test('and when a thin catalyst would slow it', () => {
+        state.game.itemDetailMap[PRIME] = { name: 'Prime Catalyst', isTradable: true };
+        volumes = { [PRIME]: 960 };
+        const bound = losing({ supplyOf: null, buys: [{ itemHrid: PRIME, unitsPerHour: 100, held: 0 }] });
+        expect(bound.perHour).toBe(-14_000);
+        expect(bound.supply).toBeNull();
     });
 });
 
