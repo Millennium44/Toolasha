@@ -1154,14 +1154,14 @@ describe('a sale price a higher level undercuts', () => {
         higherAt: Date.now(),
         ...over,
     });
-    const said = 'A +7 is offered for 550.0M, less than this +5 price of 700.0M: it is unlikely to sell at that.';
+    const said = 'Counted at 550.0M: a +7 is offered for that, so 700.0M is unlikely to sell.';
     const marked = (key) => figure('axe', key).textContent.endsWith('*');
     const drawn = async (over) => {
         state.rows = [row('axe', { outpriced: { 5: found(over) } })];
         await opened();
     };
 
-    test('marks the sale and profit figures with the reason, says it on the card, and changes no figure', async () => {
+    test('marks the sale and profit figures with the reason and says it on the card', async () => {
         await drawn();
         expect(figure('axe', 'sale').textContent).toBe('8.6K*');
         for (const key of ['sale', 'hour', 'unit']) {
@@ -1177,8 +1177,7 @@ describe('a sale price a higher level undercuts', () => {
     test('says a buy order when the sale rests on one', async () => {
         await drawn({ basis: 'bid' });
         expect(figure('axe', 'sale').title).toBe(
-            'A +7 is offered for 550.0M, less than the 700.0M buy order this +5 price rests on: ' +
-                'that order is unlikely to last.'
+            'Counted at 550.0M: a +7 is offered for that, so the 700.0M buy order is unlikely to last.'
         );
     });
 
@@ -1189,8 +1188,13 @@ describe('a sale price a higher level undercuts', () => {
         expect(figure('axe', 'unit').textContent).toBe('—');
     });
 
-    test('a price that has grown old since says nothing', async () => {
+    test('a counted price is still said when the offer has grown old since, as the figure still holds it', async () => {
         await drawn({ higherAt: 1 });
+        expect(figure('axe', 'sale').title).toBe(said);
+    });
+
+    test('an old offer says nothing about a custom price', async () => {
+        await drawn({ higherAt: 1, custom: true });
         expect(figure('axe', 'sale').textContent).toBe('8.6K');
         openRow('axe');
         expect(card('axe', 5)).not.toContain('is offered for');

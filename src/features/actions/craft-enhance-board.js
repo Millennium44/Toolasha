@@ -1431,7 +1431,7 @@ class CraftEnhanceBoard {
                     : ''
                 : missing,
         });
-        // A sale price a higher level undercuts marks what rests on it; no figure changes
+        // A sale price a higher level undercuts marks what rests on it (the figures already count it at that offer)
         const undercut = outpricedNote(row, level);
         if (undercut && !unitFigure.missing) {
             unitFigure.why = [unitFigure.why, undercut].filter(Boolean).join('\n');

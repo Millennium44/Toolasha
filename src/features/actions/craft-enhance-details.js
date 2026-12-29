@@ -196,22 +196,31 @@ export function perActionNote(row, entry) {
 }
 
 /**
- * That a level's sale price is above what a higher level is offered for, in words.
+ * That a level's sale price is above what a higher level is offered for, in words. The row counts it at that offer
+ * (a custom price excepted), so a counted one is said for as long as the row holds it, however old the prices grow.
  *
  * @param {Object} row - A ranking row, with `outpriced`
  * @param {number} level - The level
- * @param {number} [now] - The time: a price that has grown old since the ranking says nothing
+ * @param {number} [now] - The time: a custom price's note is dropped once the offer has grown old
  * @returns {string} Empty when there is nothing to say
  */
 export function outpricedNote(row, level, now = Date.now()) {
     const found = row.outpriced?.[level];
     const old = (at) => at > 0 && now - at > STALE_PRICE_MS;
-    if (!found || old(found.at) || old(found.higherAt)) return '';
-    const higher = `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}`;
-    return found.basis === 'bid' && !found.custom
-        ? `${higher}, less than the ${goldText(found.price)} buy order this +${level} price rests on: that order ` +
-              'is unlikely to last.'
-        : `${higher}, less than this +${level} price of ${goldText(found.price)}: it is unlikely to sell at that.`;
+    if (!found) return '';
+    if (found.custom) {
+        if (old(found.at) || old(found.higherAt)) return '';
+        return (
+            `A +${found.higherLevel} is offered for ${goldText(found.higherPrice)}, less than this +${level} price ` +
+            `of ${goldText(found.price)}: it is unlikely to sell at that.`
+        );
+    }
+    const counted =
+        `Counted at ${goldText(found.higherPrice)}: a +${found.higherLevel} is offered for that, so ` +
+        (found.basis === 'bid'
+            ? `the ${goldText(found.price)} buy order is unlikely to last.`
+            : `${goldText(found.price)} is unlikely to sell.`);
+    return counted;
 }
 
 /**
