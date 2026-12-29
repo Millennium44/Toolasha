@@ -297,6 +297,22 @@ export function labyrinthFloorLevelBand(floor) {
     return { minLevel: LEVELS_PER_FLOOR * f, maxLevel: LEVELS_PER_FLOOR * (f + 1) };
 }
 
+/** Room level up to which a shroud never fails, by tier; from the item texts, not measured */
+const SHROUD_SAFE_LEVEL = Object.freeze({ basic: 50, advanced: 100, expert: Infinity });
+const SHROUD_FAIL_PER_LEVEL = 0.02;
+
+/**
+ * The chance a shroud fails on a room, as the item texts put it. Whether a failed shroud is spent is not known.
+ * @param {'basic'|'advanced'|'expert'} tier
+ * @param {number} roomLevel
+ * @returns {number|null} 0 to 1; null for a tier that is not known
+ */
+export function shroudFailChance(tier, roomLevel) {
+    const safe = SHROUD_SAFE_LEVEL[tier];
+    if (safe === undefined || !Number.isFinite(roomLevel)) return null;
+    return Math.min(1, Math.max(0, roomLevel - safe) * SHROUD_FAIL_PER_LEVEL);
+}
+
 /**
  * The room level that clearing a floor actually demands: the top of its band.
  *

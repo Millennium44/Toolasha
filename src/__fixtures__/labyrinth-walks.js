@@ -3,7 +3,8 @@
  * made up, and character, run and page ids, times, loadouts and loot are left out.
  *
  * A row holds what changed since the row before it:
- * - `set`: the settings in force, as the walkers take them
+ * - `set`: the settings in force, as the walkers take them. They were recorded before `pathTieBreak` was a choice, when
+ *   Path took the route that uncovers more, so the replay sets that
  * - `held`: torches, shrouds and beacons; `queue`: the game's path
  * - `cells`: rooms as `<letter><level>:<subject>` (c fight, s skilling, t chest, d exit, x cleared, empty hidden); a
  *   trailing `*` marks a room entered before
@@ -47,6 +48,7 @@ function askedFor(label, cols) {
 export function replayWalk(walk, nextStep) {
     const words = new Array(walk.cols * walk.cols).fill('');
     const now = { odds: {}, held: [null, null, null], queue: [], set: {} };
+    const ask = (state) => nextStep(state, { pathTieBreak: 'reveals', ...now.set });
     const out = [];
     let notes = null;
     for (const row of walk.rows) {
@@ -58,10 +60,12 @@ export function replayWalk(walk, nextStep) {
             cols: walk.cols,
             cells: words.map((word) => cellOf(word, now.odds)),
             held: { torch, shroud, beacon },
+            // Not recorded; only expert ones hold on these floors
+            shroudTier: 'expert',
             queue: now.queue,
         };
         // Between presses only the route is kept up to date
-        const idle = nextStep({ ...state, notes }, now.set);
+        const idle = ask({ ...state, notes });
         const kept = notes;
         notes = idle.notes;
         if (idle.action === 'beacon') {
@@ -71,7 +75,7 @@ export function replayWalk(walk, nextStep) {
         }
         for (const label of row.press ?? []) {
             const asked = askedFor(label, walk.cols);
-            const said = nextStep({ ...state, notes }, now.set);
+            const said = ask({ ...state, notes });
             const waits = said.action === 'stop' || said.why === 'queued';
             const same =
                 asked.action === 'wait'

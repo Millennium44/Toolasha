@@ -86,6 +86,7 @@ import {
     computeLabyrinthPathWithin,
     computeApproachPath,
     orderRouteFromStart,
+    plannedShrouds,
     countDisjointRoutes,
     computeBeaconPlan,
     stageBeaconPlan,
@@ -103,6 +104,7 @@ import {
     isLabyrinthRunActive,
     chooseSupplyCounts,
     bestOwnedTier,
+    worstOwnedTier,
     clampToOwned,
     describeSupplyNeed,
     estimateRestockCost,
@@ -227,6 +229,53 @@ const BEACON_PLANNER_SETTINGS = [
     'labyrinthBeaconNearExit',
     'labyrinthBeaconPathFirst',
 ];
+/**
+ * What the player chooses about the route, editable from the gear panel and the Settings page: the control's class
+ * suffix, the setting, and its values with the default first
+ */
+const PATH_CHOICES = [
+    {
+        suffix: 'path-tie-break',
+        settingId: 'labyrinthPathTieBreak',
+        title:
+            'What Path prefers between routes with the same shrouds and chests: fewer torches and then less ' +
+            'expected fighting, or more hidden rooms uncovered, which can cost extra torches',
+        choices: [
+            ['time', 'Route: Faster'],
+            ['reveals', 'Route: More reveals'],
+        ],
+    },
+    {
+        suffix: 'path-chests',
+        settingId: 'labyrinthPathChests',
+        title:
+            'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms ' +
+            'besides the chest, or none. One on the way out is always opened. In a run short on torches, extra shrouds ' +
+            'may be spent on them',
+        choices: [
+            ['all', 'Chests: All'],
+            ['near', 'Chests: Near the route'],
+            ['none', 'Chests: None'],
+        ],
+    },
+    {
+        suffix: 'path-order',
+        settingId: 'labyrinthPathOrder',
+        title:
+            'What Next takes first on the drawn route: the way to the exit and then the chests, or the nearest chests ' +
+            'and then the rest of the way out. The route itself stays the same. Short of shrouds, the way out goes ' +
+            'first when the torches may run out',
+        choices: [
+            ['exit', 'Order: Way out first'],
+            ['chests', 'Order: Chests first'],
+        ],
+    },
+];
+/** A path choice's setting; the default when what is stored is none of its values */
+const pathChoiceValue = ({ settingId, choices }) => {
+    const stored = config.getSettingValue(settingId, choices[0][0]);
+    return choices.some(([value]) => value === stored) ? stored : choices[0][0];
+};
 const PATH_OVERLAY_CLASS = 'mwi-labyrinth-path-overlay';
 /** Wait after a beacon reveal before re-pathing, so the reveal's burst of updates (and the auto-calc it schedules) lands first */
 const AUTO_PATH_DELAY_MS = 900;
@@ -304,6 +353,8 @@ class LabyrinthClearRate {
         this._keptGearBaseline = null;
         this._pathData = null;
         this._labyrinth = null;
+        /** `floorStamp()` of the last floor whose path ran short on torches: it is planned so until the floor is left */
+        this._shortFloor = null;
         this._outcomes = {};
         this._outcomesSeen = {};
         this._outcomesLoaded = false;
@@ -396,7 +447,49 @@ class LabyrinthClearRate {
             ...BEACON_PLANNER_SETTINGS.map((key) =>
                 config.onSettingChange(key, () => this.onBeaconPlannerSettingChanged())
             ),
+            // The same for the choices about the route
+            ...PATH_CHOICES.map((choice) =>
+                config.onSettingChange(choice.settingId, () => this.onPathChoiceChanged(choice))
+            ),
         ];
+    }
+
+    /** A choice about the route changed outside the gear panel, whose own handler writes and redraws by itself */
+    onPathChoiceChanged(choice) {
+        if (this._pathChoiceWrite) return;
+        const select = document.querySelector(`.${TILE_CONTROLS_CLASS}-${choice.suffix}`);
+        if (select) select.value = pathChoiceValue(choice);
+        this.rerunPathIfShown();
+    }
+
+    /** What the player chose about the route, as the planner takes it */
+    readPathChoices() {
+        const [tieBreak, chests, order] = PATH_CHOICES.map(pathChoiceValue);
+        return { tieBreak, chests, order };
+    }
+
+    /**
+     * Plan the route again for a changed choice, when one was planned for this floor and not cleared since. What was
+     * planned is read off the supplies it was planned against (`markPlanSupplies`): the steps Next follows are missing
+     * where no route could be drawn and while the step buttons are off.
+     *
+     * A path on its way (running, waiting behind a room calculation or about to start) reads the choice when it plans,
+     * and with the map off the screen there is nothing to draw on. The route of the old choice is dropped then, so
+     * that Next does not follow it.
+     */
+    rerunPathIfShown() {
+        const planned = this._planSupplyMark;
+        if (!planned || !this.roomData) return;
+        if (planned.floor !== this.currentFloor) return;
+        if (planned.characterId !== (dataManager.getCurrentCharacterId() ?? null)) return;
+        const total = this.roomData.flat().length;
+        if (this.repathPending() || this.findRoomGridCells(total).length !== total) {
+            const status = document.querySelector(`.${TILE_CONTROLS_CLASS}-status`);
+            if (this._pathStatus && status?.textContent === this._pathStatus.text) this.setTileStatus('');
+            this.clearPathOverlays();
+            return;
+        }
+        void this.runPathCalculation();
     }
 
     /**
@@ -850,6 +943,7 @@ class LabyrinthClearRate {
 
             this._supplySig = null;
             this._planSupplyMark = null;
+            this._shortFloor = null;
 
             if (this.snapshotUpdateHandler) {
                 loadoutSnapshot.offUpdate(this.snapshotUpdateHandler);
@@ -1156,6 +1250,8 @@ class LabyrinthClearRate {
                     this._exitBeaconsTried = null;
                     this._exitStage = null;
                     this._stagedBeaconPlan = null;
+                    // A run without a start time has the same `floorStamp()` as the last one on this floor
+                    this._shortFloor = null;
                     this.cancelAutoPath();
                     // A beacon count was chosen for the floor that just ended; the
                     // next one starts back on the automatic minimum
@@ -3790,7 +3886,9 @@ class LabyrinthClearRate {
         pathButton.className = `${TILE_CONTROLS_CLASS}-path-button`;
         pathButton.textContent = 'Path';
         pathButton.title =
-            'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches';
+            'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches. ' +
+            'In a run short on torches: most treasure rooms, then fewest rooms, with spare shrouds saving torches. ' +
+            'Which treasure rooms count, and whether uncovering rooms goes before saving torches, are set in the ⚙ menu';
         pathButton.style.cssText =
             // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
             `width:${PATH_BUTTON_WIDTH_PX}px; flex:0 0 auto; ${FIXED_BUTTON_STYLE}padding:0 6px; height:20px; border:0; ` +
@@ -3968,7 +4066,8 @@ class LabyrinthClearRate {
         settingsButton.type = 'button';
         settingsButton.className = `${TILE_CONTROLS_CLASS}-settings-button`;
         settingsButton.textContent = '⚙';
-        settingsButton.title = 'Labyrinth settings: precision, grid size, auto-calc, auto-path, spread';
+        settingsButton.title =
+            'Labyrinth settings: Path choices (route, chests, order), precision, grid size, auto-calc, auto-path, spread';
         settingsButton.setAttribute('aria-label', 'Labyrinth settings');
         settingsButton.setAttribute('aria-haspopup', 'dialog');
         settingsButton.setAttribute('aria-expanded', 'false');
@@ -4210,28 +4309,55 @@ class LabyrinthClearRate {
         // The panel is not in the document yet, so the controls are handed over rather than looked up
         this.syncSkipBeaconsControls(skipButton, skipLimit);
 
-        // How the beacon planner ranks placements; any change redraws a plan on the map
-        const beaconGroup = document.createElement('div');
-        beaconGroup.className = `${TILE_CONTROLS_CLASS}-beacon-settings`;
-        beaconGroup.style.cssText =
-            'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; max-width:100%; ' +
-            'padding-top:6px; border-top:1px solid rgba(255,255,255,0.18);';
-        const beaconHeading = document.createElement('span');
-        beaconHeading.textContent = 'Beacons';
-        beaconHeading.style.cssText = 'flex-basis:100%; font-size:11px; font-weight:700; opacity:0.85;';
-        beaconGroup.appendChild(beaconHeading);
-        const panelSelect = (suffix, settingId, fallback, title, choices) => {
+        const panelGroup = (suffix, title) => {
+            const box = document.createElement('div');
+            box.className = `${TILE_CONTROLS_CLASS}-${suffix}`;
+            box.style.cssText =
+                'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; max-width:100%; ' +
+                'padding-top:6px; border-top:1px solid rgba(255,255,255,0.18);';
+            const heading = document.createElement('span');
+            heading.textContent = title;
+            heading.style.cssText = 'flex-basis:100%; font-size:11px; font-weight:700; opacity:0.85;';
+            box.appendChild(heading);
+            return box;
+        };
+        const bareSelect = (suffix, title, choices) => {
             const select = document.createElement('select');
             select.className = `${TILE_CONTROLS_CLASS}-${suffix}`;
             select.classList.add('toolasha-select');
             select.title = title;
-            select.style.cssText = unknownSelect.style.cssText;
+            select.style.cssText = `${unknownSelect.style.cssText} max-width:100%;`;
             for (const [value, label] of choices) {
                 const opt = document.createElement('option');
                 opt.value = value;
                 opt.textContent = label;
                 select.appendChild(opt);
             }
+            return select;
+        };
+
+        // What Path goes for and in which order; any change redraws a route on the map
+        const pathGroup = panelGroup('path-settings', 'Path');
+        for (const choice of PATH_CHOICES) {
+            const select = bareSelect(choice.suffix, choice.title, choice.choices);
+            select.value = pathChoiceValue(choice);
+            select.addEventListener('change', () => {
+                this._pathChoiceWrite = true;
+                try {
+                    config.setSettingValue(choice.settingId, select.value);
+                } finally {
+                    this._pathChoiceWrite = false;
+                }
+                this.rerunPathIfShown();
+            });
+            pathGroup.appendChild(select);
+        }
+        settingsPanel.appendChild(pathGroup);
+
+        // How the beacon planner ranks placements; any change redraws a plan on the map
+        const beaconGroup = panelGroup('beacon-settings', 'Beacons');
+        const panelSelect = (suffix, settingId, fallback, title, choices) => {
+            const select = bareSelect(suffix, title, choices);
             select.value = String(config.getSettingValue(settingId, fallback));
             if (!select.value) select.value = fallback;
             select.addEventListener('change', () => {
@@ -4349,9 +4475,9 @@ class LabyrinthClearRate {
     storeShroudStepPlan(cols, indexes, route = indexes, exit = null) {
         this._shroudStepPlan = {
             order: new Map([...route].map((idx, n) => [idx, n])),
-            // Every room of the route in walking order: what the Route step queues, one room per press. The
-            // walking order already takes the exit as soon as it can (clearing it does not leave the floor, so the
-            // chests can follow it; maintainer 2026-12-05).
+            // Every room of the route in walking order: what the Route step queues, one room per press. Unless the
+            // player wants the chests first, it already takes the exit as soon as it can (clearing it does not leave
+            // the floor, so the chests can follow it; maintainer 2026-12-05).
             route: [...route],
             // The game sends no room data for the exit until it is reached; it is still a known room
             exit: Number.isInteger(exit) ? exit : null,
@@ -4544,9 +4670,12 @@ class LabyrinthClearRate {
         const size = labyrinthGridSize(this.currentFloor);
         const far = (a, b) => Math.abs((a % cols) - (b % cols)) + Math.abs(Math.floor(a / cols) - Math.floor(b / cols));
         const hidden = [];
+        // The entrance and the exit are known from where they are: lighting them is worth nothing to a beacon
+        const known = (idx) => idx === LABYRINTH_ENTRANCE || idx === size * cols - 1;
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size; x++) {
-                if (!isRoomRevealed(lab?.roomData?.[y]?.[x])) hidden.push(y * cols + x);
+                const idx = y * cols + x;
+                if (!known(idx) && !isRoomRevealed(lab?.roomData?.[y]?.[x])) hidden.push(idx);
             }
         }
         const shroudRooms = new Set(this._shroudStepPlan.targets.map((t) => t.idx));
@@ -5058,7 +5187,9 @@ class LabyrinthClearRate {
         const plan = this._shroudStepPlan;
         // A run that has ended keeps its panel with an empty grid: nothing to judge, nothing to latch
         if (!lab?.roomData?.length || !plan || !Number.isInteger(r.idx)) return null;
-        const hidden = !isRoomRevealed(lab.roomData[r.y]?.[r.x]);
+        // The exit is known without being seen, so there is nothing to wait for and nothing a beacon could tell:
+        // whether it can be queued is the game's own answer, as it is without the option
+        const hidden = r.idx !== plan.exit && !isRoomRevealed(lab.roomData[r.y]?.[r.x]);
         const named = at(r);
         if (r.code === 'shroud-first') {
             if (hidden) {
@@ -6458,7 +6589,7 @@ class LabyrinthClearRate {
      * @param {number} options.threshold - Clear chance below which a room costs a shroud
      * @param {string} options.unknownMode - 'clearable' | 'shroud' | 'avoid'
      * @param {Function} [options.secondsOf] - (room, roomLevel) => expected clear seconds, or null when
-     *   there is none yet; the route's last tie-break
+     *   there is none yet; settles routes that cost the same
      * @param {Function} options.chanceOf - (room, roomLevel) => clear chance, or
      *   null when the room has not been judged
      * @returns {{tiles: Array<Object|null>, unjudged: Array<Object>}}
@@ -6477,11 +6608,14 @@ class LabyrinthClearRate {
                 isEntrance: i === 0 || /\/(entrance|start)$/.test(type),
                 isTreasure: type.endsWith('/treasure'),
                 isExit: i === flat.length - 1 || /\/(descend|exit|finish|flag|victory)$/.test(type),
-                isUnknown: !room || (!type && !room.skillHrid && !room.monsterHrid && !room.isCleared),
+                isUnknown: !isRoomRevealed(room),
                 unjudged: false,
                 clearChance: 1,
                 needsShroud: false,
             };
+            // The game sends nothing for the exit until it is reached, but the last room is always the flag:
+            // it is no more a guess than the entrance is
+            if (tile.isEntrance || tile.isExit) tile.isUnknown = false;
             tiles[i] = tile;
             if (tile.cleared || tile.isEntrance || tile.isTreasure || tile.isExit || tile.isUnknown) continue;
 
@@ -6726,7 +6860,15 @@ class LabyrinthClearRate {
             const supplies = this.getSupplyCounts();
             // The room being run now has had its torch spent on entry: the plan does not charge it again
             const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
-            const path = computeLabyrinthPathWithin(tiles, cols, held);
+            if (supplies.runActive) {
+                // What a run may still spend is locked in when it starts, so running short changes the plan
+                held.floor = this.currentFloor;
+                held.shroudTier = worstOwnedTier(supplies, 'shroud', supplies.hrids);
+                held.queued = (parseGamePath(this._pathData) ?? []).map((r) => r.y * cols + r.x);
+                held.stayShort = this._shortFloor === this.floorStamp();
+            }
+            const choices = this.readPathChoices();
+            const path = computeLabyrinthPathWithin(tiles, cols, held, choices);
             if (!path) {
                 this.setTileStatus(
                     unknownMode === 'avoid'
@@ -6735,17 +6877,31 @@ class LabyrinthClearRate {
                 );
                 return;
             }
+            if (path.budget?.short) this._shortFloor = this.floorStamp();
+            // Whatever is shrouded, for want of a clear chance or to save a torch: the drawing, the Shroud step and the
+            // status line all read this one
+            const toShroud = plannedShrouds(path, tiles);
+            // Chests left out because the player asked for that, told apart from those the torches do not reach
+            const withAll =
+                choices.chests === 'all' || path.budget?.allChests !== undefined
+                    ? path
+                    : computeLabyrinthPathWithin(tiles, cols, held, { ...choices, chests: 'all' });
+            const wouldOpen = path.budget?.allChests ?? withAll?.chests.size ?? 0;
+            const unasked = Math.max(0, wouldOpen - path.chests.size);
+            const unaskedNote = unasked ? ` · ${unasked} chest${unasked === 1 ? '' : 's'} left out by choice` : '';
             const word = remainingWord(supplies.runActive);
             const tiers = this.supplyPickNote(supplies, ['torch', 'shroud']);
             const tiersNote = tiers ? ` · ${tiers}` : '';
             // Worded from a count passed in, so the line can be redrawn as the torches held change
             const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
             // The way out the torches held cannot reach, said once for both outcomes below
-            const outOfReach = path.budget?.exitOutOfReach
-                ? Number.isFinite(path.budget.exitTorches)
+            const outOfReach = !path.budget?.exitOutOfReach
+                ? ''
+                : path.budget.queueInTheWay
+                  ? 'queued rooms use the torches the exit needs'
+                  : Number.isFinite(path.budget.exitTorches)
                     ? `the way out needs ${path.budget.exitTorches}`
-                    : `no way out within ${supplies.shroud} shrouds`
-                : '';
+                    : `no way out within ${supplies.shroud} shrouds`;
             if (path.budget?.exitOutOfReach && !path.route.size) {
                 // Nothing drawn: no route the torches held can finish, and no chest within them either
                 this.markPlanSupplies(held, true);
@@ -6754,7 +6910,7 @@ class LabyrinthClearRate {
                     : '';
                 this.showPathStatus(
                     (n) => ({
-                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}${tiersNote}`,
+                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unaskedNote}${unsimmedText}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -6770,9 +6926,8 @@ class LabyrinthClearRate {
             // which is what turns a two-shroud floor into a thirteen-shroud
             // demand — worth separating before anyone goes shopping.
             let confirmedShrouds = 0;
-            for (const idx of path.route) {
-                const tile = tiles[idx];
-                if (tile?.needsShroud && !tile.isUnknown && !tile.unjudged && !tile.cleared) confirmedShrouds++;
+            for (const idx of toShroud) {
+                if (!tiles[idx].isUnknown && !tiles[idx].unjudged) confirmedShrouds++;
             }
             // The rooms leading up to the plan. A route only names rooms that
             // cost something, so on a floor already opened up it starts out at
@@ -6811,7 +6966,7 @@ class LabyrinthClearRate {
                     label = '⚑';
                 } else if (tile.isTreasure) {
                     color = '#ffd54f';
-                } else if (tile.needsShroud) {
+                } else if (toShroud.has(idx)) {
                     color = '#ff5252';
                     label = tile.isUnknown || tile.unjudged ? 'Shroud?' : 'Shroud';
                 } else if (tile.isUnknown || tile.unjudged) {
@@ -6826,22 +6981,35 @@ class LabyrinthClearRate {
                 } else {
                     color = '#57d08a';
                 }
-                if (tile.isUnknown && !tile.isExit) unknownCount++;
+                if (tile.isUnknown) unknownCount++;
                 // An unrevealed room's mark is a guess; onLabyrinthUpdated redraws it once the room is shown
                 this.appendPathOverlay(cell, color, label, {
                     index: idx,
-                    pending: tile.isUnknown && !tile.isExit && !tile.isTreasure,
+                    pending: tile.isUnknown && !tile.isTreasure,
                 });
             }
 
             // The plan the Shroud step button carries out: exactly the rooms the planner counted as shrouds,
             // in the order Next queues them (the route set itself starts at the exit)
-            // The way to the exit goes before the chest detours (the chest rooms and the rooms that only serve them)
+            // The way to the exit goes before the chest detours (the chest rooms and the rooms that only serve them),
+            // unless the player wants the chests first and the torches are sure to last for both
             const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-            const walkOrder = orderRouteFromStart(tiles, cols, path.route, standingIn, detour);
+            const outFirst = !!path.budget?.wayOutFirst;
+            const walkOrder = orderRouteFromStart(
+                tiles,
+                cols,
+                path.route,
+                standingIn,
+                detour,
+                outFirst ? 'exit' : choices.order
+            );
+            const outFirstNote =
+                outFirst && choices.order === 'chests' && detour.size
+                    ? ` · way out first: ${path.budget.short ? 'shrouds' : 'torches'} may run out`
+                    : '';
             this.storeShroudStepPlan(
                 cols,
-                walkOrder.filter((idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance),
+                walkOrder.filter((idx) => toShroud.has(idx)),
                 walkOrder,
                 path.target
             );
@@ -6849,8 +7017,12 @@ class LabyrinthClearRate {
                 // What posture drew it, and which route rooms nobody had seen: skip mode never queues one of those
                 // before a new drawing has judged it
                 this._shroudStepPlan.drawnForSkip = skipOverride;
+                // Which of them only save a torch, and the torches the plan leaves over (`shroudKept`)
+                this._shroudStepPlan.saving = path.budget?.short ? path.saving : null;
+                const setAside = path.budget?.queuedElsewhere ?? 0;
+                this._shroudStepPlan.torchesOver = supplies.torch - setAside - (path.torchBill ?? path.torches);
                 this._shroudStepPlan.unknownIdx = new Set(
-                    walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared && !tiles[idx].isExit)
+                    walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared)
                 );
             }
 
@@ -6900,8 +7072,20 @@ class LabyrinthClearRate {
             const given = [];
             if (budget?.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
             if (budget?.reshaped) given.push('way out reshaped');
+            const shortNote = () => {
+                const saving = budget.sparing ? `, ${budget.sparing} of them to save torches` : '';
+                const left = given.length ? ` · ${given.join(', ')}` : '';
+                const spent = supplies.shroud
+                    ? `torches run out first: ${path.shrouds} of ${plural(supplies.shroud, 'shroud')}${saving}`
+                    : 'torches are short, no shrouds left';
+                return ` · ${spent}${left}`;
+            };
             const budgetNote = (n) =>
-                budget?.limited ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}` : '';
+                budget?.short
+                    ? shortNote()
+                    : budget?.limited
+                      ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}`
+                      : '';
 
             // Rooms walked through cost nothing and are nothing to do, so they
             // are counted beside the plan's own rooms rather than inside them
@@ -6914,10 +7098,12 @@ class LabyrinthClearRate {
                 ? ` · ${plural(unsimmed, 'fight')} could not be simmed — press Path again`
                 : '';
 
+            // A plan for short torches that opens every chest gives nothing up; with more torches it would keep a shroud
+            const cutShort = budget?.short ? budget.exitOutOfReach || budget.droppedChests > 0 : !!budget?.limited;
             // What the plan was drawn against, so a later count change re-paths only when it matters
             this.markPlanSupplies(
                 held,
-                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
+                cutShort || budget?.sparing > 0 || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
             );
 
             if (budget?.exitOutOfReach) {
@@ -6927,7 +7113,7 @@ class LabyrinthClearRate {
                         text:
                             `Exit out of reach this run (${torchesHeld(n)}, ${outOfReach}) · ` +
                             `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}` +
-                            `${walkedNote}${unsimmedNote}${tiersNote}`,
+                            `${unaskedNote}${walkedNote}${unsimmedNote}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -6938,11 +7124,13 @@ class LabyrinthClearRate {
             this.showPathStatus(
                 (n) => ({
                     text:
-                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
-                        `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
+                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ` +
+                        // The note on short torches names the shrouds
+                        (budget?.short ? '' : `${shrouds.text}${shroudNote} · `) +
+                        `${plural(path.chests.size, 'chest')}${unaskedNote}${outFirstNote}${unknownText}${splitNote}${torchNote(n)}` +
                         `${budgetNote(n)}${unsimmedNote}${tiersNote}` +
                         (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
-                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
+                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || cutShort,
                 }),
                 supplies.torch
             );
@@ -7024,6 +7212,11 @@ class LabyrinthClearRate {
         document.querySelectorAll(`.${PATH_OVERLAY_CLASS}`).forEach((el) => el.remove());
     }
 
+    /** This floor of this run and character, for what is remembered as long as the floor lasts */
+    floorStamp() {
+        return `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}:${this.beaconRunStamp()}`;
+    }
+
     /** A room judged after being revealed joins the Shroud plan, or leaves it */
     amendShroudStepPlan(idx, needsShroud) {
         const plan = this._shroudStepPlan;
@@ -7037,6 +7230,19 @@ class LabyrinthClearRate {
         } else if (!needsShroud && has) plan.targets = plan.targets.filter((t) => t.idx !== idx);
         else return;
         this.refreshStepButtons();
+    }
+
+    /**
+     * Whether a room of the plan turned out clearable is shrouded all the same, until the route is drawn again: a plan for
+     * short torches wanted to save its torch, or has none left for it. A shroud only guessed for it is not kept, and the
+     * torch it takes instead comes off those the plan leaves over.
+     */
+    shroudKept(idx) {
+        const plan = this._shroudStepPlan;
+        if (!plan?.saving || !plan.targets.some((t) => t.idx === idx)) return false;
+        if (plan.saving.has(idx) || !(plan.torchesOver > 0)) return true;
+        plan.torchesOver--;
+        return false;
     }
 
     /**
@@ -7077,8 +7283,9 @@ class LabyrinthClearRate {
                 chance = 1;
             }
             if (chance === null || chance === undefined) return;
-            const needsShroud = chance < threshold;
-            this.amendShroudStepPlan(Number(overlay.dataset.tileIndex), needsShroud);
+            const idx = Number(overlay.dataset.tileIndex);
+            const needsShroud = chance < threshold || (!!(room.skillHrid || room.monsterHrid) && this.shroudKept(idx));
+            this.amendShroudStepPlan(idx, needsShroud);
             const color = needsShroud ? '#ff5252' : '#57d08a';
             overlay.style.border = `2px solid ${color}`;
             overlay.querySelector('div')?.remove();
@@ -7894,7 +8101,8 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Revealed rooms and the run's beacon stock, for spotting a beacon reveal.
+     * Revealed rooms and the run's beacon stock, for spotting a beacon reveal. The exit is not counted: what it
+     * is was known before, so seeing it changes no route.
      * @param {Array} roomData - roomData rows
      * @param {Object|null} labyrinth - The labyrinth state the rows came with
      * @returns {{ revealed: number, beacons: number|null }}
@@ -7906,7 +8114,7 @@ class LabyrinthClearRate {
             resolveSupplyHrids(dataManager.getInitClientData()?.itemDetailMap)
         );
         return {
-            revealed: flat.filter((room) => isRoomRevealed(room)).length,
+            revealed: flat.filter((room, i) => i !== flat.length - 1 && isRoomRevealed(room)).length,
             beacons: stock.known ? stock.beacon : null,
         };
     }

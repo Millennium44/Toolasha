@@ -37,6 +37,7 @@ import {
     normalizeBeaconOptions,
     orderBeaconsPathFirst,
     orderRouteFromStart,
+    plannedShrouds,
     stageBeaconPlan,
 } from './labyrinth-pathing.js';
 import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js';
@@ -63,6 +64,8 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
  * @property {number} [beaconReach] - Rooms the carried beacon lights (5, 9 or 13). Not read by either walker: Next plans
  *   every beacon as 13 rooms, as the button does. The caller lights `beaconRooms`
  * @property {number[]} [queue] - See the module comment
+ * @property {'basic'|'advanced'|'expert'|null} [shroudTier] - Of the shrouds held. Left out or not known, none is spent to
+ *   save a torch
  * @property {number} [shroudsUsed] - Rooms shrouded on this floor, for the skip-beacons limit
  * @property {Object|null} [notes] - See the module comment
  */
@@ -73,6 +76,9 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
  * @property {Object<string, number>} [skipLevels] - By subject, the highest room level the automation enters
  * @property {number} [pathPct=70] - Path %: a room under it is shrouded, never fought
  * @property {'shroud'|'clearable'|'avoid'} [unknownMode='shroud'] - How a room not revealed yet is counted
+ * @property {'time'|'reveals'} [pathTieBreak='time'] - What settles two routes that cost and collect the same
+ * @property {'all'|'near'|'none'} [pathChests='all'] - Which chests the route goes for
+ * @property {'exit'|'chests'} [pathOrder='exit'] - Whether the way out or the chests are taken first
  * @property {number} [beaconCount=0] - Beacons to place on each floor; 0 is the fewest that open a way
  * @property {Object<number, number>} [usualBeacons] - By floor, the player's usual count, used while `beaconCount` is 0
  * @property {number} [beaconPlanFor=0] - Beacons planned for a whole floor; 0 is the count
@@ -160,6 +166,7 @@ function readBoard(state) {
             shroud: state?.held?.shroud ?? null,
             beacon: state?.held?.beacon ?? null,
         },
+        shroudTier: state?.shroudTier ?? null,
         queue: (state?.queue ?? []).filter((idx) => !cleared[idx]),
         shroudsUsed: Math.max(0, Number(state?.shroudsUsed) || 0),
     };
@@ -269,7 +276,7 @@ export function tilesFor(state, settings, unjudgedMode = settings?.unknownMode ?
             isEntrance: index === LABYRINTH_ENTRANCE,
             isTreasure: shown[index] && cell.kind === 'treasure',
             isExit: index === exit,
-            isUnknown: !shown[index],
+            isUnknown: !shown[index] && index !== exit,
             unjudged: false,
             clearChance: 1,
             needsShroud: false,
@@ -298,6 +305,8 @@ function readSettings(settings, floor) {
     return {
         base: settings ?? {},
         unknownMode: settings?.unknownMode ?? 'shroud',
+        path: { tieBreak: settings?.pathTieBreak ?? 'time', chests: settings?.pathChests ?? 'all' },
+        order: settings?.pathOrder ?? 'exit',
         count: whole(settings?.beaconCount, 0, MAX_BEACON_COUNT),
         usual: usual > 0 ? Math.floor(usual) : null,
         planFor: whole(settings?.beaconPlanFor, 0, BEACON_PLAN_FOR_MAX),
@@ -310,7 +319,16 @@ function readSettings(settings, floor) {
 
 /** The notes to work on: the caller's own are never changed, and another floor's are dropped */
 function openNotes(notes, floor) {
-    const fresh = { floor, route: null, beacons: null, beaconsTried: false, reveal: null, skip: null, seen: null };
+    const fresh = {
+        floor,
+        route: null,
+        beacons: null,
+        beaconsTried: false,
+        reveal: null,
+        skip: null,
+        seen: null,
+        short: false,
+    };
     return notes && notes.floor === floor ? { ...fresh, ...notes } : fresh;
 }
 
@@ -354,14 +372,25 @@ function refreshRoute(ctx, notes, skipping) {
     const { state, board, opts } = ctx;
     // Skipping beacons counts rooms nobody has seen as clearable, only where the player's own choice is Shroud
     const forSkip = skipping && opts.unknownMode === 'shroud';
-    const sights = board.shown.filter(Boolean).length;
+    // The exit coming into sight tells the route nothing, so it does not draw it again
+    const sights = board.shown.filter((seen, idx) => seen && idx !== board.exit).length;
     const { route } = notes;
     if (route && route.sights === sights && route.forSkip === forSkip && !supplyChangeMatters(notes, board)) return;
 
     const unknownMode = forSkip ? 'clearable' : opts.unknownMode;
     const tiles = tilesFor(state, { ...opts.base, unknownMode }, opts.unknownMode);
     const running = board.queue[0] ?? -1;
-    const path = computeLabyrinthPathWithin(tiles, board.cols, { ...board.held, known: true, paid: running });
+    const held = {
+        ...board.held,
+        known: true,
+        paid: running,
+        queued: board.queue,
+        floor: board.floor,
+        shroudTier: board.shroudTier,
+        stayShort: notes.short,
+    };
+    const path = computeLabyrinthPathWithin(tiles, board.cols, held, opts.path);
+    if (path?.budget?.short) notes.short = true;
     const outOfReach = !!path?.budget?.exitOutOfReach;
     const drawn = { sights, forSkip, outOfReach, order: null, shrouds: [], mark: null };
     notes.route = drawn;
@@ -372,13 +401,16 @@ function refreshRoute(ctx, notes, skipping) {
         return;
     }
     const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
-    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour);
-    drawn.shrouds = drawn.order.filter(
-        (idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance
-    );
+    const first = path.budget?.wayOutFirst ? 'exit' : opts.order;
+    drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour, first);
+    const toShroud = plannedShrouds(path, tiles);
+    drawn.shrouds = drawn.order.filter((idx) => toShroud.has(idx));
     const over = (need, have) => have !== null && need > have;
+    const { budget } = path;
+    // One for short torches that gives nothing up and spares none has nothing to gain from more
+    const cut = budget?.short ? outOfReach || budget.droppedChests > 0 || budget.sparing > 0 : !!budget?.limited;
     const limited =
-        !!path.budget?.limited ||
+        cut ||
         !!path.budget?.shroudsShort ||
         over(path.shrouds, counts.shroud) ||
         over(path.torchBill ?? path.torches, counts.torch);
@@ -536,7 +568,8 @@ function dueBeacon(ctx, notes) {
         if (near > BEACON_RADIUS) continue;
         let score = 0;
         for (let idx = 0; idx < count; idx++) {
-            if (!shown[idx] && steps(idx, center, cols) <= BEACON_RADIUS) score += shrouds.includes(idx) ? 2 : 1;
+            if (idx === board.exit || shown[idx]) continue;
+            if (steps(idx, center, cols) <= BEACON_RADIUS) score += shrouds.includes(idx) ? 2 : 1;
         }
         if (!best || score > best.score || (score === best.score && near < best.near)) best = { center, score, near };
     }
@@ -588,7 +621,7 @@ function skipVerdict({ board, opts }, notes) {
 /** Skip mode's checks on the route's next room (`skipRouteStep`): why Next goes back to beacons, or null */
 function skipFallback({ board, opts }, next) {
     if (next.idx === undefined) return null;
-    const hidden = !board.shown[next.idx];
+    const hidden = next.idx !== board.exit && !board.shown[next.idx];
     if (next.code === 'shroud-first') {
         if (hidden) return 'hidden';
         const max = Number.isFinite(opts.skip.max) ? whole(opts.skip.max, 0, 10) : SKIP_BEACONS_MAX_DEFAULT;
@@ -624,7 +657,7 @@ function decideNext(ctx, notes) {
         }
     }
     const { idx } = next;
-    const hidden = idx !== undefined && !board.shown[idx];
+    const hidden = idx !== undefined && idx !== board.exit && !board.shown[idx];
     switch (next.code) {
         case 'ready':
             // A hidden room is queued ahead only while skipping beacons is off; skipping waits for it to be seen
@@ -658,7 +691,8 @@ function decideNext(ctx, notes) {
 }
 
 /**
- * The Next button's step: light the way with beacons, then the route to the exit, the exit, and the chest branches. Only the
+ * The Next button's step: light the way with beacons, then the route to the exit, the exit, and the chest branches (the
+ * chests before the way out with `pathOrder` 'chests'). Only the
  * route's own next room is shrouded; a hidden room that needs a shroud gets a beacon or a wait. A returned step is taken
  * to be carried out.
  * @param {WalkState} state
@@ -714,20 +748,4 @@ export function beaconRooms(center, cols, count, beaconReach) {
     }[beaconReach];
     if (!lights) return null;
     return Array.from({ length: count }, (_, idx) => idx).filter(lights);
-}
-
-/** Room level up to which a shroud never fails, by tier; from the item texts, not measured */
-const SHROUD_SAFE_LEVEL = Object.freeze({ basic: 50, advanced: 100, expert: Infinity });
-const SHROUD_FAIL_PER_LEVEL = 0.02;
-
-/**
- * The chance a shroud fails on a room, as the item texts put it. Whether a failed shroud is spent is not known.
- * @param {'basic'|'advanced'|'expert'} tier
- * @param {number} roomLevel
- * @returns {number|null} 0 to 1; null for a tier that is not known
- */
-export function shroudFailChance(tier, roomLevel) {
-    const safe = SHROUD_SAFE_LEVEL[tier];
-    if (safe === undefined || !Number.isFinite(roomLevel)) return null;
-    return Math.min(1, Math.max(0, roomLevel - safe) * SHROUD_FAIL_PER_LEVEL);
 }

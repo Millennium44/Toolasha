@@ -2165,20 +2165,35 @@ describe('planning against the supplies actually held', () => {
             labyrinthClearRate._labyrinth = null;
         });
 
-        test('exactly enough torches draws today’s route with no note', async () => {
+        test('torches enough draw today’s route with no note', async () => {
             const status = buildFloor();
-            stock(3, 5);
+            // Three for this floor, and more than three floors like the next ones take
+            stock(60, 5);
 
             await labyrinthClearRate.runPathCalculation();
 
             expect(routeCells()).toEqual([3, 4, 5]);
             expect(status.textContent).not.toContain('fitted');
+            expect(status.textContent).not.toContain('torches run out first');
             expect(status.style.color).toBe('');
         });
 
-        test('one torch short spends a held shroud instead and says the way out was reshaped', async () => {
+        test('one torch short spends a held shroud on a room of the same route', async () => {
             const status = buildFloor();
             stock(2, 1);
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(routeCells()).toEqual([3, 4, 5]);
+            expect(status.textContent).toContain('torches run out first: 1 of 1 shroud, 1 of them to save torches');
+            // Nothing had to be given up for it
+            expect(status.style.color).toBe('');
+            expect(labyrinthClearRate._shroudStepPlan.targets.map((t) => t.idx)).toEqual([3]);
+        });
+
+        test('with the shrouds of the run unread, one torch short reshapes the way out and says so', async () => {
+            const status = buildFloor();
+            stock(2, null);
 
             await labyrinthClearRate.runPathCalculation();
 
@@ -2243,6 +2258,50 @@ describe('planning against the supplies actually held', () => {
             await labyrinthClearRate.runPathCalculation();
 
             expect(routeCells()).toEqual([2, 3]);
+        });
+
+        test('a hidden exit is neither a "?" nor an unrevealed room, whatever the ? mode', async () => {
+            bag.items = [supplyItem('/items/expert_torch', 9), supplyItem('/items/expert_shroud', 9)];
+            for (const mode of ['shroud', 'clearable', 'avoid']) {
+                const status = buildGrid(2);
+                settings.map.set('labyrinthPathUnknownMode', mode);
+                labyrinthClearRate.roomData = [
+                    [{ isCleared: true }, { ...OPEN }],
+                    [{ ...OPEN }, null],
+                ];
+
+                await labyrinthClearRate.runPathCalculation();
+
+                const exit = document.querySelector('.mwi-labyrinth-path-overlay[data-tile-index="3"]');
+                expect(exit.textContent).toBe('⚑');
+                expect(exit.dataset.pending).toBeUndefined();
+                expect(status.textContent).not.toContain('unrevealed');
+                expect(labyrinthClearRate._shroudStepPlan.unknownIdx.size).toBe(0);
+                expect(labyrinthClearRate._shroudStepPlan.targets).toEqual([]);
+            }
+        });
+
+        test('only the rooms before the exit can be hidden: neither end of the floor is ever a guess', () => {
+            const { tiles } = labyrinthClearRate.buildPathTiles([null, null, null, null], {
+                threshold: 0.7,
+                unknownMode: 'shroud',
+                chanceOf: () => null,
+            });
+            expect(tiles.map((t) => t.isUnknown)).toEqual([false, true, true, false]);
+            expect(tiles.map((t) => t.needsShroud)).toEqual([false, true, true, false]);
+        });
+
+        test('the exit coming into sight is no reveal: it changes nothing a route is drawn from', () => {
+            const seen = (exit, before = { ...OPEN }) =>
+                labyrinthClearRate.revealSnapshot(
+                    [
+                        [{ isCleared: true }, null],
+                        [before, exit],
+                    ],
+                    null
+                ).revealed;
+            expect(seen({ roomType: '/labyrinth_room_types/descend' })).toBe(seen(null));
+            expect(seen(null)).toBe(seen(null, null) + 1);
         });
 
         test('an unreadable bag plans as today, whatever it would have read', async () => {
@@ -2335,7 +2394,7 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('a torch lost that the plan counted on re-paths, and Next waits for it', async () => {
-            await drawWith(3, 5);
+            await drawWith(60, 5);
             expect(repathPending()).toBe(false);
 
             labyrinthClearRate.onLabyrinthUpdated(message(2, 5));
@@ -2346,9 +2405,18 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('the torch the plan itself spends on its next room does not re-path', async () => {
-            await drawWith(3, 5);
+            await drawWith(60, 5);
 
-            labyrinthClearRate.onLabyrinthUpdated(message(2, 5, floorRooms([3])));
+            labyrinthClearRate.onLabyrinthUpdated(message(59, 5, floorRooms([3])));
+
+            expect(repathPending()).toBe(false);
+        });
+
+        test('a shroud spent on a room it was planned for, to save a torch, does not re-path', async () => {
+            await drawWith(2, 1);
+            expect(labyrinthClearRate._shroudStepPlan.targets.map((t) => t.idx)).toEqual([3]);
+
+            labyrinthClearRate.onLabyrinthUpdated(message(2, 0, floorRooms([3])));
 
             expect(repathPending()).toBe(false);
         });
@@ -2362,7 +2430,7 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('more torches than a cut-down plan had re-paths it', async () => {
-            // Two torches and a shroud: the way out was reshaped through a shroud
+            // Two torches and a shroud: one room is shrouded to save a torch
             await drawWith(2, 1);
             expect(labyrinthClearRate._planSupplyMark.limited).toBe(true);
 
@@ -2372,9 +2440,9 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('more held than a plan that already fitted changes nothing', async () => {
-            await drawWith(3, 5);
+            await drawWith(60, 5);
 
-            labyrinthClearRate.onLabyrinthUpdated(message(9, 5));
+            labyrinthClearRate.onLabyrinthUpdated(message(66, 5));
 
             expect(repathPending()).toBe(false);
         });
@@ -2399,10 +2467,10 @@ describe('planning against the supplies actually held', () => {
         });
 
         test('a torch spent entering the next room of an exactly-fitted plan neither re-paths nor leaves a stale count', async () => {
-            // Two torches and a shroud: shroud 1, then rooms 4 and the exit (5) for the two torches
+            // Two torches and a shroud: shroud 3, then rooms 4 and the exit (5) for the two torches
             await drawWith(2, 1);
             const status = document.querySelector('.mwi-labyrinth-tile-controls-status');
-            expect(status.textContent).toContain('fitted to 2 torches left this run');
+            expect(status.textContent).toContain('torches run out first: 1 of 1 shroud');
 
             // Room 4 entered (the torch goes on entry) and still being fought
             labyrinthClearRate.onLabyrinthUpdated({
@@ -2410,7 +2478,8 @@ describe('planning against the supplies actually held', () => {
             });
 
             expect(repathPending()).toBe(false);
-            expect(status.textContent).toContain('fitted to 1 torch left this run');
+            expect(status.textContent).toContain('torches run out first: 1 of 1 shroud');
+            expect(status.textContent).not.toMatch(/only|2 torches/);
         });
 
         test('a torch spent on a fully funded plan does not read as a shortage (Codex #1259)', async () => {
@@ -10123,6 +10192,16 @@ describe('labyrinth toolbar layout', () => {
                 expect(target.idx).toBe(6);
                 expect(target.forShroud).toBe(2);
                 expect(target.watch.sort((a, b) => a - b)).toEqual([2, 3, 6, 7, 10, 11, 14]);
+            });
+
+            test('the hidden exit earns a beacon nothing and is not one of the rooms it waits for', () => {
+                // Hidden: 9, which the route waits on, and the exit, 15. A beacon on 10 would light both
+                lab.roomData[0] = lab.roomData[0].map(() => shown({ isCleared: true }));
+                lab.roomData[1] = lab.roomData[1].map(() => shown({ isCleared: true }));
+                lab.roomData[2] = [shown(), null, shown(), shown()];
+                lab.roomData[3] = [shown(), shown(), shown(), null];
+                labyrinthClearRate.storeShroudStepPlan(SIDE, [9], [9, 10, 11, 15], 15);
+                expect(plan().targets).toEqual([expect.objectContaining({ idx: 9, forShroud: 9, watch: [9] })]);
             });
 
             test('with no drawn beacon plan, one beacon on the hidden room itself, the same plan every time', () => {

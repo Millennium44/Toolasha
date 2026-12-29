@@ -28,6 +28,7 @@ import {
     isLabyrinthRunActive,
     chooseSupplyCounts,
     bestOwnedTier,
+    worstOwnedTier,
     clampToOwned,
     describeSupplyNeed,
     remainingWord,
@@ -406,6 +407,25 @@ describe('what the missing ones would cost', () => {
  * Which tier a restock hint should even be allowed to quote — the fix for the
  * other half of the report: "buying basic doesn't help, I use expert."
  */
+describe('the tier a plan can count on', () => {
+    test('is the one the run took in, by the message the game sends', () => {
+        const run = readRunSupplyCounts(buildLabyrinthUpdated('beaconReveal').labyrinth);
+        expect(run.shroud).toBeGreaterThan(0);
+        expect(worstOwnedTier(run, 'shroud')).toBe('expert');
+    });
+
+    test('is the worst of several, and none without any or with one of a tier not known', () => {
+        const held = (shroud) => ({ byTier: { shroud } });
+        const [basic, advanced, expert] = SUPPLY_HRIDS.shroud;
+        expect(worstOwnedTier(held({ [basic]: 0, [advanced]: 1, [expert]: 9 }), 'shroud')).toBe('advanced');
+        expect(worstOwnedTier(held({ [basic]: 0, [advanced]: 0, [expert]: 0 }), 'shroud')).toBeNull();
+        expect(worstOwnedTier(null, 'shroud')).toBeNull();
+        const golden = '/items/golden_shroud';
+        const hrids = { shroud: [...SUPPLY_HRIDS.shroud, golden] };
+        expect(worstOwnedTier(held({ [golden]: 3, [expert]: 1 }), 'shroud', hrids)).toBeNull();
+    });
+});
+
 describe('picking which tier a restock hint prices', () => {
     test('a preferred tier is priced on its own — nothing cheaper is substituted', () => {
         expect(restockCandidates(SUPPLY_HRIDS.shroud, '/items/expert_shroud')).toEqual(['/items/expert_shroud']);

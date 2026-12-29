@@ -20,8 +20,13 @@
 
 import { yieldToEventLoop } from '../../utils/background-work.js';
 import { floorModelFacts, generateFloor } from './labyrinth-floor-model.js';
-import { ROOM_TRAVEL_SECONDS, labyrinthFloorLevelBand, labyrinthRoomRewards } from './labyrinth-formulas.js';
-import { WALK_STOPS, autoStep, beaconRooms, shroudFailChance, walkStep } from './labyrinth-run-walkers.js';
+import {
+    ROOM_TRAVEL_SECONDS,
+    labyrinthFloorLevelBand,
+    labyrinthRoomRewards,
+    shroudFailChance,
+} from './labyrinth-formulas.js';
+import { WALK_STOPS, autoStep, beaconRooms, walkStep } from './labyrinth-run-walkers.js';
 
 /**
  * Every way a run can end. `cut` marks the ones where the forecast stops, not the player's run: what comes after is not
@@ -214,7 +219,8 @@ function openFloor({ setup, table, seed }, run, floor) {
             luck: { torch: luck(), tries: luck(), shroud: luck(), pay: REWARD_KEYS.map(luck) },
         };
     });
-    const state = { floor, cols, cells: board, held: null, queue: [], shroudsUsed: 0, notes: null };
+    const { shroudTier } = setup;
+    const state = { floor, cols, cells: board, held: null, shroudTier, queue: [], shroudsUsed: 0, notes: null };
     clearRoom(state, 0);
     return state;
 }

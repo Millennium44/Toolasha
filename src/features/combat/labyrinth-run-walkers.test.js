@@ -13,7 +13,6 @@ import {
     autoStep,
     beaconRooms,
     nextStep,
-    shroudFailChance,
     tilesFor,
     walkStep,
 } from './labyrinth-run-walkers.js';
@@ -66,7 +65,14 @@ function draw(text, over = {}) {
             })
     );
     const { held, ...rest } = over;
-    return { floor: 3, cols: lines.length, cells, held: { torch: 90, shroud: 5, beacon: 5, ...held }, ...rest };
+    return {
+        floor: 3,
+        cols: lines.length,
+        cells,
+        held: { torch: 90, shroud: 5, beacon: 5, ...held },
+        shroudTier: 'expert',
+        ...rest,
+    };
 }
 
 const AUTO = { rushFloor: 0, skipLevels: { [ORC]: LEVEL, [COOKING]: LEVEL } };
@@ -275,7 +281,7 @@ describe('nextStep endings', () => {
              f f f f
              f f f f
              f f f d`,
-            { held: { torch: 1 } }
+            { held: { torch: 1, shroud: 0 } }
         );
         const first = nextStep(state, NEXT);
         expect(bare(first)).toEqual({ action: 'enter', idx: 1 });
@@ -285,6 +291,26 @@ describe('nextStep endings', () => {
             action: 'stop',
             why: WALK_STOPS.noTorch,
         });
+    });
+
+    test('one torch and a shroud for every other room: the exit', () => {
+        const state = draw(
+            `x t f f
+             f f f f
+             f f f f
+             f f f d`,
+            { held: { torch: 1, shroud: 5 } }
+        );
+        let notes = null;
+        const actions = [];
+        for (let i = 0; i < 6; i++) {
+            const step = nextStep({ ...state, notes }, NEXT);
+            actions.push(step.action);
+            state.cells[step.idx].cleared = true;
+            notes = step.notes;
+        }
+        expect(actions).toEqual([...Array(5).fill('shroud'), 'enter']);
+        expect(state.cells[15].cleared).toBe(true);
     });
 
     test('chest unreachable: one that only a shroud would open is left, and the way down is taken', () => {
@@ -501,6 +527,51 @@ describe('nextStep rules', () => {
     });
 });
 
+describe('nextStep short on torches', () => {
+    const board = `x f f
+                   F F f
+                   F F d`;
+
+    test('a room that could be cleared is shrouded to save a torch, and stays so while shrouds are used up', () => {
+        const state = draw(board, { held: { torch: 4, shroud: 6 } });
+        const steps = [];
+        let notes = null;
+        for (let i = 0; i < 4; i++) {
+            const step = nextStep({ ...state, notes }, NEXT);
+            steps.push([step.action, step.idx]);
+            state.cells[step.idx].cleared = true;
+            state.held[step.action === 'shroud' ? 'shroud' : 'torch']--;
+            notes = step.notes;
+        }
+        expect(steps).toEqual([
+            ['shroud', 1],
+            ['shroud', 2],
+            ['enter', 5],
+            ['enter', 8],
+        ]);
+        expect(notes.short).toBe(true);
+    });
+
+    test('with torches enough it is entered, and automation enters it either way', () => {
+        expect(nextStep(draw(board, { held: { torch: 90, shroud: 6 } }), NEXT)).toMatchObject({
+            action: 'enter',
+            idx: 1,
+        });
+        const [few, many] = [4, 90].map((torch) => bare(autoStep(draw(board, { held: { torch, shroud: 6 } }), AUTO)));
+        expect(few).toEqual(many);
+        expect(few.action).toBe('enter');
+    });
+
+    test('none is shrouded for a torch with shrouds that can fail there, or of a tier not known', () => {
+        for (const shroudTier of ['advanced', null, undefined]) {
+            const state = { ...draw(board, { floor: 12, held: { torch: 4, shroud: 6 } }), shroudTier };
+            const step = nextStep(state, NEXT);
+            expect(step).toMatchObject({ action: 'enter', idx: 1 });
+            expect(step.notes.short).toBe(false);
+        }
+    });
+});
+
 describe('nextStep beacons', () => {
     const DARK = `x f . . . .
                   f . . . . .
@@ -597,6 +668,31 @@ describe('nextStep beacons', () => {
         expect(step.notes.beacons.placed).toEqual([now.idx, target.idx]);
     });
 
+    test('a beacon made up for a hidden shroud room gets nothing for the exit', () => {
+        // Hidden: 9, which the route waits on, and the exit. A beacon on 10 would light both
+        const state = draw(`x x x x
+                            x x x x
+                            f . f f
+                            f f f .`);
+        const route = { order: [9, 10, 11, 15], shrouds: [9], sights: 14, forSkip: false, mark: null };
+        const waiting = { floor: 3, route, beaconsTried: true };
+        expect(bare(nextStep({ ...state, notes: waiting }, NEXT))).toEqual({ action: 'beacon', idx: 9 });
+    });
+
+    test('skipping beacons, the exit is entered unseen instead of falling back to a beacon for it', () => {
+        const state = draw(`x x x
+                            f f x
+                            f f .`);
+        const runs = [1, 2, 3].map((n) => ({
+            key: String(n),
+            endedAt: n,
+            floors: { 3: { shrouds: 0, beacons: 0, spent: { shroud: 0, beacon: 0 }, partial: false } },
+        }));
+        const step = nextStep(state, { ...NEXT, skipBeacons: { max: 2, runs } });
+        expect(bare(step)).toEqual({ action: 'enter', idx: 8 });
+        expect(step.notes.skip).toBeNull();
+    });
+
     test('works the plan out again when fewer beacons are held than it still has to place', () => {
         const state = draw(DARK, { held: { beacon: 9 } });
         const settings = { ...NEXT, beaconCount: 4 };
@@ -623,6 +719,76 @@ describe('nextStep beacons', () => {
     });
 });
 
+describe('nextStep between routes that cost the same', () => {
+    test('takes the faster one, or the one past the hidden room when told to', () => {
+        // Down the right, or past the hidden room along the bottom, five rooms each
+        const state = draw(`x x s s
+                            x s s s
+                            s s s s
+                            s . s d`);
+        const slow = [5, 6, 9, 10];
+        state.cells.forEach((cell, i) => (cell.seconds = slow.includes(i) ? 500 : [2, 3, 7, 11].includes(i) ? 10 : 20));
+        const settings = { ...NEXT, unknownMode: 'clearable', beaconCount: 0 };
+        const route = (over) => nextStep(state, { ...settings, ...over }).notes.route.order;
+        expect(route()).toEqual([2, 3, 7, 11, 15]);
+        expect(route({ pathTieBreak: 'time' })).toEqual([2, 3, 7, 11, 15]);
+        expect(route({ pathTieBreak: 'reveals' })).toEqual([8, 12, 13, 14, 15]);
+    });
+});
+
+describe('nextStep and the chests', () => {
+    test('short of shrouds, takes them first only while the torches last for every room', () => {
+        const floor = (torch) =>
+            draw(
+                `x s s s
+                 s F F F
+                 s F F s
+                 t F F d`,
+                { held: { torch, shroud: 0 } }
+            );
+        const order = (torch) => nextStep(floor(torch), { ...NEXT, pathOrder: 'chests' }).notes.route.order;
+        const [out, chest] = [
+            [1, 2, 3, 7, 11, 15],
+            [4, 8, 12],
+        ];
+        expect(order(8)).toEqual([...chest, ...out]);
+        expect(order(7)).toEqual([...out, ...chest]);
+    });
+
+    test('goes for those the player chose, and down once the route has none left', () => {
+        const floor = draw(`x u u u t
+                            s u u u s
+                            s t u u s
+                            s u u u s
+                            s s s s d`);
+        const settings = { ...NEXT, unknownMode: 'shroud' };
+        const chests = (pathChests) =>
+            nextStep(floor, { ...settings, pathChests }).notes.route.order.filter((i) => [4, 11].includes(i));
+        expect(chests(undefined).sort()).toEqual([11, 4]);
+        expect(chests('near')).toEqual([11]);
+        expect(chests('none')).toEqual([]);
+
+        const out = draw(`x t
+                          x x`);
+        expect(nextStep(out, settings)).toMatchObject({ action: 'enter', idx: 1 });
+        expect(nextStep(out, { ...settings, pathChests: 'none' }).action).toBe('descend');
+    });
+});
+
+describe('nextStep and the order', () => {
+    test('queues the way out first, or the chests, over the same rooms', () => {
+        const floor = draw(`x s s
+                            s u s
+                            t u d`);
+        const settings = { ...NEXT, unknownMode: 'shroud' };
+        const orderOf = (pathOrder) => nextStep(floor, { ...settings, pathOrder }).notes.route.order;
+        expect(orderOf(undefined)).toEqual([1, 2, 5, 8, 3, 6]);
+        expect(orderOf('chests')).toEqual([3, 6, 1, 2, 5, 8]);
+        expect(nextStep(floor, settings)).toMatchObject({ action: 'enter', idx: 1 });
+        expect(nextStep(floor, { ...settings, pathOrder: 'chests' })).toMatchObject({ action: 'enter', idx: 3 });
+    });
+});
+
 describe('nextStep against recorded presses', () => {
     /** Presses the walker answers differently, each with its reason */
     const MISSES = [
@@ -632,10 +798,14 @@ describe('nextStep against recorded presses', () => {
         'run a F11: pick 7,2 beacon',
     ];
     const LINE = 0.95;
+    // Floor 11 was run with 6 torches and 12 shrouds, when the route was cut to the torches but never spent a shroud to save
+    // one. It is still planned so with the shrouds not known, and then the steps are still the recorded ones
+    const asRecorded = (state, settings) =>
+        nextStep(state.floor === 11 ? { ...state, held: { ...state.held, shroud: null } } : state, settings);
     const name = ({ walk, floor, label }) => `${walk} F${floor}: ${label}`;
 
     test('the same action in the same room on at least 95% of the test-server presses', () => {
-        const presses = WALKS.flatMap((walk) => replayWalk(walk, nextStep));
+        const presses = WALKS.flatMap((walk) => replayWalk(walk, asRecorded));
         // "wait for" carries nothing out, so it is held to that apart from the line
         const waits = presses.filter(({ label }) => label.startsWith('wait for'));
         const steps = presses.filter(({ label }) => !label.startsWith('wait for'));
@@ -648,11 +818,91 @@ describe('nextStep against recorded presses', () => {
     test('the missed step is the recorded one once the memory is dropped, as a page load does', () => {
         let last = null;
         replayWalk(WALKS[0], (state, settings) => {
-            last = nextStep({ ...state, notes: null }, settings);
-            return nextStep(state, settings);
+            last = asRecorded({ ...state, notes: null }, settings);
+            return asRecorded(state, settings);
         });
         // Column 7, row 2 of 8 columns
         expect(bare(last)).toEqual({ action: 'beacon', idx: 14 });
+    });
+
+    test('with the 6 torches and 12 shrouds it was run with, floor 11 is short, and stays within them', () => {
+        const chestsOn = ({ route }, { cells }) => route.order.filter((i) => cells[i].kind === 'treasure').length;
+        let drawn = 0;
+        const presses = replayWalk(WALKS[0], (state, settings) => {
+            const step = nextStep(state, settings);
+            const { route, short } = step.notes;
+            if (!route) return step;
+            drawn++;
+            expect(short).toBe(true);
+            const open = route.order.filter((i) => !state.cells[i].cleared && !state.queue.includes(i));
+            const shrouds = open.filter((i) => route.shrouds.includes(i)).length;
+            expect(shrouds).toBeLessThanOrEqual(state.held.shroud);
+            expect(open.length - shrouds).toBeLessThanOrEqual(state.held.torch);
+            expect(route.order).toContain(state.cells.length - 1);
+            const recorded = asRecorded({ ...state, notes: null }, settings).notes;
+            expect(chestsOn(step.notes, state)).toBeGreaterThanOrEqual(chestsOn(recorded, state));
+            return step;
+        });
+        expect(drawn).toBeGreaterThan(0);
+        // Column 2, row 1: a room that could be cleared, shrouded at every one of its presses
+        expect(presses.map(({ said }) => [said.action, said.idx])).toEqual(presses.map(() => ['shroud', 10]));
+        expect(presses.length).toBe(5);
+    });
+});
+
+describe('nextStep on the recorded floors with the route choice left at its default', () => {
+    // The presses were recorded when Path took the route that uncovers more, so the default is not held to them
+    // press by press. It is held to what it promises beside that route
+
+    test('at every press its route opens no fewer chests, for no more shrouds and no more torches', () => {
+        /** What the route drawn afresh on this state collects and still has to spend */
+        const costOf = (state, settings) => {
+            const { order, shrouds } = nextStep({ ...state, notes: null }, settings).notes.route ?? {};
+            if (!order) return null;
+            const open = order.filter((idx) => idx !== 0 && !state.cells[idx].cleared);
+            return {
+                chests: open.filter((idx) => state.cells[idx].kind === 'treasure').length,
+                shrouds: shrouds.length,
+                torches: open.filter((idx) => !shrouds.includes(idx) && idx !== state.queue[0]).length,
+            };
+        };
+        const seen = { plans: 0, fewerTorches: 0 };
+        for (const walk of WALKS) {
+            replayWalk(walk, (state, settings) => {
+                const { pathTieBreak, ...rest } = settings;
+                expect(pathTieBreak).toBe('reveals');
+                const [usual, own] = [costOf(state, settings), costOf(state, rest)];
+                expect(own === null).toBe(usual === null);
+                if (own) {
+                    expect(own.chests).toBeGreaterThanOrEqual(usual.chests);
+                    expect(own.shrouds).toBeLessThanOrEqual(usual.shrouds);
+                    seen.plans++;
+                    // Torches compare between equal chests
+                    if (own.chests === usual.chests) {
+                        expect(own.torches).toBeLessThanOrEqual(usual.torches);
+                        if (own.torches < usual.torches) seen.fewerTorches++;
+                    }
+                }
+                return nextStep(state, settings);
+            });
+        }
+        expect(seen.plans).toBeGreaterThan(100);
+        expect(seen.fewerTorches).toBeGreaterThan(0);
+    });
+
+    test('it presses something else only on the three floors where its route is another one', () => {
+        const byDefault = (state, { pathTieBreak: _recorded, ...settings }) => nextStep(state, settings);
+        const other = WALKS.flatMap((walk) => replayWalk(walk, byDefault)).filter(({ same }) => !same);
+        expect([...new Set(other.map(({ walk, floor }) => `${walk} F${floor}`))]).toEqual([
+            'run a F11',
+            'run c F1',
+            'run c F2',
+        ]);
+        // It has a room to go to there, and never stands still. On floor 11, short on torches, it shrouds them
+        const actions = (short) =>
+            new Set(other.filter(({ floor }) => (floor === 11) === short).map(({ said }) => said.action));
+        expect(actions(false)).toEqual(new Set(['enter']));
+        expect(actions(true)).toEqual(new Set(['shroud']));
     });
 });
 
@@ -875,15 +1125,5 @@ describe('supplies by tier', () => {
         expect(beaconRooms(0, 5, 25, 13)).toEqual([0, 1, 2, 5, 6, 10]);
         expect(beaconRooms(4, 5, 25, 5)).toEqual([3, 4, 9]);
         expect(beaconRooms(12, 5, 25, 7)).toBeNull();
-    });
-
-    test('the chance a shroud fails', () => {
-        expect(shroudFailChance('basic', 50)).toBe(0);
-        expect(shroudFailChance('basic', 60)).toBeCloseTo(0.2);
-        expect(shroudFailChance('basic', 200)).toBe(1);
-        expect(shroudFailChance('advanced', 110)).toBeCloseTo(0.2);
-        expect(shroudFailChance('expert', 400)).toBe(0);
-        expect(shroudFailChance('golden', 60)).toBeNull();
-        expect(shroudFailChance('basic', undefined)).toBeNull();
     });
 });

@@ -3775,6 +3775,43 @@ export const settingsGroups = {
                 help: 'How the labyrinth path planner costs rooms whose contents are not revealed yet',
                 requires: 'labyrinthClearRate',
             },
+            labyrinthPathTieBreak: {
+                id: 'labyrinthPathTieBreak',
+                label: 'Labyrinth: Path route',
+                type: 'select',
+                default: 'time',
+                options: [
+                    { value: 'time', label: 'Faster' },
+                    { value: 'reveals', label: 'More reveals' },
+                ],
+                help: 'What Path prefers between routes with the same shrouds and chests. Faster: fewer torches, then less expected fighting. More reveals: more hidden rooms uncovered, which can cost extra torches. Both may step aside for a reveal that could save a shroud or torch. Also in the labyrinth toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
+            labyrinthPathChests: {
+                id: 'labyrinthPathChests',
+                label: 'Labyrinth: Path goes for chests',
+                type: 'select',
+                default: 'all',
+                options: [
+                    { value: 'all', label: 'All' },
+                    { value: 'near', label: 'Near the route' },
+                    { value: 'none', label: 'None' },
+                ],
+                help: 'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms besides the chest, or none. One on the way out is always opened. In a run short on torches, extra shrouds may be spent on them. Also in the toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
+            labyrinthPathOrder: {
+                id: 'labyrinthPathOrder',
+                label: 'Labyrinth: Order Next takes the path in',
+                type: 'select',
+                default: 'exit',
+                options: [
+                    { value: 'exit', label: 'Way out first' },
+                    { value: 'chests', label: 'Chests first' },
+                ],
+                help: 'What Next takes first on the drawn path: the way to the exit and then the chests, or the nearest chests and then the way out. The path itself stays the same. Short of shrouds, the way out goes first when the torches may run out. Also in the labyrinth toolbar gear panel',
+                requires: 'labyrinthClearRate',
+            },
             labyrinthBeaconCount: {
                 id: 'labyrinthBeaconCount',
                 label: 'Labyrinth: Beacon plan count',

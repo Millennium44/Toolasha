@@ -260,6 +260,13 @@ describe('every way a run ends', () => {
         }
     });
 
+    test('the walkers are told the tier of the shrouds', async () => {
+        const seen = new Set();
+        seam.seen = (state) => seen.add(state.shroudTier);
+        await play({ runs: 1, setup: { shroudTier: 'advanced' } });
+        expect([...seen]).toEqual(['advanced']);
+    });
+
     test('a walk that goes in circles, or gives an answer nobody knows, ends instead of hanging', async () => {
         seam.step = () => ({ action: 'beacon', idx: 5, by: 'next', notes: null });
         const { endedBy } = await play({ runs: 1, setup: supplies({ beacon: 20 }) });
@@ -529,15 +536,18 @@ describe('compareRuns', () => {
     });
 
     test('a real change is clear, on the same floors, and each figure is judged by itself', async () => {
-        const { base, rows } = await compareRuns(wall, [
-            { label: 'more shrouds', setup: { ...SETUP, supplies: { torch: 150, shroud: 20, beacon: 8 } } },
-            { label: 'dearer', setup: { ...SETUP, prices: { ...SETUP.prices, crates: 5000 } } },
+        // As few runs as are judged, and no beacons to plan, which half the time went on
+        const runs = 30;
+        const setup = { ...SETUP, supplies: { torch: 150, shroud: 6, beacon: 0 } };
+        const { base, rows } = await compareRuns({ ...wall, setup, runs }, [
+            { label: 'more shrouds', setup: { ...setup, supplies: { ...setup.supplies, shroud: 20 } } },
+            { label: 'dearer', setup: { ...setup, prices: { ...setup.prices, crates: 5000 } } },
         ]);
         const [more, dearer] = rows;
         expect(more.differences.depth.clear).toBe(true);
         expect(more.differences.depth.mean).toBeGreaterThan(0.5);
         const byHand = more.result.outcomes.map((out, i) => out.depth - base.outcomes[i].depth);
-        expect(more.differences.depth.mean).toBeCloseTo(byHand.reduce((a, b) => a + b, 0) / 40);
+        expect(more.differences.depth.mean).toBeCloseTo(byHand.reduce((a, b) => a + b, 0) / runs);
         expect(more.differences.depth.low).toBeLessThan(more.differences.depth.mean);
         expect(dearer.differences.cost).toEqual({ mean: 4000, low: 4000, high: 4000, clear: true });
         expect(dearer.differences.depth.clear).toBe(false);
