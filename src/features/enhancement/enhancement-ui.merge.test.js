@@ -67,6 +67,41 @@ vi.mock('../../utils/market-data.js', () => ({
 
 const { default: enhancementUI } = await import('./enhancement-ui.js');
 
+describe('what Enhancing History opens in the panel', () => {
+    beforeEach(() => {
+        game.sessions = spatulaRuns();
+        enhancementUI.initialize();
+    });
+    afterEach(() => {
+        enhancementUI.cleanup();
+        document.body.innerHTML = '';
+    });
+    const panel = () => document.getElementById('enhancementFloatingUI');
+    const ticked = () =>
+        [...panel().querySelectorAll('.enh-merge-check')]
+            .filter((box) => box.checked)
+            .map((box) => box.dataset.sessionId);
+
+    test('openMerge ticks those runs and brings back a hidden, collapsed panel', () => {
+        enhancementUI.toggleCollapse();
+        enhancementUI.show();
+        enhancementUI.toggle();
+        expect(panel().style.display).toBe('none');
+        enhancementUI.openMerge(['session_7']);
+        expect(panel().style.display).toBe('flex');
+        expect(enhancementUI.isCollapsed).toBe(false);
+        expect(ticked()).toEqual(['session_7']);
+        expect(game.merges).toEqual([]);
+    });
+
+    test('showSession leaves merge mode and views that run', () => {
+        enhancementUI.openMerge(['session_7', 'session_8']);
+        enhancementUI.showSession('session_7');
+        expect(panel().querySelector('.enh-merge-check')).toBeNull();
+        expect(enhancementUI.getCurrentSession().id).toBe('session_7');
+    });
+});
+
 /** Session #7 (ended at +3) and #8 (running, at +4), as the store holds them */
 function spatulaRuns() {
     const seven = createSession('/items/holy_spatula', 'Holy Spatula', 0, 8, 5);

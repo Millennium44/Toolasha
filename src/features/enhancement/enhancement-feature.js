@@ -7,8 +7,18 @@
 import config from '../../core/config.js';
 import enhancementTracker from './enhancement-tracker.js';
 import enhancementUI from './enhancement-ui.js';
+import enhancingHistoryViewer from './enhancing-history-viewer.js';
 import { setupEnhancementHandlers, cleanupEnhancementHandlers } from './enhancement-handlers.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+
+/** The history window is a reader on the side: its failure never stops the tracker starting or stopping */
+function runHistory(step) {
+    try {
+        step();
+    } catch (error) {
+        console.error('[Enhancement Tracker] Enhancing History failed:', error);
+    }
+}
 
 class EnhancementFeature {
     constructor() {
@@ -39,6 +49,7 @@ class EnhancementFeature {
 
         // Initialize UI
         enhancementUI.initialize();
+        runHistory(() => enhancingHistoryViewer.initialize());
     }
 
     /**
@@ -49,6 +60,8 @@ class EnhancementFeature {
         try {
             // Cleanup WebSocket handlers
             cleanupEnhancementHandlers();
+
+            runHistory(() => enhancingHistoryViewer.disable());
 
             // Cleanup UI
             enhancementUI.cleanup();

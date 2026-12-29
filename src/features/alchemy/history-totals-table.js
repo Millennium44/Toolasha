@@ -174,11 +174,13 @@ export function createItemCell() {
 const NAME_COLUMN = 'Input Item';
 
 /**
- * A totals table's sort, kept by its viewer while the window is open. Starts as the rows arrive: by name.
+ * A totals table's sort, kept by its viewer while the window is open. By default as the rows arrive: by name.
+ * @param {string} [label] - Column to start on
+ * @param {'asc'|'desc'} [direction]
  * @returns {{label: string, direction: 'asc'|'desc'}}
  */
-export function createTotalsSort() {
-    return { label: NAME_COLUMN, direction: 'asc' };
+export function createTotalsSort(label = NAME_COLUMN, direction = 'asc') {
+    return { label, direction };
 }
 
 /**
@@ -228,7 +230,11 @@ function orderRows(tbody, rows, column, direction) {
     items.forEach((row, index) => {
         if (!row.totalsFlagged) row.style.background = index % 2 === 0 ? '#2a2a2a' : '#252525';
     });
-    for (const row of [...items, ...block('pooled'), ...block('all')]) tbody.appendChild(row);
+    for (const row of [...items, ...block('pooled'), ...block('all')]) {
+        tbody.appendChild(row);
+        // A row that folds open keeps its detail row under it
+        if (row.totalsDetail) tbody.appendChild(row.totalsDetail);
+    }
 }
 
 /**
@@ -270,7 +276,7 @@ function addSortHeaders(headerRow, tbody, columns, rows, sort) {
                 sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
             } else {
                 sort.label = col.label;
-                sort.direction = col.label === NAME_COLUMN ? 'asc' : 'desc';
+                sort.direction = col.label === NAME_COLUMN || col.ascFirst ? 'asc' : 'desc';
             }
             draw();
         });
@@ -328,7 +334,8 @@ export function totalsRowStyle(index, { pooled = false, flagged = false } = {}) 
  *   the modal has none (a partial test DOM, for instance) — then nothing is drawn
  * @param {Object} section
  * @param {string} section.heading - Section heading text
- * @param {Array<{label: string, title?: string}>} section.columns - Header cells
+ * @param {Array<{label: string, title?: string, ascFirst?: boolean}>} section.columns - Header cells; a name
+ *   column other than 'Input Item' sets ascFirst
  * @param {Array<HTMLTableRowElement>} section.rows - Body rows, in display order
  * @param {Array<string>} [section.legendParts] - Footnote entries; omitted entries draw no legend
  * @param {HTMLElement|null} [section.controls] - Drawn between the heading and the table

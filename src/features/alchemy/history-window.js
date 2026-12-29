@@ -274,7 +274,7 @@ export function createDateFilterPopup(viewer) {
 
 /** The item checklist popup, over `viewer.sessions[].inputItemHrid`. */
 export function createInputItemFilterPopup(viewer) {
-    const popup = viewer.createPopupBase('Filter by Input Item');
+    const popup = viewer.createPopupBase(viewer.itemFilterTitle || 'Filter by Input Item');
     popup.style.minWidth = '220px';
 
     // Gather unique input items from all sessions
