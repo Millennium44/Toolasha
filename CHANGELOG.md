@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
 
+### Missing Mats tabs know your orders and your price
+
+Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
+
 ### Alchemize opens the best tab
 
 Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
