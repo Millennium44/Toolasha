@@ -69,6 +69,8 @@ let game;
 let clicks;
 /** The tab the game opens on */
 let gameTab = 0;
+/** Where the slot is drawn: the game puts it elsewhere on a tab that cannot take the item */
+let slotArea = 'SkillActionDetail_itemRequirements__c';
 
 /** The alchemy panel as the game draws it: a tab strip and the input slot */
 function drawPanel(hash) {
@@ -82,7 +84,7 @@ function drawPanel(hash) {
             .map((name, i) => `<button role="tab" aria-selected="${i === gameTab}">${name}</button>`)
             .join('') +
         '</div></div>' +
-        '<div class="SkillActionDetail_alchemyComponent__b"><div class="SkillActionDetail_itemRequirements__c">' +
+        `<div class="SkillActionDetail_alchemyComponent__b"><div class="${slotArea}">` +
         '<div class="Item_itemContainer__d"><svg><use></use></svg>' +
         `<div class="Item_enhancementLevel__e">${Number(level) ? `+${level}` : ''}</div></div></div></div>`;
     host.querySelector('use').setAttribute('href', `/static/items_sprite.svg#${hrid.split('/').pop()}`);
@@ -118,6 +120,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     clicks = [];
     gameTab = 0;
+    slotArea = 'SkillActionDetail_itemRequirements__c';
     state.settings = { [SETTING]: true };
     state.character = CHAR;
     state.evReady = true;
@@ -168,6 +171,22 @@ describe('Alchemize opens the best action', () => {
     });
 
     // Measured in game (2026-12-28): the clear ran 55 ms after the press and a zero timer set before it at 83 ms
+    it('leaves a tab that cannot take the item, where the game draws the slot in its other place', async () => {
+        gameTab = 1;
+        slotArea = 'SkillActionDetail_primaryItemSelectorContainer__c';
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('on such a tab too, another item or level in the slot is not the pressed one', async () => {
+        gameTab = 1;
+        slotArea = 'SkillActionDetail_primaryItemSelectorContainer__c';
+        pressAlchemize(hashOf(HOLY_MILK));
+        document.querySelector('.panel-host .Item_enhancementLevel__e').textContent = '+3';
+        await settle();
+        expect(clicks).toEqual([]);
+    });
+
     it('still opens the best tab when the game clears the pressed item before any timer runs', async () => {
         game.handleAlchemizeItem.mockImplementation((itemHash) => {
             game.state.alchemyItemOverrideData = { itemHash };

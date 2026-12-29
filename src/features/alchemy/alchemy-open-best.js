@@ -32,6 +32,7 @@ export const PANEL_WAIT_MS = 600;
 /** A click in any of these while a press is pending is the player taking over */
 const PANEL_SELECTOR = '[class*="AlchemyPanel_"], [class*="SkillActionDetail_"], [class*="ItemSelector_"]';
 const MENU_SELECTOR = '[class*="Item_actionMenu"]';
+const TILE = '[class*="Item_itemContainer"]';
 const TABS_SELECTOR = '[class*="AlchemyPanel_tabsComponentContainer"]';
 
 /**
@@ -50,15 +51,17 @@ function isGameMenuButton(target) {
 }
 
 /**
- * Whether the alchemy panel's input slot holds this item at this level.
+ * Whether the alchemy panel's input slot holds this item at this level. On a tab whose action the item cannot take
+ * there are no requirements, and only the item selector shows it.
  * @param {string} itemHrid
  * @param {number} level
  * @returns {boolean}
  */
 function panelShows(itemHrid, level) {
-    const tile = document.querySelector(
-        '[class*="SkillActionDetail_alchemyComponent"] [class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"]'
-    );
+    const panel = document.querySelector('[class*="SkillActionDetail_alchemyComponent"]');
+    const tile =
+        panel?.querySelector(`[class*="SkillActionDetail_itemRequirements"] ${TILE}`) ||
+        panel?.querySelector(`[class*="SkillActionDetail_primaryItemSelectorContainer"] ${TILE}`);
     const use = tile?.querySelector('svg use');
     const icon = (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1];
     if (!icon || `/items/${icon}` !== itemHrid) return false;
