@@ -142,6 +142,7 @@ describe('gates.sh', { timeout: 120_000 }, () => {
             'repo/node_modules/.bin/vitest',
             `#!/usr/bin/env bash
 echo "vitest $* $GATES_TESTS" >>"${top}/calls"
+if [ -n "\${LONG_vitest:-}" ]; then node "${top}/long.mjs"; fi
 echo " Test Files  1 passed (1)"
 exit "\${FAIL_vitest:-0}"
 `
@@ -150,6 +151,16 @@ exit "\${FAIL_vitest:-0}"
             'bin/npx',
             `#!/usr/bin/env bash
 if [ -n "\${MOVE_HEAD:-}" ] && [ "$1" = eslint ]; then git commit -q --allow-empty -m moved; fi
+if [ -n "\${LONG_build:-}" ] && [ "$1" = rollup ]; then node "${top}/long.mjs"; fi
+`
+        );
+        // A job that goes on until it is ended, in a child of its own as npx and Vitest have
+        write(
+            'long.mjs',
+            `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+if (process.argv[2]) setInterval(() => fs.appendFileSync('${top}/beats', 'x'), 20);
+else spawn(process.execPath, [process.argv[1], 'child'], { stdio: 'ignore' }).on('exit', () => process.exit(1));
 `
         );
         write(
@@ -253,19 +264,39 @@ esac
         expect(onOrigin()).toContain(sha);
     });
 
-    it('deletes its branch and its lock when it is interrupted', () => {
+    // The date in the lock is set back first: it has to be kept fresh, or the session's guard ignores it
+    it.each([
+        ['GitHub', { GATES_TESTS: 'github' }, "grep -q 'waiting for' ../out"],
+        ['the builds', { GATES_TESTS: 'local', LONG_build: '1' }, '[ -s ../beats ]'],
+        ['the suite here', { GATES_TESTS: 'local', LONG_vitest: '1' }, '[ -s ../beats ]'],
+    ])('interrupted while waiting for %s: ends all it started, its branch and its lock', async (name, env, ready) => {
         github({ after: [run(GOING)] });
         const r = sh(
             `${START} >../out 2>&1 & p=$!
-for _ in $(seq 1 600); do grep -q 'waiting for' ../out && break; sleep 0.05; done
+until_ok() { for _ in $(seq 1 600); do eval "$1" && return; sleep 0.05; done; echo "never: $1"; }
+until_ok "${ready}"
+echo 1 >.git/gates-running; until_ok '[ "$(cat .git/gates-running)" -gt 1 ] 2>/dev/null'
 git ls-remote origin "refs/heads/gate/*"; kill -TERM $p; wait $p; echo "exit $?"`,
-            FAST
+            { ...FAST, ...env }
         );
-        expect(r.stdout).toContain(`refs/heads/gate/${sha}`);
-        expect(r.stdout).toContain('exit 143');
+        const beats = read('beats').length;
+        expect(r.stdout).toBe(`${name === 'GitHub' ? `${sha}\trefs/heads/gate/${sha}\n` : ''}exit 143\n`);
         expect(onOrigin()).toBe('');
         expect(existsSync(join(repo, '.git/gates-running'))).toBe(false);
         expect(stamped()).toBe(false);
+        await new Promise((done) => setTimeout(done, 200));
+        expect(read('beats')).toHaveLength(beats);
+    });
+
+    it('counts the time limit from when it starts to wait for GitHub, not from the push', () => {
+        const r = sh(
+            `. scripts/gates-lib.sh; . scripts/github-suite.sh
+GITHUB_SUITE_SHA=${SHA} GITHUB_SUITE_SINCE=-9999 GATES_GITHUB_POLL=0.05
+_github_runs() { echo; }; _github_jobs() { echo; }
+_github_read() { if [ "$1" = full ]; then echo yes; elif [ -e seen ]; then echo passed 2 success; else : >seen; echo running 2; fi; }
+github_suite_wait; echo "result $? $GITHUB_SUITE_WHY"`
+        );
+        expect(r.stdout).toContain('result 0');
     });
 
     it('stamps nothing when HEAD moved meanwhile, and refuses an unknown GATES_TESTS', () => {

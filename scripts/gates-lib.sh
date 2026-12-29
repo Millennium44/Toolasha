@@ -278,16 +278,31 @@ integ_pr_claimed() {
 # gates_kill_tree <pid>
 # Kills a process and every descendant, not only its direct children (`pkill -P` stops at one level, so a grandchild
 # outlived the watchdog and the lock it released). Each process is stopped before its children are listed, so it
-# cannot spawn a new one in between, then killed after them.
+# cannot spawn a new one in between, then killed after them. What a Windows program started is not among the children
+# `ps` lists, so taskkill ends those.
 gates_kill_tree() {
-    local p="$1" c
+    local p="$1" c winpid
     kill -STOP "$p" 2>/dev/null || true
     # `ps -ef` (UID PID PPID ...) works on Linux and in Git Bash, which has no pgrep.
     for c in $(ps -ef 2>/dev/null | awk -v p="$p" '$3 == p { print $2 }'); do
         gates_kill_tree "$c"
     done
+    winpid="$(cat "/proc/$p/winpid" 2>/dev/null || true)"
+    if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
+        taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
+    fi
     kill -9 "$p" 2>/dev/null || true
 }
+
+# gates_refresh_lock
+# Dates the lock of a gates run (GATES_LOCK, set by gates.sh) to now: the session's guard takes one of 30 minutes ago for
+# a dead run's, and a run may wait longer than that for its turn or for GitHub.
+gates_refresh_lock() {
+    [ -z "${GATES_LOCK:-}" ] || printf '%(%s)T\n' -1 >"$GATES_LOCK"
+}
+
+# The command gates_run_watched is running, for a caller that is interrupted: it would go on alone
+GATES_WATCHED_PID=''
 
 # gates_run_watched<log-file> <command> [args...]
 # Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
@@ -296,13 +311,15 @@ gates_kill_tree() {
 # status. GATES_WATCH_POLL (default 1) is the check interval in seconds. What heavy-queue.mjs says is shown as well, or
 # a run waiting for its turn would look like one that hangs.
 gates_run_watched() {
-    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg winpid line said=''
+    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg line said='' status=0
     shift
     "$@" >"$log" 2>&1 &
     pid=$!
+    GATES_WATCHED_PID=$pid
     changed=$SECONDS
     while kill -0 "$pid" 2>/dev/null; do
         sleep "$poll"
+        gates_refresh_lock
         size="$(wc -c <"$log" 2>/dev/null || echo 0)"
         if [ "$size" != "$last" ]; then
             last="$size"
@@ -316,15 +333,14 @@ gates_run_watched() {
             else
                 msg="vitest silent for ${limit} s, killed"
             fi
-            winpid="$(cat "/proc/$pid/winpid" 2>/dev/null || true)"
-            if [ -n "$winpid" ] && command -v taskkill >/dev/null 2>&1; then
-                taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
-            fi
             gates_kill_tree "$pid"
             wait "$pid" 2>/dev/null || true
+            GATES_WATCHED_PID=''
             echo "$msg" | tee -a "$log"
             return 124
         fi
     done
-    wait "$pid"
+    wait "$pid" || status=$?
+    GATES_WATCHED_PID=''
+    return "$status"
 }

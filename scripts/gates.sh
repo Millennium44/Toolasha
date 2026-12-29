@@ -42,14 +42,21 @@ GATED="$(git rev-parse HEAD)"
 # While this runs, switching branches here would gate a mix of two branches and build the wrong dev
 # file. The lock in this checkout's own git dir lets the session's guard refuse a switch (2026-11-11).
 GATES_LOCK="$(git rev-parse --absolute-git-dir)/gates-running"
-date +%s >"$GATES_LOCK"
+gates_refresh_lock
 side_job=''
+export GATES_SIDE_PID_FILE="$GATES_LOCK-side"
+rm -f "$GATES_SIDE_PID_FILE"
 on_exit() {
     trap '' INT TERM HUP
-    # Still in line, it would start building here later, under another run
-    [ -z "$side_job" ] || kill "$side_job" 2>/dev/null || true
+    # Nothing may go on alone: still in line it would start later, under another run, and at work it would share the PC
+    # with the job that gets the turn. The builds go before the queue's node, which holds that turn.
+    if [ -n "$side_job" ]; then
+        [ ! -s "$GATES_SIDE_PID_FILE" ] || gates_kill_tree "$(cat "$GATES_SIDE_PID_FILE")"
+        gates_kill_tree "$side_job"
+    fi
+    [ -z "$GATES_WATCHED_PID" ] || gates_kill_tree "$GATES_WATCHED_PID"
     github_suite_cleanup
-    rm -f "$GATES_LOCK"
+    rm -f "$GATES_LOCK" "$GATES_SIDE_PID_FILE"
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -84,8 +91,15 @@ fi
 # so an interruption is acted on at once.
 node scripts/heavy-queue.mjs --label 'the gates: lint, format and both builds' -- bash scripts/gates-side.sh &
 side_job=$!
-wait "$side_job" || exit 1
+while kill -0 "$side_job" 2>/dev/null; do
+    gates_refresh_lock
+    sleep "${GATES_WATCH_POLL:-1}" &
+    wait $! || true
+done
+side_status=0
+wait "$side_job" || side_status=$?
 side_job=''
+[ "$side_status" -eq 0 ] || exit 1
 
 step 'Bundle sharing and load order'
 node scripts/check-bundle-sharing.mjs

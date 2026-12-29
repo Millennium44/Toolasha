@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The part of gates.sh that lints, checks the format and builds. Run by gates.sh, from the root of the checkout.
 set -euo pipefail
+# For gates.sh to end this when it is interrupted
+[ -z "${GATES_SIDE_PID_FILE:-}" ] || echo $$ >"$GATES_SIDE_PID_FILE"
 
 step() { printf '\n== %s ==\n' "$1"; }
 

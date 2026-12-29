@@ -8,7 +8,7 @@
 # begin returns 1 when there is nothing to wait for. GITHUB_SUITE_WHY says why there is no result.
 # Only a finished, successful run of exactly this commit is a pass (scripts/github-runs.mjs decides). Whatever cannot
 # be read, or never came, is "no result", never a pass.
-# Limits in seconds: GATES_GITHUB_LIMIT for the whole run, GATES_GITHUB_START for it to show up (also how long GitHub
+# Limits in seconds: GATES_GITHUB_LIMIT for github_suite_wait (the jobs before it may have waited long for a turn), GATES_GITHUB_START for it to show up (also how long GitHub
 # may stay out of reach). A GATES_GITHUB_POLL below 15 is for tests only.
 
 GITHUB_SUITE_WHY=''
@@ -98,7 +98,7 @@ _github_report() { # <run id>
 
 github_suite_wait() {
     local runs line state id conclusion url jobs full reached=$SECONDS said='' poll="${GATES_GITHUB_POLL:-15}"
-    local start="${GATES_GITHUB_START:-180}" limit="${GATES_GITHUB_LIMIT:-1800}"
+    local start="${GATES_GITHUB_START:-180}" limit="${GATES_GITHUB_LIMIT:-1800}" began=$SECONDS
     [ -z "$GITHUB_SUITE_PASSED" ] || return 0
     while :; do
         # Only an answer that could be read to the end counts as one
@@ -147,10 +147,11 @@ github_suite_wait() {
                 fi
                 ;;
         esac
-        if [ $((SECONDS - GITHUB_SUITE_SINCE)) -ge "$limit" ]; then
-            GITHUB_SUITE_WHY="GitHub's run had not finished after $((SECONDS - GITHUB_SUITE_SINCE)) s"
+        if [ $((SECONDS - began)) -ge "$limit" ]; then
+            GITHUB_SUITE_WHY="GitHub's run had not finished after $((SECONDS - began)) s of waiting"
             return 2
         fi
+        gates_refresh_lock
         # In the background, so an interruption is acted on at once
         sleep "$poll" &
         wait $! || true
