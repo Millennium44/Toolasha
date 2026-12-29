@@ -200,6 +200,15 @@ describe('what is drawn', () => {
         );
     });
 
+    test('none is shrouded for a torch with advanced shrouds, which fail on this floor', async () => {
+        mount(LINE, 4, 6);
+        lab.shroudItemHrid = '/items/advanced_shroud';
+        await labyrinthClearRate.runPathCalculation();
+        // Four torches do not pay for six rooms, so the way goes through two that need a shroud, as it always did
+        expect(marked()).toEqual([5, 6]);
+        expect(status()).not.toContain('torches run out first');
+    });
+
     test('with torches enough nothing is marked and the line is the one it was', async () => {
         mount(LINE, 90, 6);
         await labyrinthClearRate.runPathCalculation();

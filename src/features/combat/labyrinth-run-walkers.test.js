@@ -13,7 +13,6 @@ import {
     autoStep,
     beaconRooms,
     nextStep,
-    shroudFailChance,
     tilesFor,
     walkStep,
 } from './labyrinth-run-walkers.js';
@@ -66,7 +65,14 @@ function draw(text, over = {}) {
             })
     );
     const { held, ...rest } = over;
-    return { floor: 3, cols: lines.length, cells, held: { torch: 90, shroud: 5, beacon: 5, ...held }, ...rest };
+    return {
+        floor: 3,
+        cols: lines.length,
+        cells,
+        held: { torch: 90, shroud: 5, beacon: 5, ...held },
+        shroudTier: 'expert',
+        ...rest,
+    };
 }
 
 const AUTO = { rushFloor: 0, skipLevels: { [ORC]: LEVEL, [COOKING]: LEVEL } };
@@ -554,6 +560,15 @@ describe('nextStep short on torches', () => {
         const [few, many] = [4, 90].map((torch) => bare(autoStep(draw(board, { held: { torch, shroud: 6 } }), AUTO)));
         expect(few).toEqual(many);
         expect(few.action).toBe('enter');
+    });
+
+    test('none is shrouded for a torch with shrouds that can fail there, or of a tier not known', () => {
+        for (const shroudTier of ['advanced', null, undefined]) {
+            const state = { ...draw(board, { floor: 12, held: { torch: 4, shroud: 6 } }), shroudTier };
+            const step = nextStep(state, NEXT);
+            expect(step).toMatchObject({ action: 'enter', idx: 1 });
+            expect(step.notes.short).toBe(false);
+        }
     });
 });
 
@@ -1110,15 +1125,5 @@ describe('supplies by tier', () => {
         expect(beaconRooms(0, 5, 25, 13)).toEqual([0, 1, 2, 5, 6, 10]);
         expect(beaconRooms(4, 5, 25, 5)).toEqual([3, 4, 9]);
         expect(beaconRooms(12, 5, 25, 7)).toBeNull();
-    });
-
-    test('the chance a shroud fails', () => {
-        expect(shroudFailChance('basic', 50)).toBe(0);
-        expect(shroudFailChance('basic', 60)).toBeCloseTo(0.2);
-        expect(shroudFailChance('basic', 200)).toBe(1);
-        expect(shroudFailChance('advanced', 110)).toBeCloseTo(0.2);
-        expect(shroudFailChance('expert', 400)).toBe(0);
-        expect(shroudFailChance('golden', 60)).toBeNull();
-        expect(shroudFailChance('basic', undefined)).toBeNull();
     });
 });

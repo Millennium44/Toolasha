@@ -39,7 +39,12 @@ const neighborsOf = (i, cols, n) =>
 
 const FLOOR = 12;
 const plan = (tiles, cols, torch, shroud, options = {}, over = {}) =>
-    computeLabyrinthPathWithin(tiles, cols, { known: true, torch, shroud, floor: FLOOR, paid: -1, ...over }, options);
+    computeLabyrinthPathWithin(
+        tiles,
+        cols,
+        { known: true, torch, shroud, floor: FLOOR, shroudTier: 'expert', paid: -1, ...over },
+        options
+    );
 /** The same without a run going: how torches were planned before they could be short */
 const usual = (tiles, cols, torch, shroud, options, over) =>
     plan(tiles, cols, torch, shroud, options, { ...over, floor: undefined });
@@ -472,6 +477,33 @@ describe('when torches are not short', () => {
         expect(short(easy, 36, 20, 1)).toBe(false);
         // A floor whose usual route cannot be paid is short whatever is left of the shrouds
         expect(short(easy, 2, 1)).toBe(true);
+    });
+
+    test('a shroud that can fail on the floor is not spent to save a torch', () => {
+        const { tiles, cols } = floorOf('S 10 50 20 X 30 F');
+        const with4 = (shroudTier, floor) => plan(tiles, cols, 4, 6, {}, { shroudTier, floor });
+        const asUsual = usual(tiles, cols, 4, 6);
+        expect(asUsual.shrouds).toBe(0);
+        // Basic ones hold up to level 50 and advanced ones to 100, and a floor's rooms end at 20 above its number times 20
+        for (const [tier, floor] of [
+            ['advanced', 12],
+            ['advanced', 5],
+            ['basic', 2],
+            [null, 12],
+            [undefined, 1],
+            ['golden', 1],
+        ]) {
+            expect(with4(tier, floor)).toEqual(asUsual);
+        }
+        for (const [tier, floor] of [
+            ['expert', 25],
+            ['advanced', 4],
+            ['basic', 1],
+        ]) {
+            expect(with4(tier, floor).budget).toMatchObject({ short: true, exitOutOfReach: false });
+        }
+        // With none held there is none to fail
+        expect(plan(tiles, cols, 5, 0, {}, { shroudTier: null }).budget?.shroudsShort).toBe(true);
     });
 
     test('a count that is not known is no limit, and neither is a floor without a run', () => {

@@ -60,6 +60,8 @@ export function replayWalk(walk, nextStep) {
             cols: walk.cols,
             cells: words.map((word) => cellOf(word, now.odds)),
             held: { torch, shroud, beacon },
+            // Not recorded; only expert ones hold on these floors
+            shroudTier: 'expert',
             queue: now.queue,
         };
         // Between presses only the route is kept up to date

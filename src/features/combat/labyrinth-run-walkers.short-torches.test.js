@@ -63,7 +63,7 @@ function play(run, { floor: first, bag, weaker = 0, pathPct }) {
             const chance = odds !== null && odds < 0.004 ? 0 : odds;
             return { ...cell, revealed: false, cleared: false, entered: false, chance, seconds, keep: keep() };
         });
-        const state = { floor, cols, cells: board, held, queue: [], shroudsUsed: 0, notes: null };
+        const state = { floor, cols, cells: board, held, queue: [], shroudsUsed: 0, notes: null, shroudTier: 'expert' };
         const show = (at, reach) =>
             beaconRooms(at, cols, board.length, reach).forEach((i) => (board[i].revealed = true));
         const clear = (idx) => {

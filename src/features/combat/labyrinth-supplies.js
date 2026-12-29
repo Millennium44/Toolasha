@@ -547,6 +547,19 @@ export function bestOwnedTier(counts, kind, hrids = SUPPLY_HRIDS) {
 }
 
 /**
+ * The worst tier of a kind held, which is what a plan can count on when it does not know which one goes first.
+ * @param {Object} counts - As returned by readSupplyCounts
+ * @param {string} kind - 'torch' | 'shroud' | 'beacon'
+ * @param {Object} [hrids] - As returned by resolveSupplyHrids
+ * @returns {string|null} One of `SUPPLY_TIERS`; null when none is held, or one of a tier not known here
+ */
+export function worstOwnedTier(counts, kind, hrids = SUPPLY_HRIDS) {
+    const held = (hrids[kind] || []).filter((hrid) => counts?.byTier?.[kind]?.[hrid] > 0);
+    const tiers = held.map((hrid) => SUPPLY_TIERS.indexOf(/^\/items\/([a-z]+)_/.exec(hrid)?.[1]));
+    return SUPPLY_TIERS[Math.min(...tiers)] ?? null;
+}
+
+/**
  * Clamp a requested count to what is held.
  *
  * Returns the shortfall rather than swallowing it: a plan quietly made smaller

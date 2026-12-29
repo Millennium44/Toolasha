@@ -64,6 +64,8 @@ import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js
  * @property {number} [beaconReach] - Rooms the carried beacon lights (5, 9 or 13). Not read by either walker: Next plans
  *   every beacon as 13 rooms, as the button does. The caller lights `beaconRooms`
  * @property {number[]} [queue] - See the module comment
+ * @property {'basic'|'advanced'|'expert'|null} [shroudTier] - Of the shrouds held. Left out or not known, none is spent to
+ *   save a torch
  * @property {number} [shroudsUsed] - Rooms shrouded on this floor, for the skip-beacons limit
  * @property {Object|null} [notes] - See the module comment
  */
@@ -164,6 +166,7 @@ function readBoard(state) {
             shroud: state?.held?.shroud ?? null,
             beacon: state?.held?.beacon ?? null,
         },
+        shroudTier: state?.shroudTier ?? null,
         queue: (state?.queue ?? []).filter((idx) => !cleared[idx]),
         shroudsUsed: Math.max(0, Number(state?.shroudsUsed) || 0),
     };
@@ -383,6 +386,7 @@ function refreshRoute(ctx, notes, skipping) {
         paid: running,
         queued: board.queue,
         floor: board.floor,
+        shroudTier: board.shroudTier,
         stayShort: notes.short,
     };
     const path = computeLabyrinthPathWithin(tiles, board.cols, held, opts.path);
@@ -744,20 +748,4 @@ export function beaconRooms(center, cols, count, beaconReach) {
     }[beaconReach];
     if (!lights) return null;
     return Array.from({ length: count }, (_, idx) => idx).filter(lights);
-}
-
-/** Room level up to which a shroud never fails, by tier; from the item texts, not measured */
-const SHROUD_SAFE_LEVEL = Object.freeze({ basic: 50, advanced: 100, expert: Infinity });
-const SHROUD_FAIL_PER_LEVEL = 0.02;
-
-/**
- * The chance a shroud fails on a room, as the item texts put it. Whether a failed shroud is spent is not known.
- * @param {'basic'|'advanced'|'expert'} tier
- * @param {number} roomLevel
- * @returns {number|null} 0 to 1; null for a tier that is not known
- */
-export function shroudFailChance(tier, roomLevel) {
-    const safe = SHROUD_SAFE_LEVEL[tier];
-    if (safe === undefined || !Number.isFinite(roomLevel)) return null;
-    return Math.min(1, Math.max(0, roomLevel - safe) * SHROUD_FAIL_PER_LEVEL);
 }

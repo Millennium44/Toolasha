@@ -15,6 +15,7 @@ import {
     hasExplorerPatch,
     hasExitPurityRunes,
     labyrinthRoomRewards,
+    shroudFailChance,
 } from './labyrinth-formulas.js';
 
 describe('official labyrinth reward tables', () => {
@@ -144,6 +145,18 @@ describe('official labyrinth reward tables', () => {
                 purityRunes: 0,
             });
         }
+    });
+});
+
+describe('shrouds', () => {
+    test('the chance a shroud fails', () => {
+        expect(shroudFailChance('basic', 50)).toBe(0);
+        expect(shroudFailChance('basic', 60)).toBeCloseTo(0.2);
+        expect(shroudFailChance('basic', 200)).toBe(1);
+        expect(shroudFailChance('advanced', 110)).toBeCloseTo(0.2);
+        expect(shroudFailChance('expert', 400)).toBe(0);
+        expect(shroudFailChance('golden', 60)).toBeNull();
+        expect(shroudFailChance('basic', undefined)).toBeNull();
     });
 });
 

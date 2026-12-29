@@ -104,6 +104,7 @@ import {
     isLabyrinthRunActive,
     chooseSupplyCounts,
     bestOwnedTier,
+    worstOwnedTier,
     clampToOwned,
     describeSupplyNeed,
     estimateRestockCost,
@@ -6862,6 +6863,7 @@ class LabyrinthClearRate {
             if (supplies.runActive) {
                 // What a run may still spend is locked in when it starts, so running short changes the plan
                 held.floor = this.currentFloor;
+                held.shroudTier = worstOwnedTier(supplies, 'shroud', supplies.hrids);
                 held.queued = (parseGamePath(this._pathData) ?? []).map((r) => r.y * cols + r.x);
                 held.stayShort = this._shortFloor === this.floorStamp();
             }

@@ -8,7 +8,7 @@
  * grid and a width and returns a plan.
  */
 
-import { labyrinthGridSize } from './labyrinth-formulas.js';
+import { labyrinthFloorLevelBand, labyrinthGridSize, shroudFailChance } from './labyrinth-formulas.js';
 import { ROOM_COST, SUPPLY_ROUTES_MAX_ROOMS, supplyRoutes } from './labyrinth-supply-routes.js';
 
 /**
@@ -1235,6 +1235,12 @@ function torchesAreShort(floor, tiles, left) {
 }
 
 /**
+ * Whether no shroud of a tier can fail on a floor. A room above what the tier is made for may stay closed, so a shroud that
+ * can fail is not spent on one that could have been entered. A tier that is not known counts as one that can.
+ */
+const shroudsHold = (tier, floor) => shroudFailChance(tier, labyrinthFloorLevelBand(floor)?.maxLevel) === 0;
+
+/**
  * The route while torches are short. Entering a room takes a torch and shrouding it a shroud, and any fight or skilling
  * room can be shrouded, so what a route costs is its rooms, and how they are paid for is settled after it is chosen:
  *
@@ -1472,7 +1478,7 @@ export function plannedShrouds(path, tiles) {
  * fits them, so a player holding enough sees exactly the plan they always did.
  *
  * In a run (`supplies.floor` given, both counts known) torches that are short (`torchesAreShort`) change what is worth
- * the most: see `computeShortPath`. Its plan says which rooms to shroud in `shrouded`, whatever their clear chance, and
+ * the most, unless the shrouds held may fail on this floor (`shroudsHold`): see `computeShortPath`. Its plan says which rooms to shroud in `shrouded`, whatever their clear chance, and
  * has `budget.short`. The caller hands `stayShort` back for the rest of the floor, so that using a shroud on the way
  * cannot make the torches look plentiful and swap the route half way.
  *
@@ -1491,8 +1497,8 @@ export function plannedShrouds(path, tiles) {
  * @param {number} cols - Grid width
  * @param {{torch: number|null, shroud: number|null, known: boolean, paid?: number}|null} supplies - The
  *   counts held; a null count (a kind the reading did not see) is not capped. `paid` is the room being
- *   run now, whose torch is already spent: it is not charged again. In a run also `floor`, its number; `queued`, the
- *   rooms in the game's queue, in order; and `stayShort`, set once a plan on this floor had `budget.short`
+ *   run now, whose torch is already spent: it is not charged again. In a run also `floor`, its number; `shroudTier`,
+ *   the worst of the shrouds held; `queued`, the rooms in the game's queue, in order; and `stayShort`, set once a plan on this floor had `budget.short`
  * @param {Object} [options] - `computeLabyrinthPath`'s player choices (`tieBreak`, `chests`), the same for both plans
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
  *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort, wayOutFirst? }. `torchBill`, when
@@ -1515,7 +1521,8 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) 
     const torches = limitOf(supplies.torch);
     const room = tiles[paid];
     const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
-    if (Number.isInteger(supplies.floor) && torches !== null && shrouds !== null) {
+    const inRun = Number.isInteger(supplies.floor) && torches !== null && shrouds !== null;
+    if (inRun && (shrouds === 0 || shroudsHold(supplies.shroudTier, supplies.floor))) {
         const left = torches - (path.torches - paidOn);
         const after = { torches: left, shrouds: shrouds - path.shrouds };
         if (supplies.stayShort || left < 0 || torchesAreShort(supplies.floor, tiles, after)) {

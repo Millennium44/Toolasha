@@ -260,6 +260,13 @@ describe('every way a run ends', () => {
         }
     });
 
+    test('the walkers are told the tier of the shrouds', async () => {
+        const seen = new Set();
+        seam.seen = (state) => seen.add(state.shroudTier);
+        await play({ runs: 1, setup: { shroudTier: 'advanced' } });
+        expect([...seen]).toEqual(['advanced']);
+    });
+
     test('a walk that goes in circles, or gives an answer nobody knows, ends instead of hanging', async () => {
         seam.step = () => ({ action: 'beacon', idx: 5, by: 'next', notes: null });
         const { endedBy } = await play({ runs: 1, setup: supplies({ beacon: 20 }) });
