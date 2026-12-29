@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The loot log shows profit per hour
+
+Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts.
+
 ### Sort a tab by alchemy profit
 
 A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
