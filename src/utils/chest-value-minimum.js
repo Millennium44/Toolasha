@@ -47,6 +47,8 @@ export function describeChestValue(evData, firmValueOf) {
 
 const ASSUMED_TITLE =
     'An item here cannot be sold, so it is counted at the value Toolasha assumes for it (the untradable cape value setting, plus refining and enhancing): an estimate.';
+const ESTIMATED_USE_TITLE =
+    'The catalysts used are an estimate: an output of this item is also a bonus drop, so the successes cannot be counted exactly.';
 const CONSERVED_TITLE =
     'At least this: Conservation (on the talismans worn now) may have kept some catalysts, which are all counted as spent.';
 
@@ -56,7 +58,7 @@ const CONSERVED_TITLE =
  *   chest was valued on real-priced contents alone; `guess`: a guessed dungeon token price is counted in the figure;
  *   `unpricedInput`: a cost input has no price and counted as nothing, so a profit is overstated (not a floor, so
  *   `~`, never `≥`); `keyGuess`: a dungeon key's cost rests on crafting materials priced from the game's value map,
- *   so a profit built on it is an estimate (`~`)
+ *   so a profit built on it is an estimate (`~`); `catalystsEstimated`: the catalysts charged are an estimate (`~`)
  * @returns {{prefix: string, title: string}} `prefix` is '' when the figure is whole
  */
 export function valueMark({
@@ -66,15 +68,17 @@ export function valueMark({
     keyGuess = false,
     assumed = false,
     conserved = false,
+    catalystsEstimated = false,
 } = {}) {
     if (assumed || conserved) {
-        const base = valueMark({ minimum, guess, unpricedInput, keyGuess });
+        const base = valueMark({ minimum, guess, unpricedInput, keyGuess, catalystsEstimated });
         const title = [base.title, assumed && ASSUMED_TITLE, conserved && CONSERVED_TITLE].filter(Boolean).join(' ');
         const floor = minimum || conserved ? MINIMUM_MARK : GUESS_MARK;
-        return { prefix: unpricedInput || keyGuess ? GUESS_MARK : floor, title };
+        return { prefix: unpricedInput || keyGuess || catalystsEstimated ? GUESS_MARK : floor, title };
     }
-    if (unpricedInput || keyGuess) {
+    if (unpricedInput || keyGuess || catalystsEstimated) {
         const parts = [];
+        if (catalystsEstimated) parts.push(ESTIMATED_USE_TITLE);
         if (unpricedInput) parts.push(UNPRICED_INPUT_TITLE);
         if (keyGuess) parts.push(KEY_GUESS_TITLE);
         if (minimum) parts.push(MINIMUM_TITLE);
@@ -107,9 +111,10 @@ export function sideMinimums({ minimum = false, minimumAsk, minimumBid } = {}) {
  */
 export function markedPair(askText, bidText, flags = {}, separator = '/') {
     const sides = sideMinimums(flags);
-    const { guess, assumed, conserved } = flags;
-    const askMark = valueMark({ minimum: sides.ask, guess, assumed, conserved, unpricedInput: flags.unpricedAsk });
-    const bidMark = valueMark({ minimum: sides.bid, guess, assumed, conserved, unpricedInput: flags.unpricedBid });
+    const { guess, assumed, conserved, catalystsEstimated } = flags;
+    const shared = { guess, assumed, conserved, catalystsEstimated };
+    const askMark = valueMark({ ...shared, minimum: sides.ask, unpricedInput: flags.unpricedAsk });
+    const bidMark = valueMark({ ...shared, minimum: sides.bid, unpricedInput: flags.unpricedBid });
     const bidPrefix = askMark.prefix === bidMark.prefix ? '' : bidMark.prefix;
     return {
         text: `${askMark.prefix}${askText}${separator}${bidPrefix}${bidText}`,

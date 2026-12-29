@@ -57,6 +57,7 @@ const { LootLogStats, buildLootLogSummaryText } = await import('./loot-log-stats
 const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 const { readAlchemyRun } = await import('./loot-log-alchemy.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+const { AFTER_PATCH } = await import('../../__fixtures__/wire/patch-tables.js');
 
 const hash = (hrid, level = 0) => `1000::/item_locations/inventory::${hrid}::${level}`;
 const item = (name, extra = {}) => ({ name, isTradable: true, ...extra });
@@ -462,6 +463,23 @@ describe('items nobody can sell', () => {
         expect(hourly(drawNative(entry)).title).toContain('cannot be sold');
     });
 
+    test('a transmute waiting for its cape value redraws once the value turns up', () => {
+        delete game.capes['/items/cape_refined'];
+        const row = drawNative(
+            transmute({
+                primaryItemHash: hash('/items/cape_refined'),
+                secondaryItemHash: '',
+                drops: { '/items/drain::0': 1 },
+            })
+        );
+        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(stats.missingPricesMoved()).toBe(false);
+        game.capes['/items/cape_refined'] = 500_000;
+        expect(stats.missingPricesMoved()).toBe(true);
+        stats.repriceStampedRows();
+        expect(hourly(row).textContent).toContain('per hour');
+    });
+
     test.each([
         ['a returned cape', { '/items/cape': 0 }, unrefine],
         ['a consumed cape', { '/items/cape_refined': 0 }, unrefine],
@@ -475,6 +493,55 @@ describe('items nobody can sell', () => {
         const row = drawNative(entry());
         expect(hourly(row).textContent).toBe('Profit: —');
         expect(hourly(row).title).toContain('no assumed value');
+    });
+});
+
+describe('a transmute output that is also a bonus drop', () => {
+    const table = AFTER_PATCH.itemDetailMap['/items/cheesesmithing_essence'];
+    const OWN = '/items/cheesesmithing_essence';
+    beforeEach(() => {
+        game.items[OWN] = table;
+        for (const { itemHrid } of table.alchemyDetail.transmuteDropTable) {
+            game.items[itemHrid] ??= item(itemHrid);
+            game.prices[`${itemHrid}::0`] = { ask: 100, bid: 90 };
+        }
+    });
+    // 70 successes on the other outputs, 10 each
+    const run = (essence, extra = {}) =>
+        transmute({
+            actionCount: 100,
+            primaryItemHash: hash(OWN),
+            drops: { '/items/milking_essence::0': 700, '/items/alchemy_essence::0': essence },
+            ...extra,
+        });
+    const charged = (entry) => stats.calculateProfit(entry).inputs.find((line) => line.hrid === CAT).count;
+
+    test('marks the profit as an estimate when the bonus drops could hide a success', () => {
+        const row = drawNative(run(10));
+        expect(hourly(row).textContent).toContain('Profit: ~');
+        expect(hourly(row).title).toContain('catalysts used are an estimate');
+    });
+
+    test('keeps the estimate near what the other outputs imply, not every bonus essence', () => {
+        // 70 successes on eight tenths of this run's table share imply about 8 on the essence row, not 30
+        const drops = { '/items/milking_essence::0': 700, '/items/alchemy_essence::0': 300 };
+        expect(charged(run(0, { drops }))).toBe(78);
+    });
+
+    test('is exact, and unmarked, when the essence is less than one success', () => {
+        expect(charged(run(9))).toBe(70);
+        expect(hourly(drawNative(run(9))).textContent).not.toContain('~');
+    });
+
+    test('is exact when every attempt is accounted for by the other outputs', () => {
+        const entry = run(10, { actionCount: 70 });
+        expect(charged(entry)).toBe(70);
+        expect(hourly(drawNative(entry)).textContent).not.toContain('~');
+    });
+
+    test('changes nothing with no catalyst', () => {
+        const row = drawNative(run(10, { secondaryItemHash: '' }));
+        expect(hourly(row).textContent).not.toContain('~');
     });
 });
 

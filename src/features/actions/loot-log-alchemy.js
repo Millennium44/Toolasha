@@ -8,7 +8,8 @@
  *  - input used = attempts × bulk, less the copies that came back at the same level
  *  - coin fee = per attempt
  *  - catalysts = one per success (a catalyst is only spent on a success), and successes are read off the
- *    drops: each success yields one transmute row, every decompose row, or one coinify coin payment
+ *    drops: each success yields one transmute row, every decompose row, or one coinify coin payment. A transmute
+ *    row that is also an alchemy bonus drop mixes the two, so the count is then an estimate
  */
 
 import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
@@ -17,6 +18,13 @@ import { parseItemHash } from '../../utils/item-hash.js';
 
 const COIN_HRID = '/items/coin';
 const ENHANCING_ESSENCE_HRID = '/items/enhancing_essence';
+/** What any alchemy action can drop on top of its own outputs */
+const BONUS_DROPS = new Set([
+    '/items/alchemy_essence',
+    '/items/small_artisans_crate',
+    '/items/medium_artisans_crate',
+    '/items/large_artisans_crate',
+]);
 
 /**
  * Drop counts by item, levels folded together.
@@ -33,12 +41,13 @@ function dropsByItem(drops) {
 }
 
 /**
- * Successes the drops show, or null when they cannot say.
+ * Successes the drops show, or null when they cannot say. `estimated`: a transmute output is also a bonus drop,
+ * so its count is taken from the other outputs by their share of the table, within what its drops allow.
  * @param {string} type - Alchemy type
  * @param {Object} details - Input item details
  * @param {Object} drops - The entry's drops
  * @param {{level: number, bulk: number, attempts: number}} run
- * @returns {number|null}
+ * @returns {{successes: number, estimated?: boolean}|null}
  */
 function successesFromDrops(type, details, drops, { level, bulk, attempts }) {
     const totals = dropsByItem(drops);
@@ -51,9 +60,25 @@ function successesFromDrops(type, details, drops, { level, bulk, attempts }) {
         const perSuccess = new Map();
         for (const row of details.alchemyDetail?.transmuteDropTable || []) {
             const count = ((Number(row.minCount) || 0) + (Number(row.maxCount) || 0)) / 2 || 1;
-            perSuccess.set(row.itemHrid, bulk * count);
+            perSuccess.set(row.itemHrid, { each: bulk * count, rate: Number(row.dropRate) || 0 });
         }
-        for (const [hrid, each] of perSuccess) successes += Math.round((totals.get(hrid) || 0) / each);
+        let rate = 0;
+        let mixedRate = 0;
+        let mixedRoom = 0;
+        for (const [hrid, row] of perSuccess) {
+            if (BONUS_DROPS.has(hrid)) {
+                mixedRate += row.rate;
+                mixedRoom += Math.floor((totals.get(hrid) || 0) / row.each);
+            } else {
+                rate += row.rate;
+                successes += Math.round((totals.get(hrid) || 0) / row.each);
+            }
+        }
+        const room = Math.min(mixedRoom, attempts - successes);
+        if (room > 0) {
+            const share = rate > 0 && mixedRate > 0 ? Math.round((successes * mixedRate) / rate) : room;
+            return { successes: successes + Math.min(share, room), estimated: true };
+        }
     } else {
         // Every decompose success yields every row, so each row is its own estimate of one count. An enhanced
         // input adds essence of its own, which the table knows nothing about
@@ -67,7 +92,7 @@ function successesFromDrops(type, details, drops, { level, bulk, attempts }) {
             successes = Math.max(successes, Math.round((totals.get(hrid) || 0) / (bulk * count)));
         }
     }
-    return Math.min(successes, attempts);
+    return { successes: Math.min(successes, attempts) };
 }
 
 /**
@@ -75,8 +100,8 @@ function successesFromDrops(type, details, drops, { level, bulk, attempts }) {
  * @param {Object} logData - A loot log entry
  * @param {Function} getItemDetails - `(hrid) => item details`
  * @returns {{unknown: string}|{inputHrid: string, level: number, used: number, returned: number,
- *   returnedKey: string, coinFee: number, catalystHrid: string|null, catalysts: number}} `unknown` says why
- *   the run cannot be costed
+ *   returnedKey: string, coinFee: number, catalystHrid: string|null, catalysts: number,
+ *   catalystsEstimated: boolean}} `unknown` says why the run cannot be costed
  */
 export function readAlchemyRun(logData, getItemDetails) {
     const type = getAlchemyTypeFromActionHrid(logData?.actionHrid);
@@ -114,12 +139,14 @@ export function readAlchemyRun(logData, getItemDetails) {
 
     const { itemHrid: catalystHrid } = parseItemHash(logData.secondaryItemHash);
     let catalysts = 0;
+    let catalystsEstimated = false;
     if (catalystHrid && type !== 'unrefine') {
-        const successes = successesFromDrops(type, details, drops, { level, bulk, attempts });
-        if (successes === null) {
+        const read = successesFromDrops(type, details, drops, { level, bulk, attempts });
+        if (read === null) {
             return { unknown: 'The drops do not show how many actions succeeded, so catalysts used are unknown.' };
         }
-        catalysts = successes;
+        catalysts = read.successes;
+        catalystsEstimated = Boolean(read.estimated);
     }
 
     return {
@@ -131,5 +158,6 @@ export function readAlchemyRun(logData, getItemDetails) {
         coinFee: getAlchemyCoinCost(details, type) * attempts,
         catalystHrid: catalysts > 0 ? catalystHrid : null,
         catalysts,
+        catalystsEstimated,
     };
 }

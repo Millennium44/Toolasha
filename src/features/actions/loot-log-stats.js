@@ -948,9 +948,10 @@ class LootLogStats {
      */
     missingPricesMoved() {
         let moved = false;
-        for (const [key, { baseHrid, level, sides, untradable }] of this._missingPrices) {
-            if (untradable) {
-                if (this.untradableDrop(baseHrid, level, getItemPrices(baseHrid, level))?.none) continue;
+        for (const [key, { baseHrid, level, sides, untradable, untradableInput }] of this._missingPrices) {
+            if (untradable || untradableInput) {
+                const resolve = untradableInput ? this.untradableCost : this.untradableDrop;
+                if (resolve.call(this, baseHrid, level, getItemPrices(baseHrid, level))?.none) continue;
                 this._missingPrices.delete(key);
                 moved = true;
                 continue;
@@ -1010,7 +1011,10 @@ class LootLogStats {
             });
             return quote.unpriced ? null : quote.price;
         });
-        return ask === null || bid === null ? { none: details.name || hrid } : { ask, bid };
+        if (ask !== null && bid !== null) return { ask, bid };
+        // Remembered, so the row is drawn again once it can be costed
+        this._missingPrices.set(`untradable-cost:${hrid}::${level}`, { baseHrid: hrid, level, untradableInput: true });
+        return { none: details.name || hrid };
     }
 
     /**
@@ -1258,6 +1262,7 @@ class LootLogStats {
             unpricedBid,
             assumed,
             catalysts: run.catalysts,
+            catalystsEstimated: run.catalystsEstimated,
             returnedKey: run.returnedKey,
             returned: run.returned,
             conservation,
@@ -1353,6 +1358,7 @@ class LootLogStats {
             conservation: Boolean(inputCost.conservation),
             ...(assumed && { assumed }),
             catalysts: inputCost.catalysts || 0,
+            ...(inputCost.catalystsEstimated && { catalystsEstimated: true }),
             askProfit: askRevenue - inputCost.askCost,
             bidProfit: bidRevenue - inputCost.bidCost,
             // The two halves of each profit, for a caller that prices revenue and inputs on different sides
