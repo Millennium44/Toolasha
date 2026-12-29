@@ -1911,7 +1911,7 @@ class TooltipPrices {
             if (bounded?.buysCopies) parts.push(BOUGHT_COPIES_NOTE);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
             const label = shown.actionType.charAt(0).toUpperCase() + shown.actionType.slice(1);
-            const usual = shown.actionType === 'transmute' && sameCharacter() ? sellRouteUsualNote(shown) : '';
+            const usual = sameCharacter() ? sellRouteUsualNote(shown) : '';
             if (shown.backed === false) {
                 // Gray and after the rest: the outputs sell far above what anyone offers for them
                 const buyers = shown.buyersPay > 0 ? `buyers pay ${formatKMB(shown.buyersPay, 2)}` : 'no buy offers';
@@ -2437,7 +2437,7 @@ class TooltipPrices {
                   ? config.COLOR_TOOLTIP_PROFIT
                   : config.COLOR_TOOLTIP_LOSS;
             html += `<div style="color: ${profitColor}; font-weight: bold;"${marksAttr}>Net: ${bound}${formatKMB(shown.profitPerHour)}/hr (${bound}${formatKMB(shown.profitPerDay)}/day)${marks}${shown.mark}</div>`;
-            if (sameCharacter()) html += craftUsualNote(profitData);
+            if (sameCharacter()) html += craftUsualNote(profitData, (data) => this._boundCraftHour(data));
 
             // Show detailed breakdown if enabled
             if (showDetailed) {
@@ -3381,6 +3381,8 @@ class TooltipPrices {
             });
 
         const sameCharacter = characterGuard();
+        // The Retransmute note's second solve, kept for this tooltip's redraws only
+        const usualSolve = {};
         const render = () => {
             const picks = allProfits.map(onCatalysts);
             const bounds = new Map(picks.map((best) => [best.pick, best.bound]));
@@ -3543,7 +3545,7 @@ class TooltipPrices {
                     html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(looped.perAction)}/action)</span>`;
                     html += buyersBounded(toBuyers.retransmute, again);
                     html += '</div>';
-                    if (sameCharacter()) html += retransmuteUsualNote(looped);
+                    if (sameCharacter()) html += retransmuteUsualNote(looped, usualSolve);
                 }
             }
 

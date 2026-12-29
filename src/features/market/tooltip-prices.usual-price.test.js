@@ -84,6 +84,11 @@ vi.mock('../enhancement/untradable-cape-value.js', async (importOriginal) => {
     };
 });
 
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => {
+    const real = await importOriginal();
+    return { ...real, retransmuteClockPlan: vi.fn(real.retransmuteClockPlan) };
+});
+
 const { default: tooltipPrices } = await import('./tooltip-prices.js');
 const { default: calculator } = await import('./alchemy-profit-calculator.js');
 const { default: containers } = await import('./expected-value-calculator.js');
@@ -94,6 +99,8 @@ const { computeAllWindows } = await import('../../utils/market-volume-stats-math
 const { usualTradedPrice } = await import('./mooket/market-history-data.js');
 const { craftUsualNote, USUAL_MAX_AGE_MS } = await import('./usual-price-note.js');
 const { default: profitCalculator } = await import('./profit-calculator.js');
+const { applyMarketValuesMessage, _resetMarketValues } = await import('../../utils/market-values.js');
+const { isPriceEstimated } = await import('../../utils/market-data.js');
 const { calculatePriceAfterTax } = await import('../../utils/profit-helpers.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 
@@ -137,7 +144,13 @@ const transmutes = (table, rate = 0.5) =>
 const drop = (itemHrid, dropRate = 1) => ({ itemHrid, dropRate, minCount: 1, maxCount: 1 });
 
 beforeEach(() => {
-    history = { [GEM]: { p: 50_000 }, [CHEESE]: { p: 500 }, [MILK]: { p: 400 }, [EYE]: { p: 1000 } };
+    history = {
+        [GEM]: { p: 50_000 },
+        [CHEESE]: { p: 500 },
+        [MILK]: { p: 400 },
+        [EYE]: { p: 1000 },
+        [ESSENCE]: { p: 300 },
+    };
     source = { key: 'mooket2', hasVolume: true };
     resetLiquidityCache();
     window.Toolasha = {
@@ -152,6 +165,7 @@ beforeEach(() => {
         Actions: { marketLiquidity },
     };
     state.characterId = 1;
+    state.custom = {};
     state.gameMode = 'standard';
     state.marketData = null;
     state.inventory = [];
@@ -362,6 +376,77 @@ describe('the note under an alchemy row', () => {
         expect(notes(el)).toEqual([]);
     });
 
+    test('no note while another sold output has no reading: it may be inflated too', async () => {
+        state.game.itemDetailMap[EYE] = transmutes([drop(GEM, 0.5), drop(PEARL, 0.5)]);
+        state.books[PEARL] = { ask: 90_000, bid: 80_000 };
+        await measureAll();
+        expect(notes(await hover())).toEqual([]);
+    });
+
+    test('an output that was read and trades too little leaves the note to the others', async () => {
+        state.game.itemDetailMap[EYE] = transmutes([drop(GEM, 0.5), drop(PEARL, 0.5)]);
+        state.books[PEARL] = { ask: 90_000, bid: 80_000 };
+        history[PEARL] = { p: 100, v: 0 };
+        await measureAll();
+        expect((await measure(PEARL))[0]).toMatchObject({ known: true, usualPrice: null });
+        const usual = at({ [GEM]: 50_000 }, () => perAction(transmute()));
+        expect(notes(await hover())).toEqual([
+            `Orion's Gem is priced 80% above usual. At usual prices: ${formatKMB(usual)}/action`,
+        ]);
+    });
+
+    test('an output priced from the value map is never called above usual', async () => {
+        // An empty book: the game's value map is all there is
+        state.books[ESSENCE] = { ask: null, bid: null };
+        applyMarketValuesMessage({ marketValuesVersion: 1, marketItemValues: { [ESSENCE]: { 0: 3000 } } });
+        history[ESSENCE] = { p: 100 };
+        try {
+            await measureAll();
+            expect(isPriceEstimated(ESSENCE, { context: 'profit', side: 'sell' })).toBe(true);
+            const [note] = notes(await hover());
+            expect(note).toContain("Orion's Gem is priced 80% above usual.");
+            expect(note).not.toContain('more');
+        } finally {
+            _resetMarketValues();
+        }
+    });
+
+    test('a price set by hand is the player’s own', async () => {
+        state.custom = { [GEM]: { sell: 90_000 } };
+        await measureAll();
+        expect(notes(await hover())).toEqual([]);
+    });
+
+    test('the Taurus Horn transmute', async () => {
+        const rows = [
+            ['sigil', 'Gemini Sigil', 0.173077, 19_920_000, 19_920_000],
+            ['light', "Orion's Light", 0.173077, 14_300_000, 14_300_000],
+            ['star', "Orion's Star", 0.173077, 30_600_000, 19_820_000],
+            ['draco', "Draco's Eye", 0.115384, 33_600_000, 33_600_000],
+            ['stone', "Crushed Philosopher's Stone", 0.25, 1_848_000, 1_848_000],
+        ];
+        const horn = '/items/taurus_horn';
+        for (const [id, name, , ask, usual] of rows) {
+            state.game.itemDetailMap[`/items/${id}`] = item(name);
+            state.books[`/items/${id}`] = { ask, bid: ask * 0.9 };
+            history[`/items/${id}`] = { p: usual };
+        }
+        state.books[horn] = { ask: 15_120_000, bid: 14_000_000 };
+        state.game.itemDetailMap[horn] = {
+            ...transmutes([...rows.map(([id, , rate]) => drop(`/items/${id}`, rate)), drop(horn, 0.115384)], 1),
+            name: 'Taurus Horn',
+        };
+        await measure(...rows.map(([id]) => `/items/${id}`), horn, ESSENCE);
+        const hornTransmute = () => calculator.calculateAllProfits(horn).transmute;
+        const listed = perAction(hornTransmute());
+        const usual = at({ '/items/star': 19_820_000 }, () => perAction(hornTransmute()));
+        const fall = 0.173077 * 0.96 * (30_600_000 - 19_820_000);
+        expect(Math.abs(listed - usual - fall)).toBeLessThan(5);
+        expect(notes(await hover(horn))).toEqual([
+            `Orion's Star is priced 54% above usual. At usual prices: ${formatKMB(listed - fall)}/action`,
+        ]);
+    });
+
     test('a usual price measured a day ago is no longer used', async () => {
         await measureAll();
         const later = Date.now() + USUAL_MAX_AGE_MS + 1000;
@@ -446,7 +531,7 @@ describe('the note under the Retransmute line', () => {
             { itemHrid: EYE, dropRate: 1, minCount: 50, maxCount: 50 },
         ];
         state.books[GEM] = { ask: 200_000, bid: 45_000 };
-        history = { [EYE]: { p: 100 }, [GEM]: { p: 40_000 }, [PEARL]: { p: 20_000 } };
+        history = { [EYE]: { p: 100 }, [GEM]: { p: 40_000 }, [PEARL]: { p: 20_000 }, [ESSENCE]: { p: 300 } };
         await measureAll();
         const usual = at({ [GEM]: 40_000, [PEARL]: 20_000 }, () => {
             clearRetransmuteCaches();
@@ -455,6 +540,62 @@ describe('the note under the Retransmute line', () => {
         });
         clearRetransmuteCaches();
         expect(notes(await hover()).at(-1)).toContain(`At usual prices: ${formatKMB(usual)}/action`);
+    });
+
+    test('no note where a book it retransmutes has no reading', async () => {
+        delete history[GEM];
+        await measureAll();
+        const el = await hover();
+        expect(el.textContent).toContain('Retransmute:');
+        expect(notes(el)).toEqual([]);
+    });
+
+    test('no note where the plan at usual prices sells a book with no reading', async () => {
+        // The gem is sold at its listed price; at its usual one it is retransmuted into the pearl, which nobody measured
+        state.game.itemDetailMap[EYE] = transmutes([drop(GEM, 0.5), drop(MILK, 0.5)]);
+        state.game.itemDetailMap[MILK] = { ...transmutes([drop(CHEESE)], 1), name: 'Milk' };
+        state.books[GEM] = { ask: 20_000_000, bid: 45_000 };
+        state.books[CHEESE] = { ask: 20_000_000, bid: 800_000 };
+        state.books[PEARL] = { ask: 8_000_000, bid: 50_000 };
+        history = {
+            [EYE]: { p: 1000 },
+            [ESSENCE]: { p: 300 },
+            [GEM]: { p: 1000 },
+            [MILK]: { p: 400 },
+            [CHEESE]: { p: 20_000_000 },
+        };
+        await measureAll();
+        const gemIn = (plan) => plan.policy.find((node) => node.itemHrid === GEM).action;
+        expect(gemIn(retransmuteClockPlan(transmute(), {}))).toBe('sell');
+        clearRetransmuteCaches();
+        expect(at({ [GEM]: 1000 }, () => gemIn(retransmuteClockPlan(transmute(), {})))).toBe('retransmute');
+        clearRetransmuteCaches();
+        const line = async () => {
+            const el = await hover();
+            const rows = [...el.querySelectorAll('div')];
+            const found = rows.find((div) => div.textContent.startsWith('• Retransmute'));
+            return found.nextElementSibling?.classList.contains('mwi-usual-price-note') ?? false;
+        };
+        expect(await line()).toBe(false);
+        // With the pearl read there is one to show, so it was the missing reading that held it back
+        history[PEARL] = { p: 8_000_000 };
+        await measure(PEARL);
+        expect(await line()).toBe(true);
+    });
+
+    test('solves once for one tooltip, however often it is redrawn', async () => {
+        const catalyst = '/items/catalyst_of_transmutation';
+        state.game.itemDetailMap[catalyst] = item('Catalyst of Transmutation');
+        history[catalyst] = { p: 100 };
+        await measureAll();
+        retransmuteClockPlan.mockClear();
+        const noteSolves = () => retransmuteClockPlan.mock.calls.filter((call) => call[2]?.sellCaps).length;
+        const el = await hover();
+        const first = el.querySelector('.market-multi-action-injected').firstElementChild;
+        expect(noteSolves()).toBe(1);
+        await vi.waitFor(() => expect(first.isConnected).toBe(false));
+        expect(notes(el)).toHaveLength(1);
+        expect(noteSolves()).toBe(1);
     });
 
     test('drops the retransmuting where it is not worth it at the usual price', async () => {
@@ -488,6 +629,42 @@ describe('the note on the "Instead of selling" transmute line', () => {
         const el = await line();
         expect(notes(el)).toEqual([`Orion's Gem is priced 80% above usual. At usual prices: ${formatKMB(usual)}/unit`]);
         expect(el.querySelector('[data-selling-action="transmute"] .mwi-usual-price-note')).not.toBeNull();
+    });
+
+    const insteadOn = async (hrid) => {
+        const el = tooltip();
+        await tooltipPrices.injectInsteadOfSellingDisplay(el, hrid, hrid);
+        return el;
+    };
+    const gain = (hrid, type) => {
+        clearInsteadCache();
+        return liveSellRoutes(hrid).routes.find((route) => route.actionType === type).margin;
+    };
+
+    test('has it on the decompose line', async () => {
+        await measureAll();
+        const usual = at({ [CHEESE]: 500, [MILK]: 400 }, () => gain(SWORD, 'decompose'));
+        const listed = { ...state.books };
+        state.books[CHEESE] = { ask: 5000, bid: 300 };
+        state.books[MILK] = { ask: 4000, bid: 350 };
+        clearInsteadCache();
+        const el = await insteadOn(SWORD);
+        state.books = listed;
+        expect(el.querySelector('[data-selling-action="decompose"] .mwi-usual-price-note').textContent).toContain(
+            `At usual prices: ${formatKMB(usual)}/unit`
+        );
+    });
+
+    test('has it on the coinify line', async () => {
+        state.game.itemDetailMap[SWORD].alchemyDetail = { bulkMultiplier: 1, isCoinifiable: true };
+        state.books[ESSENCE] = { ask: 1_000_000, bid: 250 };
+        await measureAll();
+        const usual = at({ [ESSENCE]: 300 }, () => gain(SWORD, 'coinify'));
+        clearInsteadCache();
+        const el = await insteadOn(SWORD);
+        expect(el.querySelector('[data-selling-action="coinify"] .mwi-usual-price-note').textContent).toContain(
+            `At usual prices: ${formatKMB(usual)}/unit`
+        );
     });
 
     test('arrives with the reading, once', async () => {
@@ -534,12 +711,14 @@ describe('the craft note against the real calculator', () => {
         state.books = { ...before, [GEM]: { ask: 50_000, bid: 45_000 }, [ESSENCE]: { ask: 100, bid: 90 } };
         const usual = await profitCalculator.calculateProfit(GEM);
         state.books = before;
-        const perCraft = usual.profitPerHour / (usual.actionsPerHour * usual.efficiencyMultiplier);
 
+        // These outputs trade too slowly for the hour they are made at: the line is held, and so is the note
+        const held = tooltipPrices._boundCraftHour(usual).profitPerHour;
+        expect(held).toBeLessThan(usual.profitPerHour);
         const el = tooltip();
         tooltipPrices.injectProfitDisplay(el, listed);
         expect(notes(el)).toEqual([
-            `Orion's Gem is priced 80% above usual, +1 more. At usual prices: ${formatKMB(perCraft)}/action`,
+            `Orion's Gem is priced 80% above usual, +1 more. At usual prices: ${formatKMB(held)}/hr`,
         ]);
     });
 });
@@ -559,14 +738,14 @@ describe('the note under the craft profit', () => {
         bonusRevenue: { bonusDrops: [] },
     };
     // 165 items an hour at 50,000 in place of 90,000, each after its own tax
-    const usualPerCraft = (5_000_000 - 165 * (calculatePriceAfterTax(90_000) - calculatePriceAfterTax(50_000))) / 150;
+    const usualHour = 5_000_000 - 165 * (calculatePriceAfterTax(90_000) - calculatePriceAfterTax(50_000));
 
-    test('takes the sale tax once, per craft, and leaves the figure alone', async () => {
+    test('takes the sale tax once, per hour, and leaves the figure alone', async () => {
         await measureAll();
         const el = tooltip();
         tooltipPrices.injectProfitDisplay(el, craft);
         expect(notes(el)).toEqual([
-            `Orion's Gem is priced 80% above usual. At usual prices: ${formatKMB(usualPerCraft)}/action`,
+            `Orion's Gem is priced 80% above usual. At usual prices: ${formatKMB(usualHour)}/hr`,
         ]);
         const noted = without(el);
         document.body.innerHTML = '';
@@ -575,6 +754,18 @@ describe('the note under the craft profit', () => {
         tooltipPrices.injectProfitDisplay(plain, craft);
         expect(noted).toContain('Net: ');
         expect(noted).toBe(plain.innerHTML);
+    });
+
+    test('is held to what the output sells, as the line above it is', async () => {
+        history[GEM] = { p: 50_000, v: 2 };
+        await measureAll();
+        const rich = { ...craft, profitPerHour: 20_000_000 };
+        const usual = 20_000_000 - (5_000_000 - usualHour);
+        const held = tooltipPrices._boundCraftHour({ ...rich, profitPerHour: usual }).profitPerHour;
+        expect(held).toBeLessThan(usual);
+        const el = tooltip();
+        tooltipPrices.injectProfitDisplay(el, rich);
+        expect(notes(el)[0]).toContain(`At usual prices: ${formatKMB(held)}/hr`);
     });
 
     test('arrives with the reading, in the same place, once', async () => {
@@ -595,6 +786,8 @@ describe('the note under the craft profit', () => {
         ['a loss already', { profitPerHour: -1 }],
     ])('no note: %s', async (_name, change) => {
         await measureAll();
-        expect(craftUsualNote({ ...craft, ...change })).toBe('');
+        const hour = (data) => tooltipPrices._boundCraftHour(data);
+        expect(craftUsualNote(craft, hour)).not.toBe('');
+        expect(craftUsualNote({ ...craft, ...change }, hour)).toBe('');
     });
 });

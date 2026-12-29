@@ -204,8 +204,10 @@ async function measureDailyVolume(itemHrid, enhancementLevel, key, source) {
             answer = { itemHrid, unitsPerDay: traded / span, days: span, known: true };
             // Read off the rows already in hand, never a request of its own. Mooket I's third line is a
             // midpoint of the quotes rather than a price anyone paid, so it says nothing of what is usual
-            const usualPrice = source.key === 'mooket1' ? null : usualTradedPrice(rows);
-            if (usualPrice !== null) Object.assign(answer, { usualPrice, usualAt: Date.now() });
+            // A null price with a time says the item was read and trades too little to have a usual one
+            if (source.key !== 'mooket1') {
+                Object.assign(answer, { usualPrice: usualTradedPrice(rows), usualAt: Date.now() });
+            }
         }
     } catch (error) {
         console.error(`[MarketLiquidity] Reading the history for ${itemHrid} failed:`, error);
