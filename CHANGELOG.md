@@ -79,6 +79,10 @@ Your buy order, sell order and unclaimed coin totals now fit on one line under y
 
 The Combat Sim sometimes gave a later Constellation Temple wave the easier monsters of an earlier one, which recorded runs never do, so its clears came out about 5% too fast. The Bestiary's kills per clear for this dungeon change with it; other dungeons are the same.
 
+### A warning on crafts that only pay on average
+
+Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
