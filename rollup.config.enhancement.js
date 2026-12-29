@@ -1,5 +1,8 @@
 import resolve from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
+import { waitForTurn } from './scripts/heavy-queue.mjs';
+
+await waitForTurn('rollup');
 
 // Library header for standalone enhancement library (no userscript metadata)
 const standaloneHeader = `/**

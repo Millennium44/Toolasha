@@ -121,7 +121,14 @@ describe('gates.sh', { timeout: 120_000 }, () => {
         top = mkdtempSync(join(tmpdir(), 'gates-')).replace(/\\/g, '/');
         repo = `${top}/repo`;
         mkdirSync(repo);
-        for (const name of ['gates.sh', 'gates-lib.sh', 'github-suite.sh', 'github-runs.mjs']) {
+        for (const name of [
+            'gates.sh',
+            'gates-lib.sh',
+            'gates-side.sh',
+            'github-suite.sh',
+            'github-runs.mjs',
+            'heavy-queue.mjs',
+        ]) {
             write(`repo/scripts/${name}`, readFileSync(join(SCRIPTS, name), 'utf8').replace(/\r/g, ''));
         }
         for (const name of ['bundle-sharing', 'bundle-load-order', 'bundle-smoke', 'bundle-parity', 'require-urls']) {
@@ -166,7 +173,8 @@ esac
         ok('git config user.email t@t && git config user.name t && git config commit.gpgsign false');
         ok('git add -A && git commit -q -m "chore: base"');
         sha = ok('git rev-parse HEAD');
-        FAST.EXPECT_SHA = sha;
+        // A line of its own: these runs must not wait for the real jobs of this PC, nor hold them up
+        Object.assign(FAST, { EXPECT_SHA: sha, TOOLLENNIUM_HEAVY_DIR: `${top}/heavy`, TOOLLENNIUM_HEAVY_TURN: '' });
     });
     afterEach(() => rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 

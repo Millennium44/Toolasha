@@ -418,6 +418,13 @@ hook refuses a `git push` to main from the main session unless the head has one.
 `quick-passed/`, and the hook refuses a hand-typed `gh pr create` on a head with neither; the maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
 line is retried once by the script; a run that printed a summary keeps its result.
 
+**One heavy job at a time on this PC** (maintainer, 2026-12-29), over all chats and checkouts, first come, first
+served: a full Vitest run, `related`, a run of a folder or of more than 20 files, every Rollup build, and the gates'
+lint-and-build step. They wait by themselves (`scripts/heavy-queue.mjs`) and print who has the turn and their place in
+line; never start one again because it waits. Small runs, watch mode and CI do not wait. A job that ends or is killed
+gives its turn back. For another long job of your own: `node scripts/heavy-queue.mjs --label "<what>" -- <command>`.
+Never wait for GitHub or for the integ lock inside one.
+
 **Test runs share the machine**: `scripts/share-machine.mjs` gives each Vitest run fewer workers while others are going
 (never more than four, two beside the full gates), and the time limit is 30 seconds a test. A test that still
 times out here is retried by the gates once; never raise a limit to hide one that is slow alone.

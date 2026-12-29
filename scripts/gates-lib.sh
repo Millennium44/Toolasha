@@ -293,9 +293,10 @@ gates_kill_tree() {
 # Runs the command with stdout and stderr in the log and kills its process tree when the log has not grown for
 # GATES_SILENCE_SECONDS (default 600), so a hung Vitest cannot hold the shared integ lock for an hour (2026-12-09, 45
 # minutes until killed by hand). Prints "vitest silent for N min, killed" and returns 124; otherwise the command's own
-# status. GATES_WATCH_POLL (default 1) is the check interval in seconds.
+# status. GATES_WATCH_POLL (default 1) is the check interval in seconds. What heavy-queue.mjs says is shown as well, or
+# a run waiting for its turn would look like one that hangs.
 gates_run_watched() {
-    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg winpid
+    local log="$1" limit="${GATES_SILENCE_SECONDS:-600}" poll="${GATES_WATCH_POLL:-1}" pid size last=-1 changed msg winpid line said=''
     shift
     "$@" >"$log" 2>&1 &
     pid=$!
@@ -306,6 +307,9 @@ gates_run_watched() {
         if [ "$size" != "$last" ]; then
             last="$size"
             changed=$SECONDS
+            line="$(head -c 20000 "$log" 2>/dev/null | grep '^\[heavy-queue\]' | tail -n 1 || true)"
+            [ "$line" = "$said" ] || echo "$line"
+            said="$line"
         elif [ $((SECONDS - changed)) -ge "$limit" ]; then
             if [ "$limit" -ge 60 ]; then
                 msg="vitest silent for $(((limit + 59) / 60)) min, killed"
