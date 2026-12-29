@@ -12,7 +12,7 @@ Bulk Sell now lets you pick Auto, List or Now for each item and enhancement leve
 
 ### Bulk Sell clears an undercut listing first
 
-When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full.
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
 
 ### Missing Mats tabs know your orders and your price
 
