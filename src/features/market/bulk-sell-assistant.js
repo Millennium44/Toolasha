@@ -4369,7 +4369,17 @@ class BulkSellAssistant {
 
     /** Units of canceled listings of the step's item that are not posted again, by what became of them */
     _canceledHere() {
-        return this.current ? this._canceled.of(this.current.itemHrid, this.current.enhancementLevel || 0) : [];
+        if (!this.current) return [];
+        const entries = this._canceled.of(this.current.itemHrid, this.current.enhancementLevel || 0);
+        if (!entries.some((entry) => entry.stage === 'unanswered') || dataManager.isCharacterSwitching) return entries;
+        // The answer can have come with no message of its own, as when a reconnect loads the listings again
+        const listings = dataManager.getMarketListings?.() || [];
+        for (const entry of entries.filter(({ stage }) => stage === 'unanswered')) {
+            const row = listings.find((kept) => kept?.id === entry.id);
+            if (row) this._canceled.answer(entry, row);
+            else if (this._rawLiveCount() > entry.baseline) this._canceled.vanished(entry);
+        }
+        return entries.filter((entry) => this._canceled.get(entry.id));
     }
 
     /** What the strip has to say about them */

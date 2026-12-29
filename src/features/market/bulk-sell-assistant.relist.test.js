@@ -348,6 +348,8 @@ async function open(asks = UNDERCUT, bids) {
     await wait();
 }
 
+/** Whether the detail line is on screen with the strip folded, as it starts */
+const detailShown = () => !bulkSell.statusExpanded && part('detail').style.display !== 'none';
 const label = () => {
     const main = part('main');
     return [...main.children].find((span) => span.style.visibility === 'visible')?.dataset.label ?? main.textContent;
@@ -370,6 +372,7 @@ describe('an older listing someone has gone under', () => {
         await open();
         expect(label()).toBe(OFFER);
         expect(detail()).toContain('Someone sells at 129,000, under your 55 @ 132,000.');
+        expect(detailShown()).toBe(true);
         expect(form()).toBeNull();
         expect(game.sent).toEqual([]);
 
@@ -409,6 +412,7 @@ describe('an older listing someone has gone under', () => {
         await cancelOld(60, canceled({ unclaimedItemCount: 55 }));
         await wait();
         expect(label()).toBe('Collect 55');
+        expect(detailShown()).toBe(true);
         expect(game.sent).toEqual([['cancel', 1]]);
 
         part('main').click();
@@ -775,6 +779,7 @@ describe('an answer that is missing or late', () => {
         setBag(115);
         await listings(canceled());
         expect(detail()).toContain('55 Cheese from the old listing are in your inventory.');
+        expect(detailShown()).toBe(true);
         await open([[129000, 5]]);
         expect(headline()).toContain('List 115× Cheese');
         await press('main');
@@ -824,6 +829,38 @@ describe('an answer that is missing or late', () => {
 });
 
 describe('units that came back', () => {
+    test('with no message of it, as after a reconnect, are not sold off by a rule either', async () => {
+        await open();
+        part('main').click();
+        await wait(9000);
+        await press('leave');
+        game.listings = [];
+        setBag(115);
+        settings.market_bulkSellMinListingValue = 1e12;
+        await press('main');
+        sendBook([[129000, 5]]);
+        await wait();
+        expect(world.opened).toEqual(['list']);
+        expect(headline()).toContain('List 115× Cheese');
+    });
+
+    test('with no message of it stay out of a Sell Now form already open', async () => {
+        await open();
+        part('main').click();
+        await wait(9000);
+        await press('leave');
+        settings.market_bulkSellMinListingValue = 1e12;
+        await press('main');
+        sendBook(UNDERCUT);
+        await wait();
+        expect(world.opened).toEqual(['now']);
+        game.listings = [];
+        setBag(115);
+        await press('main');
+        await press('main');
+        expect(world.sales).toEqual([]);
+    });
+
     test('while a Sell Now form was open for the others are not sold with them', async () => {
         await open();
         part('main').click();
