@@ -87,6 +87,40 @@ describe('the bar the clear rate calculator builds', () => {
         expect(part('button').style.visibility).toBe('hidden');
         await vi.waitFor(() => expect(line().style.left).toBe('101px'));
     });
+
+    test('a change of size is drawn in the next frame, and not once the line is gone', () => {
+        const watchers = [];
+        const frames = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(tell) {
+                    watchers.push(tell);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        vi.stubGlobal('requestAnimationFrame', (run) => frames.push(run));
+        try {
+            warn();
+            const draw = vi.spyOn(warning, 'draw');
+            watchers.at(-1)();
+            expect(draw).not.toHaveBeenCalled();
+            frames.shift()();
+            expect(draw).toHaveBeenCalledTimes(1);
+            watchers.at(-1)();
+            warning.following = '';
+            warning.warning = null;
+            warning.draw();
+            expect(line()).toBeNull();
+            draw.mockClear();
+            frames.shift()();
+            expect(draw).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 });
 
 test('the calculator tells a saved skip threshold of 0 from none, by the names the warning asks with', () => {

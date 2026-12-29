@@ -335,7 +335,14 @@ class LabyrinthTorchWarning {
         }
         if (typeof ResizeObserver === 'function') {
             this.barSize?.disconnect();
-            this.barSize = new ResizeObserver(() => this.draw());
+            // In the next frame: drawn at once, moving the map would report its new size back within the same frame,
+            // which the browser raises as an error on the page
+            const watch = new ResizeObserver(() =>
+                requestAnimationFrame(() => {
+                    if (this.barSize === watch) this.draw();
+                })
+            );
+            this.barSize = watch;
             const rooms = document.querySelector(ROOMS);
             for (const el of [bar, rooms, rooms?.parentElement]) if (el) this.barSize.observe(el);
         }
