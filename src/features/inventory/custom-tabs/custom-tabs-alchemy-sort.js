@@ -55,6 +55,8 @@ export default class AlchemySortPicks {
         this._picks = new Map(); // hrid → pick: what is shown
         this._rebuild = null; // {todo, into, urgent}: the next ranking, not yet shown
         this._fill = new Set(); // Items not ranked yet
+        this._retry = null; // {todo, found}: figureless items tried again while the grid is held
+        this._owed = false; // Something is waiting for the grid to be let go
         this.version = 0; // Moves whenever what is shown does
         this.stamp = null;
         this._heldStamp = null;
@@ -101,24 +103,29 @@ export default class AlchemySortPicks {
         const stamp = this._stamp();
 
         if (!urgent && this.stamp !== null && isHeld()) {
-            // Held picks stay; an item with no figure has no place to lose, so it is tried again
+            if (stamp !== this.stamp) this._owed = true;
+            // Held picks stay; an item with no figure has no place to lose, so it is tried again beside them
             if (stamp !== this.stamp && stamp !== this._heldStamp) {
                 this._heldStamp = stamp;
-                for (const [hrid, pick] of this._picks) if (!pick) this._picks.delete(hrid);
+                const todo = [...this._picks.keys()].filter((hrid) => !this._picks.get(hrid));
+                this._retry = todo.length ? { todo, found: new Map() } : null;
             }
         } else {
+            this._owed = false;
             this._characterId = characterId;
             this._itemDetailMap = itemDetailMap;
             this._loaded = loaded;
             if (otherGame) {
                 this._picks = new Map();
                 this._rebuild = null;
+                this._retry = null;
                 this._fill.clear();
                 this.version += 1;
             }
             if (stamp !== this.stamp || urgent) {
                 this.stamp = stamp;
                 this._rebuild = this._picks.size ? { todo: [...this._picks.keys()], into: new Map(), urgent } : null;
+                this._retry = null;
                 this._fill.clear();
             }
         }
@@ -128,7 +135,17 @@ export default class AlchemySortPicks {
 
     /** @private @returns {boolean} Whether any item is still to be ranked */
     _pending() {
-        return Boolean(this._rebuild?.todo.length) || this._fill.size > 0;
+        return Boolean(this._rebuild?.todo.length || this._retry?.todo.length) || this._fill.size > 0;
+    }
+
+    /**
+     * Whether a ranking is waiting for the grid to be let go, told once: the caller lays the tabs out again.
+     * @returns {boolean}
+     */
+    takeOwed() {
+        const owed = this._owed;
+        this._owed = false;
+        return owed;
     }
 
     /** @private Rank until the slice is spent, and show a finished ranking unless the grid is held */
@@ -142,10 +159,25 @@ export default class AlchemySortPicks {
                     const hrid = job.todo.pop();
                     job.into.set(hrid, this._compute(hrid, calculator));
                 }
-                if (!job.todo.length && (job.urgent || !this._isHeld())) {
-                    this._picks = job.into;
-                    this._rebuild = null;
-                    this.version += 1;
+                if (!job.todo.length) {
+                    if (job.urgent || !this._isHeld()) {
+                        this._picks = job.into;
+                        this._rebuild = null;
+                        this.version += 1;
+                    } else this._owed = true;
+                }
+            }
+            const retry = this._retry;
+            if (retry) {
+                while (retry.todo.length && this._left > 0) {
+                    const hrid = retry.todo.pop();
+                    const pick = this._compute(hrid, calculator);
+                    if (pick) retry.found.set(hrid, pick);
+                }
+                if (!retry.todo.length) {
+                    for (const [hrid, pick] of retry.found) this._picks.set(hrid, pick);
+                    if (retry.found.size) this.version += 1;
+                    this._retry = null;
                 }
             }
             for (const hrid of this._fill) {

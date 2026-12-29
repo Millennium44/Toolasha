@@ -145,6 +145,12 @@ const {
     setTabTransmuteButton,
     findTab,
     reorderItem,
+    renameTab,
+    setTabColor,
+    setTabSellButton,
+    addTab,
+    removeTab,
+    moveTab,
     addItem,
     removeItem,
     sanitizeImportedConfig,
@@ -304,6 +310,8 @@ afterEach(() => {
     walk.reset();
     ui?.cleanup();
     ui = null;
+    // A failed test must not leave its clock or calculator stand-ins to the next
+    vi.restoreAllMocks();
 });
 
 describe('a tab sorted by alchemy profit', () => {
@@ -526,6 +534,58 @@ describe('a tab sorted by alchemy profit', () => {
         await ui._applyLayout();
         expect(shown('a')).toEqual(['high', 'low', 'loss']);
         slow.mockRestore();
+    });
+
+    test('a drag put straight back down says nothing, also after passing over another tile', async () => {
+        await open([tab('a', SIX)])._applyLayout();
+        expect(drag('worse', 'worse')).toBe(false);
+        const transfer = { setData: () => {}, getData: () => '' };
+        const fire = (node, type) => {
+            const event = new Event(type, { cancelable: true });
+            Object.assign(event, { clientX: -1, dataTransfer: transfer });
+            node.dispatchEvent(event);
+        };
+        fire(tileOf('worse'), 'dragstart');
+        fire(tileOf('high'), 'dragover');
+        fire(tileOf('worse'), 'dragover');
+        fire(tileOf('worse'), 'dragend');
+        expect(document.body.textContent).not.toContain('sorted by alchemy profit');
+    });
+
+    test('a price move under a resting mouse keeps the ranking while many figureless items are tried again', async () => {
+        const many = ['low', 'high', 'loss', 'worse', 'tie_a', 'tie_b', 'floor'].map((name) => `/items/${name}`);
+        const all = state.profits;
+        state.profits = { '/items/low': all['/items/low'], '/items/high': all['/items/high'] };
+        let clock = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => clock);
+        await open([tab('a', many)])._applyLayout();
+        const ranked = shown('a');
+        expect(ranked.slice(0, 2)).toEqual(['high', 'low']);
+        const rank = calculator.calculateAllProfits;
+        const slow = vi.spyOn(calculator, 'calculateAllProfits').mockImplementation((hrid) => {
+            clock += 20;
+            return rank(hrid);
+        });
+        vi.spyOn(inv, 'matches').mockImplementation((selector) => selector === ':hover');
+        state.priceVersion += 1;
+        await ui._applyLayout();
+        expect(shown('a')).toEqual(ranked);
+        slow.mockRestore();
+    });
+
+    test('a ranking that waited out a resting mouse is laid out when the mouse leaves, once', async () => {
+        await open([tab('a', ['/items/low', '/items/high'])])._applyLayout();
+        const hover = vi.spyOn(inv, 'matches').mockImplementation((selector) => selector === ':hover');
+        state.profits['/items/low'] = { decompose: pays(5000) };
+        state.priceVersion += 1;
+        await ui._applyLayout();
+        expect(shown('a')).toEqual(['high', 'low']);
+        hover.mockRestore();
+        const passes = vi.spyOn(ui, '_applyLayout');
+        inv.dispatchEvent(new Event('mouseleave'));
+        inv.dispatchEvent(new Event('mouseleave'));
+        await vi.waitFor(() => expect(shown('a')).toEqual(['low', 'high']));
+        expect(passes).toHaveBeenCalledTimes(1);
     });
 
     test('a sorted tab with line breaks still takes a drag within it', async () => {
@@ -753,6 +813,55 @@ describe('the saved field', () => {
             expect(merged.tabs[0].items).toEqual(order);
             expect(merged.tabs[0].alchemySort).toBe(true);
         }
+        vi.useRealTimers();
+    });
+
+    test('devices that only rename, color, switch or work in subtabs never undo another reorder', () => {
+        vi.useFakeTimers();
+        let seed = 7;
+        const rand = (n) => (seed = (seed * 48271) % 2147483647) % n;
+        const items = ['v', 'w', 'x', 'y', 'z'].map((name) => `/items/${name}`);
+        const sub = (id) => ({ id, name: id, items: [], children: [], updatedAt: 10 });
+        const base = record({ items, transmuteButton: true, updatedAt: 10, children: [sub('s'), sub('t')] });
+        const others = [
+            (c, n) => renameTab(c, 'a', `n${n}`),
+            (c, n) => setTabColor(c, 'a', `#${n}`),
+            (c) => setTabAlchemySort(c, 'a', true),
+            (c) => setTabTransmuteButton(c, 'a', false),
+            (c) => setTabSellButton(c, 'a', true),
+            (c, n) => addTab(c, 'a', `k${n}`).config,
+            (c) => removeTab(c, 's'),
+            (c) => moveTab(c, 't', 0),
+            (c, n) => renameTab(c, 't', `n${n}`),
+            (c, n) => addItem(c, 't', `/items/sub${n}`),
+        ];
+        let lost = 0;
+        for (let run = 0; run < 150; run++) {
+            const devices = [base, base, base];
+            let wanted = items;
+            let clock = 1000;
+            for (let step = 0; step < 8; step++) {
+                vi.setSystemTime((clock += 1000));
+                const who = rand(3);
+                if (who === 0) {
+                    devices[0] = reorderItem(devices[0], 'a', rand(5), rand(5));
+                    wanted = findTab(devices[0], 'a').tab.items;
+                } else devices[who] = others[rand(others.length)](devices[who], step);
+                if (rand(3) === 0) {
+                    const to = rand(3);
+                    devices[to] = merge.mergeForPull(devices[to], devices[(to + 1 + rand(2)) % 3]);
+                }
+            }
+            for (let round = 0; round < 2; round++) {
+                for (let to = 0; to < 3; to++) {
+                    for (let from = 0; from < 3; from++) devices[to] = merge.mergeForPull(devices[to], devices[from]);
+                }
+            }
+            for (const device of devices) {
+                if (findTab(device, 'a').tab.items.join() !== wanted.join()) lost += 1;
+            }
+        }
+        expect(lost).toBe(0);
         vi.useRealTimers();
     });
 
