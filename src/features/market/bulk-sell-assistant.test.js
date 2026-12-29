@@ -1998,6 +1998,89 @@ describe('confirming from the strip', () => {
             expect(gameClicks).toBe(1);
         });
 
+        describe('a caller told of posts of spare copies', () => {
+            let told;
+            let undone;
+            let fail;
+            beforeEach(() => {
+                told = [];
+                undone = 0;
+                fail = false;
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 5 }], {
+                    onPost: (post) => {
+                        if (fail) throw new Error('no');
+                        told.push({ ...post, gameClicks });
+                        return () => undone++;
+                    },
+                });
+                setCheese(23);
+            });
+            afterEach(() => bulkSell.removeHoldProvider('caller'));
+            const nativeButton = (modal) => bulkSell._findModalConfirmButton(modal);
+
+            test.each([
+                ['the strip', () => pressMain()],
+                ['the game button', (modal) => nativeButton(modal).click()],
+            ])('by %s: told what the form holds, before the game is pressed', (_route, press) => {
+                const modal = openModal({ qty: 18 });
+                runAtStep0();
+                press(modal);
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([
+                    {
+                        itemHrid: '/items/cheese',
+                        enhancementLevel: 0,
+                        units: 18,
+                        price: null,
+                        side: 'sellNow',
+                        replaces: [],
+                        gameClicks: 0,
+                    },
+                ]);
+                expect(undone).toBe(0);
+            });
+
+            test.each([
+                ['the strip', () => pressMain()],
+                ['the game button', (modal) => nativeButton(modal).click()],
+            ])('by %s: a caller that fails stops the post', (_route, press) => {
+                fail = true;
+                const modal = openModal({ qty: 18 });
+                runAtStep0();
+                press(modal);
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('could not be told');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test('a form taking held copies with it is not announced as a spare post', () => {
+                const modal = openModal({ qty: 23 });
+                runAtStep0();
+                nativeButton(modal).click();
+                expect(told).toEqual([]);
+            });
+
+            test('a hold turning whole after the post leaves nothing to sell again', () => {
+                openModal({ qty: 18 });
+                runAtStep0();
+                pressMain();
+                bulkSell.addHoldProvider('caller', () => ['/items/cheese']);
+                expect(bulkSell._liveCount()).toBe(0);
+            });
+
+            test('a press that did not go through is taken back', () => {
+                const modal = openModal({ qty: 18 });
+                runAtStep0();
+                const press = nativeButton(modal);
+                waitOutHold();
+                confirmBtn().click();
+                press.disabled = true;
+                vi.advanceTimersByTime(0);
+                expect(gameClicks).toBe(0);
+                expect(undone).toBe(1);
+            });
+        });
+
         test('shrinks after it grew: held again, for no more than there is', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
