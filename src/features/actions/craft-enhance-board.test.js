@@ -356,6 +356,19 @@ describe('the Marketplace button', () => {
     });
 });
 
+describe('the size of the Marketplace button', () => {
+    test('the whole level cell is the target, taller on touch', async () => {
+        await opened();
+        const button = rowOf('sword').querySelector('[data-ce-market]');
+        expect(button.classList.contains('mwi-ce-market')).toBe(true);
+        const css = state.panel.panel.querySelector('style').textContent;
+        expect(css).toMatch(
+            /\.mwi-ce-bare\.mwi-ce-market \{ justify-self: stretch;[^}]*min-width: 44px; min-height: 36px;/
+        );
+        expect(css).toContain('@media (pointer: coarse) { .mwi-ce-bare.mwi-ce-market { min-height: 40px; } }');
+    });
+});
+
 describe('the open button', () => {
     function titleWith(text) {
         const title = document.createElement('div');

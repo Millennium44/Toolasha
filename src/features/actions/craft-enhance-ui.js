@@ -36,6 +36,10 @@ const CSS = `
 .mwi-ce-row > .mwi-ce-line { cursor: pointer; }
 .mwi-ce-row > .mwi-ce-line:hover { background: rgba(255, 255, 255, 0.05); }
 .mwi-ce-bare { background: none; border: none; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.mwi-ce-bare.mwi-ce-market { justify-self: stretch; display: flex; align-items: center; gap: 4px;
+  min-width: 44px; min-height: 36px; padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 4px; }
+.mwi-ce-bare.mwi-ce-market:hover { background: rgba(147, 197, 253, 0.15); border-color: #93c5fd; }
+@media (pointer: coarse) { .mwi-ce-bare.mwi-ce-market { min-height: 40px; } }
 .mwi-ce-cards { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
 .mwi-ce-card { border: 1px solid ${GAME_COLORS.border}; border-radius: 4px; padding: 6px 8px; min-width: 0; }
 .mwi-ce-pair { display: flex; justify-content: space-between; gap: 8px; }
@@ -378,12 +382,12 @@ function levelCell(levelText, levelWhy, onLevel, itemName, id) {
     if (levelWhy) text.title = levelWhy;
     if (!onLevel) return text;
 
-    const button = element('button', 'mwi-ce-bare mwi-ce-control mwi-ce-level');
+    const button = element('button', 'mwi-ce-bare mwi-ce-control mwi-ce-level mwi-ce-market');
     button.type = 'button';
     button.style.cssText = 'text-align: left; white-space: nowrap;';
     const mark = element('span', '', ' \u2197');
     mark.setAttribute('aria-hidden', 'true');
-    mark.style.color = '#93c5fd';
+    mark.style.cssText = 'color: #93c5fd; font-size: 17px; line-height: 1;';
     button.append(text, mark);
     const shown = parseInt(levelText.slice(1), 10);
     button.setAttribute('data-ce-market', String(shown));
