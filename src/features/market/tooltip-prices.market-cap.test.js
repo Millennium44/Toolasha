@@ -1076,7 +1076,6 @@ describe('every surface reads the same hour', () => {
             lookupSellThrottle();
             arrange();
             const found = await surfaces();
-            process.stdout.write(`CMP ${name}: ${JSON.stringify({ ...found, text: undefined })}\n`);
             if (name === 'price history off') {
                 // Nothing on screen asks for a volume: Best Items' own fetch is answered without a request
                 window.Toolasha.Actions.marketLiquidity.dailyVolume.mockClear();
@@ -1184,9 +1183,6 @@ describe('an output retransmuted, in the Lookup and on the tooltip', () => {
         const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
         const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
         const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
-        process.stdout.write(
-            `CMPR ${JSON.stringify([row, formatKMB(open.netPerHour), formatKMB(held.netPerHour), formatKMB(best.profitPerHour)])}\n`
-        );
         expect(row).toContain(`${formatKMB(held.netPerHour)}/hr`);
     });
 
@@ -1196,7 +1192,6 @@ describe('an output retransmuted, in the Lookup and on the tooltip', () => {
         const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
         const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
         const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
-        process.stdout.write(`CMPS ${JSON.stringify([row, formatKMB(best.profitPerHour)])}\n`);
         expect(row).toContain(`${formatKMB(choicesOf('retransmute').netPerHour)}/hr (vol-capped)`);
     });
 });
