@@ -766,9 +766,12 @@ class BulkSellAssistant {
         this._raiseHeld = false;
         /**
          * What a drop is measured from: `price` is what the form opened at, or what a press went to since, and goes
-         * up again with the market as far as `open`, the opening price. Null until there was a price
+         * up again with the market as far as `open`, the opening price. `asks` are the offers it was decided on, once
+         * the choice was changed. Null until there was a price
          */
         this._agreed = null;
+        /** Whether the step was decided on those because the present offers are too far under them */
+        this._keptFar = false;
         /** An offer too far under that to follow by itself: its price, and what the step would list at */
         this._farOffer = null;
         /** Whether this step's press was already held for an older listing its price went under */
@@ -2252,9 +2255,14 @@ class BulkSellAssistant {
      * the other route is closed and the right one opened, from the order book already here.
      */
     _redecide() {
-        const book = this._latestBook() || { asks: [], bids: [] };
+        const latest = this._latestBook() || { asks: [], bids: [] };
         this._overrideSeq = null;
-        const result = this._evaluateBook(book);
+        const old = this.decision;
+        if (old && !old.insta && !old.vendor && this._book) {
+            this._noteAgreed(old.price);
+            if (this._agreed) this._agreed.asks = this._book.asks || [];
+        }
+        const { book, result, kept } = this._keepAgreed(latest, this._evaluateBook(latest));
         if (!result) {
             // Nothing this choice can go by: the form of the old choice must not stay under the new one
             this._navigatedSinceClick = true;
@@ -2262,7 +2270,6 @@ class BulkSellAssistant {
             return;
         }
         const plan = this._vendorPlan(result);
-        const old = this.decision;
         const next = result.decision;
         const sameForm = plan
             ? Boolean(old?.vendor)
@@ -2271,7 +2278,7 @@ class BulkSellAssistant {
               Boolean(old.insta) === Boolean(next.insta) &&
               old.price === next.price &&
               old.blocked === next.blocked &&
-              Boolean(old.exact) === Boolean(next.exact) &&
+              (kept || Boolean(old.exact) === Boolean(next.exact)) &&
               // The old choice can have kept an older listing from being offered for cancel
               !this._toCancel(result, book).length;
         if (sameForm) {
@@ -2283,7 +2290,10 @@ class BulkSellAssistant {
             return;
         }
         const key = this._stepKey();
+        const agreed = this._agreed;
         this._clearTransient();
+        // Another choice is no agreement to a price far under the one that was on the strip
+        this._agreed = agreed;
         this._dismissOpenSurfaces(true);
         this._navigatedSinceClick = true;
         this.decision = null;
@@ -2294,7 +2304,7 @@ class BulkSellAssistant {
             this.retryTimeout = null;
             this._changingChoice = false;
             if (opSeq !== this._opSeq || this.state !== 'preparing' || this._stepKey() !== key) return;
-            this._decideAndOpen(this._latestBook() || book);
+            this._decideAndOpen(this._latestBook() || latest);
             this._render();
         }, RETRY_DELAY_MS);
         this._render();
@@ -3307,6 +3317,8 @@ class BulkSellAssistant {
         const level = this.current.enhancementLevel || 0;
         this._overrideSeq = opSeq;
         this._farOffer = null;
+        // The button named this price
+        this._agreed = null;
         this._book = offer.book;
         this.confirmNote = '';
         const { listFloor: _floor, warning: _warning, blocked: _blocked, ...kept } = this.decision;
@@ -4424,7 +4436,7 @@ class BulkSellAssistant {
      * of an edge is not worth the slot and the wait).
      */
     _decideAndOpen(sentBook) {
-        const book = this._withoutCanceled(sentBook);
+        const present = this._withoutCanceled(sentBook);
         const asked = this._relist;
         if (this.state === 'relisting') {
             this._endRelistWait();
@@ -4436,18 +4448,19 @@ class BulkSellAssistant {
             this.current.choice = sellChoices.lookup(this.current.itemHrid, this.current.enhancementLevel);
         }
         this._decidedFor = this.current.choice ?? null;
-        if (this._offerCollect(book, asked)) return;
+        if (this._offerCollect(present, asked)) return;
         if (this._bookStale) {
             // Never a price, nor another cancel, from before a listing ended: the present book is one press away
-            this._enterRelist({ phase: 'price' }, book, asked);
+            this._enterRelist({ phase: 'price' }, present, asked);
             return;
         }
-        const result = this._evaluateBook(book);
+        const { book, result, kept } = this._keepAgreed(present, this._evaluateBook(present));
         if (!result) {
             if (asked) this._navigatedSinceClick = true;
             this._skipNoOrders(book);
             return;
         }
+        this._keptFar = kept;
         // The vendor takes this step, or a buy offer does: nothing is listed, so no older listing is in the way
         if (this._offerCancel(result, book, asked)) return;
         // Kept so a stack that grows before the press, or a changed choice, can be walked down the same book again
@@ -4463,12 +4476,14 @@ class BulkSellAssistant {
         const open = insta
             ? marketplaceShortcuts.clickInstantActionButton('Sell', 3000, isStale)
             : marketplaceShortcuts.clickListingButton('+ New Sell Listing', 'Button_sell', 3000, isStale);
-        open.then(() => {
+        const offer = () => {
             if (isStale() || this.state !== 'preparing') return;
             this.state = 'awaiting_confirm';
+            this._warnFar();
             this._render();
             this._watchClose();
-        }).catch(() => {
+        };
+        open.then(offer).catch(() => {
             // Stopped, skipped or moved on: a late timeout is not this step's failure and must not
             // fall back, skip, or close whatever modal is open now
             if (isStale()) return;
@@ -4494,12 +4509,7 @@ class BulkSellAssistant {
             };
             marketplaceShortcuts
                 .clickListingButton('+ New Sell Listing', 'Button_sell', 3000, isStale)
-                .then(() => {
-                    if (isStale() || this.state !== 'preparing') return;
-                    this.state = 'awaiting_confirm';
-                    this._render();
-                    this._watchClose();
-                })
+                .then(offer)
                 .catch(() => {
                     if (!isStale()) this._skip('sell button not found');
                 });
@@ -5136,6 +5146,32 @@ class BulkSellAssistant {
         return Boolean(this._agreed) && price * 100 < this._agreed.price * (100 - FOLLOW_DOWN_PCT);
     }
 
+    /**
+     * Decide on the offers the step's price was agreed on, with the buy offers of now, where the present offers would
+     * list it too far under that price. The strip warns of them once the form is open, and a press goes to them.
+     * @param {Object|null} book - The present book
+     * @param {Object|null} result - What `_evaluateBook` made of it
+     * @returns {{book: Object|null, result: Object|null, kept: boolean}} `kept` when it is not the present book's
+     */
+    _keepAgreed(book, result) {
+        if (this._agreed?.asks && result?.listing?.price > 0 && this._isFar(result.listing.price)) {
+            const before = this._withoutCanceled({ ...book, asks: this._agreed.asks });
+            const again = this._evaluateBook(before);
+            if (again) {
+                // Held in the form: the game and price auto-fill would open it at the present offers
+                const hold = (listing) => (listing && !listing.blocked ? { ...listing, exact: true } : listing);
+                const decision = again.decision.insta ? again.decision : hold(again.decision);
+                return { book: before, result: { ...again, decision, listing: hold(again.listing) }, kept: true };
+            }
+        }
+        return { book, result, kept: false };
+    }
+
+    /** Bring the warning of a far offer up on a form that was opened over it */
+    _warnFar() {
+        if (this._keptFar) this._followMarket();
+    }
+
     /** What the strip says of an offer too far down to follow by itself */
     _farOfferLine() {
         if (!this._farOffer) return '';
@@ -5729,6 +5765,8 @@ class BulkSellAssistant {
                 // The icon that names the item can be drawn after the form is first seen
                 if (own()) modal.dataset.mwiBulkSell = '1';
                 this._writeListingPrice(modal);
+                this._warnFar();
+                if (this._farOffer) this._render();
             }, 200);
             this._holdListingPrice(modal);
         }
@@ -6034,6 +6072,7 @@ class BulkSellAssistant {
         this._raisedAt = 0;
         this._raiseHeld = false;
         this._agreed = null;
+        this._keptFar = false;
         this._farOffer = null;
         this._strandTold = false;
         this._changingChoice = false;

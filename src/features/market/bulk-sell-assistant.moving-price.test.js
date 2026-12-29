@@ -607,6 +607,81 @@ describe('an offer more than 5% under the price the form opened at', () => {
         expect(detail()).toContain('Someone now sells at 300,000');
     });
 
+    /** The form at the old price, the warning on the strip, and a press that only goes to the far price */
+    const stillWarned = async () => {
+        await wait(2000);
+        expect(document.querySelectorAll('.Modal_modalContainer__a')).toHaveLength(1);
+        expect(price()).toBe('356400');
+        expect(headline()).toContain('@ 356.4K');
+        expect(detail()).toContain('Someone now sells at 300,000');
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(price()).toBe('300000');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ route: 'list', price: '300000' })]);
+    };
+
+    test('is still warned of after List is pressed', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('choice-list');
+        await stillWarned();
+    });
+
+    test('is still warned of after Now is pressed and taken back', async () => {
+        await opened();
+        await goTo(FAR);
+        // The game fills the form it opens from the offers of the moment
+        world.price = FAR;
+        await press('choice-now');
+        await wait();
+        expect(headline()).toContain('Insta-sell 60× Cheese @ ~200.0K');
+        await press('choice-auto');
+        await stillWarned();
+    });
+
+    test('is still warned of when it came while the Now form was open', async () => {
+        await opened();
+        await press('choice-now');
+        await wait();
+        await goTo(FAR);
+        await press('choice-list');
+        await stillWarned();
+    });
+
+    test('that came before the player chose List is not taken for the price by a rule or the vendor', async () => {
+        // At the far price a listing earns less over the buy offer than the rule asks for
+        settings.market_bulkSellMaxSpreadPct = 35;
+        await open([[356400, 5]], [[200000, 9]]);
+        await goTo(FAR);
+        await press('choice-list');
+        await wait();
+        await press('choice-auto');
+        await stillWarned();
+    });
+
+    test('is not warned of again after a choice where a press had gone to it', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('main');
+        await press('choice-list');
+        await wait(2000);
+        expect(price()).toBe('300000');
+        expect(detail()).not.toContain('Someone now sells');
+    });
+
+    test('is what the step opens at when it is started over with Retry', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('choice-list');
+        await wait();
+        await press('retry');
+        sendBook([[FAR, 3]], [[200000, 9]]);
+        await wait();
+        expect(price()).toBe('300000');
+        expect(detail()).not.toContain('Someone now sells');
+    });
+
     test('names both prices where the listing goes in under the offer', async () => {
         settings.fillMarketOrderPrice = true;
         settings.market_autoFillSellStrategy = 'follow';
