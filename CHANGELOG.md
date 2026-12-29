@@ -226,6 +226,10 @@ In a tab's Open loot button, a chest you have only one of opens straight away, t
 
 Treasure Tracker no longer expects the Explorer's Compass from Purdora's Boxes you opened before it existed. It now notices when a patch adds a drop to a chest or changes a rate, and judges older boxes by the old numbers. When it can't tell how many you opened since, it says so and leaves the item out.
 
+### Last buy and sell prices stay beside the market buttons
+
+On an item's Marketplace page, your last buy and sell prices now stack in two rows when the button row is too full for one, instead of dropping to a line of their own.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
