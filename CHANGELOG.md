@@ -206,6 +206,10 @@ A new "Portrait XP" setting, off by default, shows the two combat skills each pl
 
 Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
 
+### Enhancing history with your luck
+
+The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch

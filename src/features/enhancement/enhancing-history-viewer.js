@@ -71,7 +71,7 @@ const ITEM_COLUMNS = [
 ];
 
 const RUN_COLUMNS = [
-    { key: 'startTime', label: 'Session Start', sortable: true, filterable: true },
+    { key: 'startTime', label: 'Started', sortable: true, filterable: true },
     { key: 'inputItemHrid', label: 'Item', sortable: true, filterable: true },
     { key: 'levels', label: 'Levels' },
     { key: 'totalAttempts', label: 'Attempts', sortable: true },
