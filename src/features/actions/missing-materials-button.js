@@ -3779,8 +3779,8 @@ function craftBillQueue() {
 }
 
 /**
- * What a set of crafts still needs, counted as `openCraftBill`'s tabs would count it, without opening, claiming
- * or changing anything. For other scripts: `window.Toolasha.Actions.missingMaterialsButton.craftBillShortfall`.
+ * What a set of crafts still needs, counted as `openCraftBill`'s tabs count it except where `missing` and
+ * `reserved` say otherwise, without opening, claiming or changing anything. For other scripts: `window.Toolasha.Actions.missingMaterialsButton.craftBillShortfall`.
  *
  * One row per item and level over all the crafts: needs are summed first and stock is taken off once. Coins are
  * not a row. Crafts read no upgrade slot, so an upgrade item is the +0 stack, as on the tabs.
@@ -3788,7 +3788,9 @@ function craftBillQueue() {
  * Row fields, all unit counts:
  * - `required`: what the crafts need, with Artisan and the player's rounding applied per craft
  * - `have`: unenhanced copies in the bag
- * - `reserved`: units other plans have claimed in the reservation ledger (0 while it is off)
+ * - `reserved`: units claimed in the reservation ledger for other work (0 while it is off). A claim held for one of
+ *   the crafts asked about (with actions to run) is left out whole, as on that craft's own action panel; the tabs
+ *   `openCraftBill` opens do count it
  * - `queued`: units the finite action queue will use (0 with "Ignore queued actions" on)
  * - `uncollected`: bought on the player's buy orders and waiting to be collected
  * - `onOrder`: unfilled units of the player's open buy orders
@@ -3818,7 +3820,9 @@ export function craftBillShortfall(crafts) {
         specs.push({ actionHrid: craft.actionHrid, numActions: craft.numActions });
     }
     const lines = craftBillLines({ crafts: specs, ...craftBillQueue() });
-    return listMaterials({ lines })
+    // A claim held for one of these crafts is this work's own stock
+    const forAction = specs.filter((spec) => craftActionsNow(spec) > 0).map((spec) => spec.actionHrid);
+    return listMaterials({ lines, forAction })
         .filter((material) => material.itemHrid !== '/items/coin')
         .map((material) => {
             const { itemHrid, required, queued, available, isTradeable } = material;
