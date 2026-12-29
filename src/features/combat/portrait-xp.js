@@ -280,13 +280,12 @@ class PortraitXp {
         for (const row of rows) {
             if (Number.isFinite(row?.experience)) xp[row.skillHrid] = row.experience;
         }
-        const anchor = { at, xp, live, run: null, base: null, last: null, exact: false };
+        const anchor = { at, xp, live, run: null, base: null, last: null };
         const player = live ? this._battlePlayer(id) : null;
         if (player) {
             anchor.run = this._run;
             anchor.base = { ...(player.totalSkillExperienceMap || {}) };
             anchor.last = anchor.base;
-            anchor.exact = true;
         }
         this._anchors.set(String(id), anchor);
         this._sync();
@@ -325,7 +324,6 @@ class PortraitXp {
                         }
                     }
                     anchor.base = {};
-                    anchor.exact = false;
                 } else if (anchor.live && receivedAt >= anchor.at) {
                     // Read before any battle was held: count from the first one after it
                     anchor.base = { ...gained };
@@ -380,10 +378,10 @@ class PortraitXp {
                 };
             }
         }
-        const note = anchor.exact
-            ? ''
-            : `~ estimated from their profile, read ${new Date(anchor.at).toLocaleString()}.`;
-        return { totals, note, estimated: !anchor.exact };
+        // Always an estimate: the run's counts come with each battle, so a read between two of them can
+        // count one battle's experience twice
+        const note = `~ estimated from their profile, read ${new Date(anchor.at).toLocaleString()}.`;
+        return { totals, note, estimated: true };
     }
 
     _attach() {

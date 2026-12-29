@@ -269,12 +269,12 @@ describe('a teammate', () => {
         await start(['Friend']);
         emit('profile_shared', profile(2, 'Friend', { defense: 5000 }));
         instance._draw();
-        expect(rows(0)[1]).toEqual(['To level', '2h 30m']);
+        expect(rows(0)[1]).toEqual(['To level', '~2h 30m']);
 
         vi.setSystemTime(START + 2 * HOUR);
         wave(battle([gain(4000)]));
         // 5000 + 2000 gained since the read, not + 4000
-        expect(rows(0)[1]).toEqual(['To level', '1h 30m']);
+        expect(rows(0)[1]).toEqual(['To level', '~1h 30m']);
     });
 
     test('a saved profile from mid-run that nothing noted gives no time', async () => {
