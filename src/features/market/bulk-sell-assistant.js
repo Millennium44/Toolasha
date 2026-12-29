@@ -756,6 +756,8 @@ class BulkSellAssistant {
         this._notPosted = false;
         /** The step, by `_opSeq`, that was told its canceled units are not in the bag yet */
         this._missingToldSeq = null;
+        /** The step that was held for a changed count, and the canceled units that were in the bag by then */
+        this._countHeld = null;
         /** The price the strip last named, by step, and when it last went down */
         this._priceShown = null;
         this._droppedAt = 0;
@@ -2915,9 +2917,13 @@ class BulkSellAssistant {
     /**
      * Before a market confirm, sell the stack as it stands now: the quantity was queued when the step was
      * prepared, and production or loot can move it before the press. Gone: the step is skipped. Changed: the
-     * step takes the live count and the modal's quantity is rewritten; if the modal will not take it, the
-     * press refuses with the leftover named, so no remainder is left unsaid. The vendor step does the same
-     * check in its own target.
+     * step takes the live count and the modal's quantity is rewritten, for the caller to hold the press; if
+     * the modal will not take it, the press refuses with the leftover named, so no remainder is left unsaid.
+     * The vendor step does the same check in its own target.
+     *
+     * An item still being produced grows between any two presses, so a step already held once sells the count
+     * on the strip, and the rest is offered as after any sale. Not so where units of a canceled listing have come
+     * in since.
      * @returns {boolean} True when the press may go on to the modal checks
      */
     _syncLiveCountForConfirm() {
@@ -2941,6 +2947,9 @@ class BulkSellAssistant {
         }
         const queued = this.current.count;
         if (live === queued) return true;
+        const arrived = this._canceledArrived();
+        const held = this._countHeld;
+        if (live > queued && held?.step === this._opSeq && arrived <= held.arrived) return true;
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
         // A modal the player opened for another item or level is theirs: its quantity is not ours to
         // rewrite, so the press refuses the way the target check does and leaves it exactly as it was
@@ -2957,6 +2966,7 @@ class BulkSellAssistant {
             return false;
         }
         this.current.count = live;
+        this._countHeld = { step: this._opSeq, arrived };
         const input = modal ? marketplaceShortcuts.findQuantityInput(modal) : null;
         if (input) {
             nativeInputValueSetter.call(input, String(live));
@@ -3375,7 +3385,7 @@ class BulkSellAssistant {
         const shown = this.current.count;
         if (!this._syncLiveCountForConfirm()) return;
         if (this._holdForCanceled(this.current.count > shown)) return;
-        if (this._holdForMarket()) return;
+        if (this._holdForMarket(shown)) return;
         if (this._awaitExactPrice()) return;
         const target = this._confirmTarget();
         if (target.why) {
@@ -4553,6 +4563,13 @@ class BulkSellAssistant {
             .reduce((sum, entry) => sum + entry.units, 0);
     }
 
+    /** @returns {number} Units of canceled listings of the step's item that have been seen to reach the bag */
+    _canceledArrived() {
+        return this._canceledHere()
+            .filter((entry) => entry.stage === 'bag' && this._canceled.hasArrived(entry))
+            .reduce((sum, entry) => sum + entry.units, 0);
+    }
+
     /**
      * Whether the step has to list: units of a canceled listing are in its count, or on their way, to be posted again,
      * so neither a rule nor the vendor gets them. Only the player's own Now does. Units still in My Listings are in
@@ -5142,24 +5159,28 @@ class BulkSellAssistant {
     }
 
     /**
-     * Hold a press made on a price that has moved: always when it went down a moment before, once a step when it went
+     * Hold a press made on another count than the strip named, or on a price that has moved: always when it went down a moment before, once a step when it went
      * up, and always when the move is only seen now, as the form has not taken the new price yet. Once a step too
      * when it went under an older listing of the player's.
+     * @param {number} shown - The count on the strip when the button was pressed
      * @returns {boolean} True when this press sells nothing
      */
-    _holdForMarket() {
+    _holdForMarket(shown) {
         const seenNow = this._followMarket(true);
         const now = Date.now();
         const dropped = now - this._droppedAt < REPRICE_READ_MS;
         const raised = !this._raiseHeld && now - this._raisedAt < REPRICE_READ_MS;
         const stranded = this._strandedByForm();
-        if (!seenNow && !dropped && !raised && !stranded) return false;
+        const { count } = this.current;
+        const moved = seenNow || dropped || raised;
+        if (!moved && !stranded && count === shown) return false;
         if (raised) this._raiseHeld = true;
         const number = formatWithSeparator;
         const { insta, blocked } = this.decision;
         const says = [];
-        if (blocked) says.push('the price just changed; type a price in the form, or press Skip');
-        else if (seenNow || dropped || raised) says.push(`the price just changed to ${number(this._stripPrice())}`);
+        if (count !== shown) says.push(`the stack changed from ${number(shown)} to ${number(count)}`);
+        if (moved && blocked) says.push('the price just changed; type a price in the form, or press Skip');
+        else if (moved) says.push(`the price just changed to ${number(this._stripPrice())}`);
         if (stranded) {
             this._strandTold = true;
             says.push(
@@ -5167,8 +5188,14 @@ class BulkSellAssistant {
                     number(stranded.price),
                 '↻ to cancel that one first, or press again to post'
             );
-        } else if (!blocked) says.push(`press again to ${insta ? 'sell' : 'post'} at that`);
+        } else if (!moved) says.push(`press again to ${insta ? 'sell' : 'post'} that`);
+        else if (!blocked) says.push(`press again to ${insta ? 'sell' : 'post'} at that`);
         this.confirmNote = says.join('; ');
+        if (count !== shown) {
+            // The game can put a price of its own in the form as it takes a new count
+            const modal = document.querySelector('[class*="Modal_modalContainer"]');
+            if (modal) this._writeListingPrice(modal);
+        }
         this._render();
         return true;
     }

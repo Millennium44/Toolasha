@@ -1879,13 +1879,42 @@ describe('confirming from the strip', () => {
             expect(bulkSell.current.count).toBe(18);
         });
 
-        test('grew: rewrites the modal and sells the whole live stack', () => {
+        test('grew: one press shows the new count, and the next sells the whole live stack', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(25);
             pressMain();
             expect(modal.querySelector('input').value).toBe('25');
             expect(bulkSell.current.count).toBe(25);
+            expect(gameClicks).toBe(0);
+            expect(statusText()).toMatch(/changed from 18 to 25; press again to sell that/);
+            pressMain();
+            expect(gameClicks).toBe(1);
+        });
+
+        test('keeps growing: only the first press is held, and the next sells the count on the strip', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            pressMain();
+            setCheese(26);
+            pressMain();
+            expect(gameClicks).toBe(1);
+            expect(modal.querySelector('input').value).toBe('25');
+            expect(bulkSell.current.count).toBe(25);
+        });
+
+        test('shrinks after it grew: held again, for no more than there is', () => {
+            const modal = openModal({ qty: 18 });
+            runAtStep0();
+            setCheese(25);
+            pressMain();
+            setCheese(9);
+            pressMain();
+            expect(gameClicks).toBe(0);
+            expect(modal.querySelector('input').value).toBe('9');
+            expect(statusText()).toMatch(/changed from 25 to 9/);
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
@@ -1921,12 +1950,14 @@ describe('confirming from the strip', () => {
             expect(bulkSell.confirmNote).toContain('+3');
         });
 
-        test('shrank: sells what is there', () => {
+        test('shrank: one press shows it, and the next sells what is there', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(7);
             pressMain();
             expect(modal.querySelector('input').value).toBe('7');
+            expect(gameClicks).toBe(0);
+            pressMain();
             expect(gameClicks).toBe(1);
         });
 
@@ -2398,6 +2429,8 @@ describe('confirming from the strip', () => {
             runAtStep0();
             setCheese(25);
             loseThePoll();
+            // The first press shows the new count, the second sells it
+            pressMain();
             pressMain();
             setCheese(7);
             modal.remove();

@@ -1228,6 +1228,39 @@ describe('units that came back', () => {
         expect(world.sales).toMatchObject([{ amount: '115' }]);
     });
 
+    test('do not hold every press while the item is being produced', async () => {
+        await open();
+        await cancelOld(115);
+        sendBook([[129000, 5]]);
+        await wait(2000);
+        expect(headline()).toContain('List 115× Cheese');
+        setBag(116);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('List 116× Cheese');
+        setBag(117);
+        await press('main');
+        expect(world.sales).toMatchObject([{ amount: '116' }]);
+    });
+
+    test('are waited for with a press of their own where the count had changed before', async () => {
+        await open();
+        part('main').click();
+        await listings(canceled());
+        sendBook([[129000, 5]]);
+        await wait(5000);
+        setBag(61);
+        await press('main');
+        expect(headline()).toContain('List 61× Cheese');
+        setBag(116);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('List 116× Cheese');
+        setBag(117);
+        await press('main');
+        expect(world.sales).toMatchObject([{ amount: '116' }]);
+    });
+
     test('are not called uncanceled by any ending', async () => {
         const seen = [];
         await open();
