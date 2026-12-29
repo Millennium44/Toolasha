@@ -16,7 +16,7 @@ Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show 
 
 ### Combat Statistics cards keep their width
 
-Opening a cost or chest table no longer stretches a player's card; a table too wide for it scrolls inside.
+Opening a cost or chest table no longer stretches a player's card. The chest tables fit it, on a phone too: figures from 10,000 up are shortened there, with the full number on hover.
 
 ### The action bar slides at a third of the work in Firefox
 
