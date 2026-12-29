@@ -222,6 +222,10 @@ Runs under 5 minutes used to show a dash. They now show their hourly profit, fad
 
 In a tab's Open loot button, a chest you have only one of opens straight away, the way a right click does. Stacks, and chests that sell for more unopened, still show the game's popup first.
 
+### New chest drops count only since they were added
+
+Treasure Tracker no longer expects the Explorer's Compass from Purdora's Boxes you opened before it existed. It now notices when a patch adds a drop to a chest or changes a rate, and judges older boxes by the old numbers. When it can't tell how many you opened since, it says so and leaves the item out.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
