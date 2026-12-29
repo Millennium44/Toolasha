@@ -1657,7 +1657,8 @@ describe('targets nobody is selling at that level', () => {
     test('a cape is priced at the run, not at an ask that does not exist', () => {
         // Protected: 40 attempts × 2 shards at 1M, plus 5 protections at 2M —
         // cheaper than the 400M the unprotected run costs, so that is the one
-        // to quote
+        // to quote. It is the same cape, so the piece being enhanced is not also traded in: subtracting what
+        // it would fetch would have you sell the thing you are about to enhance
         watchTarget('/items/sinister_cape', 7);
         expect(watchedTargets()[0].cost).toBe(40 * 2 * 1_000_000 + 5 * 2_000_000);
     });
@@ -1667,13 +1668,6 @@ describe('targets nobody is selling at that level', () => {
 
         expect(watchedTargets()[0].enhancing).toBe(true);
         expect(watchedTargets()[0].fromLevel).toBe(5);
-    });
-
-    test('the piece being enhanced is not also traded in', () => {
-        // It is the same cape. Subtracting what it would fetch would have you
-        // sell the thing you are about to enhance.
-        watchTarget('/items/sinister_cape', 7);
-        expect(watchedTargets()[0].cost).toBe(40 * 2 * 1_000_000 + 5 * 2_000_000);
     });
 
     test('real cost charges the owned copy an enhance uses up, and Auto still never climbs the ladder', () => {

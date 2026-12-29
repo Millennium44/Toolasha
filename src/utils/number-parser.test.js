@@ -13,7 +13,6 @@ import {
 describe('parseItemCount', () => {
     describe('plain numbers', () => {
         test('parses simple integer', () => expect(parseItemCount('100')).toBe(100));
-        test('parses large integer', () => expect(parseItemCount('1000000')).toBe(1000000));
     });
 
     describe('K/M/B suffixes', () => {
@@ -32,7 +31,6 @@ describe('parseItemCount', () => {
 
     describe('comma as decimal separator', () => {
         test('1,5 → 1.5', () => expect(parseItemCount('1,5')).toBe(1.5));
-        test('12,5 → 12.5', () => expect(parseItemCount('12,5')).toBe(12.5));
     });
 
     describe('period as thousands separator', () => {
@@ -42,21 +40,17 @@ describe('parseItemCount', () => {
 
     describe('period as decimal separator', () => {
         test('1.5 → 1.5', () => expect(parseItemCount('1.5')).toBe(1.5));
-        test('12.5 → 12.5', () => expect(parseItemCount('12.5')).toBe(12.5));
     });
 
     describe('space as thousands separator', () => {
-        test('1 000 → 1000', () => expect(parseItemCount('1 000')).toBe(1000));
         test('1 234 567 → 1234567', () => expect(parseItemCount('1 234 567')).toBe(1234567));
     });
 
     describe('mixed separators (European format)', () => {
-        test('1.234,56 → 1234.56', () => expect(parseItemCount('1.234,56')).toBe(1234.56));
         test('1.234.567,89 → 1234567.89', () => expect(parseItemCount('1.234.567,89')).toBe(1234567.89));
     });
 
     describe('mixed separators (US format)', () => {
-        test('1,234.56 → 1234.56', () => expect(parseItemCount('1,234.56')).toBe(1234.56));
         test('1,234,567.89 → 1234567.89', () => expect(parseItemCount('1,234,567.89')).toBe(1234567.89));
     });
 

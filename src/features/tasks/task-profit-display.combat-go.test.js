@@ -661,16 +661,6 @@ describe('_resolveGoEstimate: what a Go click on this card would do', () => {
 });
 
 describe('_resolveEstimateTier: the tier a combat estimate simulates at, and Go later opens', () => {
-    test("the game's own pick for the zone is honored, not T0", () => {
-        stubGamePicks({ '/actions/combat/gobo_planet': 3 });
-
-        expect(taskProfitDisplay._resolveEstimateTier('/actions/combat/gobo_planet')).toMatchObject({
-            tier: 3,
-            known: true,
-            source: 'selected',
-        });
-    });
-
     test('the action queue no longer decides: a zone queued at T3 with no game pick is T0', () => {
         stubGamePicks({});
         dataManager.characterActions = [
@@ -864,7 +854,7 @@ describe('_runCombatSimEstimate: the estimate itself simulates at the last-used 
         expect(estimate).toMatchObject({ zoneHrid: '/actions/combat/gobo_planet', predictedFights: 100, tier: 3 });
 
         // The card says which tier its numbers are for
-        expect(container.innerHTML).toContain('T3');
+        expect(container.innerHTML).toContain('T3 (the tier selected in the game)');
     });
 
     test('a task-card estimate counts the task however the general setting is set', async () => {
@@ -965,7 +955,7 @@ describe('_runCombatSimEstimate: the estimate itself simulates at the last-used 
         const estimate = taskProfitDisplay._cardEstimates.get(cardTaskNode);
         expect(estimate).toMatchObject({ zoneHrid: '/actions/combat/gobo_planet', tier: 0 });
 
-        expect(container.innerHTML).toContain("the game's default for this zone");
+        expect(container.innerHTML).toContain("T0 (the game's default for this zone)");
     });
 });
 

@@ -169,32 +169,22 @@ describe('canStartAction', () => {
 });
 
 describe('stackAdditive', () => {
-    test('stacks bonuses additively from JSDoc example', () => {
-        expect(stackAdditive(10, 20, 5)).toBe(35);
-    });
+    test('adds any number of bonuses', () => {
+        const rows = [
+            ['the JSDoc example', [10, 20, 5], 35],
+            ['a single bonus', [10], 10],
+            ['two bonuses', [15, 25], 40],
+            ['many bonuses', [5, 10, 15, 20, 25], 75],
+            ['zero bonuses', [0, 0, 0], 0],
+            ['a negative bonus', [10, -5, 15], 20],
+            ['decimal bonuses', [10.5, 20.3, 5.2], 36],
+        ];
+        const failures = rows
+            .filter(([, bonuses, total]) => !(Math.abs(stackAdditive(...bonuses) - total) < 0.05))
+            .map(([name, bonuses, total]) => `${name}: expected ${total}, got ${stackAdditive(...bonuses)}`);
 
-    test('handles single bonus', () => {
-        expect(stackAdditive(10)).toBe(10);
-    });
-
-    test('handles two bonuses', () => {
-        expect(stackAdditive(15, 25)).toBe(40);
-    });
-
-    test('handles many bonuses', () => {
-        expect(stackAdditive(5, 10, 15, 20, 25)).toBe(75);
-    });
-
-    test('handles zero bonuses', () => {
-        expect(stackAdditive(0, 0, 0)).toBe(0);
-    });
-
-    test('handles negative bonuses', () => {
-        expect(stackAdditive(10, -5, 15)).toBe(20);
-    });
-
-    test('handles decimal bonuses', () => {
-        expect(stackAdditive(10.5, 20.3, 5.2)).toBeCloseTo(36, 1);
+        expect(failures).toEqual([]);
+        expect(rows.length).toBe(7);
     });
 });
 

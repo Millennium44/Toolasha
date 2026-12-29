@@ -106,24 +106,6 @@ async function estimate(container, info, mode = 'solo') {
 }
 
 describe('the estimate tier', () => {
-    test("the game's T3 is simulated, carried to Go, and named on the card", async () => {
-        tierMock.resolved = { tier: 3, known: true, source: 'selected', pending: false };
-        const { container, info } = mountCard();
-
-        const record = await estimate(container, info);
-
-        expect(runSimulation).toHaveBeenCalledWith(expect.objectContaining({ difficultyTier: 3 }));
-        expect(record.tier).toBe(3);
-        expect(container.innerHTML).toContain('T3 (the tier selected in the game)');
-    });
-
-    test('no pick in the game: T0 and the card says it is the default', async () => {
-        const { container, info } = mountCard();
-        const record = await estimate(container, info);
-        expect(record.tier).toBe(0);
-        expect(container.innerHTML).toContain("T0 (the game's default for this zone)");
-    });
-
     test('a pick changed in the game after the card drew is simulated again at the new tier', async () => {
         const { container, info } = mountCard();
         await estimate(container, info);

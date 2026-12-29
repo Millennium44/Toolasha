@@ -40,7 +40,7 @@ function navContainer() {
 }
 
 describe('external link tooltips', () => {
-    test('each link says which site it opens', () => {
+    test('each link says which actual host it opens', () => {
         const container = navContainer();
         externalLinks.addLinks(container);
 
@@ -49,26 +49,10 @@ describe('external link tooltips', () => {
         for (const link of links) {
             expect(link.title).toMatch(/^Opens .+ in a new tab\.$/);
         }
-    });
-
-    test('names the actual host, not just "a new tab"', () => {
-        const container = navContainer();
-        externalLinks.addLinks(container);
-
-        const milkonomy = [...container.querySelectorAll('.mwi-external-link')].find(
-            (link) => link.textContent === 'Milkonomy'
-        );
-        expect(milkonomy.title).toBe('Opens hyhfish.github.io in a new tab.');
-    });
-
-    test('a combat sim target from the shared list gets a tooltip too', () => {
-        const container = navContainer();
-        externalLinks.addLinks(container);
-
-        const sim = [...container.querySelectorAll('.mwi-external-link')].find(
-            (link) => link.textContent === 'Test Sim'
-        );
-        expect(sim.title).toBe('Opens sim.example.com in a new tab.');
+        const titleOf = (label) => links.find((link) => link.textContent === label).title;
+        expect(titleOf('Milkonomy')).toBe('Opens hyhfish.github.io in a new tab.');
+        // A combat sim target from the shared list gets one too
+        expect(titleOf('Test Sim')).toBe('Opens sim.example.com in a new tab.');
     });
 
     test('a link that will not parse as a URL still gets a tooltip, not a thrown error', () => {

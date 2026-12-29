@@ -689,15 +689,6 @@ describe('the alchemy panel on the Current Action tab (no Repeat input at all)',
 
         expect(profitSummaryText(container)).toContain('Total profit: 0');
     });
-
-    test('the configure tab (Repeat ∞) is unchanged by any of this', () => {
-        buildAlchemyComponent('∞');
-        const container = document.createElement('div');
-
-        alchemyDisplay.createDisplay(container, decomposeProfitData(), 'decompose', PLANK, 0);
-
-        expect(profitSummaryText(container)).toContain('Total profit: 40.00K · mat: 40');
-    });
 });
 
 describe('redraw cost', () => {

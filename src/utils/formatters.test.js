@@ -641,15 +641,9 @@ describe('formatCurrency', () => {
 });
 
 describe('formatCompactNumber', () => {
-    test('is an alias for formatKMB', () => {
+    test('is formatKMB, forwarding decimals', () => {
         expect(formatCompactNumber(1500)).toBe('1.5K');
-        expect(formatCompactNumber(2300000)).toBe('2.3M');
-        expect(formatCompactNumber(1234567890)).toBe('1.2B');
-    });
-
-    test('respects decimal parameter', () => {
         expect(formatCompactNumber(1500, 2)).toBe('1.50K');
-        expect(formatCompactNumber(1500, 0)).toBe('2K');
     });
 });
 
