@@ -3811,10 +3811,9 @@ export function craftBillShortfall(crafts) {
  *   actions" on)
  * - `uncollected`: bought on the player's buy orders and waiting to be collected
  * - `onOrder`: unfilled units of the player's open buy orders
- * - `available`: `have` less what `reserved` and `queued` take, never below 0. At +0 `uncollected` is counted in
- *   with `have`; above +0 it is not
- * - `missing`: what `required` has over `available`, `onOrder` and, above +0, `uncollected`; never below 0. The
- *   tabs' own count does not take `onOrder` off
+ * - `available`: `have` and `uncollected` less what `reserved` and `queued` take, never below 0
+ * - `missing`: `max(0, required - available - onOrder)`. The tabs' own count does not take `onOrder` off, nor
+ *   `uncollected` above +0
  *
  * @param {Object} [request]
  * @param {Array<{actionHrid: string, numActions: number}>} [request.crafts] - As `openCraftBill` takes; repeats
@@ -3868,21 +3867,28 @@ export function billShortfall(request) {
     return listMaterials({ lines, forAction })
         .filter((material) => material.itemHrid !== '/items/coin')
         .map((material) => {
-            const { itemHrid, required, queued, available, isTradeable } = material;
+            const { itemHrid, required, queued, isTradeable } = material;
             const enhancementLevel = material.enhancementLevel || 0;
-            // Above +0 the order's figure includes what is bought and uncollected, which no other count holds
+            const have = bagCount(itemHrid, enhancementLevel);
+            const reserved = material.reserved || 0;
             const order = buyUnitsOnOrder(itemHrid, enhancementLevel, new Set());
+            const onOrder = order.units - order.uncollected;
+            // Above +0 the tabs leave what is bought and uncollected out of the stock. Here it joins the bag before
+            // the claims come off, so a claim larger than the bag takes from it too, as it will once collected
+            const uncollected = enhancementLevel > 0 ? order.uncollected : unclaimedBoughtCount(itemHrid);
+            const available =
+                enhancementLevel > 0 ? Math.max(0, have + uncollected - reserved - queued) : material.available;
             return {
                 itemHrid,
                 enhancementLevel,
                 required,
-                have: bagCount(itemHrid, enhancementLevel),
-                reserved: material.reserved || 0,
+                have,
+                reserved,
                 queued,
-                uncollected: enhancementLevel > 0 ? order.uncollected : unclaimedBoughtCount(itemHrid),
-                onOrder: order.units - order.uncollected,
+                uncollected,
+                onOrder,
                 available,
-                missing: Math.max(0, required - available - order.units),
+                missing: Math.max(0, required - available - onOrder),
                 isTradeable,
             };
         });

@@ -216,7 +216,7 @@ describe('billShortfall', () => {
             required: 10,
             have: 3,
             queued: 1,
-            available: 2,
+            available: 4,
             uncollected: 2,
             onOrder: 2,
             missing: 4,
@@ -225,12 +225,38 @@ describe('billShortfall', () => {
             required: 3,
             have: 1,
             reserved: 1,
-            available: 0,
+            available: 1,
             uncollected: 1,
             onOrder: 0,
             missing: 2,
         });
         expect(rows[`${SWORD}@0`]).toMatchObject({ required: 2, have: 20, missing: 0 });
+    });
+
+    test('a claim or a queue larger than the bag takes from uncollected copies too, at every level', async () => {
+        for (const enhancementLevel of [0, 5]) {
+            const missing = () => billShortfall({ items: [want(SWORD, 1, { enhancementLevel })] })[0].missing;
+            const bought = { enhancementLevel, orderQuantity: 1, filledQuantity: 1, unclaimedItemCount: 1 };
+            _resetReservations();
+            state.queue = [];
+            state.inventory = [];
+            state.listings = [listing(SWORD, bought)];
+            expect(missing()).toBe(0);
+
+            await reserve('craftingPlan:/items/bench', [{ itemHrid: SWORD, enhancementLevel, count: 1 }]);
+            expect(missing()).toBe(1);
+            // The same purchase, collected
+            state.inventory = [bag(SWORD, 1, enhancementLevel)];
+            state.listings = [];
+            expect(missing()).toBe(1);
+
+            _resetReservations();
+            state.saved.clear();
+            state.inventory = [];
+            state.listings = [listing(SWORD, bought)];
+            state.queue = [transmute({ maxCount: 5, primaryItemHash: hash(SWORD, enhancementLevel) })];
+            expect(missing()).toBe(1);
+        }
     });
 
     test('fractions are summed before rounding up, once per stack', () => {
