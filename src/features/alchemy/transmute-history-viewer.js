@@ -39,6 +39,8 @@ import {
     breakEvenBound,
     createItemCell,
     createTotalsCell,
+    createTotalsSort,
+    totalsFigure,
     groupSessionsByInputItem,
     poolEquivalentGroups,
     renderTotalsSection,
@@ -51,6 +53,8 @@ import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-exp
 import {
     appendPreFixMarker,
     createPreFixToggle,
+    forgetIncludePreFix,
+    knownIncludePreFix,
     loadIncludePreFix,
     preFixDataNote,
     preFixLegend,
@@ -78,6 +82,7 @@ import {
     sessionProfitPerHour,
     sumHours,
     totalsProfitPerHour,
+    appendSessionSpan,
 } from './alchemy-session-hours.js';
 import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
@@ -154,6 +159,10 @@ class TransmuteHistoryViewer {
         this.modal = null;
         this.sessions = [];
         this.filteredSessions = [];
+        /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
+        this.loadGeneration = 0;
+        /** How the totals table is sorted; kept while the window is open, never saved */
+        this.totalsSort = createTotalsSort();
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -210,6 +219,11 @@ class TransmuteHistoryViewer {
      * Disable the viewer
      */
     disable() {
+        this.loadGeneration++;
+        forgetIncludePreFix('transmute');
+        this.sessions = [];
+        this.filteredSessions = [];
+        this.totalsSort = createTotalsSort();
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -230,17 +244,32 @@ class TransmuteHistoryViewer {
     // ─── Pane ────────────────────────────────────────────────────────────────
 
     /**
+     * Read this history and its toggle into memory ahead of an open.
+     * @returns {Promise<void>}
+     */
+    async preload() {
+        await Promise.all([transmuteHistoryTracker.loadSessions(), loadIncludePreFix('transmute')]);
+    }
+
+    /**
      * Load sessions and draw this type's pane. Called by the Alchemy History window,
      * which decides when the pane is visible.
+     * @returns {Promise<false|undefined>} False when the history could not be read and nothing was drawn
      */
     async openModal() {
+        const generation = ++this.loadGeneration;
         // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
         // the new attempts beside the profit worked out for the old ones
-        this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
-        this.includePreFix = await loadIncludePreFix('transmute');
-        // Torn down (character switch, feature off) while loading: drawing now would
+        const [sessions, includePreFix] = await Promise.all([
+            alchemyHistoryViewer.readSessions(transmuteHistoryTracker),
+            knownIncludePreFix('transmute') ?? loadIncludePreFix('transmute'),
+        ]);
+        // Torn down (character switch, feature off) or opened again while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
-        if (!this.isInitialized) return;
+        if (!this.isInitialized || generation !== this.loadGeneration) return;
+        if (!sessions) return false;
+        this.sessions = sessions;
+        this.includePreFix = includePreFix;
         this.promiseView = createPromiseViewState();
         this.cachedDateRange = null;
         this.profitCache.clear();
@@ -564,6 +593,7 @@ class TransmuteHistoryViewer {
                 dateCell.textContent = formatDateTime(new Date(session.startTime));
                 appendPreFixMarker(dateCell, session, 'transmute');
                 dateCell.style.padding = '6px 10px';
+                appendSessionSpan(dateCell, session, transmuteHistoryTracker.activeSession);
                 row.appendChild(dateCell);
 
                 // Input Item
@@ -584,10 +614,7 @@ class TransmuteHistoryViewer {
                 const successCell = document.createElement('td');
                 const failures = session.totalAttempts - session.totalSuccesses;
                 successCell.textContent = `${session.totalSuccesses} (${failures} failed)`;
-                successCell.style.cssText = `
-                    padding: 6px 10px;
-                    color: ${failures > 0 ? '#fbbf24' : '#4ade80'};
-                `;
+                successCell.style.cssText = 'padding: 6px 10px;';
                 row.appendChild(successCell);
 
                 // Expected — attempts × the rate predicted when the session started
@@ -694,6 +721,7 @@ class TransmuteHistoryViewer {
                     columns: columns.length,
                     nameOf: (hrid) => this.getItemName(hrid),
                     state: this.promiseView,
+                    successCell,
                 });
             });
         }
@@ -1006,6 +1034,7 @@ class TransmuteHistoryViewer {
             heading: 'Totals by Input Item',
             columns: TRANSMUTE_TOTALS_COLUMNS,
             rows,
+            sort: this.totalsSort,
             legendParts: [...TRANSMUTE_TOTALS_LEGEND, preFixLegend('transmute')],
             controls: createPreFixToggle({
                 sessions: this.filteredSessions,
@@ -1080,12 +1109,16 @@ class TransmuteHistoryViewer {
                 'cost on them is likely understated.';
         }
         itemLine.appendChild(nameSpan);
+        itemCell.totalsSort = this.getItemName(group.pooled ? group.memberHrids[0] : group.inputItemHrid);
+        if (group.pooled) row.totalsKind = 'pooled';
+        row.totalsFlagged = group.impossible;
         row.appendChild(itemCell);
 
-        row.appendChild(this.createTotalsCell(String(group.sessionCount)));
-        row.appendChild(this.createTotalsCell(String(group.attempts)));
+        row.appendChild(this.createTotalsCell(String(group.sessionCount), { sort: group.sessionCount }));
+        row.appendChild(this.createTotalsCell(String(group.attempts), { sort: group.attempts }));
         row.appendChild(
             this.createTotalsCell(group.impossible ? '—' : String(group.netConsumed), {
+                sort: group.impossible ? null : group.netConsumed,
                 title: group.impossible ? impossibleTitle : undefined,
             })
         );
@@ -1093,6 +1126,7 @@ class TransmuteHistoryViewer {
         const successPct = group.successRate !== null ? `${(group.successRate * 100).toFixed(1)}%` : '—';
         row.appendChild(
             this.createTotalsCell(group.impossible ? '—' : `${group.successes} (${successPct})`, {
+                sort: group.impossible || group.successRate === null ? null : [group.successRate, group.successes],
                 title: group.impossible ? impossibleTitle : undefined,
             })
         );
@@ -1101,6 +1135,7 @@ class TransmuteHistoryViewer {
             this.createTotalsCell(
                 formatKMB(group.revenue, 1) + (group.revenueUnpriced ? '¶' : '') + (group.revenueShopValued ? '‖' : ''),
                 {
+                    sort: totalsFigure(group.revenue, group.revenueUnpriced),
                     title:
                         [
                             group.revenueUnpriced
@@ -1123,6 +1158,7 @@ class TransmuteHistoryViewer {
                           (group.inputUnpriced ? '*' : '') +
                           (group.todaysPriceSessions > 0 ? TODAYS_PRICE_MARK : ''),
                 {
+                    sort: group.impossible ? null : totalsFigure(group.inputCost, group.inputUnpriced),
                     title: group.impossible
                         ? impossibleTitle
                         : joinTitles(
@@ -1136,9 +1172,14 @@ class TransmuteHistoryViewer {
         );
 
         const [groupCatalystText, groupCatalystTitle] = this.formatCatalystTotal(group);
-        row.appendChild(this.createTotalsCell(groupCatalystText, { title: groupCatalystTitle }));
+        row.appendChild(
+            this.createTotalsCell(groupCatalystText, {
+                title: groupCatalystTitle,
+                sort: this.catalystSortValue(group),
+            })
+        );
 
-        row.appendChild(this.createTotalsCell(formatKMB(group.coinCost, 1)));
+        row.appendChild(this.createTotalsCell(formatKMB(group.coinCost, 1), { sort: group.coinCost }));
         // Net and Break-even both derive from revenue, so an unpriced output
         // poisons them the same way it poisons revenue itself — carrying the
         // ¶ mark through here is what keeps a genuinely bad Net (a real loss)
@@ -1150,6 +1191,7 @@ class TransmuteHistoryViewer {
                     (group.revenueUnpriced ? '¶' : '') +
                     (group.revenueShopValued ? '‖' : ''),
                 {
+                    sort: group.impossible ? null : totalsFigure(group.net, group.revenueUnpriced),
                     color: group.impossible ? '#fbbf24' : group.net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
                     bold: true,
                     title: group.impossible
@@ -1163,10 +1205,11 @@ class TransmuteHistoryViewer {
             )
         );
 
+        const inputsPerOutput = group.impossible ? null : group.inputsPerOutput;
         row.appendChild(
-            this.createTotalsCell(
-                !group.impossible && group.inputsPerOutput !== null ? group.inputsPerOutput.toFixed(2) : '—'
-            )
+            this.createTotalsCell(inputsPerOutput !== null ? inputsPerOutput.toFixed(2) : '—', {
+                sort: inputsPerOutput,
+            })
         );
         const bound = breakEvenBound(group);
         row.appendChild(
@@ -1177,6 +1220,10 @@ class TransmuteHistoryViewer {
                     (group.revenueUnpriced ? '¶' : '') +
                     (group.revenueShopValued ? '‖' : ''),
                 {
+                    sort:
+                        group.impossible || bound.noBound || group.breakEvenInputValue === null
+                            ? null
+                            : totalsFigure(group.breakEvenInputValue, group.revenueUnpriced),
                     title: group.impossible
                         ? impossibleTitle
                         : [
@@ -1195,7 +1242,7 @@ class TransmuteHistoryViewer {
             ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
             : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours, { shopMark: '‖' });
-        row.appendChild(this.createTotalsCell(perHour.text, { title: perHour.title }));
+        row.appendChild(this.createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
 
         return row;
     }
@@ -1279,6 +1326,7 @@ class TransmuteHistoryViewer {
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
 
         // A group flagged above poisons this row the same way it poisons its
         // own: averaging its corrupt consumed/success counts in with the
@@ -1498,6 +1546,19 @@ class TransmuteHistoryViewer {
             notes.push('Multiple catalyst types were recorded across these sessions.');
         }
         return [text, notes.join(' ') || undefined];
+    }
+
+    /**
+     * The figure behind {@link formatCatalystTotal}: none for "—", "unrecorded" and a zero nothing could price.
+     * @param {Object} group
+     * @returns {number|null}
+     */
+    catalystSortValue(group) {
+        if (group.catalystRecordedSessions === 0 && group.catalystUnpricedSessions === 0) return null;
+        return totalsFigure(
+            group.catalystCost,
+            group.catalystUnpricedSessions > 0 || group.catalystUnrecordedSessions > 0
+        );
     }
 
     /**
@@ -1828,7 +1889,8 @@ class TransmuteHistoryViewer {
         controls.appendChild(stats);
 
         const rightGroup = document.createElement('div');
-        rightGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+        rightGroup.style.cssText =
+            'display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
 
         // Clear All Filters button (only when filters active)
         if (this.hasAnyFilter()) {
@@ -1864,18 +1926,18 @@ class TransmuteHistoryViewer {
         importBtn.addEventListener('click', () => this.triggerImportBackup());
         rightGroup.appendChild(importBtn);
 
-        // Clear History button
+        // Clear History button: plain, and on its own at the far end, apart from the buttons that keep the history
         const clearBtn = document.createElement('button');
         clearBtn.textContent = 'Clear History';
-        // Red stays: this one throws the history away
-        clearBtn.style.cssText = `
-            padding: 6px 12px; background: #dc2626; color: white;
-            border: none; border-radius: 4px; cursor: pointer;
-        `;
+        styleGameButton(clearBtn, 'quiet', true);
         clearBtn.addEventListener('click', () => this.clearHistory());
-        rightGroup.appendChild(clearBtn);
 
-        controls.appendChild(rightGroup);
+        // Right-hand side: the other buttons where they were, Clear History beyond them; both wrap on a phone
+        const endGroup = document.createElement('div');
+        endGroup.style.cssText =
+            'display: flex; gap: 8px 24px; margin-left: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
+        endGroup.append(rightGroup, clearBtn);
+        controls.appendChild(endGroup);
     }
 
     /**
@@ -1957,6 +2019,9 @@ class TransmuteHistoryViewer {
 
             container.appendChild(el);
         });
+
+        // With no filter on, the row takes no height
+        container.style.display = badges.length > 0 ? 'flex' : 'none';
     }
 
     /**
@@ -2506,12 +2571,16 @@ class TransmuteHistoryViewer {
         try {
             // Name what is deleted, never what is kept: the tracker removes only these ids from the
             // list as it stands, so a session saved or pulled while the modal was open is not erased
-            const fresh = await transmuteHistoryTracker.loadSessions();
+            const fresh = await alchemyHistoryViewer.readSessions(transmuteHistoryTracker);
+            if (!fresh) {
+                alert('Your history could not be read, so nothing was deleted. Try again.');
+                return;
+            }
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await transmuteHistoryTracker.deleteSessions(ids);
             dropMatchedSales(this.promiseView);
-            this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
+            this.sessions = (await alchemyHistoryViewer.readSessions(transmuteHistoryTracker)) ?? this.sessions;
             this.profitCache.clear();
         } catch (error) {
             console.error('[TransmuteHistoryViewer] Failed to delete session:', error);
@@ -2667,6 +2736,11 @@ class TransmuteHistoryViewer {
     async exportBackup() {
         const characterId = dataManager.getCurrentCharacterId();
         const stored = await transmuteHistoryTracker.loadStoredSessions();
+        // An unread history is an empty list here, and a backup of it would look like a good one
+        if (transmuteHistoryTracker.storedHistoryUnreadable?.()) {
+            alert('Your history could not be read, so no backup was made. Try again.');
+            return;
+        }
         const envelope = buildAlchemyBackupEnvelope({ kind: 'transmute', characterId, sessions: stored });
         const date = new Date().toISOString().slice(0, 10);
         downloadFile(
@@ -2823,7 +2897,7 @@ class TransmuteHistoryViewer {
             return;
         }
 
-        this.sessions = structuredClone(await transmuteHistoryTracker.loadSessions());
+        this.sessions = (await alchemyHistoryViewer.readSessions(transmuteHistoryTracker)) ?? this.sessions;
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
@@ -2848,15 +2922,27 @@ class TransmuteHistoryViewer {
             `⚠️ This will permanently delete ALL transmute history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = transmuteHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
-            if (!(await transmuteHistoryTracker.clearHistory())) {
+            await transmuteHistoryTracker.loadStoredSessions?.();
+            if (transmuteHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
+            if (
+                transmuteHistoryTracker.storedHistoryUnreadable?.() ||
+                !(await transmuteHistoryTracker.clearHistory())
+            ) {
                 alert('Transmute history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (transmuteHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];

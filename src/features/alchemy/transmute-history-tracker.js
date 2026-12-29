@@ -941,10 +941,12 @@ class TransmuteHistoryTracker {
      */
     async loadStoredSessions(scope = this.getCharacterScope()) {
         try {
+            this.failedScope = null;
             const sessions = await sessionStore.load(scope);
             return await ensureSessionsRepaired(scope, sessions, (repaired) => sessionStore.save(scope, repaired));
         } catch (error) {
             console.error('[TransmuteHistoryTracker] Failed to load sessions:', error);
+            this.failedScope = scope;
             return [];
         }
     }
@@ -1025,7 +1027,8 @@ class TransmuteHistoryTracker {
      * @returns {boolean} Whether the last read of the stored history failed, so an empty list means nothing
      */
     storedHistoryUnreadable() {
-        return sessionStore.wasUnreadable(this.getCharacterScope());
+        const scope = this.getCharacterScope();
+        return this.failedScope === scope || Boolean(sessionStore.wasUnreadable?.(scope));
     }
 
     /**

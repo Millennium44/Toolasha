@@ -36,6 +36,8 @@ import {
     breakEvenBound,
     createItemCell,
     createTotalsCell,
+    createTotalsSort,
+    totalsFigure,
     groupSessionsByInputItem,
     renderTotalsSection,
     totalsRowStyle,
@@ -45,6 +47,8 @@ import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-exp
 import {
     appendPreFixMarker,
     createPreFixToggle,
+    forgetIncludePreFix,
+    knownIncludePreFix,
     loadIncludePreFix,
     preFixDataNote,
     preFixLegend,
@@ -70,6 +74,7 @@ import {
     hoursByInput,
     sumHours,
     totalsProfitPerHour,
+    appendSessionSpan,
 } from './alchemy-session-hours.js';
 import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
@@ -182,6 +187,10 @@ class CoinifyHistoryViewer {
         this.modal = null;
         this.sessions = [];
         this.filteredSessions = [];
+        /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
+        this.loadGeneration = 0;
+        /** How the totals table is sorted; kept while the window is open, never saved */
+        this.totalsSort = createTotalsSort();
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -237,6 +246,11 @@ class CoinifyHistoryViewer {
      * Disable the viewer
      */
     disable() {
+        this.loadGeneration++;
+        forgetIncludePreFix('coinify');
+        this.sessions = [];
+        this.filteredSessions = [];
+        this.totalsSort = createTotalsSort();
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -257,17 +271,32 @@ class CoinifyHistoryViewer {
     // ─── Pane ────────────────────────────────────────────────────────────────
 
     /**
+     * Read this history and its toggle into memory ahead of an open.
+     * @returns {Promise<void>}
+     */
+    async preload() {
+        await Promise.all([coinifyHistoryTracker.loadSessions(), loadIncludePreFix('coinify')]);
+    }
+
+    /**
      * Load sessions and draw this type's pane. Called by the Alchemy History window,
      * which decides when the pane is visible.
+     * @returns {Promise<false|undefined>} False when the history could not be read and nothing was drawn
      */
     async openModal() {
+        const generation = ++this.loadGeneration;
         // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
         // the new attempts beside the profit worked out for the old ones
-        this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
-        this.includePreFix = await loadIncludePreFix('coinify');
-        // Torn down (character switch, feature off) while loading: drawing now would
+        const [sessions, includePreFix] = await Promise.all([
+            alchemyHistoryViewer.readSessions(coinifyHistoryTracker),
+            knownIncludePreFix('coinify') ?? loadIncludePreFix('coinify'),
+        ]);
+        // Torn down (character switch, feature off) or opened again while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
-        if (!this.isInitialized) return;
+        if (!this.isInitialized || generation !== this.loadGeneration) return;
+        if (!sessions) return false;
+        this.sessions = sessions;
+        this.includePreFix = includePreFix;
         this.promiseView = createPromiseViewState();
         this.profitCache.clear();
         this.cachedDateRange = null;
@@ -644,6 +673,7 @@ class CoinifyHistoryViewer {
                 dateCell.textContent = formatDateTime(new Date(session.startTime));
                 appendPreFixMarker(dateCell, session, 'coinify');
                 dateCell.style.padding = '6px 10px';
+                appendSessionSpan(dateCell, session, coinifyHistoryTracker.activeSession);
                 row.appendChild(dateCell);
 
                 // Input Item
@@ -670,10 +700,7 @@ class CoinifyHistoryViewer {
                 const successCell = document.createElement('td');
                 const failures = session.totalAttempts - session.totalSuccesses;
                 successCell.textContent = `${session.totalSuccesses} (${failures} failed)`;
-                successCell.style.cssText = `
-                    padding: 6px 10px;
-                    color: ${failures > 0 ? '#fbbf24' : '#4ade80'};
-                `;
+                successCell.style.cssText = 'padding: 6px 10px;';
                 row.appendChild(successCell);
 
                 // Success Rate
@@ -788,6 +815,7 @@ class CoinifyHistoryViewer {
                     columns: columns.length,
                     nameOf: (hrid) => this.getItemName(hrid),
                     state: this.promiseView,
+                    successCell,
                 });
             });
         }
@@ -872,6 +900,7 @@ class CoinifyHistoryViewer {
             heading: 'Totals by Input Item',
             columns: COINIFY_TOTALS_COLUMNS,
             rows,
+            sort: this.totalsSort,
             legendParts: [...COINIFY_TOTALS_LEGEND, preFixLegend('coinify')],
             controls: createPreFixToggle({
                 sessions: this.filteredSessions,
@@ -909,22 +938,28 @@ class CoinifyHistoryViewer {
         const nameSpan = document.createElement('span');
         nameSpan.textContent = this.getItemName(group.inputItemHrid);
         itemLine.appendChild(nameSpan);
+        itemCell.totalsSort = this.getItemName(group.inputItemHrid);
         row.appendChild(itemCell);
 
-        row.appendChild(createTotalsCell(String(group.sessionCount)));
-        row.appendChild(createTotalsCell(String(group.attempts)));
-        row.appendChild(createTotalsCell(String(group.netConsumed)));
+        row.appendChild(createTotalsCell(String(group.sessionCount), { sort: group.sessionCount }));
+        row.appendChild(createTotalsCell(String(group.attempts), { sort: group.attempts }));
+        row.appendChild(createTotalsCell(String(group.netConsumed), { sort: group.netConsumed }));
 
         const successPct = group.successRate !== null ? `${(group.successRate * 100).toFixed(1)}%` : '—';
-        row.appendChild(createTotalsCell(`${group.successes} (${successPct})`));
+        row.appendChild(
+            createTotalsCell(`${group.successes} (${successPct})`, {
+                sort: group.successRate === null ? null : [group.successRate, group.successes],
+            })
+        );
 
-        row.appendChild(createTotalsCell(formatKMB(group.revenue, 1)));
+        row.appendChild(createTotalsCell(formatKMB(group.revenue, 1), { sort: group.revenue }));
         row.appendChild(
             createTotalsCell(
                 formatKMB(group.inputCost, 1) +
                     (group.inputUnpriced ? '*' : '') +
                     (group.todaysPriceSessions > 0 ? TODAYS_PRICE_MARK : ''),
                 {
+                    sort: totalsFigure(group.inputCost, group.inputUnpriced),
                     title: joinTitles(
                         group.inputUnpriced
                             ? 'At least one session in this group has an unpriced input — this total is incomplete, not fully costed.'
@@ -936,10 +971,19 @@ class CoinifyHistoryViewer {
         );
 
         const [catalystText, catalystTitle] = formatCoinifyCatalystTotal(group);
-        row.appendChild(createTotalsCell(catalystText, { title: catalystTitle }));
+        row.appendChild(
+            createTotalsCell(catalystText, {
+                title: catalystTitle,
+                sort: totalsFigure(
+                    group.catalystCost,
+                    group.catalystUnpricedSessions > 0 || group.catalystUnrecordedSessions > 0
+                ),
+            })
+        );
 
         row.appendChild(
             createTotalsCell(formatKMB(group.net, 1), {
+                sort: group.net,
                 color: group.net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
                 bold: true,
             })
@@ -950,13 +994,16 @@ class CoinifyHistoryViewer {
                 group.breakEvenInputValue !== null && !bound.noBound
                     ? bound.prefix + formatKMB(group.breakEvenInputValue, 1)
                     : '—',
-                { title: bound.title }
+                {
+                    title: bound.title,
+                    sort: bound.noBound ? null : group.breakEvenInputValue,
+                }
             )
         );
 
         const hours = sumHours([this.hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours);
-        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
 
         return row;
     }
@@ -1001,6 +1048,7 @@ class CoinifyHistoryViewer {
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
 
         const itemCell = document.createElement('td');
         itemCell.textContent = 'All items';
@@ -1082,7 +1130,8 @@ class CoinifyHistoryViewer {
         controls.appendChild(stats);
 
         const rightGroup = document.createElement('div');
-        rightGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+        rightGroup.style.cssText =
+            'display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
 
         // Clear All Filters button (only when filters active)
         if (this.hasAnyFilter()) {
@@ -1118,18 +1167,18 @@ class CoinifyHistoryViewer {
         importBtn.addEventListener('click', () => this.triggerImportBackup());
         rightGroup.appendChild(importBtn);
 
-        // Clear History button
+        // Clear History button: plain, and on its own at the far end, apart from the buttons that keep the history
         const clearBtn = document.createElement('button');
         clearBtn.textContent = 'Clear History';
-        // Red stays: this one throws the history away
-        clearBtn.style.cssText = `
-            padding: 6px 12px; background: #dc2626; color: white;
-            border: none; border-radius: 4px; cursor: pointer;
-        `;
+        styleGameButton(clearBtn, 'quiet', true);
         clearBtn.addEventListener('click', () => this.clearHistory());
-        rightGroup.appendChild(clearBtn);
 
-        controls.appendChild(rightGroup);
+        // Right-hand side: the other buttons where they were, Clear History beyond them; both wrap on a phone
+        const endGroup = document.createElement('div');
+        endGroup.style.cssText =
+            'display: flex; gap: 8px 24px; margin-left: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
+        endGroup.append(rightGroup, clearBtn);
+        controls.appendChild(endGroup);
     }
 
     /**
@@ -1200,6 +1249,9 @@ class CoinifyHistoryViewer {
 
             container.appendChild(el);
         });
+
+        // With no filter on, the row takes no height
+        container.style.display = badges.length > 0 ? 'flex' : 'none';
     }
 
     /**
@@ -1707,12 +1759,16 @@ class CoinifyHistoryViewer {
         try {
             // Name what is deleted, never what is kept: the tracker removes only these ids from the
             // list as it stands, so a session saved or pulled while the modal was open is not erased
-            const fresh = await coinifyHistoryTracker.loadSessions();
+            const fresh = await alchemyHistoryViewer.readSessions(coinifyHistoryTracker);
+            if (!fresh) {
+                alert('Your history could not be read, so nothing was deleted. Try again.');
+                return;
+            }
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await coinifyHistoryTracker.deleteSessions(ids);
             dropMatchedSales(this.promiseView);
-            this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
+            this.sessions = (await alchemyHistoryViewer.readSessions(coinifyHistoryTracker)) ?? this.sessions;
             this.profitCache.clear();
         } catch (error) {
             console.error('[CoinifyHistoryViewer] Failed to delete session:', error);
@@ -1842,6 +1898,11 @@ class CoinifyHistoryViewer {
     async exportBackup() {
         const characterId = dataManager.getCurrentCharacterId();
         const stored = await coinifyHistoryTracker.loadStoredSessions();
+        // An unread history is an empty list here, and a backup of it would look like a good one
+        if (coinifyHistoryTracker.storedHistoryUnreadable?.()) {
+            alert('Your history could not be read, so no backup was made. Try again.');
+            return;
+        }
         const envelope = buildAlchemyBackupEnvelope({ kind: 'coinify', characterId, sessions: stored });
         const date = new Date().toISOString().slice(0, 10);
         downloadFile(
@@ -1992,7 +2053,7 @@ class CoinifyHistoryViewer {
             return;
         }
 
-        this.sessions = structuredClone(await coinifyHistoryTracker.loadSessions());
+        this.sessions = (await alchemyHistoryViewer.readSessions(coinifyHistoryTracker)) ?? this.sessions;
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
@@ -2017,15 +2078,24 @@ class CoinifyHistoryViewer {
             `This will permanently delete ALL coinify history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = coinifyHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
-            if (!(await coinifyHistoryTracker.clearHistory())) {
+            await coinifyHistoryTracker.loadStoredSessions?.();
+            if (coinifyHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
+            if (coinifyHistoryTracker.storedHistoryUnreadable?.() || !(await coinifyHistoryTracker.clearHistory())) {
                 alert('Coinify history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (coinifyHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];
