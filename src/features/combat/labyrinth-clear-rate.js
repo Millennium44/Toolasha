@@ -1249,6 +1249,8 @@ class LabyrinthClearRate {
                     this._exitBeaconsTried = null;
                     this._exitStage = null;
                     this._stagedBeaconPlan = null;
+                    // A run without a start time has the same `floorStamp()` as the last one on this floor
+                    this._shortFloor = null;
                     this.cancelAutoPath();
                     // A beacon count was chosen for the floor that just ended; the
                     // next one starts back on the automatic minimum

@@ -372,6 +372,18 @@ describe('Next', () => {
         await labyrinthClearRate.runPathCalculation();
         expect(status()).not.toContain('torches run out first');
     });
+
+    test('nor is it in a later run on the same floor, when the game gives no start time to tell the two apart', async () => {
+        mount(LINE, 4, 6);
+        await labyrinthClearRate.runPathCalculation();
+        const onFloor = (currentFloor) =>
+            labyrinthClearRate.onLabyrinthUpdated({ labyrinth: { ...lab, currentFloor } });
+        onFloor(1);
+        onFloor(FLOOR);
+        mount(LINE, 40, 2);
+        await labyrinthClearRate.runPathCalculation();
+        expect(status()).toBe('Path: 6 rooms · 0 shrouds · 0 chests');
+    });
 });
 
 describe('a room revealed on the way', () => {
