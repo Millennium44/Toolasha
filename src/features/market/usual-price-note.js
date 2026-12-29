@@ -184,6 +184,8 @@ export function retransmuteUsualNote(figure) {
         if (!inflated.length) return '';
         const caps = new Map(inflated.map((entry) => [entry.itemHrid, entry.usual]));
         for (const { itemHrid } of figure.plan.policy ?? []) {
+            // The hovered item's book is also its buy price, and a copy coming back is no sale: never held
+            if (itemHrid === plain.itemHrid) continue;
             const usual = usualOf(itemHrid);
             if (usual !== null && priceOf(itemHrid) >= usual * (1 + USUAL_PREMIUM_MIN)) caps.set(itemHrid, usual);
         }

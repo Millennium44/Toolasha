@@ -439,6 +439,24 @@ describe('the note under the Retransmute line', () => {
         expect(notes(await hover()).at(-1)).toContain(`At usual prices: ${formatKMB(usual)}/action`);
     });
 
+    test('never holds the hovered item’s own price, which a deeper book can drop', async () => {
+        state.game.itemDetailMap[EYE] = transmutes([drop(GEM)], 0.01);
+        state.game.itemDetailMap[GEM].alchemyDetail.transmuteDropTable = [
+            drop(PEARL),
+            { itemHrid: EYE, dropRate: 1, minCount: 50, maxCount: 50 },
+        ];
+        state.books[GEM] = { ask: 200_000, bid: 45_000 };
+        history = { [EYE]: { p: 100 }, [GEM]: { p: 40_000 }, [PEARL]: { p: 20_000 } };
+        await measureAll();
+        const usual = at({ [GEM]: 40_000, [PEARL]: 20_000 }, () => {
+            clearRetransmuteCaches();
+            const plan = retransmuteClockPlan(transmute(), {});
+            return plan.differs ? plan.clockPerAction : perAction(transmute());
+        });
+        clearRetransmuteCaches();
+        expect(notes(await hover()).at(-1)).toContain(`At usual prices: ${formatKMB(usual)}/action`);
+    });
+
     test('drops the retransmuting where it is not worth it at the usual price', async () => {
         history[PEARL] = { p: 1000 };
         await measureAll();
