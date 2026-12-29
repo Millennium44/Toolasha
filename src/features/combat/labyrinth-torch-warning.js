@@ -255,9 +255,6 @@ class LabyrinthTorchWarning {
         this.following = `${run}|${floor}`;
         const { entered } = reserve;
         const left = entriesLeft(lab.roomData, isSkipped, Math.max(skipShareOf(floor), 1 - (entered[floor] ?? 1)));
-        // "When Stuck" is all the game says of its own shroud use, so any setting but off counts every shroud held
-        const auto = data?.characterSetting?.labyrinthShroudAutoUse;
-        const shrouds = auto && auto !== 'never' ? Math.max(0, Number(lab.shroudCount) || 0) : 0;
         const held = typeof lab.torchCount === 'number' ? lab.torchCount : NaN;
         const shown = this.warning?.run === run && this.warning.owner === owner;
         const verdict = judgeTorches({
@@ -270,7 +267,6 @@ class LabyrinthTorchWarning {
             skipShareOf,
             reserve: reserve.torches,
             entered,
-            shrouds,
             shown,
         });
         return verdict && { verdict, words: torchWords(verdict, { rush }), run, owner };

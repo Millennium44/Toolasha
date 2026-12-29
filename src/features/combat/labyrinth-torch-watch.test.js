@@ -277,14 +277,6 @@ describe('the verdict', () => {
         expect(at({ keep: 0, held: 93, entered: {} })).toMatchObject({ after: 30 });
     });
 
-    test('shrouds the game may use by itself each save an entry', () => {
-        expect(at({ held: 70 })).toMatchObject({ after: 20 });
-        expect(at({ held: 70, shrouds: 10 })).toMatchObject({ after: 28, stopAt: 40 });
-        expect(at({ held: 70, shrouds: 20 })).toBeNull();
-        // More shrouds than rooms is no gain of torches
-        expect(at({ held: 30, left: { all: 12, exit: 0 }, shrouds: 50 })).toBeNull();
-    });
-
     test('names the floor to stop on: the deepest one first, an earlier one only when that is not enough', () => {
         const on8 = { floor: 8, left: { all: 63, exit: 14 } };
         expect(at({ ...on8, held: 175 })).toMatchObject({ stopFloor: 10, stopAt: 40, phase: 'later' });

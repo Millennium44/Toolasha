@@ -470,16 +470,10 @@ test('every message the game sends during a run can be judged as it is', () => {
     expect(seen.length).toBeGreaterThan(1);
 });
 
-test('shrouds held count for the player only while the game may use them by itself', async () => {
+test('shrouds held do not quiet it, also when the game may use them by itself', async () => {
+    game.characterData.characterSetting.labyrinthShroudAutoUse = 'when_stuck';
     await send(10, 40, 35, { shroudCount: 35 });
     expect(line()).not.toBeNull();
-    const base = game.characterData.characterSetting;
-    game.characterData.characterSetting = { ...base, labyrinthShroudAutoUse: 'never' };
-    await send(10, 40, 35, { shroudCount: 35 });
-    expect(line()).not.toBeNull();
-    game.characterData.characterSetting = { ...base, labyrinthShroudAutoUse: 'when_stuck' };
-    await send(10, 40, 35, { shroudCount: 35 });
-    expect(line()).toBeNull();
 });
 
 test('a finished run sent again without `isActive`, its grid and restocked supplies on it, says nothing', async () => {

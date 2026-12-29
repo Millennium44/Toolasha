@@ -13,7 +13,6 @@
  * A wrong warning costs the player rooms they could have cleared, a late one costs a few torches, so:
  * - rooms the automation will skip, or cannot get to past the ones it skips, are not counted as torches to be spent;
  * - a floor ahead counts no more rooms than past runs went into there; without such a figure the shortfall must be larger;
- * - while the game may use shrouds by itself, each one held is taken to save a torch (what it does with them is not known);
  * - a shortfall must be a real one (`MIN_SHORT`, `SHORT_SHARE`) and one that ordinary luck would not close (`LUCK_Z`);
  * - "stop now" is said only once the torches held are down to what the rest needs: until then nothing is lost.
  *
@@ -202,7 +201,6 @@ export function usualReserve(runs, { full, keep, keepOf, current = '' }) {
  * @param {function(number): number} now.skipShareOf - Share of a floor's rooms the automation passes over
  * @param {number} now.reserve - `usualReserve().torches`
  * @param {Object<number, number>} [now.entered] - `usualReserve().entered`
- * @param {number} [now.shrouds] - Shrouds the game may use by itself, each taken to save an entry
  * @param {boolean} [now.shown] - Whether the warning is up already: it then stays until half the shortfall is gone, so a
  *   lucky room does not blink it
  * @returns {{phase: 'now'|'later', floor: number, full: number, stopFloor: number, stopAt: number, held: number,
@@ -219,20 +217,18 @@ export function judgeTorches({
     skipShareOf,
     reserve,
     entered = {},
-    shrouds = 0,
     shown = false,
 }) {
     if (!Number.isFinite(held) || !isKeepChance(keep) || !(reserve > 0) || !left) return null;
     if (!(floor >= 1) || floor <= rush || floor > full) return null;
     const cost = 1 - keep;
     const rooms = (f) => (f === floor ? left.all : roomsFullClear(f) * Math.min(1 - skipShareOf(f), entered[f] ?? 1));
-    let entries = -shrouds;
+    let entries = 0;
     let unseen = false;
     for (let f = floor; f <= full; f++) {
         entries += rooms(f);
         if (f > floor && entered[f] === undefined) unseen = true;
     }
-    entries = Math.max(0, entries);
     const after = Math.max(0, held - entries * cost);
     const short = reserve - after;
     const enough = Math.max(MIN_SHORT, SHORT_SHARE * reserve) * (unseen ? UNSEEN_FLOOR : 1) * (shown ? 0.5 : 1);
@@ -240,27 +236,24 @@ export function judgeTorches({
     if (!shown && held - entries * cost + LUCK_Z * Math.sqrt(entries * keep * cost) >= reserve) return null;
 
     // Clear whole for as long as the rest can still be crossed with the reserve in hand
-    const exit = Math.max(0, left.exit - shrouds);
     let arrive = held;
-    let spare = shrouds;
     let stopFloor = full;
     let need = reserve;
     for (let f = floor; f <= full; f++) {
-        let crossing = -shrouds;
+        let crossing = 0;
         for (let on = f + 1; on <= full; on++) crossing += roomsRush(on);
-        need = reserve + Math.max(0, crossing) * cost;
+        need = reserve + crossing * cost;
         stopFloor = f;
-        const cleared = Math.max(0, rooms(f) - spare);
-        if (arrive - cleared * cost < need) break;
-        arrive -= cleared * cost;
-        spare = Math.max(0, spare - rooms(f));
+        const cleared = rooms(f) * cost;
+        if (arrive - cleared < need) break;
+        arrive -= cleared;
     }
     // On the way to the exit those torches are spent either way; the count told is the one to stop at once it is reached
     const stopAt = Math.round(need);
-    const phase = stopFloor === floor && held <= Math.round(need + exit * cost) ? 'now' : 'later';
+    const phase = stopFloor === floor && held <= Math.round(need + left.exit * cost) ? 'now' : 'later';
     if (phase === 'now') {
         // What stopping saves must be worth it: with a handful of rooms or torches left the floor may as well be finished
-        const crossed = exit * cost + need - reserve;
+        const crossed = left.exit * cost + need - reserve;
         if (Math.min(held, entries * cost) - crossed < enough) return null;
     }
     return { phase, floor, full, stopFloor, stopAt, held, after: Math.round(after), reserve: Math.round(reserve) };
