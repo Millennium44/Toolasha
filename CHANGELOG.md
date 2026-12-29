@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sort a tab by alchemy profit
+
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
+
+### Tab edits no longer undo a reorder
+
+Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
+
 ### Production income keeps the action before a quick reconnect
 
 An action that finished just before a quick reconnect is no longer left out of your production income.
