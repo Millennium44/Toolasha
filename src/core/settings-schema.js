@@ -2350,7 +2350,7 @@ export const settingsGroups = {
                 default: 0,
                 min: 0,
                 max: 100,
-                help: 'Insta-sell when the gap between best ask and best bid is at most this percentage of the ask, since a listing earns only a sliver more. E.g. 2 insta-sells when ask and bid are within 2%. 0 turns this rule off. Default: 0.',
+                help: 'Insta-sell when the best bid is within this percentage of the price a listing would go in at, since listing earns only a sliver more. E.g. 2 insta-sells when the two are within 2%. 0 turns this rule off. Default: 0.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellMinPatientPremium: {
@@ -2359,7 +2359,7 @@ export const settingsGroups = {
                 type: 'number',
                 default: 0,
                 min: 0,
-                help: 'Insta-sell when waiting in the sell queue would earn less than this many coins over selling now: (ask − bid) × count, after market tax. 0 turns this rule off. Default: 0.',
+                help: 'Insta-sell when waiting in the sell queue would earn less than this many coins over selling now: (listing price − bid) × count, after market tax. 0 turns this rule off. Default: 0.',
                 requires: 'market_bulkSellAssistant',
             },
             consumables_labPerRunBasis: {
@@ -2451,7 +2451,7 @@ export const settingsGroups = {
                 shorthand: true,
                 default: 1500000,
                 min: 0,
-                help: 'Stacks worth less than this (count × ask price) are insta-sold to the best bid instead of using up a sell listing slot. 0 turns this rule off. Default: 1,500,000.',
+                help: 'Stacks worth less than this (count × the price a listing would go in at) are insta-sold to the best bid instead of using up a sell listing slot. 0 turns this rule off. Default: 1,500,000.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellHoldFavorites: {

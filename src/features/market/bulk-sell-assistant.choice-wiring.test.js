@@ -529,13 +529,14 @@ describe('Sell Now is pressed only at the strip’s price or one the player type
         priceInput().value = '3';
         await press('main');
         expect(world.sales).toEqual([]);
-        expect(detail()).toContain('the form says 3, not 90');
+        expect(detail()).toContain('price was 3 and is put back');
     });
 
     test('a typed price is the player’s', async () => {
         await start();
         priceInput().value = '3';
         priceInput().dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
         await press('main');
         expect(sold()).toEqual(['now']);
     });
@@ -545,6 +546,7 @@ describe('Sell Now is pressed only at the strip’s price or one the player type
         await start();
         priceInput().value = '3';
         priceInput().dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
         await press('main');
         expect(world.sales).toEqual([]);
         expect(detail()).toContain('far below the usual price');
@@ -606,5 +608,119 @@ describe('the vendor menu, with its Sell For button', () => {
         part('main').click();
         await wait(3000);
         expect(sales).toEqual(['vendor']);
+    });
+});
+
+describe('nothing goes out at a price the strip did not show', () => {
+    /** Put the price control to sleep on a shortened figure; a click wakes it on the exact one */
+    const asleep = (text, exact) => {
+        const row = form().querySelector('[class*="MarketplacePanel_priceInputs"]');
+        row.innerHTML = `<div class="MarketplacePanel_priceDisplay__a">${text}</div>`;
+        row.firstChild.addEventListener('click', () => (row.innerHTML = `<input value="${exact}">`));
+    };
+
+    test('a sleeping figure that fits by rounding is woken, shown, and posted on the next press', async () => {
+        world.price = 1_235_000;
+        await start([[1_235_000, 5]]);
+        expect(headline()).toContain('@ 1.235M');
+        asleep('1.23M', 1_230_000);
+        await press('main');
+        expect(sold()).toEqual([]);
+        expect(headline()).toContain('@ 1.23M');
+        await press('main');
+        expect(world.sales).toMatchObject([{ price: '1230000' }]);
+    });
+
+    test('a form changed just before Confirm is shown first', async () => {
+        world.price = 132_000;
+        await start([[132_000, 5]]);
+        priceInput().value = '125000';
+        part('main').click();
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('@ 125.0K');
+        await press('main');
+        expect(world.sales).toMatchObject([{ price: '125000' }]);
+    });
+
+    test.each([
+        [
+            'chosen',
+            async () => {
+                await start([[120, 5]], orders);
+                await choose('now');
+            },
+        ],
+        [
+            'picked by the rules',
+            async () => {
+                rulesSayNow();
+                await start([[120, 5]], orders);
+            },
+        ],
+    ])('a Sell Now %s whose orders now pay less holds one press', async (_case, begin) => {
+        await begin();
+        expect(headline()).toContain('@ ~80');
+        world.lastBooks = { itemHrid: CHEESE, orderBooks: [{ asks: rows([[120, 5]]), bids: rows([[60, 1000]]) }] };
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('@ ~60');
+        await press('main');
+        expect(world.sales).toMatchObject([{ route: 'now', price: '60' }]);
+    });
+
+    const orders = [
+        [100, 50],
+        [60, 1000],
+    ];
+
+    test('the count is put back after the Sell Now price is committed', async () => {
+        const rework = (event) => {
+            if (event.key !== 'Enter' || !form()) return;
+            form().querySelector('[class*="MarketplacePanel_quantityInputs"] input').value = '1';
+        };
+        document.addEventListener('keydown', rework, true);
+        rulesSayNow();
+        await start();
+        document.removeEventListener('keydown', rework, true);
+        expect(form().querySelector('[class*="MarketplacePanel_quantityInputs"] input').value).toBe('100');
+    });
+
+    test('a Tab through the price field does not make the price the player’s', async () => {
+        world.price = 150;
+        saved('list');
+        await start([], []);
+        priceInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(headline()).toContain('nobody is selling this');
+    });
+
+    test('a typed Sell Now price is shown on the strip', async () => {
+        rulesSayNow();
+        await start();
+        priceInput().value = '95';
+        priceInput().dispatchEvent(new Event('input', { bubbles: true }));
+        await wait();
+        expect(headline()).toContain('@ 95');
+        expect(headline()).not.toContain('~');
+    });
+
+    test.each([
+        ['at another level', 3, false],
+        ['of the other kind during a Now step', 0, true],
+    ])('a listing form %s is not marked as the step’s', async (_case, level, now) => {
+        if (now) rulesSayNow();
+        await start();
+        form().remove();
+        const modal = document.createElement('div');
+        modal.className = 'Modal_modalContainer__a';
+        modal.innerHTML =
+            '<div class="MarketplacePanel_header__a">Sell Listing</div><svg><use href="/items.svg#cheese"></use></svg>' +
+            (level ? `<div><div>Enhancement Level</div><div><input value="${level}"></div></div>` : '') +
+            '<div class="MarketplacePanel_quantityInputs__a"><input value="0"></div>';
+        document.body.appendChild(modal);
+        world.observers.get('BulkSellAssistant')(modal);
+        await wait();
+        expect(modal.dataset.mwiBulkSell).toBeUndefined();
     });
 });

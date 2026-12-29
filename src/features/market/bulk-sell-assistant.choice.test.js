@@ -205,6 +205,14 @@ async function start(asks, bids) {
     await book(asks, bids);
 }
 
+/** The player typing a price into the open form, and the strip taking it up */
+async function type(price) {
+    const input = document.querySelector('[class*="MarketplacePanel_priceInputs"] input');
+    input.value = String(price);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait();
+}
+
 /** Change one of the step's order book figures without a new step */
 const sold = () => world.sales.map((sale) => sale.route);
 
@@ -414,7 +422,7 @@ describe('where safety or the book stops a choice', () => {
         world.usual = { floor: 50, ceiling: 500, warning: null };
         await start();
         await choose('now');
-        document.querySelector('[class*="MarketplacePanel_priceInputs"] input').value = '3';
+        await type(3);
         part('main').click();
         expect(detail()).toContain('far below the usual price');
         await wait(100);
@@ -436,13 +444,6 @@ describe('where safety or the book stops a choice', () => {
         expect(detail()).toContain('Now: the game showed no Sell button, so this lists instead');
     });
 
-    /** The player typing a price into the open form */
-    const type = (price) => {
-        const input = document.querySelector('[class*="MarketplacePanel_priceInputs"] input');
-        input.value = String(price);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-
     test.each([
         ['only a buy order', [[90, 1000]]],
         ['an empty book', []],
@@ -455,7 +456,7 @@ describe('where safety or the book stops a choice', () => {
         expect(headline()).toContain('nobody is selling this, so set your own price');
         await press('main');
         expect(world.sales).toEqual([]);
-        type(150);
+        await type(150);
         await press('main');
         expect(world.sales).toMatchObject([{ route: 'list', price: '150' }]);
     });
@@ -463,7 +464,7 @@ describe('where safety or the book stops a choice', () => {
     test('List with no sell offer does not take a typed price that sells into the buy order', async () => {
         store.data.set(KEY, record({ [CHEESE]: chosen('list') }));
         await start([], [[90, 1000]]);
-        type(90);
+        await type(90);
         await press('main');
         expect(world.sales).toEqual([]);
         expect(detail()).toContain('would sell straight to the buy order at 90');
@@ -510,8 +511,8 @@ describe('where safety or the book stops a choice', () => {
     });
 
     test.each([
-        ['gone', [], 'is gone'],
-        ['moved lower', [[80, 1000]], 'is gone'],
+        ['gone', [], 'the buy orders moved, so this was decided again'],
+        ['moved lower', [[80, 1000]], 'now sells at ~80'],
     ])('Now refuses when its buy order is %s before Confirm', async (_case, bids, why) => {
         await start();
         await choose('now');
@@ -527,7 +528,7 @@ describe('where safety or the book stops a choice', () => {
         document.querySelector('[class*="MarketplacePanel_priceInputs"] input').value = '80';
         await press('main');
         expect(world.sales).toEqual([]);
-        expect(detail()).toContain('the form says 80, not 90');
+        expect(detail()).toContain('price was 80 and is put back');
     });
 
     test('List below the vendor price posts nothing', async () => {
@@ -583,6 +584,11 @@ describe('where safety or the book stops a choice', () => {
         await start([[1_300_000, 5]]);
         await choose('list');
         asleep(text, exact);
+        // A figure the strip has not shown goes onto it first, so a second press is what posts it
+        if (text !== '100') {
+            await press('main');
+            expect(sold()).toEqual([]);
+        }
         await press('main');
         expect(sold()).toEqual(expected);
     });

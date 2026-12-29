@@ -1707,11 +1707,14 @@ class BulkSellAssistant {
         if (this.state === 'awaiting_confirm') {
             const d = this.decision;
             const verb = d?.vendor ? 'Vendor-sell' : d?.insta ? 'Insta-sell' : 'List';
-            const listed = !d?.insta && !d?.vendor ? this._heldPrice() : null;
-            const shown = listed ?? (d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0);
-            const action = d?.blocked
-                ? `${name}: ${d.blocked}`
-                : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${d?.insta ? `~${formatKMB(shown)}` : stripPrice(shown)}`;
+            const held = d?.vendor ? null : this._heldPrice();
+            const shown = held ?? (d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0);
+            const average = d?.insta && held === null ? '~' : '';
+            // A blocked step says why until the player has typed a price of their own
+            const action =
+                d?.blocked && !(held !== null && this._formPrice.typed)
+                    ? `${name}: ${d.blocked}`
+                    : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${average}${stripPrice(shown)}`;
             // A warning the refusal already carries is not said twice
             const warning = d?.warning && !this.confirmNote.includes(d.warning) ? d.warning : '';
             const hint = this._confirmSent()
@@ -2206,7 +2209,8 @@ class BulkSellAssistant {
      * @param {Array<{itemHrid: string, enhancementLevel: number, choice: 'auto'|'list'|'now'}>} list
      * @returns {Promise<{ok: boolean, why?: string, set: number, cleared: number,
      *   refused: Array<{itemHrid: *, enhancementLevel: *, choice: *, why: string}>}>} `set` and `cleared` count
-     *   what was stored (`cleared`: choices that were there and are Auto now); a refused entry is named with why. `ok` false means nothing was saved
+     *   what was stored (`cleared`: choices that were there and are Auto now); a refused entry is named with why. `ok` false means the save was not
+     *   confirmed: a slow write can still land
      */
     async setSellChoices(characterId, list) {
         const refused = [];
@@ -2429,6 +2433,8 @@ class BulkSellAssistant {
 
         const unsafe = this._choiceFormProblem(modal);
         if (unsafe) return { why: unsafe };
+        const moved = this.decision?.insta ? null : this._listingPriceMoved(modal);
+        if (moved) return { why: moved };
 
         const button = this._findModalConfirmButton(modal);
         if (!button) return { why: "the modal's own confirm button was not found" };
@@ -2468,29 +2474,68 @@ class BulkSellAssistant {
     }
 
     /**
-     * A Sell Now form fills every buy order at or above the price it names, so it must name the strip's: one typed by
-     * the player is theirs, though never below the usual-price floor.
+     * Nothing is posted at a price the strip has not shown. A form holding another gets it onto the strip and this
+     * press is held; the next one posts at it.
+     * @param {HTMLElement} modal - The open listing form
+     * @returns {string|null} Why this press is held
+     */
+    _listingPriceMoved(modal) {
+        if (!this.decision || !modal.querySelector('div[class*="MarketplacePanel_priceInputs"]')) return null;
+        const held = shownFormPrice(modal);
+        if (!(held > 0) || formShows(modal, this._shownPrice())) return null;
+        this._holdShownPrice(modal, held);
+        return `the price in the form is ${formatWithSeparator(held)}; press again to post at that`;
+    }
+
+    /**
+     * A Sell Now form fills every buy order at or above the price it names. At the press the orders are walked again:
+     * where they now pay less than the strip says, the strip and the form are brought up to date and this press is
+     * held. A form holding another price than the strip's is put right the same way. A price the player typed is
+     * theirs once the strip shows it, though never below the usual-price floor.
      * @param {HTMLElement} modal - The open sell modal
-     * @returns {string|null} Why it may not be pressed
+     * @returns {string|null} Why this press is held
      */
     _sellNowFormProblem(modal) {
-        const chosen = this.decision.choiceRoute === 'now';
-        const price = this.decision.price;
-        if (!modal.querySelector('div[class*="MarketplacePanel_priceInputs"]')) {
-            return chosen ? 'Now: the form shows no price; Retry, or Skip' : null;
+        const row = modal.querySelector('div[class*="MarketplacePanel_priceInputs"]');
+        if (!row && this.decision.choiceRoute === 'now') return 'Now: the form shows no price; Retry, or Skip';
+        const book = this._latestBook();
+        const usual = this._usualBounds(book);
+        const shown = row ? shownFormPrice(modal) : NaN;
+        if (usual && shown < usual.floor && this._playerPricedForms.has(modal)) {
+            return `${formatWithSeparator(shown)} in the form is far below the usual price; type a higher one, or Skip`;
         }
-        const shown = shownFormPrice(modal);
-        const usual = this._usualBounds(this._latestBook());
-        if (usual && shown < usual.floor) {
-            return `${formatWithSeparator(shown)} in the form is far below the usual price; Retry, or Skip`;
+        if (this._playerPricedForms.has(modal) && Number.isFinite(shown)) {
+            if (formShows(modal, this._shownPrice())) return null;
+            this._holdShownPrice(modal, shown);
+            return `your price of ${formatWithSeparator(shown)} is now on the strip; press again to sell at it`;
         }
-        if (this._playerPricedForms.has(modal) && Number.isFinite(shown)) return null;
-        if (chosen && (this._latestBook()?.bids?.[0]?.price ?? 0) < price) {
-            return `Now: the buy order at ${formatWithSeparator(price)} is gone; Retry to see what is left, or Skip`;
+        if (book) {
+            const bids = this._countedBids(book, usual);
+            if (!bids.length) {
+                // Nothing left to sell into: the step is decided again rather than left refusing
+                this._redecide();
+                return 'the buy orders moved, so this was decided again; check it, then press again';
+            }
+            const walk = this._walkBids(bids);
+            if (Math.round(walk.avg) < Math.round(this.decision.avgPrice ?? this.decision.price)) {
+                this.decision = { ...this.decision, price: walk.price, avgPrice: walk.avg, netAvgPrice: walk.netAvg };
+                this._formPrice = null;
+                if (row) this._repriceForm(modal);
+                return `the buy orders moved, so this now sells at ~${stripPrice(walk.avg)}; press again`;
+            }
         }
-        if (formShows(modal, price)) return null;
-        const held = Number.isFinite(shown) ? formatWithSeparator(shown) : 'no price';
-        return `the form says ${held}, not ${formatWithSeparator(price)}; Retry, or Skip`;
+        if (!row || formShows(modal, this.decision.price)) return null;
+        this._formPrice = null;
+        this._repriceForm(modal);
+        const was = Number.isFinite(shown) ? formatWithSeparator(shown) : 'empty';
+        return `the form's price was ${was} and is put back; press again`;
+    }
+
+    /** Write the step's price into its Sell Now form, and the count back after it */
+    _repriceForm(modal) {
+        const count = this.current.count;
+        this._setModalPrice(modal, this.decision.price);
+        setTimeout(() => this._restoreModalQuantity(modal, count), 0);
     }
 
     /** @returns {number} What the vendor pays for one of the step's item */
@@ -2875,25 +2920,39 @@ class BulkSellAssistant {
     }
 
     /**
-     * Keep the strip on the price the listing form really holds, where that is not one this step writes: the game's
-     * own fill, price auto-fill and the player can each leave another.
+     * Keep the strip on the price the form really holds, where that is not the decided one: the game's own fill,
+     * price auto-fill and the player can each leave another. A Sell Now form is read only once the player priced it.
      * @param {HTMLElement} modal - The open sell modal
      */
     _noteHeldPrice(modal) {
         const decision = this.decision;
-        if (this.state !== 'awaiting_confirm' || !decision || decision.insta || decision.vendor) return;
-        if (this._listingPriceIsOurs(modal) || this._modalIdentityProblem(modal)) return;
+        if (this.state !== 'awaiting_confirm' || !decision || decision.vendor) return;
+        if (decision.insta && !this._playerPricedForms.has(modal)) return;
+        if (this._modalIdentityProblem(modal)) return;
+        // While this step's own price is still to be written, what the form holds is not news
+        if (this._listingPriceIsOurs(modal) && !this._formShowsPrice(modal)) return;
         const held = shownFormPrice(modal);
-        if (!(held > 0)) return;
-        const price = formShows(modal, decision.price) ? null : held;
-        if (price === this._heldPrice()) return;
-        this._formPrice = { decision, price };
+        // A sleeping control's short figure that fits what the strip says is no change
+        if (!(held > 0) || formShows(modal, this._shownPrice())) return;
+        this._holdShownPrice(modal, held);
+    }
+
+    /** Put the form's price on the strip */
+    _holdShownPrice(modal, held) {
+        const price = held === this.decision.price ? null : held;
+        this._formPrice =
+            price === null ? null : { decision: this.decision, price, typed: this._playerPricedForms.has(modal) };
         this._render();
     }
 
     /** @returns {number|null} The form's own price for the decision in hand, when it is not the decided one */
     _heldPrice() {
         return this._formPrice && this._formPrice.decision === this.decision ? this._formPrice.price : null;
+    }
+
+    /** @returns {number} The price the strip names for the step; for an untyped Sell Now, the form's minimum */
+    _shownPrice() {
+        return this._heldPrice() ?? this.decision.price;
     }
 
     _stopHoldingListingPrice() {
@@ -3046,9 +3105,8 @@ class BulkSellAssistant {
         if (this._priceWait) return true;
         if (this._priceWaited) return false;
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
-        // A chosen listing and a sale to the buy orders are judged on what the form holds, so they need it exact too
-        const judged =
-            modal && (this._listingPriceIsOurs(modal) || this.decision?.choiceRoute === 'list' || this.decision?.insta);
+        // Every form is compared with the strip's price at the press, so each needs its exact figure
+        const judged = modal && this.decision && !this.decision.vendor;
         if (!judged || this._modalIdentityProblem(modal)) return false;
         wakeAbbreviatedPrice(modal);
         if (!priceIsAbbreviated(modal)) return false;
@@ -4083,10 +4141,12 @@ class BulkSellAssistant {
                 return;
             }
             // The insta Sell button wasn't there (the bid moved, or went out of range): list instead
+            // The decision as it stands now: the choice can have changed while the button was awaited
+            const current = this.decision || result.decision;
             const choiceNote =
-                result.decision.choiceRoute === 'now'
+                current.choiceRoute === 'now'
                     ? 'Now: the game showed no Sell button, so this lists instead'
-                    : result.decision.choiceNote;
+                    : current.choiceNote;
             this.decision = {
                 insta: false,
                 ...result.listing,
@@ -4131,6 +4191,50 @@ class BulkSellAssistant {
     }
 
     /**
+     * The buy orders that may be sold into: inside the tradable range, and not far below the usual price.
+     * @param {Object|null} book - The item's order book
+     * @param {{floor: number}|null} usual - From `_usualBounds`
+     * @returns {Array<Object>} Best first
+     */
+    _countedBids(book, usual) {
+        return (book?.bids || []).filter((row) => {
+            const clamped = clampToBand(row.price, this.current.itemHrid, this.current.enhancementLevel);
+            return !(clamped > row.price) && !(usual && row.price < usual.floor);
+        });
+    }
+
+    /**
+     * What selling the step's count into these buy orders fetches.
+     * @param {Array<Object>} bids - From `_countedBids`, not empty
+     * @returns {{price: number, avg: number, netAvg: number|null, short: boolean}} The lowest price reached (what
+     *   the form names), the average per unit, the average after tax, and whether the orders fall short
+     */
+    _walkBids(bids) {
+        const tax = this._taxRate();
+        let price = bids[0].price;
+        let covered = 0;
+        let proceeds = 0;
+        // What the seller keeps: the tax floors per unit at each rung's own price, so the net of the walked fill
+        // is the sum of each rung's floored net, not the floored net of the average
+        let netProceeds = 0;
+        for (const row of bids) {
+            const available = Math.max(0, (row.orderQuantity ?? row.quantity ?? 0) - (row.filledQuantity ?? 0));
+            const taken = Math.min(available, this.current.count - covered);
+            covered += taken;
+            proceeds += taken * row.price;
+            netProceeds += taken * floorPriceAfterTax(row.price, tax);
+            price = row.price;
+            if (covered >= this.current.count) break;
+        }
+        return {
+            price,
+            avg: covered > 0 ? proceeds / covered : price,
+            netAvg: covered > 0 ? netProceeds / covered : null,
+            short: covered < this.current.count,
+        };
+    }
+
+    /**
      * The insta-vs-listing decision for the current step's count against an order book. Pure: it
      * reads `this.current` and settings and changes nothing, so the press can run it again for a new count.
      * @param {Object|null} book - The item's order book
@@ -4149,10 +4253,7 @@ class BulkSellAssistant {
         // A bid below the tradable range can't be insta-sold into — the game puts it under "Outside
         // current tradable range" and its Sell button holds an hourglass icon rather than text — so only
         // bids at or above the range minimum count toward insta-selling. With none left the item lists.
-        const bids = (book?.bids || []).filter((row) => {
-            const clamped = clampToBand(row.price, this.current.itemHrid, this.current.enhancementLevel);
-            return !(clamped > row.price) && !(usual && row.price < usual.floor);
-        });
+        const bids = this._countedBids(book, usual);
         // A chosen listing needs no offer to be opened: the player prices it
         if (!asks.length && !bids.length && this.current.choice !== 'list') return null;
 
@@ -4266,24 +4367,11 @@ class BulkSellAssistant {
         let instaNetAvg = null;
         let depthShort = false;
         if (insta) {
-            let covered = 0;
-            let proceeds = 0;
-            // What the seller keeps: the tax floors per unit at each rung's own price, so the net of the
-            // walked fill is the sum of each rung's floored net, not the floored net of the average
-            const fillTax = this.current.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
-            let netProceeds = 0;
-            for (const row of bids) {
-                const available = Math.max(0, (row.orderQuantity ?? row.quantity ?? 0) - (row.filledQuantity ?? 0));
-                const taken = Math.min(available, this.current.count - covered);
-                covered += taken;
-                proceeds += taken * row.price;
-                netProceeds += taken * floorPriceAfterTax(row.price, fillTax);
-                instaPrice = row.price;
-                if (covered >= this.current.count) break;
-            }
-            depthShort = covered < this.current.count;
-            instaAvg = covered > 0 ? proceeds / covered : instaPrice;
-            instaNetAvg = covered > 0 ? netProceeds / covered : null;
+            const walk = this._walkBids(bids);
+            instaPrice = walk.price;
+            instaAvg = walk.avg;
+            instaNetAvg = walk.netAvg;
+            depthShort = walk.short;
         }
         const listWarning = past?.warning ?? usualWarning;
         let price = askPrice || bidPrice || 0;
@@ -4439,9 +4527,13 @@ class BulkSellAssistant {
      */
     _watchPlayerPrice(modal) {
         const mark = (event) => {
-            if (isPlayerPriceEdit(event, modal) || isBestPricePress(event)) this._playerPricedForms.add(modal);
+            if (!isPlayerPriceEdit(event, modal) && !isBestPricePress(event)) return;
+            this._playerPricedForms.add(modal);
+            // Read once the game has taken the key or the press
+            setTimeout(() => this._noteHeldPrice(modal), 0);
         };
-        for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
+        // Not `keydown`: a Tab through the field sets no price
+        for (const type of ['input', 'click']) modal.addEventListener(type, mark, true);
     }
 
     _onModal(modal) {
@@ -4483,16 +4575,19 @@ class BulkSellAssistant {
         // The price auto-fill has had its turn by now, so this is the last word unless the player types one. The
         // decision is read when the time comes: an insta sell that fell back to a listing has a new one
         if (text.includes('Sell Listing')) {
-            // This step's own listing form is priced from here; one the player opened for another item is theirs
-            const itemShown = this._modalItemHrid(modal);
-            if (!this.decision?.vendor && (!itemShown || itemShown === wantedHrid)) modal.dataset.mwiBulkSell = '1';
+            // This step's own listing form is priced from here; one the player opened for something else is theirs
+            const own = () => this.decision && !this.decision.vendor && !this._modalIdentityProblem(modal);
+            if (own()) modal.dataset.mwiBulkSell = '1';
             // The step's form opened again after the override: nothing is to skip in it
             if (this._overridden()) {
                 markSellSkipOverridden(modal, this.current.itemHrid, this.current.enhancementLevel || 0);
             }
             this._watchPlayerPrice(modal);
             setTimeout(() => {
-                if (opSeq === this._opSeq) this._writeListingPrice(modal);
+                if (opSeq !== this._opSeq) return;
+                // The icon that names the item can be drawn after the form is first seen
+                if (own()) modal.dataset.mwiBulkSell = '1';
+                this._writeListingPrice(modal);
             }, 200);
             this._holdListingPrice(modal);
         }
@@ -4523,6 +4618,8 @@ class BulkSellAssistant {
                     setReactInputValue(priceInput, String(price), { focus: false });
                     // Left as typed, the box shows the price while the game still sells at the old one
                     commitPriceInput(priceInput);
+                    // The game may work the quantity out again once it takes a price, so the count is put back
+                    setTimeout(() => this._restoreModalQuantity(modal, count), 0);
                 }, 150);
             }, 200);
         }
