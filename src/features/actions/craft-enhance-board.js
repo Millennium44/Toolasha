@@ -65,12 +65,14 @@ import {
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
+import { absorbablePerHour } from '../planner/market-liquidity.js';
 import { LEVEL_CHOICES, MAX_LEVEL, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import {
     buyInsteadHint,
     buyMarkFor,
     figureMarks,
     levelDetails,
+    marketLine,
     outpricedNote,
     perActionNote,
     reasonText,
@@ -1597,6 +1599,13 @@ class CraftEnhanceBoard {
             hourly !== null &&
             [...entries, ...(plain ? [plain] : [])].some((item) => hourOfWork(item.cap.uncappedPerHour) > hourly);
         const volume = volumeOf(level);
+        // Fewer a day are bought than one hour of this work makes: the hour is real work, not money to be had
+        const scarce =
+            hourly !== null &&
+            shown.profitPerUnit > 0 &&
+            volume?.known === true &&
+            absorbablePerHour(volume) * 24 < shown.unitsPerHour;
+        const marketBuysNone = volume?.known === true && !(volume.unitsPerDay > 0);
         const asked = open || index < VOLUME_ROWS;
 
         const marks = figureMarks(row, shown);
@@ -1611,7 +1620,8 @@ class CraftEnhanceBoard {
             .join('\n');
         const why = [
             best && hourly === null ? 'Loses on every item: see Profit/item.' : '',
-            outworked ? 'Best for what the market buys.' : '',
+            scarce ? `An hour of work. ${marketLine(shown, volume)}` : '',
+            outworked && !marketBuysNone ? 'Best for what the market buys.' : '',
             hourly !== null && volume && !volume.known ? 'The market limit is not known.' : '',
             !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
             hourly !== null && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
@@ -1645,7 +1655,8 @@ class CraftEnhanceBoard {
             }),
             goldFigure('hour', hourly, {
                 signed: true,
-                marked: marks.profit || Boolean(undercut),
+                muted: scarce,
+                marked: scarce || marks.profit || Boolean(undercut),
                 why: [best ? why : missing, undercut].filter(Boolean).join('\n'),
             }),
             unitFigure,
@@ -1796,9 +1807,7 @@ class CraftEnhanceBoard {
             enhanceXp: row.target.enhanceXpPerHour,
             base: row.base?.profitPerHour,
         }[key];
-        // Not held to the market: said here, since this sort is the one place such a figure is on a closed row
-        const free = key === 'base' && value > 0 && !this.volumes.get(`${row.itemHrid}:0`)?.known;
-        return `${label} ${goldText(value)}${free ? ' (sales a day not known)' : ''}`;
+        return `${label} ${goldText(value)}`;
     }
 
     /**

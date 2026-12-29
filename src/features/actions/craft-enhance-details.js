@@ -230,7 +230,7 @@ export function outpricedNote(row, level, now = Date.now()) {
         );
     }
     const counted =
-        `Counted at ${goldText(found.higherPrice)}: a +${found.higherLevel} is offered for that, so ` +
+        `Counted at ${goldText(found.higherPrice)} before tax: a +${found.higherLevel} is offered for that, so ` +
         (found.basis === 'bid'
             ? `the ${goldText(found.price)} buy order is unlikely to last.`
             : `${goldText(found.price)} is unlikely to sell.`);
@@ -321,7 +321,14 @@ export function buyMarkFor(row, volume, asked, now = Date.now()) {
     if (!quote) return { letter: 'C', sure: false, text: 'Not compared with buying it: there is no price for that.' };
     const both = `Buying it at +0 costs ${goldText(quote.price)}, crafting it ${goldText(row.base?.craftCostPerUnit)}.`;
     const hint = buyInsteadHint(row, volume, now);
-    if (!hint) return { letter: 'C', sure: true, text: both };
+    if (!hint) {
+        // Sunk, with the cost of buying every input unknown: the shown cost is a floor, so crafting was not compared
+        if (row.sunkInputs?.length && !Number.isFinite(row.boughtCraftCost)) {
+            const text = `${both} That counts the drops you hold at 0; the cost with every input bought is not known.`;
+            return { letter: 'C', sure: false, text };
+        }
+        return { letter: 'C', sure: true, text: both };
+    }
     if (hint.offer && quote.price < row.base?.craftCostPerUnit) {
         return { letter: 'B', sure: true, text: `${both} The row's figures are for crafting it.` };
     }
