@@ -2556,12 +2556,18 @@ class DecomposeHistoryViewer {
             `\u26A0\uFE0F This will permanently delete ALL decompose history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = decomposeHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
             await decomposeHistoryTracker.loadStoredSessions?.();
+            if (decomposeHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
             if (
                 decomposeHistoryTracker.storedHistoryUnreadable?.() ||
                 !(await decomposeHistoryTracker.clearHistory())
@@ -2569,6 +2575,8 @@ class DecomposeHistoryViewer {
                 alert('Decompose history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (decomposeHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];

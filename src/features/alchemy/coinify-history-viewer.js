@@ -2078,16 +2078,24 @@ class CoinifyHistoryViewer {
             `This will permanently delete ALL coinify history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = coinifyHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
             await coinifyHistoryTracker.loadStoredSessions?.();
+            if (coinifyHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
             if (coinifyHistoryTracker.storedHistoryUnreadable?.() || !(await coinifyHistoryTracker.clearHistory())) {
                 alert('Coinify history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (coinifyHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];

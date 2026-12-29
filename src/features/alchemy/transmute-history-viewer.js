@@ -2922,12 +2922,18 @@ class TransmuteHistoryViewer {
             `⚠️ This will permanently delete ALL transmute history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = transmuteHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
             await transmuteHistoryTracker.loadStoredSessions?.();
+            if (transmuteHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
             if (
                 transmuteHistoryTracker.storedHistoryUnreadable?.() ||
                 !(await transmuteHistoryTracker.clearHistory())
@@ -2935,6 +2941,8 @@ class TransmuteHistoryViewer {
                 alert('Transmute history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (transmuteHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];
