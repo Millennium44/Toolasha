@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sort a tab by alchemy profit
+
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
+
+### Tab edits no longer undo a reorder
+
+Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
+
+### Production income keeps the action before a quick reconnect
+
+An action that finished just before a quick reconnect is no longer left out of your production income.
+
 ### See who is in a Metz export before you send it
 
 The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
@@ -83,13 +95,13 @@ The Combat Sim sometimes gave a later Constellation Temple wave the easier monst
 
 Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
 
-### Sort a tab by alchemy profit
+### Alchemy history opens right away
 
-A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
+The window says when your browser's storage is slow or could not be read, and is usually already loaded when you press it.
 
-### Tab edits no longer undo a reorder
+### Alchemy history: sort totals, see when runs ended
 
-Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
+Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
 
 ### Alchemize opens the best tab
 

@@ -13,6 +13,8 @@
 # (--no-verify), so their files reach main unformatted and CI rejects the
 # push. Run from anywhere: `bash scripts/gates.sh`.
 set -euo pipefail
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/gates-lib.sh
 . scripts/gates-lib.sh

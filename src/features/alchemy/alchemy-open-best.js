@@ -3,7 +3,8 @@
  *
  * The press is told by what it does, not by the button's translated label: the game's `handleAlchemizeItem` holds
  * the pressed stack in `alchemyItemOverrideData` until a timer it sets clears it. A click on one of the game's
- * buttons in the item menu schedules a read before that timer. Toolasha's own trips click no menu button.
+ * buttons in the item menu is read as it leaves the page, right after that handler: a timer set before the game's
+ * can still run after it (83 ms against 55 ms, measured). Toolasha's own trips click no menu button.
  *
  * Navigation only: one tab click per press. Nothing is queued, started or typed. Whenever the answer is not certain
  * (a missing price, nothing loaded, the player moved on) the game's own tab stays. An action whose outputs have real
@@ -34,6 +35,7 @@ export const PANEL_WAIT_MS = 600;
 /** A click in any of these while a press is pending is the player taking over */
 const PANEL_SELECTOR = '[class*="AlchemyPanel_"], [class*="SkillActionDetail_"], [class*="ItemSelector_"]';
 const MENU_SELECTOR = '[class*="Item_actionMenu"]';
+const TILE = '[class*="Item_itemContainer"]';
 const TABS_SELECTOR = '[class*="AlchemyPanel_tabsComponentContainer"]';
 
 /**
@@ -52,15 +54,17 @@ function isGameMenuButton(target) {
 }
 
 /**
- * Whether the alchemy panel's input slot holds this item at this level.
+ * Whether the alchemy panel's input slot holds this item at this level. On a tab whose action the item cannot take
+ * there are no requirements, and only the item selector shows it.
  * @param {string} itemHrid
  * @param {number} level
  * @returns {boolean}
  */
 function panelShows(itemHrid, level) {
-    const tile = document.querySelector(
-        '[class*="SkillActionDetail_alchemyComponent"] [class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"]'
-    );
+    const panel = document.querySelector('[class*="SkillActionDetail_alchemyComponent"]');
+    const tile =
+        panel?.querySelector(`[class*="SkillActionDetail_itemRequirements"] ${TILE}`) ||
+        panel?.querySelector(`[class*="SkillActionDetail_primaryItemSelectorContainer"] ${TILE}`);
     const use = tile?.querySelector('svg use');
     const icon = (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1];
     if (!icon || `/items/${icon}` !== itemHrid) return false;
@@ -90,16 +94,21 @@ class AlchemyOpenBest {
         /** Settles the poll a cancel is about to unschedule */
         this.wake = null;
         this.clickHandler = null;
+        this.leaveHandler = null;
         this.switchHandler = null;
+        /** The press whose item is still to be read */
+        this.unread = null;
     }
 
     /** Start watching for the Alchemize press */
     initialize() {
         if (this.isInitialized || !config.getSetting(SETTING)) return;
         this.isInitialized = true;
-        // Capture phase: the read is scheduled before the game's handler runs, so it fires before the game's clear
+        // Capture phase: the button is judged before the game's handler takes its menu away
         this.clickHandler = (event) => this._onClick(event);
         document.addEventListener('click', this.clickHandler, true);
+        this.leaveHandler = () => this._readPress(this.unread);
+        window.addEventListener('click', this.leaveHandler);
         this.switchHandler = () => this._cancel();
         dataManager.on('character_switching', this.switchHandler);
     }
@@ -107,6 +116,7 @@ class AlchemyOpenBest {
     /** @private */
     _cancel() {
         this.press += 1;
+        this.unread = null;
         this.timers.clearAll();
         this.wake?.();
         this.wake = null;
@@ -122,15 +132,18 @@ class AlchemyOpenBest {
         if (!isGameMenuButton(event.target)) return;
         this._cancel();
         const press = this.press;
+        this.unread = press;
+        // For a click something on the way stopped, which never leaves the page
         this.timers.scheduleTimeout(() => this._readPress(press), 0);
     }
 
     /** @private */
     _readPress(press) {
-        if (press !== this.press) return;
+        if (press === null || press !== this.unread) return;
         const hash = getGameObject()?.state?.alchemyItemOverrideData?.itemHash;
         const { itemHrid, level } = parseItemHash(hash);
         if (!itemHrid) return;
+        this.unread = null;
         // One more turn: the game's own clear (and its move off the Current Action tab) comes first
         this.timers.scheduleTimeout(() => this._openBest(press, itemHrid, level), 0);
     }
@@ -228,6 +241,10 @@ class AlchemyOpenBest {
         if (this.clickHandler) {
             document.removeEventListener('click', this.clickHandler, true);
             this.clickHandler = null;
+        }
+        if (this.leaveHandler) {
+            window.removeEventListener('click', this.leaveHandler);
+            this.leaveHandler = null;
         }
         if (this.switchHandler) {
             dataManager.off?.('character_switching', this.switchHandler);

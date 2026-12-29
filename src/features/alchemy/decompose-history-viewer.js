@@ -38,6 +38,8 @@ import {
     breakEvenBound,
     createItemCell,
     createTotalsCell,
+    createTotalsSort,
+    totalsFigure,
     groupSessionsByInputItem,
     poolEquivalentGroups,
     renderTotalsSection,
@@ -50,6 +52,8 @@ import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-exp
 import {
     appendPreFixMarker,
     createPreFixToggle,
+    forgetIncludePreFix,
+    knownIncludePreFix,
     loadIncludePreFix,
     preFixDataNote,
     preFixLegend,
@@ -76,6 +80,7 @@ import {
     hoursByInput,
     sumHours,
     totalsProfitPerHour,
+    appendSessionSpan,
 } from './alchemy-session-hours.js';
 import { followAnchorOnScroll } from '../../utils/follow-anchor.js';
 
@@ -208,6 +213,10 @@ class DecomposeHistoryViewer {
         this.modal = null;
         this.sessions = [];
         this.filteredSessions = [];
+        /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
+        this.loadGeneration = 0;
+        /** How the totals table is sorted; kept while the window is open, never saved */
+        this.totalsSort = createTotalsSort();
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -264,6 +273,11 @@ class DecomposeHistoryViewer {
      * Disable the viewer
      */
     disable() {
+        this.loadGeneration++;
+        forgetIncludePreFix('decompose');
+        this.sessions = [];
+        this.filteredSessions = [];
+        this.totalsSort = createTotalsSort();
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -284,17 +298,32 @@ class DecomposeHistoryViewer {
     // ─── Pane ────────────────────────────────────────────────────────────────
 
     /**
+     * Read this history and its toggle into memory ahead of an open.
+     * @returns {Promise<void>}
+     */
+    async preload() {
+        await Promise.all([decomposeHistoryTracker.loadSessions(), loadIncludePreFix('decompose')]);
+    }
+
+    /**
      * Load sessions and draw this type's pane. Called by the Alchemy History window,
      * which decides when the pane is visible.
+     * @returns {Promise<false|undefined>} False when the history could not be read and nothing was drawn
      */
     async openModal() {
+        const generation = ++this.loadGeneration;
         // Copies: the tracker keeps writing to its running session, and a row redrawn after that would show
         // the new attempts beside the profit worked out for the old ones
-        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
-        this.includePreFix = await loadIncludePreFix('decompose');
-        // Torn down (character switch, feature off) while loading: drawing now would
+        const [sessions, includePreFix] = await Promise.all([
+            alchemyHistoryViewer.readSessions(decomposeHistoryTracker),
+            knownIncludePreFix('decompose') ?? loadIncludePreFix('decompose'),
+        ]);
+        // Torn down (character switch, feature off) or opened again while loading: drawing now would
         // leave a modal of the departed character's history no teardown will remove
-        if (!this.isInitialized) return;
+        if (!this.isInitialized || generation !== this.loadGeneration) return;
+        if (!sessions) return false;
+        this.sessions = sessions;
+        this.includePreFix = includePreFix;
         this.promiseView = createPromiseViewState();
         this.profitCache.clear();
         this.cachedDateRange = null;
@@ -740,6 +769,7 @@ class DecomposeHistoryViewer {
                 dateCell.textContent = formatDateTime(new Date(session.startTime));
                 appendPreFixMarker(dateCell, session, 'decompose');
                 dateCell.style.padding = '6px 10px';
+                appendSessionSpan(dateCell, session, decomposeHistoryTracker.activeSession);
                 row.appendChild(dateCell);
 
                 // Input Item
@@ -766,10 +796,7 @@ class DecomposeHistoryViewer {
                 const successCell = document.createElement('td');
                 const failures = session.totalAttempts - session.totalSuccesses;
                 successCell.textContent = `${session.totalSuccesses} (${failures} failed)`;
-                successCell.style.cssText = `
-                    padding: 6px 10px;
-                    color: ${failures > 0 ? '#fbbf24' : '#4ade80'};
-                `;
+                successCell.style.cssText = 'padding: 6px 10px;';
                 row.appendChild(successCell);
 
                 // Success Rate
@@ -897,6 +924,7 @@ class DecomposeHistoryViewer {
                     columns: columns.length,
                     nameOf: (hrid) => this.getItemName(hrid),
                     state: this.promiseView,
+                    successCell,
                 });
             });
         }
@@ -1159,6 +1187,7 @@ class DecomposeHistoryViewer {
             heading: 'Totals by Input Item',
             columns: DECOMPOSE_TOTALS_COLUMNS,
             rows,
+            sort: this.totalsSort,
             legendParts: [...DECOMPOSE_TOTALS_LEGEND, preFixLegend('decompose')],
             controls: createPreFixToggle({
                 sessions: this.filteredSessions,
@@ -1206,19 +1235,26 @@ class DecomposeHistoryViewer {
             itemCell.title = this.pooledMembershipTitle(group);
         }
         itemLine.appendChild(nameSpan);
+        itemCell.totalsSort = this.getItemName(group.pooled ? group.memberHrids[0] : group.inputItemHrid);
+        if (group.pooled) row.totalsKind = 'pooled';
         row.appendChild(itemCell);
 
-        row.appendChild(createTotalsCell(String(group.sessionCount)));
-        row.appendChild(createTotalsCell(String(group.attempts)));
-        row.appendChild(createTotalsCell(String(group.netConsumed)));
+        row.appendChild(createTotalsCell(String(group.sessionCount), { sort: group.sessionCount }));
+        row.appendChild(createTotalsCell(String(group.attempts), { sort: group.attempts }));
+        row.appendChild(createTotalsCell(String(group.netConsumed), { sort: group.netConsumed }));
 
         const successPct = group.successRate !== null ? `${(group.successRate * 100).toFixed(1)}%` : '—';
-        row.appendChild(createTotalsCell(`${group.successes} (${successPct})`));
+        row.appendChild(
+            createTotalsCell(`${group.successes} (${successPct})`, {
+                sort: group.successRate === null ? null : [group.successRate, group.successes],
+            })
+        );
 
         row.appendChild(
             createTotalsCell(
                 formatKMB(group.revenue, 1) + (group.revenueUnpriced ? '¶' : '') + (group.revenueShopValued ? '§' : ''),
                 {
+                    sort: totalsFigure(group.revenue, group.revenueUnpriced),
                     title:
                         [
                             group.revenueUnpriced
@@ -1239,6 +1275,7 @@ class DecomposeHistoryViewer {
                     (group.inputUnpriced ? '*' : '') +
                     (group.todaysPriceSessions > 0 ? TODAYS_PRICE_MARK : ''),
                 {
+                    sort: totalsFigure(group.inputCost, group.inputUnpriced),
                     title: joinTitles(
                         group.inputUnpriced
                             ? 'At least one session in this group has an unpriced input — this total is incomplete, not fully costed.'
@@ -1250,9 +1287,17 @@ class DecomposeHistoryViewer {
         );
 
         const [catalystText, catalystTitle] = formatDecomposeCatalystTotal(group);
-        row.appendChild(createTotalsCell(catalystText, { title: catalystTitle }));
+        row.appendChild(
+            createTotalsCell(catalystText, {
+                title: catalystTitle,
+                sort: totalsFigure(
+                    group.catalystCost,
+                    group.catalystUnpricedSessions > 0 || group.catalystUnrecordedSessions > 0
+                ),
+            })
+        );
 
-        row.appendChild(createTotalsCell(formatKMB(group.coinCost, 1)));
+        row.appendChild(createTotalsCell(formatKMB(group.coinCost, 1), { sort: group.coinCost }));
         // Net and Break-even both derive from revenue, so an unpriced output
         // poisons them the same way it poisons revenue itself — carrying the
         // ¶ mark through here is what keeps a genuinely bad Net (a real loss)
@@ -1262,6 +1307,7 @@ class DecomposeHistoryViewer {
             createTotalsCell(
                 formatKMB(group.net, 1) + (group.revenueUnpriced ? '¶' : '') + (group.revenueShopValued ? '§' : ''),
                 {
+                    sort: totalsFigure(group.net, group.revenueUnpriced),
                     color: group.net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
                     bold: true,
                     title: group.revenueUnpriced
@@ -1281,6 +1327,10 @@ class DecomposeHistoryViewer {
                     (group.revenueUnpriced ? '¶' : '') +
                     (group.revenueShopValued ? '§' : ''),
                 {
+                    sort:
+                        bound.noBound || group.breakEvenInputValue === null
+                            ? null
+                            : totalsFigure(group.breakEvenInputValue, group.revenueUnpriced),
                     title:
                         [
                             bound.title,
@@ -1298,7 +1348,7 @@ class DecomposeHistoryViewer {
             ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
             : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours, { shopMark: '§' });
-        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
 
         return row;
     }
@@ -1368,6 +1418,7 @@ class DecomposeHistoryViewer {
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
 
         const itemCell = document.createElement('td');
         itemCell.textContent = 'All items';
@@ -1481,7 +1532,8 @@ class DecomposeHistoryViewer {
         controls.appendChild(stats);
 
         const rightGroup = document.createElement('div');
-        rightGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+        rightGroup.style.cssText =
+            'display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
 
         // Clear All Filters button (only when filters active)
         if (this.hasAnyFilter()) {
@@ -1517,18 +1569,18 @@ class DecomposeHistoryViewer {
         importBtn.addEventListener('click', () => this.triggerImportBackup());
         rightGroup.appendChild(importBtn);
 
-        // Clear History button
+        // Clear History button: plain, and on its own at the far end, apart from the buttons that keep the history
         const clearBtn = document.createElement('button');
         clearBtn.textContent = 'Clear History';
-        // Red stays: this one throws the history away
-        clearBtn.style.cssText = `
-            padding: 6px 12px; background: #dc2626; color: white;
-            border: none; border-radius: 4px; cursor: pointer;
-        `;
+        styleGameButton(clearBtn, 'quiet', true);
         clearBtn.addEventListener('click', () => this.clearHistory());
-        rightGroup.appendChild(clearBtn);
 
-        controls.appendChild(rightGroup);
+        // Right-hand side: the other buttons where they were, Clear History beyond them; both wrap on a phone
+        const endGroup = document.createElement('div');
+        endGroup.style.cssText =
+            'display: flex; gap: 8px 24px; margin-left: auto; align-items: center; flex-wrap: wrap; justify-content: flex-end;';
+        endGroup.append(rightGroup, clearBtn);
+        controls.appendChild(endGroup);
     }
 
     /**
@@ -1610,6 +1662,9 @@ class DecomposeHistoryViewer {
 
             container.appendChild(el);
         });
+
+        // With no filter on, the row takes no height
+        container.style.display = badges.length > 0 ? 'flex' : 'none';
     }
 
     /**
@@ -2159,12 +2214,16 @@ class DecomposeHistoryViewer {
         try {
             // Name what is deleted, never what is kept: the tracker removes only these ids from the
             // list as it stands, so a session saved or pulled while the modal was open is not erased
-            const fresh = await decomposeHistoryTracker.loadSessions();
+            const fresh = await alchemyHistoryViewer.readSessions(decomposeHistoryTracker);
+            if (!fresh) {
+                alert('Your history could not be read, so nothing was deleted. Try again.');
+                return;
+            }
             const row = fresh.find((s) => s.id === sessionId);
             const ids = row ? [row.id, ...(row.mergedFrom || [])] : [sessionId];
             await decomposeHistoryTracker.deleteSessions(ids);
             dropMatchedSales(this.promiseView);
-            this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
+            this.sessions = (await alchemyHistoryViewer.readSessions(decomposeHistoryTracker)) ?? this.sessions;
             this.profitCache.clear();
         } catch (error) {
             console.error('[DecomposeHistoryViewer] Failed to delete session:', error);
@@ -2317,6 +2376,11 @@ class DecomposeHistoryViewer {
     async exportBackup() {
         const characterId = dataManager.getCurrentCharacterId();
         const stored = await decomposeHistoryTracker.loadStoredSessions();
+        // An unread history is an empty list here, and a backup of it would look like a good one
+        if (decomposeHistoryTracker.storedHistoryUnreadable?.()) {
+            alert('Your history could not be read, so no backup was made. Try again.');
+            return;
+        }
         const envelope = buildAlchemyBackupEnvelope({ kind: 'decompose', characterId, sessions: stored });
         const date = new Date().toISOString().slice(0, 10);
         downloadFile(
@@ -2467,7 +2531,7 @@ class DecomposeHistoryViewer {
             return;
         }
 
-        this.sessions = structuredClone(await decomposeHistoryTracker.loadSessions());
+        this.sessions = (await alchemyHistoryViewer.readSessions(decomposeHistoryTracker)) ?? this.sessions;
         this.cachedDateRange = null;
         this.profitCache.clear();
         this.applyFilters();
@@ -2492,15 +2556,27 @@ class DecomposeHistoryViewer {
             `\u26A0\uFE0F This will permanently delete ALL decompose history (${this.sessions.length} sessions).\nThis cannot be undone.\n\nAre you sure?`
         );
         if (!confirmed) return;
+        // Whose history was confirmed: the read below is awaited, and `clearHistory` takes the character of its call
+        const scope = decomposeHistoryTracker.getCharacterScope?.();
 
         try {
             // A clear that could not list the store deleted nothing, and the
             // sessions are still on disk — emptying the table and saying
             // "cleared" would be a lie the next reload exposes.
-            if (!(await decomposeHistoryTracker.clearHistory())) {
+            await decomposeHistoryTracker.loadStoredSessions?.();
+            if (decomposeHistoryTracker.getCharacterScope?.() !== scope) {
+                alert('The active character changed. Nothing was deleted.');
+                return;
+            }
+            if (
+                decomposeHistoryTracker.storedHistoryUnreadable?.() ||
+                !(await decomposeHistoryTracker.clearHistory())
+            ) {
                 alert('Decompose history could NOT be cleared — storage could not be read. Nothing was deleted.');
                 return;
             }
+            // Switched while the delete ran: the table on screen is no longer the one that was cleared
+            if (decomposeHistoryTracker.getCharacterScope?.() !== scope) return;
             dropMatchedSales(this.promiseView);
             this.sessions = [];
             this.filteredSessions = [];
