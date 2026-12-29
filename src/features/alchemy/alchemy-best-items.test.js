@@ -3681,6 +3681,21 @@ describe('the Include retransmuting box', () => {
             expect(reload).toHaveBeenCalledTimes(2);
         });
 
+        test("a buy offer for any item of the token's shop re-ranks a table that sells tokens", () => {
+            bestItems.rankingReads = {};
+            game.initClientData = { labyrinthShopItemDetailMap: { other: { itemHrid: '/items/shop_other' } } };
+            moved('/items/shop_other:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).not.toHaveBeenCalled();
+            const base = bestItems.cachedRankings.transmute[0];
+            const shopValuedOutputs = [{ itemHrid: '/items/token', sourceItemHrid: '/items/shop_source' }];
+            bestItems.cachedRankings.transmute[0] = { ...base, profitData: { ...base.profitData, shopValuedOutputs } };
+            moved('/items/shop_other:0');
+            vi.advanceTimersByTime(1000);
+            expect(reload).toHaveBeenCalledTimes(1);
+            game.initClientData = null;
+        });
+
         test('a quote for an item left out of the ranking for want of its own price re-ranks a plain table', () => {
             // The last ranking dropped it: the calculator had no price for the item itself
             bestItems.unpricedEligible = { transmute: new Set(['/items/unquoted_input']) };

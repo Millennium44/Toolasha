@@ -248,6 +248,19 @@ describe('Best Items', () => {
         expect(names().at(-1)).toBe('Rich');
     });
 
+    test('a loss with buyers stands under a profit without them, in the ranking and in a profit column', async () => {
+        world.book[SOUND].ask = 100_000;
+        await open();
+        expect(names()).toEqual(['Small', 'Rich', 'Sound']);
+        expect(note('Sound')).toBeNull();
+        expect(cells('Sound')[4].textContent).toMatch(/^-/);
+        // Lowest first
+        header('Profit/hr').click();
+        expect(names()).toEqual(['Sound', 'Small', 'Rich']);
+        header('Profit/hr').click();
+        expect(names()).toEqual(['Small', 'Rich', 'Sound']);
+    });
+
     test('the XP sort ranks by XP; only rows that tie on it are told apart by profit', async () => {
         world.items[RICH].itemLevel = 20;
         await open();

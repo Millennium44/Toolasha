@@ -175,6 +175,23 @@ describe('USE IT', () => {
         expect(useIt(CHEAP, ['transmute', 'decompose']).actions[0].actionType).toBe('transmute');
     });
 
+    test('an action that loses comes last, with buyers or without', () => {
+        items[CHEAP].alchemyDetail.decomposeItems = [{ itemHrid: GEM, count: 1 }];
+        items[CHEAP].alchemyDetail.transmuteDropTable = [drop(DUST, 1)];
+        // Gem has buyers, but selling it no longer pays for the copy
+        world.asks[GEM] = 2000;
+        world.bids[GEM] = 1900;
+        const { actions } = useIt(CHEAP, ['decompose', 'transmute']);
+        expect(actions.map(({ actionType, market }) => [actionType, market.backed])).toEqual([
+            ['transmute', false],
+            ['decompose', true],
+        ]);
+        expect(actions[1].market.netPerHour).toBeLessThan(0);
+        // No rule, nothing moved
+        const plain = useIt(CHEAP, ['decompose', 'transmute'], { buyers: null }).actions;
+        expect(plain.map((action) => action.actionType)).toEqual(['decompose', 'transmute']);
+    });
+
     describe('an output on auto', () => {
         const dust = (extra) => useIt(CHEAP, ['transmute'], extra).actions[0].choices;
         const line = (figure) => figure.lines.find((entry) => entry.itemHrid === DUST);
@@ -206,6 +223,17 @@ describe('USE IT', () => {
             world.books[DUST].hours = 0;
             expect(line(dust()).retransmuted).toBe(true);
             expect(dust().backed).toBe(true);
+        });
+
+        test('retransmuted, it needs buyers for what the retransmute sells', () => {
+            const sells = [{ itemHrid: GEM, unitsPerHour: 10, sellValue: 8100 }];
+            world.books[DUST] = { sell: 81_000, retransmute: 82_000, hours: 0, partial: false, sells };
+            // Gem lists at 9,000 and is bid at 8,000
+            expect(line(dust()).retransmuted).toBe(true);
+            expect(dust()).toMatchObject({ backed: true, buyersPay: 80_000 });
+            world.bids[GEM] = 1000;
+            expect(dust()).toMatchObject({ backed: false, buyersPay: 10_000 });
+            expect(dust().netPerAction).toBe(dust({ buyers: null }).netPerAction);
         });
 
         test("the player's own Sell stands, and is marked", () => {

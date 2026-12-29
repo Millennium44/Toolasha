@@ -10,6 +10,7 @@ const world = vi.hoisted(() => ({
     gameMode: 'standard',
     items: {},
     crates: {},
+    shop: {},
     reads: 0,
     custom: {},
     loaded: true,
@@ -27,7 +28,11 @@ vi.mock('../features/settings/custom-price-overrides.js', async (importOriginal)
 }));
 vi.mock('../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => ({ itemDetailMap: world.items, openableLootDropMap: world.crates }),
+        getInitClientData: () => ({
+            itemDetailMap: world.items,
+            openableLootDropMap: world.crates,
+            labyrinthShopItemDetailMap: world.shop,
+        }),
         getItemDetails: (hrid) => world.items[hrid] ?? null,
         getCurrentCharacterGameMode: () => world.gameMode,
     },
@@ -76,6 +81,7 @@ beforeEach(() => {
     world.gameMode = 'standard';
     world.book = { [A]: { ask: 1000, bid: 100 }, [B]: { ask: 1000, bid: 900 } };
     world.crates = {};
+    world.shop = {};
     world.items = { [IN]: { name: 'In' }, [A]: { name: 'A' }, [B]: { name: 'B' } };
     world.reads = 0;
     world.custom = {};
@@ -148,13 +154,20 @@ describe('what a calculator result sells', () => {
         expect(resultBacking({ ...run, assumedCapes: [] }, saleBuyers()).backed).toBe(false);
     });
 
-    test("a shop's value needs a buyer for what the shop gives", () => {
+    test("a token's buyers are the best offer a token across its shop, not the offer for its best listing", () => {
+        const sold = (itemHrid, count, outputCount) => ({ itemHrid, outputCount, cost: { count } });
+        // Worth 50 a token through A, which lists for 1,000; nobody bids near that
+        world.shop = { a: sold(A, 20) };
         const run = result('decompose', [drop('/items/token', 100, { price: 50, isShopValued: true })], {
-            shopValuedOutputs: [{ itemHrid: '/items/token', valuePerUnit: 50, sourceItemHrid: B }],
+            shopValuedOutputs: [{ itemHrid: '/items/token', valuePerUnit: 50, sourceItemHrid: A }],
         });
-        expect(resultBacking(run, saleBuyers()).backed).toBe(true);
-        run.shopValuedOutputs[0].sourceItemHrid = A;
-        expect(resultBacking(run, saleBuyers()).backed).toBe(false);
+        expect(resultBacking(run, saleBuyers())).toEqual({ backed: false, buyersPay: 2.5 });
+        // B lists for 45 a token and somebody pays 40.5 a token for it
+        world.shop.b = sold(B, 40, 2);
+        world.book[B] = { ask: 900, bid: 810 };
+        expect(resultBacking(run, saleBuyers())).toEqual({ backed: true, buyersPay: 20.25 });
+        world.shop = {};
+        expect(resultBacking(run, saleBuyers())).toEqual({ backed: false, buyersPay: 0 });
     });
 
     test('prices not loaded yet say nothing about buyers', () => {
@@ -246,7 +259,7 @@ describe('what a calculator result sells', () => {
 describe('a list of outputs with choices', () => {
     const judge = (...lines) => linesBacking(lines, saleBuyers(), 1);
 
-    test('a kept or retransmuted output and the item wanted are not sold, and count in full', () => {
+    test('a kept output, a retransmuted one with no sales known and the item wanted count in full', () => {
         expect(judge({ itemHrid: A, units: 1, role: 'output' }).backed).toBe(false);
         for (const how of [{ kept: true }, { retransmuted: true }, { role: 'target' }]) {
             expect(judge({ itemHrid: A, units: 1, role: 'output', value: 1000, ...how })).toEqual({
@@ -258,6 +271,23 @@ describe('a list of outputs with choices', () => {
         const sold = { itemHrid: A, units: 1, role: 'output' };
         expect(judge({ itemHrid: B, units: 1, kept: true, value: 5000 }, sold).backed).toBe(true);
         expect(judge({ itemHrid: B, units: 1, kept: true, value: 1000 }, sold).backed).toBe(false);
+    });
+
+    test('a retransmuted output is judged by what its copies end up sold as', () => {
+        // One copy becomes half an A, listed at 1,000, half a B and a coin or two
+        const sells = [
+            { itemHrid: A, unitsPerHour: 0.5, sellValue: 960 },
+            { itemHrid: B, unitsPerHour: 0.5, sellValue: 960 },
+        ];
+        const line = { itemHrid: '/items/c', units: 2, role: 'output', value: 1500, retransmuted: true, sells };
+        // 100 and 900 for 1,000 each
+        expect(judge(line)).toEqual({ backed: false, buyersPay: 1000 });
+        expect(judge({ ...line, role: 'self', kept: false }).backed).toBe(false);
+        expect(linesShortfall([line], saleBuyers())).toBeCloseTo(960 - 96 + (960 - 864), 6);
+        world.book[A].bid = 500;
+        expect(judge(line)).toEqual({ backed: true, buyersPay: 1400 });
+        // Nothing of it is sold in the end
+        expect(judge({ ...line, sells: [] })).toEqual({ backed: true, buyersPay: 0 });
     });
 
     test('the shortfall is what the sold lines would lose at the buy offers', () => {

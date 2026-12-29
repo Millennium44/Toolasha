@@ -100,7 +100,14 @@ import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel, KEEPLIST_NARROW_CSS } from './alchemy-best-items-keeplist.js';
 import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
-import { BUYERS_TITLE, buyersText, linesBacking, resultBacking, saleBuyers } from '../../utils/alchemy-buyers.js';
+import {
+    BUYERS_TITLE,
+    buyersText,
+    linesBacking,
+    resaleLines,
+    resultBacking,
+    saleBuyers,
+} from '../../utils/alchemy-buyers.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -282,6 +289,13 @@ const CAP_CHUNK_ROWS = 10;
 const REPRICE_DEBOUNCE_MS = 1000;
 
 const CHAIN_MODES = new Set(['decomposeChainPerHour', 'chainOwnStock']);
+
+/**
+ * A row's place before its profit decides: a profit somebody would pay, one nobody would, a loss.
+ * @param {{profitPerHour: number, backed?: boolean}} row
+ * @returns {number} Lower first
+ */
+const profitTier = (row) => (row.profitPerHour < 0 ? 2 : Number(row.backed === false));
 
 /**
  * Look up a stored sort mode, falling back to profit for anything unknown.
@@ -512,6 +526,7 @@ class AlchemyBestItems {
         const rows = this.cachedRankings[this.currentType];
         if (!rows) return true;
         const priced = new Set();
+        let tokenShop = false;
         for (const row of rows) {
             priced.add(row.itemHrid);
             const data = row.profitData;
@@ -527,6 +542,12 @@ class AlchemyBestItems {
             for (const shop of data.shopValuedOutputs || []) {
                 if (shop?.sourceItemHrid) priced.add(shop.sourceItemHrid);
             }
+            // Which shop item a token is worth most through, listed or to buyers, can be any of them
+            if (data.shopValuedOutputs?.length) tokenShop = true;
+        }
+        if (tokenShop) {
+            const shop = dataManager.getInitClientData?.()?.labyrinthShopItemDetailMap;
+            for (const { itemHrid } of Object.values(shop || {})) priced.add(itemHrid);
         }
         // What the ranking itself read, beyond the rows' lists: a catalyst or tea it priced and rejected
         const reads = this.rankingReads?.[this.currentType];
@@ -976,13 +997,11 @@ class AlchemyBestItems {
                     // The units are over the first attempts' hour and the extra attempts' time together
                     const actions = row.profitData.actionsPerHour / (1 + plan.extraHours);
                     const bulk = row.profitData.requirementCosts?.[0]?.count || 1;
-                    const lines = sells.map(({ itemHrid, unitsPerHour }) => {
+                    const lines = resaleLines(sells, 1, (itemHrid) => {
                         const bonus = row.profitData.dropRevenues.find(
                             (drop) => drop.itemHrid === itemHrid && (drop.isRare || drop.isEssence)
                         );
                         return {
-                            itemHrid,
-                            units: unitsPerHour,
                             isRare: bonus?.isRare,
                             // What the plan credits a copy with, a usual price where nobody lists it
                             credited: bonus ? bonus.price : (buyers.creditOf(itemHrid) ?? 0),
@@ -2219,20 +2238,23 @@ class AlchemyBestItems {
 
     /**
      * The rows in the clicked column's order. Rows that tie keep the sort mode's order. In a profit column the rows
-     * without real buyers stay under those with them, whichever way it is sorted.
+     * without real buyers stay under those with them, whichever way it is sorted, and highest first the losses go
+     * under both.
      * @param {Array<Object>} rows - Rows in the sort mode's order
      * @param {{column: string, descending: boolean}} columnSort
      * @returns {Array<Object>}
      */
     orderByColumn(rows, { column, descending }) {
         const byProfit = column === 'Profit/hr' || column === 'Profit/action';
-        const keyed = rows.map((item) => ({
-            item,
-            value: this.columnValue(column, item),
-            asked: byProfit && this.buyersNote(item) ? 1 : 0,
-        }));
+        const keyed = rows.map((item) => {
+            const value = this.columnValue(column, item);
+            const asked = byProfit && Boolean(this.buyersNote(item));
+            // No figure goes last, after the losses
+            const lost = byProfit && descending && (value === null || value < 0);
+            return { item, value, tier: lost ? 2 : Number(asked) };
+        });
         keyed.sort((a, b) => {
-            if (a.asked !== b.asked) return a.asked - b.asked;
+            if (a.tier !== b.tier) return a.tier - b.tier;
             if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
             const order = typeof a.value === 'string' ? a.value.localeCompare(b.value) : a.value - b.value;
             return descending ? -order : order;
@@ -3074,9 +3096,7 @@ class AlchemyBestItems {
         }
 
         // Sort — secondary sort is the other metric when primary values tie
-        const byProfit = (a, b) =>
-            // A profit nobody would pay ranks under every one somebody would
-            (a.backed === false) - (b.backed === false) || b.profitPerHour - a.profitPerHour;
+        const byProfit = (a, b) => profitTier(a) - profitTier(b) || b.profitPerHour - a.profitPerHour;
         const sorted = [...filtered].sort((a, b) => {
             if (chainMode) {
                 // An unpriced chain has no figure and sorts last

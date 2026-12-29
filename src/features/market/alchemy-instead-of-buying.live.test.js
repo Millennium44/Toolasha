@@ -158,13 +158,16 @@ describe('the cache follows the market', () => {
     });
 
     test('teardown unsubscribes, and the next lookup subscribes again', () => {
+        // The price-map module's own listener, there from its import on
+        const others = (world.dataListeners.get('market_item_values_updated') ?? []).length;
         liveAlternatives(ESSENCE, new Set());
+        expect(world.dataListeners.get('market_item_values_updated')).toHaveLength(others + 1);
         stopInsteadListeners();
         expect(world.listeners).toHaveLength(0);
-        expect(world.dataListeners.get('market_item_values_updated') ?? []).toHaveLength(0);
+        expect(world.dataListeners.get('market_item_values_updated') ?? []).toHaveLength(others);
         liveAlternatives(ESSENCE, new Set());
         expect(world.listeners).toHaveLength(1);
-        expect(world.dataListeners.get('market_item_values_updated')).toHaveLength(1);
+        expect(world.dataListeners.get('market_item_values_updated')).toHaveLength(others + 1);
         stopInsteadListeners();
     });
 });

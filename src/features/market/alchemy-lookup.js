@@ -95,6 +95,7 @@ export function mergeLines(lines, actions) {
             priced: false,
         };
         if (line.retransmuted) entry.retransmuted = true;
+        if (line.sells) entry.sells = line.sells;
         if (line.retransmutable) entry.retransmutable = true;
         entry.qty += line.units * actions;
         if (line.value === null || line.value === undefined) {
@@ -187,7 +188,7 @@ function modePricing(modeOf, goldPerHour = 0) {
                 mode === 'retransmute' ||
                 mode.startsWith(RETRANSMUTE_ELSE) ||
                 (mode === 'auto' && book.retransmute > book.sell);
-            return { value: book.retransmute, hours: book.hours, partial: book.partial, chosen };
+            return { value: book.retransmute, hours: book.hours, partial: book.partial, sells: book.sells, chosen };
         },
     };
     return pricing;
@@ -382,7 +383,8 @@ function bestRun(candidates, evaluate) {
  * hour; `belowGoldRate` when the choices figure earns less per hour than the gold rate. Retransmuting can beat selling
  * at the gold rate and still lower the hour where the action itself pays more, so the outputs on `auto` are all sold
  * when that earns more an hour.
- * Each figure says whether what it sells has real buyers (`backed`, `buyersPay`); actions without them come last.
+ * Each figure says whether what it sells has real buyers (`backed`, `buyersPay`); actions without them come
+ * after those with, and where any has none, those that lose come last.
  * With `supplyOf`, each figure carries `supply` when the item cannot be had as fast as an hour of the clock uses it, or
  * the market takes the outputs more slowly ({@link boundAlchemyHour}, as the item tooltip has it): a positive
  * `netPerHour` is cut to that pace, and is null for a rarely sold one. That cut comes before the choice above.
@@ -569,8 +571,12 @@ export function computeUseIt(itemHrid, deps) {
             ),
         });
     }
-    const unbacked = ({ choices, market }) => (choices ?? market)?.backed === false;
-    actions.sort((a, b) => unbacked(a) - unbacked(b));
+    const figureOf = ({ choices, market }) => choices ?? market;
+    const unbacked = (action) => figureOf(action)?.backed === false;
+    // A loss with buyers is no better than a profit without them
+    const loses = (action) => (figureOf(action)?.netPerHour ?? figureOf(action)?.netPerAction ?? 0) < 0;
+    const place = (action) => (loses(action) ? 2 : Number(unbacked(action)));
+    if (actions.some(unbacked)) actions.sort((a, b) => place(a) - place(b));
     return { itemAsk, itemSell, held, ownBasis, actions };
 }
 

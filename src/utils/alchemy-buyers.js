@@ -7,7 +7,8 @@
  * Items, the Lookup, the Queue alchemy walk, a tab sorted by alchemy profit, Alchemize and the Alchemy panel.
  *
  * Only what is sold is judged. Coins, kept outputs, untradable capes and the item a route is for need no buyer and
- * count in full on both sides; a returned copy of the input is no output. An output with no sell offer counts at
+ * count in full on both sides; a returned copy of the input is no output. A retransmuted output is judged by what its
+ * copies end up sold as. An output with no sell offer counts at
  * whatever the figure credits it with: the calculator credits a usual value, so that needs a buyer too, and the Lookup
  * credits nothing. The dots and tooltip lines ({@link alchemyBacking}) credit nothing either and leave it out of both.
  *
@@ -30,6 +31,7 @@ import {
     selfUseTransmuteHeld,
     untaxedContainerValue,
 } from './self-use-alchemy.js';
+import { labyrinthTokenValueDetail } from './token-valuation.js';
 
 const COIN_HRID = '/items/coin';
 const COWBELL_HRID = '/items/cowbell';
@@ -76,7 +78,8 @@ export function realPrice(hrid, side, enhancementLevel = 0) {
  * on the board. Each price is read once per object.
  * @returns {{listed: Object, offered: Object, unitOf: Function, creditedUnitOf: Function}|null} Null when the pricing
  *   mode already sells into buy offers. `unitOf(hrid, level)` is one sold copy on both sides, by its listing (nothing
- *   without one); `creditedUnitOf(hrid, level, credited, opened)` by what the figure credits it with
+ *   without one); `creditedUnitOf(hrid, level, credited, opened)` by what the figure credits it with; `tokenBid()`
+ *   is what one Labyrinth Token brings through the shop item somebody pays most for, per token
  */
 export function makeBuyerPricing() {
     if (getPricingMode('profit', 'sell') === 'bid') return null;
@@ -124,7 +127,11 @@ export function makeBuyerPricing() {
         const contents = opened && credited > 0 ? (credit.sellContainerValue(hrid)?.value ?? null) : null;
         return { listed: contents ?? (credited > 0 ? credited : 0), offered: bidFor(hrid, level) };
     };
-    return { ...sides, unitOf, creditedUnitOf, bidOf: bids, creditOf: credit.sellOf };
+    const tokenBid = once(() => {
+        const shop = dataManager.getInitClientData?.()?.labyrinthShopItemDetailMap;
+        return labyrinthTokenValueDetail(shop, bids)?.value ?? 0;
+    });
+    return { ...sides, unitOf, creditedUnitOf, bidOf: bids, creditOf: credit.sellOf, tokenBid };
 }
 
 /**
@@ -191,10 +198,32 @@ export function alchemyBacking(actionType, result, details, buyers) {
 }
 
 /**
+ * What retransmuted copies end up sold as, as lines {@link linesBacking} reads.
+ * @param {Array<{itemHrid: string, unitsPerHour: number, sellValue?: number|null}>} sells - What the retransmute sells
+ *   (`retransmute-value.js`): `sellValue` is one copy's price after tax
+ * @param {number} [copies=1] - The copies `unitsPerHour` is for one of
+ * @param {(itemHrid: string) => Object} [more] - Further fields of an item's line
+ * @returns {Array<Object>}
+ */
+export function resaleLines(sells, copies = 1, more = () => ({})) {
+    return sells.map(({ itemHrid, unitsPerHour, sellValue }) => {
+        const units = copies * unitsPerHour;
+        return { itemHrid, units, value: units * (sellValue || 0), ...more(itemHrid) };
+    });
+}
+
+/** The lines with each retransmuted output replaced by what it ends up sold as, where that is known */
+const asSold = (lines) =>
+    (lines || []).flatMap((line) =>
+        line?.retransmuted && line.sells && line.units > 0 ? resaleLines(line.sells, line.units) : [line]
+    );
+
+/**
  * {@link alchemyBacking} for a list of output lines, some of which may be kept, ignored or transmuted again.
- * @param {Array<Object>} lines - `{itemHrid, units, role, enhancementLevel, kept, ignored, retransmuted, value,
+ * @param {Array<Object>} lines - `{itemHrid, units, role, enhancementLevel, kept, ignored, retransmuted, sells, value,
  *   credited}` as `alchemyRunValue` lists them. `role` is `target`, `self`, `coin` or `output` (the default);
- *   `credited` is one copy's price before tax where the figure counts something else than a listing
+ *   `credited` is one copy's price before tax where the figure counts something else than a listing; `sells` is what
+ *   one retransmuted copy ends up sold as, and without it that output counts in full
  * @param {Object|null} buyers - From {@link saleBuyers}
  * @param {number} [inputUnits=1] - The input copies the lines come from
  * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is per input unit, sales and coins only. Backed,
@@ -204,7 +233,7 @@ export function linesBacking(lines, buyers, inputUnits = 1) {
     if (!buyers) return NO_RULE;
     try {
         const sums = { listed: 0, offered: 0, unsold: 0 };
-        for (const line of lines || []) {
+        for (const line of asSold(lines)) {
             if (!counts(line)) continue;
             if (isSold(line)) addSale(sums, buyers, line, line.units, line.credited);
             else sums.unsold += Math.max(0, Number(line.value) || 0);
@@ -226,7 +255,7 @@ export function linesShortfall(lines, buyers) {
     if (!buyers) return null;
     try {
         let short = 0;
-        for (const line of lines || []) {
+        for (const line of asSold(lines)) {
             if (!counts(line) || !isSold(line)) continue;
             // Sold straight to buyers, an output with no listing brings its buy offer
             const unit = unitFor(buyers, line, line.credited ?? 0);
@@ -248,20 +277,16 @@ const isSold = (line) => line.role !== 'target' && !line.kept && !line.retransmu
  * @param {Object} buyers
  * @param {{itemHrid: string, enhancementLevel?: number, isRare?: boolean, isEssence?: boolean}} sold
  * @param {number|null} [credited] - What the figure credits a copy with; without it, its listing
- * @param {Object|null} [source] - What the value stands on when it is no price: `{sourceItemHrid}` for a shop's, or
- *   `{assumedCape}` for an untradable cape's, which is never sold and needs no buyer
+ * @param {Object|null} [source] - What the value stands on when it is no price: `{sourceItemHrid}` for a Labyrinth
+ *   Token's, or `{assumedCape}` for an untradable cape's, which is never sold and needs no buyer
  * @returns {{listed: number, offered: number, unsold?: boolean}}
  */
 function unitFor(buyers, sold, credited, source = null) {
     if (source?.assumedCape) return { listed: credited, offered: credited, unsold: true };
     if (sold.itemHrid === COIN_HRID) return COIN_UNIT;
     if (typeof credited !== 'number') return buyers.unitOf(sold.itemHrid, sold.enhancementLevel);
-    if (source) {
-        // A token is worth what the best thing it buys sells for, so that thing needs the buyer
-        const price = buyers.creditOf(source.sourceItemHrid);
-        const share = price > 0 ? Math.min(1, (buyers.bidOf(source.sourceItemHrid) ?? 0) / price) : 0;
-        return { listed: credited, offered: credited * share };
-    }
+    // A token buys any item of its shop, so its buyers are those of whichever one brings the most a token
+    if (source) return { listed: credited, offered: buyers.tokenBid() };
     return buyers.creditedUnitOf(sold.itemHrid, sold.enhancementLevel, credited, sold.isRare || sold.isEssence);
 }
 
