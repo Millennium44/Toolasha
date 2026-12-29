@@ -190,7 +190,7 @@ vi.mock('./marketplace-shortcuts.js', () => {
 });
 
 const { default: bulkSell } = await import('./bulk-sell-assistant.js');
-const { default: sellChoices, mergeSellChoiceRecords, MAX_DELETIONS } = await import('./bulk-sell-choices.js');
+const { default: sellChoices, mergeSellChoiceRecords } = await import('./bulk-sell-choices.js');
 
 world.current = () => bulkSell.current;
 world.onModal = (modal) => world.observers.get('BulkSellAssistant')?.(modal);
@@ -485,10 +485,10 @@ describe('the page API names the character', () => {
         expect(store.writes).toBe(0);
     });
 
-    test('more than the deletions bound of autos neither wipes the choices set with them nor is counted', async () => {
+    test('a thousand autos neither wipe the choices set with them nor is counted', async () => {
         store.data.set(KEY, record({ [MILK]: chosen('list', 5) }));
-        for (let i = 0; i <= MAX_DELETIONS; i++) game.details[`/items/x${i}`] = { isTradable: true };
-        const autos = Array.from({ length: MAX_DELETIONS + 1 }, (_, i) => ({
+        for (let i = 0; i <= 1000; i++) game.details[`/items/x${i}`] = { isTradable: true };
+        const autos = Array.from({ length: 1001 }, (_, i) => ({
             itemHrid: `/items/x${i}`,
             enhancementLevel: 0,
             choice: 'auto',
@@ -502,11 +502,13 @@ describe('the page API names the character', () => {
         expect(store.data.get(KEY).clearedAt).toBeUndefined();
     });
 
-    test('folding deletions never reaches the stamp of a live choice', () => {
-        const items = { [CHEESE]: chosen('now', 10) };
-        for (let i = 0; i <= MAX_DELETIONS; i++) items[`/items/x${i}`] = chosen(null, 100 + i);
+    test('any number of deletions leaves an unsynced older choice of another item alone', () => {
+        const items = {};
+        for (let i = 0; i <= 1000; i++) items[`/items/x${i}`] = chosen(null, 2000 + i);
         const merged = mergeSellChoiceRecords(record(items), record({}));
-        expect(merged.items[CHEESE]).toEqual(chosen('now', 10));
+        expect(merged.clearedAt).toBeUndefined();
+        const synced = mergeSellChoiceRecords(merged, record({ [CHEESE]: chosen('list', 1000) }));
+        expect(synced.items[CHEESE]).toEqual(chosen('list', 1000));
     });
 });
 

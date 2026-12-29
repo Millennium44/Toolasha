@@ -161,7 +161,7 @@ vi.mock('./marketplace-shortcuts.js', () => {
 });
 
 const { default: bulkSell } = await import('./bulk-sell-assistant.js');
-const { default: sellChoices, mergeSellChoiceRecords, MAX_DELETIONS } = await import('./bulk-sell-choices.js');
+const { default: sellChoices, mergeSellChoiceRecords } = await import('./bulk-sell-choices.js');
 const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 
 world.current = () => bulkSell.current;
@@ -853,14 +853,13 @@ describe('the sync merge', () => {
         expect(Object.keys(items)).toEqual([MILK]);
     });
 
-    test('old deletions fold into the floor, and a removed Now still cannot return', () => {
+    test('deletions are all kept, so a removed Now cannot return', () => {
         const many = {};
-        for (let i = 0; i <= MAX_DELETIONS; i++) many[`/items/x${i}`] = chosen(null, 1000 + i);
+        for (let i = 0; i <= 1000; i++) many[`/items/x${i}`] = chosen(null, 1000 + i);
         const merged = mergeSellChoiceRecords(record(many), record({}));
-        expect(Object.keys(merged.items)).toHaveLength(MAX_DELETIONS);
-        expect(merged.clearedAt).toBe(1000);
+        expect(Object.keys(merged.items)).toHaveLength(1001);
         const back = mergeSellChoiceRecords(merged, record({ '/items/x0': chosen('now', 500) }));
-        expect(back.items['/items/x0']).toBeUndefined();
+        expect(back.items['/items/x0']).toEqual(chosen(null, 1000));
     });
 
     test('garbage never replaces a record, and a newer one is kept', () => {

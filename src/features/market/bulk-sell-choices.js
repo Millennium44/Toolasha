@@ -8,9 +8,8 @@
  * Auto is the absence of a choice. Picking Auto leaves `choice: null`, a dated deletion, so the sync fold lets it
  * beat an older List or Now on another device instead of the union bringing that back. `clearedAt` is Clear all:
  * every entry stamped at or before it reads as Auto, including ones another device made and has not synced.
- * Deletions are never dropped by age. Past {@link MAX_DELETIONS} the oldest go, and `clearedAt` rises to cover
- * them, so a removed choice can never come back. `clearedAt` never rises to a live choice's stamp: where that
- * would take, the deletions newer than the oldest live choice are kept past the bound instead.
+ * Deletions are never dropped, by age or by number: there is at most one per item and level the player ever chose
+ * for, and folding old ones into `clearedAt` would also clear a choice another device has not synced yet.
  *
  * A build without this record does not own the key, so it neither uploads nor reads it and every item is Auto
  * there. A record stamped with a newer `v` than this build knows, or one that is not a record at all, reads as
@@ -29,9 +28,6 @@ export const CHOICES_KEY_PREFIX = 'bulkSellChoices';
 
 /** The stamp this build writes and reads */
 export const CHOICES_VERSION = 1;
-
-/** How many deletions are remembered before the oldest fold into `clearedAt` */
-export const MAX_DELETIONS = 1000;
 
 /** The choices a record holds; Auto is `null` */
 export const SELL_CHOICES = ['list', 'now'];
@@ -89,29 +85,18 @@ function readRecord(raw) {
 }
 
 /**
- * Entries as the record that is stored: deletions held to their bound, keys in a fixed order.
+ * Entries as the record that is stored: what the last Clear all covers left out, keys in a fixed order.
  * @param {Object<string, {choice: string|null, at: number}>} items
  * @param {number} clearedAt
  * @returns {{v: number, items: Object, clearedAt?: number}}
  */
 function toRecord(items, clearedAt) {
-    let floor = clearedAt;
-    const deletions = Object.values(items)
-        .filter((entry) => entry.choice === null)
-        .sort((a, b) => b.at - a.at);
-    if (deletions.length > MAX_DELETIONS) {
-        const oldestLive = Object.values(items).reduce(
-            (oldest, entry) => (entry.choice === null ? oldest : Math.min(oldest, entry.at)),
-            Infinity
-        );
-        floor = Math.max(floor, Math.min(deletions[MAX_DELETIONS].at, oldestLive - 1));
-    }
     const kept = {};
     for (const key of Object.keys(items).sort()) {
-        if (items[key].at > floor) kept[key] = items[key];
+        if (items[key].at > clearedAt) kept[key] = items[key];
     }
     const record = { v: CHOICES_VERSION, items: kept };
-    if (floor > 0) record.clearedAt = floor;
+    if (clearedAt > 0) record.clearedAt = clearedAt;
     return record;
 }
 
