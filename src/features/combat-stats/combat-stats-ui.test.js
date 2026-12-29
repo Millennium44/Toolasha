@@ -1758,6 +1758,7 @@ describe('the chest tables fit the card', () => {
 
         const each = chestRow.children[2];
         expect([each.textContent, each.title]).toEqual(['12.3M', '12,345,678']);
+        expect(popup().querySelector('[title="15,234,567,890"]')?.textContent).toBe('15.2B');
         const table = chestRow.nextSibling;
         const drop = table.children[1];
         expect([...drop.children].map((cell) => cell.textContent.trim())).toEqual([

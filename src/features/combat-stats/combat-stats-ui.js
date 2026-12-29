@@ -2007,7 +2007,7 @@ class CombatStatsUI {
                             `;
                             incomeTotalRow.innerHTML = `
                                 <span style="grid-column: 1 / span 3;">Total</span>
-                                <span style="text-align: right;" title="${row.value}">${shortNumber(stats.income[priceKey])}</span>
+                                <span style="text-align: right;" title="${formatWithSeparator(Math.round(stats.income[priceKey]))}">${shortNumber(stats.income[priceKey])}</span>
                             `;
                             incomeGrid.appendChild(incomeTotalRow);
                         } else if (row.breakdown && row.breakdown.length > 0) {
