@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See who is in a Metz export before you send it
+
+The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
+
+### Metz exports carry more of your character
+
+The export now includes total level, shrines, community buffs, enhancing drinks, all your combat talismans and the rest of your enhancing gear, so less has to be typed in by hand.
+
 ### Dungeon income per day holds steady through a run
 
 Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now leave out the run in progress until it takes longer than your average clear. Failed runs still count. Party Loot shows the session's length beside its daily figure.
