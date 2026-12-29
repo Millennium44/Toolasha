@@ -768,9 +768,11 @@ class CoinifyHistoryTracker {
      */
     async loadStoredSessions(scope = this.getCharacterScope()) {
         try {
+            this.failedScope = null;
             return await sessionStore.load(scope);
         } catch (error) {
             console.error('[CoinifyHistoryTracker] Failed to load sessions:', error);
+            this.failedScope = scope;
             return [];
         }
     }
@@ -851,7 +853,8 @@ class CoinifyHistoryTracker {
      * @returns {boolean} Whether the last read of the stored history failed, so an empty list means nothing
      */
     storedHistoryUnreadable() {
-        return sessionStore.wasUnreadable(this.getCharacterScope());
+        const scope = this.getCharacterScope();
+        return this.failedScope === scope || Boolean(sessionStore.wasUnreadable?.(scope));
     }
 
     /**

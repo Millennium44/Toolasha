@@ -82,6 +82,9 @@ registerDayRowRetention({
  */
 const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'month');
 
+/** Reads of the saved days one completion waits through while logins keep replacing them */
+const MAX_RECORD_READS = 5;
+
 /**
  * A day's production and offline income.
  *
@@ -441,6 +444,8 @@ class ProductionIncomeRecorder {
         this._loading = null;
         /** characterActionId → the `currentCount` last seen, to derive a delta */
         this._counts = new Map();
+        /** Completions waiting on the read: `{id, count, recountable}` */
+        this._pending = new Set();
         /**
          * Bumped whenever the character changes. Anything read under an old
          * generation belongs to the character who left, and adopting it would
@@ -481,7 +486,11 @@ class ProductionIncomeRecorder {
             actionCompleted: (data) => this._onActionCompleted(data),
             actionsUpdated: (data) => this._seedCounts(data?.endCharacterActions),
             characterInitialized: (data) => this._onCharacterInitialized(data),
-            characterSwitching: () => this._forget(),
+            characterSwitching: () => {
+                // Not theirs to record any more, even if this character comes back before the read lands
+                for (const pending of this._pending) pending.recountable = true;
+                this._forget();
+            },
         };
 
         dataManager.on('action_completed', this._handlers.actionCompleted);
@@ -665,11 +674,7 @@ class ProductionIncomeRecorder {
             if (!unpriced && outputValue === 0 && inputValue === 0) return;
             if (!this._currentCharId()) return;
 
-            const generation = this._generation;
-            await this.load();
-            // The character switched while the rows were being read; these
-            // actions belong to whoever left
-            if (this._generation !== generation) return;
+            if (!(await this._loadForCompletion(action))) return;
 
             const row = this._rowFor(localDayId(Date.now()));
             if (unpriced) {
@@ -682,6 +687,33 @@ class ProductionIncomeRecorder {
             this._save();
         } catch (error) {
             console.error('[ProductionIncome] Recording a completed action failed:', error);
+        }
+    }
+
+    /**
+     * Read the saved days for a completed action, again if a login of the same character drops the read.
+     *
+     * Recorded after such a login only when nothing else can count it: its offline summary is empty, and its
+     * counter for the action is not behind this one (the next message's delta would count it again).
+     *
+     * @param {Object} action - `endCharacterAction`
+     * @returns {Promise<boolean>} Whether the rows are in hand and the completion is still to be recorded
+     */
+    async _loadForCompletion(action) {
+        const charId = this._currentCharId();
+        const pending = { id: action.id, count: Number(action.currentCount) || 0, recountable: false };
+        this._pending.add(pending);
+        try {
+            for (let read = 0; read < MAX_RECORD_READS; read++) {
+                const generation = this._generation;
+                await this.load();
+                if (this._currentCharId() !== charId) return false;
+                if (this._generation === generation) return true;
+                if (pending.recountable) return false;
+            }
+            return false;
+        } finally {
+            this._pending.delete(pending);
         }
     }
 
@@ -747,6 +779,11 @@ class ProductionIncomeRecorder {
      */
     _onCharacterInitialized(data) {
         try {
+            for (const pending of this._pending) {
+                const entry = data?.characterActions?.find((action) => action.id === pending.id);
+                const behind = entry && (Number(entry.currentCount) || 0) < pending.count;
+                if (behind || data?.offlineItems?.length > 0) pending.recountable = true;
+            }
             this._forget();
             // The login snapshot already includes every completion made while no
             // page was connected; only what completes from here on is recorded

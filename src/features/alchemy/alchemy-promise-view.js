@@ -93,6 +93,18 @@ export function sessionSplit(session, detail) {
 }
 
 /**
+ * Which way the success count is unusual, by the test the luck note words. None while the chance moved in the run.
+ * @param {Object|null} split - From {@link sessionSplit}
+ * @returns {'better'|'worse'|null}
+ */
+export function successTone(split) {
+    if (split?.state !== 'split' || split.rateMoved) return null;
+    const { verdict } = compareSuccessRate(split.successes, split.attempts, split.promise.rate);
+    if (verdict === 'sim too low') return 'better';
+    return verdict === 'sim too high' ? 'worse' : null;
+}
+
+/**
  * How the success count compares with the forecast's chance.
  * @param {Object} split - A `split` result
  * @returns {string}
@@ -100,11 +112,10 @@ export function sessionSplit(session, detail) {
 function luckVerdict(split) {
     if (split.rateMoved)
         return 'your success chance changed during the run (tea, level or the catalyst running out), so this is not all luck';
+    const side = successTone(split);
+    if (side) return `${side} than luck usually explains (about 1 run in 20 is this far off by chance)`;
     const { verdict } = compareSuccessRate(split.successes, split.attempts, split.promise.rate);
-    if (verdict === 'consistent') return 'within normal luck';
-    if (verdict === 'too few attempts') return 'too few attempts to judge';
-    const side = verdict === 'sim too high' ? 'worse' : 'better';
-    return `${side} than luck usually explains (about 1 run in 20 is this far off by chance)`;
+    return verdict === 'too few attempts' ? 'too few attempts to judge' : 'within normal luck';
 }
 
 /**
@@ -187,11 +198,11 @@ export function describeSplit(split, nameOf) {
  * @param {Object} detail
  * @param {Object} split
  * @param {{actionTime: number, efficiency: number}|null} timing
- * @returns {{label: string, note: string}|null}
+ * @returns {Array<{label: string, note: string}>} Promised and got first, then what the alchemy panel said
  */
 export function describePace(session, detail, split, timing) {
     const pace = split.promise?.attemptsPerHour;
-    if (!(pace > 0)) return null;
+    if (!(pace > 0)) return [];
     const { promise } = split;
     const parts = [`promised ${money(split.perAttempt * pace)} at ${count(pace)} attempts`];
     const real = split.got === undefined ? null : sessionProfitPerHour(session, detail, timing).perHour;
@@ -199,15 +210,14 @@ export function describePace(session, detail, split, timing) {
     if (real !== null && hours && !hours.estimated) {
         parts.push(`got ${money(real)} at ${count(split.attempts / hours.hours)} attempts`);
     }
-    let note = parts.join(', ');
-    if (Number.isFinite(promise.panelPerHour)) {
-        note +=
-            `. The alchemy panel said ${money(promise.panelPerHour)}: it also counts essence and crate drops ` +
-            `(${signed(promise.bonusPerHour)}) and teas (${signed(-promise.teaPerHour)}), which no history records`;
-    } else {
-        note += '. Essence and crate drops and teas are in neither figure';
-    }
-    return { label: 'Per hour', note: `${note}.` };
+    const panel = Number.isFinite(promise.panelPerHour)
+        ? `The alchemy panel said ${money(promise.panelPerHour)}: it also counts essence and crate drops ` +
+          `(${signed(promise.bonusPerHour)}) and teas (${signed(-promise.teaPerHour)}), which no history records.`
+        : 'Essence and crate drops and teas are in neither figure.';
+    return [
+        { label: 'Per hour', note: `${parts.join(', ')}.` },
+        { label: '', note: panel },
+    ];
 }
 
 /**
@@ -283,7 +293,7 @@ export function describeSales(session, sales, worthNow) {
     if (gone > 0 && share(gone)) parts.push(`${share(gone)} used, or gone without a sale that could be matched`);
 
     const notes = ['Matched oldest goods first, after tax'];
-    if (heldBefore > 0) notes.push(`you already owned ${count(heldBefore)} of these before the run`);
+    if (heldBefore > 0) notes.push(`you already owned ${count(heldBefore)} of the items it made before the run`);
     else if (!heldKnown) notes.push('what you owned before the run is not known');
     if (unplaced > 0) {
         notes.push(
@@ -326,7 +336,8 @@ function createLine({ label, value = '', note = '', tone }) {
     }
     const text = document.createElement('span');
     text.textContent = note;
-    text.style.cssText = 'flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere;';
+    // About 110 characters a line: the block is as wide as the window, a sentence is easier read short of that
+    text.style.cssText = 'flex: 1 1 170px; min-width: 0; max-width: 110ch; overflow-wrap: anywhere;';
     line.appendChild(text);
     return line;
 }
@@ -391,13 +402,27 @@ function createPromiseRow({ session, detail, timing, columns, nameOf, state }, s
         white-space: normal; font-size: ${HISTORY_TYPE_SCALE.body}; color: #ddd;
     `;
     for (const line of describeSplit(split, nameOf)) block.appendChild(createLine(line));
-    const pace = describePace(session, detail, split, timing);
-    if (pace) block.appendChild(createLine(pace));
+    for (const line of describePace(session, detail, split, timing)) block.appendChild(createLine(line));
     // Coins are not sold
     if (goodsOf(session).length > 0) addSalesLine(block, session, state);
     cell.appendChild(block);
     row.appendChild(cell);
     return row;
+}
+
+/**
+ * Make every open block as wide as its table's box; a box that measures 0 changes nothing. On a touch screen the
+ * 600px limit stays.
+ * @param {HTMLElement|null} root
+ * @returns {void}
+ */
+function fitPromiseBlocks(root) {
+    for (const block of root?.querySelectorAll('.mwi-alchemy-promise') ?? []) {
+        // The table's own scrolling box is the width that shows. Text size zooms this window and `vw` with it, so
+        // the screen width alone can come out too wide; the box is measured in the same zoomed pixels
+        const visible = block.closest('table')?.parentElement?.clientWidth;
+        if (visible > 0) block.style.maxWidth = `${hasCoarsePointer() ? Math.min(600, visible) : visible}px`;
+    }
 }
 
 /**
@@ -413,12 +438,19 @@ function createPromiseRow({ session, detail, timing, columns, nameOf, state }, s
  * @param {number} options.columns - The table's column count
  * @param {(hrid: string) => string} options.nameOf
  * @param {Object} options.state - From {@link createPromiseViewState}
+ * @param {HTMLElement} [options.successCell] - Colored when the success count is unusual
  * @returns {void}
  */
 export function attachPromise(row, options) {
     const { session, detail, state } = options;
     const split = sessionSplit(session, detail);
     if (!split) return;
+
+    const side = successTone(split);
+    if (side && options.successCell) {
+        options.successCell.style.color = side === 'better' ? '#4ade80' : '#fbbf24';
+        options.successCell.title = `${side === 'better' ? 'Better' : 'Worse'} than luck usually explains`;
+    }
 
     const button = document.createElement('button');
     button.type = 'button';
@@ -436,10 +468,9 @@ export function attachPromise(row, options) {
         opened = open ? createPromiseRow(options, split) : null;
         if (!opened) return;
         row.after(opened);
-        // The table's own scrolling box is the width that shows. Text size zooms this window and `vw` with it, so
-        // the screen width alone can come out too wide; the box is measured in the same zoomed pixels
-        const visible = row.closest('table')?.parentElement?.clientWidth;
-        if (visible > 0) opened.querySelector('.mwi-alchemy-promise').style.maxWidth = `${Math.min(600, visible)}px`;
+        // A block reopened by a redraw is drawn before its table is on the page
+        fitPromiseBlocks(row.closest('table'));
+        if (!row.closest('table')) queueMicrotask(() => fitPromiseBlocks(row.closest('table')));
     };
     button.addEventListener('click', () => {
         if (!state.open.delete(session.id)) state.open.add(session.id);
