@@ -257,6 +257,23 @@ describe('a teal dot needs real buyers for the outputs', () => {
         expect((await hover(CHARM))[0].text).toMatch(/buyers pay 2\.50K/);
     });
 
+    test.each([
+        ['a decompose output', [A, B], []],
+        ['a bonus drop', [A], [{ itemHrid: B, dropsPerHour: 100, isEssence: true }]],
+    ])('nor does it for %s', async (_, outputs, bonus) => {
+        price(A, 100_000, 5000);
+        price(B, null, 80_000);
+        item(CHARM, []);
+        world.items[CHARM].alchemyDetail.decomposeItems = outputs.map((itemHrid) => ({ itemHrid, count: 1 }));
+        world.candidates = { [`decompose|${CHARM}`]: [setup('decompose', CHARM, bonus)] };
+        const charm = tile(CHARM);
+        await start(charm);
+        expect(colors(charm)).toEqual([]);
+        const [line] = await hover(CHARM);
+        expect(line.color).toBe(GRAY);
+        expect(line.text).toMatch(/Decompose.*buyers pay 5\.00K/);
+    });
+
     test('two backed actions still leave the unbacked third its gray line', async () => {
         price(A, 100_000, null);
         price(B, 10_000, 9000);
