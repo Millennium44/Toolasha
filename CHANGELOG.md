@@ -18,6 +18,10 @@ Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show 
 
 Opening a cost or chest table no longer stretches a player's card. The chest tables fit it, on a phone too: figures from 10,000 up are shortened there, with the full number on hover.
 
+### A lighter dungeon run list
+
+With a long history and several teams shown, the Dungeon Tracker made the game stutter twice every wave, because it kept building the runs inside closed groups. It now builds a group's runs when you open it, and shows the same runs and figures as before.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
