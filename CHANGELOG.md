@@ -14,6 +14,14 @@ Between routes with the same shrouds and chests, Path now takes the one with few
 
 Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
 
+### Alchemize opens the best tab
+
+Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
+
+### Hourly profit follows what the market trades
+
+With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.
+
 ### Orange and teal dots need real buyers
 
 If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.

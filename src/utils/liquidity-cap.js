@@ -312,7 +312,7 @@ export async function prefetchLiquidity(items, onProgress) {
  * @returns {{goldPerHour: number, capped: boolean, limit: Object}}
  */
 function boundedRate(raw, bound, market) {
-    const { throttle, binding } = bound;
+    const { throttle, binding, pace = throttle } = bound;
     const velocity = market.describeVelocity(binding.volume);
     return {
         goldPerHour: raw * throttle,
@@ -325,6 +325,7 @@ function boundedRate(raw, bound, market) {
             itemName: market.soldName(binding),
             velocity,
             throttle,
+            pace,
         },
     };
 }
@@ -405,6 +406,8 @@ function cachedShares(market, list) {
  */
 function boundAnswer(raw, sell, sellAlone, buy, market) {
     const throttle = sell ? sell.throttle : buy.pace;
+    // How fast the run goes, which an unsold output can leave above the share of the rate that is kept
+    const pace = sell ? (sell.pace ?? throttle) : buy.pace;
     const unmeasured = [...(sell?.unmeasured || []), ...buy.unmeasured];
     if (!(throttle < 1)) return withUnmeasured({ goldPerHour: raw, capped: false, limit: null }, unmeasured);
     // Where no output is slower than the buying pace, buying is what holds it, however selling alone would price
@@ -433,6 +436,7 @@ function boundAnswer(raw, sell, sellAlone, buy, market) {
                     itemName: name,
                     velocity,
                     throttle,
+                    pace,
                 },
             },
             unmeasured
