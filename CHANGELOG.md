@@ -151,6 +151,10 @@ The left profit figure now assumes you list what you sell and buy with your own 
 
 View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
 
+### Marketplace alchemy sorts put items people will buy first
+
+Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
