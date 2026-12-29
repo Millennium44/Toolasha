@@ -66,6 +66,7 @@ import {
     buildMetzLoadouts,
     collectMetzLoadouts,
     getMetzLoadouts,
+    markGroupLoadout,
     startMetzLoadoutPublisher,
     stopMetzLoadoutPublisher,
 } from './combat-sim-loadouts-metz.js';
@@ -149,15 +150,27 @@ describe('buildMetzLoadouts', () => {
                 food: [{ itemHrid: '/items/spaceberry_cake' }],
                 drinks: [{ itemHrid: '/items/ultra_ranged_coffee' }, { itemHrid: '/items/wisdom_coffee' }],
                 triggerMap: {
-                    '/abilities/pierce': null,
                     '/abilities/flame_blast': [ENEMIES_2],
-                    '/abilities/nature_strike': null,
                     '/items/spaceberry_cake': [HP_BELOW_60],
-                    '/items/ultra_ranged_coffee': null,
-                    '/items/wisdom_coffee': null,
                 },
             },
         ]);
+    });
+
+    test('a trigger entry is sent as saved, and a missing or unreadable one is left to the defaults', () => {
+        const [loadout] = buildMetzLoadouts([
+            {
+                ...MELEE_SET,
+                abilityCombatTriggersMap: {
+                    '/abilities/pierce': [],
+                    '/abilities/flame_blast': null,
+                    '/abilities/nature_strike': [{ conditionHrid: 'half a trigger' }],
+                },
+                consumableCombatTriggersMap: {},
+            },
+        ]);
+
+        expect(loadout.triggerMap).toStrictEqual({ '/abilities/pierce': [], '/abilities/flame_blast': null });
     });
 
     test('tool slots dropped, non-combat loadouts excluded, ordinal order, empty loadouts left out', () => {
@@ -543,5 +556,92 @@ describe('a loadout carries its talismans', () => {
 
     test('a talisman no longer owned is left out', () => {
         expect(slotsOf({ 1: 99, 2: 12 })).toEqual([[2, 2]]);
+    });
+});
+
+describe('markGroupLoadout against what the publisher really builds', () => {
+    const hash = (location, item, level) => `100::/item_locations/${location}::/items/${item}::${level}`;
+    const held = (location, item, level) => ({ ...piece(location, item, level), count: 1 });
+    // Saved with a bow saved at +8, a tool, and the body slot left blank
+    const saved = {
+        useExactEnhancement: false,
+        wearableMap: {
+            '/item_locations/two_hand': hash('inventory', 'group_bow', 8),
+            '/item_locations/enhancing_tool': hash('inventory', 'enhancer', 3),
+            '/item_locations/body': '',
+        },
+        abilityMap: { 1: '/abilities/poke', 2: '' },
+        foodItemHrids: ['/items/spaceberry_cake', ''],
+        drinkItemHrids: ['', ''],
+    };
+    const items = [
+        // Worn now: a one-handed set the two-hander replaces, and the body the blank slot keeps
+        held('main_hand', 'solo_sword', 3),
+        held('off_hand', 'solo_shield', 3),
+        held('body', 'worn_body', 6),
+        held('enhancing_tool', 'enhancer', 3),
+        held('inventory', 'group_bow', 10),
+    ];
+    const abilities = [{ abilityHrid: '/abilities/poke', level: 50 }];
+
+    test('the collected loadout matches its own saved entry and is marked', () => {
+        mocks.items = items;
+        mocks.abilities = abilities;
+        mocks.worn = items.filter((item) => item.itemLocationHrid !== '/item_locations/inventory');
+        mocks.snapshots = [
+            {
+                id: '31',
+                name: 'Group',
+                actionTypeHrid: '/action_types/combat',
+                useExactEnhancement: false,
+                equipment: [piece('two_hand', 'group_bow', 8), piece('enhancing_tool', 'enhancer', 3)],
+                abilities: [{ abilityHrid: '/abilities/poke', slot: 1 }],
+                food: [{ itemHrid: '/items/spaceberry_cake' }, { itemHrid: '' }],
+                drinks: [{ itemHrid: '' }],
+            },
+        ];
+        const built = collectMetzLoadouts();
+
+        const [marked] = markGroupLoadout(built, 31, {
+            characterLoadoutMap: { 31: saved },
+            items,
+            abilities,
+            itemDetailMap: {},
+        });
+
+        expect(built[0].equipment).toEqual([piece('body', 'worn_body', 6), piece('two_hand', 'group_bow', 10)]);
+        expect(marked.groupCombat).toBe(true);
+    });
+
+    const two = {
+        id: '31',
+        equipment: [],
+        abilities: [
+            { abilityHrid: '/abilities/poke', level: 50 },
+            { abilityHrid: '/abilities/heal', level: 20 },
+        ],
+        food: [],
+        drinks: [],
+        triggerMap: { '/abilities/poke': [], '/abilities/heal': [HP_BELOW_60] },
+    };
+    const game = (abilityMap, healTrigger = HP_BELOW_60) => ({
+        characterLoadoutMap: {
+            31: {
+                wearableMap: {},
+                abilityMap,
+                abilityCombatTriggersMap: { '/abilities/poke': [], '/abilities/heal': [healTrigger] },
+            },
+        },
+        items: [],
+        abilities: [],
+        itemDetailMap: {},
+    });
+
+    test.each([
+        ['the same order', game({ 1: '/abilities/poke', 2: '', 3: '/abilities/heal' }), true],
+        ['abilities swapped since', game({ 1: '/abilities/heal', 3: '/abilities/poke' }), undefined],
+        ['a trigger changed since', game({ 1: '/abilities/poke', 3: '/abilities/heal' }, ENEMIES_2), undefined],
+    ])('a stored copy is marked only while it still fights the same: %s', (_label, current, mark) => {
+        expect(markGroupLoadout([two], 31, current)[0].groupCombat).toBe(mark);
     });
 });

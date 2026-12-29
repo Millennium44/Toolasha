@@ -276,8 +276,9 @@ function battleReceivedAt(battleObj) {
 /**
  * Whether a teammate's shared profile was received after the battle, so its food, drinks and
  * triggers are newer than the battle's. Unknown on either side keeps the battle first, as before, and
- * so does a profile with no consumable trigger map: its kit is read from that map's keys, and without
- * it the profile would export them with nothing where the battle knew what they carry.
+ * so does a profile that lists no kit: neither a `combatConsumables` list (an empty one is a kit: none
+ * set) nor a consumable trigger map, whose keys stand in for one. Taking such a profile would export
+ * them with nothing where the battle knew what they carry.
  * @param {Object|null} battleObj - Battle data
  * @param {Object} profile - A `profile_list` entry (`timestamp` is its receipt time)
  * @returns {boolean}
@@ -285,9 +286,12 @@ function battleReceivedAt(battleObj) {
 function profileNewerThanBattle(battleObj, profile) {
     const battleAt = battleReceivedAt(battleObj);
     const profileAt = profile?.timestamp;
+    const list = profile?.profile?.combatConsumables;
+    // An empty list beside hidden gear may be the kit hidden with it, not a kit of nothing
+    const listed = Array.isArray(list) && (list.length > 0 || !profile.profile.hideWearableItems);
     const kit = profile?.profile?.consumableCombatTriggersMap;
-    // An empty map lists no kit either: taking it would export them with nothing where the battle knew
-    if (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0) return false;
+    // An empty map lists no kit either
+    if (!listed && (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0)) return false;
     return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
 }
 
@@ -727,48 +731,26 @@ export function constructPartyPlayer(profile, clientObj, battleObj) {
         battlePlayer = battleObj.players.find((p) => sameCharacterId(p.character?.id, profile.characterID));
     }
 
-    if (battlePlayer?.combatConsumables) {
-        let foodIndex = 0;
-        let drinkIndex = 0;
+    // The battle's kit, else the profile's own list, where an empty one means none set
+    const listed = battlePlayer?.combatConsumables || profile.profile?.combatConsumables;
+    // Without either, the keys of consumableCombatTriggersMap stand in for the equipped consumables
+    const consumableHrids = Array.isArray(listed)
+        ? listed.map((consumable) => consumable?.itemHrid).filter(Boolean)
+        : Object.keys(profile.profile?.consumableCombatTriggersMap || {});
 
-        // Intelligently separate food and drinks
-        battlePlayer.combatConsumables.forEach((consumable) => {
-            const itemHrid = consumable.itemHrid;
+    // Intelligently separate food and drinks
+    let foodIndex = 0;
+    let drinkIndex = 0;
+    for (const itemHrid of consumableHrids) {
+        const isDrink =
+            itemHrid.includes('/drinks/') ||
+            itemHrid.includes('coffee') ||
+            clientObj?.itemDetailMap?.[itemHrid]?.categoryHrid === '/item_categories/drink';
 
-            // Check if it's a drink
-            const isDrink =
-                itemHrid.includes('/drinks/') ||
-                itemHrid.includes('coffee') ||
-                clientObj?.itemDetailMap?.[itemHrid]?.categoryHrid === '/item_categories/drink';
-
-            if (isDrink && drinkIndex < 3) {
-                playerObj.drinks['/action_types/combat'][drinkIndex++] = { itemHrid: itemHrid };
-            } else if (!isDrink && foodIndex < 3) {
-                playerObj.food['/action_types/combat'][foodIndex++] = { itemHrid: itemHrid };
-            }
-        });
-    } else {
-        // Fallback: Get consumables from profile trigger map (for non-party members)
-        // The keys of consumableCombatTriggersMap are the equipped consumable HRIDs
-        const consumableHrids = Object.keys(profile.profile?.consumableCombatTriggersMap || {});
-
-        if (consumableHrids.length > 0) {
-            let foodIndex = 0;
-            let drinkIndex = 0;
-
-            consumableHrids.forEach((itemHrid) => {
-                // Check if it's a drink
-                const isDrink =
-                    itemHrid.includes('/drinks/') ||
-                    itemHrid.includes('coffee') ||
-                    clientObj?.itemDetailMap?.[itemHrid]?.categoryHrid === '/item_categories/drink';
-
-                if (isDrink && drinkIndex < 3) {
-                    playerObj.drinks['/action_types/combat'][drinkIndex++] = { itemHrid: itemHrid };
-                } else if (!isDrink && foodIndex < 3) {
-                    playerObj.food['/action_types/combat'][foodIndex++] = { itemHrid: itemHrid };
-                }
-            });
+        if (isDrink && drinkIndex < 3) {
+            playerObj.drinks['/action_types/combat'][drinkIndex++] = { itemHrid };
+        } else if (!isDrink && foodIndex < 3) {
+            playerObj.food['/action_types/combat'][foodIndex++] = { itemHrid };
         }
     }
 

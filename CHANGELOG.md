@@ -14,6 +14,14 @@ Between routes with the same shrouds and chests, Path now takes the one with few
 
 Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
 
+### Labyrinth Path spends spare shrouds when torches run short
+
+When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches, or with shrouds that could fail on that floor (from about floor 10, any but expert ones), it plans as before. It also works the route out faster.
+
+### Loot log profit counts food, keys and teas
+
+Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
+
 ### Pick Auto, List or Now for each item in Bulk Sell
 
 Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
@@ -143,10 +151,6 @@ The Combat Sim sometimes gave a later Constellation Temple wave the easier monst
 
 Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
 
-### Labyrinth Path spends spare shrouds when torches run short
-
-When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches, or with shrouds that could fail on that floor (from about floor 10, any but expert ones), it plans as before. It also works the route out faster.
-
 ### Alchemy history opens right away
 
 The window says when your browser's storage is slow or could not be read, and is usually already loaded when you press it.
@@ -162,6 +166,14 @@ The left profit figure now assumes you list what you sell and buy with your own 
 ### Character cards show your belt and talismans
 
 View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
+
+### The Metz export sends more of your party
+
+Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party slot uses now come through to the Metz simulator. The Shykai export reads teammates' food and drinks from their profile too.
+
+### XP per hour and time to level on battle portraits
+
+A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
 
 <!-- shipped in 3.109.0 -->
 

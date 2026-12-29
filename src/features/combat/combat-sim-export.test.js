@@ -1109,6 +1109,45 @@ describe("a teammate's kit: the newer of the last fight and their shared profile
         });
     });
 
+    test.each([
+        ['what it lists', [{ itemHrid: '/items/coffee' }], ['', '', ''], ['/items/coffee', '', '']],
+        ['nothing, when it lists none', [], ['', '', ''], ['', '', '']],
+    ])("a newer profile's consumable list beats the fight: %s", async (_label, listed, food, drinks) => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = 1_000;
+        const shared = profile(2_000);
+        shared.profile.combatConsumables = listed;
+        expect(kit(constructPartyPlayer(shared, clientObj, dataManagerMock.battleData))).toMatchObject({
+            food,
+            drinks,
+        });
+    });
+
+    test("an empty list from a player who hides their gear leaves the fight's kit", async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = 1_000;
+        const shared = profile(2_000);
+        Object.assign(shared.profile, {
+            combatConsumables: [],
+            consumableCombatTriggersMap: {},
+            hideWearableItems: true,
+        });
+        const own = kit(constructPartyPlayer(shared, clientObj, dataManagerMock.battleData));
+        expect([...own.food, ...own.drinks].some(Boolean)).toBe(true);
+    });
+
+    test('with no battle the consumable list is read before the trigger map keys', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        const shared = profile(2_000);
+        shared.profile.combatConsumables = [{ itemHrid: '/items/donut' }];
+        expect(kit(constructPartyPlayer(shared, clientObj, null))).toMatchObject({
+            food: ['/items/donut', '', ''],
+            drinks: ['', '', ''],
+        });
+    });
+
     /** A simulator page's GM store: this character's battle slot, its stamp as the game tab wrote it */
     function simulatorPage(stamp) {
         const entries = {
