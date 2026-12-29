@@ -6,6 +6,8 @@
  * Transmute, ranked as the item tooltip's Profits section ranks them), opens that tab on the item, sets Repeat to ∞
  * (an item that transmutes back into itself keeps going until the stack is gone) and puts the best held catalyst
  * for that action in the slot. When every action loses money the step says so and Skip is the highlighted button.
+ * An action whose outputs real buyers would pay for goes before a richer one nobody would (`alchemy-buyers.js`); a
+ * step with only the second kind goes last and says what buyers pay.
  * The player then presses Queue it, which is one press of the game's own Add Queue button, or Skip.
  *
  * **One user press is one game action.** Opening the panel, typing ∞ and choosing the catalyst are client state.
@@ -35,6 +37,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
+import marketAPI from '../../api/marketplace.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import alchemyActionProtection from './alchemy-action-protection.js';
 import { isHeldKey } from './held-key.js';
@@ -77,6 +80,8 @@ import {
     rankAlchemyActions as rankPick,
 } from '../../utils/transmute-queue-items.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
+import { BUYERS_TITLE, buyersText, saleBuyers } from '../../utils/alchemy-buyers.js';
+import { pricesMoved } from '../../utils/price-change.js';
 import { getItemPrices } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { showToast } from '../../utils/toast.js';
@@ -241,10 +246,11 @@ const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
  * {@link rankPick} with this bundle's calculator: the pick the walk queues.
  * @param {string} hrid - A base item
  * @param {Array<string>} candidates - The actions the walk may use for it
+ * @param {Object|null} [buyers] - From `saleBuyers`, shared by a pass over many items
  * @returns {Object|null}
  */
-export function rankAlchemyActions(hrid, candidates) {
-    return rankPick(hrid, candidates, alchemyProfitCalculator);
+export function rankAlchemyActions(hrid, candidates, buyers = saleBuyers()) {
+    return rankPick(hrid, candidates, alchemyProfitCalculator, 0, buyers);
 }
 
 /**
@@ -255,7 +261,8 @@ export function rankAlchemyActions(hrid, candidates) {
  * @returns {Array} A new array of the same steps
  */
 export function orderWalkSteps(steps, order, all = steps) {
-    return orderByAlchemyPick(steps, order, all, (step) => rankAlchemyActions(step.hrid, step.actions));
+    const buyers = saleBuyers();
+    return orderByAlchemyPick(steps, order, all, (step) => rankAlchemyActions(step.hrid, step.actions, buyers));
 }
 
 /**
@@ -679,6 +686,12 @@ class TransmuteQueueWalk {
         const onItems = () => this._onItemsUpdated();
         dataManager.on('items_updated', onItems);
         this.unsubscribers.push(() => dataManager.off?.('items_updated', onItems));
+        // A buy offer that comes or goes moves which action has real buyers, with no figure moving
+        const onPrices = (change) => {
+            if (pricesMoved(change)) this._refreshCatalyst();
+        };
+        marketAPI.on(onPrices);
+        this.unsubscribers.push(() => marketAPI.off(onPrices));
         const onSwitch = () => this._end('switched');
         dataManager.on('character_switching', onSwitch);
         this.unsubscribers.push(() => dataManager.off?.('character_switching', onSwitch));
@@ -801,6 +814,8 @@ class TransmuteQueueWalk {
         step.partial = ranked?.partial ?? false;
         step.bound = ranked?.bound ?? '';
         step.loses = ranked?.loses ?? false;
+        step.backed = ranked?.backed ?? true;
+        step.buyersPay = ranked?.buyersPay ?? null;
         let answer = null;
         try {
             answer = computeCatalystAnswer(step.action, { itemHrid: step.hrid, enhancementLevel: 0 });
@@ -836,6 +851,7 @@ class TransmuteQueueWalk {
                 step.perHour,
                 step.partial,
                 step.loses,
+                buyersText(step),
                 step.catalyst,
                 step.buyCount,
                 step.needers,
@@ -1521,6 +1537,11 @@ class TransmuteQueueWalk {
                     'partial',
                     GAME_COLORS.textDim
                 );
+            }
+            if (buyersText(step)) {
+                const figure = step.perHour === null ? '' : ` (${step.bound}${formatKMB(step.perHour)}/hr)`;
+                line(`At the asking price${figure}, ${buyersText(step)}`, 'buyers', GAME_COLORS.textDim).title =
+                    BUYERS_TITLE;
             }
             if (step.loses) {
                 line(

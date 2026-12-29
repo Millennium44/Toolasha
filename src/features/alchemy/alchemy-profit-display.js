@@ -31,6 +31,7 @@ import {
     hasRetransmutableOutput,
     describeRetransmutePolicy,
 } from '../../utils/retransmute-value.js';
+import { buyersText, resultBacking, saleBuyers } from '../../utils/alchemy-buyers.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import {
     getCatalystWhatIf,
@@ -944,8 +945,11 @@ class AlchemyProfitDisplay {
         );
         // A drink nobody prices is charged at 0, so the costs are short and the profit is a ceiling
         const unpricedDrinks = profitData.consumableCosts.filter((drink) => drink.missingPrice);
+        // At the asking price a sale may have no buyer: the figure stands, and one short note says so
+        const buyersNote = buyersText(resultBacking(profitData, saleBuyers()));
         const baseSummary =
             `${formatLargeNumber(profit)}/hr, ${formatLargeNumber(profitPerDay)}/day` +
+            (buyersNote ? ` (${buyersNote})` : '') +
             (unpricedDrinks.length > 0 ? ' ⚠ a tea has no price' : '') +
             (whatIfShown ? ' ⚠ what-if' : '') +
             // The headline carries its own caveat, as the other skill pages' does: the warning is inside

@@ -18,6 +18,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
+import { BUYERS_TITLE, buyersText, linesBacking, saleBuyers, savingTier } from '../../utils/alchemy-buyers.js';
 import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
@@ -82,6 +83,22 @@ function money(value) {
 function signed(value) {
     if (value === null || value === undefined || !Number.isFinite(value)) return '—';
     return `${value > 0 ? '+' : ''}${formatKMB(value)}`;
+}
+
+/**
+ * The small gray note on a figure whose sales have no real buyers.
+ * @param {{backed?: boolean, buyersPay?: number|null}} figure
+ * @returns {HTMLElement}
+ */
+function buyersNote(figure) {
+    const note = el(
+        'span',
+        `margin-left: 4px; font-size: 0.85em; cursor: help; color: ${GAME_COLORS.textDim};`,
+        buyersText(figure)
+    );
+    note.setAttribute('data-mwi-buyers-note', 'true');
+    note.title = BUYERS_TITLE;
+    return note;
 }
 
 /**
@@ -659,6 +676,7 @@ export class AlchemyLookupPanel {
         const rows = [];
         // No real buy price for the item: no saving, as for every other route
         const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
+        const buyers = saleBuyers();
         /**
          * One transmute route on the calculator's figures (held copies are already in them).
          * @param {Object} row - The lookup's own row for the source, or a bare one
@@ -667,6 +685,14 @@ export class AlchemyLookupPanel {
          */
         const fromCalculator = (row, fig) => ({
             ...row,
+            ...linesBacking(
+                [
+                    { itemHrid: this.result.itemHrid, role: 'target', units: 1, value: getIt.buyCost },
+                    ...(fig.outputs ?? []),
+                ],
+                buyers,
+                fig.count
+            ),
             netSaved: priced ? fig.saving : null,
             savingPerUnit: priced ? fig.savingPerUnit : null,
             effectiveCost: fig.costPerUnit,
@@ -714,7 +740,11 @@ export class AlchemyLookupPanel {
         const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
         // ...and one costed on an estimated price (no seller) never ranks above one on a real quote
         const guessed = (row) => (row.sourceEstimated ? 1 : 0);
-        rows.sort((a, b) => guessed(a) - guessed(b) || short(a) - short(b) || rank(b) - rank(a));
+        // A saving nobody would pay for comes after those with real buyers
+        const tier = (row) => savingTier(row, priced);
+        rows.sort(
+            (a, b) => guessed(a) - guessed(b) || short(a) - short(b) || tier(a) - tier(b) || rank(b) - rank(a) || 0
+        );
         // The calculator shows the top transmute route, so the two name the same input
         transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
@@ -983,7 +1013,8 @@ export class AlchemyLookupPanel {
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
-            `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
+            `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})` +
+            (buyersText(best) ? `, at the asking price: ${buyersText(best)}` : '')
         );
     }
 
@@ -1006,7 +1037,11 @@ export class AlchemyLookupPanel {
             // one: it names the best only when nothing else does
             const complete = priced.filter((row) => !row.spendIncomplete?.length);
             const pool = complete.length ? complete : priced;
-            const top = pool.reduce((top, row) => (top && top.netSaved >= row.netSaved ? top : row), null);
+            const covered = pool.filter((row) => row.netSaved > 0 && row.backed !== false);
+            const top = (covered.length ? covered : pool).reduce(
+                (top, row) => (top && top.netSaved >= row.netSaved ? top : row),
+                null
+            );
             // No route that saves anything is no best saving: buying is
             const best = top && top.netSaved > 0 ? top : null;
             // A saving worked out with some input unpriced is a floor, as in the table
@@ -1015,6 +1050,7 @@ export class AlchemyLookupPanel {
             else if (best) {
                 const bound = best.partlyUnpriced ? '\u2265' : best.spendIncomplete?.length ? '\u2264' : '';
                 this.summaryText = `${name} \u2014 best saves ${bound}${signed(best.netSaved)} for ${qtyText(getIt.want)}`;
+                if (buyersText(best)) this.summaryText += ` (${buyersText(best)})`;
             } else {
                 const partly = rows.some((row) => row.partlyUnpriced);
                 this.summaryText = `${name} \u2014 buy it at ${money(getIt.targetAsk)}${partly ? ' (some routes partly unpriced)' : ''}`;
@@ -1041,7 +1077,8 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
-            'and Retransmute is worth more (Sell where retransmuting is not offered). USE IT starts those on Sell ' +
+            'and Retransmute is worth more (Sell where retransmuting is not offered; a sale counts for what buyers pay ' +
+            'when that is under 70% of your sell price). USE IT starts those on Sell ' +
             'when selling them all earns more an hour. Transmute rows are costed by the ' +
             'transmute calculator under this table, which starts each output on the same choice.' +
             (result.retransmuteEnabled === false
@@ -1052,7 +1089,13 @@ export class AlchemyLookupPanel {
         head.appendChild(info);
         const verdict = this.verdictText(getIt);
         if (verdict) {
-            const line = el('div', `font-weight: 600; margin-bottom: 4px; color: ${GAME_COLORS.good};`, verdict);
+            const asked = getIt.rows[0]?.netSaved > 0 && Boolean(buyersText(getIt.rows[0]));
+            const line = el(
+                'div',
+                `font-weight: 600; margin-bottom: 4px; color: ${asked ? GAME_COLORS.textDim : GAME_COLORS.good};`,
+                verdict
+            );
+            if (asked) line.title = BUYERS_TITLE;
             line.setAttribute('data-mwi-lookup-verdict', 'true');
             const shortfall = Math.ceil(getIt.want - held - 1e-9);
             if (
@@ -1131,7 +1174,8 @@ export class AlchemyLookupPanel {
             if (label.startsWith('Saves vs')) {
                 th.title =
                     `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
-                    "their sell price after tax (transmute rows: the calculator's figure). The list is ranked by this figure.";
+                    "their sell price after tax (transmute rows: the calculator's figure). The list is ranked by this figure, " +
+                    'savings whose side outputs have no real buyers last, in gray.';
             }
             if (label === 'Side outputs') {
                 th.title =
@@ -1208,6 +1252,10 @@ export class AlchemyLookupPanel {
                           : '') +
                       (row.sourceEstimated ? ` Estimated price, no seller of ${itemName(row.sourceHrid)}.` : '');
             if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
+            if (buyersText(row)) {
+                if (row.netSaved > 0) net.style.color = GAME_COLORS.textDim;
+                tr.children[6].appendChild(buyersNote(row));
+            }
             // The runs are the source's own; the time also counts the other outputs transmuted again after it
             if (row.retransmutes?.length) tr.children[5].title = this.retransmuteNote(row).trim();
             tr.addEventListener('click', () => {
@@ -1382,11 +1430,13 @@ export class AlchemyLookupPanel {
             const perHour = row.supply?.rare
                 ? row.supply.label
                 : `${bound}${signed(row.netPerHour)} /hr${row.supply ? ` (${row.supply.label})` : ''}${rate}`;
+            const asked = Boolean(buyersText(row));
             const line = el(
                 'div',
-                `margin-top: 4px; font-weight: 600; color: ${summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
+                `margin-top: 4px; font-weight: 600; color: ${asked ? GAME_COLORS.textDim : summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
                 `With your choices: ${bound}${signed(row.netPerAction)} /action · ${perHour}`
             );
+            if (asked) line.appendChild(buyersNote(row));
             line.setAttribute('data-mwi-lookup-choices-line', 'true');
             line.title = hourlyTitle(row);
             wrap.appendChild(line);
@@ -1555,6 +1605,12 @@ export class AlchemyLookupPanel {
             cells.forEach((text, i) => {
                 const td = el('td', i === 0 ? CELL_LEFT : CELL, text);
                 td.title = titles[i];
+                // The note goes on the hourly figure; both figures of a pair turn gray
+                const figure = i === 0 ? null : i < 3 ? action.market : action.choices;
+                if (buyersText(figure)) {
+                    td.style.color = GAME_COLORS.textDim;
+                    if (i % 2 === 0) td.appendChild(buyersNote(figure));
+                }
                 tr.appendChild(td);
             });
             tr.addEventListener('click', () => {

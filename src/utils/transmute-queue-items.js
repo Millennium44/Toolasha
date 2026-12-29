@@ -3,12 +3,13 @@
  * what order. A tab sorted by alchemy profit (market) asks the same, so it stands in the order the walk queues.
  *
  * Read by two bundles: the tab header (market) asks whether to draw its "Queue alchemy" button, and the walk
- * (actions) builds its steps from the same answer, so both agree on what counts. Pure functions over the game data
- * the data manager holds; no module state, so a copy per bundle is harmless.
+ * (actions) builds its steps from the same answer, so both agree on what counts. Functions over the game data the
+ * data manager holds and the market's buy offers; no module state, so a copy per bundle is harmless.
  */
 
 import dataManager from '../core/data-manager.js';
 import { resolveStoredHrid } from './talisman-belt-aliases.js';
+import { resultBacking, saleBuyers } from './alchemy-buyers.js';
 
 /** The transmute action, one action for every item */
 export const TRANSMUTE_ACTION = '/actions/alchemy/transmute';
@@ -160,17 +161,22 @@ export function alchemyActionBlock(type, hrid, calculator) {
  * unpriced output or tea) sorts after every complete one, then higher profit per hour first; a tie keeps the
  * Coinify, Decompose, Transmute order.
  *
+ * An action whose outputs somebody would buy near their price (`alchemy-buyers.js`) goes before a richer one nobody
+ * would, as long as it earns anything: Coinify needs no buyers, and losing on it is no answer. With no such action the
+ * best figure is the pick, and `backed` false says nobody pays it.
+ *
  * `settled` says whether that pick holds whatever the missing prices turn out to be: the winner is complete or a
- * floor, and every other candidate is complete or a ceiling no higher than it.
+ * floor, and every other candidate is complete or a ceiling, and no higher than it or passed over for want of buyers.
  *
  * @param {string} hrid - The item
  * @param {Array<string>} candidates - The actions the walk may use for it
  * @param {Object} calculator - The alchemy profit calculator of the caller's bundle
  * @param {number} [enhancementLevel=0] - The copy's enhancement level
+ * @param {Object|null} [buyers] - From `saleBuyers`, for a caller ranking many items in one pass
  * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean,
- *   settled: boolean}|null} Null when no candidate has a figure
+ *   settled: boolean, backed: boolean, buyersPay: number|null}|null} Null when no candidate has a figure
  */
-export function rankAlchemyActions(hrid, candidates, calculator, enhancementLevel = 0) {
+export function rankAlchemyActions(hrid, candidates, calculator, enhancementLevel = 0, buyers = saleBuyers()) {
     let profits = null;
     try {
         profits = calculator?.calculateAllProfits?.(hrid, enhancementLevel, { honorExcludeSellTax: true }) || null;
@@ -185,15 +191,28 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
     const rows = ALCHEMY_ACTION_TYPES.filter((type) => candidates.includes(type) && profits?.[type])
         .map((type) => ({ type, profit: profits[type] }))
         .filter(({ profit }) => Number.isFinite(profit.profitPerHour));
+    // Judged only where it decides something: the richest action is mostly covered already
+    const backings = new Map();
+    const backingOf = (row) => {
+        if (!backings.has(row)) backings.set(row, resultBacking(row.profit, buyers));
+        return backings.get(row);
+    };
     const byProfit = (a, b) => b.profit.profitPerHour - a.profit.profitPerHour;
-    const complete = rows.filter(({ profit }) => !isPartial(profit)).sort(byProfit);
-    const bestComplete = complete.length ? complete[0].profit.profitPerHour : -Infinity;
-    // A floor above the best complete figure is certainly better, so it ranks first; any other partial is unknown
-    // and ranks after every complete one
-    const promoted = rows.filter(({ profit }) => isFloor(profit) && profit.profitPerHour > bestComplete).sort(byProfit);
-    const rest = rows.filter((row) => !promoted.includes(row) && isPartial(row.profit)).sort(byProfit);
-    const top = [...promoted, ...complete, ...rest][0];
-    if (!top) return null;
+    const bestOf = (list) => {
+        const complete = list.filter(({ profit }) => !isPartial(profit)).sort(byProfit);
+        const bestComplete = complete.length ? complete[0].profit.profitPerHour : -Infinity;
+        // A floor above the best complete figure is certainly better, so it ranks first; any other partial is unknown
+        // and ranks after every complete one
+        const promoted = list
+            .filter(({ profit }) => isFloor(profit) && profit.profitPerHour > bestComplete)
+            .sort(byProfit);
+        const rest = list.filter((row) => !promoted.includes(row) && isPartial(row.profit)).sort(byProfit);
+        return [...promoted, ...complete, ...rest][0];
+    };
+    const richest = bestOf(rows);
+    if (!richest) return null;
+    const covered = backingOf(richest).backed ? richest : bestOf(rows.filter((row) => backingOf(row).backed));
+    const top = covered?.profit.profitPerHour > 0 ? covered : richest;
     const partial = isPartial(top.profit);
     const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
     // A loss is claimed only when every candidate has a complete figure and each is negative
@@ -207,15 +226,17 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
             if (type === top.type) return true;
             const row = rows.find((entry) => entry.type === type);
             // Complete, or an unpriced tea alone (a ceiling)
-            return Boolean(row) && !missingOutput(row.profit) && row.profit.profitPerHour <= perHour;
+            if (!row || missingOutput(row.profit)) return false;
+            return row.profit.profitPerHour <= perHour || (top === covered && !backingOf(row).backed);
         });
-    return { action: top.type, perHour, partial, bound, loses, settled };
+    return { action: top.type, perHour, partial, bound, loses, settled, ...backingOf(top) };
 }
 
 /**
  * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
  * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
- * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
+ * (losses included), then other partial figures. Items whose pick nobody would pay for follow in the same order, then
+ * items with no figure. Ties keep tab order.
  *
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
  * @param {'profit'|'tab'|'given'} order
@@ -232,13 +253,18 @@ export function orderByAlchemyPick(steps, order, all, rankOf) {
     const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
     const known = rows.filter((row) => row.rank);
     const byProfit = (a, b) => b.rank.perHour - a.rank.perHour;
-    const complete = known.filter((row) => !row.rank.partial).sort(byProfit);
-    const bestComplete = [...ranks.values()].reduce(
-        (best, rank) => (rank && !rank.partial ? Math.max(best, rank.perHour) : best),
-        -Infinity
-    );
-    const promoted = known.filter((row) => row.rank.bound === '≥' && row.rank.perHour > bestComplete).sort(byProfit);
-    const rest = known.filter((row) => row.rank.partial && !promoted.includes(row)).sort(byProfit);
+    const isBacked = (rank) => rank.backed !== false;
+    const ordered = (backed) => {
+        const list = known.filter((row) => isBacked(row.rank) === backed);
+        const complete = list.filter((row) => !row.rank.partial).sort(byProfit);
+        const bestComplete = [...ranks.values()].reduce(
+            (best, rank) => (rank && !rank.partial && isBacked(rank) === backed ? Math.max(best, rank.perHour) : best),
+            -Infinity
+        );
+        const promoted = list.filter((row) => row.rank.bound === '≥' && row.rank.perHour > bestComplete).sort(byProfit);
+        const rest = list.filter((row) => row.rank.partial && !promoted.includes(row)).sort(byProfit);
+        return [...promoted, ...complete, ...rest];
+    };
     const unknown = rows.filter((row) => !row.rank);
-    return [...promoted, ...complete, ...rest, ...unknown].map((row) => row.step);
+    return [...ordered(true), ...ordered(false), ...unknown].map((row) => row.step);
 }

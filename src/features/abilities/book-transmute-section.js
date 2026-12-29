@@ -1827,7 +1827,8 @@ export function createTransmuteSection({
          * Every source's figures for the amount wanted, from the evaluation the section draws: what a caller that
          * ranks routes (the Lookup) shows, so the two never disagree. Null until the section is ready.
          * @returns {Map<string, Object>|null} By source: `{saving, savingPerUnit, costPerUnit, sideValue, count, runs,
-         *   seconds, catalystHrid, chosen, estimated}`; `saving` is null when a price is missing
+         *   seconds, catalystHrid, chosen, estimated, outputs}`; `saving` is null when a price is missing. `outputs` are the
+         *   order's other outputs and spare targets that count for something, as `linesBacking` reads them
          */
         figures() {
             if (!state.ready || state.disposed) return null;
@@ -1843,6 +1844,17 @@ export function createTransmuteSection({
                 const bulk = Math.max(1, Math.floor(Number(e.source.bulkMultiplier) || 1));
                 const count = needCount(e.plan, wanted, bulk);
                 const holding = heldSaving(e, wanted);
+                const scale = wanted * orderScale(e.plan, wanted, bulk);
+                const outputs = (e.plan.sides || [])
+                    .filter((side) => e.sideModes[side.itemHrid] !== 'keep')
+                    .map((side) => ({
+                        itemHrid: side.itemHrid,
+                        units: side.perBook * scale,
+                        value: (e.sidePrices[side.itemHrid] ?? 0) * side.perBook * scale,
+                        kept: e.modes.get(side.itemHrid) === 'keep',
+                    }));
+                // Kept or ignored spares are worth nothing here, so nothing of them is sold
+                if (ok && spareTargetValue() > 0) outputs.push({ itemHrid: targetHrid, units: verdict.spareTargets });
                 out.set(e.source.hrid, {
                     saving: ok ? verdict.savingTotal : null,
                     held: holding.held,
@@ -1873,6 +1885,7 @@ export function createTransmuteSection({
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
                     chosen: e === chosen,
+                    outputs,
                 });
             }
             return out;

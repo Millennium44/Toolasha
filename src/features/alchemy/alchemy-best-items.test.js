@@ -92,6 +92,7 @@ vi.mock('../../api/marketplace.js', () => ({
             marketListeners.list = marketListeners.list.filter((c) => c !== cb);
         },
         // A test sets `marketListeners.recorder` to hand back the reads a ranking makes
+        getPrice: (hrid) => ({ ask: market.asks[hrid] ?? null, bid: market.bids[hrid] ?? null }),
         recordPriceReads: () => marketListeners.recorder?.() ?? { keys: new Set(), wide: false, stop: () => {} },
     },
 }));
@@ -1101,6 +1102,22 @@ describe('loadRankings — painting early, resolving the caps in the background'
         expect(cell.innerHTML).not.toContain('checking…');
     });
 
+    test('a volume-capped row nobody buys from stays under the rest, with both marks', async () => {
+        liquidity.throttleByItem['/items/essence'] = 0.01;
+        market.asks = { '/items/essence': 1000, '/items/milk': 1000 };
+        market.bids = { '/items/essence': 100, '/items/milk': 900 };
+        openOn('coinify');
+        await bestItems.loadRankings('coinify');
+
+        const rows = [...bestItems.modal.querySelectorAll('[data-mwi-best-table] tbody tr')];
+        expect(rows.map((tr) => tr.children[1].textContent)).toEqual(['Cheese', 'Charm']);
+        const charm = bestItems.cachedRankings.coinify.find((row) => row.itemHrid === '/items/charm');
+        // Still the richer after its cap
+        expect(charm.profitPerHour).toBeCloseTo(10_000_000, 6);
+        expect(rows[1].children[4].innerHTML).toContain('vol-capped');
+        expect(rows[1].children[4].textContent).toContain('buyers pay 500/unit');
+    });
+
     test('every row’s check is outstanding at once, not one row blocking the next', async () => {
         liquidity.hang = true;
         openOn('coinify');
@@ -1172,7 +1189,7 @@ describe('loadRankings — painting early, resolving the caps in the background'
         withCapsSpy.mockImplementationOnce(async () => [{ itemHrid: '/items/second', profitPerHour: 999 }]);
         await bestItems.loadRankings('coinify');
         const settled = bestItems.cachedRankings.coinify;
-        expect(settled).toEqual([{ itemHrid: '/items/second', profitPerHour: 999 }]);
+        expect(settled).toMatchObject([{ itemHrid: '/items/second', profitPerHour: 999 }]);
 
         // The first, now-stale sweep finally resolves — it must not overwrite
         // the second sweep's already-settled result

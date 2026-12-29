@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
     tabs: [],
     geometry: {},
     asks: {},
+    book: {},
+    priceListeners: new Set(),
     buyPanel: null,
     settings: {},
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
@@ -54,7 +56,9 @@ vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
         panel.style.top = `${saved.top}px`;
     },
 }));
-vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
+vi.mock('../../core/storage.js', () => ({
+    default: { get: async () => null, set: async () => {}, tryGet: async () => ({ found: false, value: null }) },
+}));
 vi.mock('../../core/dom-observer.js', () => ({
     default: { onClass: () => () => {}, onReady: () => () => {} },
 }));
@@ -101,7 +105,14 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     consumablesPanel: () => state.buyPanel,
 }));
 vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('../../api/marketplace.js', () => ({ default: { priceVersion: 0, on: () => {}, off: () => {} } }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        priceVersion: 0,
+        getPrice: (hrid) => state.book[hrid] ?? null,
+        on: (cb) => state.priceListeners.add(cb),
+        off: (cb) => state.priceListeners.delete(cb),
+    },
+}));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: true, initialize: () => {} } }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({
     default: {
@@ -286,6 +297,7 @@ beforeEach(() => {
     slotHolds = 'prime_catalyst';
     walk.collapsed = false;
     state.asks = {};
+    state.book = {};
     state.settings = {};
     state.answers = {};
     state.buyPanel = { startBuyWalk: vi.fn(() => true) };
@@ -2285,5 +2297,99 @@ describe('one press, one game action', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('real buyers', () => {
+    /** A figure whose one output lists at 1,000 and has this buy offer */
+    const sells = (hrid, actionType, perHour, bid) => {
+        const out = `${hrid}_${actionType}_out`;
+        state.book[out] = { ask: 1000, bid };
+        return profit(actionType, perHour, {
+            itemHrid: hrid,
+            actionsPerHour: 100,
+            requirementCosts: [{ itemHrid: hrid, count: 1 }],
+            dropRevenues: [{ itemHrid: out, dropsPerHour: 100 }],
+        });
+    };
+    const steps = () => walk.steps.map((step) => step.hrid);
+    const note = () => walkPanel().querySelector('[data-role="buyers"]');
+    const marketMoved = (key) =>
+        [...state.priceListeners].forEach((cb) => cb({ full: false, keys: new Set([`${key}:0`]) }));
+
+    beforeEach(() => {
+        state.inventory = [stack(CRYSTAL, 50), stack(GEM, 50), stack(CHARM, 50), stack(PRIME, 5)];
+    });
+
+    test('items nobody buys from are queued last, the richest of them first', async () => {
+        state.profits = {
+            [CRYSTAL]: { transmute: sells(CRYSTAL, 'transmute', 9000, null) },
+            [GEM]: { transmute: sells(GEM, 'transmute', 50_000, 300) },
+            [CHARM]: { transmute: sells(CHARM, 'transmute', 20, 900) },
+        };
+        await startWalk([CRYSTAL, GEM, CHARM]);
+        expect(steps()).toEqual([CHARM, GEM, CRYSTAL]);
+        expect(note()).toBeNull();
+    });
+
+    test('an order the caller gave is kept, and the step still says so', async () => {
+        state.profits = {
+            [CRYSTAL]: { transmute: sells(CRYSTAL, 'transmute', 9000, null) },
+            [GEM]: { transmute: sells(GEM, 'transmute', 20, 900) },
+        };
+        walk.start({ tabName: 'T', entries: [CRYSTAL, GEM], order: 'given' });
+        await vi.advanceTimersByTimeAsync(600);
+        expect(steps()).toEqual([CRYSTAL, GEM]);
+        expect(note().textContent).toBe('At the asking price (9.0K/hr), no buy offers');
+    });
+
+    test('an item takes its best action somebody buys from', async () => {
+        state.profits = {
+            [CHARM]: {
+                coinify: profit('coinify', -5),
+                decompose: sells(CHARM, 'decompose', 40, 900),
+                transmute: sells(CHARM, 'transmute', 9000, null),
+            },
+        };
+        await startWalk([CHARM]);
+        expect(walk.currentStep().action).toBe('decompose');
+        expect(note()).toBeNull();
+    });
+
+    test('losing where buyers are not needed is no answer: the best at the asking price, said so in gray', async () => {
+        state.profits = {
+            [CHARM]: {
+                coinify: profit('coinify', -5),
+                decompose: sells(CHARM, 'decompose', 40, null),
+                transmute: sells(CHARM, 'transmute', 9000, 300),
+            },
+        };
+        await startWalk([CHARM]);
+        expect(walk.currentStep().action).toBe('transmute');
+        expect(note().textContent).toBe('At the asking price (9.0K/hr), buyers pay 300/unit');
+        expect(note().title).toContain('70%');
+    });
+
+    test('selling instantly: no rule', async () => {
+        state.settings.profitCalc_pricingMode = 'conservative';
+        state.profits = {
+            [CRYSTAL]: { transmute: sells(CRYSTAL, 'transmute', 9000, 100) },
+            [GEM]: { transmute: sells(GEM, 'transmute', 20, 900) },
+        };
+        await startWalk([GEM, CRYSTAL]);
+        expect(steps()).toEqual([CRYSTAL, GEM]);
+        expect(note()).toBeNull();
+    });
+
+    test('a buy offer that comes later redraws the step on screen, and an ended walk stops listening', async () => {
+        const others = state.priceListeners.size;
+        state.profits = { [CRYSTAL]: { transmute: sells(CRYSTAL, 'transmute', 9000, null) } };
+        await startWalk([CRYSTAL]);
+        expect(note()).not.toBeNull();
+        state.book[`${CRYSTAL}_transmute_out`].bid = 900;
+        marketMoved(`${CRYSTAL}_transmute_out`);
+        expect(note()).toBeNull();
+        walk.reset();
+        expect(state.priceListeners.size).toBe(others);
     });
 });

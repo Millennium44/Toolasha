@@ -100,6 +100,7 @@ import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel, KEEPLIST_NARROW_CSS } from './alchemy-best-items-keeplist.js';
 import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
+import { BUYERS_TITLE, buyersText, linesBacking, resultBacking, saleBuyers } from '../../utils/alchemy-buyers.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -954,7 +955,46 @@ class AlchemyBestItems {
         const unpriced = new Set();
         const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
         this.unpricedEligible[alchemyType] = unpriced;
-        return this.selfUseOn(alchemyType) ? this.valueAsMaterials(rows, alchemyType) : rows;
+        return this.withBuyers(this.selfUseOn(alchemyType) ? this.valueAsMaterials(rows, alchemyType) : rows);
+    }
+
+    /**
+     * Every row told whether what it sells has real buyers near the price its profit is figured at (`backed`, and
+     * `buyersPay` per input unit; `alchemy-buyers.js`). No figure changes. A retransmuting row is judged on what the
+     * whole plan ends up selling, and kept outputs need no buyer.
+     * @param {Array<Object>} rows - Ranking rows, of any stage
+     * @returns {Array<Object>} The same rows
+     */
+    withBuyers(rows) {
+        const buyers = saleBuyers();
+        for (const row of rows) {
+            let backing = { backed: true, buyersPay: null };
+            if (buyers && !row.selfUse) {
+                const plan = row.retransmute;
+                const sells = plan ? retransmutePlanSells(row.profitData, plan) : null;
+                if (sells) {
+                    // The units are over the first attempts' hour and the extra attempts' time together
+                    const actions = row.profitData.actionsPerHour / (1 + plan.extraHours);
+                    const bulk = row.profitData.requirementCosts?.[0]?.count || 1;
+                    const lines = sells.map((sold) => ({ itemHrid: sold.itemHrid, units: sold.unitsPerHour }));
+                    backing = linesBacking(lines, buyers, actions * bulk);
+                } else {
+                    backing = resultBacking(row.profitData, buyers);
+                }
+            }
+            row.backed = backing.backed;
+            row.buyersPay = backing.buyersPay;
+        }
+        return rows;
+    }
+
+    /**
+     * What buyers pay for a row whose Profit/hr rests on asking prices nobody meets.
+     * @param {Object} item - A ranking row
+     * @returns {string} Empty for one with real buyers, and where a chain sort shows another setup's step
+     */
+    buyersNote(item) {
+        return this.differentChainStep(item) === null ? buyersText(item) : '';
     }
 
     /**
@@ -1509,7 +1549,8 @@ class AlchemyBestItems {
                 if (this.volumeCapOn() && this.heldSignature(raw) === this.heldAtRanking[alchemyType]) {
                     this.heldAtRanking[alchemyType] = this.heldSignature(bounded);
                 }
-                this.cachedRankings[alchemyType] = bounded;
+                // The volume limit and retransmuting may have changed what a row sells
+                this.cachedRankings[alchemyType] = this.withBuyers(bounded);
                 if (this.modal && this.modal.style.display !== 'none' && this.currentType === alchemyType) {
                     this.renderTable();
                 }
@@ -1869,7 +1910,8 @@ class AlchemyBestItems {
         const top = this.topRow;
         if (!top || top.type !== this.currentType) return `${typeLabel}: no items`;
         const figure = `${top.unpriced ? '\u2265' : ''}${formatKMB(top.profitPerHour)}/hr`;
-        return `${typeLabel}: ${top.name} \u00b7 ${figure}${top.unpriced ? ' (some outputs unpriced)' : ''}`;
+        const notes = [top.unpriced ? 'some outputs unpriced' : '', top.buyersNote].filter(Boolean).join(', ');
+        return `${typeLabel}: ${top.name} \u00b7 ${figure}${notes ? ` (${notes})` : ''}`;
     }
 
     /**
@@ -2164,14 +2206,21 @@ class AlchemyBestItems {
     }
 
     /**
-     * The rows in the clicked column's order. Rows that tie keep the sort mode's order.
+     * The rows in the clicked column's order. Rows that tie keep the sort mode's order. In a profit column the rows
+     * without real buyers stay under those with them, whichever way it is sorted.
      * @param {Array<Object>} rows - Rows in the sort mode's order
      * @param {{column: string, descending: boolean}} columnSort
      * @returns {Array<Object>}
      */
     orderByColumn(rows, { column, descending }) {
-        const keyed = rows.map((item) => ({ item, value: this.columnValue(column, item) }));
+        const byProfit = column === 'Profit/hr' || column === 'Profit/action';
+        const keyed = rows.map((item) => ({
+            item,
+            value: this.columnValue(column, item),
+            asked: byProfit && this.buyersNote(item) ? 1 : 0,
+        }));
         keyed.sort((a, b) => {
+            if (a.asked !== b.asked) return a.asked - b.asked;
             if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
             const order = typeof a.value === 'string' ? a.value.localeCompare(b.value) : a.value - b.value;
             return descending ? -order : order;
@@ -3013,6 +3062,9 @@ class AlchemyBestItems {
         }
 
         // Sort — secondary sort is the other metric when primary values tie
+        const byProfit = (a, b) =>
+            // A profit nobody would pay ranks under every one somebody would
+            (a.backed === false) - (b.backed === false) || b.profitPerHour - a.profitPerHour;
         const sorted = [...filtered].sort((a, b) => {
             if (chainMode) {
                 // An unpriced chain has no figure and sorts last
@@ -3027,10 +3079,9 @@ class AlchemyBestItems {
             }
             if (sortMode === 'xp') {
                 const primary = b.xpPerHour - a.xpPerHour;
-                return primary !== 0 ? primary : b.profitPerHour - a.profitPerHour;
+                return primary !== 0 ? primary : byProfit(a, b);
             }
-            const primary = b.profitPerHour - a.profitPerHour;
-            return primary !== 0 ? primary : b.xpPerHour - a.xpPerHour;
+            return byProfit(a, b) || b.xpPerHour - a.xpPerHour;
         });
 
         // Hidden items sit out of the ranking: the rank counts only what is shown, and the cap applies to it.
@@ -3045,6 +3096,7 @@ class AlchemyBestItems {
                   name: topItem.name || dataManager.getItemDetails(topItem.itemHrid)?.name || topItem.itemHrid,
                   // The figure the table shows: a chain sort's own first step when it differs from the winner
                   profitPerHour: this.rowProfitPerHour(topItem),
+                  buyersNote: this.buyersNote(topItem),
                   // The table marks a row whose outputs went unpriced: its profit is a floor
                   unpriced:
                       Boolean(topItem.retransmute?.partial) ||
@@ -3257,12 +3309,15 @@ class AlchemyBestItems {
             rankTd.appendChild(rankNumber);
             row.appendChild(rankTd);
 
+            // A profit without real buyers is drawn gray, and the note says what they pay
+            const buyersNote = this.buyersNote(item);
+
             // Name (clickable → marketplace)
             const nameTd = document.createElement('td');
             nameTd.style.cssText = 'padding: 4px 8px;';
             const nameLink = document.createElement('span');
             nameLink.textContent = item.name;
-            nameLink.style.cssText = 'color: #93c5fd; cursor: pointer; text-decoration: underline;';
+            nameLink.style.cssText = `color: ${buyersNote ? '#888' : '#93c5fd'}; cursor: pointer; text-decoration: underline;`;
             nameLink.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.goToMarketplace(item.itemHrid);
@@ -3391,7 +3446,8 @@ class AlchemyBestItems {
             const profitVal = Math.round(chainStepShown ? chainStep.figure : item.profitPerHour);
             profitTd.textContent = `${item.retransmute?.partial ? '≥' : ''}${formatKMB(profitVal)}`;
             profitTd.title = [this.retransmuteHover(item), this.catalystNote(item)].filter(Boolean).join('\n');
-            profitTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${profitVal >= 0 ? '#4ade80' : '#f87171'};`;
+            const profitColor = (value) => (buyersNote ? '#888' : value >= 0 ? '#4ade80' : '#f87171');
+            profitTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${profitColor(profitVal)};`;
             if (chainStepShown) {
                 profitTd.title =
                     "The chain's setup for this one step, which differs from the best single-step setup. " +
@@ -3427,6 +3483,14 @@ class AlchemyBestItems {
                 marker.style.cssText = 'font-size:0.85em; margin-left:4px; color:#fbbf24;';
                 profitTd.appendChild(marker);
             }
+            if (buyersNote) {
+                const marker = document.createElement('span');
+                marker.setAttribute('data-mwi-buyers-note', 'true');
+                marker.title = BUYERS_TITLE;
+                marker.textContent = buyersNote;
+                marker.style.cssText = 'font-size:0.85em; margin-left:4px; color:#888; cursor:help;';
+                profitTd.appendChild(marker);
+            }
             row.appendChild(profitTd);
 
             // Profit/action — Profit/hr over this row's own actions an hour, a dash where those are not the same actions
@@ -3440,7 +3504,7 @@ class AlchemyBestItems {
             } else {
                 const rounded = Math.round(perAction);
                 perActionTd.textContent = formatKMB(rounded);
-                perActionTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${rounded >= 0 ? '#4ade80' : '#f87171'};`;
+                perActionTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${profitColor(rounded)};`;
             }
             row.appendChild(perActionTd);
 
