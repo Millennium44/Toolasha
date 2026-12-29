@@ -535,6 +535,38 @@ describe('an offer more than 5% under the price the form opened at', () => {
         expect(price()).toBe('290400');
     });
 
+    test('is said again when it comes back after a press went to it and the price rose', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('main');
+        expect(price()).toBe('300000');
+        await goTo(356400);
+        expect(price()).toBe('356400');
+        await goTo(FAR);
+        expect(price()).toBe('356400');
+        expect(detail()).toContain('Someone now sells at 300,000');
+    });
+
+    test('is measured from the opening price where the price went above it after a press down', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('main');
+        await goTo(450000);
+        await goTo(356400);
+        expect(price()).toBe('356400');
+        await goTo(FAR);
+        expect(price()).toBe('356400');
+    });
+
+    test('is not reached in steps that go up a little between the drops', async () => {
+        await opened();
+        await goTo(342000);
+        await goTo(345600);
+        await goTo(334800);
+        expect(price()).toBe('345600');
+        expect(detail()).toContain('Someone now sells at 334,800');
+    });
+
     test('gone again leaves no word of it, and one press posts', async () => {
         await opened();
         await goTo(FAR);

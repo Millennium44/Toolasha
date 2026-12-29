@@ -760,8 +760,11 @@ class BulkSellAssistant {
         /** When the market last raised this step's price, and whether a press was already held for that */
         this._raisedAt = 0;
         this._raiseHeld = false;
-        /** The price a drop is measured from: what the form opened at, or what a press went to since */
-        this._agreedPrice = 0;
+        /**
+         * What a drop is measured from: `price` is what the form opened at, or what a press went to since, and goes
+         * up again with the market as far as `open`, the opening price. Null until there was a price
+         */
+        this._agreed = null;
         /** An offer too far under that to follow by itself: its price, and what the step would list at */
         this._farOffer = null;
         /** Whether this step's press was already held for an older listing its price went under */
@@ -5066,23 +5069,38 @@ class BulkSellAssistant {
         // not the player has such offers skipped. With them off nothing here can tell
         const usual = this._usualBounds(book);
         if (usual?.usual && listing.price < usual.floor && listing.price < old.price) return false;
-        if (!(this._agreedPrice > 0)) this._agreedPrice = this._stripPrice();
-        if (listing.price < old.price && listing.price * 100 < this._agreedPrice * (100 - FOLLOW_DOWN_PCT)) {
+        this._noteAgreed(this._stripPrice());
+        if (listing.price < old.price && this._isFar(listing.price)) {
             if (!pressed) {
                 this._farOffer = { lowest: book.asks[0].price, price: listing.price };
                 this.confirmNote = '';
                 return false;
             }
-            this._agreedPrice = listing.price;
+            this._agreed.price = listing.price;
         }
         const { price: _price, warning: _warning, listFloor: _floor, blocked: _blocked, exact: _exact, ...kept } = old;
         // Exact: the form is written to and held at this figure, and nothing else is posted
         this.decision = { ...kept, ...listing, ...(listing.blocked ? {} : { exact: true }) };
         this._book = book;
-        if (listing.price > old.price) this._raisedAt = Date.now();
+        if (listing.price > old.price) {
+            this._raisedAt = Date.now();
+            // Never down: small rises between the drops must not lead past the 5% unseen
+            const agreed = this._agreed;
+            if (agreed) agreed.price = Math.max(agreed.price, Math.min(listing.price, agreed.open));
+        }
         this.confirmNote = '';
         this._writeListingPrice(modal);
         return true;
+    }
+
+    /** Measure drops from this price, where nothing is measured from yet */
+    _noteAgreed(price) {
+        if (!this._agreed && price > 0) this._agreed = { price, open: price };
+    }
+
+    /** @returns {boolean} Whether a price is too far under the agreed one to be gone to without a press */
+    _isFar(price) {
+        return Boolean(this._agreed) && price * 100 < this._agreed.price * (100 - FOLLOW_DOWN_PCT);
     }
 
     /** What the strip says of an offer too far down to follow by itself */
@@ -5971,7 +5989,7 @@ class BulkSellAssistant {
         this._droppedAt = 0;
         this._raisedAt = 0;
         this._raiseHeld = false;
-        this._agreedPrice = 0;
+        this._agreed = null;
         this._farOffer = null;
         this._strandTold = false;
         this._changingChoice = false;
