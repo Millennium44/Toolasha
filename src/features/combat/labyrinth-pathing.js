@@ -1382,15 +1382,10 @@ function computeShortPath(tiles, cols, supplies, options) {
                 if (way && paying(way) === least) ways.push(way);
             }
         } else ways.push(new Set());
-        return nearChestSets({
-            tiles,
-            neighbors,
-            chests: wanted,
-            ground: groundSet,
-            isFree,
-            ways,
-            shroudBranches: true,
-        });
+        // Also without shrouds: a nearest chest that takes more than are held must not keep a further one out
+        const near = (shroudBranches) =>
+            nearChestSets({ tiles, neighbors, chests: wanted, ground: groundSet, isFree, ways, shroudBranches });
+        return new Set([...near(true), ...near(false)]);
     };
     const nearOnly = options.chests === 'near' && wanted.length > 0;
     const best = (bit, near = nearOnly) => {

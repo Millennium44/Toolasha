@@ -347,6 +347,19 @@ describe('which chests', () => {
         expect(path('none').budget.droppedChests).toBe(0);
     });
 
+    test('near opens a chest it can pay for past a nearer one that takes shrouds it has not', () => {
+        const { tiles, cols } = floorOf(`S . . . . .
+                                         . . X . . .
+                                         . . X X . .
+                                         X T X T X .
+                                         . X . X . T
+                                         . . . . . F`);
+        const near = plan(tiles, cols, 15, 0, { chests: 'near' }, { floor: 3, stayShort: true });
+        expect(near.budget.short).toBeTruthy();
+        expect([...near.chests].sort((a, b) => a - b)).toEqual([19, 29]);
+        expectSound(near, tiles, 15, 0);
+    });
+
     test('near never opens more than all, and all is what it says it is', () => {
         const random = randomFrom(99);
         for (let k = 0; k < 60; k++) {
