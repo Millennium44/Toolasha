@@ -181,8 +181,10 @@ class AlchemyOpenBest {
             if (!tab || tab.disabled || tab.getAttribute('aria-disabled') === 'true') return;
             await selectAlchemyTab(rank.action, this.timers.scheduleTimeout, stillWanted);
             // The panel on the opened tab says so itself, unless its profit is turned off
-            const note = buyersText(rank);
-            if (note && !config.getSetting('actionPanel_showProfitDetail')) {
+            const saidByPanel =
+                config.getSetting('alchemy_profitDisplay') && config.getSetting('actionPanel_showProfitDetail');
+            const note = rank.toBuyers ? '' : buyersText(rank);
+            if (note && !saidByPanel) {
                 const action = rank.action.charAt(0).toUpperCase() + rank.action.slice(1);
                 showToast(`${action} is best only at the asking price: ${note}.`);
             }

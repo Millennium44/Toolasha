@@ -141,7 +141,10 @@ vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => ({
 vi.mock('../crafting-plan/crafting-plan-walk.js', () => ({ default: { active: false } }));
 vi.mock('./alchemy-catalyst-mark.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    computeCatalystAnswer: (_action, selection) => state.answers[selection.itemHrid] || state.answer,
+    computeCatalystAnswer: (action, selection) => {
+        const answer = state.answers[selection.itemHrid] || state.answer;
+        return typeof answer === 'function' ? answer(action) : answer;
+    },
     requestExpectedValue: () => state.ev?.promise,
 }));
 vi.mock('./alchemy-tabs.js', async (importOriginal) => ({
@@ -2309,7 +2312,7 @@ describe('real buyers', () => {
             itemHrid: hrid,
             actionsPerHour: 100,
             requirementCosts: [{ itemHrid: hrid, count: 1 }],
-            dropRevenues: [{ itemHrid: out, dropsPerHour: 100 }],
+            dropRevenues: [{ itemHrid: out, dropsPerHour: 100, price: 1000, revenuePerHour: 96_000 }],
         });
     };
     const steps = () => walk.steps.map((step) => step.hrid);
@@ -2354,6 +2357,101 @@ describe('real buyers', () => {
         await startWalk([CHARM]);
         expect(walk.currentStep().action).toBe('decompose');
         expect(note()).toBeNull();
+    });
+
+    test('an action just short of enough buyers stays the pick while it earns more sold straight to them', async () => {
+        state.profits = {
+            [CHARM]: {
+                decompose: sells(CHARM, 'decompose', 7600, 900),
+                transmute: sells(CHARM, 'transmute', 65_200, 695),
+            },
+        };
+        await startWalk([CHARM]);
+        expect(walk.currentStep().action).toBe('transmute');
+        expect(note().textContent).toBe('At the asking price (65.2K/hr), buyers pay 695/unit');
+    });
+
+    test('what surely loses is queued last, with buyers or without', async () => {
+        state.profits = {
+            [CRYSTAL]: { transmute: sells(CRYSTAL, 'transmute', -50, 900) },
+            [GEM]: { transmute: sells(GEM, 'transmute', 40, null) },
+            [CHARM]: { transmute: sells(CHARM, 'transmute', 20, 900) },
+        };
+        await startWalk([CRYSTAL, GEM, CHARM]);
+        expect(steps()).toEqual([CHARM, GEM, CRYSTAL]);
+    });
+
+    test('an action that becomes the pick while the queue already holds it is not queued twice', async () => {
+        state.profits = {
+            [CHARM]: {
+                decompose: sells(CHARM, 'decompose', 40, 900),
+                transmute: sells(CHARM, 'transmute', 9000, null),
+            },
+        };
+        state.actions = [row(1, CHARM)];
+        await startWalk([CHARM]);
+        expect(walk.currentStep().action).toBe('decompose');
+        state.book[`${CHARM}_transmute_out`].bid = 900;
+        marketMoved(`${CHARM}_transmute_out`);
+        expect(walk.skipped).toEqual([expect.objectContaining({ hrid: CHARM, reason: 'already queued' })]);
+        expect(walk.currentStep()).toBeNull();
+    });
+
+    describe('the catalyst buy step', () => {
+        const DECOMP = '/items/catalyst_of_decomposition';
+        const bought = () => walk.buy.items.map((item) => item.hrid);
+        const flip = () => (state.book[`${CHARM}_transmute_out`].bid = 900);
+        beforeEach(async () => {
+            state.inventory = [stack(CHARM, 50)];
+            state.asks = { [PRIME]: 1000, [DECOMP]: 1000 };
+            state.answers[CHARM] = (action) => {
+                const [key, hrid] = action === 'decompose' ? ['typeSpecific', DECOMP] : ['prime', PRIME];
+                return {
+                    options: [
+                        { key: 'none', hrid: null, profitPerHour: 1 },
+                        { key, hrid, profitPerHour: 2 },
+                    ],
+                    skipped: [],
+                    missingOutput: false,
+                    missingTea: false,
+                };
+            };
+            state.profits = {
+                [CHARM]: {
+                    decompose: sells(CHARM, 'decompose', 40, 900),
+                    transmute: sells(CHARM, 'transmute', 9000, null),
+                },
+            };
+            await startWalk([CHARM]);
+            expect(bought()).toEqual([DECOMP]);
+        });
+
+        test('a buy offer that changes the action changes the list on screen', () => {
+            flip();
+            marketMoved(`${CHARM}_transmute_out`);
+            expect(bought()).toEqual([PRIME]);
+            expect(text()).toContain('Prices moved and changed this list');
+        });
+
+        test('Buy never buys for an action that is no longer the pick: it shows the new list first', () => {
+            // No event told the walk
+            flip();
+            press('queue');
+            expect(state.buyPanel.startBuyWalk).not.toHaveBeenCalled();
+            expect(bought()).toEqual([PRIME]);
+            press('queue');
+            expect(state.buyPanel.startBuyWalk.mock.calls[0][0][0].itemHrid).toBe(PRIME);
+        });
+
+        test('a change while the old list is being bought offers the new one', () => {
+            press('queue');
+            expect(walk.buy.phase).toBe('buying');
+            flip();
+            marketMoved(`${CHARM}_transmute_out`);
+            expect(walk.buy.phase).toBe('offer');
+            press('queue');
+            expect(state.buyPanel.startBuyWalk.mock.calls[1][0][0].itemHrid).toBe(PRIME);
+        });
     });
 
     test('losing where buyers are not needed is no answer: the best at the asking price, said so in gray', async () => {

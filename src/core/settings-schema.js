@@ -3204,7 +3204,7 @@ export const settingsGroups = {
                 type: 'select',
                 default: 'profit',
                 options: [
-                    { value: 'profit', label: 'Most profit first' },
+                    { value: 'profit', label: 'Most profit first, real buyers ahead' },
                     { value: 'tab', label: 'Tab order' },
                 ],
                 requires: 'inventoryTabs',

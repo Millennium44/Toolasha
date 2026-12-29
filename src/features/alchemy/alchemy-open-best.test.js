@@ -489,7 +489,9 @@ describe('Alchemize wants real buyers', () => {
             itemHrid: HOLY_MILK,
             actionsPerHour: 100,
             requirementCosts: [{ itemHrid: HOLY_MILK, count: 1 }],
-            dropRevenues: [{ itemHrid: `/items/${actionType}_out`, dropsPerHour: 100 }],
+            dropRevenues: [
+                { itemHrid: `/items/${actionType}_out`, dropsPerHour: 100, price: 1000, revenuePerHour: 96_000 },
+            ],
         });
     };
 
@@ -522,6 +524,7 @@ describe('Alchemize wants real buyers', () => {
 
     it('leaves saying so to the panel when its profit is shown', async () => {
         state.settings.actionPanel_showProfitDetail = true;
+        state.settings.alchemy_profitDisplay = true;
         state.profits = {
             coinify: figure(-900),
             decompose: figure(-5),
@@ -530,6 +533,35 @@ describe('Alchemize wants real buyers', () => {
         await press();
         expect(clicks).toEqual([2]);
         expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('says so itself when the alchemy panel figure is turned off', async () => {
+        state.settings.actionPanel_showProfitDetail = true;
+        state.settings.alchemy_profitDisplay = false;
+        state.profits = {
+            coinify: figure(-900),
+            decompose: figure(-5),
+            transmute: sells('transmute', 9000, null),
+        };
+        await press();
+        expect(showToast).toHaveBeenCalledWith('Transmute is best only at the asking price: no buy offers.');
+    });
+
+    it('opens the action that earns more even sold straight to buyers, and claims nothing about the asking price', async () => {
+        // 69% of the ask: 96,000 of revenue falls to 66,200
+        state.profits = {
+            coinify: figure(-900),
+            decompose: sells('decompose', 7600, 900),
+            transmute: sells('transmute', 65_200, 690),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).not.toHaveBeenCalled();
+        clicks.length = 0;
+        // Now it would earn 5,400 sold to buyers, less than Decompose
+        state.profits.transmute.profitPerHour = 35_200;
+        await press();
+        expect(clicks).toEqual([1]);
     });
 
     it('selling instantly: the richest action, as before', async () => {

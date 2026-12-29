@@ -9,7 +9,7 @@
 
 import dataManager from '../core/data-manager.js';
 import { resolveStoredHrid } from './talisman-belt-aliases.js';
-import { resultBacking, saleBuyers } from './alchemy-buyers.js';
+import { profitToBuyers, resultBacking, saleBuyers } from './alchemy-buyers.js';
 
 /** The transmute action, one action for every item */
 export const TRANSMUTE_ACTION = '/actions/alchemy/transmute';
@@ -162,11 +162,12 @@ export function alchemyActionBlock(type, hrid, calculator) {
  * Coinify, Decompose, Transmute order.
  *
  * An action whose outputs somebody would buy near their price (`alchemy-buyers.js`) goes before a richer one nobody
- * would, as long as it earns anything: Coinify needs no buyers, and losing on it is no answer. With no such action the
- * best figure is the pick, and `backed` false says nobody pays it.
+ * would, as long as it earns anything: Coinify needs no buyers, and losing on it is no answer. The richer one is still
+ * the pick where it earns no less with everything sold straight to the best buy offers (`toBuyers`). With no action
+ * that has real buyers the best figure is the pick. `backed` false says the pick's own figure stands on no buyers.
  *
  * `settled` says whether that pick holds whatever the missing prices turn out to be: the winner is complete or a
- * floor, and every other candidate is complete or a ceiling, and no higher than it or passed over for want of buyers.
+ * floor, and every other candidate is complete or a ceiling, and no higher than it, or no higher at what buyers pay.
  *
  * @param {string} hrid - The item
  * @param {Array<string>} candidates - The actions the walk may use for it
@@ -174,7 +175,7 @@ export function alchemyActionBlock(type, hrid, calculator) {
  * @param {number} [enhancementLevel=0] - The copy's enhancement level
  * @param {Object|null} [buyers] - From `saleBuyers`, for a caller ranking many items in one pass
  * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean,
- *   settled: boolean, backed: boolean, buyersPay: number|null}|null} Null when no candidate has a figure
+ *   settled: boolean, backed: boolean, buyersPay: number|null, toBuyers: boolean}|null} Null when no candidate has a figure
  */
 export function rankAlchemyActions(hrid, candidates, calculator, enhancementLevel = 0, buyers = saleBuyers()) {
     let profits = null;
@@ -212,7 +213,23 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
     const richest = bestOf(rows);
     if (!richest) return null;
     const covered = backingOf(richest).backed ? richest : bestOf(rows.filter((row) => backingOf(row).backed));
-    const top = covered?.profit.profitPerHour > 0 ? covered : richest;
+    const earns = covered?.profit.profitPerHour > 0;
+    // An action's own figure with real buyers, else what it earns sold straight to them
+    const real = new Map(
+        rows.map((row) => [
+            row,
+            !earns || backingOf(row).backed
+                ? row.profit.profitPerHour
+                : (profitToBuyers(row.profit, buyers) ?? -Infinity),
+        ])
+    );
+    // A tea with no price leaves the figure a ceiling, which proves nothing
+    const ahead = earns
+        ? rows
+              .filter((row) => !backingOf(row).backed && !missingTea(row.profit) && real.get(row) >= real.get(covered))
+              .sort((a, b) => real.get(b) - real.get(a))[0]
+        : null;
+    const top = ahead ?? (earns ? covered : richest);
     const partial = isPartial(top.profit);
     const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
     // A loss is claimed only when every candidate has a complete figure and each is negative
@@ -227,16 +244,16 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
             const row = rows.find((entry) => entry.type === type);
             // Complete, or an unpriced tea alone (a ceiling)
             if (!row || missingOutput(row.profit)) return false;
-            return row.profit.profitPerHour <= perHour || (top === covered && !backingOf(row).backed);
+            return row.profit.profitPerHour <= perHour || (earns && real.get(row) <= real.get(top));
         });
-    return { action: top.type, perHour, partial, bound, loses, settled, ...backingOf(top) };
+    return { action: top.type, perHour, partial, bound, loses, settled, ...backingOf(top), toBuyers: Boolean(ahead) };
 }
 
 /**
  * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
  * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
- * (losses included), then other partial figures. Items whose pick nobody would pay for follow in the same order, then
- * items with no figure. Ties keep tab order.
+ * (losses included), then other partial figures. Items whose pick nobody would pay for follow in the same order, ahead
+ * of any that surely loses, then items with no figure. Ties keep tab order.
  *
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
  * @param {'profit'|'tab'|'given'} order
@@ -266,5 +283,13 @@ export function orderByAlchemyPick(steps, order, all, rankOf) {
         return [...promoted, ...complete, ...rest];
     };
     const unknown = rows.filter((row) => !row.rank);
-    return [...ordered(true), ...ordered(false), ...unknown].map((row) => row.step);
+    const covered = ordered(true);
+    const asked = ordered(false);
+    // A sure loss with buyers is no better than a profit without them
+    const loses = ({ rank }) => rank.perHour < 0 && (rank.bound || '≤') === '≤';
+    const ranked = [...covered, ...asked];
+    const inOrder = [...ranks.values()].some((rank) => rank && !isBacked(rank))
+        ? [...ranked.filter((row) => !loses(row)), ...ranked.filter(loses).sort(byProfit)]
+        : ranked;
+    return [...inOrder, ...unknown].map((row) => row.step);
 }

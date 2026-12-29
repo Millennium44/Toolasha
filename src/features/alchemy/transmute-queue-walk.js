@@ -98,7 +98,7 @@ const PANEL_ID = 'mwi-transmute-queue-walk';
 /** The remembered order: 'profit' or 'tab' */
 export const ORDER_SETTING = 'inventoryTabs_alchemyQueueOrder';
 const ORDER_OPTIONS = [
-    ['profit', 'Most profit first'],
+    ['profit', 'Most profit first, real buyers ahead'],
     ['tab', 'Tab order'],
 ];
 /** The third choice, offered only by a walk started with the order of its entries to keep */
@@ -609,17 +609,34 @@ class TransmuteQueueWalk {
         return { items, phase: 'offer', leftOut, free };
     }
 
-    /** What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. @private */
+    /**
+     * What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. When
+     * a step's best action changed, the list is another action's: a buy walk under way is for the old one, so the new
+     * list is offered again.
+     * @private
+     */
     _replanBuy() {
         if (!this.buy) return;
+        const picks = () => JSON.stringify(this.steps.map((step) => [step.hrid, step.action]).sort());
+        const before = picks();
+        const read = this._buyList();
         this._resafe();
         const next = this._planBuy();
         if (!next) {
             this._leaveBuy();
             return;
         }
-        this.buy = { ...next, phase: this.buy.phase };
+        const { phase, changed: told } = this.buy;
+        this.buy = { ...next, phase };
+        const changed = picks() !== before && this._buyList() !== read;
+        if (changed) this.buy.phase = 'offer';
+        this.buy.changed = changed || Boolean(told);
         this._render();
+    }
+
+    /** What the buy step lists, to tell one list from another. @private */
+    _buyList() {
+        return JSON.stringify(this.buy.items.map(({ hrid, count, ask }) => [hrid, count, ask !== null]));
     }
 
     /** Leave the buy step for step 1. Not a skipped item. @private */
@@ -630,8 +647,20 @@ class TransmuteQueueWalk {
         this._beginStep(0);
     }
 
-    /** The buy step's Buy: hand the list to the Consumables panel's Buy all walk, one form per catalyst. @private */
+    /**
+     * The buy step's Buy: hand the list to the Consumables panel's Buy all walk, one form per catalyst. The list is
+     * worked out again first, and one that no longer matches what the player read is shown instead of bought.
+     * @private
+     */
     _pressBuy() {
+        const read = this._buyList();
+        this._replanBuy();
+        if (!this.buy) return;
+        if (this._buyList() !== read) {
+            this.buy.changed = true;
+            this._render();
+            return;
+        }
         const queue = this.buy.items
             .filter((item) => item.ask !== null)
             .map(({ hrid, count }) => ({ itemHrid: hrid, count }));
@@ -647,6 +676,7 @@ class TransmuteQueueWalk {
             return;
         }
         this.buy.phase = 'buying';
+        this.buy.changed = false;
         this._render();
     }
 
@@ -688,7 +718,9 @@ class TransmuteQueueWalk {
         this.unsubscribers.push(() => dataManager.off?.('items_updated', onItems));
         // A buy offer that comes or goes moves which action has real buyers, with no figure moving
         const onPrices = (change) => {
-            if (pricesMoved(change)) this._refreshCatalyst();
+            if (!pricesMoved(change)) return;
+            if (this.buy) this._replanBuy();
+            else this._refreshCatalyst();
         };
         marketAPI.on(onPrices);
         this.unsubscribers.push(() => marketAPI.off(onPrices));
@@ -860,6 +892,10 @@ class TransmuteQueueWalk {
         const pickBefore = step.catalyst?.pick ?? null;
         const actionBefore = step.action;
         this._chooseCatalyst(step);
+        if (step.action !== actionBefore && this._alreadyQueued(step)) {
+            this._dropStep(step, 'already queued');
+            return;
+        }
         step.needers = this._laterNeeders(step);
         if (snapshot() === before) return;
         if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
@@ -1500,9 +1536,11 @@ class TransmuteQueueWalk {
             line(
                 buying
                     ? 'Buying: use the buy walk, then press Continue (the later steps pick the catalysts you hold).'
-                    : 'A row queued without its catalyst never uses one bought later.',
+                    : this.buy.changed
+                      ? 'Prices moved and changed this list. Check it, then press Buy catalysts.'
+                      : 'A row queued without its catalyst never uses one bought later.',
                 'status',
-                GAME_COLORS.textDim
+                this.buy.changed && !buying ? WARN_COLOR : GAME_COLORS.textDim
             );
         } else if (this.active && this.pause) {
             const next = this.steps[this.index + 1];
