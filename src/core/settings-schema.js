@@ -1151,6 +1151,21 @@ export const settingsGroups = {
                 default: true,
                 help: 'Display total value, average time, profit per hour and daily output in loot logs',
             },
+            lootLogProfitPrices: {
+                id: 'lootLogProfitPrices',
+                label: 'Loot log profit prices',
+                type: 'select',
+                default: 'both',
+                options: [
+                    { value: 'both', label: 'Patient / instant' },
+                    { value: 'settings', label: 'Your price settings' },
+                ],
+                help:
+                    'Patient / instant shows two profits: listing what you sell and buying with your own offers, then ' +
+                    'selling to buy offers and buying at the sell price. Your price settings shows one, on the Buy and ' +
+                    'Sell sides of your profit pricing mode.',
+                requires: 'lootLogStats',
+            },
             lootLogHistory: {
                 id: 'lootLogHistory',
                 label: 'Loot Log: Persist and display historical entries',
