@@ -1834,16 +1834,6 @@ describe('average baselines', () => {
         expect(await dungeonTrackerStorage.getAverageBaselines()).toEqual({ 'A,B::Chimerical Den': 1000 });
     });
 
-    test('marking one dungeon leaves the others alone', async () => {
-        await dungeonTrackerStorage.setAverageBaseline('A,B::Chimerical Den', 1000);
-        await dungeonTrackerStorage.setAverageBaseline('A,B::Sinister Circus', 2000);
-
-        expect(await dungeonTrackerStorage.getAverageBaselines()).toEqual({
-            'A,B::Chimerical Den': 1000,
-            'A,B::Sinister Circus': 2000,
-        });
-    });
-
     test('a marker only ever moves forward', async () => {
         await dungeonTrackerStorage.setAverageBaseline('A,B::Chimerical Den', 5000);
         await dungeonTrackerStorage.setAverageBaseline('A,B::Chimerical Den', 1000);

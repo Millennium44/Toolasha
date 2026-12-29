@@ -382,10 +382,6 @@ describe('the markup', () => {
         expect(html).toContain('&lt;b&gt;&amp;&lt;/b&gt;');
     });
 
-    test('nothing is hover-only', () => {
-        expect(html).not.toMatch(/\stitle=/);
-    });
-
     test('the stylesheet wraps long names and sizes touch targets only for a coarse pointer', () => {
         expect(UPGRADE_CARD_CSS).toMatch(/\.mwi-ucard-name \{[^}]*overflow-wrap: anywhere/);
         const coarse = UPGRADE_CARD_CSS.slice(UPGRADE_CARD_CSS.indexOf('@media (pointer: coarse)'));

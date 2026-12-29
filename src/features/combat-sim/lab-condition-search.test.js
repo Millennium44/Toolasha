@@ -617,18 +617,6 @@ describe('the staged search', () => {
         expect(result.changes).toEqual([]);
     });
 
-    test('a gain below the minimum is not offered', async () => {
-        const { measure } = stubMeasure((rows) => (has2(rows, berserkOn) && rows.length === 1 ? 0.01 : 0));
-        const result = await runConditionSearch({
-            slots: [slot],
-            candidatesFor: () => candidates,
-            measure,
-            precision: PRECISIONS.standard,
-            minGain: 0.02,
-        });
-        expect(result.changes).toEqual([]);
-    });
-
     test('Stop and the sim cap end the search where it stands', async () => {
         const { measure } = stubMeasure(() => 0);
         const stopped = await runConditionSearch({

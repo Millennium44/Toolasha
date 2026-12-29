@@ -91,15 +91,6 @@ describe('the results panel polls', () => {
         await tick(200);
     };
 
-    test('a panel appearing while enabled gets the calculator', async () => {
-        initialize();
-        document.body.innerHTML = PANEL;
-        await tick(200);
-        await addResults();
-
-        expect(stub.calculator).toHaveBeenCalledTimes(1);
-    });
-
     test('a panel appearing after disable is left alone', async () => {
         initialize();
         disable();

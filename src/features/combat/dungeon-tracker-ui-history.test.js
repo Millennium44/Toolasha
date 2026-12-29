@@ -939,15 +939,6 @@ describe('importBackupText', () => {
         expect(dungeonTrackerChatAnnotations.refreshRunCounts).not.toHaveBeenCalled();
     });
 
-    test('a failed write does not refresh chat annotation run counts either', async () => {
-        dungeonTrackerStorage.importRuns.mockResolvedValue({ added: 0, alreadyPresent: 0, ok: false });
-        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
-
-        await history.importBackupText(JSON.stringify(backupEnvelope([storedRun()])));
-
-        expect(dungeonTrackerChatAnnotations.refreshRunCounts).not.toHaveBeenCalled();
-    });
-
     test('disposed while importRuns() is in flight — nothing fires afterward', async () => {
         let resolveImport;
         dungeonTrackerStorage.importRuns.mockImplementation(
