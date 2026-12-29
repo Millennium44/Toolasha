@@ -1246,6 +1246,8 @@ class MarketSort {
             .filter((entry) => entry.backing?.backed === false && entry.profit !== null)
             // A tea with no price leaves the figure a ceiling, which proves nothing
             .filter((entry) => !entry.figure.data.hasMissingPrices)
+            // What buyers pay for the plain outputs says nothing of a plan that retransmutes them and sells others
+            .filter((entry) => !entry.figure.plan)
             .map((entry) => ({ entry, value: sold(entry) }))
             .filter(({ value }) => (earns ? value >= raw(covered) : value > 0))
             .sort((a, b) => b.value - a.value)[0];

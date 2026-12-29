@@ -681,3 +681,20 @@ test('an uncovered action that earns more sold to buyers takes the tile, as in t
     expect(badge(container, 'book').style.color).toBe(GRAY);
     expect(badge(container, 'book').title.startsWith('transmute')).toBe(true);
 });
+
+test('buyers of the plain outputs do not put forward a retransmute plan that sells others', async () => {
+    sells('book', 1_000_000, { bid: 500_000 });
+    game.answers[item('book')].coinify = result('book', 100_000, { out: 'coin', price: 1 });
+    game.asks[item('final')] = 50_000;
+    game.plans[item('book')] = {
+        status: 'ok',
+        differs: true,
+        clockPerHour: 1_200_000,
+        extraHours: 1,
+        policy: [],
+        sells: [{ itemHrid: item('final'), unitsPerHour: 24, sellValue: 49_000 }],
+    };
+    const container = await sort(['book'], 'alchemyRetransmutePerHour');
+    expect(badge(container, 'book').textContent).toBe('+100.0K');
+    expect(badge(container, 'book').title.startsWith('coinify')).toBe(true);
+});
