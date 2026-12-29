@@ -220,7 +220,7 @@ const TUNABLES = [
         label: 'Insta-sell stacks under',
         suffix: 'coins',
         coins: true,
-        title: 'Stacks worth less than this (count × ask) are insta-sold rather than using up a listing slot. 0 turns the rule off.',
+        title: 'Stacks worth less than this (count × listing price) are insta-sold rather than using up a listing slot. 0 turns the rule off.',
     },
     {
         key: 'market_bulkSellSupplyRatio',
@@ -241,7 +241,7 @@ const TUNABLES = [
         fallback: 0,
         label: 'Insta-sell when the spread is under',
         suffix: '%',
-        title: 'When the best ask and best bid are within this percentage of each other, a listing earns only a sliver over selling instantly — not worth the slot and the wait. 0 turns the rule off.',
+        title: 'When the listing price and the best bid are within this percentage of each other, a listing earns only a sliver over selling instantly — not worth the slot and the wait. 0 turns the rule off.',
     },
     {
         key: 'market_bulkSellMinPatientPremium',
@@ -249,7 +249,7 @@ const TUNABLES = [
         label: 'Insta-sell when a listing earns under',
         suffix: 'coins',
         coins: true,
-        title: 'The same idea in coins: what the whole stack would earn by waiting in the queue instead of selling instantly — (ask − bid) × count, after market tax. Under this amount, insta-sell. 0 turns the rule off.',
+        title: 'The same idea in coins: what the whole stack would earn by waiting in the queue instead of selling instantly — (listing price − bid) × count, after market tax. Under this amount, insta-sell. 0 turns the rule off.',
     },
 ];
 const MS_PER_DAY = 86400000;
@@ -2482,7 +2482,8 @@ class BulkSellAssistant {
     _listingPriceMoved(modal) {
         if (!this.decision || !modal.querySelector('div[class*="MarketplacePanel_priceInputs"]')) return null;
         const held = shownFormPrice(modal);
-        if (!(held > 0) || formShows(modal, this._shownPrice())) return null;
+        // Exactly: a control still asleep on a short figure gets that figure onto the strip first
+        if (!(held > 0) || held === this._shownPrice()) return null;
         this._holdShownPrice(modal, held);
         return `the price in the form is ${formatWithSeparator(held)}; press again to post at that`;
     }
@@ -2514,6 +2515,9 @@ class BulkSellAssistant {
             if (!bids.length) {
                 // Nothing left to sell into: the step is decided again rather than left refusing
                 this._redecide();
+                // No choice was changed, so the headline does not say one is
+                this._changingChoice = false;
+                this._render();
                 return 'the buy orders moved, so this was decided again; check it, then press again';
             }
             const walk = this._walkBids(bids);
@@ -2526,16 +2530,20 @@ class BulkSellAssistant {
         }
         if (!row || formShows(modal, this.decision.price)) return null;
         this._formPrice = null;
-        this._repriceForm(modal);
+        const done = this._repriceForm(modal) ? 'is put back' : 'is being put back';
         const was = Number.isFinite(shown) ? formatWithSeparator(shown) : 'empty';
-        return `the form's price was ${was} and is put back; press again`;
+        return `the form's price was ${was} and ${done}; press again`;
     }
 
-    /** Write the step's price into its Sell Now form, and the count back after it */
+    /**
+     * Write the step's price into its Sell Now form, and the count back after it.
+     * @returns {boolean} Whether the form took it
+     */
     _repriceForm(modal) {
         const count = this.current.count;
-        this._setModalPrice(modal, this.decision.price);
+        const written = this._setModalPrice(modal, this.decision.price);
         setTimeout(() => this._restoreModalQuantity(modal, count), 0);
+        return written;
     }
 
     /** @returns {number} What the vendor pays for one of the step's item */

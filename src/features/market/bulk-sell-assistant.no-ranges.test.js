@@ -992,6 +992,12 @@ describe('Bulk Sell while the price ranges are off', () => {
                     await confirm();
                     expect(form.sold).toEqual([]);
                     await vi.advanceTimersByTimeAsync(600);
+                    if (sold.length) {
+                        // The short figure goes onto the strip first; the next press posts it
+                        expect(form.sold).toEqual([]);
+                        await confirm();
+                        await vi.advanceTimersByTimeAsync(600);
+                    }
                     expect(form.sold).toEqual(sold);
                     if (!sold.length) {
                         expect(bulkSell.confirmNote).toContain('the form still says 4,030,000, not 4,032,000');

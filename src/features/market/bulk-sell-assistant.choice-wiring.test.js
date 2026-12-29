@@ -631,6 +631,18 @@ describe('nothing goes out at a price the strip did not show', () => {
         expect(world.sales).toMatchObject([{ price: '1230000' }]);
     });
 
+    test('a control that never wakes has its short figure shown before it is posted', async () => {
+        world.price = 4_032_000;
+        await start([[4_032_000, 5]]);
+        const row = form().querySelector('[class*="MarketplacePanel_priceInputs"]');
+        row.innerHTML = '<div class="MarketplacePanel_priceDisplay__a">4.03M</div>';
+        await press('main');
+        expect(sold()).toEqual([]);
+        expect(headline()).toContain('@ 4.03M');
+        await press('main');
+        expect(sold()).toEqual(['list']);
+    });
+
     test('a form changed just before Confirm is shown first', async () => {
         world.price = 132_000;
         await start([[132_000, 5]]);

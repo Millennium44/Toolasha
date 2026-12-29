@@ -384,6 +384,8 @@ export function shownFormPrice(modal) {
  */
 export function isPlayerPriceEdit(event, modal) {
     if (event.simulated || event.mwiPriceCommit) return false;
+    // A Tab or an arrow through the field sets no price; what changes one is a digit or an erasing key
+    if (event.type === 'keydown' && !/^(\d|Backspace|Delete)$/.test(event.key)) return false;
     const row = event.target?.closest?.('div[class*="MarketplacePanel_priceInputs"]');
     if (!row || !modal.contains(row)) return false;
     return event.type !== 'click' || (event.isTrusted && Boolean(event.target.closest('button')));
