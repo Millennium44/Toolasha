@@ -5,6 +5,7 @@
  * "Instead of selling" line, read through `alchemyBeatsSelling`. Orange: crafting the held item into a product
  * (at +0, +5 or +7), or enhancing the held copy to +5 or +7, and selling that beats selling the item, read
  * through the tooltip's craft routes (`settleCraftDotRoutes`). Each figure has one formula, never a second.
+ * A player who sells by listing gets an orange dot only for a product with real buyers (`buyerBacking`).
  * A tile gets a dot for each that applies, the higher gain per hour on top; either one's hover lists both, best first.
  *
  * A price move alone is followed at most once per `PRICE_GAP_MS`; anything else is followed at once.

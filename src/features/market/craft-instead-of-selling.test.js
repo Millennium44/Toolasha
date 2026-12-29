@@ -44,6 +44,15 @@ vi.mock('../../core/data-manager.js', () => ({
         getInventory: () => game.inventory,
     },
 }));
+// The board: buy offers a little under the sale price, so every route here has real buyers
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        getPrice: (hrid, level = 0) => {
+            const price = game.bids[`${hrid}:${level}`];
+            return price > 0 ? { ask: price, bid: Math.ceil(price * 0.9) } : null;
+        },
+    },
+}));
 vi.mock('./profit-calculator.js', () => ({
     default: {
         calculateProfit: async (itemHrid, options) => {
