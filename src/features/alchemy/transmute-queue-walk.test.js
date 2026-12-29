@@ -1850,6 +1850,61 @@ describe('the order of the walk', () => {
         expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
     });
 
+    const choices = () => [...walkPanel().querySelectorAll('[data-role="order"] option')].map((o) => o.value);
+    const given = async (entries, order = 'given') => {
+        const result = walk.start({ tabName: 'Transmute', entries, order });
+        await vi.advanceTimersByTimeAsync(600);
+        return result;
+    };
+    const saved = () => state.settings.inventoryTabs_alchemyQueueOrder;
+
+    test('a given order is kept for that walk, shown in the control, and leaves the saved choice alone', async () => {
+        state.settings.inventoryTabs_alchemyQueueOrder = 'profit';
+        // A duplicate and an entry that cannot be queued drop out as ever
+        await given([CRYSTAL, '/items/nothing', TIE, CRYSTAL, GEM]);
+        expect(names()).toEqual(['Crystal Shard', 'Tie Ore', 'Star Gem']);
+        expect(walkPanel().querySelector('[data-role="order"]').value).toBe('given');
+        expect(choices()).toEqual(['profit', 'tab', 'given']);
+        expect(saved()).toBe('profit');
+        expect(clickThroughReact).not.toHaveBeenCalled();
+
+        walk.reset();
+        await startWalk([CRYSTAL, TIE, GEM]);
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+        expect(choices()).toEqual(['profit', 'tab']);
+    });
+
+    test('the player can switch away from a given order and back, saving only their own choice', async () => {
+        await given([CRYSTAL, TIE, GEM, FLOOR]);
+        choose('profit');
+        expect(names()).toEqual(['Crystal Shard', 'Star Gem', 'Tie Ore', 'Floor Ore']);
+        expect(saved()).toBe('profit');
+        choose('given');
+        expect(names()).toEqual(['Crystal Shard', 'Tie Ore', 'Star Gem', 'Floor Ore']);
+        expect(walkPanel().querySelector('[data-role="order"]').value).toBe('given');
+        expect(saved()).toBe('profit');
+    });
+
+    test('expected values arriving late leave a given order as it is', async () => {
+        let done;
+        state.ev = { promise: new Promise((resolve) => (done = resolve)) };
+        await given([CRYSTAL, TIE, GEM]);
+        state.profits[TIE] = figure(9000);
+        done();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(names()).toEqual(['Crystal Shard', 'Tie Ore', 'Star Gem']);
+    });
+
+    test('any other order value is ignored, and an empty list behaves as ever', async () => {
+        await given([CRYSTAL, TIE, GEM], 'tab');
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+        expect(choices()).toEqual(['profit', 'tab']);
+        walk.reset();
+        const plain = await startWalk([]);
+        walk.reset();
+        expect(await given([])).toEqual(plain);
+    });
+
     test('expected values arriving late reorder only the steps not yet shown', async () => {
         let done;
         state.ev = { promise: new Promise((resolve) => (done = resolve)) };
@@ -2076,6 +2131,14 @@ describe('a catalyst one step uses up and another needs', () => {
         walk.steps[0].catalyst = { ...walk.steps[0].catalyst, pick: null };
         walk._orderFrom(1);
         expect(walk.steps[1].movedAfter).toBeUndefined();
+    });
+
+    test('a given order still places a catalyst after its users, and says so', async () => {
+        walk.start({ tabName: 'Transmute', entries: [COINCAT, CHARM], order: 'given' });
+        await vi.advanceTimersByTimeAsync(600);
+        expect(order()).toEqual([CHARM, COINCAT]);
+        press('skip');
+        expect(movedLine()).toBe('Moved after Basic Ranged Charm, which needs this catalyst.');
     });
 
     test('the six rows already in a good order: nothing moves and no step says it did', async () => {

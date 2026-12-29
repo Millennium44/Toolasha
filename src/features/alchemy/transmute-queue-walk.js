@@ -96,6 +96,8 @@ const ORDER_OPTIONS = [
     ['profit', 'Most profit first'],
     ['tab', 'Tab order'],
 ];
+/** The third choice, offered only by a walk started with the order of its entries to keep */
+const GIVEN_OPTION = ['given', 'Given order'];
 /** How long after Queue it the game has to answer with a new row before the press is called ignored */
 export const ACCEPT_TIMEOUT_MS = 4000;
 /** How often the panel is read while a step is set up and waiting */
@@ -248,7 +250,7 @@ export function rankAlchemyActions(hrid, candidates) {
 /**
  * {@link orderByAlchemyPick} with the walk's own pick.
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
- * @param {'profit'|'tab'} order
+ * @param {'profit'|'tab'|'given'} order
  * @param {Array} [all] - Every step of the walk
  * @returns {Array} A new array of the same steps
  */
@@ -346,8 +348,10 @@ class TransmuteQueueWalk {
     /** @private */
     _reset() {
         this.tabName = '';
-        /** 'profit' or 'tab', read at start and changed only by the panel's control */
+        /** 'profit', 'tab' or 'given', read at start and changed only by the panel's control */
         this.order = 'profit';
+        /** Whether this walk was started with an order to keep */
+        this.hasGivenOrder = false;
         this.characterId = null;
         this.steps = [];
         this.index = 0;
@@ -382,11 +386,14 @@ class TransmuteQueueWalk {
 
     /**
      * Start a walk over a tab's items.
-     * @param {{tabName: string, entries: Array<string>}} params
+     * @param {{tabName: string, entries: Array<string>, order?: 'given'}} params - `order: 'given'`: this walk queues
+     *   the items in the order of `entries`, leaving the saved order choice as it is; the panel's Order control shows
+     *   it and can switch away. A catalyst still in use is queued after its users all the same. Any other value is
+     *   ignored.
      * @returns {{started: boolean, shown?: boolean, message: string}} `shown`: the walk's panel says why it did not
      *   start, so the caller need not
      */
-    start({ tabName = '', entries = [] } = {}) {
+    start({ tabName = '', entries = [], order } = {}) {
         if (this.active) return { started: false, message: 'An alchemy walk is already running.' };
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
@@ -400,7 +407,8 @@ class TransmuteQueueWalk {
         this._removePanel();
         this._reset();
         this.tabName = tabName;
-        this.order = chosenOrder();
+        this.hasGivenOrder = order === 'given';
+        this.order = this.hasGivenOrder ? 'given' : chosenOrder();
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
 
         const { items, skipped } = classifyTransmuteEntries(entries);
@@ -537,8 +545,11 @@ class TransmuteQueueWalk {
      * @private
      */
     _applyOrder(order) {
-        this.order = order === 'tab' ? 'tab' : 'profit';
-        config.setSettingValue(ORDER_SETTING, this.order);
+        if (order === 'given' && this.hasGivenOrder) this.order = 'given';
+        else {
+            this.order = order === 'tab' ? 'tab' : 'profit';
+            config.setSettingValue(ORDER_SETTING, this.order);
+        }
         if (!this.active) return;
         if (this.buy) {
             this._orderFrom(0);
@@ -1580,6 +1591,7 @@ class TransmuteQueueWalk {
         panel.querySelector('[data-role="order-row"]').style.display = this.active && !this.collapsed ? 'flex' : 'none';
         const orderSelect = panel.querySelector('[data-role="order"]');
         // Written only when it differs, so a redraw leaves an open list alone
+        this._syncGivenOption(orderSelect);
         if (orderSelect.value !== this.order) orderSelect.value = this.order;
         // The buy walk is filling forms: a reorder here could leave the buy step and open Alchemy under it
         orderSelect.disabled = this.buy?.phase === 'buying';
@@ -1619,6 +1631,19 @@ class TransmuteQueueWalk {
         buttons.querySelector('[data-role="stop"]').textContent = this.active ? 'Stop' : 'Close';
         for (const button of buttons.querySelectorAll('button')) {
             if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
+        }
+    }
+
+    /** The given order is a choice only in a walk that was started with one. @private */
+    _syncGivenOption(select) {
+        const [value, label] = GIVEN_OPTION;
+        const held = select.querySelector(`option[value="${value}"]`);
+        if (!this.hasGivenOrder) held?.remove();
+        else if (!held) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
         }
     }
 
