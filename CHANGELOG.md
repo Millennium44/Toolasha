@@ -153,7 +153,7 @@ View Card now sends your belt and talismans to the card site: the ones you wear,
 
 ### Marketplace alchemy sorts put items people will buy first
 
-Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades.
+Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades. One it has not checked yet has a ? after it.
 
 <!-- shipped in 3.109.0 -->
 
