@@ -166,7 +166,7 @@ describe('transmute', () => {
         ]);
     });
 
-    test('draws profit per hour above daily output in one block, as the only profit line', () => {
+    test('draws the profit of the run under total value, and profit per hour above daily output in one block', () => {
         const row = drawNative(transmute());
         const rates = row.querySelector('.mwi-loot-log-rates');
         expect([...rates.children].map((el) => el.className)).toEqual([
@@ -174,9 +174,14 @@ describe('transmute', () => {
             'mwi-loot-log-day-value',
         ]);
         expect(hourly(row).textContent).toMatch(/^Hourly Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? \(at this rate\)$/);
-        expect(hourly(row).title).toContain('Run total');
+        expect(hourly(row).title).toContain('drinks are not taken off');
         expect(hourly(row).title).toContain('too short to be a rate');
-        expect(row.querySelector('.mwi-loot-log-value').textContent).not.toContain('Profit');
+        const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
+            el.textContent.startsWith('Profit: ')
+        );
+        expect(total.textContent).toMatch(/^Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]?$/);
+        expect(total.title).toContain('drinks are not taken off');
+        expect(total.title).toContain('One catalyst is counted per success');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Inputs consumed');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Bash (after 2 returned)×35');
     });
@@ -329,7 +334,8 @@ describe('the other runs', () => {
             el.textContent.startsWith('Profit: ')
         );
         expect(total.textContent).toBe(`Profit: ${(ask / 1000).toFixed(1)}K/${(bid / 1000).toFixed(1)}K`);
-        expect(hourly(row).title).not.toContain('Run total');
+        expect(total.title).not.toContain('drinks are not taken off');
+        expect(hourly(row).title).not.toContain('drinks are not taken off');
     });
 
     test('enhancing keeps its own line and gets no hourly one', () => {
@@ -713,7 +719,7 @@ describe('patient, instant and your price settings', () => {
         expect(chat(craft())).toContain(`profit ${run}`);
     });
 
-    test('an alchemy run with returned copies: hourly, hover run total, copy and chat agree', async () => {
+    test('an alchemy run with returned copies: hourly, run total, copy and chat agree', async () => {
         const at = alchemyFigures();
         const run = `${fmt(at('ask', 'bid'))}/${fmt(at('bid', 'ask'))}`;
         const row = drawNative(transmute());
@@ -721,7 +727,7 @@ describe('patient, instant and your price settings', () => {
         expect(hourly(row).textContent).toBe(
             `Hourly Profit: ${fmt(at('ask', 'bid') * 30)}/${fmt(at('bid', 'ask') * 30)} (at this rate)`
         );
-        expect(hourly(row).title).toContain(`Run total ${run},`);
+        expect(totalLine(row).textContent).toBe(`Profit: ${run}`);
         expect(await copied(row)).toContain(`Profit: ${run}`);
         expect(chat(transmute())).toContain(`profit ${run}`);
     });
@@ -749,7 +755,7 @@ describe('patient, instant and your price settings', () => {
         const alchemy = drawNative(transmute());
         const value = alchemyFigures()(sell, buy);
         expect(hourly(alchemy).textContent).toBe(`Hourly Profit: ${fmt(value * 30)} (at this rate)`);
-        expect(hourly(alchemy).title).toContain(`Run total ${fmt(value)},`);
+        expect(totalLine(alchemy).textContent).toBe(`Profit: ${fmt(value)}`);
     });
 
     test('the color is red for a patient loss, gold between, green for an instant gain', () => {

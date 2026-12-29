@@ -145,7 +145,7 @@ Click any header in Totals by Input Item to sort it. Each run now shows when it 
 
 ### Loot log profit is fully patient or fully instant
 
-The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting.
+The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting. Alchemy runs also show their total profit, like every other run.
 
 <!-- shipped in 3.109.0 -->
 

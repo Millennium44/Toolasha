@@ -64,8 +64,19 @@ import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonus
  * would see different numbers for the same run.
  */
 const ALCHEMY_PREFIX = '/actions/alchemy/';
+const ALCHEMY_NOTE = 'After market tax and what was used; drinks are not taken off.';
 const CATALYST_NOTE = 'One catalyst is counted per success; a run that ran out of them cost less.';
 const COMBAT_NOTE = 'Food, drinks and keys are not taken off.';
+/**
+ * What an alchemy run's profit leaves out, for the hover of its profit lines.
+ * @param {Object} logData - Log entry
+ * @param {Object} profit - From `calculateProfit`
+ * @returns {string[]} Empty for any other action
+ */
+const alchemyNotes = (logData, profit) =>
+    logData.actionHrid?.startsWith(ALCHEMY_PREFIX)
+        ? [ALCHEMY_NOTE, ...(profit.catalysts > 0 ? [CATALYST_NOTE] : [])]
+        : [];
 const noValueReason = (name) => `${name} cannot be sold and has no assumed value, so its worth is unknown.`;
 const PROTECT_ASSUMED_NOTE =
     'Protect-from is not recorded in the loot log: both columns assume the cost-optimal ' +
@@ -1714,13 +1725,12 @@ class LootLogStats {
             this.shareLootLogToChat(logData, profit, chatButton);
         });
         wrapper.appendChild(chatButton);
-        // Alchemy rows have no run-total line: theirs is in the hover of the hourly line
-        if (profit && !logData.actionHrid?.startsWith(ALCHEMY_PREFIX)) {
+        if (profit) {
             const profitLine = document.createElement('div');
             const shown = shownProfit(profit);
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(...shown.colorBy)};`;
             profitLine.textContent = `Profit: ${shown.text}`;
-            profitLine.title = shown.title;
+            profitLine.title = [shown.title, ...alchemyNotes(logData, profit)].join(' ');
             wrapper.appendChild(profitLine);
         }
 
@@ -2505,7 +2515,6 @@ class LootLogStats {
     buildHourlyProfit(logData, duration) {
         const line = document.createElement('div');
         line.className = 'mwi-loot-log-hour-profit';
-        const isAlchemy = Boolean(logData.actionHrid?.startsWith(ALCHEMY_PREFIX));
         const profit = this.profitOrReason(logData);
 
         if (!profit || profit.unknown || !(duration > 0)) {
@@ -2523,12 +2532,7 @@ class LootLogStats {
 
         const notes = [shown.title];
         if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
-        if (isAlchemy) {
-            notes.push(
-                `Run total ${shownProfit(profit).text}, after market tax and what was used; drinks are not taken off.`
-            );
-            if (profit.catalysts > 0) notes.push(CATALYST_NOTE);
-        }
+        notes.push(...alchemyNotes(logData, profit));
         if (logData.actionHrid?.startsWith('/actions/combat/')) notes.push(COMBAT_NOTE);
         line.title = notes.join(' ');
         line.style.color = this.getProfitColor(...shown.colorBy);
