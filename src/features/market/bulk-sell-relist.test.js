@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { buildCancelledListing, buildPlacedListing } from '../../__fixtures__/wire/market.js';
 import {
     CanceledUnits,
+    joinListings,
     listingSlots,
     ownRowAt,
     ownSellListings,
@@ -51,6 +52,38 @@ describe('undercut listings', () => {
 
     test('match ids sent as text', () => {
         expect(undercutListings({ own: [own[0]], book: { asks: [ask('1', 100)] }, newPrice: 99 })).toEqual([]);
+    });
+});
+
+describe('listings the new units can join', () => {
+    const first = mine(10, 34, 233600);
+    const second = mine(30, 7, 233600);
+    const joined = (id, units) => ({ id, units, price: 233600, join: true });
+    const row = (id, quantity = 5) => ask(id, 233600, quantity);
+    const me = row(10, 34);
+    const full = [me, ...Array.from({ length: 19 }, (_, index) => row(100 + index))];
+
+    // Twenty rows ending at the price, one of them a listing since ended: nineteen are left to look at
+    const gone = [ask(5, 233000), ...Array.from({ length: 18 }, (_, index) => ask(200 + index, 233000)), me];
+
+    test.each([
+        ['nobody else at the price', [first], [me, ask(90, 233800)], [joined(10, 34)]],
+        ['another seller behind', [first], [me, row(20)], []],
+        ['another seller ahead', [first], [row(5), me], [joined(10, 34)]],
+        ['an earlier row with a later id', [first], [row(20), me], []],
+        ['a later row with an earlier id', [first], [me, row(5)], []],
+        ['a row without an owner', [first], [{ price: 233600, quantity: 5 }, me], []],
+        ['two own listings', [first, second], [me, row(30, 7)], [joined(10, 34), joined(30, 7)]],
+        ['two own with a seller between', [first, second], [me, row(20), row(30, 7)], [joined(30, 7)]],
+        ['partly filled', [mine(10, 40, 233600, { filledQuantity: 6 })], [me], [joined(10, 34)]],
+        ['a book from before the part fill', [mine(10, 40, 233600, { filledQuantity: 6 })], [row(10, 40)], []],
+        ['a book without the listing', [first], [ask(90, 233800)], []],
+        ['another price', [mine(10, 34, 233800)], [ask(10, 233800, 34)], []],
+        ['a book cut off at the price', [first], full, []],
+        ['cut off, with an ended row left out', [first], withoutListings({ asks: gone }, (id) => id === 5), []],
+    ])('%s', (_what, own, asks, expected) => {
+        const book = Array.isArray(asks) ? { asks } : asks;
+        expect(joinListings({ own, book, newPrice: 233600 })).toEqual(expected);
     });
 });
 

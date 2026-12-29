@@ -63,7 +63,7 @@ Bulk Sell now lets you pick Auto, List or Now for each item and enhancement leve
 
 ### Bulk Sell clears an undercut listing first
 
-When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. It offers the same when you already lead with nobody behind you at that price, so new units join your listing and use one slot. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
 
 ### Alchemy rankings put real buyers first
 
