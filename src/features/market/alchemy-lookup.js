@@ -470,6 +470,12 @@ export function computeUseIt(itemHrid, deps) {
                 if (bought) bought.unitsPerHour += units;
                 else buys.push({ itemHrid: hrid, unitsPerHour: units, held: effectiveInventory(hrid, 0) });
             }
+            // A returned copy the player sells is sold too. Read before merging: a run with no choice for it has no
+            // `kept` at all (it goes back in), which a merged line reads as false. A retransmuted one is counted above
+            for (const line of evaluation.lines) {
+                if (line.role !== 'self' || line.kept !== false || line.ignored || line.retransmuted) continue;
+                sell(line.itemHrid, line.units * rate, (line.value ?? 0) * rate);
+            }
             return { sells: [...sells.values()], buys };
         };
         // Where the market cannot supply the catalyst, the run on another one (or none) that earns more is the one

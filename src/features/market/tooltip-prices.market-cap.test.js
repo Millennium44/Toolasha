@@ -434,6 +434,102 @@ describe('the Lookup\'s "Your choices" per hour', () => {
     });
 });
 
+describe('a returned copy of the searched item, in "Your choices"', () => {
+    const STOCK = () => 1_000_000;
+    const choicesOf = ({ self = 'sell', gem = 'sell' } = {}) => {
+        const { askOf, sellOf } = lookupMarketPricing();
+        return computeUseIt(EYE, {
+            askOf,
+            sellOf,
+            modeOf: (hrid) => (hrid === GEM ? gem : 'sell'),
+            selfModeOf: () => self,
+            goldPerHour: 1000,
+            getItemDetails: (hrid) => state.game.itemDetailMap[hrid],
+            candidatesOf: itemCandidates,
+            actions: ['transmute'],
+            supplyOf: sourceSupply,
+            heldOf: STOCK,
+        }).actions[0];
+    };
+    const eyeSoldOnce = (figure) => figure.soldItems.filter((hrid) => hrid === EYE).length;
+
+    beforeEach(() => {
+        state.game.itemDetailMap[EYE].alchemyDetail.transmuteDropTable = [
+            { itemHrid: GEM, dropRate: 0.5, minCount: 1, maxCount: 1 },
+            { itemHrid: EYE, dropRate: 0.5, minCount: 1, maxCount: 1 },
+        ];
+    });
+
+    test('a sold one is held to what the market takes, however many are in stock', () => {
+        volumes = { [EYE]: BUSY, [GEM]: BUSY, [ESSENCE]: BUSY };
+        const open = choicesOf().choices;
+        expect(open.supply).toBeUndefined();
+        expect(eyeSoldOnce(open)).toBe(1);
+
+        volumes[EYE] = 24;
+        const { choices, market } = choicesOf();
+        expect(choices.supply.label).toBe('vol-capped');
+        expect(choices.supply.limit.itemHrid).toBe(EYE);
+        expect(choices.supply.detail).toContain('Eye');
+        expect(choices.netPerHour).toBeLessThan(open.netPerHour);
+        // Buy & sell puts the returned copy back in, so it sells none
+        expect(market.soldItems).not.toContain(EYE);
+    });
+
+    test.each(['keep', 'ignore'])('one on %s is not sold, so a thin market for it limits nothing', (self) => {
+        volumes = { [EYE]: 24, [GEM]: BUSY, [ESSENCE]: BUSY };
+        const { choices } = choicesOf({ self });
+        expect(choices.soldItems).not.toContain(EYE);
+        expect(choices.supply).toBeUndefined();
+    });
+
+    test('with no daily volume measured, a sold one says so', () => {
+        volumes = { [GEM]: BUSY, [ESSENCE]: BUSY };
+        expect(choicesOf().choices.supply.label).toContain('volume not known yet');
+        expect(choicesOf({ self: 'keep' }).choices.supply).toBeUndefined();
+    });
+
+    test('sold as a returned copy and as what a retransmuted output turns into, it adds up', () => {
+        state.game.itemDetailMap[GEM].alchemyDetail = {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 1,
+            transmuteDropTable: [{ itemHrid: EYE, dropRate: 1, minCount: 8, maxCount: 8 }],
+        };
+        state.books[GEM] = { ask: 2000, bid: 1800 };
+        // The gem's attempts sell the eyes they make rather than putting them round again, which would not settle
+        const terms = calculator.calculateTransmuteAttemptTerms.bind(calculator);
+        vi.spyOn(calculator, 'calculateTransmuteAttemptTerms').mockImplementation((hrid, ...rest) =>
+            hrid === EYE ? null : terms(hrid, ...rest)
+        );
+        state.settings.alchemy_retransmute = true;
+        state.settings.actionPanel_craftingPlanGoldPerHour = 1000;
+        volumes = { [GEM]: BUSY, [ESSENCE]: BUSY };
+        const limited = (modes, volume) => {
+            volumes[EYE] = volume;
+            return choicesOf(modes).choices.supply?.label === 'vol-capped';
+        };
+        /** The smallest daily volume that takes everything these choices sell */
+        const enough = (modes) => {
+            let [low, high] = [1, BUSY];
+            while (high - low > 1) {
+                const mid = Math.floor((low + high) / 2);
+                if (limited(modes, mid)) low = mid;
+                else high = mid;
+            }
+            return high;
+        };
+        const retransmutedOnly = { self: 'keep', gem: 'retransmute' };
+        const both = { self: 'sell', gem: 'retransmute' };
+        expect(choicesOf(retransmutedOnly).choices.soldItems).toContain(EYE);
+        // A volume that takes the retransmuted copies alone does not take the returned ones too
+        const alone = enough(retransmutedOnly);
+        expect(enough(both)).toBeGreaterThan(alone);
+        expect(limited(retransmutedOnly, alone)).toBe(false);
+        expect(limited(both, alone)).toBe(true);
+        expect(eyeSoldOnce(choicesOf(both).choices)).toBe(1);
+    });
+});
+
 describe('the Lookup\'s "Buy & sell" per hour', () => {
     test('counts your stock, so it reads as the tooltip does', () => {
         volumes = { [EYE]: 90, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
