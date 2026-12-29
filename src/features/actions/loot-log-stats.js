@@ -51,8 +51,15 @@ import {
 import { enhancementCalculator, enhancementConfig } from '../../utils/bundle-bridge.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 import { readAlchemyRun } from './loot-log-alchemy.js';
-import { resolveActionContext } from '../../utils/action-context.js';
-import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
+import { resolveActionContext, withSharedActionContexts } from '../../utils/action-context.js';
+import { getDrinkConcentration, parseArtisanBonus } from '../../utils/tea-parser.js';
+import { calculateDrinksPerHour } from '../../utils/profit-helpers.js';
+import { dungeonEntryKey } from '../../utils/dungeon-key-forecast.js';
+import { describeKeyCost, resolveKeyPricing } from '../../utils/key-cost.js';
+import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
+import { loadSessionsWithStatus, sessionsRevision } from '../combat-stats/combat-session-history.js';
+import { matchFights, fightConsumption, entryKeysSpent } from './loot-log-running-costs.js';
+import { SKILLING_SPECIAL_STATS, talismanStat, drinkEffectConcentration } from '../../utils/talisman-bonuses.js';
 
 /**
  * Why the protection figures on an enhancing run are not measurements.
@@ -64,9 +71,23 @@ import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonus
  * would see different numbers for the same run.
  */
 const ALCHEMY_PREFIX = '/actions/alchemy/';
-const ALCHEMY_NOTE = 'After market tax and what was used; drinks are not taken off.';
+const ALCHEMY_NOTE = 'After market tax and what was used.';
 const CATALYST_NOTE = 'One catalyst is counted per success; a run that ran out of them cost less.';
-const COMBAT_NOTE = 'Food, drinks and keys are not taken off.';
+const COMBAT_PREFIX = '/actions/combat/';
+/** The action types whose teas are charged. Fights record their own drinks; enhancing has its own summary */
+const TEA_ACTION_TYPES = new Set(
+    [
+        'milking',
+        'foraging',
+        'woodcutting',
+        'cheesesmithing',
+        'crafting',
+        'tailoring',
+        'cooking',
+        'brewing',
+        'alchemy',
+    ].map((skill) => `/action_types/${skill}`)
+);
 /**
  * What an alchemy run's profit leaves out, for the hover of its profit lines.
  * @param {Object} logData - Log entry
@@ -179,6 +200,81 @@ function shownProfit(profit, { scale = 1, shared = false } = {}) {
 }
 
 /**
+ * A run's profit with its running costs taken off, on the same sides as its other costs.
+ * @param {Object} profit - From `calculateProfit`
+ * @param {Object} costs - From `LootLogStats#runningCosts`
+ * @returns {Object} A new profit object
+ */
+function withRunningCosts(profit, costs) {
+    const askCost = profit.askCost + costs.askCost;
+    const bidCost = profit.bidCost + costs.bidCost;
+    return {
+        ...profit,
+        askCost,
+        bidCost,
+        askProfit: profit.askRevenue - askCost,
+        bidProfit: profit.bidRevenue - bidCost,
+        unpricedAsk: Boolean(profit.unpricedAsk || costs.unpricedAsk),
+        unpricedBid: Boolean(profit.unpricedBid || costs.unpricedBid),
+        running: costs,
+    };
+}
+
+/**
+ * One added cost as the hover states it. Patient buys on the bid and instant on the ask; a single figure when
+ * the two read the same, or when the player's price settings show only one.
+ * @param {number} ask - The amount bought at the ask
+ * @param {number} bid - The amount bought at the bid
+ * @returns {string}
+ */
+function costAmount(ask, bid) {
+    const format = (value) => formatLargeNumber(value, 1);
+    if (config.getSettingValue?.('lootLogProfitPrices', 'both') === 'settings') {
+        return format(getPricingMode('profit', 'buy') === 'ask' ? ask : bid);
+    }
+    return format(ask) === format(bid) ? format(ask) : `${format(bid)} patient, ${format(ask)} instant`;
+}
+
+/**
+ * What was taken off a run beyond its own materials, which part is an estimate, and what could not be counted.
+ * @param {Object|undefined} costs - From `LootLogStats#runningCosts`
+ * @returns {string[]}
+ */
+function runningCostNotes(costs) {
+    if (!costs) return [];
+    const { usage } = costs;
+    const total = (group) => {
+        const lines = costs.lines.filter((line) => line.group === group);
+        if (!lines.length) return null;
+        const sum = (side) => Math.abs(lines.reduce((all, line) => all + line[side], 0));
+        return costAmount(sum('askTotal'), sum('bidTotal'));
+    };
+    const notes = [];
+
+    const food = total('food');
+    const fight = usage.fight;
+    if (fight?.state === 'none') {
+        const why = fight.loading ? 'the fight history is not loaded' : 'no record of this fight';
+        notes.push(`Food and drinks are not counted: ${why}.`);
+    } else if (fight?.state === 'thin') {
+        notes.push('Food and drinks are not counted: too little of this fight was recorded.');
+    } else if (food && fight.state === 'scaled') {
+        const from = fight.percent < 100 ? `the ${fight.percent}% of the run that was recorded` : 'its recorded rate';
+        notes.push(`Food and drinks (estimated from ${from}): ${food}.`);
+    } else if (food) {
+        notes.push(`Food and drinks: ${food}.`);
+    }
+
+    const keys = total('keys');
+    if (keys) notes.push(`Entry keys (1 per chest): ${keys}.`);
+    const teas = total('teas');
+    if (teas) notes.push(`Teas (estimated from your loadout): ${teas}.`);
+    const artisan = total('artisan');
+    if (artisan) notes.push(`Artisan savings added back (estimated from your loadout): ${artisan}.`);
+    return notes;
+}
+
+/**
  * The enhancement level a drop key carries (`/items/foo::12` is +12), 0 for a plain one.
  * @param {string} hrid - A drops key
  * @returns {number}
@@ -261,7 +357,7 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
  * @param {Object} resolve - How to read the entry
  * @param {Function} resolve.itemInfo - `(baseHrid) => {name, askPerItem, bidPerItem}`
  * @param {Function} resolve.actionName - `(actionHrid) => string`
- * @param {Object|null} [resolve.profit] - From `calculateProfit`
+ * @param {Object|null} [resolve.profit] - From `LootLogStats#takeRunningCosts`
  * @returns {string}
  */
 export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit } = {}) {
@@ -451,6 +547,14 @@ class LootLogStats {
         // by that map's own identity (stable once game data is loaded) so a loot-log
         // render with hundreds of rows scans it once, not once per row.
         this._processingConversionsCache = { source: null, map: null };
+        // The session history's fights, for what a run's food cost: {revision, sessions}
+        this._fights = null;
+        /** Bumped on switch-off, so a history read parked on storage cannot land late */
+        this._fightGen = 0;
+        // Historical entries as last drawn, so a fight is not handed to a current row an older one is nearer to
+        this._historyEntries = null;
+        // The last fight-to-entry matching, kept while what it was made from is unchanged
+        this._fightMatch = null;
     }
 
     /**
@@ -494,6 +598,7 @@ class LootLogStats {
 
         // The per-row statistics overlays and the historical entries, each under its own setting
         this.syncParts();
+        this.loadFights();
 
         // Both switches are read live. The registry records this module as started once it has
         // initialized it and never starts it again, so a switch flipped after that is this
@@ -576,7 +681,203 @@ class LootLogStats {
     processVisibleRows() {
         this._resetGatheringContextCache();
         const lootLogElements = document.querySelectorAll('.LootLogPanel_actionLoot__32gl_');
-        lootLogElements.forEach((element, index) => this.processLootLogElement(element, index, lootLogElements.length));
+        withSharedActionContexts(() =>
+            lootLogElements.forEach((element, index) =>
+                this.processLootLogElement(element, index, lootLogElements.length)
+            )
+        );
+    }
+
+    /**
+     * Read the combat session history when it may have changed, and redraw the rows it changes.
+     * @returns {Promise<void>}
+     */
+    async loadFights() {
+        try {
+            if (!config.getSetting('lootLogStats') && !this.historyEnabled) return;
+            // Carries the character, so another one's fights are never read as this one's
+            const revision = sessionsRevision();
+            if (this._fights?.revision === revision) return;
+            const generation = this._fightGen;
+            const characterId = dataManager.getCurrentCharacterId?.();
+            const { sessions, ok } = await loadSessionsWithStatus();
+            // A read that failed is tried again next time
+            if (!ok || generation !== this._fightGen) return;
+            if (dataManager.getCurrentCharacterId?.() !== characterId) return;
+            this._fights = { revision, characterId, sessions };
+            // Rows whose figures did not move keep their stamp
+            if (config.getSetting('lootLogStats')) this.processVisibleRows();
+        } catch (error) {
+            console.error('[LootLogStats] Reading the fight history failed:', error);
+        }
+    }
+
+    /**
+     * The fight record a combat entry belongs to, from the session history and the run in progress.
+     * @param {Object} logData - Log entry
+     * @param {*} characterId - The local character
+     * @returns {Object|null}
+     */
+    fightFor(logData, characterId) {
+        const sessions = this._fights?.characterId === characterId ? this._fights.sessions : null;
+        // A labyrinth room states its own start and is no zone fight
+        const live = combatStatsDataCollector.latestIsLabyrinth ? null : combatStatsDataCollector.getLastRun?.();
+        const current = this.currentLootLogData;
+        const history = this._historyEntries?.characterId === characterId ? this._historyEntries.entries : null;
+
+        let held = this._fightMatch;
+        if (
+            !held ||
+            held.sessions !== sessions ||
+            held.live !== live ||
+            held.current !== current ||
+            held.history !== history ||
+            !held.ids.has(lootEntryIdentity(logData))
+        ) {
+            const entries = [...(current || []), ...(history || []), logData];
+            held = {
+                sessions,
+                live,
+                current,
+                history,
+                ids: new Set(entries.map(lootEntryIdentity)),
+                matched: matchFights(entries, [...(sessions || []), ...(live ? [live] : [])], characterId),
+            };
+            this._fightMatch = held;
+        }
+        return held.matched.get(lootEntryIdentity(logData)) || null;
+    }
+
+    /**
+     * What a run used beyond what its entry names, as counts: its fight's food and drinks, a dungeon's entry
+     * keys, and for a skilling run the teas and Artisan of today's loadout for that skill (the game keeps no
+     * record of what a past run had slotted).
+     * @param {Object} logData - Log entry
+     * @returns {{fight: Object|null, keys: {hrid: string, count: number}|null,
+     *   teas: Array<{hrid: string, count: number}>, artisanBonus: number}}
+     */
+    runningUsage(logData) {
+        const usage = { fight: null, keys: null, teas: [], artisanBonus: 0 };
+        const actionHrid = logData?.actionHrid;
+        if (!actionHrid) return usage;
+        const details = dataManager.getActionDetails(actionHrid);
+
+        if (actionHrid.startsWith(COMBAT_PREFIX)) {
+            const characterId = dataManager.getCurrentCharacterId?.();
+            const record = this.fightFor(logData, characterId);
+            usage.fight = fightConsumption(record, logData, characterId);
+            if (!record && this._fights?.characterId !== characterId) usage.fight.loading = true;
+            const keyHrid = dungeonEntryKey(actionHrid, details);
+            const spent = keyHrid ? entryKeysSpent(logData.drops, keyHrid) : 0;
+            if (spent > 0) usage.keys = { hrid: keyHrid, count: spent };
+            return usage;
+        }
+
+        const actionType = actionHrid.startsWith(ALCHEMY_PREFIX) ? '/action_types/alchemy' : details?.type;
+        const seconds = (new Date(logData.endTime) - new Date(logData.startTime)) / 1000;
+        if (!TEA_ACTION_TYPES.has(actionType) || !(seconds > 0)) return usage;
+        try {
+            const context = resolveActionContext(actionType);
+            const drinks = (context?.drinks || []).filter((drink) => drink?.itemHrid);
+            if (!drinks.length) return usage;
+            const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
+            const equipment = context.equipment ?? dataManager.getEquipment?.();
+            const concentration = getDrinkConcentration(equipment, itemDetailMap);
+            const each = (calculateDrinksPerHour(concentration) * seconds) / 3600;
+            usage.teas = drinks.map((drink) => ({ hrid: drink.itemHrid, count: each }));
+            if (details?.inputItems?.length) {
+                // Invigoration strengthens the effect, not how fast a tea is drunk
+                usage.artisanBonus = parseArtisanBonus(
+                    drinks,
+                    itemDetailMap,
+                    drinkEffectConcentration(equipment, actionType, concentration)
+                );
+            }
+        } catch (error) {
+            console.error('[LootLogStats] Reading the teas of this skill failed:', error);
+        }
+        return usage;
+    }
+
+    /**
+     * {@link runningUsage} priced on both sides, each as the run's other costs are.
+     * @param {Object} logData - Log entry
+     * @param {Object} profit - From `calculateProfit`
+     * @returns {{usage: Object, lines: Array<Object>, askCost: number, bidCost: number, unpricedAsk: boolean,
+     *   unpricedBid: boolean}} Each line's `askTotal`/`bidTotal` is a cost, negative for what Artisan saved
+     */
+    runningCosts(logData, profit) {
+        const usage = this.runningUsage(logData);
+        const lines = [];
+        let unpricedAsk = false;
+        let unpricedBid = false;
+        const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
+        const add = (group, hrid, count, ask, bid, estimated) => {
+            unpricedAsk = unpricedAsk || !(ask > 0);
+            unpricedBid = unpricedBid || !(bid > 0);
+            lines.push({
+                group,
+                hrid,
+                name: nameOf(hrid),
+                count,
+                askTotal: (ask > 0 ? ask : 0) * count,
+                bidTotal: (bid > 0 ? bid : 0) * count,
+                estimated,
+            });
+        };
+        const addBought = (group, { hrid, count }, estimated) => {
+            const prices = getItemPrices(hrid, 0);
+            // Remembered, so the row is drawn again once the price turns up
+            this.missingDropSides(hrid, 0, prices);
+            add(group, hrid, count, prices?.ask, prices?.bid, estimated);
+        };
+
+        for (const line of usage.fight?.items || []) addBought('food', line, usage.fight.state === 'scaled');
+        for (const tea of usage.teas) addBought('teas', tea, true);
+
+        if (usage.keys) {
+            const { hrid, count } = usage.keys;
+            // The key is bought or crafted as the key pricing setting says, on each side
+            const { basis } = resolveKeyPricing();
+            const unit = (mode) => describeKeyCost(hrid, { mode, basis })?.unitCost;
+            const ask = unit('ask');
+            const bid = unit('bid');
+            if (!(ask > 0) || !(bid > 0)) this.missingDropSides(hrid, 0, getItemPrices(hrid, 0));
+            add('keys', hrid, count, ask, bid, false);
+        }
+
+        if (usage.artisanBonus > 0) {
+            const reduced = this.calculateInputCost(logData.actionHrid, logData.actionCount, {
+                artisanBonus: usage.artisanBonus,
+            });
+            const askSaved = profit.askCost - (reduced?.askCost ?? profit.askCost);
+            const bidSaved = profit.bidCost - (reduced?.bidCost ?? profit.bidCost);
+            if (askSaved > 0 || bidSaved > 0) {
+                lines.push({
+                    group: 'artisan',
+                    hrid: '/items/artisan_tea',
+                    name: 'Artisan savings',
+                    count: null,
+                    askTotal: -askSaved,
+                    bidTotal: -bidSaved,
+                    estimated: true,
+                });
+            }
+        }
+
+        const sum = (side) => lines.reduce((total, line) => total + line[side], 0);
+        return { usage, lines, askCost: sum('askTotal'), bidCost: sum('bidTotal'), unpricedAsk, unpricedBid };
+    }
+
+    /**
+     * The profit the loot log shows: the run's running costs taken off. Only the loot log's own lines use this;
+     * {@link calculateProfit} stays without them for callers that charge their own.
+     * @param {Object} logData - Log entry
+     * @param {Object} profit - From `calculateProfit`
+     * @returns {Object}
+     */
+    takeRunningCosts(logData, profit) {
+        return withRunningCosts(profit, this.runningCosts(logData, profit));
     }
 
     /**
@@ -636,6 +937,9 @@ class LootLogStats {
             lootLogHistory.mergeAndSave(data.lootLog);
         }
 
+        // A fight archived since the last read changes what its row costs
+        this.loadFights();
+
         // Process existing loot log elements after short delay
         this.timerRegistry.scheduleTimeout(() => {
             if (config.getSetting('lootLogStats')) {
@@ -682,7 +986,9 @@ class LootLogStats {
 
         // Skip re-injection only when the matched log entry hasn't changed since last time;
         // ongoing entries keep updating (endTime/actionCount grow) and must be refreshed
-        const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}`;
+        // What the run used can change on its own: the fight history arriving, or another tea slotted
+        const used = isEnhancing ? '' : JSON.stringify(this.runningUsage(logData));
+        const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}|${used}`;
         if (lootElem.dataset.mwiLootLogStamp === stamp) return;
         // A new run at the top moves every entry one row down, and the game reuses the rows: what the row showed
         // for another entry goes, whichever kind of entry that was
@@ -1695,8 +2001,9 @@ class LootLogStats {
         header.style.cursor = 'pointer';
         wrapper.appendChild(header);
 
-        // Profit line (revenue after tax minus consumed inputs)
-        const profit = this.calculateProfit(logData);
+        // Profit line (revenue after tax minus what the run used)
+        const base = this.calculateProfit(logData);
+        const profit = base && this.takeRunningCosts(logData, base);
 
         // A copy affordance for this one session — the same figures the panel shows, as text
         // that pastes straight into a chat message rather than a screenshot.
@@ -1730,7 +2037,11 @@ class LootLogStats {
             const shown = shownProfit(profit);
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(...shown.colorBy)};`;
             profitLine.textContent = `Profit: ${shown.text}`;
-            profitLine.title = [shown.title, ...alchemyNotes(logData, profit)].join(' ');
+            profitLine.title = [
+                shown.title,
+                ...alchemyNotes(logData, profit),
+                ...runningCostNotes(profit.running),
+            ].join(' ');
             wrapper.appendChild(profitLine);
         }
 
@@ -1772,7 +2083,7 @@ class LootLogStats {
         this.injectDropLuck(wrapper, logData);
 
         // Create details container (hidden by default)
-        const details = this.buildItemBreakdown(logData.drops, profit?.inputs);
+        const details = this.buildItemBreakdown(logData.drops, profit?.inputs, profit?.running?.lines);
         details.style.display = 'none';
         wrapper.appendChild(details);
 
@@ -2148,9 +2459,10 @@ class LootLogStats {
      * Build item breakdown table for the expandable details
      * @param {Object} drops - Drops object { [itemHrid]: count, ... }
      * @param {Array<Object>} [inputs] - Consumed inputs [{hrid, name, count, askTotal, bidTotal}]
+     * @param {Array<Object>} [running] - Lines of `runningCosts`
      * @returns {HTMLElement} Details container element
      */
-    buildItemBreakdown(drops, inputs) {
+    buildItemBreakdown(drops, inputs, running) {
         const container = document.createElement('div');
         container.style.cssText = `
             clear: both;
@@ -2246,66 +2558,82 @@ class LootLogStats {
             container.appendChild(row);
         }
 
-        // Consumed input rows (shown as negative costs)
-        if (inputs?.length) {
-            const divider = document.createElement('div');
-            divider.style.cssText = `
-                margin-top: 4px;
-                padding: 2px 0;
-                border-top: 1px solid rgba(255, 255, 255, 0.1);
-                color: #888;
-                font-size: 0.9em;
-            `;
-            divider.textContent = 'Inputs consumed';
-            container.appendChild(divider);
-
-            for (const input of inputs) {
-                const row = document.createElement('div');
-                row.style.cssText = `
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    padding: 2px 0;
-                    white-space: nowrap;
-                `;
-
-                const icon = this.createItemIcon(input.hrid, 16);
-                if (icon) row.appendChild(icon);
-
-                const nameSpan = document.createElement('span');
-                nameSpan.textContent = input.name;
-                nameSpan.style.cssText = `
-                    color: #fff;
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    flex-shrink: 1;
-                `;
-                row.appendChild(nameSpan);
-
-                const qtySpan = document.createElement('span');
-                qtySpan.textContent = `×${numberFormatter(input.count)}`;
-                qtySpan.style.cssText = 'color: #aaa; flex-shrink: 0;';
-                row.appendChild(qtySpan);
-
-                const spacer = document.createElement('span');
-                spacer.style.cssText = 'flex: 1;';
-                row.appendChild(spacer);
-
-                const costSpan = document.createElement('span');
-                costSpan.style.cssText = `color: ${config.COLOR_LOSS}; flex-shrink: 0; text-align: right;`;
-                if (input.askTotal > 0 || input.bidTotal > 0) {
-                    costSpan.textContent = `−${formatLargeNumber(input.askTotal, 1)}/−${formatLargeNumber(input.bidTotal, 1)}`;
-                } else {
-                    costSpan.textContent = '—';
-                }
-                row.appendChild(costSpan);
-
-                container.appendChild(row);
-            }
-        }
+        // What the run used (shown as negative costs): its own materials, then what else it cost
+        this.appendCostRows(container, 'Inputs consumed', inputs);
+        this.appendCostRows(container, 'Running costs', running);
 
         return container;
+    }
+
+    /**
+     * One titled block of cost rows in the breakdown. A line marked `estimated` leads with `~`, and a negative
+     * total is money saved.
+     * @param {HTMLElement} container - The breakdown
+     * @param {string} title - The block's heading
+     * @param {Array<Object>} [lines] - [{hrid, name, count, askTotal, bidTotal, estimated}]
+     */
+    appendCostRows(container, title, lines) {
+        if (!lines?.length) return;
+
+        const divider = document.createElement('div');
+        divider.style.cssText = `
+            margin-top: 4px;
+            padding: 2px 0;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            color: #888;
+            font-size: 0.9em;
+        `;
+        divider.textContent = title;
+        container.appendChild(divider);
+
+        for (const line of lines) {
+            const row = document.createElement('div');
+            row.style.cssText = `
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 2px 0;
+                white-space: nowrap;
+            `;
+
+            const icon = this.createItemIcon(line.hrid, 16);
+            if (icon) row.appendChild(icon);
+
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = line.estimated ? `~${line.name}` : line.name;
+            nameSpan.style.cssText = `
+                color: #fff;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                flex-shrink: 1;
+            `;
+            row.appendChild(nameSpan);
+
+            if (line.count !== null) {
+                const qtySpan = document.createElement('span');
+                qtySpan.textContent = `×${numberFormatter(Math.round(line.count * 10) / 10)}`;
+                qtySpan.style.cssText = 'color: #aaa; flex-shrink: 0;';
+                row.appendChild(qtySpan);
+            }
+
+            const spacer = document.createElement('span');
+            spacer.style.cssText = 'flex: 1;';
+            row.appendChild(spacer);
+
+            const saved = line.askTotal < 0 || line.bidTotal < 0;
+            const sign = saved ? '+' : '−';
+            const costSpan = document.createElement('span');
+            costSpan.style.cssText = `color: ${saved ? config.COLOR_PROFIT : config.COLOR_LOSS}; flex-shrink: 0; text-align: right;`;
+            if (line.askTotal || line.bidTotal) {
+                costSpan.textContent = `${sign}${formatLargeNumber(Math.abs(line.askTotal), 1)}/${sign}${formatLargeNumber(Math.abs(line.bidTotal), 1)}`;
+            } else {
+                costSpan.textContent = '—';
+            }
+            row.appendChild(costSpan);
+
+            container.appendChild(row);
+        }
     }
 
     /**
@@ -2515,7 +2843,8 @@ class LootLogStats {
     buildHourlyProfit(logData, duration) {
         const line = document.createElement('div');
         line.className = 'mwi-loot-log-hour-profit';
-        const profit = this.profitOrReason(logData);
+        const base = this.profitOrReason(logData);
+        const profit = base && !base.unknown ? this.takeRunningCosts(logData, base) : base;
 
         if (!profit || profit.unknown || !(duration > 0)) {
             line.textContent = 'Hourly Profit: —';
@@ -2533,7 +2862,10 @@ class LootLogStats {
         const notes = [shown.title];
         if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
         notes.push(...alchemyNotes(logData, profit));
-        if (logData.actionHrid?.startsWith('/actions/combat/')) notes.push(COMBAT_NOTE);
+        const taken = runningCostNotes(profit.running);
+        // The line is per hour; the amounts are the run's
+        if (profit.running.lines.length) notes.push('Amounts below are for the whole run.');
+        notes.push(...taken);
         line.title = notes.join(' ');
         line.style.color = this.getProfitColor(...shown.colorBy);
         return line;
@@ -2558,9 +2890,15 @@ class LootLogStats {
 
         // Get historical entries not in current set
         const gen = ++this.historyRenderGen;
-        const historicalEntries = await lootLogHistory.getHistoricalEntries(currentIds);
+        const characterId = dataManager.getCurrentCharacterId?.();
+        const [historicalEntries] = await Promise.all([
+            lootLogHistory.getHistoricalEntries(currentIds),
+            this.loadFights(),
+        ]);
         // A newer render, or history switched off, while the read was in flight
         if (gen !== this.historyRenderGen || !this.historyEnabled || !container.isConnected) return;
+        if (dataManager.getCurrentCharacterId?.() !== characterId) return;
+        this._historyEntries = { characterId, entries: historicalEntries };
         if (historicalEntries.length === 0) return;
 
         // Create separator
@@ -2953,6 +3291,10 @@ class LootLogStats {
         this.historicalRendered = 0;
         this.luckCache.clear();
         this._missingPrices.clear();
+        this._fightGen += 1;
+        this._fights = null;
+        this._fightMatch = null;
+        this._historyEntries = null;
         this.initialized = false;
     }
 }
