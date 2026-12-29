@@ -120,6 +120,19 @@ afterEach(() => {
 });
 
 describe('party list states', () => {
+    test('a status too long for the line goes under the name instead of being cut', async () => {
+        const element = await mounted();
+
+        for (const row of element.querySelectorAll('div[title]')) {
+            const [, status] = row.children;
+            expect(row.style.flexWrap).toBe('wrap');
+            expect(row.style.whiteSpace).toBe('');
+            expect(status.style.textOverflow).toBe('');
+            expect(status.style.overflow).toBe('');
+        }
+        expect(element.querySelectorAll('div[title]').length).toBeGreaterThan(1);
+    });
+
     test('draws nothing for a character who is not in a party', async () => {
         game.partyInfo = null;
         const element = await mounted();

@@ -192,7 +192,7 @@ class PartyExportList {
                 const attention =
                     (member.warning && member.warning.level !== 'loadout') ||
                     (note !== null && note !== 'no loadout selected');
-                // The loadout state first: a narrow panel cuts the end of the line, and touch has no hover
+                // The loadout state first: it is what to act on
                 element.appendChild(this.line(member.name, note ? `${note} · ${label}` : label, attention));
             }
         } catch (error) {
@@ -201,7 +201,8 @@ class PartyExportList {
     }
 
     /**
-     * One member, on one line: the name gives way first, and nothing scrolls sideways.
+     * One member. A status that does not fit beside the name goes under it whole: the game's own
+     * View Loadout panel is about 228 px wide, and a cut line has no hover on touch.
      * @param {string} name
      * @param {string} status
      * @param {boolean} attention
@@ -211,14 +212,14 @@ class PartyExportList {
         const row = document.createElement('div');
         row.title = `${name}: ${status}`;
         row.style.cssText =
-            'display: flex; justify-content: space-between; gap: 6px; font-size: 0.7rem; line-height: 1.5; ' +
-            `white-space: nowrap; min-width: 0; color: ${attention ? config.COLOR_WARNING : '#ddd'};`;
+            'display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; font-size: 0.7rem; ' +
+            `line-height: 1.5; min-width: 0; color: ${attention ? config.COLOR_WARNING : '#ddd'};`;
         const who = document.createElement('span');
         who.textContent = name;
-        who.style.cssText = 'flex: 1 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis;';
+        who.style.cssText = 'max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
         const what = document.createElement('span');
         what.textContent = status;
-        what.style.cssText = 'flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;';
+        what.style.cssText = 'max-width: 100%; margin-left: auto; text-align: right; overflow-wrap: anywhere;';
         row.append(who, what);
         return row;
     }
