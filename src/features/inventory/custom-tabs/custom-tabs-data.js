@@ -147,6 +147,24 @@ function ownStampOf(tab) {
 }
 
 /**
+ * When a tab's ITEM ORDER was last edited, for the merge to take the order and line breaks from.
+ *
+ * A header switch dates the tab (`updatedAt`, so the switch is taken everywhere) without touching its items, so it
+ * keeps the order's earlier date in `itemOrderAt`. As the own stamp, it counts only while `itemOrderBase` still
+ * equals `updatedAt`: a later stamp by anything else (an order edit, which drops both fields, or an older build)
+ * makes `updatedAt` the date again, as for a record without them.
+ * @param {Object} tab
+ * @returns {number}
+ */
+function orderStampOf(tab) {
+    const at = stampOf(tab);
+    const order = Number(tab?.itemOrderAt);
+    if (tab?.itemOrderAt == null || tab?.itemOrderBase == null) return at;
+    if (!Number.isFinite(order) || Number(tab.itemOrderBase) !== at || order > at) return at;
+    return order;
+}
+
+/**
  * Date a tab's item list (mutates the tab), later than any stamp it already holds.
  *
  * A stamp written on a fast clock before the server clock was known can sit ahead of `at`; stamping `at` over
@@ -496,7 +514,10 @@ function mergeSubtree(winner, loser, graves, cleared) {
         // The own fields and the child order follow the copy whose own fields changed last (`ownStampOf`); for a
         // record without the own stamp that is the newer copy, as before
         const ownNewer = ownStampOf(l) > ownStampOf(w) ? l : w;
-        const items = foldItemList(newer, older, graves[newer.id], cleared);
+        // The item order and line breaks follow the last edit of the list, which a header switch is not
+        const orderNewer = orderStampOf(older) > orderStampOf(newer) ? older : newer;
+        const orderMoved = orderNewer !== newer;
+        const items = foldItemList(orderNewer, orderMoved ? newer : older, graves[newer.id], cleared);
 
         const ownKids = Array.isArray(w.children) ? w.children : [];
         const rivalKids = Array.isArray(l.children) ? l.children : [];
@@ -534,11 +555,23 @@ function mergeSubtree(winner, loser, graves, cleared) {
             !newerKids || children.length !== newerKids.length || children.some((child, i) => child !== newerKids[i]);
         const keepChildren = !newerKids && children.length === 0;
         const ownMoved = ownNewer !== newer;
-        if (items === newer.items && (keepChildren || !childrenChanged) && !itemsAtChanged && !ownMoved) return newer;
+        if (
+            items === newer.items &&
+            (keepChildren || !childrenChanged) &&
+            !itemsAtChanged &&
+            !ownMoved &&
+            !orderMoved
+        ) {
+            return newer;
+        }
         const next = { ...newer };
         if (items !== newer.items) next.items = items;
         if (!keepChildren && childrenChanged) next.children = children;
         if (itemsAtChanged) next.itemsUpdatedAt = olderItemsAt;
+        if (orderMoved) {
+            next.itemOrderAt = orderStampOf(orderNewer);
+            next.itemOrderBase = stampOf(next);
+        }
         if (ownMoved) {
             // The other copy's own fields, dated by their own stamp, under the newer copy's `updatedAt`
             for (const field of OWN_FIELDS) {
@@ -1300,7 +1333,14 @@ export function sanitizeImportedConfig(parsed, now = serverNow()) {
                 // unguarded (see `normalizeTabs`)
                 // Another config's item date: the import's own `updatedAt` dates the list here
                 // and its own-fields date (`ownStampOf`): the import's `updatedAt` dates them all
-                const { itemsUpdatedAt: _itemsAt, ownUpdatedAt: _ownAt, ownStampBase: _ownBase, ...fields } = tab;
+                const {
+                    itemsUpdatedAt: _itemsAt,
+                    ownUpdatedAt: _ownAt,
+                    ownStampBase: _ownBase,
+                    itemOrderAt: _orderAt,
+                    itemOrderBase: _orderBase,
+                    ...fields
+                } = tab;
                 return {
                     ...fields,
                     id,
@@ -1401,10 +1441,19 @@ function _stampPast(tab, at) {
  * @param {Object} tab
  * @param {number} at
  * @param {boolean} own - The edit changed the tab's own fields (name, color, child order)
+ * @param {boolean} [keepOrder=false] - The edit left every item list as it was (`orderStampOf`)
  */
-function _restamp(tab, at, own) {
+function _restamp(tab, at, own, keepOrder = false) {
     const ownBefore = ownStampOf(tab);
+    const orderBefore = orderStampOf(tab);
     tab.updatedAt = _stampPast(tab, at);
+    if (keepOrder) {
+        tab.itemOrderAt = orderBefore;
+        tab.itemOrderBase = tab.updatedAt;
+    } else {
+        delete tab.itemOrderAt;
+        delete tab.itemOrderBase;
+    }
     tab.ownUpdatedAt = own ? tab.updatedAt : ownBefore;
     tab.ownStampBase = tab.updatedAt;
 }
@@ -1419,16 +1468,17 @@ function _restamp(tab, at, own) {
  * @param {string} id
  * @param {number} at
  * @param {boolean} [own=false] - The edit changed the tab's own fields
+ * @param {boolean} [keepOrder=false] - The edit left every item list as it was
  * @returns {boolean} Whether the id was found
  */
-function _stampNode(tabs, id, at, own = false) {
+function _stampNode(tabs, id, at, own = false, keepOrder = false) {
     for (const tab of tabs) {
         if (tab.id === id) {
-            _restamp(tab, at, own);
+            _restamp(tab, at, own, keepOrder);
             return true;
         }
-        if (tab.children?.length && _stampNode(tab.children, id, at, own)) {
-            _restamp(tab, at, false);
+        if (tab.children?.length && _stampNode(tab.children, id, at, own, keepOrder)) {
+            _restamp(tab, at, false, keepOrder);
             return true;
         }
     }
@@ -1440,11 +1490,12 @@ function _stampNode(tabs, id, at, own = false) {
  * @param {Object} config - Mutated in place (callers pass their fresh clone)
  * @param {string} tabId
  * @param {number} [at]
- * @param {{own?: boolean}} [options] - `own`: the edit changed the tab's own fields (name, color, child order)
+ * @param {{own?: boolean, keepOrder?: boolean}} [options] - `own`: the edit changed the tab's own fields (name,
+ *   color, child order); `keepOrder`: it left every item list as it was
  * @returns {Object} The same config
  */
-function stampTab(config, tabId, at = serverNow(), { own = false } = {}) {
-    if (tabId != null && Array.isArray(config?.tabs)) _stampNode(config.tabs, tabId, at, own);
+function stampTab(config, tabId, at = serverNow(), { own = false, keepOrder = false } = {}) {
+    if (tabId != null && Array.isArray(config?.tabs)) _stampNode(config.tabs, tabId, at, own, keepOrder);
     return config;
 }
 
@@ -1718,7 +1769,7 @@ export function setTabTransmuteButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.transmuteButton = true;
         else delete result.tab.transmuteButton;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1738,7 +1789,7 @@ export function setTabAlchemySort(config, tabId, on) {
     if (result) {
         if (on) result.tab.alchemySort = true;
         else delete result.tab.alchemySort;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1757,7 +1808,7 @@ export function setTabSellButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.sellButton = true;
         else delete result.tab.sellButton;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1776,7 +1827,7 @@ export function setTabOpenLootButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.openLootButton = true;
         else delete result.tab.openLootButton;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }
@@ -1795,7 +1846,7 @@ export function setTabReadBooksButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.readBooksButton = true;
         else delete result.tab.readBooksButton;
-        stampTab(c, tabId, serverNow(), { own: true });
+        stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
     return c;
 }

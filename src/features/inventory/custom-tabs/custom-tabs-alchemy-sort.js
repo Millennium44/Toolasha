@@ -1,8 +1,13 @@
 /**
- * A custom tab sorted by alchemy profit: its items in the order the tab's "Queue alchemy" walk queues them under
- * "Most profit first", by the same pick and figure (`utils/transmute-queue-items.js`). Market bundle only.
+ * A custom tab sorted by alchemy profit: each item ranked by the pick and figure the tab's "Queue alchemy" walk
+ * uses under "Most profit first" (`utils/transmute-queue-items.js`). It is the ranking only: the walk itself also
+ * places a catalyst's users first, and passes over stacks under one action's bulk and items already queued. Market
+ * bundle only.
  *
- * The calculator is not cheap, so each item's pick is kept until something that changes a figure moves (`_stamp`).
+ * The calculator is not cheap, so each item's pick is kept until something that changes a figure moves (`_stamp`),
+ * and picks are worked out in slices: a layout pass spends at most `SLICE_MS`, a timer does the rest, and the tab is
+ * laid out once when the last one is in. Which items a price reaches is not cheap to know (container, shop and cape
+ * values reach across items), so a moved price ranks every item again, with the old ranking shown meanwhile.
  */
 
 import config from '../../../core/config.js';
@@ -18,6 +23,10 @@ import {
 } from '../../../utils/transmute-queue-items.js';
 
 const ALCHEMY_TYPE = '/action_types/alchemy';
+/** How long a layout pass, or one turn of the timer, spends ranking */
+export const SLICE_MS = 8;
+/** Unranked items a tab works out in one pass whatever is left of the slice */
+const FEW = 4;
 
 /**
  * Whether a tab asks for this order: the option, on a tab that still has its Queue alchemy button.
@@ -41,39 +50,133 @@ export default class AlchemySortPicks {
 
     /** Forget every pick: the tabs were torn down, or another character's are coming */
     reset() {
-        this._picks = new Map();
+        clearTimeout(this._timer);
+        this._timer = null;
+        this._picks = new Map(); // hrid → pick: what is shown
+        this._rebuild = null; // {todo, into, urgent}: the next ranking, not yet shown
+        this._fill = new Set(); // Items not ranked yet
+        this.version = 0; // Moves whenever what is shown does
         this.stamp = null;
+        this._heldStamp = null;
+        this._loaded = null;
         this._characterId = null;
         this._itemDetailMap = null;
         this._valuesAsked = false;
+        this._isHeld = () => false;
+        this._onDone = () => {};
     }
 
     /**
      * A setting may move a figure (pricing mode, sell tax, valuations), so every one dates the picks.
+     * @param {() => void} [onSnapshot] - New prices landed
      * @returns {Array<Function>} The unsubscribers
      */
-    listen() {
+    listen(onSnapshot) {
         const moved = () => {
             this._settingsEpoch += 1;
         };
-        return [config.onAnySettingChange?.(moved), config.onSettingsLoaded?.(moved)];
+        // A snapshot landing can bring figures that were missing; nothing else lays the tabs out for it
+        const onPrices = (change) => {
+            if (change?.full !== false) onSnapshot?.();
+        };
+        marketAPI.on?.(onPrices);
+        return [config.onAnySettingChange?.(moved), config.onSettingsLoaded?.(moved), () => marketAPI.off?.(onPrices)];
     }
 
     /**
-     * Drop the picks when what they were worked out from has moved.
-     * @param {boolean} hold - Keep them (the player is pointing at the grid or dragging), so no tile moves under it
+     * Start a layout pass: rank again what a moved input dates, as far as one slice goes.
+     * @param {() => boolean} isHeld - The player is pointing at the grid or dragging, so no tile may move under it
+     * @param {() => void} onDone - Called once when ranking finished off the layout pass
      */
-    refresh(hold) {
-        // Another character's picks are never held, wherever the pointer rests
+    refresh(isHeld, onDone) {
+        this._isHeld = isHeld;
+        this._onDone = onDone;
+        this._left = SLICE_MS;
         const characterId = dataManager.getCurrentCharacterId?.();
-        if (hold && this.stamp !== null && characterId === this._characterId) return;
-        this._characterId = characterId;
         const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+        const otherGame = characterId !== this._characterId || itemDetailMap !== this._itemDetailMap;
+        // Picks made before the prices or the expected values were in are not worth holding
+        const loaded = `${Boolean(marketAPI.lastFetchTimestamp)}|${(expectedValueCalculator()?.completions ?? 0) > 0}`;
+        const urgent = otherGame || loaded !== this._loaded;
         const stamp = this._stamp();
-        if (stamp === this.stamp && itemDetailMap === this._itemDetailMap) return;
-        this._picks.clear();
-        this.stamp = stamp;
-        this._itemDetailMap = itemDetailMap;
+
+        if (!urgent && this.stamp !== null && isHeld()) {
+            // Held picks stay; an item with no figure has no place to lose, so it is tried again
+            if (stamp !== this.stamp && stamp !== this._heldStamp) {
+                this._heldStamp = stamp;
+                for (const [hrid, pick] of this._picks) if (!pick) this._picks.delete(hrid);
+            }
+        } else {
+            this._characterId = characterId;
+            this._itemDetailMap = itemDetailMap;
+            this._loaded = loaded;
+            if (otherGame) {
+                this._picks = new Map();
+                this._rebuild = null;
+                this._fill.clear();
+                this.version += 1;
+            }
+            if (stamp !== this.stamp || urgent) {
+                this.stamp = stamp;
+                this._rebuild = this._picks.size ? { todo: [...this._picks.keys()], into: new Map(), urgent } : null;
+                this._fill.clear();
+            }
+        }
+        this._work();
+        this._schedule();
+    }
+
+    /** @private @returns {boolean} Whether any item is still to be ranked */
+    _pending() {
+        return Boolean(this._rebuild?.todo.length) || this._fill.size > 0;
+    }
+
+    /** @private Rank until the slice is spent, and show a finished ranking unless the grid is held */
+    _work() {
+        const calculator = alchemyProfitCalculator();
+        if (!calculator) return;
+        withSharedActionContexts(() => {
+            const job = this._rebuild;
+            if (job) {
+                while (job.todo.length && this._left > 0) {
+                    const hrid = job.todo.pop();
+                    job.into.set(hrid, this._compute(hrid, calculator));
+                }
+                if (!job.todo.length && (job.urgent || !this._isHeld())) {
+                    this._picks = job.into;
+                    this._rebuild = null;
+                    this.version += 1;
+                }
+            }
+            for (const hrid of this._fill) {
+                if (this._left <= 0) break;
+                this._fill.delete(hrid);
+                this._add(hrid, calculator);
+            }
+        });
+    }
+
+    /** @private */
+    _schedule() {
+        if (this._timer || !this._pending()) return;
+        this._timer = setTimeout(() => {
+            this._timer = null;
+            // A switch mid-ranking: the next layout pass starts over for whoever is now playing
+            if (dataManager.getCurrentCharacterId?.() !== this._characterId) return;
+            this._left = SLICE_MS;
+            const before = this.version;
+            this._work();
+            if (this._pending()) this._schedule();
+            else if (this.version !== before) this._onDone();
+        }, 0);
+    }
+
+    /** @private Rank an item new to the shown picks, and to the ranking being built */
+    _add(hrid, calculator) {
+        const pick = this._compute(hrid, calculator);
+        this._picks.set(hrid, pick);
+        this._rebuild?.into.set(hrid, pick);
+        this.version += 1;
     }
 
     /**
@@ -97,7 +200,8 @@ export default class AlchemySortPicks {
 
     /**
      * A tab's tiles with the ones the walk would queue first, best first; every other one (enhanced, no alchemy
-     * action, level too low, no figure) keeps its place after them.
+     * action, level too low, no figure) keeps its place after them. While any item of the tab is still unranked the
+     * tiles come back as they were.
      * @param {Array<HTMLElement>} tiles - In the order the tab shows without this sort
      * @param {(tile: HTMLElement) => string|null} hridOf - The tile's hrid, `+N` included
      * @returns {Array<HTMLElement>} A new array of the same tiles
@@ -105,31 +209,51 @@ export default class AlchemySortPicks {
     order(tiles, hridOf) {
         const calculator = alchemyProfitCalculator();
         if (!calculator) return [...tiles];
-        return withSharedActionContexts(() => {
-            const steps = [];
-            const seen = new Set();
-            tiles.forEach((tile, tabIndex) => {
-                const hrid = hridOf(tile);
-                if (!hrid || /\+\d+$/.test(hrid) || seen.has(hrid)) return;
-                seen.add(hrid);
-                const pick = this._pick(hrid, calculator);
-                if (pick) steps.push({ hrid, tile, tabIndex, pick });
-            });
-            const first = orderByAlchemyPick(steps, 'profit', steps, (step) => step.pick).map((step) => step.tile);
-            const placed = new Set(first);
-            return [...first, ...tiles.filter((tile) => !placed.has(tile))];
+        const rows = [];
+        const seen = new Set();
+        tiles.forEach((tile, tabIndex) => {
+            const hrid = hridOf(tile);
+            if (!hrid || /\+\d+$/.test(hrid) || seen.has(hrid)) return;
+            seen.add(hrid);
+            rows.push({ hrid, tile, tabIndex });
         });
+        let waiting = false;
+        // A few newcomers to a ranked tab are worked out whatever is left of the slice: leaving one for later
+        // would show the whole tab unsorted meanwhile
+        const few = rows.filter(({ hrid }) => !this._picks.has(hrid)).length <= FEW;
+        withSharedActionContexts(() => {
+            for (const { hrid } of rows) {
+                if (this._picks.has(hrid)) continue;
+                if (this._left > 0 || few) this._add(hrid, calculator);
+                else {
+                    this._fill.add(hrid);
+                    waiting = true;
+                }
+            }
+        });
+        if (waiting) {
+            this._schedule();
+            return [...tiles];
+        }
+        const steps = rows.map((row) => ({ ...row, pick: this._picks.get(row.hrid) })).filter((step) => step.pick);
+        const first = orderByAlchemyPick(steps, 'profit', steps, (step) => step.pick).map((step) => step.tile);
+        const placed = new Set(first);
+        return [...first, ...tiles.filter((tile) => !placed.has(tile))];
     }
 
-    /** @private @returns {Object|null} The walk's pick for an item, null when it would not queue it by a figure */
-    _pick(hrid, calculator) {
-        if (!this._picks.has(hrid)) {
-            const actions = availableAlchemyActions(dataManager.getItemDetails?.(hrid)).filter(
-                (type) => !alchemyActionBlock(type, hrid, calculator)
-            );
-            this._picks.set(hrid, actions.length ? rankAlchemyActions(hrid, actions, calculator) : null);
-        }
-        return this._picks.get(hrid);
+    /**
+     * The walk's pick for an item, null when it would not queue it by a figure. Its time comes off the slice.
+     * @private
+     * @returns {Object|null}
+     */
+    _compute(hrid, calculator) {
+        const start = performance.now();
+        const actions = availableAlchemyActions(dataManager.getItemDetails?.(hrid)).filter(
+            (type) => !alchemyActionBlock(type, hrid, calculator)
+        );
+        const pick = actions.length ? rankAlchemyActions(hrid, actions, calculator) : null;
+        this._left -= performance.now() - start;
+        return pick;
     }
 
     /** @private Everything that moves an alchemy figure, the gear and teas the calculator wears included */
@@ -164,7 +288,6 @@ export default class AlchemySortPicks {
             dataManager.getBuffStateVersion?.(),
             marketAPI.lastFetchTimestamp,
             marketAPI.priceVersion,
-            values?.generation,
             values?.completions,
             this._settingsEpoch,
             gear,

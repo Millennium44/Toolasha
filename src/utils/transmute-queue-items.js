@@ -218,7 +218,7 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
  * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
  *
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
- * @param {'profit'|'tab'} order
+ * @param {'profit'|'tab'|'given'} order
  * @param {Array} all - Every step of the walk: the best complete figure is taken from all of them, so sorting the
  *   steps left does not promote a floor that the whole walk's order did not
  * @param {(step: Object) => Object|null} rankOf - A step's `rankAlchemyActions` answer
@@ -226,7 +226,8 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
  */
 export function orderByAlchemyPick(steps, order, all, rankOf) {
     const byTab = [...steps].sort((a, b) => a.tabIndex - b.tabIndex);
-    if (order === 'tab') return byTab;
+    // A 'given' walk's entries are already in the order to keep
+    if (order === 'tab' || order === 'given') return byTab;
     const ranks = new Map(all.map((step) => [step, rankOf(step)]));
     const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
     const known = rows.filter((row) => row.rank);
