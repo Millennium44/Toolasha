@@ -641,7 +641,8 @@ describe('the note on the "Instead of selling" transmute line', () => {
         return liveSellRoutes(hrid).routes.find((route) => route.actionType === type).margin;
     };
 
-    test('has it on the decompose line', async () => {
+    test.each([1, 10])('has it on the decompose line, %i to an action', async (bulk) => {
+        state.game.itemDetailMap[SWORD].alchemyDetail.bulkMultiplier = bulk;
         await measureAll();
         const usual = at({ [CHEESE]: 500, [MILK]: 400 }, () => gain(SWORD, 'decompose'));
         const listed = { ...state.books };
@@ -699,6 +700,15 @@ describe('the craft note against the real calculator', () => {
         history[ESSENCE] = { p: 100 };
     });
     afterEach(() => (state.drinks = undefined));
+
+    test('asks for the readings itself, and arrives with them', async () => {
+        const listed = await profitCalculator.calculateProfit(GEM);
+        const el = tooltip();
+        tooltipPrices.injectProfitDisplay(el, listed);
+        expect(notes(el)).toEqual([]);
+        await vi.waitFor(() => expect(notes(el)).toHaveLength(1));
+        expect(notes(el)[0]).toContain('+1 more');
+    });
 
     test('reads what the calculator reads with the outputs at their usual price', async () => {
         await measureAll();
