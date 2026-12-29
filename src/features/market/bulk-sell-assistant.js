@@ -3617,6 +3617,8 @@ class BulkSellAssistant {
             this._render();
             return;
         }
+        // A press that announces nothing leaves nothing of an earlier post to take back
+        this._retractPost = null;
         // Read before the press: the label is what says this is the vendor sale
         const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
         const untold = vendorSale ? null : this._announcePost(button.closest('[class*="Modal_modalContainer"]'));
@@ -6252,6 +6254,7 @@ class BulkSellAssistant {
         }
         this._opSeq++;
         this._stopWatchingRefusal();
+        this._retractPost = null;
         this._cancelVendorWait();
         this._releaseSaleGuard();
         this._stopTrackingVendorArming();

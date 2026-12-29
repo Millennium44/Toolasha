@@ -2053,6 +2053,14 @@ describe('confirming from the strip', () => {
                 expect(bulkSell._confirmSent()).toBe(false);
             });
 
+            test('a listing is announced with the price its form holds', () => {
+                const modal = openModal({ qty: 18, price: 796000, header: 'Sell Listing' });
+                runAtStep0();
+                bulkSell.decision = { insta: false, price: 796000, reason: 'queue ok' };
+                nativeButton(modal).click();
+                expect(told).toEqual([expect.objectContaining({ price: 796000, side: 'list', units: 18 })]);
+            });
+
             test('a form taking held copies with it is not announced as a spare post', () => {
                 const modal = openModal({ qty: 23 });
                 runAtStep0();
