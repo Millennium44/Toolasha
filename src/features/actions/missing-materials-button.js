@@ -3767,6 +3767,79 @@ export async function openMissingMaterials(
     await handleMissingMaterialsClick(actionHrid, numActions, upgradeItemLevel, upgradeBaseAcquisition);
 }
 
+/** The finite action queue's hold, as a craft bill's `queued` and `queuedBy` fields */
+function craftBillQueue() {
+    const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;
+    const queuedMap = ignoreQueue ? null : calculateQueuedMaterialsForAction(null);
+    return {
+        queued: queuedMap ? Object.fromEntries(queuedMap) : {},
+        // The same units by queued action, so a plan's claim and its queued step are deducted once
+        queuedBy: Object.fromEntries([...(queuedMap || [])].map(([key]) => [key, queuedMap.byAction?.(key)])),
+    };
+}
+
+/**
+ * What a set of crafts still needs, counted as `openCraftBill`'s tabs would count it, without opening, claiming
+ * or changing anything. For other scripts: `window.Toolasha.Actions.missingMaterialsButton.craftBillShortfall`.
+ *
+ * One row per item and level over all the crafts: needs are summed first and stock is taken off once. Coins are
+ * not a row. Crafts read no upgrade slot, so an upgrade item is the +0 stack, as on the tabs.
+ *
+ * Row fields, all unit counts:
+ * - `required`: what the crafts need, with Artisan and the player's rounding applied per craft
+ * - `have`: unenhanced copies in the bag
+ * - `reserved`: units other plans have claimed in the reservation ledger (0 while it is off)
+ * - `queued`: units the finite action queue will use (0 with "Ignore queued actions" on)
+ * - `uncollected`: bought on the player's buy orders and waiting to be collected
+ * - `onOrder`: unfilled units of the player's open buy orders
+ * - `available`: `have` and `uncollected` less what `reserved` and `queued` take, never below 0
+ * - `missing`: `max(0, required - available - onOrder)`. The tabs' own count does not take `onOrder` off
+ *
+ * @param {Array<{actionHrid: string, numActions: number}>} crafts - As `openCraftBill` takes; repeats allowed
+ * @returns {Array<{itemHrid: string, enhancementLevel: number, required: number, have: number, reserved: number,
+ *   queued: number, uncollected: number, onOrder: number, available: number, missing: number,
+ *   isTradeable: boolean}>|null} Null when the character's items or listings or the game data are not loaded,
+ *   or an `actionHrid` is unknown
+ */
+export function craftBillShortfall(crafts) {
+    const gameData = dataManager.getInitClientData?.();
+    if (
+        !gameData?.itemDetailMap ||
+        !gameData.actionDetailMap ||
+        dataManager.isCharacterSwitching ||
+        !dataManager.getInventory?.() ||
+        !Array.isArray(dataManager.characterData?.myMarketListings)
+    ) {
+        return null;
+    }
+    const specs = [];
+    for (const craft of crafts || []) {
+        if (!craft?.actionHrid || !dataManager.getActionDetails(craft.actionHrid)) return null;
+        specs.push({ actionHrid: craft.actionHrid, numActions: craft.numActions });
+    }
+    const lines = craftBillLines({ crafts: specs, ...craftBillQueue() });
+    return listMaterials({ lines })
+        .filter((material) => material.itemHrid !== '/items/coin')
+        .map((material) => {
+            const { itemHrid, required, queued, available, isTradeable } = material;
+            const enhancementLevel = material.enhancementLevel || 0;
+            const onOrder = buyUnitsOnOrder(itemHrid, enhancementLevel, new Set()).units;
+            return {
+                itemHrid,
+                enhancementLevel,
+                required,
+                have: bagCount(itemHrid),
+                reserved: material.reserved || 0,
+                queued,
+                uncollected: unclaimedBoughtCount(itemHrid),
+                onOrder,
+                available,
+                missing: Math.max(0, required - available - onOrder),
+                isTradeable,
+            };
+        });
+}
+
 /**
  * Open the marketplace on the materials for crafting several things at once.
  *
@@ -3809,8 +3882,6 @@ export async function openCraftBill(crafts, direct = []) {
             specs.push({ actionHrid: craft.actionHrid, numActions: craft.numActions });
         }
     }
-    const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;
-    const queuedMap = ignoreQueue ? null : calculateQueuedMaterialsForAction(null);
     const bill = {
         crafts: specs,
         direct: (direct || []).map((item) => ({
@@ -3818,9 +3889,7 @@ export async function openCraftBill(crafts, direct = []) {
             count: item?.count,
             ...(item?.onOrder ? { onOrder: item.onOrder } : {}),
         })),
-        queued: queuedMap ? Object.fromEntries(queuedMap) : {},
-        // The same units by queued action, so a plan's claim and its queued step are deducted once
-        queuedBy: Object.fromEntries([...(queuedMap || [])].map(([key]) => [key, queuedMap.byAction?.(key)])),
+        ...craftBillQueue(),
     };
     return openMaterialsList(craftBillLines(bill), { craftBill: specs.some((spec) => spec.keyHrid) ? bill : null });
 }
@@ -3847,6 +3916,7 @@ export default {
     openMissingMaterials,
     openMaterialsList,
     openCraftBill,
+    craftBillShortfall,
     createNextMaterialControl,
     openBillOwner,
     openTesterShopPage,
