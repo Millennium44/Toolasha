@@ -310,6 +310,8 @@ afterEach(() => {
     walk.reset();
     ui?.cleanup();
     ui = null;
+    // A failed test must not leave its clock or calculator stand-ins to the next
+    vi.restoreAllMocks();
 });
 
 describe('a tab sorted by alchemy profit', () => {
