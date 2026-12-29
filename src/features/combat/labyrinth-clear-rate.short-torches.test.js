@@ -200,6 +200,13 @@ describe('what is drawn', () => {
         );
     });
 
+    test('with no shroud left the line says so in place of counting none of none', async () => {
+        mount(LINE, 8, 0);
+        await labyrinthClearRate.runPathCalculation();
+        expect(status()).toContain('torches are short, no shrouds left');
+        expect(status()).not.toContain('0 of 0');
+    });
+
     test('none is shrouded for a torch with advanced shrouds, which fail on this floor', async () => {
         mount(LINE, 4, 6);
         lab.shroudItemHrid = '/items/advanced_shroud';

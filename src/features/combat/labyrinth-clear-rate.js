@@ -7075,7 +7075,10 @@ class LabyrinthClearRate {
             const shortNote = () => {
                 const saving = budget.sparing ? `, ${budget.sparing} of them to save torches` : '';
                 const left = given.length ? ` · ${given.join(', ')}` : '';
-                return ` · torches run out first: ${path.shrouds} of ${plural(supplies.shroud, 'shroud')}${saving}${left}`;
+                const spent = supplies.shroud
+                    ? `torches run out first: ${path.shrouds} of ${plural(supplies.shroud, 'shroud')}${saving}`
+                    : 'torches are short, no shrouds left';
+                return ` · ${spent}${left}`;
             };
             const budgetNote = (n) =>
                 budget?.short
