@@ -972,6 +972,7 @@ class TreasureTracker {
     /** Add one opening to the copy of the day rows */
     _foldOpeningDay({ day, chestHrid, count, gainedItems }) {
         if (!this.openingDays) return;
+        this.openingDays.firstDay ??= day;
         this.openingDays.days[day] ??= { d: day, openings: {} };
         this.openingSource.fold(this.openingDays.days[day], chestHrid, count, gainedItems);
     }

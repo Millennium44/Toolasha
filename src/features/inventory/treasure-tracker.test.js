@@ -2775,6 +2775,17 @@ describe('a drop added after most of the boxes were opened', () => {
         expect(hover).toContain('expected over the 677 opened since that day, not all 6,247');
     });
 
+    test('a character with no day rows yet has its first boxes judged at once', async () => {
+        treasureTracker.openingSource = recorder([]);
+        treasureTracker.tally = {};
+        await treasureTracker._loadOpeningDays();
+
+        open();
+
+        expect(item().changed.since).toBe(1);
+        expect(item().expectedCount).toBeCloseTo(0.02, 9);
+    });
+
     test('day rows a sync pull brought are read into the copy', async () => {
         const held = [];
         treasureTracker.openingSource = recorder(held);
