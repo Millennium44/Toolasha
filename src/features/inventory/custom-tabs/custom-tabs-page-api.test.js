@@ -604,13 +604,22 @@ describe('sync', () => {
     };
     const ids = () => read().tabs.map((t) => t.id);
 
+    test('switching a tab to the alchemy sort changes what a read is marked with', async () => {
+        const saved = layout();
+        const off = await start(structuredClone(saved)).then(() => read().fingerprint);
+        saved.tabs[0].alchemySort = true;
+        await start(saved);
+        expect(read().fingerprint).not.toBe(off);
+    });
+
     test('a removed tab comes back with its header buttons', async () => {
         const saved = layout();
         const empty = saved.tabs.find((t) => t.id === 'empty');
-        Object.assign(empty, { transmuteButton: true, sellButton: true, openLootButton: true });
+        Object.assign(empty, { transmuteButton: true, alchemySort: true, sellButton: true, openLootButton: true });
         await start(saved);
         expect(read().tabs.find((t) => t.id === 'empty')).toMatchObject({
             transmuteButton: true,
+            alchemySort: true,
             sellButton: true,
             openLootButton: true,
         });
@@ -621,6 +630,7 @@ describe('sync', () => {
         await flush();
         expect(stored().tabs.find((t) => t.id === back.refs.empty)).toMatchObject({
             transmuteButton: true,
+            alchemySort: true,
             sellButton: true,
             openLootButton: true,
         });

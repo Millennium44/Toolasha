@@ -170,10 +170,121 @@ export function createItemCell() {
     return { cell, line };
 }
 
+/** The column whose first press sorts A to Z, and the order the rows arrive in; the others start high to low */
+const NAME_COLUMN = 'Input Item';
+
+/**
+ * A totals table's sort, kept by its viewer while the window is open. Starts as the rows arrive: by name.
+ * @returns {{label: string, direction: 'asc'|'desc'}}
+ */
+export function createTotalsSort() {
+    return { label: NAME_COLUMN, direction: 'asc' };
+}
+
+/**
+ * The sort value of a figure: none when the zero shown only stands for something unpriced or unrecorded.
+ * @param {number} value
+ * @param {boolean} [missing] - Part of the figure could not be priced or was never recorded
+ * @returns {number|null}
+ */
+export function totalsFigure(value, missing = false) {
+    return missing && value === 0 ? null : value;
+}
+
+/** @returns {boolean} Whether a cell has no figure to sort by */
+const hasNoFigure = (value) =>
+    value === undefined || value === null || (typeof value === 'number' && !Number.isFinite(value));
+
+/**
+ * Compare two cells' sort values: names, numbers, or a list compared in turn (rate, then count).
+ * @returns {number}
+ */
+function compareSortValues(a, b) {
+    if (Array.isArray(a)) return a.reduce((order, value, i) => order || value - b[i], 0);
+    return typeof a === 'string' ? a.localeCompare(b) : a - b;
+}
+
+/**
+ * Order the body rows: the item rows, then the pooled rows, then "All items", each block by one column.
+ * A cell with no figure goes last whichever way the column is sorted; ties keep the order by name.
+ *
+ * @param {HTMLTableSectionElement} tbody
+ * @param {Array<HTMLTableRowElement>} rows - In name order; `totalsKind` is 'pooled' or 'all', `totalsFlagged` marks
+ * @param {number} column
+ * @param {'asc'|'desc'} direction
+ */
+function orderRows(tbody, rows, column, direction) {
+    const sign = direction === 'asc' ? 1 : -1;
+    const block = (kind) =>
+        rows
+            .filter((row) => (row.totalsKind || 'item') === kind)
+            .sort((x, y) => {
+                const a = x.cells[column]?.totalsSort;
+                const b = y.cells[column]?.totalsSort;
+                if (hasNoFigure(a) || hasNoFigure(b)) return hasNoFigure(a) - hasNoFigure(b);
+                return sign * compareSortValues(a, b);
+            });
+    const items = block('item');
+    items.forEach((row, index) => {
+        if (!row.totalsFlagged) row.style.background = index % 2 === 0 ? '#2a2a2a' : '#252525';
+    });
+    for (const row of [...items, ...block('pooled'), ...block('all')]) tbody.appendChild(row);
+}
+
+/**
+ * Make a totals table's headers sort it. The rows are moved in place, so a focused header keeps its focus.
+ *
+ * @param {HTMLTableRowElement} headerRow
+ * @param {HTMLTableSectionElement} tbody
+ * @param {Array<{label: string}>} columns
+ * @param {Array<HTMLTableRowElement>} rows
+ * @param {{label: string, direction: 'asc'|'desc'}} sort - Changed by a press
+ */
+function addSortHeaders(headerRow, tbody, columns, rows, sort) {
+    const headers = Array.from(headerRow.children);
+    const draw = () => {
+        columns.forEach((col, i) => {
+            const active = col.label === sort.label;
+            const arrow = sort.direction === 'asc' ? ' ▲' : ' ▼';
+            headers[i].firstChild.textContent = col.label + (active ? arrow : '');
+            if (active) {
+                headers[i].setAttribute('aria-sort', sort.direction === 'asc' ? 'ascending' : 'descending');
+            } else {
+                headers[i].removeAttribute('aria-sort');
+            }
+        });
+        const column = columns.findIndex((col) => col.label === sort.label);
+        orderRows(tbody, rows, column, sort.direction);
+    };
+    columns.forEach((col, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mwi-alchemy-totals-sort';
+        // Fills the header cell, padding included, so a finger has the whole cell and the row keeps its height
+        button.style.cssText =
+            'display: block; box-sizing: border-box; width: calc(100% + 20px); min-height: 0; margin: -8px -10px; ' +
+            'padding: 8px 10px; background: none; border: none; color: inherit; font: inherit; text-align: left; ' +
+            'white-space: nowrap; cursor: pointer;';
+        button.addEventListener('click', () => {
+            if (sort.label === col.label) {
+                sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
+            } else {
+                sort.label = col.label;
+                sort.direction = col.label === NAME_COLUMN ? 'asc' : 'desc';
+            }
+            draw();
+        });
+        headers[i].textContent = '';
+        headers[i].appendChild(button);
+    });
+    draw();
+}
+
 /**
  * Create a plain totals-table `<td>` with the shared styling.
  * @param {string} text
- * @param {{color?: string, bold?: boolean, title?: string}} [opts]
+ * @param {{color?: string, bold?: boolean, title?: string, sort?: number|string|Array<number>|null}} [opts] -
+ *   `sort` is the figure behind the text; without one the cell sorts last
  * @returns {HTMLTableCellElement}
  */
 export function createTotalsCell(text, opts = {}) {
@@ -181,6 +292,7 @@ export function createTotalsCell(text, opts = {}) {
     td.textContent = text;
     td.style.cssText = `padding: 6px 10px;${opts.color ? ` color: ${opts.color};` : ''}${opts.bold ? ' font-weight: bold;' : ''}`;
     if (opts.title) td.title = opts.title;
+    td.totalsSort = opts.sort;
     return td;
 }
 
@@ -222,11 +334,12 @@ export function totalsRowStyle(index, { pooled = false, flagged = false } = {}) 
  * @param {HTMLElement|null} [section.controls] - Drawn between the heading and the table
  * @param {string|null} [section.emptyText] - With no rows, draw the heading, controls and this line
  *   instead of nothing — a control that emptied the table has to stay reachable to undo it
+ * @param {{label: string, direction: 'asc'|'desc'}|null} [section.sort] - Makes the headers sort the rows
  * @returns {HTMLTableElement|null} The table, for callers that want to inspect it
  */
 export function renderTotalsSection(
     container,
-    { heading, columns, rows, legendParts = [], controls = null, emptyText = null }
+    { heading, columns, rows, legendParts = [], controls = null, emptyText = null, sort = null }
 ) {
     if (!container) return null;
     while (container.firstChild) container.removeChild(container.firstChild);
@@ -266,6 +379,7 @@ export function renderTotalsSection(
     const tbody = document.createElement('tbody');
     for (const row of rows) tbody.appendChild(row);
     table.appendChild(tbody);
+    if (sort) addSortHeaders(headerRow, tbody, columns, rows, sort);
     // The table scrolls by itself: scrolled together with the footnotes, they left the view and a blank
     // block as tall as them stayed above the pager
     const scroller = document.createElement('div');
