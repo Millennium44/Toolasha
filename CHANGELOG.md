@@ -10,6 +10,33 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 While the game's price limits are off, a sell offer more than ten times above what an item is worth no longer inflates your net worth: the item counts at its usual value, or at the best buy offer if that is higher. Tooltips, profits and sell forms still show offers as they are.
 
+### Craft & Enhance: clearer figures and quicker trips to the market
+
+- Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.
+- Profit/h is for an hour of work; it is faded with a "*" when the market buys less in a day than you make in that hour, and a loss shows none.
+- A level never sells for more than a higher level is offered at.
+- The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
+
+### Chat down the left side
+
+A new "Chat: Show chat down the left side" setting, off by default, moves the game's chat into a tall column left of the menu, so the page gets the full height. Drag its edge to change the width. Small windows and phones keep the game's own layout.
+
+### Queued actions show profit per hour
+
+Every queued row with a profit now shows its hourly rate too, as fights already did, and so does the total. The total rate only counts rows whose profit and time are both known.
+
+### Queue totals fit on two lines
+
+The bottom of the queue window now puts time, profit and XP on one line, with catalysts on a smaller line below. The notes on how catalysts are counted moved behind an ⓘ you can hover or tap.
+
+### Enhancing history with your luck
+
+The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on. On a phone, the filter boxes of the alchemy histories no longer run off the screen.
+
+### Leave Task Crystals out of net worth
+
+The "Include task tokens in net worth" switch now covers Task Crystals too. Turned off, crystals show no value in your inventory and no longer sort to the top. Task badges still count what they cost to craft.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
@@ -40,7 +67,7 @@ Bulk Sell now lets you pick Auto, List or Now for each item and enhancement leve
 
 ### Bulk Sell clears an undercut listing first
 
-When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. It offers the same when you already lead with nobody behind you at that price, so new units join your listing and use one slot. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
 
 ### Alchemy rankings put real buyers first
 
@@ -70,9 +97,9 @@ With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup,
 
 If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
 
-### The loot log shows profit per hour
+### The loot log shows profit per hour and per day
 
-Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts.
+Every run now shows its profit per hour above Daily Output, and alchemy runs show profit for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts. Daily Profit, now under Daily Output, is the same rate over a day; Daily Output is the loot before costs.
 
 ### Sort a tab by alchemy profit
 
@@ -190,6 +217,22 @@ A new "Portrait XP" setting, off by default, shows the two combat skills each pl
 ### Refresh and Next stay in one spot
 
 Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
+
+### Alchemy history shows Profit/h for short runs
+
+Runs under 5 minutes used to show a dash. They now show their hourly profit, faded and marked "?", because a few lucky or unlucky tries can put it far off.
+
+### Open loot opens a single chest in one press
+
+In a tab's Open loot button, a chest you have only one of opens straight away, the way a right click does. Stacks, and chests that sell for more unopened, still show the game's popup first.
+
+### New chest drops count only since they were added
+
+Treasure Tracker no longer expects the Explorer's Compass from Purdora's Boxes you opened before it existed. It now notices when a patch adds a drop to a chest or changes a rate, and judges older boxes by the old numbers. When it can't tell how many you opened since, it says so and leaves the item out.
+
+### Last buy and sell prices stay beside the market buttons
+
+On an item's Marketplace page, your last buy and sell prices now stack in two rows when the button row is too full for one, instead of dropping to a line of their own.
 
 <!-- shipped in 3.109.0 -->
 

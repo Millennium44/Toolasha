@@ -3163,7 +3163,7 @@ describe('remembering the place and hiding rows', () => {
             await vi.waitFor(() => expect(returnTab()).not.toBeNull());
             bestItems.disable();
             expect(returnTab()).toBeNull();
-            expect(bestItems.returnObserverStop).toBeNull();
+            expect(bestItems.returnTab.armed).toBe(false);
 
             // A tab still waiting on a strip that never came is cancelled too
             document.body.innerHTML = '';

@@ -16,6 +16,7 @@ import {
     PHILOSOPHERS_MIRROR_HRID,
     getMirrorUsage,
     mergeSessions,
+    finishedRunBlocker,
 } from './enhancement-session.js';
 import { attemptTailProbability, describeAttemptOutcome } from './attempt-percentile.js';
 import { costVsExpected, hasUnpricedInput, valueVsCost } from './enhancement-profit.js';
@@ -478,6 +479,38 @@ class EnhancementUI {
         if (index !== -1) {
             this.currentViewingIndex = index;
         }
+    }
+
+    /**
+     * Bring the panel up on one session, as Enhancing History's link to the run in progress does.
+     * @param {string} sessionId
+     */
+    showSession(sessionId) {
+        this.mergeMode = false;
+        this.styleMergeButton();
+        this.switchToSession(sessionId);
+        this.reveal();
+    }
+
+    /**
+     * Bring the panel up in merge mode with these sessions picked. Nothing is merged until the player
+     * presses Merge there.
+     * @param {string[]} sessionIds
+     */
+    openMerge(sessionIds) {
+        this.mergeMode = true;
+        this.mergeSelected = new Set(sessionIds);
+        this.styleMergeButton();
+        this.reveal();
+    }
+
+    /** Show the panel, undoing a manual hide or a collapse, and draw it */
+    reveal() {
+        this.manualHidden = false;
+        this.show();
+        if (this.isCollapsed) this.toggleCollapse();
+        if (this.floatingUI) bringPanelToFront(this.floatingUI);
+        this.updateUI();
     }
 
     /**
@@ -1441,13 +1474,7 @@ class EnhancementUI {
             // and only when the prediction stored its distribution. As calibration does, nor for a
             // run with attempts missed in a gap (the count is short) or with Philosopher's Mirrors
             // (the forecast knows nothing of them): both would read as luck that did not happen.
-            if (
-                session.state === SessionState.COMPLETED &&
-                session.currentLevel >= session.targetLevel &&
-                scored &&
-                getGapAttempts(session) === 0 &&
-                getMirrorUsage(session).count === 0
-            ) {
+            if (finishedRunBlocker(session) === null) {
                 const tail = attemptTailProbability(predictions, leg.attempts);
                 if (tail !== null) {
                     html += `

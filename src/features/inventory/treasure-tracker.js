@@ -22,6 +22,7 @@
 
 import config from '../../core/config.js';
 import settingsStorage from '../../core/settings-storage.js';
+import storage from '../../core/storage.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
@@ -38,7 +39,11 @@ import {
     tallyTotals,
     sortSummary,
     SORT_MODES,
+    expectedLootPerChest,
+    changedExpectation,
 } from '../../utils/chest-tally.js';
+import { DROP_RECORD_KEY, noteDropTables, chestChanges } from '../../utils/chest-drop-changes.js';
+import { isTestServer } from '../../utils/game-server.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
 import {
@@ -283,7 +288,57 @@ export function expectedNote(performance) {
     note.title = performance.items?.some((item) => item.unpriced)
         ? 'What the drop table says to expect. Items with no price are left out of this and of the value beside it.'
         : 'What the drop table says to expect.';
+    for (const item of performance.items || []) {
+        if (item.changed) note.title += `\n${itemName(item.itemHrid)}: ${changeNote(item.changed)}`;
+    }
     return note;
+}
+
+/** A local date the short way: "Dec 23" */
+function shortDate(t) {
+    return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** An expected count per box in a hover, where zero is plain "0" */
+function expectedText(count) {
+    return count > 0 ? smallCount(count) : '0';
+}
+
+/**
+ * Why an item is owed something other than today's table over every opening, or why it is not judged at all.
+ * @param {Object} changed - From `changedExpectation`
+ * @returns {string}
+ */
+export function changeNote(changed) {
+    const { changes, now, opened, since, expected } = changed;
+    const added = changes.length === 1 && changes[0].before === 0;
+    const day = shortDate(changes[0].t);
+    const dates = changes.map((change) => shortDate(change.t)).join(' and ');
+    if (expected === null) {
+        const what = added ? `Added on ${day}. How many you opened since` : `Changed on ${dates}. When you opened them`;
+        return `${what} is not recorded, so it is left out of the comparison.`;
+    }
+    const sinceText = since.toLocaleString('en-US');
+    const allText = opened.toLocaleString('en-US');
+    if (added) {
+        return (
+            `Added to this box on ${day}: expected over the ${sinceText} opened since that day, ` +
+            `not all ${allText}. That whole day counts, including openings before the change.`
+        );
+    }
+    const counts =
+        changes.length === 1
+            ? `${expectedText(changes[0].before)} before, ${expectedText(now)} since`
+            : changes
+                  .map((change, i) => {
+                      const next = expectedText(i + 1 < changes.length ? changes[i + 1].before : now);
+                      return `${i === 0 ? `${expectedText(change.before)}, then ` : ''}${next} from ${shortDate(change.t)}`;
+                  })
+                  .join(', then ');
+    return (
+        `Changed on ${dates}, expected count per box: ${counts}. ${sinceText} of ${allText} were opened since ` +
+        `${day}. The day of a change counts as after it.`
+    );
 }
 
 /** What the game calls a scroll; see {@link isScrollItem} */
@@ -458,7 +513,7 @@ const NEGLIGIBLE_EXPECTED = 0.005;
  */
 export function worthShowing(items) {
     return (items || []).filter(
-        (item) => (item.actualCount || 0) > 0 || (item.expectedCount || 0) >= NEGLIGIBLE_EXPECTED
+        (item) => (item.actualCount || 0) > 0 || (item.expectedCount || 0) >= NEGLIGIBLE_EXPECTED || item.changed
     );
 }
 
@@ -619,9 +674,10 @@ export function buildTreasureDetailRows(rows, nameOf = itemName) {
                 item: nameOf(item.itemHrid),
                 itemHrid: item.itemHrid,
                 actualCount: item.actualCount,
-                expectedCount: item.expectedCount,
+                // Empty, not 0, for an item left out because it is not recorded how many could have paid it
+                expectedCount: item.changed?.expected === null ? '' : item.expectedCount,
                 actualValue: item.actualValue,
-                expectedValue: item.expectedValue,
+                expectedValue: item.changed?.expected === null ? '' : item.expectedValue,
                 unpriced: Boolean(item.unpriced),
             }))
         );
@@ -735,6 +791,16 @@ class TreasureTracker {
         this._dialogWatch = null;
         this.settings = { ...DEFAULT_SETTINGS };
         this.configMode = false;
+        /** The per-day opening record, handed in by its recorder: `{ load, fold, dayId, start, stop }` */
+        this.openingSource = null;
+        /** This character's day rows, copied from the recorder: `{ firstDay, days }`, or null until read */
+        this.openingDays = null;
+        /** Openings that arrived while the day rows were being read, or null when no read is out */
+        this._daysPending = null;
+        /** The game-wide drop table record (`chest-drop-changes.js`), or null until read */
+        this.dropRecord = null;
+        /** The drop map the record was last checked against */
+        this._checkedDropMap = null;
         /**
          * Bumped by {@link disable}, which is what a character switch runs
          * before the arriving character's `initialize()`. Anything that
@@ -846,12 +912,131 @@ class TreasureTracker {
         this.lootOpenedHandler = (data, context) => this._onLootOpened(data, context);
         webSocketHook.on('loot_opened', this.lootOpenedHandler);
 
+        // After the handler, in the same turn, so no opening falls between the read and the counting of it
+        this.openingSource?.start?.();
+        this._loadOpeningDays();
+        this._checkDropTables();
+
         registerCommand({
             name: 'Treasure Tracker',
             row: 'treasure',
             hint: 'Chests opened and what came out',
             run: () => this.toggle(),
         });
+    }
+
+    /**
+     * Take the per-day opening record, which the chest ledger has no dates to replace. Registered by the recorder
+     * rather than imported, since the recorder imports this module.
+     * @param {{load: Function, fold: Function, dayId: Function, start?: Function, stop?: Function}} source
+     */
+    useOpeningRecord(source) {
+        this.openingSource = source;
+    }
+
+    /** A sync pull brought days the copy does not hold: read them again */
+    openingRecordPulled() {
+        if (this.isInitialized) this._loadOpeningDays();
+    }
+
+    /**
+     * Read this character's day rows and keep a copy that this tracker counts further openings into itself: the
+     * recorder folds an opening only after an await, which would leave the popup one opening behind.
+     * @returns {Promise<void>}
+     */
+    async _loadOpeningDays() {
+        const source = this.openingSource;
+        if (!source) return;
+        const owner = this._owner();
+        const pending = [];
+        this._daysPending = pending;
+        try {
+            const rows = await source.load();
+            if (this._daysPending !== pending || !this._stillOurs(owner)) return;
+            // Copied before anything else runs: the recorder's rows are live and it is about to add to them
+            const days = {};
+            let firstDay = null;
+            for (const row of rows) {
+                days[row.d] = structuredClone(row);
+                if (!firstDay || row.d < firstDay) firstDay = row.d;
+            }
+            this.openingDays = { firstDay, days };
+            for (const opening of pending) this._foldOpeningDay(opening);
+            this._daysPending = null;
+            this._redraw();
+        } catch (error) {
+            console.error('[TreasureTracker] Reading the daily chest record failed:', error);
+        }
+    }
+
+    /** Add one opening to the copy of the day rows */
+    _foldOpeningDay({ day, chestHrid, count, gainedItems }) {
+        if (!this.openingDays) return;
+        this.openingDays.firstDay ??= day;
+        this.openingDays.days[day] ??= { d: day, openings: {} };
+        this.openingSource.fold(this.openingDays.days[day], chestHrid, count, gainedItems);
+    }
+
+    /**
+     * Note any drop table change since this device last looked. Writes only its own record, and only on a change.
+     * @returns {Promise<void>}
+     */
+    async _checkDropTables() {
+        const data = dataManager.getInitClientData?.();
+        const dropMap = data?.openableLootDropMap;
+        if (!dropMap || dropMap === this._checkedDropMap) return;
+        this._checkedDropMap = dropMap;
+        try {
+            const result = await storage.update(
+                DROP_RECORD_KEY,
+                (current) => noteDropTables(current, dropMap, data.versionTimestamp, Date.now()),
+                'settings'
+            );
+            // A read or write that failed is tried again on a later draw
+            if (!result) {
+                this._checkedDropMap = null;
+                return;
+            }
+            const firstRead = !this.dropRecord;
+            this.dropRecord = result.value ?? null;
+            if (firstRead || result.written) this._redraw();
+        } catch (error) {
+            this._checkedDropMap = null;
+            console.error('[TreasureTracker] Checking the drop tables failed:', error);
+        }
+    }
+
+    /** Redraw the panel and the overlay tile after something the expectations rest on has arrived */
+    _redraw() {
+        priceFeed++;
+        if (this.isInitialized && this.panel) this._render();
+    }
+
+    /**
+     * The entries of one chest that are not owed by today's table over every opening.
+     * @param {string} chestHrid - The chest
+     * @returns {Object|undefined} `{ [itemHrid]: changedExpectation(...) }`
+     */
+    _changed(chestHrid) {
+        const entry = this.tally?.[chestHrid];
+        const dropTable = dataManager.getInitClientData()?.openableLootDropMap?.[chestHrid];
+        if (!entry?.opened || !dropTable) return undefined;
+
+        const perChest = expectedLootPerChest(dropTable);
+        const changes = chestChanges(this.dropRecord, chestHrid, isTestServer());
+        const changed = {};
+        for (const [itemHrid, list] of Object.entries(changes)) {
+            changed[itemHrid] = changedExpectation(
+                entry,
+                chestHrid,
+                itemHrid,
+                perChest[itemHrid] || 0,
+                list,
+                this.openingDays,
+                this.openingSource?.dayId
+            );
+        }
+        return changed;
     }
 
     /**
@@ -865,6 +1050,8 @@ class TreasureTracker {
      */
     async _refreshFromPull() {
         if (!this.isInitialized) return;
+        // The pull that moved the ledger may have moved the day rows with it
+        this._loadOpeningDays();
         const owner = this._owner();
         const held = this.tally;
         const replaced = this._replaced;
@@ -894,12 +1081,15 @@ class TreasureTracker {
                 webSocketHook.off('loot_opened', this.lootOpenedHandler);
                 this.lootOpenedHandler = null;
             }
+            this.openingSource?.stop?.();
             this._removePanel();
             this._removePopup();
             // The ledger is one character's. Dropped so the re-initialize that
             // follows a character switch reads the arriving character's, rather
             // than saving this one's under their key on the next chest.
             this.tally = {};
+            this.openingDays = null;
+            this._daysPending = null;
             this.scrollGrants = {};
             this.ledger.reset();
             this.settings = { ...DEFAULT_SETTINGS };
@@ -943,8 +1133,16 @@ class TreasureTracker {
             return;
         }
 
-        this.tally = recordOpening(this.tally, chestHrid, data.openedItem.count || 1, data.gainedItems);
+        const count = data.openedItem.count || 1;
+        this.tally = recordOpening(this.tally, chestHrid, count, data.gainedItems);
         this._save();
+        if (this.openingSource) {
+            const day = this.openingSource.dayId(Date.now());
+            const opening = { day, chestHrid, count, gainedItems: data.gainedItems };
+            this._daysPending?.push(opening);
+            this._foldOpeningDay(opening);
+        }
+        this._checkDropTables();
         if (this.panel) this._render();
         if (config.getSetting('treasureTracker_popup')) this._showOpening(chestHrid);
     }
@@ -1009,7 +1207,7 @@ class TreasureTracker {
 
         const dropTable = dataManager.getInitClientData()?.openableLootDropMap?.[chestHrid];
         const opening = chestPerformance(entry.last, dropTable, this._priceOf());
-        const lifetime = chestPerformance(entry, dropTable, this._priceOf());
+        const lifetime = chestPerformance(entry, dropTable, this._priceOf(), this._changed(chestHrid));
 
         this._removePopup();
         this.popup = this._buildPopup(chestHrid, opening, lifetime);
@@ -1313,7 +1511,7 @@ class TreasureTracker {
             const dropTable = dataManager.getInitClientData()?.openableLootDropMap?.[chestHrid];
             if (!entry?.opened || !dropTable) return null;
 
-            const lifetime = chestPerformance(entry, dropTable, this._priceOf());
+            const lifetime = chestPerformance(entry, dropTable, this._priceOf(), this._changed(chestHrid));
             if (!(lifetime.expectedValue > 0) || !Number.isFinite(lifetime.ratio)) return null;
             return { ratio: lifetime.ratio, opened: lifetime.opened };
         } catch (error) {
@@ -1334,8 +1532,12 @@ class TreasureTracker {
         // it is only ever defensive — a ledger the purge has not yet reached
         // (an unreadable flag read, a write that has not landed) or a stray
         // row folded in from a peer that has not purged either.
-        const rows = summariseTally(withoutScrolls(this.tally), dropTables, this._priceOf(), (itemHrid) =>
-            this._chosenZero(itemHrid)
+        const rows = summariseTally(
+            withoutScrolls(this.tally),
+            dropTables,
+            this._priceOf(),
+            (itemHrid) => this._chosenZero(itemHrid),
+            (chestHrid) => this._changed(chestHrid)
         );
         // Totals are taken before sorting, because they are the same figures
         // whichever way the rows are ordered
@@ -2609,6 +2811,7 @@ class TreasureTracker {
         // The header carries settings too, and they arrive from storage after
         // it is built
         this._refreshToggles();
+        if (this.isInitialized) this._checkDropTables();
         this.contentEl.replaceChildren();
 
         const { rows, totals } = this._summary();
@@ -2872,7 +3075,12 @@ class TreasureTracker {
      */
     _itemBreakdown(row) {
         const dropTable = dataManager.getInitClientData()?.openableLootDropMap?.[row.chestHrid];
-        const { last, total, items } = chestBreakdown(this.tally[row.chestHrid], dropTable, this._priceOf());
+        const { last, total, items } = chestBreakdown(
+            this.tally[row.chestHrid],
+            dropTable,
+            this._priceOf(),
+            this._changed(row.chestHrid)
+        );
 
         const wrap = document.createElement('div');
         Object.assign(wrap.style, {
@@ -3004,8 +3212,14 @@ class TreasureTracker {
         Object.assign(rowEl.style, { fontSize: '11px', padding: '1px 0' });
 
         rowEl.appendChild(this._actualCell(item, item.lastCount, item.lastValue, item.lastRatio));
-        rowEl.appendChild(this._actualCell(item, item.totalCount, item.totalValue, item.totalRatio));
-        rowEl.appendChild(this._expectedCell(item));
+        const total = this._actualCell(item, item.totalCount, item.totalValue, item.totalRatio);
+        const expected = this._expectedCell(item);
+        if (item.changed) {
+            total.title = expected.title = changeNote(item.changed);
+            if (item.changed.expected === null) total.lastElementChild.textContent = '—';
+        }
+        rowEl.appendChild(total);
+        rowEl.appendChild(expected);
         return rowEl;
     }
 
@@ -3059,14 +3273,20 @@ class TreasureTracker {
             color: COLORS.textDim,
         });
 
-        const perChest = this._span(smallCount(item.expectedPerChest));
+        const perChest = this._span(
+            item.changed ? expectedText(item.expectedPerChest) : smallCount(item.expectedPerChest)
+        );
         const perChestValue = this._span(formatLargeNumber(Math.round(item.expectedPerChestValue)));
         perChestValue.style.textAlign = 'right';
         const divider = this._span('|');
         divider.style.textAlign = 'center';
-        const overall = this._span(smallCount(item.expectedTotal));
+        // The asterisk marks a figure that is not today's table over every opening; the hover says why
+        const leftOut = item.changed?.expected === null;
+        const overall = this._span(
+            item.changed ? `${leftOut ? '—' : expectedText(item.expectedTotal)}*` : smallCount(item.expectedTotal)
+        );
         overall.style.textAlign = 'right';
-        const overallValue = this._span(formatLargeNumber(Math.round(item.expectedTotalValue)));
+        const overallValue = this._span(leftOut ? '—' : formatLargeNumber(Math.round(item.expectedTotalValue)));
         overallValue.style.textAlign = 'right';
 
         cell.append(perChest, perChestValue, divider, overall, overallValue);

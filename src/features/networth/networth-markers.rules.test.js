@@ -49,6 +49,7 @@ const PROBES = [
     ...LABYRINTH_VALUED_HRIDS,
     ...GUILD_CREDIT_HRIDS,
     '/items/task_token',
+    '/items/task_crystal',
     '/items/cowbell',
     '/items/bag_of_10_cowbells',
     '/items/guild_token',
@@ -62,7 +63,7 @@ const PROBES = [
 ].sort();
 
 const PINNED = {
-    networth_includeTaskTokens: { version: 1, covers: ['/items/task_token'] },
+    networth_includeTaskTokens: { version: 2, covers: ['/items/task_crystal', '/items/task_token'] },
     networth_includeLabyrinthTokens: {
         version: 2,
         covers: [
@@ -256,6 +257,43 @@ describe('the step of a widening', () => {
         expect(describeChanges({ changes: [{ id: LAB_RULE, from: 0, to: 1 }] })).toBe(
             'Include labyrinth tokens now also covers seal scrolls (Toollennium update)'
         );
+    });
+});
+
+describe('Task Crystals joining the task token switch', () => {
+    const TASK = 'networth_includeTaskTokens';
+    const key = `rule:${TASK}`;
+
+    test.each([
+        ['off with crystals held: they leave the total', false, true, 1],
+        ['off with none held', false, false, 0],
+        ['on: they counted before and still do', true, true, 0],
+    ])('%s', (_name, on, crystalHeld, changes) => {
+        const before = { [TASK]: on, [key]: 1 };
+        expect(diffSignatures(before, { [TASK]: on, [key]: 2 }, { crystalHeld })).toHaveLength(changes);
+    });
+
+    test('the drop is a step, not a loss', () => {
+        const row = (value) => ['h', '/items/task_crystal', 0, 31, value, 0];
+        const marker = buildMarker({
+            changes: [{ id: key, from: 1, to: 2 }],
+            prevRecord: { rows: [row(310_000_000)] },
+            current: { rows: [row(0)], ex: {} },
+            prevTotal: 1_310_000_000,
+            total: 1_000_000_000,
+        });
+        expect(marker).toMatchObject({ step: -310_000_000, stepCounted: -310_000_000 });
+    });
+
+    test('excluded by name, they leave the total and never the counted line', () => {
+        const marker = buildMarker({
+            changes: [{ id: key, from: 1, to: 2 }],
+            prevRecord: { rows: [], ex: { '/items/task_crystal': 310_000_000 }, exN: { '/items/task_crystal': 31 } },
+            current: { rows: [], ex: { '/items/task_crystal': 0 }, exN: { '/items/task_crystal': 31 } },
+            prevTotal: 1_310_000_000,
+            total: 1_000_000_000,
+        });
+        expect(marker).toMatchObject({ step: -310_000_000, stepCounted: 0 });
     });
 });
 

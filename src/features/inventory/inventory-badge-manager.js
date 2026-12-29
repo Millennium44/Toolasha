@@ -323,6 +323,8 @@ class InventoryBadgeManager {
             'networth_includeGuildCredits',
             // Labyrinth token and seal tiles are valued only while this is on
             'networth_includeLabyrinthTokens',
+            // Task Crystal tiles likewise
+            'networth_includeTaskTokens',
             ...PATIENT_TICK_SETTING_KEYS,
         ]) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => reprice('token pricing setting change')));
@@ -1147,11 +1149,13 @@ class InventoryBadgeManager {
             const isEquipment = !!itemDetails?.equipmentDetail;
 
             // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
-            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
+            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced".
+            // Nor is a Task Crystal while the task token switch leaves it out
             const deliberatelyUnvalued =
                 GUILD_CREDIT_HRIDS.has(itemHrid) ||
                 LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
-                itemDetails?.categoryHrid === '/item_categories/currency';
+                itemDetails?.categoryHrid === '/item_categories/currency' ||
+                (itemHrid === '/items/task_crystal' && config.getSetting('networth_includeTaskTokens') === false);
 
             let askPrice = 0;
             let bidPrice = 0;

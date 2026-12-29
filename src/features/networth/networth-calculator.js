@@ -543,11 +543,11 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
             return { price: Math.max(0, netValue), partial: chest.minimum };
         }
 
-        // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with, as
-        // chests and enhancing costs price it. Unreadable yet is 0 and says so
+        // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with
         if (itemHrid === TASK_CRYSTAL_HRID) {
-            const tokens = taskShopTokenPrice(itemHrid);
-            return tokens ? { price: tokens.price, partial: tokens.partial } : { price: 0, partial: true };
+            // The tokens' switch covers it: a pile of crystals is a pile of spent tokens
+            if (config.getSetting(TOKEN_INCLUDE_SETTINGS.task) === false) return { price: 0, partial: false };
+            return taskCrystalCost();
         }
 
         // Try crafting cost as fallback
@@ -761,6 +761,15 @@ export function calculateCraftingCostDetailed(itemHrid) {
     return withAbsurdAsksHeld(() => craftingBill(itemHrid));
 }
 
+/**
+ * The Task Tokens a Task Crystal is bought with, in coins, as chests and enhancing costs price it.
+ * @returns {{price: number, partial: boolean}} 0 and partial while the Task Shop cannot be read yet
+ */
+function taskCrystalCost() {
+    const tokens = taskShopTokenPrice(TASK_CRYSTAL_HRID);
+    return tokens ? { price: tokens.price, partial: tokens.partial } : { price: 0, partial: true };
+}
+
 function craftingBill(itemHrid, side = null) {
     // The producing action comes from the once-built index rather than a scan
     // of every action in the game — see getActionIndexes
@@ -772,7 +781,11 @@ function craftingBill(itemHrid, side = null) {
     let inputCost = 0;
     if (action.inputItems && action.inputItems.length > 0) {
         for (const input of action.inputItems) {
-            const inputPrice = priceWithPartial(input.itemHrid, 0, null, null, side);
+            // The task token switch leaves out held crystals, never what a badge cost to craft
+            const inputPrice =
+                input.itemHrid === TASK_CRYSTAL_HRID
+                    ? taskCrystalCost()
+                    : priceWithPartial(input.itemHrid, 0, null, null, side);
             if (inputPrice.partial || (!(inputPrice.price > 0) && input.count > 0)) partial = true;
             inputCost += inputPrice.price * input.count;
         }
@@ -2002,6 +2015,8 @@ export async function calculateNetworth() {
         // What the character holds that decides whether some settings can matter at all
         valuationFacts: {
             capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)),
+            // Read off the bag, since one excluded by name or category is in no breakdown
+            crystalHeld: characterItems.some((item) => item.itemHrid === TASK_CRYSTAL_HRID),
             switchedBooks,
             bookTax,
         },

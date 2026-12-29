@@ -28,13 +28,7 @@ import { pricesMoved } from '../../utils/price-change.js';
 import { formatKMB, formatWithSeparator, formatPercentage, timeReadable } from '../../utils/formatters.js';
 import assetManifest from '../../utils/asset-manifest.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
-import {
-    navigateToMarketplace,
-    insertTabInOrder,
-    removeMaterialTabs,
-    setupMarketplaceCleanupObserver,
-    visibleTabsContainer,
-} from '../../utils/marketplace-tabs.js';
+import { navigateToMarketplace, createMarketplaceReturnTab } from '../../utils/marketplace-tabs.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
@@ -425,8 +419,6 @@ class AlchemyBestItems {
         this.pendingScroll = null;
         /** The marketplace "Return to Best Items" tab, its cleanup observer and its wait token */
         this.returnTab = null;
-        this.returnObserverStop = null;
-        this.returnToken = 0;
         this.timers = createTimerRegistry();
         /** The trailing timer that coalesces a burst of market updates into one re-rank */
         this.repriceTimer = null;
@@ -1800,66 +1792,22 @@ class AlchemyBestItems {
      * @param {{type: string, scrollTop: number}} ctx - Where to come back to
      */
     async armReturnControl(ctx) {
-        this.clearReturnControl();
-        const token = ++this.returnToken;
-        let container = visibleTabsContainer();
-        for (let i = 0; i < 30 && !container; i++) {
-            await new Promise((resolve) => {
-                this.timers.scheduleTimeout(resolve, 100);
-            });
-            if (token !== this.returnToken) return;
-            container = visibleTabsContainer();
-        }
-        if (token !== this.returnToken || !container) return;
-        // "My Listings" by name first; any native tab on a client in another language, since only its look is copied
-        const native = Array.from(container.children).filter((tab) => !tab.hasAttribute('data-mwi-custom-tab'));
-        const reference = native.find((tab) => tab.textContent?.includes('My Listings')) || native[native.length - 1];
-        if (!reference) return;
-
-        const tab = reference.cloneNode(true);
-        tab.setAttribute('data-mwi-custom-tab', 'true');
-        tab.setAttribute('data-mwi-tab-owner', RETURN_TAB_OWNER);
-        tab.setAttribute('data-mwi-best-items-return', 'true');
-        tab.classList.remove('Mui-selected');
-        tab.setAttribute('aria-selected', 'false');
-        tab.setAttribute('tabindex', '-1');
-        const label = tab.querySelector('[class*="TabsComponent_badge"]') || tab;
-        label.textContent = '';
-        const box = document.createElement('div');
-        box.style.textAlign = 'center';
-        const top = document.createElement('div');
-        top.textContent = '↩ Return';
-        const sub = document.createElement('div');
-        sub.style.cssText = 'font-size: 0.75em; color: #60a5fa;';
-        sub.textContent = `Best Items — ${ctx.type.charAt(0).toUpperCase()}${ctx.type.slice(1)}`;
-        box.appendChild(top);
-        box.appendChild(sub);
-        label.appendChild(box);
-        tab.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            this.returnToBestItems(ctx);
+        this.returnTab ??= createMarketplaceReturnTab({
+            owner: RETURN_TAB_OWNER,
+            attribute: 'data-mwi-best-items-return',
+            schedule: (fn, ms) => this.timers.scheduleTimeout(fn, ms),
         });
-
-        container.style.flexWrap = 'wrap';
-        insertTabInOrder(container, tab, 'return');
-        this.returnTab = tab;
-        // Leaving the marketplace (or another feature's "clear all") retires the tab
-        this.returnObserverStop = setupMarketplaceCleanupObserver(() => this.clearReturnControl(), [tab]);
+        await this.returnTab.arm({
+            label: `Best Items — ${ctx.type.charAt(0).toUpperCase()}${ctx.type.slice(1)}`,
+            onPress: () => this.returnToBestItems(ctx),
+        });
     }
 
     /**
      * Remove the marketplace return tab and everything watching it.
      */
     clearReturnControl() {
-        this.returnToken++;
-        if (this.returnObserverStop) {
-            this.returnObserverStop();
-            this.returnObserverStop = null;
-        }
-        removeMaterialTabs({ owner: RETURN_TAB_OWNER });
-        if (this.returnTab?.parentNode) this.returnTab.remove();
-        this.returnTab = null;
+        this.returnTab?.clear();
     }
 
     /**

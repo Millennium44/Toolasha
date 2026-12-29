@@ -493,14 +493,6 @@ describe('no cancel is offered', () => {
         expect(game.sent).toEqual([]);
     };
 
-    test('while the old listing is the cheapest', async () => {
-        await open([
-            [132000, 55, 1],
-            [135000, 9],
-        ]);
-        await nothing();
-    });
-
     test('for a tie', async () => {
         await open([
             [132000, 9],
@@ -557,6 +549,8 @@ describe('a price beside one’s own listing', () => {
 
     test('is the same price when it is alone at the lowest offer', async () => {
         await open([[132000, 55, 1]]);
+        expect(label()).toBe(OFFER);
+        await press('leave');
         expect(headline()).toContain('@ 132.0K');
     });
 
@@ -574,6 +568,8 @@ describe('a price beside one’s own listing', () => {
             [100, 1],
             [132000, 55, 1],
         ]);
+        expect(label()).toBe(OFFER);
+        await press('leave');
         expect(headline()).toContain('@ 132.0K');
         expect(game.sent).toEqual([]);
     });
@@ -582,6 +578,138 @@ describe('a price beside one’s own listing', () => {
         game.listings = [];
         await open([[132000, 9]]);
         expect(headline()).toContain(`@ ${nextPriceDown(132000, 0) / 1000}K`);
+    });
+});
+
+describe('an old listing that already leads at its price', () => {
+    const LEADS = [
+        [132000, 55, 1],
+        [133000, 9],
+    ];
+    const undercuts = { fillMarketOrderPrice: true, market_autoFillSellStrategy: 'undercut' };
+
+    /** Cancel it, check the prices and post: what the book holds once the old listing is out of it */
+    async function repost(after, held) {
+        // The game's form opens at the present offers: a held price has to be written over that
+        if (held) world.price = after.length ? String(after[0][0]) : '';
+        await cancelOld(115);
+        await wait(2000);
+        await press('main');
+        sendBook(after);
+        await wait();
+        await press('main');
+        // A form the press itself had to correct posts on the next one
+        if (!world.sales.length) await press('main');
+    }
+
+    test.each([
+        ['nobody left in the book', [], {}, '132000'],
+        ['only dearer sellers left', [[133000, 9]], {}, '132000'],
+        [
+            'someone else at the price since, for one who undercuts',
+            [[132000, 9, 2]],
+            undercuts,
+            String(nextPriceDown(132000, 0)),
+        ],
+        ['someone gone under it since', [[131000, 9]], {}, '131000'],
+    ])('is joined in one listing: %s', async (_what, after, more, price) => {
+        Object.assign(settings, more);
+        await open(LEADS);
+        expect(label()).toBe(OFFER);
+        expect(detail()).toContain('Join your 55 already listed at 132,000: one listing, same place in line.');
+        expect(strip()).not.toContain('under');
+
+        await repost(after, price === '132000');
+        expect(game.sent).toEqual([['cancel', 1]]);
+        expect(world.sales).toEqual([expect.objectContaining({ route: 'list', price, amount: '115' })]);
+    });
+
+    test.each([
+        ['who matches', {}, OFFER],
+        ['who undercuts, and would go under that seller', undercuts, '✔ Confirm'],
+    ])('with a seller ahead at the price, for one %s', async (_what, more, button) => {
+        Object.assign(settings, more);
+        await open([
+            [132000, 9, 0],
+            [132000, 55, 1],
+        ]);
+        expect(label()).toBe(button);
+    });
+
+    test.each([
+        ['soon after', 1, '132000'],
+        ['but not for long', 6, '133000'],
+    ])('keeps its price through Stop and a new run %s', async (_what, minutes, price) => {
+        await open(LEADS);
+        await cancelOld(115);
+        await press('stop');
+        await wait(minutes * 60 * 1000);
+        await open([[133000, 9]]);
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price, amount: '115' })]);
+    });
+
+    test('lets go of the price under a form left open too long, and says so first', async () => {
+        await open(LEADS);
+        await cancelOld(115);
+        sendBook([[133000, 9]]);
+        await wait(2000);
+        await wait(6 * 60 * 1000);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('the price just changed to 133,000');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '133000', amount: '115' })]);
+    });
+
+    test('takes no other listing down to the price it holds', async () => {
+        game.listings = [mine(), mine({ id: 2, orderQuantity: 40, price: 150000 })];
+        await open([
+            [132000, 55, 1],
+            [150000, 40, 2],
+        ]);
+        await cancelOld(115);
+        await wait(2000);
+        await press('main');
+        sendBook([
+            [140000, 9],
+            [150000, 40, 2],
+        ]);
+        await wait();
+        expect(headline()).toContain('List 115× Cheese @ 132.0K');
+    });
+
+    test('is not canceled on a book half a minute old', async () => {
+        await open(LEADS);
+        await wait(31000);
+        await press('main');
+        expect(game.sent).toEqual([]);
+        expect(label()).toBe('▶ Check price');
+        await press('main');
+        sendBook(LEADS);
+        await wait();
+        await press('main');
+        expect(game.sent).toEqual([['cancel', 1]]);
+    });
+
+    test('is left alone when someone stands behind it by the time of the press', async () => {
+        await open(LEADS);
+        // The game's book moved on with no word of it here: only the press reads it
+        world.lastBooks = {
+            itemHrid: CHEESE,
+            orderBooks: [
+                {
+                    asks: [
+                        { price: 132000, quantity: 55, listingId: 1 },
+                        { price: 132000, quantity: 9, listingId: 5001 },
+                    ],
+                    bids: [],
+                },
+            ],
+        };
+        await press('main');
+        expect(game.sent).toEqual([]);
+        expect(form()).not.toBeNull();
     });
 });
 
@@ -594,6 +722,7 @@ describe('several old listings', () => {
         ];
         await open([
             [128000, 7, 3],
+            [128000, 9],
             [129000, 20],
             [132000, 55, 1],
             [135000, 40, 2],
@@ -612,6 +741,7 @@ describe('several old listings', () => {
         await press('main');
         sendBook([
             [128000, 7, 3],
+            [128000, 9],
             [129000, 20],
             [132000, 55, 1],
         ]);
@@ -626,7 +756,10 @@ describe('several old listings', () => {
             ['cancel', 2],
             ['cancel', 1],
         ]);
-        sendBook([[128000, 7, 3]]);
+        sendBook([
+            [128000, 7, 3],
+            [128000, 9],
+        ]);
         await wait(2000);
         expect(headline()).toContain('List 155× Cheese @ 128.0K');
     });
@@ -657,20 +790,21 @@ describe('a listing of the player’s own that has gone from the market', () => 
         // Sent before the sale, and here only after it
         sendBook(alone);
         await wait();
-        expect(label()).not.toContain('Cancel old');
-        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+        expect(detail()).not.toContain('Someone sells');
+        expect(detail()).toContain('Join your 55 already listed at 132,000');
         expect(game.sent).toEqual([]);
     });
 
     test('is known for gone after a reconnect that sent no message of it', async () => {
         game.listings = [mine(), mine({ id: 2, price: 129000 })];
         await open(alone);
+        await press('leave');
         expect(headline()).toContain('List 60× Cheese @ 129.0K');
         game.listings = [mine()];
         await press('retry');
         sendBook(alone);
         await wait();
-        expect(label()).not.toContain('Cancel old');
+        expect(detail()).not.toContain('Someone sells');
         expect(game.sent).toEqual([]);
     });
 
@@ -684,7 +818,10 @@ describe('a listing of the player’s own that has gone from the market', () => 
         expect(label()).toBe('▶ Check price');
         await press('main');
         expect(game.sent).toEqual([]);
-        sendBook([[135000, 40, 2]]);
+        sendBook([
+            [135000, 40, 2],
+            [135000, 9],
+        ]);
         await wait();
         expect(headline()).toContain('List 60× Cheese @ 135.0K');
     });
@@ -693,10 +830,17 @@ describe('a listing of the player’s own that has gone from the market', () => 
         ['is asked for under an open form', false, '▶ Check price'],
         ['is there once the game sent it under an open form', true, '✔ Confirm'],
     ])('leaves an old book, and a new one %s', async (_what, sent, then) => {
-        await open([[132000, 55, 1]]);
+        await open([
+            [132000, 55, 1],
+            [132000, 9],
+        ]);
         expect(headline()).toContain('List 60× Cheese');
         await listings(mine({ filledQuantity: 15, unclaimedCoinCount: 1900000 }));
-        if (sent) sendBook([[132000, 40, 1]]);
+        if (sent)
+            sendBook([
+                [132000, 40, 1],
+                [132000, 9],
+            ]);
         await press('choice-now');
         await wait();
         expect(label()).toBe(then);
@@ -774,7 +918,8 @@ describe('the press on Cancel', () => {
         };
         await press('main');
         expect(game.sent).toEqual([]);
-        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+        // Nobody is under it now, so the offer is to join it, and that is a press of its own
+        expect(detail()).toContain('Join your 55 already listed at 132,000');
     });
 
     test('on old prices sends nothing and says so', async () => {
@@ -1655,7 +1800,10 @@ describe('a market page already open on the item, whose book the game does not s
     afterEach(() => (world.lastBooksAt = 0));
 
     test('is sold from the book already here, with no second request', async () => {
-        pageOpen([[132000, 55, 1]]);
+        pageOpen([
+            [132000, 55, 1],
+            [132000, 9],
+        ]);
         await start();
         expect(headline()).toContain('List 60× Cheese @ 132.0K');
         expect(world.navigations).toBe(1);
@@ -1754,7 +1902,10 @@ describe('a market page already open on the item, whose book the game does not s
 
     test('is used where only a listing of another item or level ended', async () => {
         game.listings = [mine(), mine({ id: 2, enhancementLevel: 3 }), mine({ id: 3, itemHrid: MILK })];
-        await open([[132000, 55, 1]]);
+        await open([
+            [132000, 55, 1],
+            [132000, 9],
+        ]);
         world.lastBooksAt = Date.now();
         await press('stop');
         await listings(canceled({ id: 2, enhancementLevel: 3 }), canceled({ id: 3, itemHrid: MILK }));

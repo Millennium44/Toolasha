@@ -1420,7 +1420,7 @@ function legReach(leg, level) {
  * @param {Object} session - Session object
  * @returns {number}
  */
-function furthestLevel(session) {
+export function furthestLevel(session) {
     let peak = Number.isFinite(session.currentLevel) ? session.currentLevel : 0;
     for (const [key, data] of Object.entries(session.attemptsPerLevel || {})) {
         const level = Number(key);
@@ -1571,6 +1571,23 @@ export function calibrationObservation(session) {
     if (!session) return null;
     if (session.mergedFrom?.length > 0 && (!session.extensionBaseline || session.mergedLiveLeg)) return null;
     return session;
+}
+
+/**
+ * Why a run is not a finished draw that a percentile can be read from, or null when it is one. The
+ * tracker's panel and Enhancing History share this rule. A run with attempts missed in a gap has a short
+ * count, and the forecast knows nothing of Philosopher's Mirrors, so both would read as luck that did not
+ * happen; a run stopped short of its target is cut off, not finished.
+ * @param {Object} session - Session object
+ * @returns {'running'|'stopped'|'noAttempts'|'gap'|'mirror'|null}
+ */
+export function finishedRunBlocker(session) {
+    if (session.state === SessionState.TRACKING) return 'running';
+    if (!(session.currentLevel >= session.targetLevel)) return 'stopped';
+    if (!(getCurrentLegCounters(session).attempts > 0)) return 'noAttempts';
+    if (getGapAttempts(session) > 0) return 'gap';
+    if (getMirrorUsage(session).count > 0) return 'mirror';
+    return null;
 }
 
 /**

@@ -1,6 +1,7 @@
 /**
- * Bulk Sell and the player's own older listings: which of them another seller has gone under, what the game's answer
- * to a cancel means, and which units have come back and are not posted again yet.
+ * Bulk Sell and the player's own older listings: which of them another seller has gone under, which the new units can
+ * join at no cost, what the game's answer to a cancel means, and which units have come back and are not posted again
+ * yet.
  *
  * Nothing here sends anything, reads the page or keeps a clock. The assistant passes the listings, the book and the
  * bag count in, and every press stays there.
@@ -11,6 +12,12 @@ import { formatWithSeparator } from '../../utils/formatters.js';
 const ACTIVE = '/market_listing_status/active';
 const CANCELED = '/market_listing_status/cancelled';
 const EXPIRED = '/market_listing_status/expired';
+
+/** The rows of one side that an order book shows. A side this long can go on out of sight */
+const BOOK_ROWS = 20;
+
+/** How long the units of a listing canceled to be joined are still posted at its price */
+const JOIN_HOLD_MS = 5 * 60 * 1000;
 
 const sameId = (a, b) => a !== undefined && a !== null && String(a) === String(b);
 
@@ -76,6 +83,43 @@ export function undercutListings({ own, book, newPrice }) {
 }
 
 /**
+ * The player's listings at exactly the price the step would list at that nobody stands behind: canceling one and
+ * posting its units with the new ones takes one slot and costs no place in line.
+ *
+ * The game sends no order time, only a row's `listingId`. Another seller at the price counts as ahead only when the
+ * row comes before the player's own and has the lower id; anything else, a row that does not say whose it is
+ * included, counts as behind. Nothing is offered when the book does not show the listing as it stands now, or is cut
+ * off at or under its price.
+ * @param {Object} from
+ * @param {Array<Object>} from.own - From {@link ownSellListings}
+ * @param {Object|null} from.book - The order book at the item's level
+ * @param {number} from.newPrice - What the step would list at
+ * @returns {Array<{id: number, units: number, price: number, join: true}>}
+ */
+export function joinListings({ own, book, newPrice }) {
+    const asks = book?.asks || [];
+    if (!(newPrice > 0)) return [];
+    // Taken from the book as the game sent it, before any row was left out of it
+    const cutAt = book?.cutAt ?? (asks.length >= BOOK_ROWS ? asks[asks.length - 1].price : null);
+    if (cutAt !== null && !(cutAt > newPrice)) return [];
+    const isOwn = (row) => own.some((listing) => sameId(listing.id, row.listingId));
+    return own
+        .filter((listing) => {
+            if (listing.price !== newPrice) return false;
+            const at = asks.findIndex((row) => sameId(row.listingId, listing.id));
+            // Not shown, or shown as it was before a sale: the book is older than the listing is now
+            if (at < 0 || asks[at].price !== newPrice || asks[at].quantity !== openUnits(listing)) return false;
+            const ahead = (row, index) =>
+                index < at && row.listingId !== null && Number(row.listingId) < Number(listing.id);
+            return asks.every(
+                (row, index) => row.price !== newPrice || !((row.quantity ?? 1) > 0) || isOwn(row) || ahead(row, index)
+            );
+        })
+        .map((listing) => ({ id: listing.id, units: openUnits(listing), price: listing.price, join: true }))
+        .sort((a, b) => (a.id > b.id ? 1 : -1));
+}
+
+/**
  * The character's listing slots. Every listing the game still holds takes one, buys and sold out ones with coins to
  * collect included.
  * @param {number|undefined} cap - `characterInfo.marketListingCap`
@@ -130,13 +174,14 @@ export function uncollectedListings(listings, itemHrid, level = 0) {
  * An order book without the rows of listings that are known to be gone.
  * @param {Object|null} book
  * @param {(id: *) => boolean} gone
- * @returns {Object|null} The same object when it holds none of them
+ * @returns {Object|null} The same object when it holds none of them. A copy of a side that was cut off keeps the
+ *   price it was cut at in `cutAt`
  */
 export function withoutListings(book, gone) {
     const asks = book?.asks || [];
-    return asks.some((row) => gone(row.listingId))
-        ? { ...book, asks: asks.filter((row) => !gone(row.listingId)) }
-        : book;
+    if (!asks.some((row) => gone(row.listingId))) return book;
+    const cut = asks.length >= BOOK_ROWS ? { cutAt: asks[asks.length - 1].price } : {};
+    return { ...cut, ...book, asks: asks.filter((row) => !gone(row.listingId)) };
 }
 
 /**
@@ -222,12 +267,14 @@ export class CanceledUnits {
 
     /**
      * A listing whose cancel is being sent, or that is found canceled.
-     * @param {{id: number, itemHrid: string, level: number, name: string, units: number, price: number}} listing
+     * @param {{id: number, itemHrid: string, level: number, name: string, units: number, price: number,
+     *   joinedAt?: number}} listing - `joinedAt`: when it was canceled to be posted again at its own price
      * @param {number} [baseline] - The bag before anything of it came back
      * @returns {Object} The entry
      */
-    add({ id, itemHrid, level, name, units, price }, baseline = this._bagCount(itemHrid, level)) {
+    add({ id, itemHrid, level, name, units, price, joinedAt }, baseline = this._bagCount(itemHrid, level)) {
         const entry = { id, itemHrid, level, name, units, price, baseline, stage: 'sent', arrived: false };
+        if (joinedAt !== undefined) entry.joinedAt = joinedAt;
         this._entries.set(String(id), entry);
         return entry;
     }
@@ -301,9 +348,29 @@ export class CanceledUnits {
                 continue;
             }
             entry.units = Math.min(entry.units, room);
+            delete entry.joinedAt;
             room -= entry.units;
             if (!entry.units) this.drop(entry.id);
         }
+    }
+
+    /**
+     * The price the newest join of an item still holds its units to.
+     * @param {string} itemHrid
+     * @param {number} level
+     * @param {number} now - The time, in milliseconds
+     * @returns {number} 0 with none, an old one, or one some of whose units have left the bag
+     */
+    joinPrice(itemHrid, level, now) {
+        const joins = this.of(itemHrid, level).filter(
+            (entry) => entry.joinedAt !== undefined && (entry.stage === 'sent' || entry.stage === 'bag')
+        );
+        for (const entry of joins) {
+            const gone = this.hasArrived(entry) && this._bagCount(itemHrid, level) < entry.baseline + entry.units;
+            if (gone) delete entry.joinedAt;
+        }
+        const [newest] = joins.filter((entry) => entry.joinedAt !== undefined).sort((a, b) => b.joinedAt - a.joinedAt);
+        return newest && now - newest.joinedAt <= JOIN_HOLD_MS ? newest.price : 0;
     }
 
     /**

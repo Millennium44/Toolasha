@@ -2699,6 +2699,17 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'chatLeftColumn',
+            name: 'Chat Left Column',
+            category: 'Chat',
+            module: Guild.chatLeftColumn,
+            async: true,
+            // initialize() bails on this setting, so the gate follows it; disable() removes the style, class,
+            // handle and listeners
+            setting: 'chat_leftColumn',
+            liveStop: true,
+        },
+        {
             key: 'shop_maxBuyButton',
             name: 'Shop Max Buy Button',
             category: 'Shop',

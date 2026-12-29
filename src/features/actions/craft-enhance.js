@@ -100,7 +100,8 @@ function dungeonIndexFor(gameData) {
 }
 
 /**
- * The recipes the window rates: gear that can be enhanced and sold, with a dungeon input among its direct inputs.
+ * The recipes the window rates: gear that can be enhanced and sold, with a dungeon input or a labyrinth material
+ * among its direct inputs.
  * @param {Object} gameData - The game's `initClientData`
  * @param {{drops: Map, tokenShop: Map}} index - From {@link dungeonIndexFor}
  * @returns {Array<Object>}
@@ -196,9 +197,26 @@ export function saleAfterTaxAt(itemHrid, level) {
 }
 
 /**
+ * The sale a row counts at a level, after tax: the quote, but no more than the lowest offer for a higher level where
+ * that undercuts it (see {@link outpricedLevels}). A custom price stays as the player set it.
+ *
+ * @param {string} itemHrid - The item
+ * @param {number} level - Enhancement level
+ * @param {Object} outpriced - From {@link outpricedLevels}
+ * @returns {number|null} Null with no real quote
+ */
+function countedSaleAt(itemHrid, level, outpriced) {
+    const sale = saleAfterTaxAt(itemHrid, level);
+    const found = outpriced[level];
+    if (sale === null || !found || found.custom) return sale;
+    return Math.min(sale, calculatePriceAfterTax(found.higherPrice));
+}
+
+/**
  * The levels whose sale price is above the lowest offer for a HIGHER level of the same item: one dear offer can set a
  * level's price while nobody would pay it, with a better piece listed for less. Only real, current prices count on
- * both sides; a missing, estimated or old one says nothing. No figure changes: the window marks these.
+ * both sides; a missing, estimated or old one says nothing. The row counts such a level's sale at that offer at most
+ * ({@link countedSaleAt}), except for the player's own custom price, and the window says so.
  *
  * Built with the row, so it is cached with the ranking, whose fingerprint moves with every price change.
  *
@@ -1049,6 +1067,8 @@ export function rankCraftEnhance({
                         ...candidate,
                         enhance: enhanceFrom(baseHrid, candidate.level, baseCopy, toLevel),
                     }));
+            // Read before any level is rated: it limits what a level's sale counts as
+            const outpriced = outpricedLevels(recipe.itemHrid, [...new Set([0, targetLevel, ...rated])]);
             // Every other level asked for, rated by the same rules as the target itself
             const levels = [];
             for (const sweepLevel of rated) {
@@ -1058,7 +1078,7 @@ export function rankCraftEnhance({
                     enhance: enhanceFrom(recipe.itemHrid, 0, selfCopy, sweepLevel),
                     viaBase: baseHrid ? enhanceFrom(baseHrid, 0, baseCopy, sweepLevel) : null,
                     heldBases: heldAt(sweepLevel),
-                    saleAfterTax: saleAfterTaxAt(recipe.itemHrid, sweepLevel),
+                    saleAfterTax: countedSaleAt(recipe.itemHrid, sweepLevel, outpriced),
                 });
             }
 
@@ -1143,8 +1163,8 @@ export function rankCraftEnhance({
                 heldBases: heldAt(targetLevel),
                 equipmentType: gameData.itemDetailMap?.[recipe.itemHrid]?.equipmentDetail?.type ?? null,
                 levels,
-                saleBase: saleAfterTaxAt(recipe.itemHrid, 0),
-                saleTarget: saleAfterTaxAt(recipe.itemHrid, targetLevel),
+                saleBase: countedSaleAt(recipe.itemHrid, 0, outpriced),
+                saleTarget: countedSaleAt(recipe.itemHrid, targetLevel, outpriced),
                 notes,
                 caveats,
             });
@@ -1157,7 +1177,7 @@ export function rankCraftEnhance({
                 craftsPerItem,
                 refined,
                 baseQuote: baseBuyQuote(recipe.itemHrid),
-                outpriced: outpricedLevels(recipe.itemHrid, [...new Set([0, targetLevel, ...rated])]),
+                outpriced,
                 // Crafting with every input bought, which the sunk mode's own figure is below. None where a line of
                 // that bill is only an estimate: held drops counted at 0 leave no trace of it in the row's flags
                 boughtCraftCost: bought.estimated.length ? null : (boughtFigures?.craftCostPerUnit ?? null),

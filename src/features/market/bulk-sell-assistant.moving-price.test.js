@@ -722,6 +722,8 @@ describe('an offer under the player’s own listing while the form is open', () 
     const beside = async () => {
         game.listings = [mine()];
         await open([[132000, 55, 1]]);
+        // Alone at the lowest offer it can be joined; left as it is here, and still offered once gone under
+        await press('leave');
         expect(headline()).toContain('List 60× Cheese @ 132.0K');
         sendBook([
             [129000, 20],
@@ -737,6 +739,7 @@ describe('an offer under the player’s own listing while the form is open', () 
     test('is named with the new price where one press finds both', async () => {
         game.listings = [mine()];
         await open([[132000, 55, 1]]);
+        await press('leave');
         sendBook([
             [111000, 20],
             [132000, 55, 1],

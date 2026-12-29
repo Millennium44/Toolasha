@@ -8,6 +8,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
+import { openableNow } from '../../utils/open-loot-items.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 
@@ -95,18 +96,42 @@ export function findItemMenu(hrid, root = document) {
  * @returns {boolean} Whether a tile was found
  */
 export function clickInventoryTile(hrid, root = document) {
-    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
-    const matches = [...root.querySelectorAll(TILE_SELECTOR)].filter(
-        (tile) =>
-            itemHridFromIcon(tile, itemDetailMap) === hrid &&
-            !(Number(tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.replace('+', '')) > 0)
-    );
+    const matches = inventoryTiles(hrid, root);
     const tile = matches.find((t) => t.getClientRects().length > 0) || matches[0];
     if (!tile) return false;
     (tile.querySelector('[class*="Item_item"]') || tile).dispatchEvent(
         new MouseEvent('click', { bubbles: true, cancelable: true })
     );
     return true;
+}
+
+/** The item's +0 inventory tiles, told by their icon */
+function inventoryTiles(hrid, root) {
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    return [...root.querySelectorAll(TILE_SELECTOR)].filter(
+        (tile) =>
+            itemHridFromIcon(tile, itemDetailMap) === hrid &&
+            !(Number(tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.replace('+', '')) > 0)
+    );
+}
+
+/**
+ * Open exactly one of a chest: the right click of its +0 tile, through the tile's own React handler. No popup.
+ *
+ * The same handler learns a book or equips gear when the item cannot be opened, so it is called only for loot with
+ * its key held, on a tile whose icon is that item. A tile with no handler (not the game's own node) is passed over.
+ * @param {string} hrid
+ * @returns {boolean} Whether the handler was called; false means nothing was sent
+ */
+export function rightClickOpenTile(hrid, root = document) {
+    if (!(openableNow(hrid).count > 0)) return false;
+    const tiles = inventoryTiles(hrid, root);
+    // On screen first; a closed custom tab only hides its tiles
+    tiles.sort((a, b) => Number(b.getClientRects().length > 0) - Number(a.getClientRects().length > 0));
+    return tiles.some(
+        (tile) =>
+            clickThroughReact(tile.querySelector('[class*="Item_item__"]') || tile, { rightClick: true }) !== 'none'
+    );
 }
 
 /** @param {HTMLElement} menu @returns {HTMLInputElement|null} The popup's amount box */

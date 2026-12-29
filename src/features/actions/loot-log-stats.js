@@ -2859,11 +2859,12 @@ class LootLogStats {
         avgTimeSpan.style.fontWeight = 'bold';
         thirdDiv.appendChild(avgTimeSpan);
 
-        // One floated block, so the profit line always sits above the output line
+        // One floated block, so the lines keep their order
         const rates = document.createElement('div');
         rates.className = 'mwi-loot-log-rates';
         rates.style.cssText = 'float: right; margin-left: 8px; max-width: 100%; text-align: right; font-weight: bold;';
-        rates.appendChild(this.buildHourlyProfit(logData, duration));
+        const [hourlyProfit, dailyProfit] = this.buildProfitRates(logData, duration);
+        rates.appendChild(hourlyProfit);
 
         // Calculate total value for daily output
         const total = this.calculateTotalValue(logData.drops);
@@ -2894,28 +2895,42 @@ class LootLogStats {
         }
 
         dayValueLine.style.color = config.COLOR_GOLD;
-        rates.appendChild(dayValueLine);
+        rates.append(dayValueLine, dailyProfit);
         thirdDiv.appendChild(rates);
     }
 
     /**
-     * The profit per hour line of one run (after tax and what it used), or why there is none.
+     * The profit per hour and per day lines of one run (after tax and what it used), or why there is none.
      * @param {Object} logData - Log entry
      * @param {number} duration - How long the run took, in seconds
-     * @returns {HTMLElement}
+     * @returns {[HTMLElement, HTMLElement]} The hourly line, then the daily one
      */
-    buildHourlyProfit(logData, duration) {
-        const line = document.createElement('div');
-        line.className = 'mwi-loot-log-hour-profit';
+    buildProfitRates(logData, duration) {
         const base = this.profitOrReason(startedRun(logData));
         let profit = base && !base.unknown ? this.takeRunningCosts(logData, base) : base;
         // A fight with nothing finished and no record of its food has no figure, rather than a profit of 0
         if (!logData.actionCount && ['none', 'thin'].includes(profit?.running?.usage.fight?.state)) {
             profit = { unknown: runningCostNotes(profit.running)[0] };
         }
+        return [
+            this.buildProfitRate(logData, duration, profit, { name: 'Hourly', per: 'hour', seconds: 3600 }),
+            this.buildProfitRate(logData, duration, profit, { name: 'Daily', per: 'day', seconds: 86400 }),
+        ];
+    }
 
+    /**
+     * One rate line of {@link buildProfitRates}.
+     * @param {Object} logData - Log entry
+     * @param {number} duration - How long the run took, in seconds
+     * @param {Object|null} profit - The run's profit after its running costs, or `{unknown}` with the reason
+     * @param {{name: string, per: string, seconds: number}} period - Its label, class name and length
+     * @returns {HTMLElement}
+     */
+    buildProfitRate(logData, duration, profit, { name, per, seconds }) {
+        const line = document.createElement('div');
+        line.className = `mwi-loot-log-${per}-profit`;
         if (!profit || profit.unknown || !(duration > 0)) {
-            line.textContent = 'Hourly Profit: —';
+            line.textContent = `${name} Profit: —`;
             line.title =
                 duration > 0
                     ? profit?.unknown || 'What this action used is not known.'
@@ -2923,15 +2938,15 @@ class LootLogStats {
             return line;
         }
 
-        const shown = shownProfit(profit, { scale: 3600 / duration });
+        const shown = shownProfit(profit, { scale: seconds / duration });
         const short = !this.isDailyRateMeaningful(duration);
-        line.textContent = `Hourly Profit: ${shown.text}` + (short ? ' (at this rate)' : '');
+        line.textContent = `${name} Profit: ${shown.text}` + (short ? ' (at this rate)' : '');
 
         const notes = [shown.title];
         if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
         notes.push(...alchemyNotes(logData, profit));
         const taken = runningCostNotes(profit.running);
-        // The line is per hour; the amounts are the run's
+        // The line is a rate; the amounts are the run's
         if (profit.running.lines.length) notes.push('Amounts below are for the whole run.');
         notes.push(...taken);
         line.title = notes.join(' ');

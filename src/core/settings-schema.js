@@ -139,6 +139,13 @@ export const settingsGroups = {
                 default: false,
                 help: 'Rewrites chat message timestamps using your Market date/time format settings (24-hour or 12-hour, MM-DD or DD-MM) instead of the browser default',
             },
+            chat_leftColumn: {
+                id: 'chat_leftColumn',
+                label: 'Chat: Show chat down the left side',
+                type: 'checkbox',
+                default: false,
+                help: 'Puts chat in a tall column left of the menu, so the game page gets the full height. Drag its right edge to change the width; double-click the edge to reset. Needs a wide window, else chat stays at the bottom. Collapsing chat also moves it back there until you expand it.',
+            },
             altClickNavigation: {
                 id: 'altClickNavigation',
                 label: 'Alt+click items to navigate to crafting/gathering or dictionary',
@@ -906,9 +913,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Adds a "Craft & Enhance" button to the cheesesmithing, crafting and tailoring pages. Opens a ' +
-                    'window ranking gear made from dungeon drops or token shop items by profit an hour, at the best ' +
-                    'enhancement level you tick. Its second table rates enhancing gear and decomposing it. ' +
+                    'Adds a "Craft & Enhance" button to the cheesesmithing, crafting, tailoring and enhancing pages. Opens a ' +
+                    'window ranking gear made from dungeon drops, token shop items or labyrinth materials, at the ' +
+                    'best level you tick. Its second table rates enhancing gear and decomposing it. ' +
                     'Hidden for Iron Cow.',
             },
             actions_craftEnhance_targetLevel: {
@@ -1149,7 +1156,7 @@ export const settingsGroups = {
                 label: 'Loot Log Statistics',
                 type: 'checkbox',
                 default: true,
-                help: 'Display total value, average time, profit per hour and daily output in loot logs',
+                help: 'Display total value, average time, profit per hour and per day, and daily output in loot logs',
             },
             lootLogProfitPrices: {
                 id: 'lootLogProfitPrices',
@@ -3095,10 +3102,12 @@ export const settingsGroups = {
             networth_includeTaskTokens: {
                 id: 'networth_includeTaskTokens',
                 needsPrices: true,
-                label: 'Include task tokens in net worth',
+                label: 'Include task tokens and Task Crystals in net worth',
                 type: 'checkbox',
                 default: true,
-                help: 'Value task tokens based on expected value from Task Shop chests. Disable to exclude them from net worth.',
+                help:
+                    'Values task tokens by the best Task Shop chest, and each Task Crystal at the tokens it costs. Off ' +
+                    'leaves both out of net worth, and Task Crystals out of inventory values and value sorting.',
                 requires: 'networth',
             },
             networth_includeLabyrinthTokens: {

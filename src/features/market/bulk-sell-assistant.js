@@ -34,6 +34,9 @@
  * An item the player already has listed, where another seller has since gone under that listing, comes with an offer
  * first: cancel the old listing, so that its units are posted together with the new ones. Every cancel and every
  * collect is one press on a button that names it (see `_offerCancel`); a timer never sends either.
+ *
+ * The same offer comes where the step would list at exactly the old listing's price and nobody stands behind it there:
+ * one listing for all of them, at that price, in place of a second slot (see `joinListings`).
  */
 
 import config from '../../core/config.js';
@@ -85,6 +88,7 @@ import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
+    joinListings,
     listingSlots,
     ownRowAt,
     ownSellListings,
@@ -568,6 +572,8 @@ const RELIST_BOOK_WAIT_MS = 1000;
 const RELIST_POLL_MS = 100;
 /** A listing is not canceled on prices older than this */
 const RELIST_BOOK_MAX_AGE_MS = 5 * 60 * 1000;
+/** To join a listing the book has to be this new: anyone who has come in behind it since would lose it the place */
+const RELIST_JOIN_BOOK_MAX_AGE_MS = 30 * 1000;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
 
 /**
@@ -586,7 +592,7 @@ function stripPrice(price) {
 }
 
 /** What a press on an older listing is about: another listing, or other units or price of it, is another question */
-const askKey = (listing) => [listing?.id, listing?.units, listing?.items, listing?.price].join();
+const askKey = (listing) => [listing?.id, listing?.units, listing?.items, listing?.price, listing?.join].join();
 
 /**
  * A fragment of the status line as a sentence: first letter up, a full stop on the end.
@@ -3338,7 +3344,7 @@ class BulkSellAssistant {
         this._agreed = null;
         this._book = offer.book;
         this.confirmNote = '';
-        const { listFloor: _floor, warning: _warning, blocked: _blocked, ...kept } = this.decision;
+        const { listFloor: _floor, warning: _warning, blocked: _blocked, held: _held, ...kept } = this.decision;
         const warning = this._belowVendor(offer.book, offer.price)
             ? BELOW_VENDOR
             : this._usualBounds(offer.book)?.warning;
@@ -4627,6 +4633,20 @@ class BulkSellAssistant {
     }
 
     /**
+     * The price of the listing last canceled to be joined, while it still holds its units.
+     * @param {Object|null} book - The item's order book
+     * @returns {number} 0 when there is none, or a listing there would sell on the spot or is out of range
+     */
+    _joinedPrice(book) {
+        if (!this._listsAgain()) return 0;
+        const { itemHrid, enhancementLevel } = this.current;
+        const price = this._canceled.joinPrice(itemHrid, enhancementLevel || 0, Date.now());
+        if (!price) return 0;
+        const inRange = clampToBand(price, this.current.itemHrid, this.current.enhancementLevel) === price;
+        return inRange && !(book?.bids?.[0]?.price >= price) ? price : 0;
+    }
+
+    /**
      * What a press on the main button does now.
      * @returns {string} Empty while it does nothing
      */
@@ -4714,10 +4734,11 @@ class BulkSellAssistant {
     }
 
     /**
-     * The player's listings of the step's item that another seller has gone under, where the step is one that lists.
+     * The player's listings of the step's item worth canceling, where the step is one that lists: those another seller
+     * has gone under, then those the new units can join without losing a place in line.
      * @param {Object|null} result - From `_evaluateBook`
      * @param {Object|null} book - The book it was decided on
-     * @returns {Array<{id: number, units: number, price: number, cheaper: number}>}
+     * @returns {Array<{id: number, units: number, price: number, cheaper?: number, join?: boolean}>}
      */
     _cancelable(result, book) {
         const decision = result?.decision;
@@ -4725,9 +4746,34 @@ class BulkSellAssistant {
         if (!decision || decision.insta || decision.blocked || this.current.choice === 'now') return [];
         const settled = this._canceledHere().filter((entry) => entry.stage !== 'unanswered');
         const passed = new Set([...(this.current.left || []), ...settled.map((entry) => String(entry.id))]);
-        return undercutListings({ own: this._ownListings(), book, newPrice: decision.price }).filter(
-            (listing) => !passed.has(String(listing.id))
+        const own = this._ownListings();
+        const slots = this._listingSlots();
+        // A canceled listing with coins to collect keeps its slot, so with none free its units could not be posted
+        const stuck = (id) =>
+            slots?.used >= slots?.cap && own.some((listing) => listing.id === id && listing.unclaimedCoinCount > 0);
+        const from = { own, book, newPrice: decision.price };
+        const joins = joinListings(from).filter(({ id, price }) => !stuck(id) && !this._stepsUnder(book, id, price));
+        // Leaving a join is no answer to the same listing being gone under later
+        // A held price is for the units that came off it: it takes no other listing down to it
+        const under = decision.held ? [] : undercutListings(from);
+        return [...under, ...joins].filter(
+            ({ id, join }) => !passed.has(String(id)) && !(join && passed.has(`join:${id}`))
         );
+    }
+
+    /**
+     * Whether posting again after a cancel would go under a seller at the listing's own price: one who undercuts
+     * matches their own listing, but not the seller left ahead of it once it is gone.
+     * @param {Object} book - The book with the listing still in it
+     * @param {number} id - The listing
+     * @param {number} price - Its price
+     * @returns {boolean}
+     */
+    _stepsUnder(book, id, price) {
+        const without = withoutListings(book, (row) => String(row) === String(id));
+        const own = this._ownListings();
+        const others = without.asks.some((row) => row.price === price && !ownRowAt([row], price, own));
+        return others && this._evaluateBook(without).listing.price !== price;
     }
 
     /** The same, where the vendor does not take the step and the game's cancel can be reached */
@@ -4829,8 +4875,8 @@ class BulkSellAssistant {
         const book = this._latestBook();
         const result = this._evaluateBook(book);
         const now = result && !this._vendorPlan(result) ? this._cancelable(result, book)[0] : null;
-        if (!now || now.id !== listing.id || now.units !== listing.units || now.price !== listing.price) {
-            // Sold in part, gone, or nobody is cheaper any more: the button is drawn again and this press sends nothing
+        if (!now || askKey(now) !== askKey(listing)) {
+            // Sold in part, gone, nobody cheaper, or someone now behind it: drawn again, and this press sends nothing
             this._decideAndOpen(book);
             return;
         }
@@ -4838,12 +4884,17 @@ class BulkSellAssistant {
             this._refuseRelist('these prices are old; press ↻ to check them again');
             return;
         }
+        if (listing.join && Date.now() - this._bookAt > RELIST_JOIN_BOOK_MAX_AGE_MS) {
+            this._askAgain(book, this._relist);
+            return;
+        }
         const cancel = this._gameHandler('handleCancelMarketListing');
         if (!cancel) {
             this._refuseRelist('the game’s cancel cannot be reached; press Leave it, or cancel it in My Listings');
             return;
         }
-        this._canceled.add({ ...this._itemOfStep(), ...listing });
+        const joined = listing.join ? { joinedAt: Date.now() } : {};
+        this._canceled.add({ ...this._itemOfStep(), ...listing, ...joined });
         this._bookStale = true;
         this._sendRelist('canceling', 'cancel', () => cancel(listing.id));
     }
@@ -5005,7 +5056,8 @@ class BulkSellAssistant {
     _onLeaveClick() {
         if (this.state !== 'relisting' || !['cancel', 'collect'].includes(this._relist.phase)) return;
         const { listing, more = [] } = this._relist;
-        this.current.left = new Set([...(this.current.left || []), ...[listing, ...more].map(({ id }) => String(id))]);
+        const keys = [listing, ...more].map(({ id, join }) => (join ? `join:${id}` : String(id)));
+        this.current.left = new Set([...(this.current.left || []), ...keys]);
         this._navigatedSinceClick = true;
         if (this._skipUnsellable()) return;
         this._decideAndOpen(this._latestBook());
@@ -5048,7 +5100,11 @@ class BulkSellAssistant {
         const says = {
             cancel: [
                 `${item}: your older listing${more.length ? ` (1 of ${more.length + 1})` : ''}`,
-                listing && `Someone sells at ${number(listing.cheaper)}, under your ${old}.`,
+                listing &&
+                    (listing.join
+                        ? `Join your ${number(listing.units)} already listed at ${number(listing.price)}: ` +
+                          'one listing, same place in line.'
+                        : `Someone sells at ${number(listing.cheaper)}, under your ${old}.`),
             ],
             canceling: [`${item}: canceling your old ${old}…`, ''],
             collect: [`${item}: your old listing is canceled`, 'Collect its units to post them with the rest.'],
@@ -5139,9 +5195,10 @@ class BulkSellAssistant {
         const book = others(this._latestBook());
         // With no offer left there is none to follow, and a price from the buy side would sell on the spot
         if (!book?.asks?.length) return false;
-        // Only the offers move it: a setting changed meanwhile is for the next step
+        // Only the offers move it, or a held price running out: a setting changed meanwhile is for the next step
         const offers = (from) => (from?.asks || []).map((row) => row.price).join();
-        if (offers(book) === offers(others(this._book))) return false;
+        const lapsed = old.held && !this._joinedPrice(book);
+        if (!lapsed && offers(book) === offers(others(this._book))) return false;
         const listing = this._evaluateBook(book)?.listing;
         if (!listing || (listing.price === old.price && listing.blocked === old.blocked)) return false;
         // With price checks on, an offer far below the usual price is a bait and is not followed at all, whether or
@@ -5157,7 +5214,15 @@ class BulkSellAssistant {
             }
             this._agreed.price = listing.price;
         }
-        const { price: _price, warning: _warning, listFloor: _floor, blocked: _blocked, exact: _exact, ...kept } = old;
+        const {
+            price: _price,
+            warning: _warning,
+            listFloor: _floor,
+            blocked: _blocked,
+            exact: _exact,
+            held: _held,
+            ...kept
+        } = old;
         // Exact: the form is written to and held at this figure, and nothing else is posted
         this.decision = { ...kept, ...listing, ...(listing.blocked ? {} : { exact: true }) };
         this._book = book;
@@ -5230,7 +5295,8 @@ class BulkSellAssistant {
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
         if (this._strandTold || !modal || this._playerPricedForms.has(modal)) return null;
         if (!this.decision || this.decision.vendor || !this._gameHandler('handleCancelMarketListing')) return null;
-        return this._cancelable({ decision: this.decision }, this._latestBook())[0] ?? null;
+        // Posting beside a listing that could have been joined costs a slot, not a place: no press is held for it
+        return this._cancelable({ decision: this.decision }, this._latestBook()).find(({ join }) => !join) ?? null;
     }
 
     /**
@@ -5499,6 +5565,12 @@ class BulkSellAssistant {
         ) {
             askPrice = past.beside.price;
         }
+        // Units of a listing canceled to be joined go back at its price while nobody else sells at or under it.
+        // Without this the next seller up, or nobody at all, would set the price once the listing is out of the book
+        const joinAt = overridden ? 0 : this._joinedPrice(book);
+        const mine = joinAt > 0 ? this._ownListings() : [];
+        const held = joinAt > 0 && !asks.some((row) => row.price <= joinAt && !ownRowAt([row], row.price, mine));
+        if (held) askPrice = joinAt;
         const bidPrice = bids[0]?.price ?? 0;
         // A listing follows an ask however high, but what waiting is worth is judged at a price someone may pay:
         // one ask at a hundred times the price would make every stack look worth listing
@@ -5591,7 +5663,7 @@ class BulkSellAssistant {
             }
         }
         // With no sell offer there is nothing to price a listing from, and the buy price would sell it on the spot
-        if (choiceRoute === 'list' && !asks.length) {
+        if (choiceRoute === 'list' && !asks.length && !held) {
             price = 0;
             blocked = 'List: nobody is selling this, so set your own price';
         }
@@ -5599,28 +5671,30 @@ class BulkSellAssistant {
         const listing = {
             price,
             ...(warning ? { warning } : {}),
-            ...(past ? { listFloor: past.floor } : {}),
+            ...(past ? { listFloor: held ? Math.min(past.floor, price) : past.floor } : {}),
             ...(blocked ? { blocked } : {}),
-            ...(usual && !blocked && price > 0 ? { exact: true } : {}),
+            ...((usual || held) && !blocked && price > 0 ? { exact: true } : {}),
+            ...(held ? { held } : {}),
         };
 
         const ratioLabel = supplyRatio === 1 ? '' : ` ×${supplyRatio}`;
-        const reason =
-            listsAgain && choice !== 'list'
-                ? 'units of your old listing came back, so this lists'
-                : choiceRoute
-                  ? `your choice: ${choiceRoute === 'now' ? 'sell now' : 'list'}`
-                  : insta
-                    ? supplyTriggered
-                        ? `supply ${formatKMB(askQty)} > demand ${formatKMB(bidQty)}${ratioLabel}`
-                        : ageTriggered
-                          ? `ask queue ~${frontAskDays.toFixed(1)}d`
-                          : valueTriggered
-                            ? `stack ${formatKMB(stackValue)} < ${formatKMB(minListingValue)} min`
-                            : spreadTriggered
-                              ? `spread ${spreadPct.toFixed(1)}% ≤ ${maxSpreadPct}%`
-                              : `listing earns ~${formatKMB(Math.round(patientPremium))} < ${formatKMB(minPatientPremium)} premium`
-                    : 'queue ok';
+        const reason = held
+            ? 'the price of the listing you canceled'
+            : listsAgain && choice !== 'list'
+              ? 'units of your old listing came back, so this lists'
+              : choiceRoute
+                ? `your choice: ${choiceRoute === 'now' ? 'sell now' : 'list'}`
+                : insta
+                  ? supplyTriggered
+                      ? `supply ${formatKMB(askQty)} > demand ${formatKMB(bidQty)}${ratioLabel}`
+                      : ageTriggered
+                        ? `ask queue ~${frontAskDays.toFixed(1)}d`
+                        : valueTriggered
+                          ? `stack ${formatKMB(stackValue)} < ${formatKMB(minListingValue)} min`
+                          : spreadTriggered
+                            ? `spread ${spreadPct.toFixed(1)}% ≤ ${maxSpreadPct}%`
+                            : `listing earns ~${formatKMB(Math.round(patientPremium))} < ${formatKMB(minPatientPremium)} premium`
+                  : 'queue ok';
         const depthNote =
             insta && instaPrice < (bids[0]?.price ?? 0)
                 ? `; fills best-first to ${formatKMB(instaPrice)} so the depth covers the stack` +

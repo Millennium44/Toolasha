@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const state = vi.hoisted(() => ({ owner: 'alice', enabled: true }));
 const tracker = vi.hoisted(() => ({ initialize: vi.fn(async () => {}), disable: vi.fn() }));
 const ui = vi.hoisted(() => ({ initialize: vi.fn(), cleanup: vi.fn() }));
+const history = vi.hoisted(() => ({ initialize: vi.fn(), disable: vi.fn() }));
 const handlers = vi.hoisted(() => ({ setup: vi.fn(), cleanup: vi.fn() }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => state.enabled } }));
 vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId: () => state.owner } }));
 vi.mock('./enhancement-tracker.js', () => ({ default: tracker }));
 vi.mock('./enhancement-ui.js', () => ({ default: ui }));
+vi.mock('./enhancing-history-viewer.js', () => ({ default: history }));
 vi.mock('./enhancement-handlers.js', () => ({
     setupEnhancementHandlers: handlers.setup,
     cleanupEnhancementHandlers: handlers.cleanup,
@@ -74,5 +76,6 @@ describe('the enhancement wrapper does not revive retired startup work', () => {
         await feature.initialize();
         expect(handlers.setup).toHaveBeenCalledTimes(1);
         expect(ui.initialize).toHaveBeenCalledTimes(1);
+        expect(history.initialize).toHaveBeenCalledTimes(1);
     });
 });
