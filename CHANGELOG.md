@@ -25,6 +25,10 @@ Every queued row with a profit now shows its hourly rate too, as fights already 
 
 The bottom of the queue window now puts time, profit and XP on one line, with catalysts on a smaller line below. The notes on how catalysts are counted moved behind an ⓘ you can hover or tap.
 
+### Enhancing history with your luck
+
+The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
@@ -205,10 +209,6 @@ A new "Portrait XP" setting, off by default, shows the two combat skills each pl
 ### Refresh and Next stay in one spot
 
 Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
-
-### Enhancing history with your luck
-
-The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on.
 
 <!-- shipped in 3.109.0 -->
 

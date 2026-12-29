@@ -186,7 +186,7 @@ describe('the window', () => {
         view('runs');
         const levels = all('tbody tr').map((row) => row.cells[2].textContent);
         expect(levels).toEqual(['+0 to +3', '+0 to +2']);
-        expect(all('th').map((th) => th.textContent.replace(/[ ▲▼⋮]+$/, ''))).toContain('Session Start');
+        expect(all('th').map((th) => th.textContent.replace(/[ ▲▼⋮]+$/, ''))).toContain('Started');
         view('item');
         expect(itemRows()).toHaveLength(1);
     });
