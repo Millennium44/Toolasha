@@ -41,6 +41,8 @@
 # Worst failure to avoid: pushing something that did not pass the gates, or overwriting a PR branch
 # someone else moved. Refusing too often is the mild failure; every check below errs toward refusing.
 set -euo pipefail
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 
 PUSH=0
 SKIP_CI=0

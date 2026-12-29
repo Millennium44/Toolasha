@@ -12,6 +12,8 @@
 # both a build and the bundle smoke test when the bundle wiring changed. They run in ../Toolasha-integ under the same
 # lock as the gates and landings.
 set -euo pipefail
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 
 fail() {
     echo "[open-pr] $*" >&2
