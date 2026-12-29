@@ -173,9 +173,9 @@ describe('figures', () => {
         // 6000 to go at 3000 an hour; magic has no live total here
         expect(rows(0)).toEqual([
             ['Defense/hr', '3.0K'],
-            ['To level', '2h 0m'],
+            ['Level in', '2h 0m'],
             ['Magic/hr', '1.0K'],
-            ['To level', '—'],
+            ['Level in', '—'],
         ]);
         expect(boxes()[0].title).toContain('4,500 XP/hr in all');
         expect(boxes()[0].title).toContain('Stamina: 500/hr');
@@ -187,9 +187,9 @@ describe('figures', () => {
         expect(boxes().map((box) => box.children.length)).toEqual([4, 4, 4]);
         expect(rows(1)).toEqual([
             ['Defense/hr', '2.0K'],
-            ['To level', '—'],
-            ['XP/hr', '—'],
-            ['To level', '—'],
+            ['Level in', '—'],
+            ['', ''],
+            ['', ''],
         ]);
         expect(boxes()[1].title).toContain('Open their profile once to see time to level.');
         expect(rows(2)[0]).toEqual(['XP/hr', '—']);
@@ -206,7 +206,7 @@ describe('figures', () => {
         state.skills = [{ skillHrid: '/skills/defense', experience: 1000000, level: 5 }];
         state.battle = battle([ME]);
         await start(['Me']);
-        expect(rows(0)[1]).toEqual(['To level', '—']);
+        expect(rows(0)[1]).toEqual(['Level in', '—']);
         expect(boxes()[0].title).toContain('Defense: 3,000/hr, max level');
     });
 
@@ -226,7 +226,7 @@ describe('a teammate', () => {
         state.battle = battle([gain(2000)]);
         await start(['Friend']);
         // 10000 - 4000 at 2000 an hour
-        expect(rows(0)[1]).toEqual(['To level', '~3h 0m']);
+        expect(rows(0)[1]).toEqual(['Level in', '~3h 0m']);
         expect(boxes()[0].title).toContain('estimated from their profile');
     });
 
@@ -237,7 +237,7 @@ describe('a teammate', () => {
         data.players[0].combatDetails = { defenseLevel: 4 };
         state.battle = data;
         await start(['Friend']);
-        expect(rows(0)[1]).toEqual(['To level', '—']);
+        expect(rows(0)[1]).toEqual(['Level in', '—']);
         expect(boxes()[0].title).toContain('Their profile is out of date.');
     });
 
@@ -254,7 +254,7 @@ describe('a teammate', () => {
         };
         state.battle = data;
         await start(['Friend']);
-        expect(rows(0)[1]).toEqual(['To level', '~3h 0m']);
+        expect(rows(0)[1]).toEqual(['Level in', '~3h 0m']);
     });
 
     test('the recorded battle’s buffed levels come back to whole levels', () => {
@@ -269,20 +269,32 @@ describe('a teammate', () => {
         await start(['Friend']);
         emit('profile_shared', profile(2, 'Friend', { defense: 5000 }));
         instance._draw();
-        expect(rows(0)[1]).toEqual(['To level', '~2h 30m']);
+        expect(rows(0)[1]).toEqual(['Level in', '~2h 30m']);
 
         vi.setSystemTime(START + 2 * HOUR);
         wave(battle([gain(4000)]));
         // 5000 + 2000 gained since the read, not + 4000
-        expect(rows(0)[1]).toEqual(['To level', '~1h 30m']);
+        expect(rows(0)[1]).toEqual(['Level in', '~1h 30m']);
     });
 
-    test('a saved profile from mid-run that nothing noted gives no time', async () => {
-        state.profiles = [profile(2, 'Friend', { defense: 5000 }, START + 1000)];
+    test('a saved profile from mid-run (a reload since) takes the run’s gain after it, spread evenly', async () => {
+        // Half an hour into the hour that gained 2000: 1000 of it came after the read
+        state.profiles = [profile(2, 'Friend', { defense: 5000 }, START + HOUR / 2)];
         state.battle = battle([gain(2000)]);
+        state.receivedAt = START + HOUR;
         await start(['Friend']);
-        expect(rows(0)[1]).toEqual(['To level', '—']);
-        expect(boxes()[0].title).toContain('Open it again');
+        // 6000; 4000 to go at 2000 an hour
+        expect(rows(0)[1]).toEqual(['Level in', '~2h 0m']);
+    });
+
+    test('on a narrow tile only the ending of a label can wrap away', async () => {
+        state.battle = battle([ME]);
+        await start(['Me']);
+        const labels = [...boxes()[0].children].slice(0, 2).map((row) => [...row.children[0].children]);
+        expect(labels.map((parts) => parts.map((part) => part.textContent))).toEqual([
+            ['Defense', '/hr'],
+            ['Level', ' in'],
+        ]);
     });
 
     test('a new run starts the count again and keeps what the last one added', async () => {
@@ -297,9 +309,9 @@ describe('a teammate', () => {
         // 2000 + 2000 kept + 1000 = 5000; 5000 to go at 1000 an hour
         expect(rows(0)).toEqual([
             ['Defense/hr', '1.0K'],
-            ['To level', '~5h 0m'],
-            ['XP/hr', '—'],
-            ['To level', '—'],
+            ['Level in', '~5h 0m'],
+            ['', ''],
+            ['', ''],
         ]);
     });
 });

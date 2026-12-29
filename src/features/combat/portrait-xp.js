@@ -10,10 +10,10 @@
  * ## Time to level
  *
  * Yours comes from your own live skills. A teammate's total is only known from a profile: the total it
- * stated plus what `new_battle` has counted since. That "since" is only knowable when the profile was
- * read before the run began (all of the run is after it) or arrived while this module was listening
- * (the run's gain at that moment is noted). A saved profile read part-way through a run nothing noted
- * gives no time, rather than counting experience twice. No profile is ever requested from here.
+ * stated plus what `new_battle` has counted since. That "since" is the whole run when the profile was
+ * read before it began, and the gain after the read when it arrived while this module was listening. For
+ * a saved profile read part-way through a run nothing noted, the run's gain is shared out evenly over
+ * its time. No profile is ever requested from here.
  *
  * ## Where it stays off
  *
@@ -115,7 +115,7 @@ function nameOf(skillHrid) {
 /**
  * What one portrait says.
  *
- * Always two pairs of lines, dashed where there is nothing, so every portrait is the same height.
+ * Always two pairs of lines, so every portrait is the same height; the second is blank with one skill gaining.
  *
  * @param {Object} input
  * @param {string} input.name - Player name
@@ -143,9 +143,13 @@ export function boxContent({ name, gained, seconds, totals, table, note, estimat
     const rows = [];
     for (let i = 0; i < SHOWN; i++) {
         const skill = skills[i];
+        if (!skill && i > 0) {
+            rows.push(['', ''], ['', '']);
+            continue;
+        }
         const rate = skill?.perHour ? formatKMB(skill.perHour, 1) : DASH;
         const time = skill?.left ? `${estimated ? '~' : ''}${shortTime(skill.left)}` : DASH;
-        rows.push([skill ? `${nameOf(skill.hrid)}/hr` : 'XP/hr', rate], ['To level', time]);
+        rows.push([skill ? `${nameOf(skill.hrid)}/hr` : 'XP/hr', rate], ['Level in', time]);
     }
 
     const lines = [name];
@@ -330,7 +334,10 @@ class PortraitXp {
                 } else if (anchor.live) {
                     continue;
                 } else {
-                    anchor.base = null;
+                    const share = Math.min(1, (anchor.at - startedAt) / Math.max(1, receivedAt - startedAt));
+                    anchor.base = Object.fromEntries(
+                        Object.entries(gained).map(([skill, xp]) => [skill, (xp || 0) * share])
+                    );
                 }
                 anchor.run = run;
             }
@@ -354,7 +361,7 @@ class PortraitXp {
         if (!anchor.base || anchor.run !== this._run) {
             return {
                 totals: null,
-                note: 'Their saved profile is from part-way through this run. Open it again to see time to level.',
+                note: 'Time to level shows from the next battle.',
                 estimated: false,
             };
         }
@@ -502,13 +509,22 @@ class PortraitXp {
                     height: '12px',
                     whiteSpace: 'nowrap',
                 });
+                // On a narrow tile (a phone) the last word wraps out of sight, so "Ranged/hr" becomes "Ranged"
                 const label = document.createElement('span');
                 Object.assign(label.style, {
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    flex: '1 1 0',
                     minWidth: '0',
+                    height: '12px',
                     overflow: 'hidden',
-                    textOverflow: 'ellipsis',
                     color: ROW_COLORS.dim,
                 });
+                const word = document.createElement('span');
+                Object.assign(word.style, { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' });
+                const rest = document.createElement('span');
+                rest.style.whiteSpace = 'pre';
+                label.append(word, rest);
                 const value = document.createElement('span');
                 value.style.color = i % 2 ? ROW_COLORS.neutral : ROW_COLORS.good;
                 row.append(label, value);
@@ -521,7 +537,11 @@ class PortraitXp {
 
         rows.forEach(([label, value], i) => {
             const [labelEl, valueEl] = box.children[i].children;
-            if (labelEl.textContent !== label) labelEl.textContent = label;
+            if (labelEl.textContent !== label) {
+                const [, word, rest] = label.match(/^(.*?)(\/hr| in)?$/);
+                labelEl.children[0].textContent = word;
+                labelEl.children[1].textContent = rest || '';
+            }
             if (valueEl.textContent !== value) valueEl.textContent = value;
         });
         if (box.title !== title) box.title = title;
