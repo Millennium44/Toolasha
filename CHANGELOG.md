@@ -143,6 +143,10 @@ The window says when your browser's storage is slow or could not be read, and is
 
 Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
 
+### Loot log profit is fully patient or fully instant
+
+The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
