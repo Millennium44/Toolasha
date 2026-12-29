@@ -16,10 +16,18 @@
  * ## What is never guessed
  *
  * - A missing price is a missing route, never a 0: an input with no ask, a value-map estimate in place of an
- *   order, a product with no real bid at that level, a tea with no price, an enhancement run that cannot be
- *   quoted. The route (or that level) is left out.
+ *   order, a product with no real order on your sell side at that level, a tea with no price, an enhancement run
+ *   that cannot be quoted. The route (or that level) is left out.
  * - Held units short of what a craft needs are bought at the ask, not valued as held.
  * - A recipe the character cannot start yet is left out.
+ *
+ * ## Real buyers
+ *
+ * A player who sells by listing is priced at the asking price, which nobody may ever pay. A product (each
+ * enhancement level by its own order book) is backed only when its best buy offer is at least
+ * {@link MIN_BUYER_PERCENT}% of its lowest sell offer ({@link buyerBacking}). A route that is not backed never
+ * lights the inventory dot and never displaces a backed one; the tooltip lists it last, in gray. A player who
+ * sells into buy offers is priced from them, so every route is backed. The held item's own sale is not tested.
  *
  * The recipe math is the profit calculator's, read the way Craft & Enhance reads it (`craftUnitFigures`,
  * `evaluateLevel`), so the two surfaces cannot drift apart. The routes are worked out in the background and
@@ -32,6 +40,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import marketAPI from '../../api/marketplace.js';
 import profitCalculator from './profit-calculator.js';
 import { GOLD_RATE_SETTING, pricingSignature } from './alchemy-instead-of-buying.js';
 import { quoteDirectEnhancement } from '../combat-sim/direct-enhancement-cost.js';
@@ -46,6 +55,7 @@ import { buildHeldPool, craftUnitFigures, evaluateLevel } from '../actions/craft
 import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { canStartAction } from '../../utils/efficiency.js';
+import { MIN_BUYER_PERCENT } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax, outputTaxRate } from '../../utils/profit-helpers.js';
 import {
     ARTISAN_MATERIAL_MODE,
@@ -56,16 +66,18 @@ import {
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { yieldToEventLoop } from '../../utils/background-work.js';
 
+export { MIN_BUYER_PERCENT };
+
 /** The setting that draws the craft routes (a child of the "Instead of selling" setting) */
 export const CRAFT_SELLING_SETTING = 'itemTooltip_craftInsteadOfSelling';
 
 /** The enhancement levels a route is rated at besides +0 */
 export const CRAFT_LEVELS = Object.freeze([0, 5, 7]);
 
-/** Most routes shown */
+/** Most routes shown, except that one unbacked route is kept on top when the backed ones fill it */
 export const MAX_CRAFT_ROUTES = 3;
 
-/** Most recipes costed for one item; the best-selling products first */
+/** Most recipes costed for one item; backed products first, then the best-selling */
 const MAX_RECIPES = 40;
 
 /** Recipes costed before the main thread is handed back */
@@ -139,15 +151,46 @@ export function recipesConsuming(itemHrid, gameData) {
  * @returns {number|null}
  */
 export function bookSale(itemHrid, level = 0) {
+    const price = bookSellPrice(itemHrid, level);
+    if (price === null) return null;
+    const net = calculatePriceAfterTax(price);
+    return net > 0 ? net : null;
+}
+
+/**
+ * The price a sale is figured at, before tax: the player's sell side on the book, held to the tradable range as every
+ * profit figure holds it. Null without a real order.
+ * @param {string} itemHrid - The item
+ * @param {number} level - Enhancement level
+ * @returns {number|null}
+ */
+function bookSellPrice(itemHrid, level) {
     const info = getItemPriceInfo(itemHrid, {
         enhancementLevel: level,
         context: 'profit',
         side: 'sell',
         marketQuote: true,
     });
-    if (!(info.price > 0) || info.source !== 'book') return null;
-    const net = calculatePriceAfterTax(info.price);
-    return net > 0 ? net : null;
+    return info.price > 0 && info.source === 'book' ? info.price : null;
+}
+
+/**
+ * Whether somebody would buy an item at close to the price a route sells it at: the best buy offer as it stands is
+ * at least {@link MIN_BUYER_PERCENT}% of the sale price the profit uses (both before tax). Always true when the
+ * pricing mode sells into buy offers, since the sale is then priced from one.
+ * @param {string} itemHrid - The product
+ * @param {number} [level=0] - Enhancement level, each with its own order book
+ * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is the best buy offer, null with none
+ */
+export function buyerBacking(itemHrid, level = 0) {
+    // The offer as it stands, not a value: one moved into the tradable range is one nobody made
+    const quote = marketAPI.getPrice(itemHrid, level, { standing: true });
+    const buyersPay = quote?.bid > 0 ? quote.bid : null;
+    if (getPricingMode('profit', 'sell') === 'bid') return { backed: true, buyersPay };
+    // Whole numbers on both sides, so exactly 70% is not lost to rounding
+    const sale = bookSellPrice(itemHrid, level);
+    const backed = buyersPay !== null && sale !== null && buyersPay * 100 >= sale * MIN_BUYER_PERCENT;
+    return { backed, buyersPay };
 }
 
 /**
@@ -275,7 +318,8 @@ export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amoun
  * inputs (held units at their sale value), the enhancement run and the time at the gold rate. That is the
  * profit over selling the held units the craft uses; per held unit it is divided by the units drawn from the
  * stack. A level counts only when it beats every lower level of the same recipe (a worse, longer route is no
- * choice).
+ * choice). A level with real buyers is measured against the lower levels that have them too, so a higher figure
+ * nobody pays cannot drop it.
  *
  * @param {Object} args - Inputs
  * @param {Object} args.recipe - From {@link recipesConsuming}
@@ -293,6 +337,8 @@ export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amoun
  * @param {number[]} [args.levels] - The levels to rate
  * @param {(itemHrid: string) => boolean} [args.realPrice] - Whether a crafting drink's price is a real book price;
  *   an estimated or custom one would understate the craft cost
+ * @param {(level: number) => {backed: boolean, buyersPay: number|null}} [args.backingAt] - Whether the product has
+ *   real buyers at a level (see {@link buyerBacking})
  * @returns {Array<Object>} Routes, lowest level first
  */
 export function rateCraftRecipe({
@@ -308,6 +354,7 @@ export function rateCraftRecipe({
     enhanceAt,
     levels = CRAFT_LEVELS,
     realPrice = () => true,
+    backingAt = () => ({ backed: true, buyersPay: null }),
 }) {
     if (!profit || (profit.actionHrid && profit.actionHrid !== recipe.actionHrid)) return [];
     // A tea with no price, or only an estimated or custom one, can understate the craft cost: unpriced, not cheap
@@ -326,6 +373,7 @@ export function rateCraftRecipe({
 
     const routes = [];
     let bestGain = 0;
+    let bestBackedGain = 0;
     for (const level of [...levels].sort((a, b) => a - b)) {
         const sale = saleAt(level);
         if (!(sale > 0)) continue;
@@ -347,13 +395,17 @@ export function rateCraftRecipe({
         const profitPerProduct = rated.profitPerUnit - timeCost;
         const gain = profitPerProduct / coveredPerProduct;
         if (!(gain > 0) || !Number.isFinite(gain)) continue;
-        if (!(gain > bestGain)) continue;
-        bestGain = gain;
+        const { backed, buyersPay } = backingAt(level);
+        if (!(gain > (backed ? bestBackedGain : bestGain))) continue;
+        bestGain = Math.max(bestGain, gain);
+        if (backed) bestBackedGain = gain;
         routes.push({
             kind: 'craft',
             actionHrid: recipe.actionHrid,
             productHrid: recipe.itemHrid,
             level,
+            backed,
+            buyersPay,
             sellValue: heldSale,
             valuePerUnit: heldSale + gain,
             margin: gain,
@@ -377,10 +429,14 @@ export function rateCraftRecipe({
  * The best few craft routes out of every recipe's.
  * @param {Array<Object>} routes - Every route from {@link rateCraftRecipe}
  * @param {number} [limit] - Most routes kept
- * @returns {Array<Object>} Best margin first
+ * @returns {Array<Object>} Routes with real buyers first, then the rest; best margin first within each. The rest
+ *   take what the limit leaves, and the best of them is kept even when it leaves nothing
  */
 export function bestCraftRoutes(routes, limit = MAX_CRAFT_ROUTES) {
-    return [...routes].sort((a, b) => b.margin - a.margin).slice(0, limit);
+    const best = [...routes].sort((a, b) => b.margin - a.margin);
+    const backed = best.filter((route) => route.backed !== false).slice(0, limit);
+    const unbacked = best.filter((route) => route.backed === false);
+    return [...backed, ...unbacked.slice(0, Math.max(1, limit - backed.length))];
 }
 
 // ---- Live wiring ----
@@ -526,6 +582,8 @@ async function computeRoutes(itemHrid, { gameData, heldCount, current, memo }) {
     const heldSale = bookSale(itemHrid, 0);
     if (!(heldSale > 0)) return [];
     const output = (hrid) => gameData.itemDetailMap?.[hrid];
+    // A product somebody would buy is costed before a dearer one nobody would, so the cap cannot drop it
+    const anyBacked = (hrid) => CRAFT_LEVELS.some((level) => bookSale(hrid, level) && buyerBacking(hrid, level).backed);
     const recipes = recipesConsuming(itemHrid, gameData)
         .filter((recipe) => {
             const product = output(recipe.itemHrid);
@@ -535,7 +593,11 @@ async function computeRoutes(itemHrid, { gameData, heldCount, current, memo }) {
                 (level) => (level === 0 || product.enhancementCosts?.length > 0) && bookSale(recipe.itemHrid, level)
             );
         })
-        .sort((a, b) => (bookSale(b.itemHrid, 0) || 0) - (bookSale(a.itemHrid, 0) || 0))
+        .sort(
+            (a, b) =>
+                Number(anyBacked(b.itemHrid)) - Number(anyBacked(a.itemHrid)) ||
+                (bookSale(b.itemHrid, 0) || 0) - (bookSale(a.itemHrid, 0) || 0)
+        )
         .slice(0, MAX_RECIPES);
     if (recipes.length === 0) return [];
 
@@ -604,6 +666,7 @@ async function computeRoutes(itemHrid, { gameData, heldCount, current, memo }) {
                                 : material.amount,
                         saleAt: (lvl) => bookSale(recipe.itemHrid, lvl),
                         realPrice: bookBuyable,
+                        backingAt: (lvl) => buyerBacking(recipe.itemHrid, lvl),
                         enhanceAt: (lvl) =>
                             output(recipe.itemHrid)?.enhancementCosts?.length > 0
                                 ? enhanceFor(recipe.itemHrid, lvl)
@@ -803,7 +866,7 @@ function heldEnhanceRoutes(itemHrid, gameData, memo) {
     for (const level of CRAFT_LEVELS) {
         if (level === 0) continue;
         const sale = bookSale(itemHrid, level);
-        if (!(sale > 0)) continue;
+        if (!(sale > 0) || !buyerBacking(itemHrid, level).backed) continue;
         const enhance = enhanceFor(itemHrid, level);
         if (!(enhance?.seconds > 0)) continue;
         const rated = evaluateLevel({
@@ -837,7 +900,8 @@ function heldEnhanceRoutes(itemHrid, gameData, memo) {
 
 /**
  * Every route for one held item, for the inventory dot: all the craft routes (not only the tooltip's best few)
- * and the held copy's own enhancement. Works with the tooltip line off.
+ * and the held copy's own enhancement. Works with the tooltip line off. Only routes with real buyers (see
+ * {@link buyerBacking}): the others never light a dot.
  *
  * A price move does not void the run, so a busy market cannot keep it from finishing. The pass reuses what it
  * worked out until the state other than prices moves, or prices have moved and it is `gapMs` old; the answer
@@ -866,7 +930,8 @@ export async function settleCraftDotRoutes(itemHrid, pass = openCraftDotPass(), 
         craftHeldBucket(itemHrid, heldAtBase(itemHrid)) === bucket;
     const answer = (routes) => {
         const saleSide = getPricingMode('profit', 'sell');
-        return { routes: routes.map((route) => ({ ...route, saleSide })), price: usedPrice, at };
+        const backed = routes.filter((route) => route.backed !== false);
+        return { routes: backed.map((route) => ({ ...route, saleSide })), price: usedPrice, at };
     };
     const gameData = dataManager.getInitClientData?.();
     const heldCount = heldAtBase(itemHrid);

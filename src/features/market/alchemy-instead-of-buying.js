@@ -39,7 +39,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import alchemyProfitCalculator from './alchemy-profit-calculator.js';
 import { isKeptForSelfUse, keptSignature } from './self-use-wanted.js';
-import { getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { treasureTracker } from '../../utils/bundle-bridge.js';
 import { cachedItemVolume, liquidityCapEnabled } from '../../utils/liquidity-cap.js';
 import { HELD_STOCK_HOURS, heldCoversBuy } from '../../utils/held-stock.js';
@@ -55,6 +55,7 @@ import {
     calculatePriceAfterTax,
     calculateTeaCostsPerHour,
 } from '../../utils/profit-helpers.js';
+import { MIN_BUYER_PERCENT } from '../../utils/profit-constants.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { COINIFY_BASE_SUCCESS_RATE, COINIFY_COINS_PER_SELL_PRICE } from '../../utils/ironcow-valuation.js';
 import {
@@ -73,7 +74,7 @@ export const SELLING_SETTING = 'itemTooltip_alchemyInsteadOfSelling';
 /** Your gold per hour; 0 leaves alchemy time free */
 export const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
-/** Most alternatives shown */
+/** Most alternatives shown; the selling lines keep one unbacked route on top when the backed ones fill it */
 export const MAX_ALTERNATIVES = 2;
 
 /** How long a cached figure lives even without a price refresh (gear and skills move) */
@@ -562,6 +563,57 @@ function alchemyActionsOf(details) {
 }
 
 /**
+ * What one action's outputs are worth at one set of sale prices: everything the route counts as made, the returned
+ * copy of a transmute's input aside (it is not sold). Coins count at their face whatever the prices are.
+ * @param {'decompose'|'transmute'|'coinify'} actionType
+ * @param {Object} result - A calculator result
+ * @param {Object} details - The input item's details
+ * @param {Object} pricing - As `outputPricing` takes it, every output sold
+ * @returns {number} Value per action; an output with no price adds nothing
+ */
+function outputsValue(actionType, result, details, pricing) {
+    const basis = alchemyRunBasis(result);
+    if (!basis) return 0;
+    if (actionType === 'coinify') {
+        const made = alchemySourceUnitCost(result, details, {
+            ...pricing,
+            actionType,
+            targetHrid: COIN_HRID,
+            inputPrice: 0,
+        });
+        return made ? made.targetPerAction + made.creditPerAction : 0;
+    }
+    if (actionType === 'decompose') {
+        const step = selfUseDecompose(result, details, { ...pricing, ownUseCost: 0 });
+        return step ? step.outputValuePerHour / basis.actionsPerHour : 0;
+    }
+    const table = details?.alchemyDetail?.transmuteDropTable || [];
+    const others = { alchemyDetail: { transmuteDropTable: table.filter((drop) => drop.itemHrid !== result.itemHrid) } };
+    const held = selfUseTransmuteHeld(result, others, { ...pricing, sellPrice: 0 });
+    return held ? held.outputValuePerHour / basis.actionsPerHour : 0;
+}
+
+/**
+ * Whether buy offers cover a run's outputs: what they bring at the best buy offers is at least
+ * {@link MIN_BUYER_PERCENT}% of what the same outputs are valued at on the player's sell side, weighted by their
+ * expected amounts, both before tax.
+ * @param {string} actionType
+ * @param {Object} result - A calculator result
+ * @param {Object} details - The input item's details
+ * @param {Object|null} buyers - `{listed, offered}` output pricing; null when the player sells into buy offers,
+ *   which backs every route
+ * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is per input unit
+ */
+function alchemyBacking(actionType, result, details, buyers) {
+    if (!buyers) return { backed: true, buyersPay: null };
+    const listed = outputsValue(actionType, result, details, buyers.listed);
+    const offered = outputsValue(actionType, result, details, buyers.offered);
+    // A hair of slack, so exactly 70% is not lost to the sums' rounding
+    const backed = offered * 100 >= listed * MIN_BUYER_PERCENT * (1 - 1e-9);
+    return { backed, buyersPay: offered / (alchemyRunBasis(result)?.bulk || 1) };
+}
+
+/**
  * Find the alchemy actions that pay more for one unit you hold than selling it does.
  *
  * The held unit is worth its bid after tax; the action's outputs are valued the way the buying
@@ -581,9 +633,11 @@ function alchemyActionsOf(details) {
  * @param {Function} [deps.containerValue] - A kept crate's opened value at the ask
  * @param {Function} [deps.sellContainerValue] - An unwanted crate's opened value, contents sold after tax
  * @param {number} [deps.goldPerHour=0] - The player's gold rate; 0 leaves time free
+ * @param {{listed: Object, offered: Object}|null} [deps.buyers] - For a player who sells by listing: the outputs'
+ *   untaxed pricing on the sell side and at the best buy offers ({@link alchemyBacking}); absent, every route is backed
  * @returns {{sellValue: number|null, routes: Array<Object>}} `sellValue` is the bid after tax, null without a real
- *   bid (then no route is looked for). Routes best margin first, only those that beat selling, each
- *   `{actionType, valuePerUnit, sellValue, margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, kept}`;
+ *   bid (then no route is looked for). Only routes that beat selling, those buy offers cover first and best margin
+ *   first within each, each `{backed, buyersPay, actionType, valuePerUnit, sellValue, margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, kept}`;
  *   `valuePerUnit` is what one unit yields after spend and time, so `margin = valuePerUnit - sellValue`.
  */
 export function findAlchemySellRoutes(itemHrid, deps) {
@@ -605,45 +659,57 @@ export function findAlchemySellRoutes(itemHrid, deps) {
     // The best action that did NOT beat selling, so the tooltip can say why nothing is drawn
     let bestLoser = null;
     for (const actionType of alchemyActionsOf(details)) {
-        const pick = bestSelfUseCandidate(
-            candidatesOf(actionType, itemHrid),
-            (result) => {
-                const basis = alchemyRunBasis(result);
-                if (!basis) return null;
-                let netPerAction;
-                let partlyUnpriced;
-                let unpriced;
-                let kept;
-                if (actionType === 'decompose') {
-                    const step = selfUseDecompose(result, details, { ...pricing, ownUseCost: sellValue });
-                    if (!step) return null;
-                    ({ netPerAction, partlyUnpriced, unpriced, kept } = step);
-                } else if (actionType === 'transmute') {
-                    const held = selfUseTransmuteHeld(result, details, { ...pricing, sellPrice: bid });
-                    if (!held) return null;
-                    ({ netPerAction, partlyUnpriced, unpriced, kept } = held);
-                } else {
-                    // A coinify's output is its coins at face value, the rest its bonus drops
-                    const made = alchemySourceUnitCost(result, details, {
-                        ...pricing,
-                        actionType,
-                        targetHrid: COIN_HRID,
-                        inputPrice: sellValue,
-                    });
-                    if (!made) return null;
-                    netPerAction = made.targetPerAction + made.creditPerAction - made.spendPerAction;
-                    ({ partlyUnpriced, unpriced, kept } = made);
-                }
-                if (!Number.isFinite(netPerAction)) return null;
-                const secondsPerUnit = 3600 / (basis.actionsPerHour * basis.bulk);
-                const timeCostPerUnit = (secondsPerUnit / 3600) * goldPerHour;
-                const margin = netPerAction / basis.bulk - timeCostPerUnit;
-                return { margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, unpriced: unpriced ?? [], kept };
-            },
-            'margin',
-            // A missing output price only lowers the margin, so the best partial figure is a lower bound
-            { rankPartial: true }
-        );
+        const candidates = candidatesOf(actionType, itemHrid);
+        const evaluate = (result) => {
+            const basis = alchemyRunBasis(result);
+            if (!basis) return null;
+            let netPerAction;
+            let partlyUnpriced;
+            let unpriced;
+            let kept;
+            if (actionType === 'decompose') {
+                const step = selfUseDecompose(result, details, { ...pricing, ownUseCost: sellValue });
+                if (!step) return null;
+                ({ netPerAction, partlyUnpriced, unpriced, kept } = step);
+            } else if (actionType === 'transmute') {
+                const held = selfUseTransmuteHeld(result, details, { ...pricing, sellPrice: bid });
+                if (!held) return null;
+                ({ netPerAction, partlyUnpriced, unpriced, kept } = held);
+            } else {
+                // A coinify's output is its coins at face value, the rest its bonus drops
+                const made = alchemySourceUnitCost(result, details, {
+                    ...pricing,
+                    actionType,
+                    targetHrid: COIN_HRID,
+                    inputPrice: sellValue,
+                });
+                if (!made) return null;
+                netPerAction = made.targetPerAction + made.creditPerAction - made.spendPerAction;
+                ({ partlyUnpriced, unpriced, kept } = made);
+            }
+            if (!Number.isFinite(netPerAction)) return null;
+            const secondsPerUnit = 3600 / (basis.actionsPerHour * basis.bulk);
+            const timeCostPerUnit = (secondsPerUnit / 3600) * goldPerHour;
+            const margin = netPerAction / basis.bulk - timeCostPerUnit;
+            const backing = alchemyBacking(actionType, result, details, deps.buyers);
+            return {
+                ...backing,
+                margin,
+                secondsPerUnit,
+                timeCostPerUnit,
+                partlyUnpriced,
+                unpriced: unpriced ?? [],
+                kept,
+            };
+        };
+        // A missing output price only lowers the margin, so the best partial figure is a lower bound
+        const best = (score) => bestSelfUseCandidate(candidates, score, 'margin', { rankPartial: true });
+        // A winning setup buy offers cover is not displaced by a richer one they do not
+        const covered = best((result) => {
+            const found = evaluate(result);
+            return found?.backed ? found : null;
+        });
+        const pick = covered?.evaluation?.margin > 0 ? covered : best(evaluate);
         const evaluation = pick?.evaluation;
         if (!evaluation) continue;
         if (!(evaluation.margin > 0)) {
@@ -665,6 +731,8 @@ export function findAlchemySellRoutes(itemHrid, deps) {
         }
         routes.push({
             actionType,
+            backed: evaluation.backed,
+            buyersPay: evaluation.buyersPay,
             valuePerUnit: sellValue + evaluation.margin,
             sellValue,
             margin: evaluation.margin,
@@ -675,8 +743,12 @@ export function findAlchemySellRoutes(itemHrid, deps) {
             kept: evaluation.kept,
         });
     }
-    routes.sort((a, b) => b.margin - a.margin);
-    const found = { sellValue, routes: routes.slice(0, deps.limit ?? MAX_ALTERNATIVES) };
+    routes.sort((a, b) => Number(b.backed) - Number(a.backed) || b.margin - a.margin);
+    // The unbacked take what the limit leaves, and the best of them stays even when it leaves nothing
+    const limit = deps.limit ?? MAX_ALTERNATIVES;
+    const covered = routes.filter((route) => route.backed).slice(0, limit);
+    const uncovered = routes.filter((route) => !route.backed).slice(0, Math.max(1, limit - covered.length));
+    const found = { sellValue, routes: [...covered, ...uncovered] };
     // Only when no route wins: the best one that lost,
     // `{actionType, valuePerUnit, sellValue, margin, secondsPerUnit, timeCostPerUnit, partlyUnpriced, unpriced}`
     if (!found.routes.length && bestLoser) found.bestLoser = bestLoser;
@@ -1395,6 +1467,35 @@ function makeMarketPricing() {
 }
 
 /**
+ * The two output pricings {@link alchemyBacking} compares, before tax: the player's sell side and the best buy offer
+ * on the board. Null when the pricing mode already sells into buy offers.
+ * @returns {{listed: Object, offered: Object}|null}
+ */
+function makeBuyerPricing() {
+    if (getPricingMode('profit', 'sell') === 'bid') return null;
+    const containerDrops = (h) => dataManager.getInitClientData?.()?.openableLootDropMap?.[h] ?? null;
+    const sold = (sellOf) => {
+        // Coins and cowbells have no book: worth the same on both sides
+        const priceOf = (hrid) => (hrid === COIN_HRID ? 1 : hrid === COWBELL_HRID ? cowbellWorth() : sellOf(hrid));
+        const crates = new Map();
+        const sellContainerValue = (hrid) => {
+            if (!crates.has(hrid)) crates.set(hrid, untaxedContainerValue(hrid, { containerDrops, priceOf }));
+            return crates.get(hrid);
+        };
+        return { priceOf: sellOf, sellOf, sellContainerValue, isWanted: () => false };
+    };
+    // The order as it stands, not a value: a price moved into the tradable range is one nobody offered
+    const bestOffer = (hrid) => {
+        const bid = marketAPI.getPrice(hrid, 0, { standing: true })?.bid;
+        return bid > 0 ? bid : null;
+    };
+    const listed = (hrid) => realPrice(hrid, 'sell');
+    // An offer for an output the figure counts as nothing would cover for one it does count
+    const offered = (hrid) => (listed(hrid) === null ? null : bestOffer(hrid));
+    return { listed: sold(listed), offered: sold(offered) };
+}
+
+/**
  * Work out one lookup now, every calculator run included, and cache it.
  * @param {string} targetHrid
  * @param {Set<string>} wanted
@@ -1589,6 +1690,7 @@ export function liveSellRoutes(itemHrid) {
                 containerValue,
                 sellContainerValue,
                 goldPerHour,
+                buyers: makeBuyerPricing(),
             });
         } catch (error) {
             console.error('[AlchemyInstead] Selling routes failed for', itemHrid, error);
