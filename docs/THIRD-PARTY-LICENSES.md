@@ -337,3 +337,10 @@ The one exception to "no code" above: `src/utils/upgrade-enhancement.js` and its
 decimal being the chance of one extra level, and a recipe that retains enhancement keeps the whole
 level. The rule was also checked against the game client's own recipe panel text. The code is
 Toolasha's own rewrite of that rule.
+
+## Metz Combat Sim Helper
+
+The idea of XP per hour and time to level on each battle portrait
+(`src/features/combat/portrait-xp.js`) comes from **Metz Combat Sim Helper** by metzlii (MIT,
+<https://greasyfork.org/en/scripts/596494>). The code is Toolasha's own. Where that script's box is
+already on the battle panel, Toolasha draws none.

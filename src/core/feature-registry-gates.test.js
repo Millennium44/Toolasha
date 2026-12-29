@@ -203,6 +203,7 @@ describe('feature registry gates', () => {
         'combatBattleCounter',
         'combatBossEta',
         'portraitDps',
+        'portraitXp',
         'combatUnitBadges',
         'combatUnitBuffBars',
         'combatConsumableRunway',

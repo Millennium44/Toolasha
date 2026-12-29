@@ -159,6 +159,10 @@ View Card now sends your belt and talismans to the card site: the ones you wear,
 
 Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party slot uses now come through to the Metz simulator. The Shykai export reads teammates' food and drinks from their profile too.
 
+### XP per hour and time to level on battle portraits
+
+A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
