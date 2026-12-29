@@ -1480,9 +1480,9 @@ function makeBuyerPricing() {
         };
         return { priceOf: sellOf, sellOf, sellContainerValue, isWanted: () => false };
     };
-    // The order on the board, not a value: an estimate is no buyer
+    // The order as it stands, not a value: a price moved into the tradable range is one nobody offered
     const bestOffer = (hrid) => {
-        const bid = marketAPI.getPrice(hrid, 0, { quote: true })?.bid;
+        const bid = marketAPI.getPrice(hrid, 0, { standing: true })?.bid;
         return bid > 0 ? bid : null;
     };
     return { listed: sold((hrid) => realPrice(hrid, 'sell')), offered: sold(bestOffer) };

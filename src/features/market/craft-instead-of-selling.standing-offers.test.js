@@ -11,10 +11,41 @@ vi.mock('../../core/config.js', () => ({
         onSettingChange: () => () => {},
     },
 }));
+/** A charm that transmutes into the orb every time */
+const items = vi.hoisted(() => ({
+    '/items/orb': { sellPrice: 1 },
+    '/items/charm': {
+        sellPrice: 1,
+        alchemyDetail: {
+            transmuteSuccessRate: 1,
+            transmuteDropTable: [{ itemHrid: '/items/orb', dropRate: 1, minCount: 1, maxCount: 1 }],
+        },
+    },
+}));
+vi.mock('./alchemy-profit-calculator.js', () => ({
+    default: {
+        calculateCandidateResults: (type, itemHrid) =>
+            type === 'transmute'
+                ? [
+                      {
+                          itemHrid,
+                          actionsPerHour: 100,
+                          successRate: 1,
+                          requirementCosts: [{ itemHrid, count: 1 }],
+                          dropRevenues: [],
+                      },
+                  ]
+                : [],
+    },
+}));
+vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => ({ itemDetailMap: { '/items/orb': { sellPrice: 1 } } }),
-        getItemDetails: () => ({ sellPrice: 1 }),
+        getInitClientData: () => ({ itemDetailMap: items }),
+        getItemDetails: (hrid) => items[hrid] ?? null,
+        getActionDrinkSlots: () => [],
+        getInventory: () => [],
+        getEquipment: () => new Map(),
         getMarketItemValues: () => ({ version: 1, values: { '/items/orb': { 0: 100_000_000 } } }),
         getCurrentCharacterId: () => 1,
         on: () => {},
@@ -25,12 +56,14 @@ vi.mock('../../core/data-manager.js', () => ({
 const marketAPI = (await import('../../api/marketplace.js')).default;
 const values = await import('../../utils/market-values.js');
 const { buyerBacking } = await import('./craft-instead-of-selling.js');
+const { liveSellRoutes, clearInsteadCache } = await import('./alchemy-instead-of-buying.js');
 // The market API finds the band module on the page, as the built bundles hand it over
 globalThis.window = { Toolasha: { Utils: { marketValues: values } } };
 
 const ORB = '/items/orb';
 const board = (a, b) => {
-    marketAPI.marketData = { [ORB]: { 0: { a, b } } };
+    marketAPI.marketData = { [ORB]: { 0: { a, b } }, '/items/charm': { 0: { a: 1000, b: 900 } } };
+    clearInsteadCache();
 };
 
 beforeEach(() => {
@@ -65,5 +98,14 @@ describe.each(STATES)('%s', (name, arrange) => {
         arrange();
         board(105_000_000, 95_000_000);
         expect(buyerBacking(ORB)).toEqual({ backed: true, buyersPay: 95_000_000 });
+    });
+
+    test('the alchemy route reads the same offers', () => {
+        arrange();
+        board(110_000_000, 5_000_000);
+        const [route] = liveSellRoutes('/items/charm').routes;
+        expect(route).toMatchObject({ actionType: 'transmute', backed: false, buyersPay: off ? 5_000_000 : 0 });
+        board(105_000_000, 95_000_000);
+        expect(liveSellRoutes('/items/charm').routes[0]).toMatchObject({ backed: true, buyersPay: 95_000_000 });
     });
 });
