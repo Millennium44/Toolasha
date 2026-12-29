@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Hourly profit follows what the market trades
+
+With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.
+
 ### Orange and teal dots need real buyers
 
 If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
