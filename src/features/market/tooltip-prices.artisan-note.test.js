@@ -141,7 +141,13 @@ async function tooltipLines() {
         (div) => !div.children.length && div.textContent.startsWith('Profit: ')
     );
     const note = profit?.nextElementSibling ?? null;
-    return { data, profit: profit?.textContent ?? '', note: note?.textContent ?? '', element: note };
+    return {
+        data,
+        swing: artisanSwing(data),
+        profit: profit?.textContent ?? '',
+        note: note?.textContent ?? '',
+        element: note,
+    };
 }
 
 beforeEach(() => {
@@ -203,15 +209,17 @@ describe('no line', () => {
         liveCase();
         mocks.artisan = 0;
         mocks.books[OUT] = { ask: 2_100_000, bid: 2_000_000 };
-        const { data, note } = await tooltipLines();
+        const { data, note, swing } = await tooltipLines();
         expect(data.profitPerAction).toBeGreaterThan(0);
+        expect(swing).toBeNull();
         expect(note).toBe('');
     });
 
     test('the reduced count is whole', async () => {
         recipe([[STONE, 'Stone', 10, { ask: 100, bid: 90 }]], { count: 1, output: { ask: 1000, bid: 900 } });
         mocks.artisan = 0.1;
-        const { data, note } = await tooltipLines();
+        const { data, note, swing } = await tooltipLines();
+        expect(swing).toBeNull();
         expect(data.materialCosts[0].amount).toBeCloseTo(9, 9);
         expect(data.profitPerAction).toBeGreaterThan(0);
         expect(note).toBe('');
@@ -220,7 +228,8 @@ describe('no line', () => {
     test('a craft that loses on average', async () => {
         liveCase();
         mocks.books[OUT] = { ask: 1_700_000, bid: 1_600_000 };
-        const { profit, note } = await tooltipLines();
+        const { profit, note, swing } = await tooltipLines();
+        expect(swing).toBeNull();
         expect(profit).toContain('Profit: -');
         expect(note).toBe('');
     });
@@ -228,14 +237,17 @@ describe('no line', () => {
     test('a craft that gains even without the save', async () => {
         liveCase();
         mocks.books[OUT] = { ask: 2_200_000, bid: 2_100_000 };
-        expect((await tooltipLines()).note).toBe('');
+        const { note, swing } = await tooltipLines();
+        expect(swing).toBeNull();
+        expect(note).toBe('');
     });
 
     test('large counts of cheap materials', async () => {
         const inputs = Array.from({ length: 2 }, (_, i) => [`/items/log_${i}`, `Log ${i}`, 101, { ask: 100, bid: 90 }]);
         recipe(inputs, { count: 1, output: { ask: 18_720, bid: 18_000 } });
         mocks.artisan = 0.112;
-        const { data, note } = await tooltipLines();
+        const { data, note, swing } = await tooltipLines();
+        expect(swing).toBeNull();
         const noSave = data.materialCosts.reduce((left, row) => left - (Math.ceil(row.amount) - row.amount) * 100, 0);
         expect(data.profitPerAction).toBeGreaterThan(0);
         expect(data.profitPerAction + noSave).toBeLessThan(0);
@@ -243,22 +255,25 @@ describe('no line', () => {
     });
 
     test.each([
-        ['an unpriced output', () => delete mocks.books[OUT]],
+        ['an unpriced output', false, () => delete mocks.books[OUT]],
         [
             'an unpriced second input',
+            false,
             () => {
                 mocks.items['/items/dust'] = { name: 'Dust' };
                 mocks.actions['/actions/crafting/out'].inputItems.push({ itemHrid: '/items/dust', count: 1 });
             },
         ],
-        ['an unpriced tea', () => delete mocks.books[TEA]],
-        ['an estimated output', () => mocks.estimated.add(OUT)],
-        ['an estimated input', () => mocks.estimated.add(STONE)],
-        ['an estimated tea', () => mocks.estimated.add(TEA)],
-    ])('%s', async (_name, spoil) => {
+        ['an unpriced tea', false, () => delete mocks.books[TEA]],
+        ['an estimated output', true, () => mocks.estimated.add(OUT)],
+        ['an estimated input', false, () => mocks.estimated.add(STONE)],
+        ['an estimated tea', true, () => mocks.estimated.add(TEA)],
+    ])('%s', async (_name, stoppedByLine, spoil) => {
         liveCase();
         spoil();
-        expect((await tooltipLines()).note).toBe('');
+        const { note, swing } = await tooltipLines();
+        expect(swing !== null).toBe(stoppedByLine);
+        expect(note).toBe('');
     });
 
     test('an upgrade item is not something Artisan saves', async () => {
@@ -268,7 +283,8 @@ describe('no line', () => {
             upgrade: ['/items/sword', 'Sword', { ask: 1000, bid: 900 }],
         });
         mocks.artisan = 0.112;
-        const { data, note } = await tooltipLines();
+        const { data, note, swing } = await tooltipLines();
+        expect(swing).toBeNull();
         expect(data.materialCosts[0].isUpgradeItem).toBe(true);
         expect(note).toBe('');
     });
