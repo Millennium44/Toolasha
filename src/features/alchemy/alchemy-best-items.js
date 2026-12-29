@@ -100,14 +100,7 @@ import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel, KEEPLIST_NARROW_CSS } from './alchemy-best-items-keeplist.js';
 import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
-import {
-    BUYERS_TITLE,
-    buyersText,
-    linesBacking,
-    resaleLines,
-    resultBacking,
-    saleBuyers,
-} from '../../utils/alchemy-buyers.js';
+import { BUYERS_TITLE, buyersText, planBacking, saleBuyers } from '../../utils/alchemy-buyers.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -993,24 +986,7 @@ class AlchemyBestItems {
             if (buyers && !row.selfUse) {
                 const plan = row.retransmute;
                 const sells = plan ? retransmutePlanSells(row.profitData, plan) : null;
-                if (sells) {
-                    // The units are over the first attempts' hour and the extra attempts' time together
-                    const actions = row.profitData.actionsPerHour / (1 + plan.extraHours);
-                    const bulk = row.profitData.requirementCosts?.[0]?.count || 1;
-                    const lines = resaleLines(sells, 1, (itemHrid) => {
-                        const bonus = row.profitData.dropRevenues.find(
-                            (drop) => drop.itemHrid === itemHrid && (drop.isRare || drop.isEssence)
-                        );
-                        return {
-                            isRare: bonus?.isRare,
-                            // What the plan credits a copy with, a usual price where nobody lists it
-                            credited: bonus ? bonus.price : (buyers.creditOf(itemHrid) ?? 0),
-                        };
-                    });
-                    backing = linesBacking(lines, buyers, actions * bulk);
-                } else {
-                    backing = resultBacking(row.profitData, buyers);
-                }
+                backing = planBacking(row.profitData, plan, sells, buyers);
             }
             row.backed = backing.backed;
             row.buyersPay = backing.buyersPay;
