@@ -1,6 +1,13 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createSession, finalizeSession, recordFailure, recordSuccess } from './enhancement-session.js';
+import {
+    addMirrorCost,
+    addProtectionCost,
+    createSession,
+    finalizeSession,
+    recordFailure,
+    recordSuccess,
+} from './enhancement-session.js';
 
 const game = vi.hoisted(() => ({ sessions: {}, loaded: true, enabled: true, listeners: [] }));
 const ui = vi.hoisted(() => ({ openMerge: vi.fn(), showSession: vi.fn() }));
@@ -53,6 +60,9 @@ function addRun({ item = '/items/dragon_belt', name = 'Dragon Belt', from = 0, t
     game.sessions[session.id] = session;
     return session;
 }
+
+/** A run that used an input with no price */
+const markUnpriced = (session) => Object.assign(session, { hasUnpricedInput: true });
 
 /** The Enhancing page's tab strip, with the game's own two tabs */
 function enhancingPage() {
@@ -144,7 +154,9 @@ describe('the window', () => {
         addRun({ target: 5 });
         open();
         expect(itemNames()).toEqual(['Dragon Belt', 'Old Cape']);
-        expect(q('.mwi-enhancing-history-overall').textContent).toBe('Overall: 12 attempts where 30 were expected');
+        expect(q('.mwi-enhancing-history-overall').textContent).toBe(
+            'Overall, 3 finished runs: 12 attempts where 30 were expected'
+        );
         expect(all('.mwi-enhancing-history-run')).toHaveLength(0);
         itemRows()[0].click();
         expect(all('.mwi-enhancing-history-run')).toHaveLength(2);
@@ -187,7 +199,7 @@ describe('the window', () => {
         viewer.applyFilters();
         viewer.renderTable();
         expect(itemNames()).toEqual(['Old Cape']);
-        expect(q('.mwi-enhancing-history-overall').textContent).toMatch(/^Shown:/);
+        expect(q('.mwi-enhancing-history-overall').textContent).toMatch(/^Shown, 1 finished run:/);
         all('button')
             .find((button) => button.textContent === 'Clear All Filters')
             .click();
@@ -205,6 +217,49 @@ describe('the window', () => {
             .click();
         expect(ui.showSession).toHaveBeenCalledWith(live.id);
         expect(q('.mwi-enhancing-history-modal').style.display).toBe('none');
+    });
+
+    test('a run line says one attempt in the singular and leaves out zero protections', () => {
+        addRun({ target: 5, to: 0 });
+        const mirrored = addRun({ target: 5, to: 0 });
+        addMirrorCost(mirrored, 5);
+        addProtectionCost(mirrored, '/items/mirror_of_protection', 10);
+        open();
+        itemRows()[0].click();
+        const [both, neither] = all('.mwi-enhancing-history-run').map((run) => run.firstChild.textContent);
+        expect(neither).toContain('1 attempt (10 expected)');
+        expect(neither).not.toContain('protection');
+        expect(both).toContain('1 protection · 1 mirror ·');
+    });
+
+    test('the unpriced line shows by item only while an open run has a *', () => {
+        addRun({});
+        markUnpriced(addRun({ item: '/items/gone_item', name: 'Old Cape' }));
+        open();
+        const note = () => q('.mwi-enhancing-history-unpriced').style.display;
+        expect(text()).toContain('Fewer attempts than expected is lucky.');
+        expect(note()).toBe('none');
+        const row = (hrid) => q(`.mwi-enhancing-history-item[data-item-hrid="${hrid}"]`);
+        row('/items/dragon_belt').click();
+        expect(note()).toBe('none');
+        row('/items/gone_item').click();
+        expect(note()).toBe('');
+        row('/items/gone_item').click();
+        expect(note()).toBe('none');
+    });
+
+    test('All runs explains a * only on a page that has one, and counts runs in the pager', () => {
+        markUnpriced(addRun({}));
+        addRun({});
+        open();
+        view('runs');
+        expect(q('.mwi-enhancing-history-unpriced')).not.toBeNull();
+        viewer.rowsPerPage = 1;
+        viewer.renderTable();
+        expect(q('.mwi-enhancing-history-unpriced')).toBeNull();
+        viewer.showAll = true;
+        viewer.renderTable();
+        expect(text()).toContain('Showing all 2 runs');
     });
 
     test('split runs offer the merge in the tracker', () => {

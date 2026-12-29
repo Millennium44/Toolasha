@@ -59,7 +59,7 @@ export function percentileLuck(spread, attempts) {
         return { word: 'lucky', sentence: `Lucky: ${formatTailPercent(more)} of runs take longer` };
     }
     if (middle <= TYPICAL_LOW) {
-        return { word: 'unlucky', sentence: `Unlucky: ${formatTailPercent(asMany)} take this long` };
+        return { word: 'unlucky', sentence: `Unlucky: ${formatTailPercent(asMany)} of runs take this many or more` };
     }
     return { word: 'typical', sentence: `Typical: ${formatTailPercent(more)} of runs take longer` };
 }
@@ -102,6 +102,23 @@ function forecastOf(session) {
     return { expected, spread, typedStats, why: spread ? '' : 'Recorded before the spread of outcomes was stored.' };
 }
 
+/**
+ * A count with its noun, singular for one.
+ * @param {number} value
+ * @param {string} noun
+ * @returns {string} `1 attempt`, `13,197 attempts`
+ */
+export function counted(value, noun) {
+    const whole = Math.round(value);
+    return `${whole.toLocaleString('en-US')} ${noun}${whole === 1 ? '' : 's'}`;
+}
+
+/** @returns {string} `4 attempts where 3 were expected` */
+export function attemptsAgainst(attempts, expected) {
+    const whole = Math.round(expected);
+    return `${counted(attempts, 'attempt')} where ${whole.toLocaleString('en-US')} ${whole === 1 ? 'was' : 'were'} expected`;
+}
+
 /** `0.82x`, with more places for a tiny figure */
 export function formatFactor(factor) {
     return `${factor.toFixed(factor < 0.01 ? 3 : 2)}x`;
@@ -127,12 +144,14 @@ export function buildRun(session) {
     const ratio = (note) => ({
         text: formatFactor(factor),
         word: null,
-        title: `${attempts} attempts where ${Math.round(forecast.expected)} were expected. ${note}`,
+        title: `${attemptsAgainst(attempts, forecast.expected)}. ${note}`,
     });
     const nothing = (note) => ({ text: '—', word: null, title: note });
     let luck;
     if (blocker === 'running') {
         luck = { text: 'running', word: null, title: 'Still running: no luck reading until it ends.' };
+    } else if (blocker === 'stopped') {
+        luck = nothing('Stopped before the target, so its luck cannot be judged.');
     } else if (blocker === 'noAttempts') {
         luck = nothing('No attempt was scored.');
     } else if (blocker === 'gap') {
@@ -142,16 +161,14 @@ export function buildRun(session) {
     } else if (factor === null || attempts <= 0) {
         luck = nothing(forecast.why || 'No attempt was scored.');
     } else if (forecast.typedStats) {
-        luck = ratio('The forecast used typed-in stats, so this is not a luck reading.');
-    } else if (blocker === 'stopped') {
-        luck = ratio('Stopped before the target: this is against the whole climb, so it is not a luck reading.');
+        luck = nothing('The forecast used typed-in stats, so its luck cannot be judged.');
     } else {
         const reading = forecast.spread && percentileLuck(forecast.spread, attempts);
         luck = reading
             ? {
                   text: reading.sentence,
                   word: reading.word,
-                  title: `${attempts} attempts where ${Math.round(forecast.expected)} were expected (${formatFactor(factor)}).`,
+                  title: `${attemptsAgainst(attempts, forecast.expected)} (${formatFactor(factor)}).`,
               }
             : ratio(forecast.why);
     }
@@ -218,7 +235,7 @@ export function summarizeRuns(runs) {
               }
             : null;
         const reading = spread && percentileLuck(spread, attempts);
-        const figures = `${attempts.toLocaleString('en-US')} attempts where ${Math.round(expected).toLocaleString('en-US')} were expected (${formatFactor(factor)}).`;
+        const figures = `${attemptsAgainst(attempts, expected)} (${formatFactor(factor)}).`;
         luck = reading
             ? { text: reading.word, word: reading.word, title: `${reading.sentence}. ${figures}` }
             : {

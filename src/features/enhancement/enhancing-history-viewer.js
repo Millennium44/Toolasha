@@ -43,7 +43,14 @@ import {
 import enhancementTracker from './enhancement-tracker.js';
 import enhancementUI from './enhancement-ui.js';
 import { sessionsLoaded } from './enhancement-storage.js';
-import { buildRun, describeCounted, groupRunsByItem, summarizeRuns } from './enhancing-history-data.js';
+import {
+    attemptsAgainst,
+    buildRun,
+    counted,
+    describeCounted,
+    groupRunsByItem,
+    summarizeRuns,
+} from './enhancing-history-data.js';
 
 const TAB_ATTRIBUTE = 'data-mwi-enhancing-history-tab';
 const PANEL_SELECTOR = '[class*="EnhancingPanel_enhancingPanel"]';
@@ -98,6 +105,15 @@ const endedText = (run) => (run.ended === 'reached' ? `reached +${run.level}` : 
 
 const costText = (run) => formatKMB(run.cost, 1) + (run.unpriced ? '*' : '');
 
+/** The line explaining the `*` of {@link costText}, shown only while one is on screen */
+function createUnpricedNote() {
+    const note = document.createElement('div');
+    note.className = 'mwi-enhancing-history-unpriced';
+    note.textContent = '*: an input had no price, so cost leaves it out';
+    note.style.cssText = `color: #888; font-size: ${HISTORY_TYPE_SCALE.note}; margin-top: 6px; contain: inline-size;`;
+    return note;
+}
+
 function luckColor(word) {
     if (word === 'lucky') return config.COLOR_PROFIT;
     if (word === 'unlucky') return config.COLOR_LOSS;
@@ -129,6 +145,7 @@ class EnhancingHistoryViewer {
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
+        this.paginationNoun = 'runs';
         this.itemNameCache = new Map();
         this.itemsSpriteUrl = null;
         this.cachedDateRange = null;
@@ -376,7 +393,7 @@ class EnhancingHistoryViewer {
         const lead = this.hasAnyFilter() ? 'Shown' : 'Overall';
         overall.textContent =
             summary.counted > 0
-                ? `${lead}: ${count(summary.attempts)} attempts where ${count(summary.expected)} were expected`
+                ? `${lead}, ${counted(summary.counted, 'finished run')}: ${attemptsAgainst(summary.attempts, summary.expected)}`
                 : `${lead}: no finished run to compare yet`;
         overall.title = [describeCounted(summary), summary.counted > 0 ? summary.luck.title : '']
             .filter(Boolean)
@@ -451,17 +468,27 @@ class EnhancingHistoryViewer {
         }).sort((a, b) => this.getItemName(a.inputItemHrid).localeCompare(this.getItemName(b.inputItemHrid)));
         const host = document.createElement('div');
         container.appendChild(host);
+        const unpriced = createUnpricedNote();
+        // Run lines, and so their `*`, are on screen only under an open item
+        const showUnpriced = () => {
+            const shown = groups.some(
+                (group) => this.openItems.has(group.inputItemHrid) && group.runs.some((run) => run.unpriced)
+            );
+            unpriced.style.display = shown ? '' : 'none';
+        };
         renderTotalsSection(host, {
             heading: 'By Item',
             columns: ITEM_COLUMNS,
-            rows: groups.map((group, index) => this.buildItemRow(group, index)),
+            rows: groups.map((group, index) => this.buildItemRow(group, index, showUnpriced)),
             sort: this.itemSort,
-            legendParts: ['Fewer attempts than expected is lucky', '*: an input had no price, so cost leaves it out'],
+            legendParts: ['Fewer attempts than expected is lucky.'],
         });
+        host.appendChild(unpriced);
+        showUnpriced();
     }
 
     /** One item's line, with the row of its runs hung under it */
-    buildItemRow(group, index) {
+    buildItemRow(group, index, onFold) {
         const hrid = group.inputItemHrid;
         const { summary } = group;
         const row = document.createElement('tr');
@@ -489,7 +516,7 @@ class EnhancingHistoryViewer {
         );
         row.appendChild(
             createTotalsCell(summary.counted ? `${count(summary.attempts)} / ${count(summary.expected)}` : '—', {
-                title: `${describeCounted(summary)}\n${count(group.attempts)} attempts in all.`,
+                title: `${describeCounted(summary)}\n${counted(group.attempts, 'attempt')} in all.`,
                 sort: summary.counted ? summary.attempts / summary.expected : null,
             })
         );
@@ -525,6 +552,7 @@ class EnhancingHistoryViewer {
             if (this.openItems.has(hrid)) this.openItems.delete(hrid);
             else this.openItems.add(hrid);
             draw();
+            onFold();
         });
         draw();
         return row;
@@ -565,10 +593,10 @@ class EnhancingHistoryViewer {
                 climb(run),
                 endedText(run),
                 formatDateTime(new Date(run.lastTime), { includeSeconds: false }),
-                `${count(run.totalAttempts)} attempts${run.expected ? ` (${count(run.expected)} expected)` : ''}`,
+                `${counted(run.totalAttempts, 'attempt')}${run.expected ? ` (${count(run.expected)} expected)` : ''}`,
                 timeReadable(run.duration),
-                `${count(run.protections)} protections`,
-                ...(run.mirrors ? [`${count(run.mirrors)} mirrors`] : []),
+                ...(run.protections ? [counted(run.protections, 'protection')] : []),
+                ...(run.mirrors ? [counted(run.mirrors, 'mirror')] : []),
                 `${costText(run)}${run.expectedCost === null ? '' : ` (${formatKMB(run.expectedCost, 1)} expected)`}`,
             ];
             head.textContent = facts.join(' · ');
@@ -618,6 +646,7 @@ class EnhancingHistoryViewer {
         page.forEach((run, index) => tbody.appendChild(this.buildRunRow(run, index)));
         table.append(thead, tbody);
         container.appendChild(table);
+        if (page.some((run) => run.unpriced)) container.appendChild(createUnpricedNote());
     }
 
     buildRunHeader({ key, label, sortable, filterable }) {

@@ -552,7 +552,7 @@ export function renderHistoryPagination(viewer, pagination) {
         rightSide.appendChild(nextBtn);
     } else {
         const info = document.createElement('span');
-        info.textContent = `Showing all ${viewer.filteredSessions.length} sessions`;
+        info.textContent = `Showing all ${viewer.filteredSessions.length} ${viewer.paginationNoun || 'sessions'}`;
         rightSide.appendChild(info);
     }
 

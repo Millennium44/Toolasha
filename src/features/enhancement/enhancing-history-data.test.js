@@ -64,7 +64,7 @@ describe('the luck of one finished run', () => {
     test('a long run is unlucky by the share that take this long', () => {
         const built = buildRun(run({ fails: 30 }));
         expect(built.luck.word).toBe('unlucky');
-        expect(built.luck.text).toMatch(/^Unlucky: \d+% take this long$/);
+        expect(built.luck.text).toMatch(/^Unlucky: \d+% of runs take this many or more$/);
     });
 
     test('a run between the median and the mean is typical, not unlucky', () => {
@@ -78,12 +78,25 @@ describe('the luck of one finished run', () => {
         expect(reading.sentence).not.toContain('100%');
     });
 
-    test('a stopped run shows the ratio, gets no word and is left out of the sums', () => {
+    test('a stopped run gets a dash and is left out of the sums', () => {
         const built = buildRun(run({ target: 5, to: 2, fails: 3 }));
         expect(built.ended).toBe('stopped');
-        expect(built.luck).toMatchObject({ text: '0.50x', word: null });
-        expect(built.luck.title).toContain('Stopped before the target');
+        expect(built.luck).toMatchObject({ text: '—', word: null });
+        expect(built.luck.title).toBe('Stopped before the target, so its luck cannot be judged.');
         expect(built.counted).toBe(false);
+    });
+
+    test('a stopped run with mirrors or missed attempts says the same', () => {
+        const mirrored = run({ target: 5, to: 2 });
+        addMirrorCost(mirrored, 5);
+        const gapped = run({ target: 5, to: 2 });
+        addGapAttempts(gapped, 3);
+        for (const session of [mirrored, gapped]) {
+            expect(buildRun(session).luck).toMatchObject({
+                text: '—',
+                title: 'Stopped before the target, so its luck cannot be judged.',
+            });
+        }
     });
 
     test('a run from an older version has a ratio and no percentile', () => {
@@ -100,7 +113,7 @@ describe('the luck of one finished run', () => {
         expect(built.leftOut).toBe('noForecast');
     });
 
-    test('mirrors, a gap and typed-in stats give no percentile, and protections of two kinds stay counted', () => {
+    test('mirrors, a gap and typed-in stats give no reading, and protections of two kinds stay counted', () => {
         const mirrored = run({});
         addMirrorCost(mirrored, 5);
         expect(buildRun(mirrored)).toMatchObject({ leftOut: 'mirror', luck: { text: '—' } });
@@ -110,7 +123,7 @@ describe('the luck of one finished run', () => {
         expect(buildRun(gapped)).toMatchObject({ leftOut: 'gap', luck: { text: '—' } });
 
         const typed = run({ predictions: forecast(10, { benchEdited: true }) });
-        expect(buildRun(typed)).toMatchObject({ leftOut: 'typedStats', luck: { text: '0.20x', word: null } });
+        expect(buildRun(typed)).toMatchObject({ leftOut: 'typedStats', luck: { text: '—', word: null } });
 
         const mixed = run({});
         addProtectionCost(mixed, '/items/mirror_of_protection', 10);
