@@ -1232,6 +1232,19 @@ function floorsToCome(floor, share, left) {
 }
 
 /**
+ * How many more floors a run lasts on what is left when a shroud may do for a torch: until the shrouds the usual route
+ * cannot do without are gone, or the two together, or the torches nothing else will do for
+ * @param {number} floor
+ * @param {number} share
+ * @param {{torches: number, shrouds: number}} left - Below zero for a route that does not fit
+ */
+function runLasts(floor, share, left) {
+    if (left.torches < 0 || left.shrouds < 0) return 0;
+    const lasts = floorsToCome(floor, share, left);
+    return Math.min(lasts.shrouds, lasts.either, left.torches / TORCHES_KEPT);
+}
+
+/**
  * Whether torches are what the run will end for: on the usual route they last under `SHORT_FLOORS_AHEAD` more floors, and
  * the shrouds a whole floor longer. When the shrouds go first, one spent for a torch costs a floor, so nothing changes then.
  * Short as well when this is the last floor anyway, as what is left pays for no other: then a chest is worth all of it.
@@ -1323,9 +1336,11 @@ function computeShortPath(tiles, cols, supplies, options) {
     if (!reaches(routesTo) || chestSets.some(beyond)) {
         const within = { rooms: torchesHeld + shroudsHeld, shrouds: shroudsHeld, torches: torchesHeld };
         const all = supplyRoutes({ ...search, within });
-        // Given up on a floor too hard to search: the usual planner, never the part that was found
-        if (!all) return null;
-        routesTo = all;
+        // Given up on a floor too hard to search. The fewest rooms were searched in full, so they do where they reach the
+        // exit: going back to the usual route half way would undo what was spent. Otherwise the usual planner, never the
+        // part that was found
+        if (all) routesTo = all;
+        else if (!reaches(routesTo)) return null;
     }
 
     /** The way out inside a route: of its rooms, the fewest that cost anything */
@@ -1466,6 +1481,9 @@ function computeShortPath(tiles, cols, supplies, options) {
     };
 }
 
+/** Whether a room in the game's queue will take a torch: one that needs a shroud is not entered, and a cleared one is free */
+const takesTorch = (tile) => !!tile && !tile.cleared && !tile.isEntrance && !tile.needsShroud;
+
 /**
  * The rooms of a plan to shroud, the others being entered.
  * @param {Object} path - What `computeLabyrinthPathWithin` returned
@@ -1487,8 +1505,10 @@ export function plannedShrouds(path, tiles) {
  *
  * In a run (`supplies.floor` given, both counts known) torches that are short (`torchesAreShort`) change what is worth
  * the most, unless the shrouds held may fail on this floor (`shroudsHold`): see `computeShortPath`. Its plan says which rooms to shroud in `shrouded`, whatever their clear chance, and
- * has `budget.short`. The caller hands `stayShort` back for the rest of the floor, so that using a shroud on the way
- * cannot make the torches look plentiful and swap the route half way.
+ * has `budget.short`. It is used only where what it leaves lasts the run as long as what the usual route would leave
+ * (`runLasts`): a short way through rooms that need a shroud is no gain when the shrouds are missed two floors on. The
+ * caller hands `stayShort` back for the rest of the floor, so that using a shroud on the way cannot make the torches look
+ * plentiful and swap the route half way.
  *
  * Otherwise only a route over budget is re-planned:
  *
@@ -1531,13 +1551,24 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) 
     const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
     const inRun = Number.isInteger(supplies.floor) && torches !== null && shrouds !== null;
     if (inRun && (shrouds === 0 || shroudsHold(supplies.shroudTier, supplies.floor))) {
-        const left = torches - (path.torches - paidOn);
+        const queued = supplies.queued ?? [];
+        // Rooms queued off the route are entered all the same
+        const elsewhere = queued.filter((i) => i !== paid && !path.route.has(i) && takesTorch(tiles[i])).length;
+        const left = torches - (path.torches - paidOn) - elsewhere;
         const after = { torches: left, shrouds: shrouds - path.shrouds };
         if (supplies.stayShort || left < 0 || torchesAreShort(supplies.floor, tiles, after)) {
-            const held = { torches, shrouds, paid, queued: supplies.queued ?? [], floor: supplies.floor };
+            const held = { torches, shrouds, paid, queued, floor: supplies.floor };
             const short = computeShortPath(tiles, cols, held, options);
+            const lasts = (rest) => runLasts(supplies.floor, shroudShare(tiles), rest);
+            // Less than a floor's worth left by the usual route is worth nothing: this one is the last either way
+            const endsSooner = () => {
+                const { torches: spent, budget } = short;
+                const rest = { torches: torches - spent - budget.queuedElsewhere, shrouds: shrouds - short.shrouds };
+                const usually = lasts(after);
+                return !supplies.stayShort && !budget.exitOutOfReach && usually >= 1 && lasts(rest) < usually;
+            };
             // Without a way out for want of shrouds the usual route stays: see `shroudsShort` below
-            if (short && !(short.budget.exitOutOfReach && path.shrouds > shrouds)) {
+            if (short && !(short.budget.exitOutOfReach && path.shrouds > shrouds) && !endsSooner()) {
                 short.torchBill = short.torches;
                 // With `chests: 'none'` those the usual way out happens to pass are no loss
                 const wanted = options.chests === 'none' ? 0 : path.chests.size;

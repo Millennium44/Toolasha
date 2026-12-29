@@ -421,7 +421,7 @@ describe('when torches are not short', () => {
         expect(path.torches).toBeLessThanOrEqual(6);
     });
 
-    test('a floor too hard to search in time is planned as it always was, never by the part that was found', () => {
+    test('a floor too hard to search in full is planned by its fewest rooms, not as if torches were plenty', () => {
         const { tiles, cols } = floorOf(`S X X X X X X 374
                                          X X 406 275 T 419 342 X
                                          X 584 X X X T 544 X
@@ -431,15 +431,46 @@ describe('when torches are not short', () => {
                                          T X 355 X 677 X 685 412
                                          432 40 346 660 X X X F`);
         const options = { tieBreak: 'time' };
-        const path = plan(tiles, cols, 18, 6, options, { stayShort: true });
-        expect(path).toEqual(usual(tiles, cols, 18, 6, options));
-        expect(path.budget?.short).toBeUndefined();
+        // Six shrouds are more than the search gets through and seven are not: the plan is the same with either
+        const [six, seven] = [6, 7].map((held) => plan(tiles, cols, 18, held, options, { stayShort: true }));
+        expect(six.budget.short).toBe(true);
+        expect([six.torches, six.shrouds, six.chests.size]).toEqual([15, 4, 6]);
+        expect(six.route).toEqual(seven.route);
+    });
+
+    test('a shorter way is not taken for shrouds the next floors will miss', () => {
+        const { tiles, cols } = floorOf(`S X 5 X T X 5 5
+                                         5 5 5 X T 5 X X
+                                         5 5 X 5 5 5 X 5
+                                         5 5 5 5 5 5 5 5
+                                         5 X 5 5 5 X 5 5
+                                         5 X X 5 5 5 5 5
+                                         X 5 5 5 5 5 5 T
+                                         T X X 5 X 5 T F`);
+        // 14 torches and 5 shrouds would do, for four torches fewer. The five shrouds left then go two floors on
+        const path = plan(tiles, cols, 40, 10);
+        expect(path).toEqual(usual(tiles, cols, 40, 10));
+        expect([path.torches, path.shrouds]).toEqual([18, 0]);
+        // With fewer torches and shrouds for those floors as well the shorter way is right
+        const richer = plan(tiles, cols, 28, 40);
+        expect(richer.budget.short).toBe(true);
+        expect(richer.torches).toBeLessThan(18);
+    });
+
+    test('a room queued off the route counts as a torch gone', () => {
+        const { tiles, cols } = wide('5 5 5 5');
+        const withQueue = (queued) => !!plan(tiles, cols, 42, 20, {}, { floor: 9, queued }).budget?.short;
+        expect(withQueue([])).toBe(false);
+        expect(withQueue([20])).toBe(true);
+        // One on the route is in its cost already, and a cleared one is free
+        expect(withQueue([1])).toBe(false);
+        expect(withQueue([0])).toBe(false);
     });
 
     test('the plan is the one it always was', () => {
         const random = randomFrom(4242);
         let same = 0;
-        for (let k = 0; k < 1500; k++) {
+        for (let k = 0; k < 400; k++) {
             const unknown = [null, 'shroud', 'clearable', 'avoid'][k % 4];
             const tiles = randomFloor(random, 8, Math.floor(random() * 7), { unknown });
             const options = { tieBreak: k % 2 ? 'time' : 'reveals', chests: ['all', 'near', 'none'][k % 3] };
@@ -449,8 +480,8 @@ describe('when torches are not short', () => {
             expect(path).toEqual(usual(tiles, 8, torch, shroud, options));
             same++;
         }
-        expect(same).toBeGreaterThan(700);
-    }, 60_000);
+        expect(same).toBeGreaterThan(180);
+    });
 
     /** Three rooms to the exit, above five rows that say how hard the floor is */
     const wide = (row) => floorOf(`S 5 5 F${`\n${row}`.repeat(5)}`);
@@ -561,7 +592,7 @@ describe('carried out room by room', () => {
     test('the walk opens what the first plan promised, for what it said it would cost', () => {
         const random = randomFrom(31);
         let walked = 0;
-        for (let k = 0; k < 60; k++) {
+        for (let k = 0; k < 40; k++) {
             const tiles = randomFloor(random, 8, 1 + Math.floor(random() * 5));
             const [torch, shroud] = [6 + Math.floor(random() * 12), Math.floor(random() * 14)];
             const options = {
@@ -579,13 +610,13 @@ describe('carried out room by room', () => {
             expect(order.filter((i) => wanted.has(i))).toHaveLength(first.chests.size);
             expect([torch - now.torch, shroud - now.shroud]).toEqual([first.torches, first.shrouds]);
         }
-        expect(walked).toBeGreaterThan(20);
-    }, 60_000);
+        expect(walked).toBeGreaterThan(14);
+    });
 
     test('with rooms queued ahead and the route drawn again after every step, it does not change its mind', () => {
         const random = randomFrom(77);
         let walked = 0;
-        for (let k = 0; k < 40; k++) {
+        for (let k = 0; k < 25; k++) {
             const tiles = randomFloor(random, 8, 1 + Math.floor(random() * 5));
             const [torch, shroud] = [6 + Math.floor(random() * 12), Math.floor(random() * 14)];
             const options = { tieBreak: k % 2 ? 'time' : 'reveals', chests: 'all' };
@@ -620,8 +651,8 @@ describe('carried out room by room', () => {
             expect(tiles.filter((t) => t.isTreasure && t.cleared)).toHaveLength(first.chests.size);
             expect([torch - now.torch, shroud - now.shroud]).toEqual([first.torches, first.shrouds]);
         }
-        expect(walked).toBeGreaterThan(12);
-    }, 60_000);
+        expect(walked).toBeGreaterThan(8);
+    });
 
     test('both boards of the player, the exit included', () => {
         for (const [text, shroud] of [

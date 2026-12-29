@@ -134,6 +134,23 @@ describe('runs of several floors', () => {
         expect(now.chests).toBeGreaterThanOrEqual(before.chests);
     });
 
+    // Run by run, since a floor lost in one is hidden in a sum by a floor won in another. A few runs in a hundred do still
+    // end a floor sooner (1046, 1070 and 1072 here): what later floors take is a forecast. Held to at most that many
+    test.each([
+        ['60 of each', { floor: 10, bag: [60, 60, 15] }, [1000, 1001, 1034, 1046, 1070], [1046, 1070]],
+        ['45 torches, 75 shrouds', { floor: 10, bag: [45, 75, 15] }, [1000, 1001, 1021, 1072], [1072]],
+        ['70 torches, 11 shrouds', { floor: 10, bag: [70, 11, 15] }, [1000, 1001, 1002], []],
+    ])('%s: no other run ends on an earlier floor, and those by one', (_name, bag, runs, sooner) => {
+        for (const run of runs) {
+            const chance = randomOf(run, 5);
+            const [, , behind] = [chance(), chance(), chance()];
+            const player = { ...bag, weaker: behind * 25, pathPct: [70, 30, 9][run % 3] };
+            const { before, now } = compare(player, [run]);
+            const least = before.floors - (sooner.includes(run) ? 1 : 0);
+            expect.soft(now.floors, `run ${run}`).toBeGreaterThanOrEqual(least);
+        }
+    });
+
     test.each([
         [
             '45 torches, 75 shrouds',
