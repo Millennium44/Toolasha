@@ -907,8 +907,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Adds a "Craft & Enhance" button to the cheesesmithing, crafting and tailoring pages. Opens a ' +
-                    'window ranking gear made from dungeon drops or token shop items by profit an hour, at the best ' +
-                    'enhancement level you tick. Its second table rates enhancing gear and decomposing it. ' +
+                    'window ranking gear made from dungeon drops, token shop items or labyrinth materials, at the ' +
+                    'best enhancement level you tick. Its second table rates enhancing gear and decomposing it. ' +
                     'Hidden for Iron Cow.',
             },
             actions_craftEnhance_targetLevel: {

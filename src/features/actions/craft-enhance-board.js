@@ -189,9 +189,9 @@ const BUTTON_SKILLS = PRODUCTION_SKILLS.filter((skill) =>
 
 /** What each owned-drops mode means, for the status line */
 const OWNED_NOTES = {
-    market: 'Dungeon inputs you hold are valued at what they would sell for after tax; the rest are bought at their buy price.',
-    buy: 'Dungeon inputs are valued at their buy price, untaxed (you buy them all; what you hold is ignored); a token-shop item takes the cheaper of that and its token value.',
-    sunk: 'Dungeon inputs you hold are counted at 0 (already owned, sunk); the rest are bought at their buy price.',
+    market: 'Dungeon and labyrinth inputs you hold are valued at what they would sell for after tax; the rest are bought at their buy price.',
+    buy: 'Dungeon and labyrinth inputs are valued at their buy price, untaxed (you buy them all; what you hold is ignored); a token-shop item takes the cheaper of that and its token value.',
+    sunk: 'Dungeon and labyrinth inputs you hold are counted at 0 (already owned, sunk); the rest are bought at their buy price.',
 };
 
 /**
@@ -318,7 +318,7 @@ class CraftEnhanceBoard {
         // The button lives only on three skill pages; the palette reaches the window from anywhere
         registerCommand({
             name: COMMAND_NAME,
-            hint: 'Gear from dungeon drops and token-shop items, crafted, enhanced and sold',
+            hint: 'Gear from dungeon drops, token-shop items and labyrinth materials, enhanced and sold',
             run: () => this.open('craft'),
         });
         registerCommand({
@@ -377,7 +377,9 @@ class CraftEnhanceBoard {
         button.type = 'button';
         button.className = OPEN_BUTTON_CLASS;
         button.textContent = 'Craft & Enhance';
-        button.title = 'Gear made from dungeon drops or token-shop items, enhanced and sold: ranked by profit and XP';
+        button.title =
+            'Gear made from dungeon drops, token-shop items or labyrinth materials, enhanced and sold: ranked by ' +
+            'profit and XP';
         button.style.cssText = `
             padding: 8px 12px;
             font-size: 14px;
@@ -880,7 +882,7 @@ class CraftEnhanceBoard {
         const dungeon = selectField(
             [['', 'All dungeons'], ...[...dungeons].sort().map((name) => [name, name])],
             this.dungeon || '',
-            'Dungeon an input comes from: a drop, or a shop item bought with its token',
+            'Where an input comes from: a dungeon (a drop, or its token shop) or the labyrinth shop',
             (value) => {
                 this.dungeon = value || null;
                 render();
@@ -1253,7 +1255,7 @@ class CraftEnhanceBoard {
                 ? 'Costing recipes…'
                 : this.rows?.length
                   ? 'No recipes match'
-                  : 'No recipe of yours takes a dungeon drop or token-shop item and makes gear that can be enhanced';
+                  : 'No recipe of yours takes a dungeon or labyrinth input and makes gear that can be enhanced';
             wrap.appendChild(empty);
         } else if (arranged.length) {
             const shown = arranged.slice(0, MAX_ROWS);

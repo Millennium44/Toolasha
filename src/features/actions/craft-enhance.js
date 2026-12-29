@@ -100,7 +100,8 @@ function dungeonIndexFor(gameData) {
 }
 
 /**
- * The recipes the window rates: gear that can be enhanced and sold, with a dungeon input among its direct inputs.
+ * The recipes the window rates: gear that can be enhanced and sold, with a dungeon input or a labyrinth material
+ * among its direct inputs.
  * @param {Object} gameData - The game's `initClientData`
  * @param {{drops: Map, tokenShop: Map}} index - From {@link dungeonIndexFor}
  * @returns {Array<Object>}

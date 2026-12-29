@@ -9,6 +9,11 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import config from '../../core/config.js';
 import {
+    EXPLORERS_WATCH_REFINED_ACTION,
+    LABYRINTH_SHOP,
+    PATHFINDER_BOOTS_ACTION,
+} from '../../__fixtures__/wire/labyrinth-craft-inputs.js';
+import {
     OWNED_MODES,
     arrangeCraftEnhanceRows,
     buildCraftEnhanceRow,
@@ -216,6 +221,48 @@ describe('the index on real test-server data', () => {
         expect(recipeDungeons(GRIFFIN_TUNIC_ACTION, real)).toEqual(['Chimerical Den']);
         expect(recipeDungeons(MANTICORE_SHIELD_ACTION, real)).toEqual(['Chimerical Den']);
         expect(tokenDungeon('/items/holy_cheese', real)).toBeNull();
+    });
+});
+
+describe('labyrinth materials', () => {
+    const data = {
+        ...DUNGEON_CRAFT_GAME_DATA,
+        labyrinthShopItemDetailMap: LABYRINTH_SHOP,
+        itemDetailMap: { '/items/chance_cape': { equipmentDetail: { type: '/equipment_types/back' } } },
+    };
+    const index = buildDungeonInputIndex(data);
+
+    test('a Lodestone recipe qualifies, though its action category is by slot, and is tagged Labyrinth', () => {
+        expect(hasDungeonInput(PATHFINDER_BOOTS_ACTION, index)).toBe(true);
+        expect(recipeDungeons(PATHFINDER_BOOTS_ACTION, index)).toEqual(['Labyrinth']);
+        expect(dungeonInputKind('/items/pathfinder_lodestone', index)).toEqual({ drop: true, token: false });
+    });
+
+    test('a star recipe qualifies through its Refinement Shards', () => {
+        expect(hasDungeonInput(EXPLORERS_WATCH_REFINED_ACTION, index)).toBe(true);
+        expect(recipeDungeons(EXPLORERS_WATCH_REFINED_ACTION, index)).toEqual(['Labyrinth']);
+    });
+
+    test('equipment the shop sells is not a material', () => {
+        const capes = buildDungeonInputIndex({
+            ...data,
+            labyrinthShopItemDetailMap: { x: { itemHrid: '/items/chance_cape' } },
+        });
+        expect(capes.drops.has('/items/chance_cape')).toBe(false);
+    });
+
+    test('a held Lodestone counts at its sale and one with no price is unpriced, never 0', () => {
+        const materials = [{ itemHrid: '/items/pathfinder_lodestone', amount: 1, askPrice: 0, missingPrice: true }];
+        const args = { materials, index, ownedMode: 'market', valueToken: () => null, craftsPerHour: 10 };
+        const none = priceCraftMaterials({ ...args, valueDrop: () => null });
+        expect(none.unpriced.map((entry) => entry.itemHrid)).toEqual(['/items/pathfinder_lodestone']);
+        const held = priceCraftMaterials({
+            ...args,
+            heldPool: new Map([['/items/pathfinder_lodestone:0', 100]]),
+            valueDrop: () => 500,
+        });
+        expect(held.unpriced).toEqual([]);
+        expect(held.costPerAction).toBeCloseTo(500, 6);
     });
 });
 

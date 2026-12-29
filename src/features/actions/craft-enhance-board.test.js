@@ -496,7 +496,7 @@ describe('the table', () => {
     test('an empty ranking says what qualifies', async () => {
         state.rows = [];
         await opened();
-        expect(text()).toContain('takes a dungeon drop or token-shop item');
+        expect(text()).toContain('takes a dungeon or labyrinth input');
     });
 
     test('opening a row keeps the window open; the recipe has its own button', async () => {
