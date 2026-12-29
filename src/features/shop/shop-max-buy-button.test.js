@@ -80,7 +80,7 @@ function modal({ cap = Infinity } = {}) {
 }
 
 const flush = async () => {
-    for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(800);
 };
 
 describe('shop Max buy button', () => {
@@ -88,6 +88,7 @@ describe('shop Max buy button', () => {
         state.settings.shop_maxBuyButton = true;
         state.handlers.length = 0;
         state.owned = 0;
+        vi.useFakeTimers();
         vi.stubGlobal('requestAnimationFrame', (cb) => setTimeout(cb, 0));
     });
 
@@ -95,6 +96,7 @@ describe('shop Max buy button', () => {
         shopMaxBuyButton.disable();
         document.body.innerHTML = '';
         vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
 
     test('the setting defaults on', () => {
