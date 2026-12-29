@@ -27,6 +27,13 @@ import {
 } from './alchemy-hour-bound.js';
 import { otherCatalysts } from '../../utils/alchemy-buys.js';
 import {
+    alchemyUsualNote,
+    characterGuard,
+    craftUsualNote,
+    retransmuteUsualNote,
+    sellRouteUsualNote,
+} from './usual-price-note.js';
+import {
     capProfitRateCached,
     liquidityCapEnabled,
     liquidityMarkerHtml,
@@ -1814,12 +1821,20 @@ class TooltipPrices {
                 '',
                 SELLING_SECTION_CLASS
             );
+            const sameCharacter = characterGuard();
             div.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser, itemHrid);
             tooltipText.appendChild(div);
             const figures = routes.map((route) => ({ result: route.result }));
             this.warmVolumes(tooltipElement, div, volumeItemsOf(figures), () => {
                 const drawn = document.createElement('div');
-                drawn.innerHTML = this.buildInsteadOfSellingHTML(sellValue, routes, divided, bestLoser, itemHrid);
+                drawn.innerHTML = this.buildInsteadOfSellingHTML(
+                    sellValue,
+                    routes,
+                    divided,
+                    bestLoser,
+                    itemHrid,
+                    sameCharacter
+                );
                 // Only the alchemy lines: the craft lines added since stay where they are
                 for (const line of drawn.querySelectorAll('[data-selling-action]')) {
                     div.querySelector(`[data-selling-action="${line.dataset.sellingAction}"]`)?.replaceWith(line);
@@ -1837,9 +1852,17 @@ class TooltipPrices {
      * @param {boolean} [divided=true] - Draw the rule above the first line
      * @param {Object|null} [bestLoser] - With no winning route, the best action that lost to selling
      * @param {string|null} [itemHrid] - The item sold, whose copies beyond your own are charged at the buy price
+     * @param {() => boolean} [sameCharacter] - False once another character is loaded: no usual-price note then
      * @returns {string}
      */
-    buildInsteadOfSellingHTML(sellValue, routes, divided = true, bestLoser = null, itemHrid = null) {
+    buildInsteadOfSellingHTML(
+        sellValue,
+        routes,
+        divided = true,
+        bestLoser = null,
+        itemHrid = null,
+        sameCharacter = () => true
+    ) {
         if (!routes.length && !bestLoser) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
         let html =
@@ -1888,6 +1911,7 @@ class TooltipPrices {
             if (bounded?.buysCopies) parts.push(BOUGHT_COPIES_NOTE);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
             const label = shown.actionType.charAt(0).toUpperCase() + shown.actionType.slice(1);
+            const usual = shown.actionType === 'transmute' && sameCharacter() ? sellRouteUsualNote(shown) : '';
             if (shown.backed === false) {
                 // Gray and after the rest: the outputs sell far above what anyone offers for them
                 const buyers = shown.buyersPay > 0 ? `buyers pay ${formatKMB(shown.buyersPay, 2)}` : 'no buy offers';
@@ -1895,7 +1919,7 @@ class TooltipPrices {
                     `Buy offers for the outputs reach under ${MIN_BUYER_PERCENT}% of their value at your sell price. ` +
                     "Buyers pay: what one unit's outputs bring at the best buy offers, before tax.";
                 html += `<div data-selling-action="${shown.actionType}" style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover} · ${escapeAttribute(why)}">`;
-                html += `• ${label}: ${atLeast}+${formatKMB(shown.margin)}/unit at the asking price, ${buyers}</div>`;
+                html += `• ${label}: ${atLeast}+${formatKMB(shown.margin)}/unit at the asking price, ${buyers}${usual}</div>`;
                 continue;
             }
             html += `<div data-selling-action="${shown.actionType}" style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
@@ -1904,8 +1928,8 @@ class TooltipPrices {
                 `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
             // The hourly gain leads; without one the per-unit value leads
             html += hourly
-                ? `• ${label}: ${bold(totalPerHour ? `${totalPerHour}, ${hourly}` : hourly)}${held} (${figure} ${versus})${caveat}</div>`
-                : `• ${label}: ${bold(figure)} ${versus}${held}${caveat}</div>`;
+                ? `• ${label}: ${bold(totalPerHour ? `${totalPerHour}, ${hourly}` : hourly)}${held} (${figure} ${versus})${caveat}${usual}</div>`
+                : `• ${label}: ${bold(figure)} ${versus}${held}${caveat}${usual}</div>`;
         }
         if (!routes.length && bestLoser) {
             const atLeast = bestLoser.partlyUnpriced ? '≥' : '';
@@ -2369,7 +2393,8 @@ class TooltipPrices {
         isCollectionTooltip = false,
         simulated = [],
         heldBasis = null,
-        warm = true
+        warm = true,
+        sameCharacter = characterGuard()
     ) {
         const scrollMark = tileScrollMarker(simulated);
         const scrollTitle = tileScrollTitle(simulated);
@@ -2412,6 +2437,7 @@ class TooltipPrices {
                   ? config.COLOR_TOOLTIP_PROFIT
                   : config.COLOR_TOOLTIP_LOSS;
             html += `<div style="color: ${profitColor}; font-weight: bold;"${marksAttr}>Net: ${bound}${formatKMB(shown.profitPerHour)}/hr (${bound}${formatKMB(shown.profitPerDay)}/day)${marks}${shown.mark}</div>`;
+            if (sameCharacter()) html += craftUsualNote(profitData);
 
             // Show detailed breakdown if enabled
             if (showDetailed) {
@@ -2479,7 +2505,15 @@ class TooltipPrices {
             const next = profitDiv.nextSibling;
             profitDiv.remove();
             // Drawn once more in its old place, and not warmed again
-            this.injectProfitDisplay(tooltipElement, profitData, isCollectionTooltip, simulated, heldBasis, false);
+            this.injectProfitDisplay(
+                tooltipElement,
+                profitData,
+                isCollectionTooltip,
+                simulated,
+                heldBasis,
+                false,
+                sameCharacter
+            );
             const drawn = tooltipText.querySelector('.market-profit-injected');
             if (drawn && next) tooltipText.insertBefore(drawn, next);
         });
@@ -3346,6 +3380,7 @@ class TooltipPrices {
                 boundOf: (result) => boundResultHour(result),
             });
 
+        const sameCharacter = characterGuard();
         const render = () => {
             const picks = allProfits.map(onCatalysts);
             const bounds = new Map(picks.map((best) => [best.pick, best.bound]));
@@ -3470,6 +3505,8 @@ class TooltipPrices {
                     html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
                 }
 
+                if (sameCharacter()) html += alchemyUsualNote(profit);
+
                 const again = looped && profit.actionType === 'transmute' ? retried.bound : null;
                 // Two rows printing the same hourly figure say nothing the first does not
                 const sameText = again && hourText(again) === hourText(bound);
@@ -3506,6 +3543,7 @@ class TooltipPrices {
                     html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(looped.perAction)}/action)</span>`;
                     html += buyersBounded(toBuyers.retransmute, again);
                     html += '</div>';
+                    if (sameCharacter()) html += retransmuteUsualNote(looped);
                 }
             }
 

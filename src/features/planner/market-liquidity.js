@@ -60,7 +60,12 @@
 
 import config from '../../core/config.js';
 import { marketHistoryAPI as liveMarketHistoryAPI } from '../../utils/bundle-bridge.js';
-import { buildHistorySeries, hasVolumeReading, sourceId as sourceIdOf } from '../market/mooket/market-history-data.js';
+import {
+    buildHistorySeries,
+    hasVolumeReading,
+    sourceId as sourceIdOf,
+    usualTradedPrice,
+} from '../market/mooket/market-history-data.js';
 import { runPool } from '../../utils/async-pool.js';
 
 /**
@@ -197,6 +202,10 @@ async function measureDailyVolume(itemHrid, enhancementLevel, key, source) {
             const span = Math.min(LIQUIDITY_WINDOW_DAYS, Math.max(1, (last - first) / 86_400 + 1));
 
             answer = { itemHrid, unitsPerDay: traded / span, days: span, known: true };
+            // Read off the rows already in hand, never a request of its own. Mooket I's third line is a
+            // midpoint of the quotes rather than a price anyone paid, so it says nothing of what is usual
+            const usualPrice = source.key === 'mooket1' ? null : usualTradedPrice(rows);
+            if (usualPrice !== null) Object.assign(answer, { usualPrice, usualAt: Date.now() });
         }
     } catch (error) {
         console.error(`[MarketLiquidity] Reading the history for ${itemHrid} failed:`, error);
