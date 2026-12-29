@@ -3,7 +3,9 @@
  *
  * Metz's importer reads an optional `loadouts` array on your own character and offers each loadout
  * in a picker. The per-loadout shape below is that external contract: `{id, name, equipment,
- * abilities, food, drinks, triggerMap, talismans?}`. `talismans` (slot and modifier lines) was read off the
+ * abilities, food, drinks, triggerMap, talismans?, groupCombat?}`. `groupCombat` marks the loadout fought
+ * with in a party, which the site puts on the player at import; it is added at export time (see
+ * markGroupLoadout), never stored. `talismans` (slot and modifier lines) was read off the
  * site's import code on 2026-12-28; it needs a belt in `equipment`.
  *
  * The "Import from Toolasha" button runs on the Metz site, which never sees the game's WebSocket,
@@ -17,7 +19,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import loadoutSnapshot from './loadout-snapshot.js';
-import { highestOwnedEnhancements, overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
+import { highestOwnedEnhancements, overlayLoadoutOnWorn, parseWearable } from '../../utils/loadout-equipment.js';
 import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
 import {
     resolveLoadoutTalismans,
@@ -109,16 +111,25 @@ function cleanConsumables(list) {
     return consumables;
 }
 
+/**
+ * One hrid's trigger list as the site reads it: a hrid left out gets the default triggers (as a missing
+ * entry does in our own sim), while an empty list or a stored null is sent as it is.
+ * @returns {Array<Object>|null|undefined} undefined to leave the hrid out
+ */
 function triggersFor(map, hrid) {
-    // null is the game's "activate whenever ready". The site needs it said: a hrid the map omits
-    // gets the ability's default triggers instead.
-    return Array.isArray(map[hrid]) ? map[hrid].map(cleanTrigger).filter(Boolean) : null;
+    if (!Object.prototype.hasOwnProperty.call(map, hrid)) return undefined;
+    const rows = map[hrid];
+    if (rows === null) return null;
+    if (!Array.isArray(rows)) return undefined;
+    const cleaned = rows.map(cleanTrigger).filter(Boolean);
+    // Rows that were all unreadable are not a cleared list
+    return rows.length && !cleaned.length ? undefined : cleaned;
 }
 
 /**
  * Build the `loadouts` array Metz's importer accepts from loadout snapshots.
  * Combat loadouts only, ordered by `ordinal`; tool slots are left out; a loadout with no gear and
- * no abilities is left out. `triggerMap` holds exactly the hrids the loadout carries. Equipment
+ * no abilities is left out. `triggerMap` holds the carried hrids the loadout has an entry for. Equipment
  * must already carry resolved enhancement levels (a null/absent level drops the piece), and `talismans` the
  * records themselves, not the loadout's id map.
  * @param {Array<Object>} snapshots - Loadout Snapshots entries with resolved `equipment`
@@ -149,12 +160,12 @@ export function buildMetzLoadouts(snapshots, abilityLevels = {}) {
             : {};
 
         const triggerMap = {};
-        for (const ability of abilities) {
-            triggerMap[ability.abilityHrid] = triggersFor(abilityMap, ability.abilityHrid);
-        }
-        for (const consumable of [...food, ...drinks]) {
-            triggerMap[consumable.itemHrid] = triggersFor(consumableMap, consumable.itemHrid);
-        }
+        const addTriggers = (map, hrid) => {
+            const rows = triggersFor(map, hrid);
+            if (rows !== undefined) triggerMap[hrid] = rows;
+        };
+        for (const ability of abilities) addTriggers(abilityMap, ability.abilityHrid);
+        for (const consumable of [...food, ...drinks]) addTriggers(consumableMap, consumable.itemHrid);
 
         loadouts.push({
             id: stringOr(snapshot.id, String(loadouts.length + 1)),
@@ -168,6 +179,82 @@ export function buildMetzLoadouts(snapshots, abilityLevels = {}) {
         });
     }
     return loadouts;
+}
+
+const sameList = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+const gearKey = (row) => `${row.itemLocationHrid}|${row.itemHrid}|${row.enhancementLevel || 0}`;
+
+/**
+ * Whether a built loadout still is what the game has saved under its id: the same gear (rebuilt the way
+ * the publisher builds it, from the saved pieces and what is worn and owned now), abilities in the same
+ * order at no lower level, food, drinks and triggers. The built list can be a GM-stored copy older than the character data.
+ */
+function matchesSavedLoadout(loadout, saved, { items, abilities, itemDetailMap }) {
+    const held = (items || []).filter((item) => item?.itemHrid && item.count !== 0);
+    const highest = new Map();
+    for (const item of held) {
+        highest.set(item.itemHrid, Math.max(highest.get(item.itemHrid) || 0, item.enhancementLevel || 0));
+    }
+    const worn = new Map(
+        held
+            .filter((item) => item.itemLocationHrid && item.itemLocationHrid !== '/item_locations/inventory')
+            .map((item) => [item.itemLocationHrid, item])
+    );
+    const named = Object.entries(saved.wearableMap || {})
+        .map(([location, hash]) => parseWearable(location, hash))
+        .filter(Boolean)
+        .map((piece) =>
+            saved.useExactEnhancement || !highest.has(piece.itemHrid)
+                ? piece
+                : { ...piece, enhancementLevel: highest.get(piece.itemHrid) }
+        );
+    const expected = [...overlayLoadoutOnWorn(worn, named, itemDetailMap).values()].filter(
+        (piece) => !TOOL_SLOT_PATTERN.test(piece.itemLocationHrid || '')
+    );
+    const learned = new Map((abilities || []).map((ability) => [ability?.abilityHrid, ability?.level]));
+    const savedAbilities = Object.entries(saved.abilityMap || {})
+        .filter(([, hrid]) => hrid)
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, hrid]) => hrid);
+    const sameTriggers = (rows, map, key) =>
+        (rows || []).every(
+            (row) => JSON.stringify(triggersFor(map || {}, row[key])) === JSON.stringify(loadout.triggerMap?.[row[key]])
+        );
+    const sameConsumables = (built, hrids) =>
+        sameList(
+            (built || []).map((row) => row.itemHrid),
+            new Set((hrids || []).filter(Boolean))
+        );
+    return (
+        sameList((loadout.equipment || []).map(gearKey), expected.map(gearKey)) &&
+        // In slot order: the order is the casting priority
+        JSON.stringify((loadout.abilities || []).map((ability) => ability.abilityHrid)) ===
+            JSON.stringify([...new Set(savedAbilities)]) &&
+        (loadout.abilities || []).every((ability) => ability.level >= (learned.get(ability.abilityHrid) || 0)) &&
+        sameConsumables(loadout.food, saved.foodItemHrids) &&
+        sameConsumables(loadout.drinks, saved.drinkItemHrids) &&
+        sameTriggers(loadout.abilities, saved.abilityCombatTriggersMap, 'abilityHrid') &&
+        sameTriggers([...loadout.food, ...loadout.drinks], saved.consumableCombatTriggersMap, 'itemHrid')
+    );
+}
+
+/**
+ * Mark the loadout your party slot names with `groupCombat`, which makes the site put it on the player.
+ * Only a loadout that still matches the game's own saved one is marked, so an out-of-date stored copy
+ * never replaces the newer worn build.
+ * @param {Array<Object>} loadouts - From getMetzLoadouts
+ * @param {string|number|null} slotLoadoutId - `characterLoadoutID` of your party slot; 0 or null is none
+ * @param {Object} current - `characterLoadoutMap`, and your `items`, `abilities` and the `itemDetailMap`
+ * @returns {Array<Object>}
+ */
+export function markGroupLoadout(loadouts, slotLoadoutId, { characterLoadoutMap, ...current }) {
+    const saved = slotLoadoutId ? characterLoadoutMap?.[slotLoadoutId] : null;
+    if (!saved) return loadouts;
+    return loadouts.map((loadout) =>
+        String(loadout.id) === String(slotLoadoutId) && matchesSavedLoadout(loadout, saved, current)
+            ? { ...loadout, groupCombat: true }
+            : loadout
+    );
 }
 
 /**

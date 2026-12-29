@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
 
+### Loot log profit counts food, keys and teas
+
+Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
+
 ### Pick Auto, List or Now for each item in Bulk Sell
 
 Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
@@ -154,6 +158,14 @@ The left profit figure now assumes you list what you sell and buy with your own 
 ### Character cards show your belt and talismans
 
 View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
+
+### The Metz export sends more of your party
+
+Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party slot uses now come through to the Metz simulator. The Shykai export reads teammates' food and drinks from their profile too.
+
+### XP per hour and time to level on battle portraits
+
+A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
 
 <!-- shipped in 3.109.0 -->
 

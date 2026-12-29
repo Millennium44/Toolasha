@@ -27,6 +27,7 @@ import combatDropLuck from '../features/combat/combat-drop-luck.js';
 import { partyLuckPanel } from '../features/combat/party-luck-panel.js';
 import combatDPS from '../features/combat/combat-dps.js';
 import portraitDps from '../features/combat/portrait-dps.js';
+import portraitXp from '../features/combat/portrait-xp.js';
 import combatUnitBadges from '../features/combat/combat-unit-badges.js';
 // Its namespace is published too: the guild bundle's boss-debuff strip imports its helpers (rollup.config.js)
 import * as combatUnitBuffBarsModule from '../features/combat/combat-unit-buff-bars.js';
@@ -150,6 +151,7 @@ toolashaRoot.Combat = {
     partyLuckPanel,
     combatDPS,
     portraitDps,
+    portraitXp,
     combatUnitBadges,
     combatUnitBuffBars: combatUnitBuffBarsModule.default,
     combatUnitBuffBarsModule,

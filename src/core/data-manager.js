@@ -3419,9 +3419,20 @@ class DataManager {
         // replaces it, so a member who left is not imported and one who joined is.
         const party = this.getPartyMembers();
         if (party.source === 'battle') {
+            // A fight names no loadouts; the slot map's choice for each member is kept for the Metz export
+            const loadoutIds = new Map(
+                Object.values(snapshot.partyInfo?.partySlotMap || {}).map((slot) => [
+                    String(slot?.characterID),
+                    slot?.characterLoadoutID,
+                ])
+            );
+            const seat = (member, index) => {
+                const characterLoadoutID = loadoutIds.get(String(member.characterID));
+                return [String(index + 1), characterLoadoutID ? { ...member, characterLoadoutID } : member];
+            };
             snapshot.partyInfo = {
                 ...(snapshot.partyInfo || {}),
-                partySlotMap: Object.fromEntries(party.members.map((member, index) => [String(index + 1), member])),
+                partySlotMap: Object.fromEntries(party.members.map(seat)),
             };
         }
         // The party's zone and tier are login's too. A bridged simulator export has only this snapshot
