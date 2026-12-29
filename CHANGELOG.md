@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Missing Mats tabs know your orders and your price
+
+Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
+
 ### Sort a tab by alchemy profit
 
 A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
