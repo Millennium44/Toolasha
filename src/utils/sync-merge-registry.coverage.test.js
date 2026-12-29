@@ -401,17 +401,46 @@ describe('every registered store is disjoint over the real key corpus', () => {
 });
 
 describe('every additive history is reachable by its real key shape', () => {
-    test.each(corpus.filter((entry) => entry.label !== null))(
-        '$store/$key resolves to "$label"',
-        ({ store, key, label }) => {
-            expect(mergeForKey(store, key)?.label).toBe(label);
+    test('every corpus key with a label resolves to it', () => {
+        const rows = corpus.filter((entry) => entry.label !== null);
+        const failures = [];
+        let checked = 0;
+
+        for (const { store, key, label } of rows) {
+            checked += 1;
+            try {
+                const got = mergeForKey(store, key)?.label;
+                if (got !== label) failures.push(`${store}/${key} should resolve to "${label}", got "${got}"`);
+            } catch (error) {
+                failures.push(`${store}/${key}: ${error.message}`);
+            }
         }
-    );
+
+        expect(failures).toEqual([]);
+        expect(rows.length).toBeGreaterThan(100);
+        expect(checked).toBe(rows.length);
+    });
 });
 
 describe('lookalike keys are not swept up by a broader matcher', () => {
-    test.each(corpus.filter((entry) => entry.label === null))('$store/$key has no merge', ({ store, key }) => {
-        expect(mergeForKey(store, key)).toBeNull();
+    test('no lookalike key has a merge', () => {
+        const rows = corpus.filter((entry) => entry.label === null);
+        const failures = [];
+        let checked = 0;
+
+        for (const { store, key } of rows) {
+            checked += 1;
+            try {
+                const got = mergeForKey(store, key);
+                if (got !== null) failures.push(`${store}/${key} should have no merge, got "${got?.label}"`);
+            } catch (error) {
+                failures.push(`${store}/${key}: ${error.message}`);
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(rows.length).toBeGreaterThan(0);
+        expect(checked).toBe(rows.length);
     });
 });
 
@@ -620,7 +649,7 @@ describe('a new additive record cannot be forgotten by the registry', () => {
 describe('which chunked histories take a pull without a reload', () => {
     // Opt-in per history (`liveSafe` in createChunkedHistory). Every one below writes only through the
     // folding chunk write and writes its deletions key folded; the others keep their latch
-    test.each([
+    const LIVE_SAFE = [
         ['networthHistory', `networthSeries_${CHAR}_2026-01`, `networthSeriesTomb_${CHAR}`],
         ['networthHistory', `itemFlowRec_${CHAR}_2026-01-05`, `itemFlowRecTomb_${CHAR}`],
         ['lootLogHistory', `lootLogRec_${CHAR}_2026-01-05T09`, `lootLogRecTomb_${CHAR}`],
@@ -632,9 +661,26 @@ describe('which chunked histories take a pull without a reload', () => {
         ['networthHistory', `chestOpenRec_${CHAR}_2026-01`, `chestOpenRecTomb_${CHAR}`],
         ['networthHistory', `combatLootRec_${CHAR}_2026-01-05`, `combatLootRecTomb_${CHAR}`],
         ['networthHistory', `prodIncomeRec_${CHAR}_2026-01`, `prodIncomeRecTomb_${CHAR}`],
-    ])('%s %s and its deletions are live-safe', (store, record, tombs) => {
-        expect(isLiveSafeKey(store, record)).toBe(true);
-        expect(isLiveSafeKey(store, tombs)).toBe(true);
+    ];
+
+    test('every opted-in history and its deletions are live-safe', () => {
+        const failures = [];
+        let checked = 0;
+
+        for (const [store, record, tombs] of LIVE_SAFE) {
+            checked += 1;
+            for (const key of [record, tombs]) {
+                try {
+                    if (isLiveSafeKey(store, key) !== true) failures.push(`${store}/${key} is not live-safe`);
+                } catch (error) {
+                    failures.push(`${store}/${key}: ${error.message}`);
+                }
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(LIVE_SAFE.length).toBeGreaterThanOrEqual(11);
+        expect(checked).toBe(LIVE_SAFE.length);
     });
 
     test('the legacy single-array keys are never live-safe: the next load migrates and deletes them', () => {
