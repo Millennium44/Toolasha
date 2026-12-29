@@ -86,6 +86,7 @@ import {
     computeLabyrinthPathWithin,
     computeApproachPath,
     orderRouteFromStart,
+    plannedShrouds,
     countDisjointRoutes,
     computeBeaconPlan,
     stageBeaconPlan,
@@ -248,7 +249,8 @@ const PATH_CHOICES = [
         settingId: 'labyrinthPathChests',
         title:
             'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms ' +
-            'besides the chest, or none. One on the way out is always opened',
+            'besides the chest, or none. One on the way out is always opened. In a run short on torches, extra shrouds ' +
+            'may be spent on them',
         choices: [
             ['all', 'Chests: All'],
             ['near', 'Chests: Near the route'],
@@ -350,6 +352,8 @@ class LabyrinthClearRate {
         this._keptGearBaseline = null;
         this._pathData = null;
         this._labyrinth = null;
+        /** `floorStamp()` of the last floor whose path ran short on torches: it is planned so until the floor is left */
+        this._shortFloor = null;
         this._outcomes = {};
         this._outcomesSeen = {};
         this._outcomesLoaded = false;
@@ -938,6 +942,7 @@ class LabyrinthClearRate {
 
             this._supplySig = null;
             this._planSupplyMark = null;
+            this._shortFloor = null;
 
             if (this.snapshotUpdateHandler) {
                 loadoutSnapshot.offUpdate(this.snapshotUpdateHandler);
@@ -3879,6 +3884,7 @@ class LabyrinthClearRate {
         pathButton.textContent = 'Path';
         pathButton.title =
             'Highlight the best route to the floor exit: fewest shrouds, then most treasure rooms, then fewest torches. ' +
+            'In a run short on torches: most treasure rooms, then fewest rooms, with spare shrouds saving torches. ' +
             'Which treasure rooms count, and whether uncovering rooms goes before saving torches, are set in the ⚙ menu';
         pathButton.style.cssText =
             // Idle, running and waiting labels differ ("Path", "Pathing...", "Path (waiting...)"): one width for all
@@ -6851,6 +6857,12 @@ class LabyrinthClearRate {
             const supplies = this.getSupplyCounts();
             // The room being run now has had its torch spent on entry: the plan does not charge it again
             const held = { ...this.planningSupplies(supplies), paid: this.paidRoomIndex(cols) };
+            if (supplies.runActive) {
+                // What a run may still spend is locked in when it starts, so running short changes the plan
+                held.floor = this.currentFloor;
+                held.queued = (parseGamePath(this._pathData) ?? []).map((r) => r.y * cols + r.x);
+                held.stayShort = this._shortFloor === this.floorStamp();
+            }
             const choices = this.readPathChoices();
             const path = computeLabyrinthPathWithin(tiles, cols, held, choices);
             if (!path) {
@@ -6861,12 +6873,17 @@ class LabyrinthClearRate {
                 );
                 return;
             }
+            if (path.budget?.short) this._shortFloor = this.floorStamp();
+            // Whatever is shrouded, for want of a clear chance or to save a torch: the drawing, the Shroud step and the
+            // status line all read this one
+            const toShroud = plannedShrouds(path, tiles);
             // Chests left out because the player asked for that, told apart from those the torches do not reach
             const withAll =
-                choices.chests === 'all'
+                choices.chests === 'all' || path.budget?.allChests !== undefined
                     ? path
                     : computeLabyrinthPathWithin(tiles, cols, held, { ...choices, chests: 'all' });
-            const unasked = Math.max(0, (withAll?.chests.size ?? 0) - path.chests.size);
+            const wouldOpen = path.budget?.allChests ?? withAll?.chests.size ?? 0;
+            const unasked = Math.max(0, wouldOpen - path.chests.size);
             const unaskedNote = unasked ? ` · ${unasked} chest${unasked === 1 ? '' : 's'} left out by choice` : '';
             const word = remainingWord(supplies.runActive);
             const tiers = this.supplyPickNote(supplies, ['torch', 'shroud']);
@@ -6874,11 +6891,13 @@ class LabyrinthClearRate {
             // Worded from a count passed in, so the line can be redrawn as the torches held change
             const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
             // The way out the torches held cannot reach, said once for both outcomes below
-            const outOfReach = path.budget?.exitOutOfReach
-                ? Number.isFinite(path.budget.exitTorches)
+            const outOfReach = !path.budget?.exitOutOfReach
+                ? ''
+                : path.budget.queueInTheWay
+                  ? 'queued rooms use the torches the exit needs'
+                  : Number.isFinite(path.budget.exitTorches)
                     ? `the way out needs ${path.budget.exitTorches}`
-                    : `no way out within ${supplies.shroud} shrouds`
-                : '';
+                    : `no way out within ${supplies.shroud} shrouds`;
             if (path.budget?.exitOutOfReach && !path.route.size) {
                 // Nothing drawn: no route the torches held can finish, and no chest within them either
                 this.markPlanSupplies(held, true);
@@ -6903,9 +6922,8 @@ class LabyrinthClearRate {
             // which is what turns a two-shroud floor into a thirteen-shroud
             // demand — worth separating before anyone goes shopping.
             let confirmedShrouds = 0;
-            for (const idx of path.route) {
-                const tile = tiles[idx];
-                if (tile?.needsShroud && !tile.isUnknown && !tile.unjudged && !tile.cleared) confirmedShrouds++;
+            for (const idx of toShroud) {
+                if (!tiles[idx].isUnknown && !tiles[idx].unjudged) confirmedShrouds++;
             }
             // The rooms leading up to the plan. A route only names rooms that
             // cost something, so on a floor already opened up it starts out at
@@ -6944,7 +6962,7 @@ class LabyrinthClearRate {
                     label = '⚑';
                 } else if (tile.isTreasure) {
                     color = '#ffd54f';
-                } else if (tile.needsShroud) {
+                } else if (toShroud.has(idx)) {
                     color = '#ff5252';
                     label = tile.isUnknown || tile.unjudged ? 'Shroud?' : 'Shroud';
                 } else if (tile.isUnknown || tile.unjudged) {
@@ -6982,10 +7000,12 @@ class LabyrinthClearRate {
                 outFirst ? 'exit' : choices.order
             );
             const outFirstNote =
-                outFirst && choices.order === 'chests' && detour.size ? ' · way out first: torches may run out' : '';
+                outFirst && choices.order === 'chests' && detour.size
+                    ? ` · way out first: ${path.budget.short ? 'shrouds' : 'torches'} may run out`
+                    : '';
             this.storeShroudStepPlan(
                 cols,
-                walkOrder.filter((idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance),
+                walkOrder.filter((idx) => toShroud.has(idx)),
                 walkOrder,
                 path.target
             );
@@ -6993,6 +7013,9 @@ class LabyrinthClearRate {
                 // What posture drew it, and which route rooms nobody had seen: skip mode never queues one of those
                 // before a new drawing has judged it
                 this._shroudStepPlan.drawnForSkip = skipOverride;
+                // Which of them only save a torch, and the torches the plan leaves over (`shroudKept`)
+                this._shroudStepPlan.saving = path.budget?.short ? path.saving : null;
+                this._shroudStepPlan.torchesOver = supplies.torch - (path.torchBill ?? path.torches);
                 this._shroudStepPlan.unknownIdx = new Set(
                     walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared)
                 );
@@ -7044,8 +7067,17 @@ class LabyrinthClearRate {
             const given = [];
             if (budget?.droppedChests > 0) given.push(`${plural(budget.droppedChests, 'chest')} left out`);
             if (budget?.reshaped) given.push('way out reshaped');
+            const shortNote = () => {
+                const saving = budget.sparing ? `, ${budget.sparing} of them to save torches` : '';
+                const left = given.length ? ` · ${given.join(', ')}` : '';
+                return ` · torches run out first: ${path.shrouds} of ${plural(supplies.shroud, 'shroud')}${saving}${left}`;
+            };
             const budgetNote = (n) =>
-                budget?.limited ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}` : '';
+                budget?.short
+                    ? shortNote()
+                    : budget?.limited
+                      ? ` · fitted to ${torchesHeld(n)}${given.length ? `: ${given.join(', ')}` : ''}`
+                      : '';
 
             // Rooms walked through cost nothing and are nothing to do, so they
             // are counted beside the plan's own rooms rather than inside them
@@ -7058,10 +7090,12 @@ class LabyrinthClearRate {
                 ? ` · ${plural(unsimmed, 'fight')} could not be simmed — press Path again`
                 : '';
 
+            // A plan for short torches that opens every chest gives nothing up; with more torches it would keep a shroud
+            const cutShort = budget?.short ? budget.exitOutOfReach || budget.droppedChests > 0 : !!budget?.limited;
             // What the plan was drawn against, so a later count change re-paths only when it matters
             this.markPlanSupplies(
                 held,
-                !!budget?.limited || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
+                cutShort || budget?.sparing > 0 || !!budget?.shroudsShort || shrouds.over || torchesOver(supplies.torch)
             );
 
             if (budget?.exitOutOfReach) {
@@ -7082,11 +7116,13 @@ class LabyrinthClearRate {
             this.showPathStatus(
                 (n) => ({
                     text:
-                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
+                        `Path: ${plural(path.rooms, 'room')}${walkedNote} · ` +
+                        // The note on short torches names the shrouds
+                        (budget?.short ? '' : `${shrouds.text}${shroudNote} · `) +
                         `${plural(path.chests.size, 'chest')}${unaskedNote}${outFirstNote}${unknownText}${splitNote}${torchNote(n)}` +
                         `${budgetNote(n)}${unsimmedNote}${tiersNote}` +
                         (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
-                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
+                    warn: shrouds.over || torchesOver(n) || unsimmed > 0 || cutShort,
                 }),
                 supplies.torch
             );
@@ -7168,6 +7204,11 @@ class LabyrinthClearRate {
         document.querySelectorAll(`.${PATH_OVERLAY_CLASS}`).forEach((el) => el.remove());
     }
 
+    /** This floor of this run and character, for what is remembered as long as the floor lasts */
+    floorStamp() {
+        return `${this.currentFloor}:${dataManager.getCurrentCharacterId() ?? null}:${this.beaconRunStamp()}`;
+    }
+
     /** A room judged after being revealed joins the Shroud plan, or leaves it */
     amendShroudStepPlan(idx, needsShroud) {
         const plan = this._shroudStepPlan;
@@ -7181,6 +7222,19 @@ class LabyrinthClearRate {
         } else if (!needsShroud && has) plan.targets = plan.targets.filter((t) => t.idx !== idx);
         else return;
         this.refreshStepButtons();
+    }
+
+    /**
+     * Whether a room of the plan turned out clearable is shrouded all the same, until the route is drawn again: a plan for
+     * short torches wanted to save its torch, or has none left for it. A shroud only guessed for it is not kept, and the
+     * torch it takes instead comes off those the plan leaves over.
+     */
+    shroudKept(idx) {
+        const plan = this._shroudStepPlan;
+        if (!plan?.saving || !plan.targets.some((t) => t.idx === idx)) return false;
+        if (plan.saving.has(idx) || !(plan.torchesOver > 0)) return true;
+        plan.torchesOver--;
+        return false;
     }
 
     /**
@@ -7221,8 +7275,9 @@ class LabyrinthClearRate {
                 chance = 1;
             }
             if (chance === null || chance === undefined) return;
-            const needsShroud = chance < threshold;
-            this.amendShroudStepPlan(Number(overlay.dataset.tileIndex), needsShroud);
+            const idx = Number(overlay.dataset.tileIndex);
+            const needsShroud = chance < threshold || (!!(room.skillHrid || room.monsterHrid) && this.shroudKept(idx));
+            this.amendShroudStepPlan(idx, needsShroud);
             const color = needsShroud ? '#ff5252' : '#57d08a';
             overlay.style.border = `2px solid ${color}`;
             overlay.querySelector('div')?.remove();

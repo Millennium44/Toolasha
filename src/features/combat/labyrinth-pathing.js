@@ -8,6 +8,9 @@
  * grid and a width and returns a plan.
  */
 
+import { labyrinthGridSize } from './labyrinth-formulas.js';
+import { ROOM_COST, SUPPLY_ROUTES_MAX_ROOMS, supplyRoutes } from './labyrinth-supply-routes.js';
+
 /**
  * The floor's fixed corners: entrance top-left, exit bottom-right. Position is
  * the reliable structural signal — unrevealed rooms carry no room type, so a
@@ -95,6 +98,20 @@ const PATH_SHROUD_WEIGHT = 1e6;
  * work triples with each one. A floor of 8x8 rooms has been seen with 6.
  */
 const CHEST_SEARCH_MAX = 9;
+
+/** The same for the search that counts torches and shrouds alike, which keeps more for each. A floor has 6 at most */
+const SHORT_CHESTS_MAX = 6;
+
+/** Torches that last longer than this many floors are not short: further ahead is too much of a guess */
+const SHORT_FLOORS_AHEAD = 3;
+
+/** What `floorsToCome` counts with: read off made-up runs of the usual route, floors 6 to 30 */
+const SHARE_GROWTH = 0.15;
+const MOST_SHROUDED = 0.64;
+const FLOORS_LOOKED_AHEAD = 40;
+
+/** Torches kept for each floor to come, whatever shrouds are spent: its exit and about three chests take nothing else */
+const TORCHES_KEPT = 4;
 
 /** The most rooms, the chest itself not counted, a chest may add to the plan and still count as near the route */
 const CHEST_NEAR_ROOMS = 2;
@@ -280,9 +297,10 @@ function chestTours(trees, target, step = () => true) {
  * @param {Set<number>} args.ground - Cleared rooms already joined to the entrance
  * @param {function(number): boolean} args.isFree - Whether entering a room costs nothing
  * @param {Array<Set<number>>} args.ways - The ways out to start from
+ * @param {boolean} [args.shroudBranches=false] - Whether a branch may go through a room that needs a shroud
  * @returns {Set<number>} Every set of chests that can be taken so, in the bits of `chestTours`
  */
-function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways }) {
+function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways, shroudBranches = false }) {
     const sets = new Set();
     const lookedAt = new Set();
     const isChest = new Array(tiles.length).fill(false);
@@ -308,8 +326,9 @@ function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways }) {
                     continue;
                 }
                 for (const v of neighbors(u)) {
-                    // Never a room that needs a shroud, unless the way out goes through it
-                    if (!tiles[v] || (tiles[v].needsShroud && !tiles[v].cleared && !onPlan(v))) continue;
+                    // Never a room that needs a shroud, unless the way out goes through it or shrouds are what is spent
+                    if (!tiles[v]) continue;
+                    if (tiles[v].needsShroud && !tiles[v].cleared && !onPlan(v) && !shroudBranches) continue;
                     const sum = ring + adds(v);
                     if (sum > CHEST_NEAR_ROOMS || (added.get(v) ?? Infinity) <= sum) continue;
                     added.set(v, sum);
@@ -337,6 +356,75 @@ function nearChestSets({ tiles, neighbors, chests, ground, isFree, ways }) {
     };
     for (const way of ways) visit(new Set(way));
     return sets;
+}
+
+/**
+ * The rooms sharing a side with each room of a grid.
+ * @param {number} n - Cell count
+ * @param {number} cols - Grid width
+ * @returns {function(number): number[]}
+ */
+function adjacentRooms(n, cols) {
+    const adjacent = Array.from({ length: n }, (_, idx) => {
+        const x = idx % cols;
+        const out = [];
+        if (x > 0) out.push(idx - 1);
+        if (x < cols - 1) out.push(idx + 1);
+        if (idx - cols >= 0) out.push(idx - cols);
+        if (idx + cols < n) out.push(idx + cols);
+        return out;
+    });
+    return (idx) => adjacent[idx];
+}
+
+/**
+ * Sources are the cleared ground you can actually stand on right now: the
+ * region flood-connected to the entrance over cleared tiles. A cleared tile
+ * cut off from the entrance by uncleared rooms — a tile shrouded deep in the
+ * floor, most often — is NOT a free starting point. You can only reach it by
+ * paying for the rooms between it and where you already are; treating every
+ * cleared tile as a free source let the exit route "teleport" onto an
+ * isolated shroud and skip the rooms needed to get there. Such a tile is
+ * still free to *traverse* once reached (enterCost stays 0 for any cleared
+ * tile); it just cannot seed the search.
+ *
+ * The flood roots at the entrance (index 0 always carries the flag in a real
+ * grid); a grid with no entrance at all roots at its cleared tiles instead,
+ * so the region is still whatever ground connects to a legitimate origin.
+ *
+ * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
+ * @param {function(number): number[]} neighbors - Adjacent rooms
+ * @returns {number[]} None on a grid with no entrance and nothing cleared
+ */
+function joinedGround(tiles, neighbors) {
+    const isFreeGround = (idx) => tiles[idx] && (tiles[idx].cleared || tiles[idx].isEntrance);
+    const roots = [];
+    for (let i = 0; i < tiles.length; i++) {
+        if (tiles[i]?.isEntrance) roots.push(i);
+    }
+    if (!roots.length) {
+        for (let i = 0; i < tiles.length; i++) {
+            if (tiles[i]?.cleared) roots.push(i);
+        }
+    }
+    const sources = [];
+    const seenSource = new Array(tiles.length).fill(false);
+    for (const root of roots) {
+        if (seenSource[root]) continue;
+        seenSource[root] = true;
+        const queue = [root];
+        while (queue.length) {
+            const cur = queue.shift();
+            sources.push(cur);
+            for (const nb of neighbors(cur)) {
+                if (!seenSource[nb] && isFreeGround(nb)) {
+                    seenSource[nb] = true;
+                    queue.push(nb);
+                }
+            }
+        }
+    }
+    return sources;
 }
 
 /**
@@ -417,57 +505,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const targetIdx = target >= 0 ? target : tiles.findIndex((t) => t?.isExit);
     if (targetIdx < 0) return null;
 
-    const adjacent = tiles.map((_, idx) => {
-        const x = idx % cols;
-        const out = [];
-        if (x > 0) out.push(idx - 1);
-        if (x < cols - 1) out.push(idx + 1);
-        if (idx - cols >= 0) out.push(idx - cols);
-        if (idx + cols < tiles.length) out.push(idx + cols);
-        return out;
-    });
-    const neighbors = (idx) => adjacent[idx];
-
-    // Sources are the cleared ground you can actually stand on right now: the
-    // region flood-connected to the entrance over cleared tiles. A cleared tile
-    // cut off from the entrance by uncleared rooms — a tile shrouded deep in the
-    // floor, most often — is NOT a free starting point. You can only reach it by
-    // paying for the rooms between it and where you already are; treating every
-    // cleared tile as a free source let the exit route "teleport" onto an
-    // isolated shroud and skip the rooms needed to get there. Such a tile is
-    // still free to *traverse* once reached (enterCost stays 0 for any cleared
-    // tile); it just cannot seed the search.
-    //
-    // The flood roots at the entrance (index 0 always carries the flag in a real
-    // grid); a grid with no entrance at all roots at its cleared tiles instead,
-    // so the region is still whatever ground connects to a legitimate origin.
+    const neighbors = adjacentRooms(tiles.length, cols);
     const isFreeGround = (idx) => tiles[idx] && (tiles[idx].cleared || tiles[idx].isEntrance);
-    const roots = [];
-    for (let i = 0; i < tiles.length; i++) {
-        if (tiles[i]?.isEntrance) roots.push(i);
-    }
-    if (!roots.length) {
-        for (let i = 0; i < tiles.length; i++) {
-            if (tiles[i]?.cleared) roots.push(i);
-        }
-    }
-    const sources = [];
-    const seenSource = new Array(tiles.length).fill(false);
-    for (const root of roots) {
-        if (seenSource[root]) continue;
-        seenSource[root] = true;
-        const queue = [root];
-        while (queue.length) {
-            const cur = queue.shift();
-            sources.push(cur);
-            for (const nb of neighbors(cur)) {
-                if (!seenSource[nb] && isFreeGround(nb)) {
-                    seenSource[nb] = true;
-                    queue.push(nb);
-                }
-            }
-        }
-    }
+    const sources = joinedGround(tiles, neighbors);
     if (!sources.length) return null;
 
     // Reveal tie-break: among routes tying on shrouds and torches, prefer the
@@ -1143,12 +1183,299 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     return orUsual(path);
 }
 
+/** The rooms of the shortest way across a floor, corner to corner, the exit included */
+const roomsAcross = (floor) => 2 * (labyrinthGridSize(floor) - 1);
+
+/** Of the fights and skilling rooms in sight, the share only a shroud will do for; half while none can be judged */
+function shroudShare(tiles) {
+    const judged = tiles.filter(
+        (t) => t && !t.cleared && !t.isUnknown && !t.unjudged && !t.isTreasure && !t.isExit && !t.isEntrance
+    );
+    return judged.length ? judged.filter((t) => t.needsShroud).length / judged.length : 0.5;
+}
+
+/**
+ * How many more floors each supply lasts when the floors to come are run on the usual route.
+ *
+ * That route goes round the rooms only a shroud will do for, so it takes few shrouds until most rooms are such. A floor is
+ * 20 levels harder than the one before, and the share of them grows by about `SHARE_GROWTH`. Both that and the shrouds a
+ * share comes to (`MOST_SHROUDED` of the rooms at most, the rest being the exit and chests) were read off made-up runs.
+ *
+ * @param {number} floor - The floor being run
+ * @param {number} share - `shroudShare` of it
+ * @param {{torches: number, shrouds: number}} left - What is left after this floor
+ * @returns {{torches: number, shrouds: number, either: number}} Floors, with a fraction. `either` is how many the two pay
+ *   for when a shroud does for a torch too
+ */
+function floorsToCome(floor, share, left) {
+    const lasts = { torches: null, shrouds: null, either: null };
+    const have = { ...left, either: left.torches + left.shrouds };
+    for (let k = 1; k <= FLOORS_LOOKED_AHEAD; k++) {
+        const rooms = roomsAcross(floor + k);
+        const shrouded = rooms * MOST_SHROUDED * Math.min(1, share + SHARE_GROWTH * k) ** 3;
+        const takes = { torches: rooms - shrouded, shrouds: shrouded, either: rooms };
+        for (const kind of Object.keys(takes)) {
+            if (lasts[kind] === null && have[kind] < takes[kind]) lasts[kind] = k - 1 + have[kind] / takes[kind];
+            have[kind] -= takes[kind];
+        }
+    }
+    for (const kind of Object.keys(lasts)) lasts[kind] ??= FLOORS_LOOKED_AHEAD;
+    return lasts;
+}
+
+/**
+ * Whether torches are what the run will end for: on the usual route they last under `SHORT_FLOORS_AHEAD` more floors, and
+ * the shrouds a whole floor longer. When the shrouds go first, one spent for a torch costs a floor, so nothing changes then.
+ * Short as well when this is the last floor anyway, as what is left pays for no other: then a chest is worth all of it.
+ */
+function torchesAreShort(floor, tiles, left) {
+    const lasts = floorsToCome(floor, shroudShare(tiles), left);
+    if (left.torches < 1 || lasts.either < 1) return true;
+    return lasts.torches < SHORT_FLOORS_AHEAD && lasts.torches + 1 < lasts.shrouds;
+}
+
+/**
+ * The route while torches are short. Entering a room takes a torch and shrouding it a shroud, and any fight or skilling
+ * room can be shrouded, so what a route costs is its rooms, and how they are paid for is settled after it is chosen:
+ *
+ * 1. never more shrouds or torches than held, and the exit whenever it can be reached;
+ * 2. the most treasure rooms the player's `chests` choice allows. A chest is `'near'` by the rooms it adds, shrouded or not;
+ * 3. the fewest rooms in all. With every shroud spent that is the fewest torches, then the fewest shrouds;
+ * 4. the fewest rooms that only a shroud will do for, then the player's `tieBreak`.
+ *
+ * A room not in sight is taken as the ? mode counts it: a shroud assumed for it is no spare one. One counted as clearable is
+ * planned as a shroud only where the torches do not stretch to it. Rooms already in the game's queue are entered whatever
+ * the plan says: their torches are set aside and going through them costs no more, so a route is not left for another
+ * just as short once its rooms are queued.
+ *
+ * @param {Array<Object|null>} tiles - Flat grid, as `computeLabyrinthPath` takes
+ * @param {number} cols - Grid width
+ * @param {{torches: number, shrouds: number, paid: number, queued: number[], floor: number}} supplies - What is held, the
+ *   room being run now (-1 for none), the rooms in the game's queue and the floor's number
+ * @param {Object} options - `computeLabyrinthPath`'s player choices
+ * @returns {Object|null} `computeLabyrinthPath`'s shape with `shrouded` and `budget`; null when the floor is more than the
+ *   search takes, or nothing can be joined to the exit
+ */
+function computeShortPath(tiles, cols, supplies, options) {
+    const { shrouds: shroudsHeld, paid } = supplies;
+    const n = tiles.length;
+    const open = tiles.findIndex((t) => t?.isExit && !t.cleared);
+    const target = open >= 0 ? open : tiles.findIndex((t) => t?.isExit);
+    const isChest = (i) => !!tiles[i]?.isTreasure && !tiles[i].cleared;
+    const wanted = options.chests === 'none' ? [] : tiles.map((_, i) => i).filter(isChest);
+    if (target < 0 || n > SUPPLY_ROUTES_MAX_ROOMS || wanted.length > SHORT_CHESTS_MAX) return null;
+    const neighbors = adjacentRooms(n, cols);
+    const ground = joinedGround(tiles, neighbors);
+    if (!ground.length) return null;
+    const groundSet = new Set(ground);
+
+    // The room being run now is paid for, unless it is one that needs a shroud
+    const isPaid = (i) => tiles[i].cleared || tiles[i].isEntrance || (i === paid && !tiles[i].needsShroud);
+    const toEnter = [...supplies.queued].filter((i) => tiles[i] && !isPaid(i) && !tiles[i].needsShroud);
+    const queued = new Set(toEnter.slice(0, supplies.torches));
+    const torchesHeld = supplies.torches - queued.size;
+    const isFree = (i) => isPaid(i) || queued.has(i);
+    const costs = tiles.map((t, i) => {
+        if (!t) return ROOM_COST.WALL;
+        if (isFree(i)) return ROOM_COST.FREE;
+        if (t.isTreasure || t.isExit) return ROOM_COST.TORCH;
+        return t.needsShroud ? ROOM_COST.SHROUD : ROOM_COST.EITHER;
+    });
+
+    // The player's tie-break, as in `computeLabyrinthPath`: the time fought, and the hidden rooms a room leaves unseen
+    const isFight = (i) =>
+        !!tiles[i] && !isFree(i) && !tiles[i].needsShroud && !tiles[i].isTreasure && !tiles[i].isExit;
+    const timed = tiles.map((t, i) => (isFight(i) && Number.isFinite(t.seconds) && t.seconds >= 0 ? t.seconds : null));
+    const slowest = Math.max(0, ...timed.filter((v) => v !== null));
+    const secondsOf = (i) => (isFight(i) ? (timed[i] ?? slowest) : 0);
+    const unseen = tiles.map((t) => !!t?.isUnknown && !t.isExit && !t.isEntrance);
+    const missedReveals = (i) => 4 + Number(!unseen[i]) - neighbors(i).filter((nb) => unseen[nb]).length;
+    const timeFirst = options.tieBreak === 'time';
+    const timeUnit = timeFirst ? 5 * n + 1 : 1;
+    const revealUnit = timeFirst ? 1 : Math.round(slowest) * n + 1;
+    const extra = tiles.map((t, i) =>
+        t && !isFree(i) ? timeUnit * Math.round(secondsOf(i)) + revealUnit * missedReveals(i) : 0
+    );
+
+    const exitBit = 1 << wanted.length;
+    const chestSets = Array.from({ length: exitBit }, (_, set) => set);
+    const search = { costs, extra, neighbors, ground, places: [...wanted, target] };
+    // The fewest rooms alone, which is the answer unless they take more of one supply than is held
+    let routesTo = supplyRoutes(search);
+    const affords = (found) => found.rooms <= torchesHeld + shroudsHeld;
+    const fits = (found) => affords(found) && found.torches <= torchesHeld && found.shrouds <= shroudsHeld;
+    const reaches = (routes) => chestSets.some((set) => routes(set | exitBit).some(fits));
+    const beyond = (set) => routesTo(set | exitBit).some((found) => affords(found) && !fits(found));
+    if (!reaches(routesTo) || chestSets.some(beyond)) {
+        const within = { rooms: torchesHeld + shroudsHeld, shrouds: shroudsHeld, torches: torchesHeld };
+        const all = supplyRoutes({ ...search, within });
+        // Given up on a floor too hard to search: the usual planner, never the part that was found
+        if (!all) return null;
+        routesTo = all;
+    }
+
+    /** The way out inside a route: of its rooms, the fewest that cost anything */
+    const wayOut = (rooms) => {
+        const cost = new Map(ground.map((i) => [i, 0]));
+        const back = new Map();
+        const waiting = [...ground];
+        while (waiting.length) {
+            let at = 0;
+            for (let i = 1; i < waiting.length; i++) if (cost.get(waiting[i]) < cost.get(waiting[at])) at = i;
+            const [cur] = waiting.splice(at, 1);
+            if (cur === target) break;
+            for (const nb of neighbors(cur)) {
+                if (!rooms.has(nb)) continue;
+                const next = cost.get(cur) + (isFree(nb) ? 0 : 1);
+                if ((cost.get(nb) ?? Infinity) <= next) continue;
+                cost.set(nb, next);
+                back.set(nb, cur);
+                waiting.push(nb);
+            }
+        }
+        const way = new Set();
+        for (let at = target; at !== undefined && !groundSet.has(at); at = back.get(at)) way.add(at);
+        return way;
+    };
+    /** The chest sets near a way out: from the shortest ones, or from the ground when there is none */
+    const nearSets = (bit) => {
+        const ways = [];
+        if (bit) {
+            const paying = (way) => [...way].filter((i) => !isFree(i)).length;
+            const least = Math.min(
+                ...routesTo(bit)
+                    .filter(fits)
+                    .map((found) => found.rooms)
+            );
+            for (const set of chestSets) {
+                const found = routesTo(set | bit).find(fits);
+                const way = found ? wayOut(found.trace()) : null;
+                if (way && paying(way) === least) ways.push(way);
+            }
+        } else ways.push(new Set());
+        return nearChestSets({
+            tiles,
+            neighbors,
+            chests: wanted,
+            ground: groundSet,
+            isFree,
+            ways,
+            shroudBranches: true,
+        });
+    };
+    const nearOnly = options.chests === 'near' && wanted.length > 0;
+    const best = (bit, near = nearOnly) => {
+        const allowed = near ? nearSets(bit) : null;
+        let top = null;
+        for (const set of chestSets) {
+            if (allowed && !allowed.has(set)) continue;
+            const chests = wanted.filter((_, k) => set & (1 << k)).length;
+            for (const found of routesTo(set | bit)) {
+                if (!fits(found)) continue;
+                const by = top
+                    ? top.chests - chests ||
+                      found.rooms - top.found.rooms ||
+                      found.shrouds - top.found.shrouds ||
+                      found.extra - top.found.extra
+                    : -1;
+                if (by < 0) top = { chests, found };
+            }
+        }
+        return top?.found ?? null;
+    };
+
+    const toExit = best(exitBit);
+    const found = toExit ?? best(0);
+    const route = found.trace();
+
+    // Who pays: as many shrouds as the torches held make necessary. A shroud does for a torch on a later floor as well as on
+    // this one, so a spare one is spent only for the torches nothing else will do for, on as many floors as the rest lasts.
+    // That is counted at the end of the route, so carrying the plan out does not change it. With no way out the floor is
+    // the last one, and what is left over is worth nothing
+    const choices = [...route].filter((i) => costs[i] === ROOM_COST.EITHER);
+    const known = choices.filter((i) => !tiles[i].isUnknown);
+    const needed = Math.max(found.shrouds, found.rooms - torchesHeld);
+    // One is held back for every room only guessed to be clearable: it may turn out to need it
+    const unsure = choices.filter((i) => tiles[i].isUnknown || tiles[i].unjudged).length;
+    const most = Math.max(needed, Math.min(shroudsHeld - unsure, found.shrouds + known.length));
+    const share = shroudShare(tiles);
+    const torchesLast = (shrouds) => {
+        const left = { torches: torchesHeld - found.rooms + shrouds, shrouds: shroudsHeld - shrouds };
+        const lasts = floorsToCome(supplies.floor, share, left);
+        return left.torches >= TORCHES_KEPT * Math.min(lasts.shrouds, lasts.either);
+    };
+    let shrouds = toExit ? needed : most;
+    while (shrouds < most && !torchesLast(shrouds)) shrouds++;
+    // The slowest rooms first, and one not in sight only when nothing else is left
+    const bySaving = choices.sort(
+        (a, b) => Number(!!tiles[a].isUnknown) - Number(!!tiles[b].isUnknown) || secondsOf(b) - secondsOf(a) || a - b
+    );
+    const saving = bySaving.slice(0, shrouds - found.shrouds);
+    const exitRoute = toExit ? wayOut(route) : new Set();
+    const budget = { limited: true, short: true, reshaped: false, exitOutOfReach: !toExit, sparing: saving.length };
+    // A room only guessed to be clearable may turn out to need a shroud: with too few left for them all, the chests must
+    // not be taken before the way out
+    const guessed = choices.filter((i) => (tiles[i].isUnknown || tiles[i].unjudged) && !saving.includes(i));
+    if (toExit && guessed.length > shroudsHeld - shrouds) budget.wayOutFirst = true;
+    if (nearOnly) {
+        // Spares the caller a second plan to say how many the choice leaves out
+        const all = [...best(toExit ? exitBit : 0, false).trace()];
+        budget.allChests = all.filter((i) => tiles[i].isTreasure).length;
+    }
+    if (!toExit) {
+        const waysOut = (paidFor) => {
+            const within = { shrouds: shroudsHeld };
+            const found = supplyRoutes({ ...search, costs: paidFor, places: [target], within });
+            return Math.min(...found(1).map((way) => Math.max(way.torches, way.rooms - shroudsHeld)));
+        };
+        budget.exitTorches = waysOut(costs) + queued.size;
+        // Queued by hand off the way, they may be all that keeps the exit out of reach
+        const unqueued = costs.map((cost, i) =>
+            !queued.has(i) ? cost : tiles[i].isTreasure || tiles[i].isExit ? ROOM_COST.TORCH : ROOM_COST.EITHER
+        );
+        if (queued.size && waysOut(unqueued) <= supplies.torches) budget.queueInTheWay = true;
+    }
+    const rooms = found.rooms + [...route].filter((i) => queued.has(i)).length;
+    return {
+        route,
+        exitRoute,
+        chests: new Set([...route].filter((i) => tiles[i].isTreasure)),
+        chestBranch: new Set([...route].filter((i) => !exitRoute.has(i) && !tiles[i].isTreasure)),
+        shrouds,
+        torches: rooms - shrouds,
+        rooms,
+        target: toExit ? target : null,
+        shrouded: new Set([...route.keys()].filter((i) => costs[i] === ROOM_COST.SHROUD || saving.includes(i))),
+        saving: new Set(saving),
+        budget,
+    };
+}
+
+/**
+ * The rooms of a plan to shroud, the others being entered.
+ * @param {Object} path - What `computeLabyrinthPathWithin` returned
+ * @param {Array<Object|null>} tiles - The grid it was planned on
+ * @returns {Set<number>}
+ */
+export function plannedShrouds(path, tiles) {
+    return (
+        path.shrouded ??
+        new Set([...path.route].filter((i) => tiles[i]?.needsShroud && !tiles[i].cleared && !tiles[i].isEntrance))
+    );
+}
+
 /**
  * The route, planned within the torches and shrouds held.
  *
- * Today's route (`computeLabyrinthPath`) comes back untouched whenever the counts are unknown or it
- * fits them, so a player holding enough sees exactly the plan they always did. Only a route over
- * budget is re-planned:
+ * The usual route (`computeLabyrinthPath`) comes back untouched whenever the counts are unknown or it
+ * fits them, so a player holding enough sees exactly the plan they always did.
+ *
+ * In a run (`supplies.floor` given, both counts known) torches that are short (`torchesAreShort`) change what is worth
+ * the most: see `computeShortPath`. Its plan says which rooms to shroud in `shrouded`, whatever their clear chance, and
+ * has `budget.short`. The caller hands `stayShort` back for the rest of the floor, so that using a shroud on the way
+ * cannot make the torches look plentiful and swap the route half way.
+ *
+ * Otherwise only a route over budget is re-planned:
  *
  * - Short on shrouds: unchanged, with `budget.shroudsShort`. The planner already spends the fewest
  *   shrouds any way out allows, so no route fits; most of such a shortfall is shrouds assumed for
@@ -1163,11 +1490,15 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
  * @param {number} cols - Grid width
  * @param {{torch: number|null, shroud: number|null, known: boolean, paid?: number}|null} supplies - The
  *   counts held; a null count (a kind the reading did not see) is not capped. `paid` is the room being
- *   run now, whose torch is already spent: it is not charged again.
+ *   run now, whose torch is already spent: it is not charged again. In a run also `floor`, its number; `queued`, the
+ *   rooms in the game's queue, in order; and `stayShort`, set once a plan on this floor had `budget.short`
  * @param {Object} [options] - `computeLabyrinthPath`'s player choices (`tieBreak`, `chests`), the same for both plans
  * @returns {Object|null} `computeLabyrinthPath`'s shape; a re-planned route adds `budget`:
  *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort, wayOutFirst? }. `torchBill`, when
- *   set, is the torches still to spend (`torches` less the paid room).
+ *   set, is the torches still to spend (`torches` less the paid room). A plan for short torches has `shrouded` (read it
+ *   through `plannedShrouds`), `saving`, those of them shrouded only to save a torch, and in `budget` also `short`;
+ *   `sparing`, how many save a torch; `queueInTheWay`, when the exit is out of reach only for the torches the queued rooms
+ *   take; and with `chests: 'near'` `allChests`, the treasure rooms `'all'` would open.
  */
 export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) {
     const paid = Number.isInteger(supplies?.paid) ? supplies.paid : -1;
@@ -1182,6 +1513,23 @@ export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) 
     const torches = limitOf(supplies.torch);
     const room = tiles[paid];
     const paidOn = paid >= 0 && path.route.has(paid) && room && !room.needsShroud && !room.cleared ? 1 : 0;
+    if (Number.isInteger(supplies.floor) && torches !== null && shrouds !== null) {
+        const left = torches - (path.torches - paidOn);
+        const after = { torches: left, shrouds: shrouds - path.shrouds };
+        if (supplies.stayShort || left < 0 || torchesAreShort(supplies.floor, tiles, after)) {
+            const held = { torches, shrouds, paid, queued: supplies.queued ?? [], floor: supplies.floor };
+            const short = computeShortPath(tiles, cols, held, options);
+            // Without a way out for want of shrouds the usual route stays: see `shroudsShort` below
+            if (short && !(short.budget.exitOutOfReach && path.shrouds > shrouds)) {
+                short.torchBill = short.torches;
+                // With `chests: 'none'` those the usual way out happens to pass are no loss
+                const wanted = options.chests === 'none' ? 0 : path.chests.size;
+                short.budget.droppedChests = Math.max(0, wanted - short.chests.size);
+                short.budget.shroudsShort = false;
+                return short;
+            }
+        }
+    }
     const today = paidOn ? { ...path, torchBill: path.torches - paidOn } : path;
     if (shrouds !== null && path.shrouds > shrouds) {
         // A room only guessed to need a shroud may turn out clearable and take a torch instead

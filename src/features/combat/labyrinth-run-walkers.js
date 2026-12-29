@@ -37,6 +37,7 @@ import {
     normalizeBeaconOptions,
     orderBeaconsPathFirst,
     orderRouteFromStart,
+    plannedShrouds,
     stageBeaconPlan,
 } from './labyrinth-pathing.js';
 import { SKIP_BEACONS_MAX_DEFAULT, judgeSkip } from './labyrinth-skip-beacons.js';
@@ -315,7 +316,16 @@ function readSettings(settings, floor) {
 
 /** The notes to work on: the caller's own are never changed, and another floor's are dropped */
 function openNotes(notes, floor) {
-    const fresh = { floor, route: null, beacons: null, beaconsTried: false, reveal: null, skip: null, seen: null };
+    const fresh = {
+        floor,
+        route: null,
+        beacons: null,
+        beaconsTried: false,
+        reveal: null,
+        skip: null,
+        seen: null,
+        short: false,
+    };
     return notes && notes.floor === floor ? { ...fresh, ...notes } : fresh;
 }
 
@@ -367,8 +377,16 @@ function refreshRoute(ctx, notes, skipping) {
     const unknownMode = forSkip ? 'clearable' : opts.unknownMode;
     const tiles = tilesFor(state, { ...opts.base, unknownMode }, opts.unknownMode);
     const running = board.queue[0] ?? -1;
-    const held = { ...board.held, known: true, paid: running };
+    const held = {
+        ...board.held,
+        known: true,
+        paid: running,
+        queued: board.queue,
+        floor: board.floor,
+        stayShort: notes.short,
+    };
     const path = computeLabyrinthPathWithin(tiles, board.cols, held, opts.path);
+    if (path?.budget?.short) notes.short = true;
     const outOfReach = !!path?.budget?.exitOutOfReach;
     const drawn = { sights, forSkip, outOfReach, order: null, shrouds: [], mark: null };
     notes.route = drawn;
@@ -381,12 +399,14 @@ function refreshRoute(ctx, notes, skipping) {
     const detour = new Set([...path.route].filter((idx) => !path.exitRoute?.has(idx)));
     const first = path.budget?.wayOutFirst ? 'exit' : opts.order;
     drawn.order = orderRouteFromStart(tiles, board.cols, path.route, running, detour, first);
-    drawn.shrouds = drawn.order.filter(
-        (idx) => tiles[idx]?.needsShroud && !tiles[idx].cleared && !tiles[idx].isEntrance
-    );
+    const toShroud = plannedShrouds(path, tiles);
+    drawn.shrouds = drawn.order.filter((idx) => toShroud.has(idx));
     const over = (need, have) => have !== null && need > have;
+    const { budget } = path;
+    // One for short torches that gives nothing up and spares none has nothing to gain from more
+    const cut = budget?.short ? outOfReach || budget.droppedChests > 0 || budget.sparing > 0 : !!budget?.limited;
     const limited =
-        !!path.budget?.limited ||
+        cut ||
         !!path.budget?.shroudsShort ||
         over(path.shrouds, counts.shroud) ||
         over(path.torchBill ?? path.torches, counts.torch);

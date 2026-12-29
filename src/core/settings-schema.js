@@ -3775,7 +3775,7 @@ export const settingsGroups = {
                     { value: 'near', label: 'Near the route' },
                     { value: 'none', label: 'None' },
                 ],
-                help: 'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms besides the chest, or none. One on the way out is always opened. Also in the labyrinth toolbar gear panel',
+                help: 'Which treasure rooms Path goes for: all that need no extra shroud, only those that add at most 2 rooms besides the chest, or none. One on the way out is always opened. In a run short on torches, extra shrouds may be spent on them. Also in the toolbar gear panel',
                 requires: 'labyrinthClearRate',
             },
             labyrinthPathOrder: {

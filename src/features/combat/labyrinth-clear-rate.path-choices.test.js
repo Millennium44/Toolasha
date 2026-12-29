@@ -374,7 +374,7 @@ describe('Chests', () => {
 
     test('a chest the torches do not reach is not said to be left out by choice', async () => {
         mount(floor());
-        labyrinthClearRate._labyrinth.torchCount = 9;
+        Object.assign(labyrinthClearRate._labyrinth, { torchCount: 9, shroudCount: 0 });
         await labyrinthClearRate.runPathCalculation();
         expect(status()).toContain('1 chest left out');
         pick(SUFFIX, 'near');
