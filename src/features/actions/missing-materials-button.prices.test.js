@@ -199,7 +199,7 @@ function buildDom() {
  * A buy form as the game draws it, handed to every modal watcher. Its confirm button and Best Price label count
  * their presses.
  */
-function openForm(kind, { itemHrid = state.page.itemHrid, asleep = false } = {}) {
+function openForm(kind, { itemHrid = state.page.itemHrid, asleep = false, level = state.page?.enhancementLevel } = {}) {
     const modal = document.createElement('div');
     modal.className = 'Modal_modalContainer__x';
     const slug = itemHrid.split('/').pop();
@@ -207,11 +207,13 @@ function openForm(kind, { itemHrid = state.page.itemHrid, asleep = false } = {})
         <div class="MarketplacePanel_header__x">${kind === 'instant' ? 'Buy Now' : 'Buy Listing'}</div>
         <div class="Item_itemContainer__x"><svg><use href="items_sprite.svg#${slug}"></use></svg></div>
         <div>Best Buy Price: <span class="MarketplacePanel_bestPrice__x">500</span></div>
+        ${level > 0 ? `<div><div>Enhancement Level</div><input type="text" value="${level}"></div>` : ''}
         <div class="MarketplacePanel_inputContainer__x">
             <div class="MarketplacePanel_priceInputs__x">${
                 asleep ? '<div class="MarketplacePanel_priceDisplay__x">500</div>' : '<input type="text" value="500">'
             }</div>
         </div>
+        <div>Quantity</div>
         <div class="MarketplacePanel_quantityInputs__x"><input type="text" value="1"></div>
         <button class="Button_success__x">${kind === 'instant' ? 'Buy' : 'Post Buy Listing'}</button>`;
     const display = modal.querySelector('[class*="priceDisplay"]');
@@ -678,4 +680,133 @@ describe('forms that are not opened', () => {
 test('publishes the line fields it understands', () => {
     expect(missingMaterials.billLineFields).toEqual(['price', 'maxPrice', 'form']);
     expect(Object.isFrozen(missingMaterials.billLineFields)).toBe(true);
+});
+
+/** Press the tab and close whatever opened, then open the form by hand */
+async function byHand(kind = 'order', options = {}) {
+    closeForm();
+    const modal = openForm(kind, options);
+    await vi.advanceTimersByTimeAsync(1000);
+    return modal;
+}
+
+describe('the arming ends with its need', () => {
+    test('a dismissed priced tab fills no later form', async () => {
+        state.settings.market_consumableBuyOpenRecommended = false;
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 }), line({ itemHrid: LUMBER })]);
+        await press();
+        tabFor(CHEESE).querySelector('[data-mwi-tab-dismiss]').click();
+        await byHand();
+        expect(filled()).toEqual(UNTOUCHED);
+    });
+
+    test('a tab dismissed while its form is opening opens none', async () => {
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 }), line({ itemHrid: LUMBER })]);
+        tabFor(CHEESE).click();
+        tabFor(CHEESE).querySelector('[data-mwi-tab-dismiss]').click();
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(state.opened).toEqual([]);
+    });
+
+    test('a line all on order leaves the price to the normal fill and says why', async () => {
+        state.settings.fillMarketOrderPrice = true;
+        autoFillPrice.initialize();
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 })]);
+        listings([order(20, { price: 1 })]);
+        await press();
+        expect(state.toasts).toEqual([
+            'All 20 are on order (20 at 1), so nothing was filled. Type an amount to order more',
+        ]);
+        await byHand();
+        expect(state.bestPriceClicks).toBe(1);
+        expect(amountBox().value).toBe('1');
+        expect(note()).toContain('All 20 are on order (20 at 1)');
+    });
+
+    test('a line with no price says why too, and its tooltip names the order price', async () => {
+        await open([line()]);
+        expect(tabFor(CHEESE).title).toBe('');
+        listings([order(20, { price: 1 })]);
+        expect(tabFor(CHEESE).title).toBe('Your buy orders: 20 at 1');
+        await press();
+        expect(state.toasts[0]).toContain('All 20 are on order (20 at 1)');
+        await byHand();
+        expect(amountBox().value).toBe('1');
+        expect(note()).toContain('All 20 are on order');
+        listings([]);
+        expect(tabFor(CHEESE).hasAttribute('title')).toBe(false);
+    });
+
+    test('leaving the marketplace drops the price of a bill opened with the button setting off', async () => {
+        missingMaterials.cleanup();
+        state.settings.market_consumableBuyOpenRecommended = false;
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 })]);
+        await press();
+        container.querySelectorAll('[data-mwi-custom-tab]').forEach((tab) => tab.remove());
+        await vi.advanceTimersByTimeAsync(4000);
+        await byHand();
+        expect(filled()).toEqual(UNTOUCHED);
+        missingMaterials.cleanup();
+    });
+});
+
+describe('reasons and limits', () => {
+    test.each([
+        ['a price of 1', { price: 1 }],
+        ['a maximum of 1', { price: 1, maxPrice: 1 }],
+    ])('%s is not an order the game takes, and says so', async (name, terms) => {
+        book({ bids: [] });
+        await open([line(terms)]);
+        await press();
+        expect(filled()).toEqual(UNTOUCHED);
+        expect(note()).toContain('No valid price');
+    });
+
+    test('a line with terms and one without share the terms', async () => {
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 }), line({ count: 5 })]);
+        await press();
+        expect(filled()).toEqual(['1000', '25']);
+        expect(note()).toBe('');
+    });
+
+    test.each([
+        ['5000', "The form's price is 5.0K, over your 1.0K price, so no amount was filled"],
+        ['', 'could not be checked'],
+    ])('a price read back as "%s" is reported as it is', async (readBack, said) => {
+        book({ bids: [[900]] });
+        await open([line({ price: 1000 })]);
+        state.page = { itemHrid: CHEESE, enhancementLevel: 0 };
+        tabFor(CHEESE).click();
+        openForm('order');
+        priceBox().addEventListener('keydown', () => {
+            priceBox().value = readBack;
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(amountBox().value).toBe('1');
+        expect(note()).toContain(said);
+    });
+
+    const enhanced = () => line({ itemHrid: SHIELD, count: 2, enhancementLevel: 10, form: 'instant', price: 1000 });
+
+    test('an enhanced Buy Now at the line level is filled', async () => {
+        book({ itemHrid: SHIELD, level: 10, asks: [[1000, 5]] });
+        await open([enhanced()]);
+        await press(SHIELD, 10);
+        expect(filled()).toEqual(['1000', '2']);
+    });
+
+    test('an enhanced Buy Now whose level cannot be read is left alone and says so', async () => {
+        state.settings.market_consumableBuyOpenRecommended = false;
+        book({ itemHrid: SHIELD, level: 10, asks: [[1000, 5]] });
+        await open([enhanced()]);
+        await press(SHIELD, 10);
+        await byHand('instant', { level: 0 });
+        expect(filled()).toEqual(UNTOUCHED);
+        expect(note()).toContain('level could not be read');
+    });
 });

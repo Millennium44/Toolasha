@@ -294,7 +294,14 @@ function materialStatus(material) {
 function markMaterialTab(tab, material) {
     if (material.orderedUnits > 0) tab.setAttribute('data-on-order', String(material.orderedUnits));
     else tab.removeAttribute('data-on-order');
-    if (material.lineTitle) tab.title = material.lineTitle;
+    // Only a tooltip this put there is taken away again: a caller's own stays
+    if (material.lineTitle) {
+        tab.title = material.lineTitle;
+        tab.setAttribute('data-mwi-line-title', 'true');
+    } else if (tab.hasAttribute('data-mwi-line-title')) {
+        tab.removeAttribute('title');
+        tab.removeAttribute('data-mwi-line-title');
+    }
 }
 
 export function createMaterialTab(material, referenceTab, onClickCallback, options = {}) {

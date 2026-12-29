@@ -568,13 +568,16 @@ export function createAutofillManager(observerId) {
     let armedItemHrid = null;
     let armedLevel = null;
     let armedFill = null;
+    let armedNothing = null;
     let observerUnregister = null;
     const self = {
         claimsPrice(modal) {
             if (!armedFill) return false;
             const item = modalItemHrid(modal);
             const level = readEnhancementLevel(modal);
-            return (!item || item === armedItemHrid) && (level === null || level === armedLevel);
+            if ((item && item !== armedItemHrid) || (level !== null && level !== armedLevel)) return false;
+            // With nothing left to order the line has no say in the price
+            return pendingCalculation() > 0;
         },
     };
 
@@ -589,6 +592,7 @@ export function createAutofillManager(observerId) {
         armedItemHrid = null;
         armedLevel = null;
         armedFill = null;
+        armedNothing = null;
         releaseIntent();
     };
 
@@ -608,6 +612,7 @@ export function createAutofillManager(observerId) {
             armedItemHrid = itemHrid;
             armedLevel = null;
             armedFill = null;
+            armedNothing = null;
             latestIntentOwner = self;
         },
 
@@ -627,9 +632,15 @@ export function createAutofillManager(observerId) {
          *   left alone. A form whose level cannot be read, and an arming with no level, fill as before
          * @param {Function} [options.fillForm] - Fills this arming's buy forms itself, price and amount, in place
          *   of the amount fill here; returns false when the form is not ready. Needs `itemHrid`
+         * @param {Function} [options.onNothing] - Handed a buy form when the quantity is 0, to say why nothing is
+         *   filled; returns false when the form is not ready
          */
-        setPendingCalculation(fn, { itemHrid = null, enhancementLevel = null, fillForm = null } = {}) {
+        setPendingCalculation(
+            fn,
+            { itemHrid = null, enhancementLevel = null, fillForm = null, onNothing = null } = {}
+        ) {
             armedFill = fillForm;
+            armedNothing = onNothing;
             armedLevel = enhancementLevel;
             pendingCalculation = fn;
             activeQuantity = null;
@@ -701,6 +712,7 @@ export function createAutofillManager(observerId) {
                 }
 
                 if (armedFill) return armedFill(modal);
+                if (armedNothing && !(pendingCalculation() > 0)) return armedNothing(modal);
 
                 const filled = handleBuyModal(
                     modal,

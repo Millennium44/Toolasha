@@ -83,7 +83,13 @@ import {
 } from '../../utils/inventory-reservations.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 import { goalPlanner } from '../../utils/bundle-bridge.js';
-import { BILL_LINE_FIELDS, describeLineTerms, fillBillForm, mergeLineTerms } from './bill-line-price.js';
+import {
+    BILL_LINE_FIELDS,
+    describeLineTerms,
+    fillBillForm,
+    mergeLineTerms,
+    noteNothingFilled,
+} from './bill-line-price.js';
 
 /**
  * The owner this feature claims stock under, while its tabs are open.
@@ -125,6 +131,8 @@ let inventoryUpdateHandler = null;
 let unsubscribeBaseReservations = null;
 let baseQueueHandler = null;
 let billListingsHandler = null;
+/** The last line a tab armed the buy form for: `{itemHrid, level, quantity}` */
+let armedLine = null;
 /** Counts tab presses that open a form, so an older one gives way */
 let linePress = 0;
 let billCharacterHandler = null;
@@ -319,7 +327,7 @@ async function releaseStaleBill() {
 export function initialize() {
     // No tabs are up yet: a bill's claim still standing was left by a page that closed on it
     releaseStaleBill();
-    cleanupObserver = setupMarketplaceCleanupObserver(handleMarketplaceCleanup, currentMaterialsTabs);
+    ensureCleanupObserver();
     autofillManager.initialize();
 
     // Watch for production action panels appearing
@@ -360,6 +368,14 @@ export function initialize() {
     processActionPanels();
     processExistingEnhancingPanels();
     document.querySelectorAll(ALCHEMY_PANEL_SELECTOR).forEach((panel) => processAlchemyPanel(panel));
+}
+
+/**
+ * Watch for the marketplace being left, once. Every bill needs it, and a bill can be opened with the button's own
+ * setting off, which skips `initialize()`.
+ */
+function ensureCleanupObserver() {
+    cleanupObserver ||= setupMarketplaceCleanupObserver(handleMarketplaceCleanup, currentMaterialsTabs);
 }
 
 /** Redraw the button on every panel now open, after one of its settings changed */
@@ -1701,23 +1717,28 @@ function onOrderWords(uncollected) {
  * @param {string} itemHrid - Item
  * @param {number} level - Enhancement level
  * @param {Set} credited - Order ids the line's count was already netted by
- * @returns {{units: number, uncollected: number}} `uncollected` is the part of `units` already bought
+ * @returns {{units: number, uncollected: number, orders: Array<{units: number, price: number}>}} `uncollected` is
+ *   the part of `units` already bought; `orders` says which prices they were ordered at
  */
 function buyUnitsOnOrder(itemHrid, level, credited) {
     let units = 0;
     let uncollected = 0;
+    const orders = [];
     for (const listing of dataManager.getMarketListings?.() || []) {
         if (!listing || listing.isSell || listing.itemHrid !== itemHrid) continue;
         if ((Number(listing.enhancementLevel) || 0) !== level || credited.has(listing.id)) continue;
+        let here = 0;
         if (level > 0) {
-            const bought = Math.max(0, Math.floor(Number(listing.unclaimedItemCount) || 0));
-            units += bought;
-            uncollected += bought;
+            here = Math.max(0, Math.floor(Number(listing.unclaimedItemCount) || 0));
+            uncollected += here;
         }
-        if (listing.status !== '/market_listing_status/active') continue;
-        units += Math.max(0, Math.floor(Number(listing.orderQuantity) - Number(listing.filledQuantity || 0)) || 0);
+        if (listing.status === '/market_listing_status/active') {
+            here += Math.max(0, Math.floor(Number(listing.orderQuantity) - Number(listing.filledQuantity || 0)) || 0);
+        }
+        units += here;
+        if (here > 0 && listing.price > 0) orders.push({ units: here, price: listing.price });
     }
-    return { units, uncollected };
+    return { units, uncollected, orders };
 }
 
 /** Whether a window is really on screen: the game can leave an empty or unshown container behind */
@@ -1846,17 +1867,46 @@ function lineTerms(itemHrid, level) {
     );
 }
 
+/** The prices a line's units are on order at, e.g. `15 at 990, 5 at 1` */
+function orderPrices(orders) {
+    return orders
+        .map((order) => `${formatWithSeparator(order.units)} at ${formatWithSeparator(order.price)}`)
+        .join(', ');
+}
+
+/** Why a tab whose shortfall is all on order fills nothing; empty for any other tab */
+function onOrderReason(tab) {
+    const missing = Number(tab?.getAttribute('data-missing-quantity')) || 0;
+    if (missing <= 0) return '';
+    const itemHrid = tab.getAttribute('data-item-hrid');
+    const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
+    const { units, uncollected, orders } = buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid));
+    if (units < missing) return '';
+    const prices = orders.length ? ` (${orderPrices(orders)})` : '';
+    return (
+        `All ${formatWithSeparator(missing)} are ${onOrderWords(uncollected)}${prices}, so nothing was filled. ` +
+        'Type an amount to order more'
+    );
+}
+
+/** A press that will fill nothing because of orders already out says so */
+function sayIfOnOrder(tab) {
+    const reason = onOrderReason(tab);
+    if (reason) showToast(reason, { kind: 'info' });
+}
+
 /** A material line as its tab draws it: what is already on order, and the line's price terms */
 function billTabMaterial(material) {
     const level = material.enhancementLevel || 0;
     const terms = lineTerms(material.itemHrid, level);
-    const orderedUnits =
-        material.missing > 0 ? buyUnitsOnOrder(material.itemHrid, level, creditedOrders(material.itemHrid)).units : 0;
-    return {
-        ...material,
-        orderedUnits,
-        ...(terms ? { unitPrice: terms.price, lineTitle: describeLineTerms(terms) } : {}),
-    };
+    const { units, orders } =
+        material.missing > 0
+            ? buyUnitsOnOrder(material.itemHrid, level, creditedOrders(material.itemHrid))
+            : { units: 0, orders: [] };
+    const lineTitle = [describeLineTerms(terms), orders.length ? `Your buy orders: ${orderPrices(orders)}` : '']
+        .filter(Boolean)
+        .join('\n');
+    return { ...material, orderedUnits: units, lineTitle, ...(terms ? { unitPrice: terms.price } : {}) };
 }
 
 /** Units of a tab's line that are short and on no buy order of the player's */
@@ -1881,27 +1931,34 @@ function billQuantity(tabRef) {
 /**
  * Arm the buy form for one line. A line with a price or a maximum fills its own form, so that no other writer's
  * price or amount applies to it.
+ * @param {{tab: HTMLElement|null}} [tabRef] - The line's tab, read for why nothing is filled
  */
-function armLine(itemHrid, enhancementLevel, quantity) {
+function armLine(itemHrid, enhancementLevel, quantity, tabRef = null) {
     const terms = lineTerms(itemHrid, enhancementLevel);
     const generation = billGeneration;
     const characterId = dataManager.getCurrentCharacterId?.();
-    const fillForm = terms?.claimsPrice
-        ? (modal) =>
-              fillBillForm(modal, {
-                  itemHrid,
-                  level: enhancementLevel,
-                  terms,
-                  quantity,
-                  isCurrent: () =>
-                      generation === billGeneration && dataManager.getCurrentCharacterId?.() === characterId,
-              })
-        : null;
+    const isCurrent = () => generation === billGeneration && dataManager.getCurrentCharacterId?.() === characterId;
+    const line = { itemHrid, level: enhancementLevel };
+    const tab = () =>
+        tabRef?.tab || currentMaterialsTabs.find((entry) => tabLineKey(entry) === `${itemHrid}@${enhancementLevel}`);
+    const nothingReason = () => (isCurrent() ? onOrderReason(tab()) : '');
+    armedLine = { ...line, quantity };
     autofillManager.setPendingCalculation(quantity, {
         itemHrid,
         enhancementLevel,
-        ...(fillForm ? { fillForm } : {}),
+        ...(terms?.claimsPrice
+            ? {
+                  fillForm: (modal) => fillBillForm(modal, { ...line, terms, quantity, isCurrent, nothingReason }),
+              }
+            : { onNothing: (modal) => noteNothingFilled(modal, { ...line, reason: nothingReason() }) }),
     });
+}
+
+/** A dismissed tab takes its arming with it */
+function disarmDismissed(material) {
+    if (armedLine?.itemHrid !== material.itemHrid || armedLine.level !== (material.enhancementLevel || 0)) return;
+    autofillManager.clearPending(armedLine.quantity);
+    armedLine = null;
 }
 
 /** A press on the tab of a line with terms: open the form the line asks for. Nothing inside it is pressed */
@@ -1923,7 +1980,12 @@ async function openLineForm({ tab, itemHrid, level, terms, pageBefore, quantity 
             level,
             pageBefore,
             stopped: () =>
-                overtaken || press !== linePress || mine !== billGeneration || windowShowing() || !(quantity() > 0),
+                overtaken ||
+                !tab.isConnected ||
+                press !== linePress ||
+                mine !== billGeneration ||
+                windowShowing() ||
+                !(quantity() > 0),
             mode: () => terms.form || 'order',
             instantOnly: terms.form === 'instant',
         });
@@ -2184,7 +2246,9 @@ function makeMaterialClickHandler(tabRef) {
         const terms = lineTerms(mat.itemHrid, level);
         // The buy form's observer is otherwise only started with the action panel button
         if (terms) autofillManager.initialize?.();
-        armLine(mat.itemHrid, level, quantity);
+        armLine(mat.itemHrid, level, quantity, tabRef);
+        // Next opens nothing for a line that is all on order, so only a press of the tab itself says it
+        if (!tabRef.tab?.hasAttribute(NEXT_PRESS_ATTR)) sayIfOnOrder(tabRef.tab);
         const pageBefore = terms ? nextFormShortcuts()?.currentMarketItem() : null;
         // A material is the unenhanced item; a bill line may name a level — a
         // piece of gear the Upgrade tab wants at +7 — and the listing to open
@@ -2229,10 +2293,16 @@ function buildTesterMaterialTab(material, testerTab) {
               // went on filling every later buy box, for any item. A dialog
               // that names no item (the Shop's own, when it draws no item
               // icon) still fills — see modalItemHrid.
-              autofillManager.setPendingCalculation(billQuantity(tabRef), { itemHrid: mat.itemHrid });
+              const quantity = billQuantity(tabRef);
+              armedLine = { itemHrid: mat.itemHrid, level: mat.enhancementLevel || 0, quantity };
+              autofillManager.setPendingCalculation(quantity, { itemHrid: mat.itemHrid });
+              sayIfOnOrder(tabRef.tab);
           }
         : makeMaterialClickHandler(tabRef);
-    const tab = createMaterialTab(billTabMaterial(material), testerTab, handler, { owner: TAB_OWNER });
+    const tab = createMaterialTab(billTabMaterial(material), testerTab, handler, {
+        owner: TAB_OWNER,
+        onDismiss: () => disarmDismissed(material),
+    });
     tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
     tabRef.tab = tab;
     tab.setAttribute('data-tester-sold', sold ? 'true' : 'false');
@@ -2252,12 +2322,14 @@ function buildMarketplaceMaterialTab(material, referenceTab) {
     const tab = createMaterialTab(billTabMaterial(material), referenceTab, makeMaterialClickHandler(tabRef), {
         owner: TAB_OWNER,
         // The tab is still in the row while this runs
-        onDismiss: () =>
+        onDismiss: () => {
+            disarmDismissed(material);
             queueMicrotask(() =>
                 currentMaterialsTabs
                     .find((entry) => entry.hasAttribute(NEXT_ATTR))
                     ?.dispatchEvent(new Event('mwi-tabs-updated'))
-            ),
+            );
+        },
     });
     tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
     tabRef.tab = tab;
@@ -2937,6 +3009,8 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
  * Listens for inventory changes via websocket and updates tabs accordingly
  */
 function setupInventoryListener() {
+    ensureCleanupObserver();
+
     // Remove existing listener if any
     if (inventoryUpdateHandler) {
         webSocketHook.off('*', inventoryUpdateHandler);

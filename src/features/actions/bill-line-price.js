@@ -79,14 +79,15 @@ export function readLineTerms(line) {
  * @returns {ReturnType<typeof readLineTerms>}
  */
 export function mergeLineTerms(lines) {
-    const all = (lines || []).map(readLineTerms);
-    if (!all.some(Boolean)) return null;
-    const key = (terms) => JSON.stringify(terms && [terms.price, terms.maxPrice, terms.form, terms.bad]);
+    // A line that asks nothing takes its neighbour's terms: they limit the whole tab
+    const all = (lines || []).map(readLineTerms).filter(Boolean);
+    if (!all.length) return null;
+    const key = (terms) => JSON.stringify([terms.price, terms.maxPrice, terms.form, terms.bad]);
     if (all.every((terms) => key(terms) === key(all[0]))) return all[0];
     return {
         price: undefined,
         maxPrice: undefined,
-        form: all.find((terms) => terms?.form)?.form,
+        form: all.find((terms) => terms.form)?.form,
         bad: 'Two lines for this item ask for different prices, so nothing was filled',
         claimsPrice: true,
     };
@@ -173,7 +174,9 @@ function decideOrder(terms, itemHrid, level) {
 
     // Down to a price the game takes, so that its own rounding cannot carry it over the limit
     const stepped = target >= 2 ? nextPriceDown(Math.floor(target) + 1, level) : null;
-    if (!(stepped <= cap)) return { reason: 'No valid price fits under the maximum, so nothing was filled' };
+    // No order goes under 2 coins
+    if (stepped === null || !(stepped <= cap))
+        return { reason: 'No valid price fits under the maximum, so nothing was filled' };
     return { price: stepped, cap, note };
 }
 
@@ -225,6 +228,41 @@ function watchEdits(modal) {
     for (const type of ['input', 'keydown', 'click']) modal.addEventListener(type, mark, true);
 }
 
+/** Whether a modal is a marketplace buy form */
+function isBuyForm(modal) {
+    const header = modal.querySelector('div[class*="MarketplacePanel_header"]')?.textContent || '';
+    return header.includes('Buy Now') || header.includes('Buy Listing');
+}
+
+/** Whether a form shows this item at this level; a form with no level field shows +0 */
+function showsItem(modal, itemHrid, level) {
+    const shown = modalEnhancementLevel(modal);
+    return modalItemHrid(modal) === itemHrid && (shown === level || (shown === null && level === 0));
+}
+
+/** Whether a form's fields have been drawn */
+function hasFields(modal) {
+    return Boolean(findQuantityInput(modal) && modal.querySelector('div[class*="MarketplacePanel_priceInputs"]'));
+}
+
+/**
+ * Say in a line's buy form why nothing is filled into it. Once per form; nothing is written.
+ *
+ * @param {HTMLElement} modal - The buy form
+ * @param {Object} options
+ * @param {string} options.itemHrid - The line's item
+ * @param {number} options.level - The line's enhancement level
+ * @param {string} options.reason - What to say; empty says nothing
+ * @returns {boolean} False when this is not yet (or not at all) the line's form
+ */
+export function noteNothingFilled(modal, { itemHrid, level, reason }) {
+    if (!reason || !isBuyForm(modal) || !showsItem(modal, itemHrid, level) || !hasFields(modal)) return false;
+    if (handled.has(modal)) return true;
+    handled.add(modal);
+    showNote(modal, reason);
+    return true;
+}
+
 /**
  * Fill a buy form for a line with terms: the price first, and the amount only once the form shows a price within
  * the limit. Once per form.
@@ -236,19 +274,22 @@ function watchEdits(modal) {
  * @param {ReturnType<typeof readLineTerms>} options.terms - What the line asks
  * @param {() => number} options.quantity - Units still to order, asked again at each write
  * @param {() => boolean} options.isCurrent - Whether the line's bill is still the open one
+ * @param {() => string} options.nothingReason - What to say when there is nothing left to order
  * @returns {boolean} False when this is not yet (or not at all) the line's form
  */
-export function fillBillForm(modal, { itemHrid, level, terms, quantity, isCurrent }) {
-    const header = modal.querySelector('div[class*="MarketplacePanel_header"]')?.textContent || '';
-    const instant = header.includes('Buy Now');
-    if (!instant && !header.includes('Buy Listing')) return false;
-    const showsLine = () => {
-        const shown = modalEnhancementLevel(modal);
-        return modalItemHrid(modal) === itemHrid && (shown === level || (shown === null && level === 0));
-    };
-    if (!showsLine()) return false;
+export function fillBillForm(modal, { itemHrid, level, terms, quantity, isCurrent, nothingReason }) {
+    if (!isBuyForm(modal)) return false;
+    const instant = modal.querySelector('div[class*="MarketplacePanel_header"]').textContent.includes('Buy Now');
+    const showsLine = () => showsItem(modal, itemHrid, level);
+    if (!showsLine()) {
+        // An enhanced line's form whose level cannot be read is not filled, and says so. A later try may read it
+        if (level > 0 && modalItemHrid(modal) === itemHrid && modalEnhancementLevel(modal) === null) {
+            if (hasFields(modal)) showNote(modal, "The form's level could not be read, so nothing was filled");
+        }
+        return false;
+    }
     if (handled.has(modal)) return true;
-    if (!findQuantityInput(modal) || !modal.querySelector('div[class*="MarketplacePanel_priceInputs"]')) return false;
+    if (!hasFields(modal)) return false;
     handled.add(modal);
     watchEdits(modal);
 
@@ -259,7 +300,7 @@ export function fillBillForm(modal, { itemHrid, level, terms, quantity, isCurren
     }
     const needed = Math.floor(quantity());
     if (!(needed > 0)) {
-        say('Nothing left to order for this line, so nothing was filled');
+        say(nothingReason() || 'Nothing left to order for this line, so nothing was filled');
         return true;
     }
     const decision = instant ? decideInstant(terms, itemHrid, level, needed) : decideOrder(terms, itemHrid, level);
@@ -273,8 +314,14 @@ export function fillBillForm(modal, { itemHrid, level, terms, quantity, isCurren
     const fillAmount = () => {
         if (!mayWrite()) return;
         const shown = shownFormPrice(modal);
-        if (!(shown > 0 && shown <= decision.cap)) {
+        if (!(shown > 0)) {
             say(`The form's price could not be checked against ${formatKMB(decision.cap)}, so no amount was filled`);
+            return;
+        }
+        if (shown > decision.cap) {
+            const [there, most] = pair(shown, decision.cap);
+            const limit = terms.maxPrice === undefined ? 'price' : 'maximum';
+            say(`The form's price is ${there}, over your ${most} ${limit}, so no amount was filled`);
             return;
         }
         const amount = Math.min(Math.floor(quantity()), decision.limit ?? Infinity);
