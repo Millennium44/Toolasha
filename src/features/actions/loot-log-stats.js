@@ -9,6 +9,9 @@ import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import { getItemPrices, getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
+import { isUntradableCape } from '../../utils/untradable-cape.js';
+import { priceInputWithRefinementFallback } from '../../utils/refined-item-cost.js';
+import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
@@ -47,6 +50,9 @@ import {
 } from './enhancing-loot-summary.js';
 import { enhancementCalculator, enhancementConfig } from '../../utils/bundle-bridge.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
+import { readAlchemyRun } from './loot-log-alchemy.js';
+import { resolveActionContext } from '../../utils/action-context.js';
+import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
 
 /**
  * Why the protection figures on an enhancing run are not measurements.
@@ -57,6 +63,10 @@ import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.j
  * move with that assumption, and a player who protected from somewhere else
  * would see different numbers for the same run.
  */
+const ALCHEMY_PREFIX = '/actions/alchemy/';
+const CATALYST_NOTE = 'One catalyst is counted per success; a run that ran out of them cost less.';
+const COMBAT_NOTE = 'Food, drinks and keys are not taken off.';
+const noValueReason = (name) => `${name} cannot be sold and has no assumed value, so its worth is unknown.`;
 const PROTECT_ASSUMED_NOTE =
     'Protect-from is not recorded in the loot log: both columns assume the cost-optimal ' +
     'protect-from for this item and target, and count protections from the parity of the drops. ' +
@@ -90,8 +100,10 @@ export const LOOT_LOG_CSV_COLUMNS = [
  * @param {Object} profit - From `calculateProfit`
  * @returns {{text: string, title: string}} `ask/bid` with marks, and the tooltip
  */
-function profitPair(ask, bid, profit) {
-    return markedPair(formatLargeNumber(ask, 1), formatLargeNumber(bid, 1), profit);
+function profitPair(ask, bid, profit, { shared = false } = {}) {
+    // Shared text has no hover to explain the Conservation floor, so it carries no mark for it
+    const flags = { ...profit, conserved: !shared && profit.conservation };
+    return markedPair(formatLargeNumber(ask, 1), formatLargeNumber(bid, 1), flags);
 }
 
 /**
@@ -158,7 +170,7 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
                 bidValue: (info.bidPerItem || 0) * count,
                 // Either of the two values above is a floor: a chest on its real-priced contents, or a side with no price
                 minimum: info.minimum ? 'yes' : '',
-                guess: info.guess ? 'yes' : '',
+                guess: info.guess || info.assumed ? 'yes' : '',
             });
         }
     }
@@ -197,6 +209,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     let minimumAsk = false;
     let minimumBid = false;
     let guess = false;
+    let assumed = false;
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const info = itemInfo(hrid);
         const askItemTotal = (info.askPerItem || 0) * count;
@@ -207,6 +220,7 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
         minimumAsk = minimumAsk || sides.ask;
         minimumBid = minimumBid || sides.bid;
         guess = guess || Boolean(info.guess);
+        assumed = assumed || Boolean(info.assumed);
         const item = markedPair(formatLargeNumber(askItemTotal, 1), formatLargeNumber(bidItemTotal, 1), info);
         lines.push(`  ${info.name} ×${numberFormatter(count)} — ${item.text}`);
     }
@@ -215,10 +229,11 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
         minimumAsk,
         minimumBid,
         guess,
+        assumed,
     });
     lines.push(`Total: ${total.text} (ask/bid)`);
     if (profit) {
-        lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
+        lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit, { shared: true }).text}`);
     }
 
     return lines.join('\n');
@@ -254,6 +269,7 @@ export function buildLootLogChatLine(
     let minimumAsk = false;
     let minimumBid = false;
     let guess = false;
+    let assumed = false;
     const drops = [];
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const info = itemInfo(hrid);
@@ -265,6 +281,7 @@ export function buildLootLogChatLine(
         minimumAsk = minimumAsk || sides.ask;
         minimumBid = minimumBid || sides.bid;
         guess = guess || Boolean(info.guess);
+        assumed = assumed || Boolean(info.assumed);
         // A drop only the bid prices is ranked by that, not as worth nothing
         drops.push({ name: info.name, count, rank: ask || bid });
     }
@@ -289,11 +306,11 @@ export function buildLootLogChatLine(
             const dropsPart = more > 0 ? (namedText ? `${namedText} +${more} more` : `+${more} more`) : namedText;
             if (dropsPart) parts.push(dropsPart);
         }
-        const flags = { minimumAsk, minimumBid, guess };
+        const flags = { minimumAsk, minimumBid, guess, assumed };
         const total = markedPair(formatLargeNumber(askTotal, 1), formatLargeNumber(bidTotal, 1), flags);
         parts.push(`total ${total.text}`);
         if (profit) {
-            parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
+            parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit, { shared: true }).text}`);
         }
         const luck = luckPart();
         if (luck) parts.push(luck);
@@ -511,16 +528,21 @@ class LootLogStats {
      * pass redraws every row rather than taking an unchanged stamp as already drawn.
      */
     removeStatsOverlays() {
-        document.querySelectorAll('.LootLogPanel_actionLoot__32gl_').forEach((row) => {
-            row.querySelectorAll(
-                '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-day-value, ' +
-                    '.mwi-loot-log-day-profit, .mwi-loot-log-enhancing'
-            ).forEach((el) => el.remove());
-            delete row.dataset.mwiLootLogStamp;
-        });
+        document.querySelectorAll('.LootLogPanel_actionLoot__32gl_').forEach((row) => this.clearRowOverlays(row));
         document.querySelectorAll('.mwi-enh-merge-panel').forEach((el) => el.remove());
         this.enhSummaries.clear();
         this.enhSelected.clear();
+    }
+
+    /**
+     * Take everything drawn on one row off it, with its stamp.
+     * @param {HTMLElement} row - Loot log element
+     */
+    clearRowOverlays(row) {
+        row.querySelectorAll(
+            '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-rates, .mwi-loot-log-enhancing'
+        ).forEach((el) => el.remove());
+        delete row.dataset.mwiLootLogStamp;
     }
 
     /**
@@ -564,8 +586,11 @@ class LootLogStats {
     processLootLogElement(lootElem, index, totalCount) {
         if (index == null || index < 0) return;
 
-        // Extract divs
-        const divs = lootElem.querySelectorAll('div');
+        // Extract divs. Our own are left out: the value block sits inside the second one, so counting it would
+        // make it the "third" on a redraw and the duration line would keep its old figures
+        const divs = [...lootElem.querySelectorAll('div')].filter(
+            (div) => !div.closest('.mwi-loot-log-value, .mwi-loot-log-rates, .mwi-loot-log-enhancing')
+        );
         if (divs.length < 3) return;
 
         const secondDiv = divs[1]; // Timestamps
@@ -578,12 +603,18 @@ class LootLogStats {
         const isEnhancing = logData.actionHrid === '/actions/enhancing/enhance';
         // Enhancing has its own opt-in summary and no drop table. When the summary
         // is off, return before stamping so turning it on later re-processes.
-        if (isEnhancing && !config.getSetting('lootLogEnhancingCost')) return;
+        if (isEnhancing && !config.getSetting('lootLogEnhancingCost')) {
+            this.clearRowOverlays(lootElem);
+            return;
+        }
 
         // Skip re-injection only when the matched log entry hasn't changed since last time;
         // ongoing entries keep updating (endTime/actionCount grow) and must be refreshed
         const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}`;
         if (lootElem.dataset.mwiLootLogStamp === stamp) return;
+        // A new run at the top moves every entry one row down, and the game reuses the rows: what the row showed
+        // for another entry goes, whichever kind of entry that was
+        this.clearRowOverlays(lootElem);
         lootElem.dataset.mwiLootLogStamp = stamp;
 
         if (isEnhancing) {
@@ -917,13 +948,73 @@ class LootLogStats {
      */
     missingPricesMoved() {
         let moved = false;
-        for (const [key, { baseHrid, level, sides }] of this._missingPrices) {
+        for (const [key, { baseHrid, level, sides, untradable, untradableInput }] of this._missingPrices) {
+            if (untradable || untradableInput) {
+                const resolve = untradableInput ? this.untradableCost : this.untradableDrop;
+                if (resolve.call(this, baseHrid, level, getItemPrices(baseHrid, level))?.none) continue;
+                this._missingPrices.delete(key);
+                moved = true;
+                continue;
+            }
             const prices = getItemPrices(baseHrid, level);
             if (!((sides.ask && prices?.ask > 0) || (sides.bid && prices?.bid > 0))) continue;
             this._missingPrices.delete(key);
             moved = true;
         }
         return moved;
+    }
+
+    /**
+     * An item nobody can sell and no quote prices, as a drop: an untradable cape at the value the alchemy
+     * calculator assumes for it, anything else unknown.
+     * @param {string} baseHrid - Item HRID without an enhancement suffix
+     * @param {number} level - Enhancement level
+     * @param {{ask: ?number, bid: ?number}|null} prices - From `getItemPrices`
+     * @returns {{ask: number, bid: number}|{none: string}|null} Null when the item is not such a one;
+     *   `none` is the name of an item with no assumed value
+     */
+    untradableDrop(baseHrid, level, prices) {
+        if (prices?.ask > 0 || prices?.bid > 0) return null;
+        const details = dataManager.getItemDetails(baseHrid);
+        // The game leaves `isTradable` off untradable gear, so anything but true counts
+        if (!details || details.isTradable === true || details.isOpenable) return null;
+        const cape = isUntradableCape(baseHrid);
+        // An enhanced piece of anything else has a listing of its own to miss: the missing-price mark covers it
+        if (!cape && level > 0) return null;
+        if (cape) {
+            const [ask, bid] = ['ask', 'bid'].map((mode) => {
+                const cape = getUntradableCapeValue(baseHrid, level, { mode });
+                return cape?.value > 0 && !cape.partial ? cape.value : null;
+            });
+            if (ask !== null && bid !== null) return { ask, bid };
+        }
+        this._missingPrices.set(`untradable:${baseHrid}::${level}`, { baseHrid, level, untradable: true });
+        return { none: details.name || baseHrid, cape };
+    }
+
+    /**
+     * One unit of a consumed item nobody can sell and no quote prices, costed as the Transmute History does
+     * (assumed cape value, else refinement cost).
+     * @param {string} hrid - Item HRID
+     * @param {number} level - Enhancement level
+     * @param {{ask: ?number, bid: ?number}|null} prices - From `getItemPrices`
+     * @returns {{ask: number, bid: number}|{none: string}|null} As {@link untradableDrop}
+     */
+    untradableCost(hrid, level, prices) {
+        if (prices?.ask > 0 || prices?.bid > 0) return null;
+        const details = dataManager.getItemDetails(hrid);
+        if (!details || details.isTradable === true || details.isOpenable) return null;
+        const [ask, bid] = ['ask', 'bid'].map((mode) => {
+            const quote = priceInputWithRefinementFallback(hrid, null, {
+                enhancementLevel: level,
+                capeValue: (cape, at, options) => getUntradableCapeValue(cape, at, { ...options, mode }),
+            });
+            return quote.unpriced ? null : quote.price;
+        });
+        if (ask !== null && bid !== null) return { ask, bid };
+        // Remembered, so the row is drawn again once it can be costed
+        this._missingPrices.set(`untradable-cost:${hrid}::${level}`, { baseHrid: hrid, level, untradableInput: true });
+        return { none: details.name || hrid };
     }
 
     /**
@@ -940,7 +1031,12 @@ class LootLogStats {
         let minimumAsk = false;
         let minimumBid = false;
         let guess = false;
+        // Set only when they happen: a cape counted at its assumed value, and the name of an item with none
+        let assumed = false;
+        let noValue = null;
         const result = () => ({
+            ...(assumed && { assumed }),
+            ...(noValue && { noValue }),
             askTotal,
             bidTotal,
             minimum: minimumAsk || minimumBid,
@@ -987,6 +1083,19 @@ class LootLogStats {
             // Get market prices, at the level the drop came with: a +N piece is not worth its +0 price
             const level = enhancementLevelOf(hrid);
             const prices = getItemPrices(baseHrid, level);
+            const unsold = this.untradableDrop(baseHrid, level, prices);
+            if (unsold?.none) {
+                noValue = unsold.none;
+                // A cape is worth something, so the total is short of it; another item nobody can sell adds nothing
+                if (unsold.cape) minimumAsk = minimumBid = true;
+                continue;
+            }
+            if (unsold) {
+                assumed = true;
+                askTotal += unsold.ask * count;
+                bidTotal += unsold.bid * count;
+                continue;
+            }
             const ask = prices?.ask || 0;
             const bid = prices?.bid || 0;
             // A drop that counts as nothing for want of a price makes that side's total a floor rather than a
@@ -1030,12 +1139,13 @@ class LootLogStats {
      *   decimal; applied to the regular inputs at its average, never to the upgrade item. A loot
      *   log entry does not say what the run consumed, so a caller that does not know leaves it 0
      * @returns {Object|null} { askCost, bidCost, inputs: [{hrid, name, count, askTotal, bidTotal}] },
-     *   or null when the action's inputs cannot be resolved (unknown action, alchemy)
+     *   or null when the action's inputs cannot be resolved (unknown action; alchemy goes through
+     *   {@link calculateAlchemyCost})
      */
     calculateInputCost(actionHrid, actionCount, { artisanBonus = 0 } = {}) {
         if (!actionHrid || !actionCount) return null;
 
-        // Alchemy consumes item-specific inputs not present in actionDetailMap
+        // Alchemy consumes item-specific inputs not present in actionDetailMap: see calculateAlchemyCost
         if (actionHrid.startsWith('/actions/alchemy/')) return null;
 
         const actionDetails = dataManager.getActionDetails(actionHrid);
@@ -1062,17 +1172,22 @@ class LootLogStats {
         let unpricedAsk = false;
         let unpricedBid = false;
         const inputs = [];
+        let assumed = false;
+        let unknown = null;
         for (const { hrid, count } of consumed) {
             let askPerItem = 1;
             let bidPerItem = 1;
             let name = 'Coins';
             if (hrid !== '/items/coin') {
                 const prices = getItemPrices(hrid, 0);
-                askPerItem = prices?.ask || 0;
-                bidPerItem = prices?.bid || 0;
+                const unsold = count > 0 ? this.untradableCost(hrid, 0, prices) : null;
+                if (unsold?.none) unknown = noValueReason(unsold.none);
+                else if (unsold) assumed = true;
+                askPerItem = unsold?.ask ?? prices?.ask ?? 0;
+                bidPerItem = unsold?.bid ?? prices?.bid ?? 0;
                 // A side nothing quotes counts as no cost at all: the profit is overstated, so say so
-                if (!(askPerItem > 0)) unpricedAsk = true;
-                if (!(bidPerItem > 0)) unpricedBid = true;
+                if (!unsold && !(askPerItem > 0)) unpricedAsk = true;
+                if (!unsold && !(bidPerItem > 0)) unpricedBid = true;
                 name = dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
             }
             askCost += askPerItem * count;
@@ -1080,7 +1195,78 @@ class LootLogStats {
             inputs.push({ hrid, name, count, askTotal: askPerItem * count, bidTotal: bidPerItem * count });
         }
 
-        return { askCost, bidCost, inputs, unpricedAsk, unpricedBid };
+        if (unknown) return { unknown };
+        return { askCost, bidCost, inputs, unpricedAsk, unpricedBid, assumed };
+    }
+
+    /**
+     * The cost of an alchemy run, from what its entry names: see {@link readAlchemyRun}. Drinks are left out,
+     * as they are for every other action here.
+     * @param {Object} logData - Log entry
+     * @returns {Object} As {@link calculateInputCost}, plus `returnedKey`/`returned` (copies of the input that
+     *   came back, already taken off the input, so not revenue) and `conservation`; or `{unknown}` with why
+     */
+    calculateAlchemyCost(logData) {
+        const run = readAlchemyRun(logData, (hrid) => dataManager.getItemDetails(hrid));
+        if (run.unknown) return run;
+
+        let askCost = 0;
+        let bidCost = 0;
+        let unpricedAsk = false;
+        let unpricedBid = false;
+        const inputs = [];
+        let assumed = false;
+        let unknown = null;
+        const add = (hrid, level, count, name) => {
+            let askPerItem = 1;
+            let bidPerItem = 1;
+            if (hrid !== '/items/coin') {
+                const prices = getItemPrices(hrid, level);
+                const unsold = count > 0 ? this.untradableCost(hrid, level, prices) : null;
+                if (unsold?.none) unknown = noValueReason(unsold.none);
+                else if (unsold) assumed = true;
+                askPerItem = unsold?.ask ?? (prices?.ask > 0 ? prices.ask : 0);
+                bidPerItem = unsold?.bid ?? (prices?.bid > 0 ? prices.bid : 0);
+                if (count > 0 && !unsold) {
+                    unpricedAsk = unpricedAsk || !askPerItem;
+                    unpricedBid = unpricedBid || !bidPerItem;
+                    // Remembered, so the row is drawn again once the price turns up
+                    this.missingDropSides(hrid, level, prices);
+                }
+            }
+            askCost += askPerItem * count;
+            bidCost += bidPerItem * count;
+            inputs.push({ hrid, name, count, askTotal: askPerItem * count, bidTotal: bidPerItem * count });
+        };
+        const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
+
+        const level = run.level > 0 ? ` +${run.level}` : '';
+        const back = run.returned > 0 ? ` (after ${numberFormatter(run.returned)} returned)` : '';
+        add(run.inputHrid, run.level, run.used, `${nameOf(run.inputHrid)}${level}${back}`);
+        if (run.catalystHrid) add(run.catalystHrid, 0, run.catalysts, nameOf(run.catalystHrid));
+        if (run.coinFee > 0) add('/items/coin', 0, run.coinFee, 'Coins');
+
+        let conservation = false;
+        if (run.catalysts > 0) {
+            // The gear the alchemy calculator reads: the game keeps no record of what a past run wore
+            const equipment = resolveActionContext('/action_types/alchemy').equipment ?? dataManager.getEquipment();
+            conservation = talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation) > 0;
+        }
+
+        if (unknown) return { unknown };
+        return {
+            askCost,
+            bidCost,
+            inputs,
+            unpricedAsk,
+            unpricedBid,
+            assumed,
+            catalysts: run.catalysts,
+            catalystsEstimated: run.catalystsEstimated,
+            returnedKey: run.returnedKey,
+            returned: run.returned,
+            conservation,
+        };
     }
 
     /**
@@ -1097,10 +1283,24 @@ class LootLogStats {
      *   {@link calculateTotalValue}: that side's revenue is a floor, so its profit is too
      */
     calculateProfit(logData, options = {}) {
+        const profit = this.profitOrReason(logData, options);
+        return profit?.unknown ? null : profit;
+    }
+
+    /**
+     * {@link calculateProfit}, saying why when there is no figure.
+     * @param {Object} logData - Log entry
+     * @param {Object} [options] - As for {@link calculateProfit}
+     * @returns {Object|{unknown: string}|null}
+     */
+    profitOrReason(logData, options = {}) {
         if (!logData?.drops) return null;
 
-        const inputCost = this.calculateInputCost(logData.actionHrid, logData.actionCount, options);
-        if (!inputCost) return null;
+        const inputCost = logData.actionHrid?.startsWith(ALCHEMY_PREFIX)
+            ? this.calculateAlchemyCost(logData)
+            : this.calculateInputCost(logData.actionHrid, logData.actionCount, options);
+        if (!inputCost || inputCost.unknown) return inputCost;
+        let assumed = Boolean(inputCost.assumed);
 
         // Revenue after the marketplace tax (coins are untaxed face value; an Iron Cow
         // character never pays this tax at all — it has no market access to pay it on)
@@ -1113,7 +1313,9 @@ class LootLogStats {
         // The game pays qty * floor(price * 0.96): a stack of one market price is taxed unit by unit
         const netOfTax = (total, count) =>
             taxRate > 0 && count > 0 ? count * floorPriceAfterTax(total / count, taxRate) : total;
-        for (const [hrid, count] of Object.entries(logData.drops)) {
+        for (const [hrid, dropped] of Object.entries(logData.drops)) {
+            const count = hrid === inputCost.returnedKey ? dropped - inputCost.returned : dropped;
+            if (!(count > 0)) continue;
             const baseHrid = hrid.replace(/::\d+$/, '');
             if (baseHrid === '/items/coin') {
                 askRevenue += count;
@@ -1142,13 +1344,21 @@ class LootLogStats {
                 continue;
             }
             const priced = this.calculateTotalValue({ [hrid]: count });
-            askRevenue += netOfTax(priced.askTotal, count);
-            bidRevenue += netOfTax(priced.bidTotal, count);
+            // An item with no value at all would leave revenue out by an unknown amount
+            if (priced.noValue) return { unknown: noValueReason(priced.noValue) };
+            // Never sold, so never taxed
+            assumed = assumed || Boolean(priced.assumed);
+            askRevenue += priced.assumed ? priced.askTotal : netOfTax(priced.askTotal, count);
+            bidRevenue += priced.assumed ? priced.bidTotal : netOfTax(priced.bidTotal, count);
             minimumAsk = minimumAsk || priced.minimumAsk;
             minimumBid = minimumBid || priced.minimumBid;
         }
 
         return {
+            conservation: Boolean(inputCost.conservation),
+            ...(assumed && { assumed }),
+            catalysts: inputCost.catalysts || 0,
+            ...(inputCost.catalystsEstimated && { catalystsEstimated: true }),
             askProfit: askRevenue - inputCost.askCost,
             bidProfit: bidRevenue - inputCost.bidCost,
             // The two halves of each profit, for a caller that prices revenue and inputs on different sides
@@ -1443,7 +1653,8 @@ class LootLogStats {
             this.shareLootLogToChat(logData, profit, chatButton);
         });
         wrapper.appendChild(chatButton);
-        if (profit) {
+        // Alchemy rows have no run-total line: theirs is in the hover of the hourly line
+        if (profit && !logData.actionHrid?.startsWith(ALCHEMY_PREFIX)) {
             const profitLine = document.createElement('div');
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
             const profitMark = profitPair(profit.askProfit, profit.bidProfit, profit);
@@ -2087,14 +2298,21 @@ class LootLogStats {
         }
 
         // Fall back to market prices
+        let assumed = false;
         if (!resolved && askPerItem === 0 && bidPerItem === 0) {
             const prices = getItemPrices(baseHrid, level);
-            if (prices) {
+            const unsold = this.untradableDrop(baseHrid, level, prices);
+            if (unsold?.none) {
+                missing = { ask: unsold.cape, bid: unsold.cape };
+            } else if (unsold) {
+                ({ ask: askPerItem, bid: bidPerItem } = unsold);
+                assumed = true;
+            } else if (prices) {
                 askPerItem = prices.ask || 0;
                 bidPerItem = prices.bid || 0;
             }
             // A missing price is not worth an exact 0
-            missing = this.missingDropSides(baseHrid, level, prices);
+            if (!unsold) missing = this.missingDropSides(baseHrid, level, prices);
         }
 
         return {
@@ -2105,6 +2323,7 @@ class LootLogStats {
             minimumAsk: missing.ask,
             minimumBid: missing.bid,
             guess,
+            ...(assumed && { assumed }),
         };
     }
 
@@ -2147,18 +2366,14 @@ class LootLogStats {
     }
 
     /**
-     * Inject average time and daily output into third div
+     * Inject average time, profit per hour and daily output into third div
      * @param {HTMLElement} thirdDiv - Third div element
      * @param {Object} logData - Log data object
      */
     injectTimeAndDailyOutput(thirdDiv, logData) {
         // Remove existing spans
-        const oldAvgTime = thirdDiv.querySelector('.mwi-loot-log-avgtime');
-        if (oldAvgTime) oldAvgTime.remove();
-        const oldDayValue = thirdDiv.querySelector('.mwi-loot-log-day-value');
-        if (oldDayValue) oldDayValue.remove();
-        const oldDayProfit = thirdDiv.querySelector('.mwi-loot-log-day-profit');
-        if (oldDayProfit) oldDayProfit.remove();
+        thirdDiv.querySelector('.mwi-loot-log-avgtime')?.remove();
+        thirdDiv.querySelector('.mwi-loot-log-rates')?.remove();
 
         if (!logData) return;
 
@@ -2181,15 +2396,21 @@ class LootLogStats {
         avgTimeSpan.style.fontWeight = 'bold';
         thirdDiv.appendChild(avgTimeSpan);
 
+        // One floated block, so the profit line always sits above the output line
+        const rates = document.createElement('div');
+        rates.className = 'mwi-loot-log-rates';
+        rates.style.cssText = 'float: right; margin-left: 8px; max-width: 100%; text-align: right; font-weight: bold;';
+        rates.appendChild(this.buildHourlyProfit(logData, duration));
+
         // Calculate total value for daily output
         const total = this.calculateTotalValue(logData.drops);
         const { askTotal, bidTotal, minimum } = total;
         const dayValueAsk = this.calculateDailyOutput(askTotal, duration);
         const dayValueBid = this.calculateDailyOutput(bidTotal, duration);
 
-        // Create daily output span
-        const dayValueSpan = document.createElement('span');
-        dayValueSpan.className = 'mwi-loot-log-day-value';
+        // Create daily output line
+        const dayValueLine = document.createElement('div');
+        dayValueLine.className = 'mwi-loot-log-day-value';
 
         const rateIsMeaningful = this.isDailyRateMeaningful(duration);
         // Below the threshold the figure is what this short run would come to if it kept up,
@@ -2201,38 +2422,58 @@ class LootLogStats {
 
         // A run with no duration has no rate, flagged or not
         if (!(duration > 0) || (dayValueAsk === 0 && dayValueBid === 0 && !minimum)) {
-            dayValueSpan.textContent = 'Daily Output: —';
+            dayValueLine.textContent = 'Daily Output: —';
         } else {
             const dayMark = markedPair(formatLargeNumber(dayValueAsk, 1), formatLargeNumber(dayValueBid, 1), total);
-            dayValueSpan.textContent = `Daily Output: ${dayMark.text}` + rateSuffix;
+            dayValueLine.textContent = `Daily Output: ${dayMark.text}` + rateSuffix;
             const dayTitle = [dayMark.title, rateTitle].filter(Boolean).join(' ');
-            if (dayTitle) dayValueSpan.title = dayTitle;
+            if (dayTitle) dayValueLine.title = dayTitle;
         }
 
-        dayValueSpan.style.float = 'right';
-        dayValueSpan.style.color = config.COLOR_GOLD;
-        dayValueSpan.style.fontWeight = 'bold';
-        dayValueSpan.style.marginLeft = '8px';
-        thirdDiv.appendChild(dayValueSpan);
+        dayValueLine.style.color = config.COLOR_GOLD;
+        rates.appendChild(dayValueLine);
+        thirdDiv.appendChild(rates);
+    }
 
-        // Daily profit (after tax and input costs), extrapolated to 24h
-        // Appended after dayValueSpan so the float places it to its left
-        const profit = this.calculateProfit(logData);
-        if (profit && duration > 0) {
-            const dayProfitSpan = document.createElement('span');
-            dayProfitSpan.className = 'mwi-loot-log-day-profit';
-            const dayProfitAsk = (profit.askProfit * 86400) / duration;
-            const dayProfitBid = (profit.bidProfit * 86400) / duration;
-            const dayProfitMark = profitPair(dayProfitAsk, dayProfitBid, profit);
-            dayProfitSpan.textContent = `Daily Profit: ${dayProfitMark.text}` + rateSuffix;
-            const dayProfitTitle = [dayProfitMark.title, rateTitle].filter(Boolean).join(' ');
-            if (dayProfitTitle) dayProfitSpan.title = dayProfitTitle;
-            dayProfitSpan.style.float = 'right';
-            dayProfitSpan.style.color = this.getProfitColor(dayProfitAsk, dayProfitBid);
-            dayProfitSpan.style.fontWeight = 'bold';
-            dayProfitSpan.style.marginLeft = '8px';
-            thirdDiv.appendChild(dayProfitSpan);
+    /**
+     * The profit per hour line of one run (after tax and what it used), or why there is none.
+     * @param {Object} logData - Log entry
+     * @param {number} duration - How long the run took, in seconds
+     * @returns {HTMLElement}
+     */
+    buildHourlyProfit(logData, duration) {
+        const line = document.createElement('div');
+        line.className = 'mwi-loot-log-hour-profit';
+        const isAlchemy = Boolean(logData.actionHrid?.startsWith(ALCHEMY_PREFIX));
+        const profit = this.profitOrReason(logData);
+
+        if (!profit || profit.unknown || !(duration > 0)) {
+            line.textContent = 'Hourly Profit: —';
+            line.title =
+                duration > 0
+                    ? profit?.unknown || 'What this action used is not known.'
+                    : 'This run has no duration, so no rate.';
+            return line;
         }
+
+        const ask = (profit.askProfit * 3600) / duration;
+        const bid = (profit.bidProfit * 3600) / duration;
+        const mark = profitPair(ask, bid, profit);
+        const short = !this.isDailyRateMeaningful(duration);
+        line.textContent = `Hourly Profit: ${mark.text}` + (short ? ' (at this rate)' : '');
+
+        const notes = [mark.title];
+        if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
+        if (isAlchemy) {
+            const run = profitPair(profit.askProfit, profit.bidProfit, profit);
+            notes.push(`Run total ${run.text}, after market tax and what was used; drinks are not taken off.`);
+            if (profit.catalysts > 0) notes.push(CATALYST_NOTE);
+        }
+        if (logData.actionHrid?.startsWith('/actions/combat/')) notes.push(COMBAT_NOTE);
+        const title = notes.filter(Boolean).join(' ');
+        if (title) line.title = title;
+        line.style.color = this.getProfitColor(ask, bid);
+        return line;
     }
 
     /**
@@ -2619,11 +2860,7 @@ class LootLogStats {
         const avgTimeSpans = document.querySelectorAll('.mwi-loot-log-avgtime');
         avgTimeSpans.forEach((span) => span.remove());
 
-        const dayValueSpans = document.querySelectorAll('.mwi-loot-log-day-value');
-        dayValueSpans.forEach((span) => span.remove());
-
-        const dayProfitSpans = document.querySelectorAll('.mwi-loot-log-day-profit');
-        dayProfitSpans.forEach((span) => span.remove());
+        document.querySelectorAll('.mwi-loot-log-rates').forEach((el) => el.remove());
 
         // Remove historical entries section, and void any render still reading storage
         this.historyRenderGen += 1;

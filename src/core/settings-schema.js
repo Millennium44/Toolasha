@@ -1149,7 +1149,7 @@ export const settingsGroups = {
                 label: 'Loot Log Statistics',
                 type: 'checkbox',
                 default: true,
-                help: 'Display total value, average time, and daily output in loot logs',
+                help: 'Display total value, average time, profit per hour and daily output in loot logs',
             },
             lootLogHistory: {
                 id: 'lootLogHistory',
@@ -1382,9 +1382,9 @@ export const settingsGroups = {
                 default: true,
                 requires: 'itemTooltip_alchemyInsteadOfSelling',
                 help:
-                    'Under Instead of selling, names the item you could craft from the one you hold (at +0, +5 or +7) ' +
-                    'when that pays more than selling it. Held units count at their sale after tax, the rest at your buy price. ' +
-                    'Time is charged at your gold rate. Needs real prices.',
+                    'Under Instead of selling, names what you could craft with a held item, finished at +0, +5 or +7, ' +
+                    'when that pays more than selling it, time at your gold rate. Needs real prices. If you sell by ' +
+                    'listing, a product with buy offers under 70% of the asking price is gray and last.',
             },
             inventory_transmuteDots: {
                 id: 'inventory_transmuteDots',
@@ -1392,7 +1392,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items where alchemy beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Dot on +0 inventory items where alchemy pays more per hour than selling, after your gold rate (set "Your gold rate (gold/hr)"). If crafting also wins (its own setting), both dots show, the better one on top. Off by default because it marks icons.',
+                help: 'Dot on +0 items where alchemy beats selling per hour after your gold rate ("Your gold rate (gold/hr)"). If you sell by listing, buy offers for the outputs must reach 70% of their value at your sell price. With the crafting dot, the better one is on top. Off by default: marks icons.',
             },
             inventory_craftDots: {
                 id: 'inventory_craftDots',
@@ -1400,7 +1400,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items where crafting or enhancing beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Orange dot on +0 items where crafting or enhancing (+5, +7), then selling, beats selling per hour after your gold rate. Needs real prices and "Your gold rate (gold/hr)". If alchemy also wins (its own setting), both dots show, the better one on top. Off by default: marks icons.',
+                help: 'Orange dot on +0 items where crafting or enhancing (+5, +7), then selling, beats selling per hour after your gold rate. Needs real prices, a gold rate and, if you sell by listing, a buy offer at 70% of the asking price or more. With the alchemy dot, the better one is on top. Off by default.',
             },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',
