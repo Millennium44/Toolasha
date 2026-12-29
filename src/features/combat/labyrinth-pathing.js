@@ -105,10 +105,17 @@ const SHORT_CHESTS_MAX = 6;
 /** Torches that last longer than this many floors are not short: further ahead is too much of a guess */
 const SHORT_FLOORS_AHEAD = 3;
 
-/** What `floorsToCome` counts with: read off made-up runs of the usual route, floors 6 to 30 */
+/**
+ * What `floorsToCome` counts with. On made-up floors of 14 rooms across the usual route shrouded 0.5, 2.0, 4.6, 6.3 and 10.2
+ * rooms where 0.3, 0.5, 0.7, 0.8 and all of them needed it (150 floors each, three to five chests)
+ */
 const SHARE_GROWTH = 0.15;
-const MOST_SHROUDED = 0.64;
+const MOST_SHROUDED = 0.73;
+const SHROUDED_POWER = 2.3;
 const FLOORS_LOOKED_AHEAD = 40;
+
+/** Rooms counted besides those in sight, half of them needing a shroud, so that the first one or two do not settle a floor */
+const ROOMS_ASSUMED = 4;
 
 /** Torches kept for each floor to come, whatever shrouds are spent: its exit and about three chests take nothing else */
 const TORCHES_KEPT = 4;
@@ -1186,20 +1193,21 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
 /** The rooms of the shortest way across a floor, corner to corner, the exit included */
 const roomsAcross = (floor) => 2 * (labyrinthGridSize(floor) - 1);
 
-/** Of the fights and skilling rooms in sight, the share only a shroud will do for; half while none can be judged */
+/** The share of the fights and skilling rooms only a shroud will do for, by those in sight and `ROOMS_ASSUMED` */
 function shroudShare(tiles) {
     const judged = tiles.filter(
         (t) => t && !t.cleared && !t.isUnknown && !t.unjudged && !t.isTreasure && !t.isExit && !t.isEntrance
     );
-    return judged.length ? judged.filter((t) => t.needsShroud).length / judged.length : 0.5;
+    const needing = judged.filter((t) => t.needsShroud).length;
+    return (needing + ROOMS_ASSUMED / 2) / (judged.length + ROOMS_ASSUMED);
 }
 
 /**
  * How many more floors each supply lasts when the floors to come are run on the usual route.
  *
  * That route goes round the rooms only a shroud will do for, so it takes few shrouds until most rooms are such. A floor is
- * 20 levels harder than the one before, and the share of them grows by about `SHARE_GROWTH`. Both that and the shrouds a
- * share comes to (`MOST_SHROUDED` of the rooms at most, the rest being the exit and chests) were read off made-up runs.
+ * 20 levels harder than the one before, and the share of them grows by about `SHARE_GROWTH`. With all of them such it still
+ * takes torches, for the exit and chests: `MOST_SHROUDED` of the rooms are shrouded then.
  *
  * @param {number} floor - The floor being run
  * @param {number} share - `shroudShare` of it
@@ -1212,7 +1220,7 @@ function floorsToCome(floor, share, left) {
     const have = { ...left, either: left.torches + left.shrouds };
     for (let k = 1; k <= FLOORS_LOOKED_AHEAD; k++) {
         const rooms = roomsAcross(floor + k);
-        const shrouded = rooms * MOST_SHROUDED * Math.min(1, share + SHARE_GROWTH * k) ** 3;
+        const shrouded = rooms * MOST_SHROUDED * Math.min(1, share + SHARE_GROWTH * k) ** SHROUDED_POWER;
         const takes = { torches: rooms - shrouded, shrouds: shrouded, either: rooms };
         for (const kind of Object.keys(takes)) {
             if (lasts[kind] === null && have[kind] < takes[kind]) lasts[kind] = k - 1 + have[kind] / takes[kind];

@@ -452,31 +452,39 @@ describe('when torches are not short', () => {
         expect(same).toBeGreaterThan(700);
     }, 60_000);
 
+    /** Three rooms to the exit, above five rows that say how hard the floor is */
+    const wide = (row) => floorOf(`S 5 5 F${`\n${row}`.repeat(5)}`);
+    const isShort = ({ tiles, cols }, torch, shroud, floor = 9) =>
+        !!plan(tiles, cols, torch, shroud, {}, { floor }).budget?.short;
+
     test('short is torches that run out first, by a floor or more, within three floors', () => {
-        // Nothing to shroud in sight, and nothing but
-        const easy = floorOf('S 5 5 F');
-        const hard = floorOf(`S 5 5 F
-                              X X X X`);
-        const mixed = floorOf(`S 5 5 F
-                               X 5 X 5`);
-        const short = ({ tiles, cols }, torch, shroud, floor = 9) =>
-            !!plan(tiles, cols, torch, shroud, {}, { floor }).budget?.short;
-        // Three torches here, 40 on the next three floors with little to shroud
-        expect(short(easy, 42, 20)).toBe(true);
-        expect(short(easy, 45, 20)).toBe(false);
-        expect(short(easy, 45, 200)).toBe(false);
+        const [easy, mixed, hard] = [wide('5 5 5 5'), wide('5 X X 5'), wide('X X X X')];
+        // Three torches here, 38 on the next three floors with little to shroud
+        expect(isShort(easy, 41, 20)).toBe(true);
+        expect(isShort(easy, 42, 20)).toBe(false);
+        expect(isShort(easy, 42, 200)).toBe(false);
         // No shrouds to spare, however few the torches: the shrouds end the run
-        expect(short(easy, 30, 1)).toBe(false);
-        expect(short(mixed, 30, 9)).toBe(false);
-        expect(short(mixed, 30, 60)).toBe(true);
-        // Where most rooms take a shroud, as many of them as torches are too few
-        expect(short(hard, 20, 20)).toBe(false);
-        expect(short(hard, 20, 60)).toBe(true);
+        expect(isShort(easy, 30, 1)).toBe(false);
+        expect(isShort(mixed, 20, 9)).toBe(false);
+        expect(isShort(mixed, 20, 60)).toBe(true);
+        // Where most rooms take a shroud, twice as many of them as torches are too few
+        expect(isShort(hard, 14, 28)).toBe(false);
+        expect(isShort(hard, 14, 60)).toBe(true);
         // Floor 2 is 5 x 5: eight rooms
-        expect(short(easy, 23, 20, 1)).toBe(true);
-        expect(short(easy, 36, 20, 1)).toBe(false);
+        expect(isShort(easy, 30, 20, 1)).toBe(true);
+        expect(isShort(easy, 31, 20, 1)).toBe(false);
         // A floor whose usual route cannot be paid is short whatever is left of the shrouds
-        expect(short(easy, 2, 1)).toBe(true);
+        expect(isShort(easy, 2, 1)).toBe(true);
+    });
+
+    test('the first room in sight does not settle it', () => {
+        const [cleared, shrouded, many] = [floorOf('S 5 ? F'), floorOf('S X ? F'), wide('5 5 5 5')];
+        // With 25 torches and 9 shrouds an easy floor is short of torches, and one room is no sign of an easy floor
+        expect(isShort(many, 25, 9)).toBe(true);
+        expect(isShort(cleared, 25, 9)).toBe(false);
+        // Nor is one that needs a shroud a sign that all the others do
+        expect(isShort(wide('X X X X'), 18, 30)).toBe(false);
+        expect(isShort(shrouded, 18, 30)).toBe(true);
     });
 
     test('a shroud that can fail on the floor is not spent to save a torch', () => {
