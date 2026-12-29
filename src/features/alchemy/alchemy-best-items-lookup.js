@@ -800,6 +800,8 @@ export class AlchemyLookupPanel {
                 if (!figure) continue;
                 hrids.add(this.result.itemHrid);
                 for (const line of figure.lines) if (line.role === 'output') hrids.add(line.itemHrid);
+                // What retransmuted outputs end up selling
+                for (const hrid of figure.soldItems ?? []) hrids.add(hrid);
                 hrids.add(figure.result?.catalystCost?.itemHrid);
                 for (const catalyst of otherCatalysts(action.actionType, null)) hrids.add(catalyst);
                 for (const tea of figure.result?.consumableCosts ?? []) hrids.add(tea?.itemHrid);

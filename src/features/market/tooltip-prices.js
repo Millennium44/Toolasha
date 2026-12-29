@@ -25,9 +25,9 @@ import {
     tradedByResult,
     volumeItemsOf,
 } from './alchemy-hour-bound.js';
+import { otherCatalysts } from '../../utils/alchemy-buys.js';
 import {
     capProfitRateCached,
-    hasMeasuredVolume,
     liquidityCapEnabled,
     liquidityMarkerHtml,
     prefetchLiquidity,
@@ -2219,7 +2219,7 @@ class TooltipPrices {
                     item.itemHrid &&
                     item.itemHrid !== '/items/coin' &&
                     dataManager.getItemDetails(item.itemHrid)?.isTradable === true &&
-                    !hasMeasuredVolume(item.itemHrid, item.enhancementLevel || 0)
+                    volumeUnknown(item.itemHrid, item.enhancementLevel || 0)
             );
             if (!wanted.length) return;
             const hovered = tooltipElement.dataset.pricesProcessedItem;
@@ -3397,9 +3397,21 @@ class TooltipPrices {
                     html += `<div style="opacity: 0.6; font-size: 0.9em; margin-top: 2px;">${line.text}</div>`;
                     continue;
                 }
-                const bound = line.hour ? boundHeldHour(line.hour) : null;
-                const shown = bound ? { ...line, ...line.print(bound) } : line;
-                const held = [bound?.supply?.detail, bound?.buysCopies ? BOUGHT_COPIES_NOTE : '']
+                // Where the market cannot supply the catalyst, the line is the setup that earns more without it
+                const best = line.onCatalyst
+                    ? boundOnCatalysts({
+                          actionType: line.actionType,
+                          first: line,
+                          catalystOf: (one) => one.catalystHrid,
+                          on: line.onCatalyst,
+                          boundOf: (one) => boundHeldHour(one.hour),
+                      })
+                    : null;
+                const used = best?.pick ?? line;
+                const bound = best ? best.bound : line.hour ? boundHeldHour(line.hour) : null;
+                const shown = bound ? { ...used, ...used.print(bound) } : used;
+                const swapped = best?.instead ? catalystNote(used.catalystHrid, best.instead) : '';
+                const held = [bound?.supply?.detail, bound?.buysCopies ? BOUGHT_COPIES_NOTE : '', swapped]
                     .filter(Boolean)
                     .map((part) => `\n${escapeAttribute(part)}`)
                     .join('');
@@ -3431,6 +3443,11 @@ class TooltipPrices {
         const selfUseItems = selfUseLines.flatMap((line) =>
             line.hour ? [{ itemHrid: line.hour.itemHrid }, ...line.hour.sells, ...line.hour.buys] : []
         );
+        // The catalysts a short one would be swapped for
+        for (const line of selfUseLines) {
+            if (!line.actionType) continue;
+            for (const hrid of otherCatalysts(line.actionType, null)) if (hrid) selfUseItems.push({ itemHrid: hrid });
+        }
         const items = [...volumeItemsOf(figures), ...selfUseItems];
         this.warmVolumes(tooltipElement, profitDiv, items, () => {
             profitDiv.innerHTML = render();
@@ -3574,25 +3591,28 @@ class TooltipPrices {
                 const made = make !== null && (buy === null || make < buy);
                 const supplied = (hour) => (made ? { ...hour, used: 0 } : hour);
 
-                const stepPick = bestSelfUseCandidate(
-                    candidatesFor('decompose', itemHrid, () => decompose),
-                    (result) => selfUseDecompose(result, itemDetails, { ...pricing, ownUseCost }),
-                    'netPerHour'
-                );
-                const step = stepPick?.evaluation;
-                if (step) {
+                const stepLine = (pick) => {
+                    const step = pick?.evaluation;
+                    if (!step) return null;
                     const lowerBound = step.partlyUnpriced ? '≥' : '';
                     // Charged at what one costs to get, so no buy premium on top
-                    const hour = supplied(this.selfUseHour(itemHrid, stepPick.result, step));
-                    lines.push({
-                        hour,
+                    return {
+                        hour: supplied(this.selfUseHour(itemHrid, pick.result, step)),
+                        catalystHrid: pick.result.winningCatalystHrid || null,
                         print: (bound) => ({
                             text: `Decompose (${keepTag(step.kept)}): ${selfUseHourText(bound, lowerBound)}`,
                             color: step.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(bound.perHour ?? 0),
                         }),
-                        detail: `(${lowerBound}${formatKMB(step.netPerAction)}/action${unpricedTag(step.partlyUnpriced, stepPick.optimized)})`,
-                    });
-                }
+                        detail: `(${lowerBound}${formatKMB(step.netPerAction)}/action${unpricedTag(step.partlyUnpriced, pick.optimized)})`,
+                    };
+                };
+                const stepOn = this.selfUseOnCatalysts(
+                    'decompose',
+                    candidatesFor('decompose', itemHrid, () => decompose),
+                    (result) => selfUseDecompose(result, itemDetails, { ...pricing, ownUseCost }),
+                    stepLine
+                );
+                if (stepOn) lines.push(stepOn);
 
                 // A chain that yields no gear is the one-step line again; say it once
                 if (chain && chain.collected.length > 0) {
@@ -3630,25 +3650,29 @@ class TooltipPrices {
             const transmute = alchemyProfits?.transmute;
             if (transmute && itemDetails) {
                 const sellPrice = getItemPrice(itemHrid, { context: 'profit', side: 'sell' });
-                const heldPick = bestSelfUseCandidate(
-                    candidatesFor('transmute', itemHrid, () => transmute),
-                    (result) => selfUseTransmuteHeld(result, itemDetails, { ...pricing, sellPrice }),
-                    'netPerHour'
-                );
-                const held = heldPick?.evaluation;
-                if (held) {
+                const heldLine = (pick) => {
+                    const held = pick?.evaluation;
+                    if (!held) return null;
                     const lowerBound = held.partlyUnpriced ? '≥' : '';
-                    const hour = this.selfUseHour(itemHrid, heldPick.result, held);
+                    const hour = this.selfUseHour(itemHrid, pick.result, held);
                     hour.premium = copyPremium(itemHrid, held.inputValue);
-                    lines.push({
+                    return {
                         hour,
+                        catalystHrid: pick.result.winningCatalystHrid || null,
                         print: (bound) => ({
                             text: `Transmute held item (${keepTag(held.kept)}): ${selfUseHourText(bound, lowerBound)}`,
                             color: held.partlyUnpriced ? config.COLOR_TOOLTIP_INFO : lineColor(bound.perHour ?? 0),
                         }),
-                        detail: `(${lowerBound}${formatKMB(held.netPerAction)}/action${unpricedTag(held.partlyUnpriced, heldPick.optimized)})`,
-                    });
-                }
+                        detail: `(${lowerBound}${formatKMB(held.netPerAction)}/action${unpricedTag(held.partlyUnpriced, pick.optimized)})`,
+                    };
+                };
+                const heldOn = this.selfUseOnCatalysts(
+                    'transmute',
+                    candidatesFor('transmute', itemHrid, () => transmute),
+                    (result) => selfUseTransmuteHeld(result, itemDetails, { ...pricing, sellPrice }),
+                    heldLine
+                );
+                if (heldOn) lines.push(heldOn);
             }
             if (lines.length > 0) {
                 for (const [hrid, shop] of shopSources) {
@@ -3683,6 +3707,25 @@ class TooltipPrices {
             sells: traded.sells.filter((entry) => others(entry) && !kept.has(entry.itemHrid)),
             buys: traded.buys.filter(others),
         };
+    }
+
+    /**
+     * The best setup's self-use line, able to be worked out again on another catalyst.
+     * @param {string} actionType
+     * @param {Array<Object>} candidates - The item's setups
+     * @param {Function} evaluate - A setup's self-use figure
+     * @param {(pick: Object|null) => Object|null} lineOf - The line for a chosen setup
+     * @returns {Object|null}
+     */
+    selfUseOnCatalysts(actionType, candidates, evaluate, lineOf) {
+        const best = lineOf(bestSelfUseCandidate(candidates, evaluate, 'netPerHour'));
+        if (!best) return null;
+        const onCatalyst = (catalystHrid) => {
+            const others = candidates.filter((result) => (result.winningCatalystHrid || null) === catalystHrid);
+            const line = lineOf(bestSelfUseCandidate(others, evaluate, 'netPerHour'));
+            return line ? { ...line, actionType, onCatalyst } : null;
+        };
+        return { ...best, actionType, onCatalyst };
     }
 
     /** As {@link selfUseHour} for the whole decompose chain: one top item takes `chain.seconds` */

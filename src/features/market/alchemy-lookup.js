@@ -20,6 +20,7 @@
  * the actions bundle imports only this default export.
  */
 
+import { effectiveInventory } from '../../utils/inventory-reservations.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
@@ -417,6 +418,7 @@ export function computeUseIt(itemHrid, deps) {
                 .filter((line) => line.role === 'self' && line.kept !== false)
                 .reduce((sum, line) => sum + line.units, 0);
             const rate = evaluation.clockActionsPerHour;
+            const traded = deps.supplyOf ? tradedByChoices(result, evaluation, rate) : {};
             const bound = boundHeldHour({
                 full: evaluation.netPerHour,
                 itemHrid,
@@ -424,23 +426,51 @@ export function computeUseIt(itemHrid, deps) {
                 held: stock,
                 // What a copy bought costs over one of yours
                 premium: atHeld && itemAsk !== null ? itemAsk - itemSell : 0,
-                ...(deps.supplyOf ? tradedByChoices(result, evaluation.lines, rate) : {}),
+                ...traded,
                 supplyOf: deps.supplyOf ?? null,
             });
             return {
                 netPerHour: bound.perHour,
+                ...(traded.sells ? { soldItems: traded.sells.map((sold) => sold.itemHrid) } : {}),
                 ...(bound.supply ? { supply: bound.supply } : {}),
                 ...(bound.buysCopies ? { buysCopies: true } : {}),
             };
         };
-        // What an hour of one setup sells, and has to buy besides the item itself, under the choices made
-        const tradedByChoices = (result, lines, rate) => ({
-            sells: mergeLines(
-                lines.filter((line) => line.role === 'output' && !line.kept && !line.ignored && !line.retransmuted),
-                rate
-            ).map((line) => ({ itemHrid: line.itemHrid, unitsPerHour: line.qty, revenuePerHour: line.value ?? 0 })),
-            buys: buysFromProfitData(result).filter((bought) => bought.itemHrid !== itemHrid),
-        });
+        // What an hour of one setup sells, and has to buy besides the item itself, under the choices made. An output
+        // that is retransmuted sells what its copies end up as, and uses up what those attempts do
+        const tradedByChoices = (result, evaluation, rate) => {
+            const sells = new Map();
+            const sell = (hrid, units, coins) => {
+                const entry = sells.get(hrid) ?? { itemHrid: hrid, unitsPerHour: 0, revenuePerHour: 0 };
+                entry.unitsPerHour += units;
+                entry.revenuePerHour += coins;
+                sells.set(hrid, entry);
+            };
+            const extras = new Map();
+            for (const line of mergeLines(evaluation.lines, rate)) {
+                if (line.retransmuted) {
+                    const book = retransmuteBookValue(line.itemHrid, result, { goldRate: goldPerHour });
+                    for (const sold of book?.sells ?? []) {
+                        const units = line.qty * sold.unitsPerHour;
+                        sell(sold.itemHrid, units, units * (sold.sellValue ?? 0));
+                    }
+                    for (const extra of book?.extraCatalysts ?? []) {
+                        extras.set(extra.itemHrid, (extras.get(extra.itemHrid) ?? 0) + line.qty * extra.units);
+                    }
+                } else if (line.role === 'output' && !line.kept && !line.ignored) {
+                    sell(line.itemHrid, line.qty, line.value ?? 0);
+                }
+            }
+            // The first attempts' share of the clock hour; drinks run by the clock
+            const extraHours = rate > 0 ? evaluation.actionsPerHour / rate - 1 : 0;
+            const buys = buysFromProfitData(result, { extraHours }).filter((bought) => bought.itemHrid !== itemHrid);
+            for (const [hrid, units] of extras) {
+                const bought = buys.find((entry) => entry.itemHrid === hrid);
+                if (bought) bought.unitsPerHour += units;
+                else buys.push({ itemHrid: hrid, unitsPerHour: units, held: effectiveInventory(hrid, 0) });
+            }
+            return { sells: [...sells.values()], buys };
+        };
         // Where the market cannot supply the catalyst, the run on another one (or none) that earns more is the one
         const onCatalysts = (evaluate, pick, stock, atHeld) => {
             if (!pick) return null;

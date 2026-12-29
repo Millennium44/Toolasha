@@ -100,14 +100,20 @@ export function boundAlchemyHour({
         ...(entry.revenuePerHour === undefined ? {} : { revenuePerHour: entry.revenuePerHour * pace }),
         ...(entry.shopExtraPerHour > 0 ? { shopExtraPerHour: entry.shopExtraPerHour * pace } : {}),
     });
-    const capped = capProfitRateCached({ goldPerHour: paced, sells: sells.map(atPace), buys: buys.map(atPace) });
+    // The cap is asked about the gross figure: what a bought copy costs extra is not proportional to the pace (stock
+    // gives the first copies), so it is worked out again at the final one
+    const gross = full * pace;
+    const capped = capProfitRateCached({ goldPerHour: gross, sells: sells.map(atPace), buys: buys.map(atPace) });
     // An output, catalyst or tea with no measured volume bounds nothing, and the figure says so
     unknown ||= (capped.unmeasured ?? []).some((entry) => volumeUnknown(entry.itemHrid, entry.enhancementLevel || 0));
     if (!capped.capped) return { perHour: paced, supply: marked(supply) };
-    const { kind, note, detail, throttle } = capped.limit;
+    const { kind, note, detail } = capped.limit;
+    // A rest bought at the shop can leave the run at full pace
+    const throttle = capped.limit.throttle ?? 1;
     const own = `${note}: ${detail}`;
     return {
-        perHour: capped.goldPerHour,
+        // What the shop costs over the market comes off with the figure the cap answered
+        perHour: perHourAt(pace * throttle) + (capped.goldPerHour - gross * throttle),
         supply: marked({
             pace: pace * throttle,
             rare: false,

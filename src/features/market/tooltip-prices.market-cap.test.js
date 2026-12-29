@@ -729,28 +729,84 @@ const allBusy = () =>
 const plainCatalysts = () => new Set([calculator.calculateAllProfits(EYE).transmute.winningCatalystHrid]);
 
 describe('a bought copy that costs less than a held one is worth', () => {
+    beforeEach(() => {
+        // Marked means sold: every output goes to the market, as "Your choices" is asked to here
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+    });
+    const selfUse = async () => {
+        const el = tooltip();
+        await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
+        return rowsIn(el).find((row) => row.includes('Transmute held item'));
+    };
     for (const mode of ['conservative', 'hybrid', 'optimistic', 'patientBuy']) {
-        test(`adds nothing to any hourly figure (${mode})`, () => {
+        test(`adds nothing to any hourly figure (${mode})`, async () => {
             allBusy();
+            state.books[CRATE] = { ask: 1000, bid: 900 };
+            volumes[CRATE] = BUSY;
             state.settings.profitCalc_pricingMode = mode;
+            state.settings.itemTooltip_selfUseAlchemy = true;
+            state.settings.actionPanel_craftingPlanGoldPerHour = 1000;
             // A spread far over the tax: a buy order costs much less than a held copy sells for
             state.books[EYE] = { ask: 1500, bid: 900 };
-            const bought = lookupTransmute().market?.netPerHour;
-            const held = lookupTransmute(() => 2).choices;
-            const bound = boundResultHour(transmute());
-            expect(held.netPerHour).not.toBeNull();
-            expect(held.netPerHour).toBeLessThanOrEqual(held.netPerAction * held.actionsPerHour + 1e-6);
-            expect(bought).not.toBeNull();
-            expect(bound.perHour).toBeLessThanOrEqual(transmute().profitPerHour + 1e-6);
 
+            const choices = lookupTransmute(() => 2).choices;
+            expect(choices.netPerHour).toBeLessThanOrEqual(choices.netPerAction * choices.actionsPerHour + 1e-6);
+            expect(boundResultHour(transmute()).perHour).toBeLessThanOrEqual(transmute().profitPerHour + 1e-6);
+            expect(await selfUse()).toContain(`${formatKMB(choices.netPerHour)}/hr`);
+
+            // "Instead of selling", which the dot and the Bulk Sell hint repeat
             const route = liveSellRoutes(EYE).routes.find((one) => one.actionType === 'transmute');
-            if (!route) return;
             const full = (route.margin * 3600) / route.secondsPerUnit;
-            expect(boundSellRouteHour(EYE, route).perHour).toBeLessThanOrEqual(full + 1e-6);
-            const win = alchemyBeatsSelling(EYE);
-            if (win) expect(beatsSellingHourText(EYE, win)).not.toContain('NaN');
+            const sold = boundSellRouteHour(EYE, route).perHour;
+            expect(sold).toBeLessThanOrEqual(full + 1e-6);
+            expect(beatsSellingHourText(EYE, alchemyBeatsSelling(EYE))).toContain(`+${formatKMB(sold)}/hr`);
+            // Buy orders under what a held copy sells for: the copies bought cost nothing extra
+            if (mode === 'optimistic') expect(sold).toBeCloseTo(full, 4);
         });
     }
+
+    test('leaves a losing figure as it was', () => {
+        state.books[EYE] = { ask: 1500, bid: 900 };
+        const bound = boundHeldHour({ full: -1800, premium: -570, copies: 10, itemHrid: EYE, used: 10, held: 2 });
+        expect(bound.perHour).toBe(-1800);
+    });
+});
+
+describe('the self-use line and "Your choices" on a thin catalyst', () => {
+    beforeEach(() => {
+        // Marked means sold: every output goes to the market, as "Your choices" is asked to here
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+    });
+    test('read the same hour', async () => {
+        addCatalysts();
+        allBusy();
+        state.books[CRATE] = { ask: 1000, bid: 900 };
+        volumes[CRATE] = BUSY;
+        state.settings.itemTooltip_selfUseAlchemy = true;
+        const [used] = plainCatalysts();
+        volumes[used] = 24;
+        const choices = lookupTransmute().choices;
+        const el = tooltip();
+        await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
+        const row = [...el.querySelectorAll('.market-multi-action-injected div')].find(
+            (div) => !div.querySelector('div') && div.textContent.includes('Transmute held item')
+        );
+        expect(row.textContent).toContain(`${formatKMB(choices.netPerHour)}/hr`);
+        expect(row.title).toContain('too little');
+    });
+});
+
+describe('an unmeasured catalyst', () => {
+    test('marks the hour it is part of', () => {
+        addCatalysts();
+        volumes = { [EYE]: BUSY, [GEM]: BUSY, [ESSENCE]: BUSY };
+        expect(transmute().winningCatalystHrid).toBeTruthy();
+        expect(boundResultHour(transmute()).supply.label).toBe('volume not known yet');
+    });
 });
 
 describe('a catalyst the market cannot supply', () => {
@@ -930,6 +986,7 @@ async function surfaces() {
 
     const perHour = (text, pattern) => text.match(pattern)?.[1] ?? text;
     return {
+        text: [row, instead, dotTitle, hint].join(' '),
         profit: {
             tooltip: perHour(row ?? '', /([-\d.]+[KMB]?)\/hr/),
             lookup: formatKMB(lookup.market.netPerHour),
@@ -946,6 +1003,17 @@ async function surfaces() {
 describe('every surface reads the same hour', () => {
     const scenarios = {
         'a busy item': () => {},
+        'a failing volume server': () => {
+            volumes = {};
+            window.Toolasha.Actions.marketLiquidity.dailyVolume.mockImplementation(async () => {
+                throw new Error('server down');
+            });
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+        },
+        'price history off': () => {
+            volumes = {};
+            state.settings.market_pooledHistory = false;
+        },
         'a slow input': () => (volumes[EYE] = 960),
         'a slow output': () => (volumes[GEM] = 240),
         'a thin catalyst': () => {
@@ -974,8 +1042,86 @@ describe('every surface reads the same hour', () => {
                 );
             arrange();
             const found = await surfaces();
+            if (name === 'price history off') {
+                // Nothing on screen asks for a volume: Best Items' own fetch is answered without a request
+                window.Toolasha.Actions.marketLiquidity.dailyVolume.mockClear();
+                await rowsOf(EYE);
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                expect(window.Toolasha.Actions.marketLiquidity.dailyVolume).not.toHaveBeenCalled();
+                expect(found.text).not.toContain('not known yet');
+            }
             expect(new Set(Object.values(found.profit)).size).toBe(1);
             expect(new Set(Object.values(found.selling)).size).toBe(1);
         });
     }
+});
+
+describe('the bought-copy charge at the pace the run ends at', () => {
+    test('is worked out again when a catalyst slows the run, not scaled with the profit', () => {
+        // 100 copies an hour, 240 held (10 an hour of a day), 50 more for a bought one, the catalyst at a tenth
+        state.game.itemDetailMap[PRIME] = { name: 'Prime Catalyst', isTradable: true };
+        volumes = { [PRIME]: 960 };
+        const bound = boundHeldHour({
+            full: 10_000,
+            premium: 50,
+            copies: 100,
+            held: 240,
+            itemHrid: EYE,
+            used: 100,
+            buys: [{ itemHrid: PRIME, unitsPerHour: 100, held: 0 }],
+            supplyOf: null,
+        });
+        expect(bound.perHour).toBeCloseTo(1000, 6);
+        expect(bound.buysCopies).toBe(false);
+    });
+});
+
+describe('an output retransmuted, in the Lookup and on the tooltip', () => {
+    const PEARL = '/items/pearl';
+    beforeEach(() => {
+        state.game.itemDetailMap[PEARL] = { name: 'Pearl', isTradable: true };
+        state.game.itemDetailMap[GEM].alchemyDetail = {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 1,
+            transmuteDropTable: [{ itemHrid: PEARL, dropRate: 1, minCount: 1, maxCount: 1 }],
+        };
+        state.books[PEARL] = { ask: 900_000, bid: 800_000 };
+        state.settings.alchemy_retransmute = true;
+        state.settings.actionPanel_craftingPlanGoldPerHour = 1000;
+    });
+    const choicesOf = (gemMode) => {
+        const { askOf, sellOf } = lookupMarketPricing();
+        return computeUseIt(EYE, {
+            askOf,
+            sellOf,
+            modeOf: (hrid) => (hrid === GEM ? gemMode : 'sell'),
+            goldPerHour: 1000,
+            getItemDetails: (hrid) => state.game.itemDetailMap[hrid],
+            candidatesOf: itemCandidates,
+            actions: ['transmute'],
+            supplyOf: sourceSupply,
+            heldOf: () => 0,
+        }).actions[0].choices;
+    };
+
+    test('is held by what the retransmuting finally sells, so Auto no longer prefers it blind', () => {
+        volumes = { [EYE]: BUSY, [GEM]: BUSY, [PEARL]: BUSY, [ESSENCE]: BUSY };
+        const open = choicesOf('retransmute');
+        expect(open.supply).toBeUndefined();
+        expect(open.soldItems).toContain(PEARL);
+        volumes[PEARL] = 240;
+        const held = choicesOf('retransmute');
+        expect(held.supply.label).toBe('vol-capped');
+        expect(held.netPerHour).toBeLessThan(open.netPerHour);
+        // Held, retransmuting earns less than selling the gem: Auto takes the sale
+        const sold = choicesOf('sell').netPerHour;
+        expect(held.netPerHour).toBeLessThan(sold);
+        expect(choicesOf('auto').netPerHour).toBeCloseTo(sold, 4);
+    });
+
+    test('reads the hour the tooltip’s Retransmute row reads', async () => {
+        volumes = { [EYE]: BUSY, [GEM]: BUSY, [PEARL]: 4800, [ESSENCE]: BUSY };
+        const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
+        expect(row).toContain(`${formatKMB(choicesOf('retransmute').netPerHour)}/hr (vol-capped)`);
+    });
 });
