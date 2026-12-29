@@ -280,8 +280,8 @@ describe('decompose history totals: the table that gets drawn', () => {
         loadSessions([makeSession({})]);
         decomposeHistoryViewer.renderTotals();
 
-        const headers = Array.from(decomposeHistoryViewer.modal.querySelectorAll('thead th')).map(
-            (th) => th.textContent
+        const headers = Array.from(decomposeHistoryViewer.modal.querySelectorAll('thead th')).map((th) =>
+            th.textContent.replace(/ [▲▼]$/, '')
         );
         expect(headers).toEqual([
             'Input Item',

@@ -52,6 +52,7 @@ import {
     removeTab,
     renameTab,
     reorderItem,
+    setTabAlchemySort,
     setTabColor,
     setTabOpen,
     setTabSellButton,
@@ -120,6 +121,7 @@ function arrangement(tabs) {
         name: tab.name ?? null,
         color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
+        ...(tab.alchemySort === true ? { alchemySort: true } : {}),
         sellButton: tab.sellButton === true,
         // Only when on: a mark taken before the field existed still matches a tab that never turned it on
         ...(tab.openLootButton === true ? { openLootButton: true } : {}),
@@ -171,6 +173,7 @@ function view(tab) {
         name: tab.name,
         color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
+        ...(tab.alchemySort === true ? { alchemySort: true } : {}),
         sellButton: tab.sellButton === true,
         openLootButton: tab.openLootButton === true,
         readBooksButton: tab.readBooksButton === true,
@@ -348,6 +351,7 @@ const OPERATIONS = {
         let next = added.config;
         if (color !== null) next = setTabColor(next, tabId, color);
         if (op.transmuteButton === true) next = setTabTransmuteButton(next, tabId, true);
+        if (op.alchemySort === true) next = setTabAlchemySort(next, tabId, true);
         if (op.sellButton === true) next = setTabSellButton(next, tabId, true);
         if (op.openLootButton === true) next = setTabOpenLootButton(next, tabId, true);
         if (op.readBooksButton === true) next = setTabReadBooksButton(next, tabId, true);
@@ -462,6 +466,7 @@ const OPERATIONS = {
             name: tab.name,
             color: tab.color || null,
             transmuteButton: tab.transmuteButton === true,
+            ...(tab.alchemySort === true ? { alchemySort: true } : {}),
             sellButton: tab.sellButton === true,
             openLootButton: tab.openLootButton === true,
             readBooksButton: tab.readBooksButton === true,
