@@ -24,6 +24,7 @@ const game = vi.hoisted(() => ({
     measured: new Map(),
     lookups: [],
     onLookup: null,
+    history: { lastFailureAt: 0, cooldown: 0 },
     inventory: {},
     untradable: new Set(),
     plans: {},
@@ -134,7 +135,13 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
             return found ?? { itemHrid: hrid, unitsPerDay: 0, known: false };
         },
     };
-    return { ...(await importOriginal()), marketLiquidity: () => market };
+    const history = {
+        get lastFailureAt() {
+            return game.history.lastFailureAt;
+        },
+        cooldownRemainingMs: () => game.history.cooldown,
+    };
+    return { ...(await importOriginal()), marketLiquidity: () => market, marketHistoryAPI: () => history };
 });
 vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => ({ equipment: new Map(), drinks: [] }),
@@ -149,7 +156,7 @@ vi.mock('../../utils/decompose-chain-value.js', () => ({
     clearDecomposeChainCaches: () => {},
 }));
 
-const { default: marketSort } = await import('./market-sort.js');
+const { default: marketSort, MAX_VOLUME_LOOKUPS } = await import('./market-sort.js');
 
 const GRAY = 'rgba(150, 150, 150, 0.8)';
 const item = (name) => `/items/${name}`;
@@ -201,8 +208,14 @@ const badge = (container, name) =>
 async function sort(names, mode = 'alchemyProfitPerHour') {
     const container = grid(names);
     marketSort.sortMode = mode;
-    await marketSort.sortByProfitability();
+    await sortAgain();
     return container;
+}
+
+/** One press, and the lookups that follow its draw */
+async function sortAgain() {
+    await marketSort.sortByProfitability();
+    await marketSort.volumeRun;
 }
 
 beforeEach(() => {
@@ -220,6 +233,7 @@ beforeEach(() => {
         measured: new Map(),
         lookups: [],
         onLookup: null,
+        history: { lastFailureAt: 0, cooldown: 0 },
         inventory: {},
         untradable: new Set(),
         plans: {},
@@ -230,6 +244,8 @@ beforeEach(() => {
     marketSort.hasSorted = false;
     marketSort.hasCapturedOrder = false;
     marketSort.originalOrder = [];
+    marketSort.volumeRun = null;
+    marketSort.unanswered?.clear();
 });
 
 describe('real buyers first', () => {
@@ -252,7 +268,8 @@ describe('real buyers first', () => {
         sells('planet', 36_400_000_000, { ask: 364_000_000_000, bid: null, perHour: 0.1 });
         sells('stone', 200_000);
         // 2.4 a day traded, a quarter of it takeable: 0.025 an hour of the 0.1 made
-        game.volumes[item('planet_out')] = 2.4;
+        // An uncovered tile is no leader, so this stands for a volume some other view has already read
+        game.measured.set(item('planet_out'), { itemHrid: item('planet_out'), unitsPerDay: 2.4, known: true });
         game.volumes[item('planet')] = 1_000_000;
 
         const container = await sort(['planet', 'stone'], 'alchemyRetransmutePerHour');
@@ -303,7 +320,7 @@ describe('real buyers first', () => {
         expect(badge(container, 'loss').style.color).toBe('#F44336');
 
         marketSort.sortDirection = 'asc';
-        await marketSort.sortByProfitability();
+        await sortAgain();
         expect(order(container)).toEqual([
             'loss',
             'twin_a',
@@ -412,7 +429,7 @@ describe('hourly figures held to what the market trades', () => {
         expect(game.lookups.filter((hrid) => hrid === item('flood_out'))).toHaveLength(1);
         expect(game.lookups.some((hrid) => hrid.includes('loss'))).toBe(false);
         game.lookups = [];
-        await marketSort.sortByProfitability();
+        await sortAgain();
         expect(game.lookups).not.toContain(item('flood_out'));
     });
 
@@ -480,7 +497,7 @@ describe('hourly figures held to what the market trades', () => {
         game.bids[item('scrap')] = 2000;
         game.chains[item('sword')] = chain(item('sword'), 40_000_000, 'dust');
         game.chains[item('axe')] = chain(item('axe'), 200_000, 'scrap');
-        game.volumes[item('dust')] = 24;
+        game.measured.set(item('dust'), { itemHrid: item('dust'), unitsPerDay: 24, known: true });
 
         const container = await sort(['sword', 'axe'], 'decomposeChainPerHour');
 
@@ -489,24 +506,143 @@ describe('hourly figures held to what the market trades', () => {
         expect(badge(container, 'sword').style.color).toBe(GRAY);
         expect(badge(container, 'sword').title).toContain('vol-capped');
     });
+});
 
-    test('a sort superseded while volumes are read gives the button back at once and draws nothing', async () => {
-        sells('flood', 40_000_000, { perHour: 100 });
-        const labels = [];
-        marketSort.sortButton = document.createElement('button');
-        const container = grid(['flood']);
+describe('lookups follow the draw', () => {
+    /** `count` covered items, richest first, every input and output its own item and volume */
+    function many(count) {
+        const names = Array.from({ length: count }, (_, i) => `n${i}`);
+        names.forEach((name, i) => sells(name, (count - i) * 100_000, { perHour: 100 }));
+        for (const name of names) {
+            game.volumes[item(name)] = 1_000_000;
+            game.volumes[item(`${name}_out`)] = 1_000_000;
+        }
+        return names;
+    }
+    const press = async (names) => {
+        const container = grid(names);
         marketSort.sortMode = 'alchemyProfitPerHour';
-        game.onLookup = () => {
-            labels.push(marketSort.sortButton.textContent);
-            marketSort.clearCaches();
-            return new Promise(() => {});
-        };
-
+        marketSort.sortButton = document.createElement('button');
         await marketSort.handleSortClick();
+        return container;
+    };
+    const held = () => {
+        let release;
+        const wait = new Promise((resolve) => (release = resolve));
+        game.onLookup = () => wait;
+        return () => release();
+    };
 
-        expect(labels[0]).toMatch(/^Checking volume 0\/\d+$/);
+    test('the order is drawn and the button free before any lookup answers', async () => {
+        sells('flood', 40_000_000, { perHour: 100 });
+        sells('steady', 200_000);
+        game.volumes[item('flood_out')] = 24;
+        const release = held();
+
+        const container = await press(['steady', 'flood']);
+
+        expect(order(container)).toEqual(['flood', 'steady']);
+        expect(badge(container, 'flood').textContent).toBe('+40.0M');
+        expect(badge(container, 'flood').title).toContain('volume not known yet');
         expect(marketSort.isSorting).toBe(false);
-        expect(marketSort.hasSorted).toBe(false);
-        expect(badge(container, 'flood')).toBeNull();
+        await vi.waitFor(() => expect(marketSort.sortButton.textContent).toMatch(/^Checking volume 0\/\d+$/));
+
+        release();
+        await marketSort.volumeRun;
+        expect(order(container)).toEqual(['steady', 'flood']);
+        expect(marketSort.sortButton.textContent).toBe('Sort by Alchemy/hr ▼');
     });
+
+    test('never more than 80 lookups for 900 tiles, the leaders first, and the next press goes on', async () => {
+        const names = many(900);
+        // Every leader turns out all but unsellable, so new ones keep taking the lead
+        for (const name of names) game.volumes[item(`${name}_out`)] = 24;
+        await press(names);
+        await marketSort.volumeRun;
+        expect(game.lookups).toHaveLength(MAX_VOLUME_LOOKUPS);
+        expect(game.lookups.slice(0, 2).sort()).toEqual([item('n0'), item('n0_out')]);
+        const asked = new Set(game.lookups);
+        expect(asked.size).toBe(MAX_VOLUME_LOOKUPS);
+        // 30 leaders, two items each: all in the first round
+        expect(asked.has(item('n29_out'))).toBe(true);
+
+        // What was learned stays: the next press asks only about others
+        game.lookups = [];
+        marketSort.sortDirection = 'desc';
+        marketSort.hasSorted = false;
+        await marketSort.sortByProfitability();
+        await marketSort.volumeRun;
+        expect(game.lookups.filter((hrid) => asked.has(hrid))).toEqual([]);
+    });
+
+    test('a second round covers the tiles that take the lead, within the same press', async () => {
+        const names = many(40);
+        // The first 30 turn out to be all but unsellable, so the rest take the lead
+        for (let i = 0; i < 30; i++) game.volumes[item(`n${i}_out`)] = 24;
+        await press(names);
+        await marketSort.volumeRun;
+        expect(game.lookups).toContain(item('n35_out'));
+        expect(game.lookups).toHaveLength(MAX_VOLUME_LOOKUPS);
+    });
+
+    test('ascending order looks nothing up', async () => {
+        const names = many(5);
+        grid(names);
+        marketSort.sortMode = 'alchemyProfitPerHour';
+        marketSort.sortDirection = 'asc';
+        await sortAgain();
+        expect(game.lookups).toEqual([]);
+    });
+
+    test.each([
+        ['a price refresh or category change', () => marketSort.clearCaches()],
+        ['a mode change', () => marketSort.handleModeChange('alchemyProfit')],
+        ['a reset', () => marketSort.resetOrder()],
+        ['the sort turned off', () => marketSort.disable()],
+        [
+            'a filter',
+            () => (document.body.firstElementChild.querySelector('.Item_itemContainer__b').style.display = 'none'),
+        ],
+    ])('%s mid-way stops the lookups and draws nothing more', async (name, cancel) => {
+        const names = many(20);
+        game.volumes[item('n0_out')] = 24;
+        const release = held();
+        const container = await press(names);
+        await vi.waitFor(() => expect(game.lookups).toHaveLength(4));
+
+        cancel();
+        const drawn = container.innerHTML;
+        release();
+        await marketSort.volumeRun;
+
+        expect(game.lookups).toHaveLength(4);
+        expect(container.innerHTML).toBe(drawn);
+        expect(marketSort.sortButton?.textContent ?? '').not.toContain('Checking');
+    });
+
+    test.each([
+        ['a failed lookup', () => (game.history.lastFailureAt = Date.now())],
+        ['a refusing pool', () => (game.history.cooldown = 30_000)],
+    ])('%s ends the lookups and leaves the drawn order', async (name, fail) => {
+        const names = many(20);
+        game.volumes[item('n0_out')] = 24;
+        game.onLookup = fail;
+        const container = await press(names);
+        const drawn = order(container);
+        await marketSort.volumeRun;
+
+        expect(game.lookups).toHaveLength(4);
+        expect(order(container)).toEqual(drawn);
+        expect(marketSort.sortButton.textContent).toBe('Sort by Alchemy/hr ▼');
+    });
+});
+
+test('an uncovered action that earns more sold to buyers takes the tile, as in the custom tab sort', async () => {
+    // Listed 1.0M, bid at half: 500K sold to buyers, against a covered 100K
+    sells('book', 1_000_000, { bid: 500_000 });
+    game.answers[item('book')].coinify = result('book', 100_000, { out: 'coin', price: 1 });
+    const container = await sort(['book']);
+    expect(badge(container, 'book').textContent).toBe('+1.0M');
+    expect(badge(container, 'book').style.color).toBe(GRAY);
+    expect(badge(container, 'book').title.startsWith('transmute')).toBe(true);
 });

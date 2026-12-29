@@ -1201,7 +1201,7 @@ describe('sort cost per tile', () => {
         expect(order(container)).toEqual(baseline);
     });
 
-    test('an hourly sort yields while it lists volumes and judges its tiles', async () => {
+    test('an hourly sort yields while it judges its tiles, not only while it prices them', async () => {
         const container = buildGrid(names);
         engine.settings.market_pooledHistory = true;
         engine.answers = Object.fromEntries(
@@ -1213,8 +1213,8 @@ describe('sort cost per tile', () => {
         await marketSort.sortByProfitability();
         clock.mockRestore();
 
-        // Pricing, listing and judging each hand the frame back
-        expect(engine.yields).toBeGreaterThan(60);
+        // Pricing alone hands the frame back about 30 times
+        expect(engine.yields).toBeGreaterThan(45);
         expect(order(container)[0]).toBe('tile_59');
     });
 

@@ -26,6 +26,9 @@
  * cover (`alchemy-buyers.js`) ranks after the covered ones and its badge is gray. An hourly figure is held to what
  * the market trades, by the item tooltip's helper (`alchemy-hour-bound.js`). Neither is cached: both are worked out
  * again from the cached calculator results on every sort, so held stock, offers, volumes and settings are never stale.
+ *
+ * A press draws at once on the volumes already known. Only then are volumes looked up, for the tiles that lead the
+ * order and no more than a few dozen a press, and the order is drawn again when they are in (`_lookUpLeaders`).
  */
 
 import config from '../../core/config.js';
@@ -55,6 +58,7 @@ import {
     buyersText,
     linesBacking,
     planBacking,
+    profitToBuyers,
     resultBacking,
     saleBuyers,
 } from '../../utils/alchemy-buyers.js';
@@ -67,6 +71,7 @@ import {
     volumeItemsOf,
     volumeUnknown,
 } from './alchemy-hour-bound.js';
+import { marketHistoryAPI } from '../../utils/bundle-bridge.js';
 import { getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
 
@@ -187,6 +192,8 @@ export function isAlchemyMode(value) {
     return getSortMode(value).metric !== null;
 }
 
+const volumeKeyOf = ({ itemHrid, enhancementLevel = 0 }) => `${itemHrid}:${enhancementLevel}`;
+
 /**
  * Where a judged figure ranks before its size decides: a profit real buyers cover, one nobody would pay for, a loss,
  * no figure.
@@ -198,6 +205,15 @@ function tierOf(row) {
     if (row.profit < 0) return 2;
     return row.backing?.backed === false ? 1 : 0;
 }
+
+/** How many of the leading covered tiles a press looks volumes up for */
+const LEADING_TILES = 30;
+/** The most volume lookups one press makes */
+export const MAX_VOLUME_LOOKUPS = 80;
+/** Lookups handed over at once: the pool's own concurrency, so a cancel or a refusal stops the rest */
+const LOOKUP_BATCH = 4;
+/** How long an item whose volume the history could not tell is not asked again */
+const UNANSWERED_MS = 5 * 60 * 1000;
 
 /** How long the sort computes before handing the browser a frame */
 const SORT_SLICE_MS = 10;
@@ -252,6 +268,13 @@ class MarketSort {
         // The custom-price version the caches were filled under (null before the first sort)
         this.customPriceVersion = null;
 
+        // The volume lookups that follow a draw: the current run (any change of it cancels), its promise, whether
+        // the button is showing its count, and the items the history had no answer for
+        this.lookupRun = 0;
+        this.volumeRun = null;
+        this.checkingVolume = false;
+        this.unanswered = new Map();
+
         // Original order storage (item HRIDs in original order)
         this.originalOrder = [];
 
@@ -299,7 +322,18 @@ class MarketSort {
         this.alchemyCache.clear();
         clearDecomposeChainCaches();
         this.alchemyCacheStamp = null;
-        this.abandonVolumeWait?.();
+        this.cancelLookups();
+    }
+
+    /**
+     * Stop the volume lookups that follow a draw. What is drawn stays.
+     * @returns {void}
+     */
+    cancelLookups() {
+        this.lookupRun += 1;
+        if (!this.checkingVolume) return;
+        this.checkingVolume = false;
+        if (this.sortButton) this.sortButton.textContent = this.sortButtonLabel(true);
     }
 
     /**
@@ -530,6 +564,7 @@ class MarketSort {
      */
     handlePricingChange() {
         this.clearCaches();
+        this.unanswered.clear();
         if (!isAlchemyMode(this.sortMode) || !this.hasSorted) return;
         document.querySelectorAll('.toolasha-profit-indicator').forEach((el) => el.remove());
         this.hasSorted = false;
@@ -570,8 +605,8 @@ class MarketSort {
         const mode = getSortMode(value);
         if (mode.value === this.sortMode) return;
 
+        this.cancelLookups();
         this.sortMode = mode.value;
-        this.abandonVolumeWait?.();
         config.setSettingValue('marketSort_mode', mode.value);
 
         // The badges on screen are the previous mode's figures
@@ -625,6 +660,8 @@ class MarketSort {
             return;
         }
 
+        this.cancelLookups();
+
         // A new market fetch makes every cached figure a quote against prices
         // that no longer exist. Cheaper to notice here than to re-derive.
         this.invalidateOnPriceRefresh();
@@ -648,7 +685,6 @@ class MarketSort {
             this.originalOrder = itemDivs.map((div) => tileItemHrid(div) || '/items/');
             this.hasCapturedOrder = true;
         }
-        const wasSorted = this.hasSorted;
         this.hasSorted = true;
 
         // Calculate profits for all items (using cache when available). The single-action alchemy modes only price
@@ -702,30 +738,60 @@ class MarketSort {
             if (await breathe()) return;
         }
 
-        if (judged) {
-            // One read of the market's volumes for the whole sort, then one of the buy offers
-            if (mode.metric !== 'profitPerAction') {
-                await this._loadVolumes(itemsWithProfit, mode, superseded, breathe);
-                if (superseded()) {
-                    // A first sort that drew nothing is not one to reverse on the next press
-                    if (!wasSorted) this.hasSorted = false;
-                    return;
-                }
-                sliceStart = performance.now();
-            }
-            const buyers = saleBuyers();
-            for (const item of itemsWithProfit) {
-                if (!item.itemHrid) continue;
-                Object.assign(item, this._judge(item, mode, buyers, alchemyContext));
-                if (await breathe()) return;
-            }
-        }
+        if (judged && !(await this._judgeAll(itemsWithProfit, mode, alchemyContext, breathe))) return;
 
-        // Sort items: covered profits, then profits nobody would pay for, then losses, then no figure. Ascending, as
-        // the Best Items column sort does it, only keeps the uncovered under the covered
+        // The grid may have re-rendered during a yield (a filter or category change): never re-insert tiles the
+        // game has dropped, nor draw into a container it replaced
+        if (!marketItemsContainer.isConnected) return;
+
+        const ranked = this._drawOrder(marketItemsContainer, itemsWithProfit, judged);
+
+        // An ascending order leads with losses and the smallest figures, which no volume moves
+        const hourly = judged && mode.metric !== 'profitPerAction';
+        if (!hourly || this.sortDirection !== 'desc') return;
+        if (!liquidityCapEnabled() || config.getSetting('market_pooledHistory') !== true) return;
+        this.volumeRun = this._lookUpLeaders({
+            container: marketItemsContainer,
+            items: itemsWithProfit,
+            ranked,
+            visible: visibleItems,
+            mode,
+            alchemyContext,
+        }).catch((error) => console.error('[Market Sort] Looking up market volume failed:', error));
+    }
+
+    /**
+     * Judge every tile on what is known now: a new read of the buy offers each time.
+     * @private
+     * @param {Array<Object>} items - The sort's tiles
+     * @param {Object} mode - The sort mode
+     * @param {Object|null} alchemyContext
+     * @param {() => Promise<boolean>} breathe - True once the sort is no longer wanted
+     * @returns {Promise<boolean>} False when abandoned part-way
+     */
+    async _judgeAll(items, mode, alchemyContext, breathe) {
+        const buyers = saleBuyers();
+        for (const item of items) {
+            if (!item.itemHrid) continue;
+            // A chain's own figure, so judging it again never holds it twice
+            if (mode.chain && item.raw === undefined) item.raw = item.profit;
+            Object.assign(item, this._judge(item, mode, buyers, alchemyContext));
+            if (await breathe()) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Order the tiles and draw their badges.
+     * @private
+     * @returns {Array<Object>} The tiles in the order drawn
+     */
+    _drawOrder(container, items, judged) {
+        // Covered profits, then profits nobody would pay for, then losses, then no figure. Ascending, as the Best
+        // Items column sort does it, only keeps the uncovered under the covered
         const descending = this.sortDirection === 'desc';
         const placeOf = descending ? tierOf : (row) => Number(row.backing?.backed === false);
-        itemsWithProfit.sort((a, b) => {
+        const ranked = [...items].sort((a, b) => {
             // Items without profit go to the end
             if (a.profit === null && b.profit === null) return 0;
             if (a.profit === null) return 1;
@@ -735,22 +801,18 @@ class MarketSort {
             return tier || (descending ? b.profit - a.profit : a.profit - b.profit);
         });
 
-        // The grid may have re-rendered during a yield (a filter or category change): never re-insert tiles the
-        // game has dropped, nor draw into a container it replaced
-        if (!marketItemsContainer.isConnected) return;
-
         // Which tiles a badge has to position itself against, all read before anything moves: a style read after
         // each move makes the browser restyle the page once per tile, ~900 times in one sort
         const unpositioned = new Set(
-            itemsWithProfit
+            ranked
                 .map((item) => item.element)
                 .filter((element) => element.isConnected && getComputedStyle(element).position === 'static')
         );
 
         // Reorder DOM elements
-        for (const item of itemsWithProfit) {
-            if (!item.element.isConnected || item.element.parentElement !== marketItemsContainer) continue;
-            marketItemsContainer.appendChild(item.element);
+        for (const item of ranked) {
+            if (!item.element.isConnected || item.element.parentElement !== container) continue;
+            container.appendChild(item.element);
 
             // Add profit indicator
             this.addProfitIndicator(
@@ -764,6 +826,109 @@ class MarketSort {
                 item
             );
         }
+        return ranked;
+    }
+
+    /**
+     * Look up the volumes the leading covered tiles are still missing and draw the order again, while the new leaders
+     * miss some and the press has lookups left. A cancel, or a lookup the history fails or refuses, ends it and
+     * leaves what is drawn.
+     * @private
+     * @param {Object} sorted - The drawn sort: `container`, `items`, `ranked`, `visible`, `mode`, `alchemyContext`
+     * @returns {Promise<void>}
+     */
+    async _lookUpLeaders({ container, items, ranked, visible, mode, alchemyContext }) {
+        const run = this.lookupRun;
+        const characterId = dataManager.getCurrentCharacterId?.();
+        const shown = new Set(visible);
+        // A filter, the game's own included, changes which tiles are shown
+        const sameTiles = () => {
+            const now = [...container.querySelectorAll('div[class*="Item_itemContainer"]')].filter(
+                (div) => div.style.display !== 'none'
+            );
+            return now.length === shown.size && now.every((div) => shown.has(div));
+        };
+        const stale = () =>
+            this.lookupRun !== run ||
+            this.sortMode !== mode.value ||
+            dataManager.getCurrentCharacterId?.() !== characterId ||
+            !container.isConnected ||
+            !sameTiles();
+        const started = Date.now();
+        const failed = () => {
+            const api = marketHistoryAPI();
+            if (!api) return false;
+            return (
+                api.cooldownRemainingMs?.() > 0 || api.lastFailureAt >= started || api.lastVolumeFailureAt >= started
+            );
+        };
+
+        // The draw, and the button's own label, come first
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const asked = new Set();
+        let used = 0;
+        let leaders = ranked;
+        try {
+            while (used < MAX_VOLUME_LOOKUPS && !stale() && !failed()) {
+                const wanted = this._unknownAmongLeaders(leaders, mode, asked).slice(0, MAX_VOLUME_LOOKUPS - used);
+                if (!wanted.length) return;
+                const total = used + wanted.length;
+                for (let next = 0; next < wanted.length; next += LOOKUP_BATCH) {
+                    if (stale()) return;
+                    this.checkingVolume = true;
+                    if (this.sortButton) this.sortButton.textContent = `Checking volume ${used}/${total}`;
+                    const batch = wanted.slice(next, next + LOOKUP_BATCH);
+                    for (const entry of batch) asked.add(volumeKeyOf(entry));
+                    await prefetchLiquidity(batch);
+                    if (stale() || failed()) return;
+                    used += batch.length;
+                    for (const entry of batch) {
+                        if (volumeUnknown(entry.itemHrid, entry.enhancementLevel)) {
+                            this.unanswered.set(volumeKeyOf(entry), Date.now());
+                        }
+                    }
+                }
+                let sliceStart = performance.now();
+                const breathe = async () => {
+                    if (performance.now() - sliceStart <= SORT_SLICE_MS) return false;
+                    await yieldToBrowser();
+                    sliceStart = performance.now();
+                    return stale();
+                };
+                if (!(await this._judgeAll(items, mode, alchemyContext, breathe)) || stale()) return;
+                leaders = this._drawOrder(container, items, true);
+            }
+        } finally {
+            if (this.lookupRun === run && this.checkingVolume) {
+                this.checkingVolume = false;
+                if (this.sortButton) this.sortButton.textContent = this.sortButtonLabel(true);
+            }
+        }
+    }
+
+    /**
+     * The volumes the first covered tiles of an order trade and nothing has measured, the leading tile's first and
+     * an item shared between tiles once.
+     * @private
+     * @returns {Array<{itemHrid: string, enhancementLevel: number}>}
+     */
+    _unknownAmongLeaders(ranked, mode, asked) {
+        const wanted = new Map();
+        const leaders = ranked.filter((item) => item.itemHrid && tierOf(item) === 0).slice(0, LEADING_TILES);
+        for (const item of leaders) {
+            try {
+                for (const { itemHrid, enhancementLevel = 0 } of this._tradedBy(item, mode)) {
+                    const entry = { itemHrid, enhancementLevel };
+                    const key = volumeKeyOf(entry);
+                    if (asked.has(key) || wanted.has(key)) continue;
+                    if (Date.now() - this.unanswered.get(key) < UNANSWERED_MS) continue;
+                    if (volumeUnknown(itemHrid, enhancementLevel)) wanted.set(key, entry);
+                }
+            } catch (error) {
+                console.error('[Market Sort] Listing the volumes to read failed:', error);
+            }
+        }
+        return [...wanted.values()];
     }
 
     /**
@@ -989,81 +1154,37 @@ class MarketSort {
     }
 
     /**
-     * Load the daily volumes the hourly figures read and do not have yet: one batch for the whole sort, never a
-     * request per tile. The wait ends early when the sort is superseded; the lookups go on and are kept.
-     * @private
-     * @param {Array<Object>} items - The sort's tiles
-     * @param {Object} mode - The sort mode
-     * @param {() => boolean} superseded
-     * @param {() => Promise<boolean>} breathe - As the sort's own slices yield
-     * @returns {Promise<void>}
-     */
-    async _loadVolumes(items, mode, superseded, breathe) {
-        // Without the price history nothing has a volume to read
-        if (!liquidityCapEnabled() || config.getSetting('market_pooledHistory') !== true) return;
-        const wanted = new Map();
-        try {
-            for (const item of items) {
-                if (!item.itemHrid) continue;
-                for (const entry of this._tradedBy(item, mode)) {
-                    const level = entry.enhancementLevel || 0;
-                    const key = `${entry.itemHrid}:${level}`;
-                    if (!wanted.has(key) && volumeUnknown(entry.itemHrid, level)) wanted.set(key, entry);
-                }
-                if (await breathe()) return;
-            }
-        } catch (error) {
-            console.error('[Market Sort] Listing the volumes to read failed:', error);
-        }
-        if (!wanted.size || superseded()) return;
-
-        await new Promise((resolve) => {
-            let waiting = true;
-            const release = () => {
-                waiting = false;
-                resolve();
-            };
-            this.abandonVolumeWait = release;
-            const progress = (done, total) => {
-                if (!waiting) return;
-                if (superseded()) release();
-                else if (this.sortButton) this.sortButton.textContent = `Checking volume ${done}/${total}`;
-            };
-            prefetchLiquidity([...wanted.values()], progress)
-                .catch((error) => console.error('[Market Sort] Reading market volume failed:', error))
-                .finally(release);
-        });
-        this.abandonVolumeWait = null;
-    }
-
-    /**
-     * The items a tile's hourly figures trade. A figure that earns nothing is never bounded, so asks nothing.
+     * The items the figure a tile shows trades.
      * @private
      * @returns {Array<{itemHrid: string, enhancementLevel?: number}>}
      */
     _tradedBy(item, mode) {
+        let traded;
         if (mode.chain) {
-            if (!(item.profit > 0)) return [];
+            if (!(item.raw > 0)) return [];
             const terminals = this.decomposeChain(item.itemHrid)?.terminals ?? [];
-            return [{ itemHrid: item.itemHrid }, ...terminals].filter((entry) => entry.itemHrid !== '/items/coin');
+            traded = [{ itemHrid: item.itemHrid }, ...terminals];
+        } else {
+            const figure = item.picked;
+            if (!figure) return [];
+            const figures = [{ result: figure.data }];
+            if (figure.plan) figures.push({ result: figure.data, plan: figure.plan });
+            traded = volumeItemsOf(figures);
         }
-        const figures = [];
-        for (const figure of item.figures) {
-            if (figure.data.profitPerHour > 0) figures.push({ result: figure.data });
-            if (figure.plan && figure.profitPerHour > 0) figures.push({ result: figure.data, plan: figure.plan });
-        }
-        return volumeItemsOf(figures).filter((entry) => entry.itemHrid !== '/items/coin');
+        return traded.filter((entry) => entry.itemHrid !== '/items/coin');
     }
 
     /**
      * What a tile shows: its best action once buyers, and for an hourly figure the market's trade, are counted.
-     * A covered profit beats one nobody would pay for, which beats a loss.
+     * A covered profit beats one nobody would pay for, which beats a loss. As in `rankAlchemyActions`, an uncovered
+     * action still takes the tile when it earns more sold straight to buyers than the covered one does.
      * @private
-     * @returns {Object} `profit`, `detail`, `partial`, `partialItems`, `note`, `backing`, `supply`, `swapped`
+     * @returns {Object} `profit`, `detail`, `partial`, `partialItems`, `note`, `backing`, `supply`, `swapped`, `picked`
      */
     _judge(item, mode, buyers, actionContext) {
         if (mode.chain) return this._judgeChain(item, buyers);
 
+        const all = [];
         let best = null;
         for (const figure of item.figures) {
             let judged;
@@ -1080,6 +1201,7 @@ class MarketSort {
                 console.error('[Market Sort] Judging a figure failed for', item.itemHrid, error);
                 judged = { figure, profit: figure[mode.metric], backing: null };
             }
+            all.push(judged);
             const better =
                 !best ||
                 tierOf(judged) < tierOf(best) ||
@@ -1087,14 +1209,42 @@ class MarketSort {
             if (better) best = judged;
         }
         if (!best) return { profit: null, detail: null };
-        const { figure, ...shown } = best;
+        const { figure, ...shown } = this._richerToBuyers(all, mode.metric, buyers) ?? best;
         return {
             ...shown,
+            picked: figure,
             detail: figure.label ?? figure.action,
             partial: figure.partial === true,
             partialItems: figure.partialItems ?? [],
             note: figure.note,
         };
+    }
+
+    /**
+     * The uncovered action that earns more sold straight to buyers than the covered one, or earns at all where the
+     * covered one does not. Compared before the market's cap, so the tile names the action the custom tab sort does.
+     * @private
+     * @returns {Object|null} A judged entry of `all`
+     */
+    _richerToBuyers(all, metric, buyers) {
+        const raw = ({ figure }) => figure[metric];
+        const covered = all
+            .filter((entry) => entry.backing?.backed !== false && entry.profit !== null)
+            .sort((a, b) => raw(b) - raw(a))[0];
+        const earns = covered && raw(covered) > 0;
+        const sold = ({ figure }) => {
+            const perHour = profitToBuyers(figure.data, buyers);
+            if (perHour === null) return -Infinity;
+            return metric === 'profitPerAction' ? perHour / figure.data.actionsPerHour : perHour;
+        };
+        const ahead = all
+            .filter((entry) => entry.backing?.backed === false && entry.profit !== null)
+            // A tea with no price leaves the figure a ceiling, which proves nothing
+            .filter((entry) => !entry.figure.data.hasMissingPrices)
+            .map((entry) => ({ entry, value: sold(entry) }))
+            .filter(({ value }) => (earns ? value >= raw(covered) : value > 0))
+            .sort((a, b) => b.value - a.value)[0];
+        return ahead?.entry ?? null;
     }
 
     /**
@@ -1155,13 +1305,13 @@ class MarketSort {
      * @returns {Object} The tile's `profit`, `supply` and `backing`
      */
     _judgeChain(item, buyers) {
-        if (item.profit === null) return {};
+        if (item.raw === null) return {};
         try {
             const chain = this.decomposeChain(item.itemHrid);
             const terminals = chain?.terminals ?? [];
             const perHour = chain?.seconds > 0 ? 3600 / chain.seconds : 0;
             const bound = boundAlchemyHour({
-                perHourAt: (pace) => item.profit * pace,
+                perHourAt: (pace) => item.raw * pace,
                 itemHrid: item.itemHrid,
                 used: perHour,
                 sells: terminals.map((out) => ({
