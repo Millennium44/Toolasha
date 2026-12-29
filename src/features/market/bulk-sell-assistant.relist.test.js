@@ -1743,6 +1743,60 @@ describe('a market page already open on the item, whose book the game does not s
         expect(headline()).toContain('List 60× Cheese @ 132.0K');
     });
 
+    test('is taken up when the first book comes late, as while the page still loads', async () => {
+        game.listings = [];
+        await start();
+        expect(headline()).toContain('no market data');
+        await wait(2000);
+        sendBook([[129000, 5]]);
+        await wait(100);
+        expect(headline()).toContain('List 60× Cheese @ 129.0K');
+        expect(world.navigations).toBe(1);
+        // A press meant for Next posts nothing
+        part('main').click();
+        await wait(1000);
+        expect(world.sales).toEqual([]);
+        await press('main');
+        expect(world.sales).toHaveLength(1);
+    });
+
+    test('says there are no orders when that is what the late book holds', async () => {
+        game.listings = [];
+        await start();
+        sendBook([], []);
+        await wait();
+        expect(headline()).toContain('no orders');
+        expect(world.opened).toEqual([]);
+    });
+
+    test('is left alone by a late book once the run went on, long after, or with the bag empty', async () => {
+        game.listings = [];
+        game.items = [stack(CHEESE, 60), stack(MILK, 4)];
+        const late = (itemHrid) => {
+            world.lastBooks = { itemHrid, orderBooks: [{ asks: [{ price: 129000, quantity: 5 }], bids: [] }] };
+            world.events.get('market_item_order_books_updated')({ marketItemOrderBooks: world.lastBooks });
+        };
+        await start();
+        await press('main');
+        late(CHEESE);
+        await wait();
+        expect(world.opened).toEqual([]);
+        await wait(2000);
+        expect(headline()).toContain('Skipped Milk');
+        await wait(20000);
+        late(MILK);
+        await wait();
+        expect(headline()).toContain('Skipped Milk');
+        world.lastBooks = null;
+        await press('retry');
+        await wait(3000);
+        game.items = [];
+        late(MILK);
+        await wait();
+        expect(world.opened).toEqual([]);
+        expect(headline()).toContain('no longer in inventory');
+    });
+
     test('is asked for again in the next run too', async () => {
         pageOpen(UNDERCUT);
         await start();

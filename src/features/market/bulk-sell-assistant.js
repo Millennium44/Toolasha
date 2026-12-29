@@ -556,6 +556,8 @@ const RELIST_DEAD_MS = 600;
 const REPRICE_READ_MS = 600;
 /** How old the last book of an item may be to go by when the game sends none for its page, being open already */
 const REUSED_BOOK_MAX_AGE_MS = 60 * 1000;
+/** How long after an item was skipped for want of its order book that book still opens it, as on a slow page */
+const LATE_BOOK_MS = 15 * 1000;
 /** How far, in percent, an open form follows a drop in price without a press */
 const FOLLOW_DOWN_PCT = 5;
 /** How long a cancel or a collect waits for the game's answer before the strip says there was none */
@@ -737,6 +739,8 @@ class BulkSellAssistant {
         this._bookAt = 0;
         /** Whether that book is one from before the step (see `_onNoBook`) */
         this._bookReused = false;
+        /** Until when an order book still opens the step that was skipped for want of one */
+        this._lateBookUntil = 0;
         /** Until when a press on the main button is taken for one meant for its last label */
         this._mainHeldUntil = 0;
         this._mainHoldTimer = null;
@@ -4294,6 +4298,7 @@ class BulkSellAssistant {
         const recent = !outdated && Date.now() - at <= REUSED_BOOK_MAX_AGE_MS;
         if (sent?.itemHrid !== itemHrid || (!recent && !outdated && this.current.askedAgain)) {
             this._skip('no market data');
+            this._lateBookUntil = Date.now() + LATE_BOOK_MS;
             return;
         }
         this.bookTimeout = null;
@@ -4419,6 +4424,16 @@ class BulkSellAssistant {
             }
             const far = this._farOffer?.price;
             if (this._followMarket() || far !== this._farOffer?.price) this._render();
+        }
+        const late = this.state === 'awaiting_next' && Date.now() < this._lateBookUntil;
+        if (late && data.marketItemOrderBooks?.itemHrid === this.current?.itemHrid) {
+            // It was only slow to come. Nothing is requested for it, and the main button is held as it changes
+            this._lateBookUntil = 0;
+            this._skippedSteps.delete(this.index);
+            this.statusNote = '';
+            this.state = 'preparing';
+            this._render();
+            if (this._skipUnsellable()) return;
         }
         if ((this.state !== 'preparing' && this.state !== 'relisting') || !this.current) return;
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
@@ -6092,6 +6107,7 @@ class BulkSellAssistant {
         this._relist = null;
         this._releaseMain();
         this._notPosted = false;
+        this._lateBookUntil = 0;
         this._priceShown = null;
         this._droppedAt = 0;
         this._raisedAt = 0;
