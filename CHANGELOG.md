@@ -85,7 +85,7 @@ Some crafts, like Crushed Philosopher's Stone, only make money because Artisan n
 
 ### Sort a tab by alchemy profit
 
-A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor. Queueing from that tab follows the same order.
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
 
 ### Tab edits no longer undo a reorder
 
