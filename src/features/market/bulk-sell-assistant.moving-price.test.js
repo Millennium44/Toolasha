@@ -626,6 +626,8 @@ describe('an offer more than 5% under the price the form opened at', () => {
         await goTo(FAR);
         await press('choice-list');
         await stillWarned();
+        // The form that was open was still the right one
+        expect(world.opened).toEqual(['list']);
     });
 
     test('is still warned of after Now is pressed and taken back', async () => {

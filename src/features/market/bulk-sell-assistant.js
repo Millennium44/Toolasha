@@ -5227,11 +5227,6 @@ class BulkSellAssistant {
         } else if (!moved) says.push(`press again to ${insta ? 'sell' : 'post'} that`);
         else if (!blocked) says.push(`press again to ${insta ? 'sell' : 'post'} at that`);
         this.confirmNote = says.join('; ');
-        if (count !== shown) {
-            // The game can put a price of its own in the form as it takes a new count
-            const modal = document.querySelector('[class*="Modal_modalContainer"]');
-            if (modal) this._writeListingPrice(modal);
-        }
         this._render();
         return true;
     }

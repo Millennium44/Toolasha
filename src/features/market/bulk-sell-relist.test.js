@@ -202,6 +202,20 @@ describe('the player’s listings as they come and go', () => {
         expect(gone(units, 1, 2, 3, 4, 5)).toEqual([2, 3, 4, 5]);
     });
 
+    test('name their item when they end or sell in part, once each', () => {
+        const units = new CanceledUnits(() => 0);
+        const ended = buildCancelledListing({ id: 7, orderQuantity: 9, price: 5, enhancementLevel: 2 });
+        units.follow([mine(1, 9, 5), mine(2, 9, 5)]);
+        expect(units.follow([mine(1, 9, 5), mine(2, 9, 5)])).toEqual([]);
+        expect(units.follow([mine(1, 9, 5, { filledQuantity: 2 }), mine(2, 9, 5)])).toHaveLength(1);
+        expect(units.follow([mine(1, 9, 5, { filledQuantity: 2 })])).toHaveLength(1);
+        // Placed and gone before it was ever looked at
+        expect(units.follow([mine(1, 9, 5, { filledQuantity: 2 })], [ended])).toEqual([
+            { itemHrid: ended.itemHrid, level: 2 },
+        ]);
+        expect(units.follow([mine(1, 9, 5, { filledQuantity: 2 })], [ended])).toEqual([]);
+    });
+
     test('are back when a list that was empty for a moment has them again', () => {
         const units = new CanceledUnits(() => 0);
         units.follow([mine(1, 9, 5)]);

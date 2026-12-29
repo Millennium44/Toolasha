@@ -185,9 +185,8 @@ export class CanceledUnits {
      *   last looked: an order book from before that is no longer the market's
      */
     follow(listings, rows = []) {
-        const moved = rows.filter(
-            (row) => row?.isSell && (this.shrank(row) || (row.status !== ACTIVE && !this.ended(row.id)))
-        );
+        // Ended without ever having been seen on the market; the others are found below
+        const moved = rows.filter((row) => row?.isSell && row.status !== ACTIVE && !this.ended(row.id));
         const live = new Map();
         for (const row of [...rows, ...(listings || [])]) {
             if (!row?.isSell) continue;
