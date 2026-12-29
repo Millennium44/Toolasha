@@ -176,6 +176,8 @@ describe('on the last listing', () => {
         nextButton().click();
 
         expect(mocks.backToListings).toHaveBeenCalledTimes(1);
+        // Its double-click lands on the Refresh that takes this spot, which must not start a new round
+        expect(refreshNavigator._justReturned()).toBe(true);
         expect(mocks.navigate).not.toHaveBeenCalled();
         expect(refreshNavigator.getSessionProgress()).toBeNull();
         expect(native.style.display).toBe('');

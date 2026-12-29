@@ -37,6 +37,9 @@ export const LISTING_BTN_STYLE_ID = 'toolasha-listing-step-buttons';
 /** How long a press may wait for its listing to open before the row goes back to normal */
 export const OPEN_WAIT_MS = 4000;
 
+/** How long Refresh ignores presses after "Back to My Listings", whose double-click lands on it */
+export const RETURN_GUARD_MS = 400;
+
 // Ids, to outrank the game's own button classes. The Next margin matches the side margin the game
 // gives My Listings and not the order book's nav row, so the two left edges line up.
 const LISTING_BTN_CSS = `
@@ -90,6 +93,7 @@ class ListingRefreshNavigator {
         this.wait = null; // { from: {itemHrid, enhancementLevel}|null, byRefresh, timer } while a press loads
         /** Set by listing-next-navigator.js: { openItem(), expired() } */
         this.waitHooks = null;
+        this.returnedAt = null; // when "Back to My Listings" was pressed
     }
 
     /**
@@ -154,7 +158,7 @@ class ListingRefreshNavigator {
             btn.addEventListener('click', () => {
                 // Only its own wait holds it back: pressing it during a Next press means the player
                 // came back to My Listings, which can stay mounted (so the row is not drawn again)
-                if (!this.wait?.byRefresh) this._startSession();
+                if (!this.wait?.byRefresh && !this._justReturned()) this._startSession();
             });
 
             // A newly drawn count row means the player is back on My Listings, so nothing is loading
@@ -294,6 +298,19 @@ class ListingRefreshNavigator {
         this.session = null;
     }
 
+    /** End the session because the player pressed "Back to My Listings" */
+    returnToListings() {
+        this.endSession();
+        this.returnedAt = Date.now();
+    }
+
+    /** @returns {boolean} Whether this press is the second half of a double-click on the way back */
+    _justReturned() {
+        if (this.returnedAt === null) return false;
+        const since = Date.now() - this.returnedAt;
+        return since >= 0 && since < RETURN_GUARD_MS;
+    }
+
     cleanup() {
         try {
             if (this.watcher) {
@@ -307,6 +324,7 @@ class ListingRefreshNavigator {
             this.endWait();
             removeStyles(LISTING_BTN_STYLE_ID);
             this.session = null;
+            this.returnedAt = null;
             this.isInitialized = false;
         } catch (error) {
             console.error('[Listing Refresh Navigator] Disable failed part-way:', error);

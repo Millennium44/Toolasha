@@ -242,6 +242,22 @@ describe('endSession', () => {
     });
 });
 
+describe('the way back', () => {
+    test('the second half of a double-click on Back to My Listings does not start a new round', () => {
+        vi.useFakeTimers();
+        refreshButton().click();
+        refreshNavigator.returnToListings();
+        refreshButton().click();
+        expect(refreshNavigator.getSessionProgress()).toBeNull();
+        expect(mocks.navigate).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(400);
+        refreshButton().click();
+        expect(refreshNavigator.getSessionProgress().index).toBe(0);
+        vi.useRealTimers();
+    });
+});
+
 describe('watcher filtering', () => {
     /** Let the MutationObserver deliver its batch. */
     const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

@@ -208,7 +208,7 @@ class ListingNextNavigator {
         if (!progress || listingRefreshNavigator.isWaiting()) return;
 
         if (progress.isLast) {
-            listingRefreshNavigator.endSession();
+            listingRefreshNavigator.returnToListings();
             this._restore();
             navigateToMyListings();
         } else {
