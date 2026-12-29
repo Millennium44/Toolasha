@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemize opens the best tab
+
+Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
+
 ### Hourly profit follows what the market trades
 
 With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.

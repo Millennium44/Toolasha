@@ -333,6 +333,7 @@ const MARKET_EXTRAS = [
     'alchemy_profitDisplay',
     'alchemy_retransmute',
     'alchemy_bestItems',
+    'alchemy_openBestAction',
     'alchemy_transmuteHistory',
     'alchemy_coinifyHistory',
     'alchemy_decomposeHistory',

@@ -1648,6 +1648,14 @@ function registerFeatures() {
             concurrent: true,
         },
         {
+            key: 'alchemy_openBestAction',
+            name: 'Alchemize Opens Best Action',
+            category: 'Alchemy',
+            module: Actions.alchemyOpenBest,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'alchemyCatalystMark',
             name: 'Alchemy Catalyst Mark',
             category: 'Alchemy',
