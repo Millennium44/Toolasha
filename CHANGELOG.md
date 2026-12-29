@@ -83,6 +83,10 @@ The Combat Sim sometimes gave a later Constellation Temple wave the easier monst
 
 Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
 
+### Pick Auto, List or Now for each item in Bulk Sell
+
+Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
