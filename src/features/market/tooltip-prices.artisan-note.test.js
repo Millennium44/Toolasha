@@ -1,0 +1,333 @@
+/** @vitest-environment happy-dom */
+/**
+ * The line under a craft's profit that says the average rests on Artisan saving a dear input. The profit figures come
+ * from the real calculator and pricing modules; only the game's data, the order books and the settings are stood in.
+ */
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+    settings: {},
+    books: {},
+    items: {},
+    actions: {},
+    artisan: 0,
+    drinks: [],
+    estimated: new Set(),
+    ironCow: false,
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (id) => id === 'itemTooltip_detailedProfit' || id === 'itemTooltip_profit',
+        getSettingValue: (id, fallback) => mocks.settings[id] ?? fallback,
+        onSettingChange: () => () => {},
+        COLOR_TOOLTIP_INFO: '#abc',
+        COLOR_TOOLTIP_PROFIT: '#0f0',
+        COLOR_TOOLTIP_LOSS: '#f00',
+        COLOR_TEXT_SECONDARY: '#999',
+        COLOR_BORDER: '#444',
+    },
+}));
+vi.mock('../../core/data-manager.js', () => {
+    const initData = () => ({ itemDetailMap: mocks.items, actionDetailMap: mocks.actions });
+    return {
+        default: {
+            getInitClientData: initData,
+            getItemDetails: (hrid) => mocks.items[hrid] ?? null,
+            getActionDetails: (hrid) => mocks.actions[hrid] ?? null,
+            getSkills: () => [{ skillHrid: '/skills/crafting', level: 50 }],
+            getCommunityBuffLevel: () => 0,
+            getCurrentCharacterGameMode: () => (mocks.ironCow ? 'ironcow' : 'standard'),
+            getEquipment: () => new Map(),
+            getInventory: () => [],
+            getActionDrinkSlots: () => [],
+            on: () => {},
+            off: () => {},
+        },
+    };
+});
+vi.mock('../../api/marketplace.js', () => ({
+    default: { getPrice: (hrid) => mocks.books[hrid] ?? null, isLoaded: () => true, on: () => () => {} },
+}));
+vi.mock('../../utils/market-values.js', () => ({
+    refreshMarketValues: () => {},
+    reconcileBook: (ask, bid, hrid) => {
+        const source = mocks.estimated.has(hrid) ? 'value' : 'book';
+        return { ask, bid, askSource: source, bidSource: source };
+    },
+}));
+vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
+    calculateEfficiencyMultiplier: (percent) => 1 + percent / 100,
+    getActionEfficiencyContext: () => ({
+        equipment: new Map(),
+        drinkSlots: mocks.drinks,
+        drinkConcentration: 0,
+        itemDetailMap: mocks.items,
+        actionTime: 300, // 12 actions an hour, and 12 drinks an hour: one drink a craft
+        artisanBonus: mocks.artisan,
+        gourmetBonus: 0,
+        processingBonus: 0,
+        equipmentEfficiency: 0,
+        equipmentEfficiencyItems: [],
+        houseEfficiency: 0,
+        teaEfficiency: 0,
+        achievementEfficiency: 0,
+        personalEfficiency: 0,
+        actionLevelBonus: 0,
+        teaSkillLevelBonus: 0,
+        baseRequirement: 1,
+        speedBonus: 0,
+        personalSpeedBonus: 0,
+        efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1 },
+        efficiencyMultiplier: 1,
+    }),
+}));
+vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
+    calculateBonusRevenue: () => ({ totalBonusRevenue: 0, bonusDrops: [], hasMissingPrices: false }),
+}));
+vi.mock('../actions/tile-scrolls.js', () => ({
+    getTileScrolls: () => new Set(),
+    tileScrollMarker: () => '',
+    tileScrollTitle: () => '',
+}));
+
+const { default: profitCalculator } = await import('./profit-calculator.js');
+const { default: tooltipPrices, artisanSwing } = await import('./tooltip-prices.js');
+
+const OUT = '/items/crushed_philosophers_stone';
+const STONE = '/items/philosophers_stone';
+const TEA = '/items/artisan_tea';
+
+/** A crafting recipe of OUT with the given inputs `[[hrid, name, count, {ask, bid}]]` */
+function recipe(inputs, { count = 250, output = { ask: 1_864_000, bid: 1_734_000 }, upgrade = null } = {}) {
+    mocks.items = { [OUT]: { name: 'Crushed Stone' }, [TEA]: { name: 'Artisan Tea' } };
+    mocks.books = { [OUT]: output };
+    for (const [hrid, name, , book] of inputs) {
+        mocks.items[hrid] = { name };
+        if (book) mocks.books[hrid] = book;
+    }
+    if (upgrade) {
+        mocks.items[upgrade[0]] = { name: upgrade[1] };
+        mocks.books[upgrade[0]] = upgrade[2];
+    }
+    mocks.actions = {
+        '/actions/crafting/out': {
+            hrid: '/actions/crafting/out',
+            type: '/action_types/crafting',
+            inputItems: inputs.map(([itemHrid, , n]) => ({ itemHrid, count: n })),
+            outputItems: [{ itemHrid: OUT, count }],
+            ...(upgrade ? { upgradeItemHrid: upgrade[0] } : {}),
+        },
+    };
+}
+
+/** The real case: one stone for 250 crushed, 11.2% Artisan, and a tea that costs 2M a craft */
+function liveCase() {
+    recipe([[STONE, "Philosopher's Stone", 1, { ask: 496_000_000, bid: 494_000_000 }]]);
+    mocks.artisan = 0.112;
+    mocks.drinks = [{ itemHrid: TEA }];
+    mocks.books[TEA] = { ask: 2_000_000, bid: 2_000_000 };
+}
+
+/** The profit block's Profit line and the line under it ('' when there is none), as the tooltip draws them */
+async function tooltipLines() {
+    const data = await profitCalculator.calculateProfit(OUT);
+    const popper = document.createElement('div');
+    popper.innerHTML = '<div class="ItemTooltipText_itemTooltipText__x"></div>';
+    document.body.replaceChildren(popper);
+    tooltipPrices.injectProfitDisplay(popper, data);
+    const profit = [...popper.querySelectorAll('div')].find(
+        (div) => !div.children.length && div.textContent.startsWith('Profit: ')
+    );
+    const note = profit?.nextElementSibling ?? null;
+    return { data, profit: profit?.textContent ?? '', note: note?.textContent ?? '', element: note };
+}
+
+beforeEach(() => {
+    mocks.settings = {};
+    mocks.artisan = 0;
+    mocks.drinks = [];
+    mocks.estimated = new Set();
+    mocks.ironCow = false;
+    profitCalculator._itemDetailMap = null;
+    profitCalculator._actionDetailMap = null;
+    profitCalculator._communityBuffMap = null;
+});
+
+describe('the live case in each pricing mode', () => {
+    const line = (loss) => `Loses ${loss} a craft unless Artisan saves the Philosopher's Stone (11% of crafts)`;
+    test.each([
+        ['hybrid', '4.9M', line('50.6M')],
+        ['optimistic', '6.7M', line('48.6M')],
+        ['conservative', '-26.3M', ''],
+        ['patientBuy', '-24.5M', ''],
+    ])('%s: %s a craft', async (mode, perAction, expected) => {
+        liveCase();
+        mocks.settings.profitCalc_pricingMode = mode;
+        const { profit, note, element } = await tooltipLines();
+        expect(profit).toContain(`Profit: ${perAction}/action`);
+        expect(note).toBe(expected);
+        if (expected) expect(element.getAttribute('style')).toContain('#f00');
+    });
+
+    test('the two kinds of craft average back to the profit shown', async () => {
+        liveCase();
+        const { data } = await tooltipLines();
+        const { loss, chance } = artisanSwing(data);
+        const saved = -loss + 496_000_000;
+        expect(chance * saved + (1 - chance) * -loss).toBeCloseTo(data.profitPerAction, 3);
+    });
+
+    test('worst-case material mode does not change the averaged profit, so the line stays', async () => {
+        liveCase();
+        mocks.settings.actions_artisanMaterialMode = 'worst-case';
+        const { profit, note } = await tooltipLines();
+        expect(profit).toContain('4.9M/action');
+        expect(note).toBe(line('50.6M'));
+    });
+
+    test('Iron Cow reads the same untaxed figures as its profit line', async () => {
+        liveCase();
+        mocks.ironCow = true;
+        mocks.settings.profitCalc_ironCowValuation = 'market';
+        const { data, note } = await tooltipLines();
+        expect(data.marketTax).toBe(0);
+        expect(data.profitPerAction).toBeCloseTo(466_000_000 - 0.888 * 496_000_000 - 2_000_000, 0);
+        expect(note).toBe(line('32.0M'));
+    });
+});
+
+describe('no line', () => {
+    test('count 1 with no Artisan', async () => {
+        liveCase();
+        mocks.artisan = 0;
+        mocks.books[OUT] = { ask: 2_100_000, bid: 2_000_000 };
+        const { data, note } = await tooltipLines();
+        expect(data.profitPerAction).toBeGreaterThan(0);
+        expect(note).toBe('');
+    });
+
+    test('the reduced count is whole', async () => {
+        recipe([[STONE, 'Stone', 10, { ask: 100, bid: 90 }]], { count: 1, output: { ask: 1000, bid: 900 } });
+        mocks.artisan = 0.1;
+        const { data, note } = await tooltipLines();
+        expect(data.materialCosts[0].amount).toBeCloseTo(9, 9);
+        expect(data.profitPerAction).toBeGreaterThan(0);
+        expect(note).toBe('');
+    });
+
+    test('a craft that loses on average', async () => {
+        liveCase();
+        mocks.books[OUT] = { ask: 1_700_000, bid: 1_600_000 };
+        const { profit, note } = await tooltipLines();
+        expect(profit).toContain('Profit: -');
+        expect(note).toBe('');
+    });
+
+    test('a craft that gains even without the save', async () => {
+        liveCase();
+        mocks.books[OUT] = { ask: 2_200_000, bid: 2_100_000 };
+        expect((await tooltipLines()).note).toBe('');
+    });
+
+    test('large counts of cheap materials', async () => {
+        const inputs = Array.from({ length: 2 }, (_, i) => [`/items/log_${i}`, `Log ${i}`, 101, { ask: 100, bid: 90 }]);
+        recipe(inputs, { count: 1, output: { ask: 18_720, bid: 18_000 } });
+        mocks.artisan = 0.112;
+        const { data, note } = await tooltipLines();
+        const noSave = data.materialCosts.reduce((left, row) => left - (Math.ceil(row.amount) - row.amount) * 100, 0);
+        expect(data.profitPerAction).toBeGreaterThan(0);
+        expect(data.profitPerAction + noSave).toBeLessThan(0);
+        expect(note).toBe('');
+    });
+
+    test.each([
+        ['an unpriced output', () => delete mocks.books[OUT]],
+        [
+            'an unpriced second input',
+            () => {
+                mocks.items['/items/dust'] = { name: 'Dust' };
+                mocks.actions['/actions/crafting/out'].inputItems.push({ itemHrid: '/items/dust', count: 1 });
+            },
+        ],
+        ['an unpriced tea', () => delete mocks.books[TEA]],
+        ['an estimated output', () => mocks.estimated.add(OUT)],
+        ['an estimated input', () => mocks.estimated.add(STONE)],
+        ['an estimated tea', () => mocks.estimated.add(TEA)],
+    ])('%s', async (_name, spoil) => {
+        liveCase();
+        spoil();
+        expect((await tooltipLines()).note).toBe('');
+    });
+
+    test('an upgrade item is not something Artisan saves', async () => {
+        recipe([[STONE, 'Stone', 1, { ask: 10, bid: 9 }]], {
+            count: 1,
+            output: { ask: 1150, bid: 1100 },
+            upgrade: ['/items/sword', 'Sword', { ask: 1000, bid: 900 }],
+        });
+        mocks.artisan = 0.112;
+        const { data, note } = await tooltipLines();
+        expect(data.materialCosts[0].isUpgradeItem).toBe(true);
+        expect(note).toBe('');
+    });
+
+    test('mixed Invigoration outcomes', () => {
+        const data = {
+            profitPerAction: 5,
+            totalMaterialCost: 90,
+            materialCosts: [{ itemName: 'Stone', amount: 0.9, askPrice: 100 }],
+        };
+        expect(artisanSwing(data)).not.toBeNull();
+        expect(artisanSwing({ ...data, outcomeRuns: [] })).toBeNull();
+    });
+});
+
+describe('which input is named', () => {
+    test('twenty cheap materials and one dear one: the dear one, with the loss of saving nothing', async () => {
+        const cheap = Array.from({ length: 20 }, (_, i) => [`/items/log_${i}`, `Log ${i}`, 3, { ask: 10, bid: 9 }]);
+        recipe([...cheap, ['/items/gem', 'Gem', 1, { ask: 100_000, bid: 90_000 }]], {
+            count: 1,
+            output: { ask: 95_000, bid: 90_000 },
+        });
+        mocks.artisan = 0.112;
+        const { data, note } = await tooltipLines();
+        // Each Log row saves 0.664 of a 10-coin unit on an average craft
+        const loss = 0.112 * 100_000 + 20 * (3 - 2.664) * 10 - data.profitPerAction;
+        expect(artisanSwing(data).loss).toBeCloseTo(loss, 6);
+        expect(note).toContain('unless Artisan saves the Gem (11% of crafts)');
+    });
+
+    test('two dear materials: the one whose unit is worth most, its own chance, the loss of saving neither', async () => {
+        recipe(
+            [
+                ['/items/gem', 'Gem', 1, { ask: 100_000, bid: 90_000 }],
+                ['/items/crown', 'Crown', 3, { ask: 300_000, bid: 290_000 }],
+            ],
+            { count: 1, output: { ask: 930_000, bid: 900_000 } }
+        );
+        mocks.artisan = 0.112;
+        const { data, note } = await tooltipLines();
+        const swing = artisanSwing(data);
+        expect(swing.loss).toBeCloseTo(0.112 * 100_000 + 0.336 * 300_000 - data.profitPerAction, 6);
+        expect(swing.chance).toBeCloseTo(0.336, 9);
+        expect(note).toContain('unless Artisan saves one Crown (34% of crafts)');
+    });
+});
+
+describe('on a hovered tooltip', () => {
+    test('the line reaches the item tooltip through handleTooltip', async () => {
+        liveCase();
+        const popper = document.createElement('div');
+        popper.className = 'MuiTooltip-popper';
+        popper.innerHTML =
+            '<div class="MuiTooltip-tooltip"><div class="ItemTooltipText_itemTooltipText__x">' +
+            '<div class="ItemTooltipText_name__y"><span>Crushed Stone</span></div></div></div>';
+        document.body.replaceChildren(popper);
+        await tooltipPrices.handleTooltip(popper);
+        expect(popper.textContent).toContain(
+            "/dayLoses 50.6M a craft unless Artisan saves the Philosopher's Stone (11% of crafts)"
+        );
+    });
+});
