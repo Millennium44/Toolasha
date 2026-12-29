@@ -34,7 +34,7 @@ import { getArtisanBonus } from './artisan-bonus.js';
 import { ARTISAN_MATERIAL_MODE, artisanInputTotal } from './artisan-material-mode.js';
 import { findProducingAction } from './production-index.js';
 import { baseCapeIsPlainZero, getCapeBaseValue, getCapeBaseValueStamp, isUntradableCape } from './untradable-cape.js';
-import { getMarketValuesEpoch } from './market-values.js';
+import { getMarketValuesEpoch, absurdAsksHeld } from './market-values.js';
 import { taskShopTokenPrice } from './task-shop-value.js';
 import { getCustomPriceVersion } from '../features/settings/custom-price-overrides.js';
 import { getIronCowValuationMode } from './ironcow-valuation.js';
@@ -320,7 +320,7 @@ export function getProductionCostDetailed(
     // The Iron Cow valuation is part of the key: getItemPrice answers an Iron Cow character's inputs with
     // vendor or coinify figures under it, and switching it moves no price feed, buff or custom version
     const statedArtisan = artisan ? `|${artisan.type}=${artisan.bonus}` : '';
-    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}|${getIronCowValuationMode()}${statedArtisan}`;
+    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}|${getIronCowValuationMode()}${statedArtisan}${absurdAsksHeld() ? '|held' : ''}`;
     const feedVersion = _feedVersion();
     const buffVersion = _buffVersion();
     const customVersion = _customVersion();

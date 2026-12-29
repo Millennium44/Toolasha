@@ -63,6 +63,8 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     expectedValueCalculator: () => world.chests,
 }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => null,
     getMarketValuesEpoch: () => world.epoch,
 }));

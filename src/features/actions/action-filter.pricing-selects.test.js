@@ -56,6 +56,8 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     nextPriceUp: (price) => price + 1,
     nextPriceDown: (price) => price - 1,
     clampToBand: (price) => price,

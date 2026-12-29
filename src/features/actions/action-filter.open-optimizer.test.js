@@ -40,6 +40,8 @@ vi.mock('../../utils/game-lookups.js', () => ({
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { fetch: vi.fn(async () => true) } }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     nextPriceUp: (p) => p + 1,
     nextPriceDown: (p) => p - 1,
     clampToBand: (p) => p,

@@ -28,6 +28,8 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     marketValueFor: () => null,
     reconcileBook: (ask, bid) => ({ ask, bid }),

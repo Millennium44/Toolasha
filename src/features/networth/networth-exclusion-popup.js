@@ -11,6 +11,7 @@ import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } fro
 import { networthFormatter } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
+import { withAbsurdAsksHeld } from '../../utils/market-values.js';
 import { getExclusions, isExcluded, addExclusion, removeExclusion, clearExclusions } from './networth-exclusions.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
@@ -23,6 +24,11 @@ import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
  * @returns {{ask: number|null, bid: number|null}|null}
  */
 function priceAtWornLevel(eq) {
+    return withAbsurdAsksHeld(() => wornLevelBook(eq));
+}
+
+/** {@link priceAtWornLevel}'s reading, inside its scope */
+function wornLevelBook(eq) {
     const level = eq.enhancementLevel || 0;
     const ironCow = ironCowBook(eq.itemHrid, level);
     if (ironCow) return ironCow;

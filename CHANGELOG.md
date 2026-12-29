@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth ignores absurd sell offers
+
+While the game's price limits are off, a sell offer more than ten times above what an item is worth no longer inflates your net worth: the item counts at its usual value, or at the best buy offer if that is higher. Tooltips, profits and sell forms still show offers as they are.
+
 ### Craft & Enhance: clearer figures and quicker trips to the market
 
 - Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.

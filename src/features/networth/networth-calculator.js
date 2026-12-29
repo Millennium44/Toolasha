@@ -33,7 +33,13 @@ import config from '../../core/config.js';
 import networthCache from './networth-cache.js';
 import { benchParamsFor, usablePath, pathPartial, isCacheableEnhancementCost } from './enhancement-cost-rules.js';
 import { getItemPrice, getItemPrices } from '../../utils/market-data.js';
-import { refreshMarketValues, marketValueFor, reconcileBook, marketValuesMissing } from '../../utils/market-values.js';
+import {
+    refreshMarketValues,
+    marketValueFor,
+    reconcileBook,
+    marketValuesMissing,
+    withAbsurdAsksHeld,
+} from '../../utils/market-values.js';
 import { calculateItemValueBatch } from '../../utils/networth-worker-manager.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { describeChestValue } from '../../utils/chest-value-minimum.js';
@@ -103,6 +109,13 @@ export async function calculateItemValue(item, priceCache = null, creditRates = 
  * @returns {Promise<{value: number, partial: boolean}>} Total value in coins and the partial flag
  */
 export async function calculateItemValueDetailed(item, priceCache = null, creditRates = null) {
+    // Every price net worth reads for itself goes through withAbsurdAsksHeld, entered per synchronous stretch.
+    // networthBaseValue, the badges' reading, stays outside it
+    return withAbsurdAsksHeld(() => itemValueDetailed(item, priceCache, creditRates));
+}
+
+/** {@link calculateItemValueDetailed}'s reading, inside its scope */
+function itemValueDetailed(item, priceCache, creditRates) {
     const { itemHrid, enhancementLevel = 0, count = 1 } = item;
     // The enhancement-cost cache is keyed on the simulator bench; an untradable cape is costed on the
     // character's own bench, which that key does not see, so a cape is never cached
@@ -346,6 +359,11 @@ export const GUILD_RATE_UNKNOWN_NOTE = 'no exchange rate yet — open the Guild 
  *   (null when nothing prices it), the item it converts into, and a provenance note
  */
 export function explainTokenValue(itemHrid, creditRates = null) {
+    return withAbsurdAsksHeld(() => tokenValueLine(itemHrid, creditRates));
+}
+
+/** {@link explainTokenValue}'s reading, inside its scope */
+function tokenValueLine(itemHrid, creditRates) {
     const none = { rate: null, bestItemHrid: null, note: null };
     switch (tokenKind(itemHrid)) {
         case 'task': {
@@ -442,6 +460,11 @@ function chestContents(itemHrid) {
  * @returns {{value: number, minimum: boolean}|null}
  */
 function valuedOnContents(itemHrid, enhancementLevel, priceCache = null) {
+    return withAbsurdAsksHeld(() => contentsValuation(itemHrid, enhancementLevel, priceCache));
+}
+
+/** {@link valuedOnContents}'s reading, inside its scope */
+function contentsValuation(itemHrid, enhancementLevel, priceCache) {
     if (enhancementLevel > 0 || !dataManager.getItemDetails(itemHrid)?.isOpenable) return null;
     if (calculateCurrencyValue(itemHrid) !== null) return null;
     const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
@@ -461,7 +484,9 @@ function valuedOnContents(itemHrid, enhancementLevel, priceCache = null) {
 function chestKeyLeftOut(itemHrid, priceCache = null) {
     const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
     if (!chestKeyHrid) return false;
-    return valuedOnContents(itemHrid, 0, priceCache)?.value > 0 && getKeyUnitCost(chestKeyHrid) === null;
+    return withAbsurdAsksHeld(
+        () => valuedOnContents(itemHrid, 0, priceCache)?.value > 0 && getKeyUnitCost(chestKeyHrid) === null
+    );
 }
 
 /**
@@ -565,7 +590,7 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
  * @returns {number} Coins per item, 0 when nothing can say
  */
 export function networthUnitValue(itemHrid, enhancementLevel = 0) {
-    return getMarketPrice(itemHrid, enhancementLevel) || 0;
+    return withAbsurdAsksHeld(() => getMarketPrice(itemHrid, enhancementLevel) || 0);
 }
 
 /**
@@ -592,7 +617,7 @@ export function networthBaseValue(itemHrid, side) {
  * @returns {{value: number, partial: boolean}|null} null when nothing can value it
  */
 export function networthCarriedValue(itemHrid) {
-    const { price, partial } = priceWithPartial(itemHrid, 0);
+    const { price, partial } = withAbsurdAsksHeld(() => priceWithPartial(itemHrid, 0));
     const value = price || 0;
     if (value === 0 && !partial && !(valuedOnContents(itemHrid, 0)?.value > 0)) return null;
     return { value, partial };
@@ -665,7 +690,8 @@ function calculateCurrencyValue(itemHrid, creditRates = null, side = null) {
     const kind = tokenKind(itemHrid);
     if (kind === 'dungeon' || kind === 'labyrinth' || kind === 'guild' || kind === 'credit') {
         if (!isTokenIncluded(itemHrid)) return 0;
-        return explainTokenValue(itemHrid, creditRates).rate || 0;
+        // The inner reading: the badges come through here too, so it takes the caller's scope
+        return tokenValueLine(itemHrid, creditRates).rate || 0;
     }
 
     return null; // Not a currency
@@ -721,7 +747,7 @@ function getActionIndexes() {
  * @returns {number} Total material cost or 0 if not craftable
  */
 export function calculateCraftingCost(itemHrid) {
-    return craftingBill(itemHrid).cost;
+    return calculateCraftingCostDetailed(itemHrid).cost;
 }
 
 /**
@@ -732,7 +758,7 @@ export function calculateCraftingCost(itemHrid) {
  * @returns {{cost: number, partial: boolean}} Per-item cost and whether an input was unpriced
  */
 export function calculateCraftingCostDetailed(itemHrid) {
-    return craftingBill(itemHrid);
+    return withAbsurdAsksHeld(() => craftingBill(itemHrid));
 }
 
 /**
@@ -789,6 +815,11 @@ function craftingBill(itemHrid, side = null) {
  * @returns {Object} {totalCost, breakdown: [{name, level, cost}]}
  */
 export function calculateAllHousesCost(characterHouseRooms) {
+    return withAbsurdAsksHeld(() => housesCost(characterHouseRooms));
+}
+
+/** {@link calculateAllHousesCost}'s reading, inside its scope */
+function housesCost(characterHouseRooms) {
     const gameData = dataManager.getInitClientData();
     if (!gameData) return { totalCost: 0, breakdown: [] };
 
@@ -831,6 +862,11 @@ export function calculateAllHousesCost(characterHouseRooms) {
  * @returns {Object} {totalCost, equippedCost, breakdown, equippedBreakdown, otherBreakdown}
  */
 export function calculateAllAbilitiesCost(characterAbilities, abilityCombatTriggersMap) {
+    return withAbsurdAsksHeld(() => abilitiesCost(characterAbilities, abilityCombatTriggersMap));
+}
+
+/** {@link calculateAllAbilitiesCost}'s reading, inside its scope */
+function abilitiesCost(characterAbilities, abilityCombatTriggersMap) {
     if (!characterAbilities || characterAbilities.length === 0) {
         return {
             totalCost: 0,
@@ -942,6 +978,11 @@ function guildTokenRate(pricingMode, creditRates = null) {
  *   tokensUnpriced?: boolean}}
  */
 export function calculateGuildShrinesCost(characterGuildBuffMap, pricingMode = 'ask', creditRates = null) {
+    return withAbsurdAsksHeld(() => shrinesCost(characterGuildBuffMap, pricingMode, creditRates));
+}
+
+/** {@link calculateGuildShrinesCost}'s reading, inside its scope */
+function shrinesCost(characterGuildBuffMap, pricingMode, creditRates) {
     const detailMap = dataManager.getInitClientData()?.guildBuffDetailMap;
     if (!detailMap || !characterGuildBuffMap || Object.keys(characterGuildBuffMap).length === 0) {
         return { totalCost: 0, tokens: 0, breakdown: [], known: false };
@@ -1157,7 +1198,9 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                   let capeParams = null;
                   for (const item of itemsNeedingWorkers) {
                       if (capeFallbacks[item.itemHrid] || !isUntradableCape(item.itemHrid)) continue;
-                      capeFallbacks[item.itemHrid] = priceWithPartial(item.itemHrid, 0, priceCache, creditRates);
+                      capeFallbacks[item.itemHrid] = withAbsurdAsksHeld(() =>
+                          priceWithPartial(item.itemHrid, 0, priceCache, creditRates)
+                      );
                       capeParams ??= benchParamsFor(item.itemHrid);
                   }
 
@@ -1165,7 +1208,9 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                   // map only knows the levels the order book lists, and the game may value one it does not
                   const levelPrices = {};
                   for (const { itemHrid, enhancementLevel } of itemsNeedingWorkers) {
-                      const price = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
+                      const price = withAbsurdAsksHeld(() =>
+                          getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates)
+                      );
                       if (price > 0) levelPrices[`${itemHrid}:${enhancementLevel}`] = price;
                   }
 
@@ -1393,7 +1438,7 @@ export async function calculateNetworth() {
     }
 
     // Batch fetch all prices at once (eliminates ~400 redundant lookups)
-    const priceCache = marketAPI.getPricesBatch(itemsToPrice);
+    const priceCache = withAbsurdAsksHeld(() => marketAPI.getPricesBatch(itemsToPrice));
     phase('collectAndPrice');
 
     // A loadout exclusion describes each item by slot and the enhancement

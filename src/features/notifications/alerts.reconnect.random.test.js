@@ -79,7 +79,11 @@ vi.mock('../../api/marketplace.js', () => ({
     },
 }));
 vi.mock('../market/mooket/market-history-api.js', () => ({ default: { fetchHistory: async () => [] } }));
-vi.mock('../../utils/market-values.js', () => ({ clampToBand: (p) => p }));
+vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
+    clampToBand: (p) => p,
+}));
 vi.mock('../../utils/toast.js', () => ({
     showToast: (m) => {
         h.toasts.push({ m });

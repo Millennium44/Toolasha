@@ -7,6 +7,7 @@
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import { absurdAsksHeld } from '../../utils/market-values.js';
 
 /**
  * How long a params fingerprint is trusted before it is rebuilt.
@@ -114,7 +115,8 @@ class NetworthCache {
      * @returns {string} Cache key
      */
     generateKey(itemHrid, enhancementLevel) {
-        return `${this.contextKey()}_${itemHrid}_${enhancementLevel}`;
+        // Net worth prices with absurd asks held and the badges do not, so neither reads the other's cost
+        return `${this.contextKey()}_${itemHrid}_${enhancementLevel}${absurdAsksHeld() ? '_held' : ''}`;
     }
 
     /**

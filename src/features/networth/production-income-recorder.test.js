@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     talismanBonuses: null,
     login: null,
     containers: null,
+    offlineHeld: [],
 }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -60,13 +61,19 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     ...(await importOriginal()),
     expectedValueCalculator: () => state.containers,
 }));
-vi.mock('../../utils/offline-economics-calculator.js', () => ({
-    calculateOfflineEconomics: ({ offlineItems }) => ({
-        profit: offlineItems.length * 1000,
-        isPartial: offlineItems.some((item) => item.partial),
-        countedLevels: offlineItems.find((item) => item.levels)?.levels ?? {},
-    }),
-}));
+vi.mock('../../utils/offline-economics-calculator.js', async () => {
+    const { absurdAsksHeld } = await import('../../utils/market-values.js');
+    return {
+        calculateOfflineEconomics: ({ offlineItems }) => {
+            state.offlineHeld.push(absurdAsksHeld());
+            return {
+                profit: offlineItems.length * 1000,
+                isPartial: offlineItems.some((item) => item.partial),
+                countedLevels: offlineItems.find((item) => item.levels)?.levels ?? {},
+            };
+        },
+    };
+});
 // A saved loadout the forecasts would prefer. A recorded run must never read it
 vi.mock('../../utils/action-context.js', () => {
     const mod = {
@@ -534,6 +541,20 @@ describe('not losing what is already stored', () => {
 });
 
 describe('offline income', () => {
+    test('is valued with absurd asks held, as the online rows it is stored beside are', async () => {
+        const marketValues = await import('../../utils/market-values.js');
+        marketValues.adoptStoredRangeState(true, Date.now());
+        onTestFinished(() => marketValues.adoptStoredRangeState(false, Date.now() + 1));
+        state.offlineHeld.length = 0;
+
+        recorder._onCharacterInitialized({
+            character: { id: 'char1', lastOfflineTime: '2026-03-01T00:00:00Z' },
+            currentTimestamp: new Date().toISOString(),
+            offlineItems: [{ itemHrid: '/items/cheese', offlineCount: 3 }],
+        });
+        await vi.waitFor(() => expect(state.offlineHeld).toEqual([true]));
+    });
+
     test('is recorded on its own row, apart from production', async () => {
         recorder._onCharacterInitialized({
             offlineItems: [{ itemHrid: '/items/cheese', offlineCount: 3 }],

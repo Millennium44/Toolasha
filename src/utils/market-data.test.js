@@ -47,6 +47,8 @@ vi.mock('../core/data-manager.js', () => ({
 // test can say "this side came off the order book, that one was filled in from the value map"
 const reconciled = vi.hoisted(() => ({ result: null }));
 vi.mock('./market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: vi.fn(),
     // A flat ten-gold ladder and a band that clamps nothing, so a test reads the tick off the number
     nextPriceUp: (price) => price + 10,

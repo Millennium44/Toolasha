@@ -14,6 +14,7 @@ const ctx = vi.hoisted(() => ({
     capeBase: 0,
     capes: new Set(),
     baseOverride: {},
+    heldReads: [],
 }));
 // The player's Artisan bonus per action type, and every task the pool was handed
 const artisan = vi.hoisted(() => ({ byType: {}, asked: [], tasks: [] }));
@@ -49,6 +50,7 @@ vi.mock('./untradable-cape.js', () => ({
 // every input with it and ships the figures to the worker, which is what these cases exercise
 vi.mock('./enhancement-input-pricing.js', async () => {
     const { applyInflationGuard } = await import('./enhancement-pricing.js');
+    const { absurdAsksHeld } = await import('./market-values.js');
     const sides = (hrid) => {
         const positive = (value) => (value > 0 ? value : 0);
         const ask = positive(ctx.priceMap[hrid + ':0_ask'] ?? ctx.priceMap[hrid + ':0']);
@@ -72,6 +74,7 @@ vi.mock('./enhancement-input-pricing.js', async () => {
     const guarded = (hrid) => answer(applyInflationGuard({ ...sides(hrid), productionCost: craftCost(hrid) }));
     return {
         priceMaterial: (hrid) => {
+            ctx.heldReads.push(absurdAsksHeld());
             if (hrid.startsWith('/items/trainee_')) return answer(250_000);
             if (hrid === '/items/coin') return answer(1);
             const { ask, bid } = sides(hrid);
@@ -255,6 +258,19 @@ describe('networth enhancement materials with no market quote', () => {
 });
 
 describe('resolving the shipped input prices', () => {
+    test('reads them with absurd asks held, and drops the scope afterwards', async () => {
+        const marketValues = await import('./market-values.js');
+        marketValues.adoptStoredRangeState(true, Date.now());
+        ctx.heldReads.length = 0;
+
+        await valueWith({ enhancingLevel: 10, toolBonus: 0, speedBonus: 0, teas: {}, guzzlingBonus: 1 });
+
+        expect(ctx.heldReads.length).toBeGreaterThan(0);
+        expect(ctx.heldReads.every(Boolean)).toBe(true);
+        expect(marketValues.absurdAsksHeld()).toBe(false);
+        marketValues.adoptStoredRangeState(false, Date.now() + 1);
+    });
+
     test('hands the browser a frame while it works through a long batch', async () => {
         yielded.count = 0;
         let now = 0;
