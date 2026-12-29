@@ -1566,6 +1566,25 @@ describe('the end of a run', () => {
         expect(headline()).toBe('Done — 1 of 3 stacks handled, 2 skipped');
     });
 
+    test('counts a stack skipped at first and sold to the vendor after ↻ as handled', async () => {
+        vendorTile();
+        settings.market_bulkSellVendorCheck = true;
+        game.details[CHEESE].sellPrice = 500000;
+        game.items = [stack(CHEESE, 60)];
+        await press('main');
+        await wait(3000);
+        expect(headline()).toContain('no market data');
+        await press('retry');
+        sendBook([[129000, 5]]);
+        await wait();
+        expect(bulkSell.decision.vendor).toBe(true);
+        document.querySelector('.Item_actionMenu__a').remove();
+        game.items = [];
+        await wait();
+        await press('main');
+        expect(headline()).toBe('Done — 1 stack handled');
+    });
+
     test('counts a stack sold in part as handled where the rest was skipped', async () => {
         game.items = [stack(CHEESE, 60)];
         await press('main');
