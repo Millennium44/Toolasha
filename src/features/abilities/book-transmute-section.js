@@ -1757,10 +1757,15 @@ export function createTransmuteSection({
             (state.allRows === 'keep' || state.allRows === 'sell' ? state.allRows : startOf(targetHrid)) ??
             'sell';
         if (mode === 'keep' || mode === 'ignore') return 0;
+        const price = spareTargetPrice();
+        return price === null || price === undefined ? null : calculatePriceAfterTax(price);
+    }
+
+    /** A spare target's sell price before tax. */
+    function spareTargetPrice() {
         const row = rowOf(targetHrid, 'sell');
         // Read once per reprice, as every other default
-        const price = row ? priceOf(row) : defaultOf({ hrid: targetHrid, role: 'sell' }).price;
-        return price === null || price === undefined ? null : calculatePriceAfterTax(price);
+        return row ? priceOf(row) : defaultOf({ hrid: targetHrid, role: 'sell' }).price;
     }
 
     /**
@@ -1851,10 +1856,20 @@ export function createTransmuteSection({
                         itemHrid: side.itemHrid,
                         units: side.perBook * scale,
                         value: (e.sidePrices[side.itemHrid] ?? 0) * side.perBook * scale,
+                        // The price before tax, which may be a usual or typed one that nobody lists at
+                        credited: priceOf(rowOf(side.itemHrid, 'sell')) ?? 0,
                         kept: e.modes.get(side.itemHrid) === 'keep',
                     }));
                 // Kept or ignored spares are worth nothing here, so nothing of them is sold
-                if (ok && spareTargetValue() > 0) outputs.push({ itemHrid: targetHrid, units: verdict.spareTargets });
+                const spareValue = ok ? spareTargetValue() : 0;
+                if (spareValue > 0) {
+                    outputs.push({
+                        itemHrid: targetHrid,
+                        units: verdict.spareTargets,
+                        value: verdict.spareTargets * spareValue,
+                        credited: spareTargetPrice() ?? 0,
+                    });
+                }
                 out.set(e.source.hrid, {
                     saving: ok ? verdict.savingTotal : null,
                     held: holding.held,

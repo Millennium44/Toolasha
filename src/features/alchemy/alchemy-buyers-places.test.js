@@ -14,6 +14,8 @@ const world = vi.hoisted(() => ({
     settingListeners: {},
     priceListeners: new Set(),
     gameMode: 'standard',
+    /** Values the calculator credits with no offer on the book, `hrid` -> price */
+    credited: {},
     requirements: [],
     tab: 'decompose',
 }));
@@ -99,7 +101,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({
-    getCustomPrice: () => null,
+    getCustomPrice: (hrid) => world.credited[hrid] ?? null,
     getCustomPriceVersion: () => 0,
 }));
 vi.mock('../market/expected-value-calculator.js', () => ({
@@ -165,6 +167,7 @@ beforeEach(() => {
     };
     world.settingListeners = {};
     world.gameMode = 'standard';
+    world.credited = {};
     world.items = {
         '/items/coin': thing('Coin'),
         '/items/alchemy_essence': thing('Alchemy Essence'),
@@ -268,18 +271,26 @@ describe('Best Items', () => {
         expect(note('Rich')).toBeNull();
     });
 
-    test('an output with no sell offer counts on neither side', async () => {
-        // Chip alone has an ask and a buyer. Dust has a buyer and no seller, which must not cover for Chip
+    test('a buy offer for an output with no sell offer counts, over a poor one on a small output', async () => {
         world.items[RICH].alchemyDetail.decomposeItems = [
             { itemHrid: CHIP, count: 1 },
             { itemHrid: DUST, count: 1 },
         ];
         world.book[DUST] = { ask: null, bid: 900_000 };
-        await open();
-        expect(note('Rich')).toBeNull();
         world.book[CHIP].bid = 100;
         await open();
+        expect(note('Rich')).toBeNull();
+        world.book[DUST].bid = null;
+        await open();
         expect(note('Rich')).toMatch(/^buyers pay /);
+    });
+
+    test('an output credited at a value with no offer on either side needs a buyer', async () => {
+        world.book[DUST] = { ask: null, bid: null };
+        world.credited[DUST] = 1_000_000;
+        await open();
+        expect(names().at(-1)).toBe('Rich');
+        expect(note('Rich')).toBe('no buy offers');
     });
 
     test('kept outputs need no buyer', async () => {
@@ -326,6 +337,12 @@ describe('Best Items', () => {
         expect(note('Alpha')).toBeNull();
         world.book[PLANK].bid = null;
         await open('transmute');
+        expect(note('Alpha')).toBe('no buy offers');
+        // The plan's last output credited at a value nobody offers
+        world.book[PLANK].ask = null;
+        world.credited[PLANK] = 10_000;
+        await open('transmute');
+        expect(bestItems.cachedRankings.transmute.find((row) => row.itemHrid === ALPHA).retransmute).toBeTruthy();
         expect(note('Alpha')).toBe('no buy offers');
     });
 });

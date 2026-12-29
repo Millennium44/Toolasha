@@ -6,8 +6,10 @@
  * expected amounts, both before tax. One rule for every alchemy figure: the inventory dots and tooltip lines, Best
  * Items, the Lookup, the Queue alchemy walk, a tab sorted by alchemy profit, Alchemize and the Alchemy panel.
  *
- * Only what is sold is judged. Coins, kept outputs and the item a route is for need no buyer and count in full on
- * both sides; a returned copy of the input is no output; an output with no sell offer counts on neither side.
+ * Only what is sold is judged. Coins, kept outputs, untradable capes and the item a route is for need no buyer and
+ * count in full on both sides; a returned copy of the input is no output. An output with no sell offer counts at
+ * whatever the figure credits it with: the calculator credits a usual value, so that needs a buyer too, and the Lookup
+ * credits nothing. The dots and tooltip lines ({@link alchemyBacking}) credit nothing either and leave it out of both.
  *
  * Nothing is remembered here: the prices one pass reads live on the object {@link saleBuyers} hands out, so make a
  * new one per pass.
@@ -18,8 +20,9 @@ import marketAPI from '../api/marketplace.js';
 import { treasureTracker } from './bundle-bridge.js';
 import { formatKMB } from './formatters.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
-import { getItemPriceInfo, getPricingMode, isPriceOverridden } from './market-data.js';
+import { getItemPriceInfo, getPricingMode } from './market-data.js';
 import { MIN_BUYER_PERCENT } from './profit-constants.js';
+import { calculatePriceAfterTax, calculateValueAfterTax } from './profit-helpers.js';
 import {
     alchemyRunBasis,
     alchemySourceUnitCost,
@@ -71,18 +74,18 @@ export function realPrice(hrid, side, enhancementLevel = 0) {
 /**
  * The two output pricings {@link alchemyBacking} compares, before tax: the player's sell side and the best buy offer
  * on the board. Each price is read once per object.
- * @returns {{listed: Object, offered: Object, unitOf: (hrid: string, level?: number, known?: number) => Object|null}
- *   |null} Null when the pricing mode already sells into buy offers. `known`: the listing's price where the caller
- *   holds it already ({@link listingPrice}), which spares the read
+ * @returns {{listed: Object, offered: Object, unitOf: Function, creditedUnitOf: Function}|null} Null when the pricing
+ *   mode already sells into buy offers. `unitOf(hrid, level)` is one sold copy on both sides, by its listing (nothing
+ *   without one); `creditedUnitOf(hrid, level, credited, opened)` by what the figure credits it with
  */
 export function makeBuyerPricing() {
     if (getPricingMode('profit', 'sell') === 'bid') return null;
     const containerDrops = (h) => dataManager.getInitClientData?.()?.openableLootDropMap?.[h] ?? null;
     const once = (read) => {
         const seen = new Map();
-        return (hrid, level = 0, known = null) => {
+        return (hrid, level = 0) => {
             const key = level > 0 ? `${hrid}:${level}` : hrid;
-            if (!seen.has(key)) seen.set(key, read(hrid, level, known));
+            if (!seen.has(key)) seen.set(key, read(hrid, level));
             return seen.get(key);
         };
     };
@@ -95,33 +98,42 @@ export function makeBuyerPricing() {
         return { priceOf: sellOf, sellOf, sellContainerValue, isWanted: () => false };
     };
     // The order as it stands, not a value: a price moved into the tradable range is one nobody offered
-    const bestOffer = (hrid, level) => {
+    const bids = once((hrid, level) => {
         const bid = marketAPI.getPrice(hrid, level, { standing: true })?.bid;
         return bid > 0 ? bid : null;
-    };
-    const listed = once((hrid, level, known) =>
-        known > 0 && !isPriceOverridden(hrid, level, 'sell') ? known : realPrice(hrid, 'sell', level)
-    );
-    // An offer for an output the figure counts as nothing would cover for one it does count
-    const offered = once((hrid, level) => (listed(hrid, level) === null ? null : bestOffer(hrid, level)));
-    const sides = { listed: sold(listed), offered: sold(offered) };
-    // One sold copy on both sides, a crate by its contents; null for one the figure counts as nothing
-    const unitOf = once((hrid, level, known) => {
-        const asked = listed(hrid, level, known) ?? sides.listed.sellContainerValue(hrid)?.value ?? null;
-        if (asked === null) return null;
-        return { listed: asked, offered: offered(hrid, level) ?? sides.offered.sellContainerValue(hrid)?.value ?? 0 };
     });
-    return { ...sides, unitOf };
+    const listed = once((hrid, level) => realPrice(hrid, 'sell', level));
+    // An offer for an output the dots' figure counts as nothing would cover for one it does count
+    const offered = once((hrid, level) => (listed(hrid, level) === null ? null : bids(hrid, level)));
+    const sides = { listed: sold(listed), offered: sold(offered) };
+    const toBuyers = sold(bids);
+    const credit = sold(
+        once(
+            (hrid, level) => getItemPriceInfo(hrid, { context: 'profit', side: 'sell', enhancementLevel: level }).price
+        )
+    );
+    // A crate without an offer of its own is worth its contents
+    const bidFor = (hrid, level) => bids(hrid, level) ?? toBuyers.sellContainerValue(hrid)?.value ?? 0;
+    const unitOf = once((hrid, level) => ({
+        listed: listed(hrid, level) ?? sides.listed.sellContainerValue(hrid)?.value ?? 0,
+        offered: bidFor(hrid, level),
+    }));
+    const creditedUnitOf = (hrid, level, credited, opened) => {
+        // The calculator's worth of a bonus crate is after its contents' tax, so its contents are counted here
+        const contents = opened && credited > 0 ? (credit.sellContainerValue(hrid)?.value ?? null) : null;
+        return { listed: contents ?? (credited > 0 ? credited : 0), offered: bidFor(hrid, level) };
+    };
+    return { ...sides, unitOf, creditedUnitOf, bidOf: bids, creditOf: credit.sellOf };
 }
 
 /**
  * The prices one pass over alchemy figures judges its sales by.
  * @returns {{listed: Object, offered: Object}|null} Null where the rule does not apply: a player who sells into buy
- *   offers, or an Iron Cow, who sells nothing on the market
+ *   offers, an Iron Cow, who sells nothing on the market, or prices not loaded yet, which say nothing about buyers
  */
 export function saleBuyers() {
     try {
-        return isIronCowCharacter() ? null : makeBuyerPricing();
+        return isIronCowCharacter() || marketAPI.isLoaded?.() === false ? null : makeBuyerPricing();
     } catch (error) {
         console.error('[AlchemyBuyers] Reading the buy offers failed:', error);
         return null;
@@ -179,8 +191,9 @@ export function alchemyBacking(actionType, result, details, buyers) {
 
 /**
  * {@link alchemyBacking} for a list of output lines, some of which may be kept, ignored or transmuted again.
- * @param {Array<Object>} lines - `{itemHrid, units, role, enhancementLevel, kept, ignored, retransmuted, value}` as
- *   `alchemyRunValue` lists them. `role` is `target`, `self`, `coin` or `output` (the default)
+ * @param {Array<Object>} lines - `{itemHrid, units, role, enhancementLevel, kept, ignored, retransmuted, value,
+ *   credited}` as `alchemyRunValue` lists them. `role` is `target`, `self`, `coin` or `output` (the default);
+ *   `credited` is one copy's price before tax where the figure counts something else than a listing
  * @param {Object|null} buyers - From {@link saleBuyers}
  * @param {number} [inputUnits=1] - The input copies the lines come from
  * @returns {{backed: boolean, buyersPay: number|null}} `buyersPay` is per input unit, sales and coins only. Backed,
@@ -189,7 +202,13 @@ export function alchemyBacking(actionType, result, details, buyers) {
 export function linesBacking(lines, buyers, inputUnits = 1) {
     if (!buyers) return NO_RULE;
     try {
-        return judgeLines(lines, buyers, inputUnits);
+        const sums = { listed: 0, offered: 0, unsold: 0 };
+        for (const line of lines || []) {
+            if (!counts(line)) continue;
+            if (isSold(line)) addSale(sums, buyers, line, line.units, line.credited);
+            else sums.unsold += Math.max(0, Number(line.value) || 0);
+        }
+        return verdict(sums, inputUnits);
     } catch (error) {
         console.error('[AlchemyBuyers] Judging the buy offers failed:', error);
         return NO_RULE;
@@ -197,46 +216,84 @@ export function linesBacking(lines, buyers, inputUnits = 1) {
 }
 
 /**
- * Add one sold output to both sides.
- * @param {{listed: number, offered: number}} sums
- * @param {Object} buyers
- * @param {{itemHrid: string, enhancementLevel?: number}} sold
- * @param {number} units
- * @param {number|null} [listing] - Its listing's price, where known
+ * How much less the sold lines bring at the best buy offers than their `value` (after tax) says.
+ * @param {Array<Object>} lines - As {@link linesBacking} reads them
+ * @param {Object|null} buyers - From {@link saleBuyers}
+ * @returns {number|null} Below 0 where buyers pay more; null when it cannot be told
  */
-function addSale(sums, buyers, sold, units, listing = null) {
-    // Coins at face; an output the figure counts as nothing on neither side
-    const unit = sold.itemHrid === COIN_HRID ? COIN_UNIT : buyers.unitOf(sold.itemHrid, sold.enhancementLevel, listing);
-    if (!unit) return;
+export function linesShortfall(lines, buyers) {
+    if (!buyers) return null;
+    try {
+        let short = 0;
+        for (const line of lines || []) {
+            if (!counts(line) || !isSold(line)) continue;
+            const unit = unitFor(buyers, line, line.credited);
+            if (!unit.unsold) short += (Number(line.value) || 0) - line.units * earned(buyers, unit, line);
+        }
+        return short;
+    } catch (error) {
+        console.error('[AlchemyBuyers] Reading what buyers pay failed:', error);
+        return null;
+    }
+}
+
+// A returned copy goes back in unless the player chose otherwise for it
+const counts = (line) => line?.units > 0 && !line.ignored && !(line.role === 'self' && line.kept !== false);
+const isSold = (line) => line.role !== 'target' && !line.kept && !line.retransmuted;
+
+/**
+ * One sold copy on both sides, before tax.
+ * @param {Object} buyers
+ * @param {{itemHrid: string, enhancementLevel?: number, isRare?: boolean, isEssence?: boolean}} sold
+ * @param {number|null} [credited] - What the figure credits a copy with; without it, its listing
+ * @param {Object|null} [source] - What the value stands on when it is no price: `{sourceItemHrid}` for a shop's, or
+ *   `{assumedCape}` for an untradable cape's, which is never sold and needs no buyer
+ * @returns {{listed: number, offered: number, unsold?: boolean}}
+ */
+function unitFor(buyers, sold, credited, source = null) {
+    if (source?.assumedCape) return { listed: credited, offered: credited, unsold: true };
+    if (sold.itemHrid === COIN_HRID) return COIN_UNIT;
+    if (typeof credited !== 'number') return buyers.unitOf(sold.itemHrid, sold.enhancementLevel);
+    if (source) {
+        // A token is worth what the best thing it buys sells for, so that thing needs the buyer
+        const price = buyers.creditOf(source.sourceItemHrid);
+        const share = price > 0 ? Math.min(1, (buyers.bidOf(source.sourceItemHrid) ?? 0) / price) : 0;
+        return { listed: credited, offered: credited * share };
+    }
+    return buyers.creditedUnitOf(sold.itemHrid, sold.enhancementLevel, credited, sold.isRare || sold.isEssence);
+}
+
+/** What one copy sold to the best buy offer pays: coins as they are, a sale after tax, a crate its contents' worth */
+function earned(buyers, unit, sold) {
+    if (sold.itemHrid === COIN_HRID) return 1;
+    if (!(unit.offered > 0)) return 0;
+    const ownBid = buyers.bidOf(sold.itemHrid, sold.enhancementLevel) !== null;
+    return ownBid ? calculatePriceAfterTax(unit.offered) : calculateValueAfterTax(unit.offered);
+}
+
+/**
+ * Add one sold output to both sides.
+ * @param {{listed: number, offered: number, unsold: number}} sums
+ * @param {Object} buyers
+ * @param {Object} sold - As {@link unitFor} reads it
+ * @param {number} units
+ * @param {number|null} [credited]
+ * @param {Object|null} [source]
+ */
+function addSale(sums, buyers, sold, units, credited, source) {
+    const unit = unitFor(buyers, sold, credited, source);
+    if (unit.unsold) {
+        sums.unsold += units * unit.listed;
+        return;
+    }
     sums.listed += units * unit.listed;
     sums.offered += units * unit.offered;
 }
 
-/**
- * The body of {@link linesBacking}.
- * @param {Array<Object>} lines
- * @param {Object} buyers
- * @param {number} inputUnits
- * @returns {{backed: boolean, buyersPay: number}}
- */
-function judgeLines(lines, buyers, inputUnits) {
-    let unsold = 0;
-    const sums = { listed: 0, offered: 0 };
-    for (const line of lines || []) {
-        if (!(line?.units > 0) || line.ignored) continue;
-        // A returned copy goes back in unless the player chose otherwise for it
-        if (line.role === 'self' && line.kept !== false) continue;
-        if (line.role === 'target' || line.kept || line.retransmuted) {
-            unsold += Math.max(0, Number(line.value) || 0);
-        } else {
-            addSale(sums, buyers, line, line.units);
-        }
-    }
-    return {
-        backed: covers(unsold + sums.listed, unsold + sums.offered),
-        buyersPay: sums.offered / (inputUnits > 0 ? inputUnits : 1),
-    };
-}
+const verdict = (sums, inputUnits) => ({
+    backed: covers(sums.unsold + sums.listed, sums.unsold + sums.offered),
+    buyersPay: sums.offered / (inputUnits > 0 ? inputUnits : 1),
+});
 
 /**
  * Where a route to an item stands before its saving decides: one that saves with real buyers for what it sells, one
@@ -253,20 +310,36 @@ export function savingTier(row, priced) {
 }
 
 /**
- * The price of an output's listing, where a calculator's drop row says it is one: {@link realPrice} without the read.
- * @param {Object} drop - An entry of `dropRevenues`
- * @param {Object} result - The result it is from
- * @returns {number|null} Null where the row cannot tell: a bonus drop (an estimate is not flagged there), an
- *   estimated price, a shop's value
+ * Every sale a calculator result counts, per hour. An output it could not price is not among its drops; what buyers
+ * offer for one still comes in, so it is read off the item's own table.
+ * @param {Object} result
+ * @param {(sold: Object, perHour: number, credited: number, source: Object|null) => void} visit
  */
-function listingPrice(drop, result) {
-    if (drop.isEssence || drop.isRare || drop.isShopValued) return null;
-    // A result that keeps no list of its estimates cannot vouch for a price
-    return result.estimatedOutputs?.includes(drop.itemHrid) === false ? drop.price : null;
+function eachSale(result, visit) {
+    for (const drop of result.dropRevenues || []) {
+        if (drop.isSelfReturn || !(drop.dropsPerHour > 0)) continue;
+        const isDrop = (value) => value.itemHrid === drop.itemHrid;
+        const source = result.assumedCapes?.some(isDrop)
+            ? { assumedCape: true }
+            : drop.isShopValued
+              ? (result.shopValuedOutputs?.find(isDrop) ?? null)
+              : null;
+        visit(drop, drop.dropsPerHour, drop.price, source);
+    }
+    if (!result.unpricedOutputs?.length) return;
+    const alchemy = dataManager.getItemDetails?.(result.itemHrid)?.alchemyDetail;
+    const rows = { transmute: alchemy?.transmuteDropTable, decompose: alchemy?.decomposeItems }[result.actionType];
+    const { actionsPerHour, bulk, successRate } = alchemyRunBasis(result);
+    for (const row of rows || []) {
+        if (row.itemHrid === result.itemHrid || !result.unpricedOutputs.includes(row.itemHrid)) continue;
+        const each = result.actionType === 'transmute' ? (row.dropRate * (row.minCount + row.maxCount)) / 2 : row.count;
+        const perHour = each * bulk * successRate * actionsPerHour;
+        if (perHour > 0) visit({ itemHrid: row.itemHrid }, perHour, 0, null);
+    }
 }
 
 /**
- * Whether buy offers cover what a calculator result says is sold.
+ * Whether buy offers cover what a calculator result says is sold, at whatever it credits each output with.
  * @param {Object|null} result - A result of any of the four alchemy calculators
  * @param {Object|null} buyers - From {@link saleBuyers}
  * @returns {{backed: boolean, buyersPay: number|null}} Backed, with nothing to say, where nothing is sold (the
@@ -277,16 +350,39 @@ export function resultBacking(result, buyers) {
     try {
         const basis = alchemyRunBasis(result);
         if (!basis) return NO_RULE;
-        // Hundreds of rows a ranking: summed as they come, with no list built
-        const sums = { listed: 0, offered: 0 };
-        for (const drop of result.dropRevenues || []) {
-            if (drop.isSelfReturn || !(drop.dropsPerHour > 0)) continue;
-            addSale(sums, buyers, drop, drop.dropsPerHour / basis.actionsPerHour, listingPrice(drop, result));
-        }
-        return { backed: covers(sums.listed, sums.offered), buyersPay: sums.offered / basis.bulk };
+        const sums = { listed: 0, offered: 0, unsold: 0 };
+        eachSale(result, (sold, perHour, credited, source) =>
+            addSale(sums, buyers, sold, perHour / basis.actionsPerHour, credited, source)
+        );
+        return verdict(sums, basis.bulk);
     } catch (error) {
         console.error('[AlchemyBuyers] Judging the buy offers failed:', error);
         return NO_RULE;
+    }
+}
+
+/**
+ * A result's profit per hour with everything it sells sold straight to the best buy offers, the same setup and input.
+ * An output nobody bids on brings nothing, where the calculator's own figure at buyers' prices (`resultAtBuyersPrices`)
+ * counts a usual price for it.
+ * @param {Object} result
+ * @param {Object|null} buyers - From {@link saleBuyers}
+ * @returns {number|null} Null when it cannot be told
+ */
+export function profitToBuyers(result, buyers) {
+    if (!buyers || !result || !Number.isFinite(result.profitPerHour) || !alchemyRunBasis(result)) return null;
+    try {
+        let perHour = result.profitPerHour;
+        eachSale(result, (sold, units, credited, source) => {
+            const unit = unitFor(buyers, sold, credited, source);
+            if (!unit.unsold && sold.itemHrid !== COIN_HRID) {
+                perHour += units * earned(buyers, unit, sold) - (Number(sold.revenuePerHour) || 0);
+            }
+        });
+        return perHour;
+    } catch (error) {
+        console.error('[AlchemyBuyers] Reading what buyers pay failed:', error);
+        return null;
     }
 }
 

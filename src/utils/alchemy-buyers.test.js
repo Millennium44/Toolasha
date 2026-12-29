@@ -12,6 +12,7 @@ const world = vi.hoisted(() => ({
     crates: {},
     reads: 0,
     custom: {},
+    loaded: true,
 }));
 
 vi.mock('../core/config.js', () => ({
@@ -33,6 +34,7 @@ vi.mock('../core/data-manager.js', () => ({
 }));
 vi.mock('../api/marketplace.js', () => ({
     default: {
+        isLoaded: () => world.loaded,
         getPrice: (hrid, level = 0, options = {}) => {
             world.reads += 1;
             const entry = world.book[level ? `${hrid}+${level}` : hrid];
@@ -42,8 +44,16 @@ vi.mock('../api/marketplace.js', () => ({
     },
 }));
 
-const { alchemyBacking, buyersText, linesBacking, resultBacking, saleBuyers, savingTier } =
-    await import('./alchemy-buyers.js');
+const {
+    alchemyBacking,
+    buyersText,
+    linesBacking,
+    linesShortfall,
+    profitToBuyers,
+    resultBacking,
+    saleBuyers,
+    savingTier,
+} = await import('./alchemy-buyers.js');
 
 const A = '/items/a';
 const B = '/items/b';
@@ -69,6 +79,7 @@ beforeEach(() => {
     world.items = { [IN]: { name: 'In' }, [A]: { name: 'A' }, [B]: { name: 'B' } };
     world.reads = 0;
     world.custom = {};
+    world.loaded = true;
 });
 
 describe('what a calculator result sells', () => {
@@ -101,14 +112,56 @@ describe('what a calculator result sells', () => {
         expect(list.backed).toBe(false);
     });
 
-    test('an output with no sell offer counts on neither side; one with no buy offer counts as nothing', () => {
-        world.book['/items/c'] = { ask: null, bid: 1_000_000 };
-        expect(resultBacking(result('decompose', [drop(A, 1), drop('/items/c', 1)]), saleBuyers()).backed).toBe(false);
-        world.book['/items/c'] = { ask: 300, bid: null };
-        // 900 of 1,300 is 69%
-        expect(resultBacking(result('decompose', [drop(B, 1), drop('/items/c', 1)]), saleBuyers()).backed).toBe(false);
-        world.book['/items/c'].ask = 280;
-        expect(resultBacking(result('decompose', [drop(B, 1), drop('/items/c', 1)]), saleBuyers()).backed).toBe(true);
+    test('an output counts at what the figure credits it with, whatever stands on the book', () => {
+        const C = '/items/c';
+        const judge = (...drops) => resultBacking(result('decompose', drops), saleBuyers());
+        // Neither offer: the calculator credits its usual value, which nobody pays
+        world.book[C] = { ask: null, bid: null };
+        expect(judge(drop(C, 100, { price: 1_000_000 }))).toEqual({ backed: false, buyersPay: 0 });
+        // Beside an output with buyers it still has to be covered
+        expect(judge(drop(B, 1, { price: 1000 }), drop(C, 1, { price: 300 })).backed).toBe(false);
+        expect(judge(drop(B, 1, { price: 1000 }), drop(C, 1, { price: 280 })).backed).toBe(true);
+        // No sell offer and a real buy offer: that offer counts, and covers for a poor one on a small output
+        world.book[C].bid = 950_000;
+        expect(judge(drop(C, 1, { price: 1_000_000 }), drop(A, 1, { price: 1000, isEssence: true })).backed).toBe(true);
+    });
+
+    test('a buy offer for an output the calculator could not price counts too', () => {
+        world.items[IN].alchemyDetail = { decomposeItems: [{ itemHrid: '/items/c', count: 2 }] };
+        world.book['/items/c'] = { ask: null, bid: 5000 };
+        const run = (actionType) =>
+            result(actionType, [drop(A, 100, { price: 1000 })], { unpricedOutputs: ['/items/c'] });
+        // 100 for A and 2 x 2 x 5,000, over two input copies
+        expect(resultBacking(run('decompose'), saleBuyers())).toEqual({ backed: true, buyersPay: 10_050 });
+        // The item's decompose list says nothing about another action
+        expect(resultBacking(run('coinify'), saleBuyers()).backed).toBe(false);
+    });
+
+    test('an untradable cape is never sold, so its assumed value needs no buyer', () => {
+        const CAPE = '/items/cape';
+        const run = result('unrefine', [drop(CAPE, 100, { price: 5_000_000, revenuePerHour: 500_000_000 })], {
+            profitPerHour: 7,
+            assumedCapes: [{ itemHrid: CAPE, enhancementLevel: 0, value: 5_000_000 }],
+        });
+        expect(resultBacking(run, saleBuyers()).backed).toBe(true);
+        expect(profitToBuyers(run, saleBuyers())).toBe(7);
+        expect(resultBacking({ ...run, assumedCapes: [] }, saleBuyers()).backed).toBe(false);
+    });
+
+    test("a shop's value needs a buyer for what the shop gives", () => {
+        const run = result('decompose', [drop('/items/token', 100, { price: 50, isShopValued: true })], {
+            shopValuedOutputs: [{ itemHrid: '/items/token', valuePerUnit: 50, sourceItemHrid: B }],
+        });
+        expect(resultBacking(run, saleBuyers()).backed).toBe(true);
+        run.shopValuedOutputs[0].sourceItemHrid = A;
+        expect(resultBacking(run, saleBuyers()).backed).toBe(false);
+    });
+
+    test('prices not loaded yet say nothing about buyers', () => {
+        world.loaded = false;
+        world.book = {};
+        expect(saleBuyers()).toBeNull();
+        expect(resultBacking(result('decompose', [drop(A, 100, { price: 1000 })]), saleBuyers()).backed).toBe(true);
     });
 
     test('a price moved into the tradable range is no offer', () => {
@@ -150,29 +203,32 @@ describe('what a calculator result sells', () => {
         expect(resultBacking(run, null).backed).toBe(true);
     });
 
-    test("the calculator's own listing price spares the read, except where its row cannot vouch for one", () => {
-        const sold = (extra, estimatedOutputs = []) =>
-            resultBacking(
-                result('decompose', [drop(B, 100, { price: 1000, ...extra })], { estimatedOutputs }),
-                saleBuyers()
-            );
-        const reads = (...args) => {
-            world.reads = 0;
-            sold(...args);
-            return world.reads;
-        };
-        // The buy offer alone, against the listing and the buy offer
-        expect(reads({})).toBe(1);
-        expect(reads({}, [B])).toBe(2);
-        expect(sold({}).backed).toBe(true);
-        // No sell offer: an estimate, a bonus drop or a shop's value is no listing, so nothing is judged by it
-        world.book[B] = { ask: null, bid: 1 };
-        for (const args of [[{}, [B]], [{ isEssence: true }], [{ isRare: true }], [{ isShopValued: true }]]) {
-            expect(sold(...args)).toEqual({ backed: true, buyersPay: 0 });
-        }
-        // Nor is the price the player typed in
-        world.custom[B] = 1000;
-        expect(sold({})).toEqual({ backed: true, buyersPay: 0 });
+    test("the calculator's own price spares the read, a typed one included", () => {
+        const sold = (extra) => resultBacking(result('decompose', [drop(B, 100, extra)]), saleBuyers());
+        world.reads = 0;
+        // The buy offer alone
+        expect(sold({ price: 1000 }).backed).toBe(true);
+        expect(world.reads).toBe(1);
+        // Typed far above what anybody pays
+        world.custom[B] = 5000;
+        expect(sold({ price: 5000 }).backed).toBe(false);
+    });
+
+    test('sold straight to buyers: every output at its buy offer after tax, one nobody bids on at nothing', () => {
+        const run = result(
+            'decompose',
+            [
+                drop(A, 100, { price: 1000, revenuePerHour: 96_000 }),
+                drop(B, 100, { price: 1000, revenuePerHour: 96_000 }),
+                drop('/items/coin', 500, { price: 1, revenuePerHour: 500 }),
+                drop('/items/c', 10, { price: 700, revenuePerHour: 6720 }),
+                drop(IN, 10, { isSelfReturn: true, price: 9, revenuePerHour: 80 }),
+            ],
+            { profitPerHour: 150_000 }
+        );
+        // 96 and 864 a copy in place of 960 each, and nothing for the last one
+        expect(profitToBuyers(run, saleBuyers())).toBe(150_000 - 86_400 - 9600 - 6720);
+        expect(profitToBuyers(run, null)).toBeNull();
     });
 
     test('each price is read once a pass, and a new pass sees a moved offer', () => {
@@ -202,6 +258,16 @@ describe('a list of outputs with choices', () => {
         const sold = { itemHrid: A, units: 1, role: 'output' };
         expect(judge({ itemHrid: B, units: 1, kept: true, value: 5000 }, sold).backed).toBe(true);
         expect(judge({ itemHrid: B, units: 1, kept: true, value: 1000 }, sold).backed).toBe(false);
+    });
+
+    test('the shortfall is what the sold lines would lose at the buy offers', () => {
+        const short = (...lines) => linesShortfall(lines, saleBuyers());
+        expect(short({ itemHrid: A, units: 10, value: 9600 })).toBe(9600 - 960);
+        expect(short({ itemHrid: A, units: 10, value: 9600, kept: true })).toBe(0);
+        // No listing, so it counted as nothing: its buy offer is a gain
+        world.book[A].ask = null;
+        expect(short({ itemHrid: A, units: 10, value: 0 })).toBe(-960);
+        expect(linesShortfall([], null)).toBeNull();
     });
 
     test('an ignored output and a returned copy count on neither side; a returned copy the player sells does', () => {

@@ -976,7 +976,18 @@ class AlchemyBestItems {
                     // The units are over the first attempts' hour and the extra attempts' time together
                     const actions = row.profitData.actionsPerHour / (1 + plan.extraHours);
                     const bulk = row.profitData.requirementCosts?.[0]?.count || 1;
-                    const lines = sells.map((sold) => ({ itemHrid: sold.itemHrid, units: sold.unitsPerHour }));
+                    const lines = sells.map(({ itemHrid, unitsPerHour }) => {
+                        const bonus = row.profitData.dropRevenues.find(
+                            (drop) => drop.itemHrid === itemHrid && (drop.isRare || drop.isEssence)
+                        );
+                        return {
+                            itemHrid,
+                            units: unitsPerHour,
+                            isRare: bonus?.isRare,
+                            // What the plan credits a copy with, a usual price where nobody lists it
+                            credited: bonus ? bonus.price : (buyers.creditOf(itemHrid) ?? 0),
+                        };
+                    });
                     backing = linesBacking(lines, buyers, actions * bulk);
                 } else {
                     backing = resultBacking(row.profitData, buyers);
