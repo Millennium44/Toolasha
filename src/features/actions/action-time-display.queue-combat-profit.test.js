@@ -302,6 +302,9 @@ function queueMenu(labels) {
 }
 
 const profits = (root) => [...root.querySelectorAll('.mwi-queue-action-profit')].map((el) => el.textContent);
+/** One figure of the footer's first line, by its full name; '' when the footer does not show it */
+const figure = (name, root = document.querySelector('#mwi-queue-total-time')) =>
+    root?.querySelector(`[data-mwi-queue-figure="${name}"]`)?.textContent ?? '';
 const totalText = () => document.querySelector('#mwi-queue-total-time')?.textContent ?? '';
 const flush = async () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -420,7 +423,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         actionTimeDisplay.injectQueueTimes(menu);
         await flush();
 
-        expect(totalText()).toContain('Total profit: +2.00M + [?]');
+        expect(figure('Total profit')).toBe('+2.00M (1.00M/hr) + [?]');
     });
 
     test('a fight after a Repeat-∞ row keeps its row estimate out of the reachable profit total', async () => {
@@ -431,8 +434,8 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: +2.00M (1.00M/hr)', 'Profit: +2.00M (1.00M/hr)']);
-        expect(totalText()).toContain('Total profit: +2.00M + [?]');
-        expect(totalText()).not.toContain('Total profit: +4.00M');
+        expect(figure('Total profit')).toBe('+2.00M (1.00M/hr) + [?]');
+        expect(figure('Total profit')).not.toContain('+4.00M');
     });
 
     test('market rows after an endless row retain row estimates without inflating the footer', async () => {
@@ -464,7 +467,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
                 'Profit: +5.00K',
                 'Profit: +5.00K',
             ]);
-            expect(total.textContent).toContain('Total profit: +5.00K + [?]');
+            expect(figure('Total profit', total)).toContain('+5.00K + [?]');
         } finally {
             calculate.mockRestore();
         }
@@ -478,7 +481,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         actionTimeDisplay.injectQueueTimes(menu);
         await flush();
 
-        expect(totalText()).toContain('Estimated value: +2.80M + [?]');
+        expect(figure('Estimated value')).toBe('+2.80M value (1.40M/hr) + [?]');
     });
 
     test('a counted row reads its total and its rate', async () => {
@@ -488,7 +491,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: +2.00M (1.00M/hr)']);
-        expect(totalText()).toContain('Total profit: +2.00M');
+        expect(figure('Total profit')).toContain('+2.00M');
         expect(totalText()).not.toContain('[?]');
         // Nothing failed to draw
         expect(menu.textContent).not.toContain('undefined');
@@ -504,7 +507,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: ≥ +2.00M (1.00M/hr)']);
-        expect(totalText()).toContain('Total profit: ≥ +2.00M');
+        expect(figure('Total profit')).toContain('≥ +2.00M');
         expect(menu.querySelector('.mwi-queue-action-profit').title).toContain('odd thing');
     });
 
@@ -522,7 +525,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: ~+2.00M (1.00M/hr)']);
-        expect(totalText()).toContain('Total profit: ~+2.00M');
+        expect(figure('Total profit')).toContain('~+2.00M');
         expect(menu.querySelector('.mwi-queue-action-profit').title).toContain('odd drink');
     });
 
@@ -569,7 +572,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: +2.00M (1.00M/hr)', 'Profit: +1.00M/hr']);
-        expect(totalText()).toContain('Total profit: +2.00M + [?]');
+        expect(figure('Total profit')).toBe('+2.00M (1.00M/hr) + [?]');
     });
 
     test('a row with no rate shows no figure at all', async () => {
@@ -593,7 +596,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Profit: -1.00M (-500.00K/hr)']);
-        expect(totalText()).toContain('Total profit: -1.00M');
+        expect(figure('Total profit')).toContain('-1.00M');
     });
 
     // Regression for the live-observed bug: the panel's own capped formatLargeNumber
@@ -612,7 +615,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
 
         expect(profits(menu)).toEqual(['Profit: +1.95T (975.00B/hr)']);
         expect(profits(menu)[0]).not.toContain('M');
-        expect(totalText()).toContain('Total profit: +1.95T');
+        expect(figure('Total profit')).toContain('+1.95T');
         expect(totalText()).not.toContain('M');
     });
 
@@ -635,7 +638,7 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         await flush();
 
         expect(profits(menu)).toEqual(['Value: +2.80M (1.40M/hr)']);
-        expect(totalText()).toContain('Estimated value: +2.80M');
+        expect(figure('Estimated value')).toBe('+2.80M value (1.40M/hr)');
         expect(totalText()).not.toContain('[?]');
     });
 
@@ -709,7 +712,7 @@ describe('the queue value total with no priced rows', () => {
         expect(game.gatheringProfitCalls).toContain(APPLE);
         expect(menu.querySelectorAll('.mwi-queue-action-profit')[1].textContent).toBe('');
         expect(menu.textContent).not.toContain('+99.00K');
-        expect(totalText()).toContain('Total profit: +2.00M + [?]');
+        expect(figure('Total profit')).toBe('+2.00M (1.00M/hr) + [?]');
 
         game.marketLoaded = false;
         game.gatheringProfit = null;
@@ -755,7 +758,7 @@ describe('the queue value total with no priced rows', () => {
         );
 
         expect(rowValue.textContent).toContain('Value: +20');
-        expect(total.textContent).toContain('Estimated value: +20');
+        expect(figure('Estimated value', total)).toBe('+20 value');
         expect(total.textContent).not.toContain('[?]');
     });
 
@@ -815,7 +818,7 @@ describe('the queue value total with no priced rows', () => {
             ['/items/cheese', { actionHrid: CHEESE, upgradeItemLevel: 0, actionContext: null }],
         ]);
         expect(rowValue.textContent).toContain('Value: +36');
-        expect(total.textContent).toContain('Estimated value: +36');
+        expect(figure('Estimated value', total)).toBe('+36 value');
         expect(total.textContent).not.toContain('[?]');
         calculate.mockRestore();
     });

@@ -196,7 +196,7 @@ describe('catalysts on a queued alchemy row', () => {
 
         // 100 attempts at 0.5 × 1.15 = 57.5% success: 57.5 catalysts, shown whole
         expect(catalystLines(menu)).toEqual(['catalysts: ~58']);
-        expect(footer().textContent).toContain('Catalysts: ~58 Catalyst Of Transmutation needed, you hold 500');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: ~58 of 500');
         expect(footer().textContent).not.toContain('sim window');
     });
 
@@ -208,7 +208,7 @@ describe('catalysts on a queued alchemy row', () => {
 
         // 1000 attempts at 57.5% = 575 uses; a quarter kept leaves 431.25
         expect(catalystLines(menu)).toEqual(['catalysts: ~432']);
-        expect(footer().textContent).toContain('Catalysts: ~432 Catalyst Of Transmutation needed, you hold 5.00K');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: ~432 of 5.00K');
     });
 
     test('without a talisman the same row is unchanged', async () => {
@@ -224,7 +224,7 @@ describe('catalysts on a queued alchemy row', () => {
         const menu = await draw(['Transmute: Star Fruit']);
 
         expect(catalystLines(menu)).toEqual([]);
-        expect(footer().textContent).not.toContain('Catalysts:');
+        expect(footer().textContent).not.toContain('Catalyst Of');
     });
 
     test('an endless transmute is counted over the sim window and the footer says so', async () => {
@@ -236,7 +236,7 @@ describe('catalysts on a queued alchemy row', () => {
         // shortfall shows even though the catalysts alone would have cut the row to 5,217 attempts
         expect(catalystLines(menu)).toEqual(['catalysts: ~4.97K in 24h']);
         const text = footer().textContent;
-        expect(text).toContain('Catalysts: ~4.97K Catalyst Of Transmutation needed, you hold 3.00K');
+        expect(text).toContain('Catalyst Of Transmutation: need ~4.97K, have 3.00K');
         expect(text).toContain('(∞ actions counted over the sim window)');
         expect(footer().innerHTML).toContain('color: #f87171');
     });
@@ -254,7 +254,7 @@ describe('catalysts on a queued alchemy row', () => {
         game.currentActions = [row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT })];
         await draw(['Transmute: Star Fruit']);
 
-        expect(footer().textContent).toContain('you hold 9.00K');
+        expect(footer().textContent).toMatch(/: ~\S+ of 9\.00K/);
         expect(footer().innerHTML).not.toContain('color: #f87171');
     });
 
@@ -270,8 +270,8 @@ describe('catalysts on a queued alchemy row', () => {
         // Coinify: 50 × 0.7 × 1.15 = 40.25
         expect(catalystLines(menu)).toEqual(['catalysts: ~58', 'catalysts: ~58', 'catalysts: ~41']);
         const text = footer().textContent;
-        expect(text).toContain('Catalysts: ~116 Catalyst Of Transmutation needed, you hold 10');
-        expect(text).toContain('Catalysts: ~41 Catalyst Of Coinification needed, you hold 1.00K');
+        expect(text).toContain('Catalyst Of Transmutation: need ~116, have 10');
+        expect(text).toContain('Catalyst Of Coinification: ~41 of 1.00K');
     });
 
     test('redrawing the panel replaces the catalyst line rather than stacking another', async () => {
@@ -284,7 +284,7 @@ describe('catalysts on a queued alchemy row', () => {
         }
 
         expect(catalystLines(menu)).toEqual(['catalysts: ~58']);
-        expect(footer().textContent.match(/Catalysts: ~58/g)).toHaveLength(1);
+        expect(footer().textContent.match(/Catalyst Of Transmutation: ~58/g)).toHaveLength(1);
     });
 });
 
@@ -299,7 +299,7 @@ describe('catalysts the bag cannot cover', () => {
 
         // 100 inputs at 57.5% success: 58 catalysts for the first row, none left for the second
         expect(catalystLines(menu)[0]).toBe('catalysts: ~58');
-        expect(footer().textContent).toContain('Catalysts: ~58 Catalyst Of Transmutation needed, you hold 0');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: need ~58, have 0');
     });
 });
 
@@ -374,7 +374,7 @@ describe('catalysts behind an endless action', () => {
         const menu = await draw(['Transmute: Star Fruit', 'Transmute: Star Fruit']);
 
         expect(catalystLines(menu)).toEqual(['catalysts: ~58', 'catalysts: ~58']);
-        expect(footer().textContent).toContain('Catalysts: ~116 Catalyst Of Transmutation needed, you hold 50');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: need ~116, have 50');
         expect(footer().innerHTML).toContain('color: #f87171');
         expect(footer().textContent).toContain('(counted as if the endless action before it ends)');
     });

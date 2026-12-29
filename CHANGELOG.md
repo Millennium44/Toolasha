@@ -17,6 +17,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new "Chat: Show chat down the left side" setting, off by default, moves the game's chat into a tall column left of the menu, so the page gets the full height. Drag its edge to change the width. Small windows and phones keep the game's own layout.
 
+### Queued actions show profit per hour
+
+Every queued row with a profit now shows its hourly rate too, as fights already did, and so does the total. The total rate only counts rows whose profit and time are both known.
+
+### Queue totals fit on two lines
+
+The bottom of the queue window now puts time, profit and XP on one line, with catalysts on a smaller line below. The notes on how catalysts are counted moved behind an ⓘ you can hover or tap.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.

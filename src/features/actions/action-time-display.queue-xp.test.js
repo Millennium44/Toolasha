@@ -235,6 +235,9 @@ function queueMenu(labels) {
 }
 
 const xpLines = (root) => [...root.querySelectorAll('.mwi-queue-action-xp')].map((el) => el.textContent);
+/** One figure of the footer's first line, by its full name; '' when the footer does not show it */
+const figure = (name, root = document.querySelector('#mwi-queue-total-time')) =>
+    root?.querySelector(`[data-mwi-queue-figure="${name}"]`)?.textContent ?? '';
 const totalText = () => document.querySelector('#mwi-queue-total-time')?.textContent ?? '';
 const flush = async () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -305,7 +308,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(xpLines(menu)).toEqual(['XP: 500.00K (250.00K/hr)']);
-        expect(totalText()).toContain('Total XP: 500.00K');
+        expect(figure('Total XP')).toBe('500.00K XP');
         expect(totalText()).not.toContain('[?]');
         expect(menu.textContent).not.toContain('undefined');
     });
@@ -325,7 +328,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         expect(xpLines(menu)).toEqual(['XP: 500.00K (250.00K/hr)']);
         expect(menu.querySelectorAll('.mwi-queue-action-xp')).toHaveLength(1);
         // The footer must not count the row once per redraw either
-        expect(totalText()).toContain('Total XP: 500.00K');
+        expect(figure('Total XP')).toBe('500.00K XP');
     });
 
     test('a skilling row reads the XP its action grants, over the count it will run', async () => {
@@ -336,7 +339,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
 
         // 250 completions at 100 XP each, at 36,000 XP an hour
         expect(xpLines(menu)).toEqual(['XP: 25.00K (36.00K/hr)']);
-        expect(totalText()).toContain('Total XP: 25.00K');
+        expect(figure('Total XP')).toBe('25.00K XP');
     });
 
     test('a skilling row is scored with the gear and teas of the loadout it was queued under', async () => {
@@ -358,7 +361,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(xpLines(menu)).toEqual(['XP: 500.00K (250.00K/hr)', 'XP: 25.00K (36.00K/hr)']);
-        expect(totalText()).toContain('Total XP: 525.00K');
+        expect(figure('Total XP')).toBe('525.00K XP');
         expect(totalText()).not.toContain('[?]');
     });
 
@@ -371,7 +374,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(xpLines(menu)).toEqual(['XP: [? · no xp figure]', 'XP: 25.00K (36.00K/hr)']);
-        expect(totalText()).toContain('Total XP: 25.00K + [?]');
+        expect(figure('Total XP')).toBe('25.00K XP + [?]');
     });
 
     test('a fight with no stored reading at all marks the total short too', async () => {
@@ -382,7 +385,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         actionTimeDisplay.injectQueueTimes(menu);
         await flush();
 
-        expect(totalText()).toContain('Total XP: 25.00K + [?]');
+        expect(figure('Total XP')).toBe('25.00K XP + [?]');
     });
 
     test('an action the game grants no experience for says so, and marks the total short', async () => {
@@ -394,7 +397,8 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
 
         expect(xpLines(menu)).toEqual(['XP: [? · no xp figure]']);
         // Nothing could be totalled at all, so there is no figure for a `+ [?]` to qualify
-        expect(totalText()).not.toContain('Total XP');
+        expect(figure('Total XP')).toBe('');
+        expect(totalText()).not.toContain('XP');
     });
 
     test('a Repeat-∞ skilling row reads the rate alone, and the total says it is short', async () => {
@@ -404,7 +408,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(xpLines(menu)).toEqual(['XP: 25.00K (36.00K/hr)', 'XP: 36.00K/hr']);
-        expect(totalText()).toContain('Total XP: 25.00K + [?]');
+        expect(figure('Total XP')).toBe('25.00K XP + [?]');
     });
 
     test('rows after a Repeat-∞ action show their own XP but do not enter the reachable total', async () => {
@@ -414,7 +418,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(xpLines(menu)).toEqual(['XP: 25.00K (36.00K/hr)', 'XP: 36.00K/hr', 'XP: 50.00K (36.00K/hr)']);
-        expect(totalText()).toContain('Total XP: 25.00K + [?]');
+        expect(figure('Total XP')).toBe('25.00K XP + [?]');
         expect(totalText()).not.toContain('75.00K');
     });
 
@@ -429,7 +433,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         await flush();
 
         expect(totalText()).toContain('Total time: [∞]');
-        expect(totalText()).not.toContain('Total XP: 50.00K');
+        expect(figure('Total XP')).not.toContain('50.00K');
         expect(xpLines(menu)).toEqual(['XP: 50.00K (36.00K/hr)']);
     });
 
@@ -465,7 +469,7 @@ describe('the Queued Actions panel shows what the queue is expected to teach', (
         // attempt, 4,620 an hour; Repeat-∞, but the 500 Star Fruit bound it. Coinify: 30 x 1.2
         // = 36, 19.8 per attempt, 198 over ten.
         expect(xpLines(menu)).toEqual(['XP: 23.10K (4.62K/hr)', 'XP: 198 (1.98K/hr)']);
-        expect(totalText()).toContain('Total XP: 23.30K');
+        expect(figure('Total XP')).toBe('23.30K XP');
         expect(menu.textContent).not.toContain('no xp figure');
     });
 

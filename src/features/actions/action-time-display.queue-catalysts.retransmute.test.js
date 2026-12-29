@@ -203,7 +203,7 @@ describe('retransmuting in the catalyst estimate', () => {
 
         // 57.5% success x 0.35 back = 0.20125 returned: 100 / 0.79875 = 125 attempts x 0.575 = 71.9
         expect(catalystLines(menu)).toEqual(['catalysts: ~72']);
-        expect(footer().textContent).toContain('Catalysts: ~72 Catalyst Of Transmutation needed, you hold 10');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: need ~72, have 10');
         expect(footer().textContent).toContain(NOTE);
     });
 
@@ -218,7 +218,7 @@ describe('retransmuting in the catalyst estimate', () => {
         // Row 1: 100 x 0.575 = 57.5. It returns 100 x 0.575 x 0.5 x 2 = 57.5 Flame Arrows, none held,
         // so row 2 can run 57 attempts x 0.575 = 32.8
         expect(catalystLines(menu)).toEqual(['catalysts: ~58', 'catalysts: ~33']);
-        expect(footer().textContent).toContain('Catalysts: ~91 Catalyst Of Transmutation needed');
+        expect(footer().textContent).toContain('Catalyst Of Transmutation: ~91 of ');
         expect(footer().textContent).toContain(NOTE);
     });
 

@@ -178,6 +178,10 @@ afterEach(() => {
     actionTimeDisplay._lastQueueMenu = null;
 });
 
+/** One figure of the footer's first line, by its full name; '' when the footer does not show it */
+const figure = (name, root = document.querySelector('#mwi-queue-total-time')) =>
+    root?.querySelector(`[data-mwi-queue-figure="${name}"]`)?.textContent ?? '';
+
 describe('queued alchemy rows with an unpriced input', () => {
     test('XP and the coinify Cash line show; Profit stays unknown, never a zero', async () => {
         game.currentActions = [alchemyAction(1, COINIFY, BOTTOMS, 10, 12), alchemyAction(2, DECOMPOSE, QUIVER, 4, 20)];
@@ -207,9 +211,8 @@ describe('queued alchemy rows with an unpriced input', () => {
         expect(rows[1]).toBe('');
 
         // No row was valued, so the footer has no figure to show and says so, never "+0"
-        const total = document.querySelector('#mwi-queue-total-time').textContent;
-        expect(total).toContain('Total profit: -- ⚠');
-        expect(total).not.toMatch(/Total profit: \+0/);
+        expect(figure('Total profit')).toBe('-- ⚠');
+        expect(figure('Total profit')).not.toContain('+0');
         expect(menu.textContent).not.toMatch(/NaN|undefined/);
     });
 });
@@ -251,7 +254,7 @@ describe('a running action on an enhanced item', () => {
         await flush();
 
         // Running: 10 attempts x 10s. Queued: 4 x 10s. 100 + 40 = 140s.
-        expect(document.querySelector('#mwi-queue-total-time').textContent).toContain('Total time: 2m 20s');
+        expect(figure('Total time')).toBe('2m 20s');
     });
 
     test('is not taken for the same item at another level', () => {

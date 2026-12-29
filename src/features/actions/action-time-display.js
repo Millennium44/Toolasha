@@ -310,9 +310,10 @@ const QUEUE_EDIT_MENU_CSS = `
         font-size: 0.9em;
     }
 }
-/* A phone's popup is about 348px: the figures are tightened so time, profit and XP can share line two. Profit, XP and
+/* A phone's popup is about 348px: the figures are tightened so time, profit and XP can share line two. XP and
    catalysts stay whole (the time may still wrap, or a dated clock would be cut off), catalysts sit on line one beside
-   "Use:", and the Profit/Value word goes (the sign and color stay). */
+   "Use:", and the Profit/Value word goes (the sign and color stay). Profit carries its rate, so it may wrap between
+   its figures, never inside one. */
 @media (pointer: coarse) and (max-width: 600px) {
     /* 16px wider than the desktop formula gives a 412px phone: line two needs it */
     .${COMPACT_MENU} {
@@ -344,7 +345,6 @@ const QUEUE_EDIT_MENU_CSS = `
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
         font-size: 10.5px !important;
     }
-    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-profit,
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-xp,
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
         white-space: nowrap;
@@ -352,6 +352,12 @@ const QUEUE_EDIT_MENU_CSS = `
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
         order: 1;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-profit {
+        overflow-wrap: normal;
+    }
+    .${COMPACT_MENU} .mwi-queue-action-profit span {
+        white-space: nowrap;
     }
     .${COMPACT_MENU} .mwi-queue-value-label {
         display: none;
@@ -389,6 +395,75 @@ const QUEUE_EDIT_MENU_CSS = `
  */
 function queueValueLabelHtml(label) {
     return `<span class="mwi-queue-value-label">${label}: </span>`;
+}
+
+/**
+ * The "(rate/hr)" that follows a queue total, signed like the total it was divided from.
+ * @param {number} total - The figure shown
+ * @param {number|null} seconds - The time that figure was earned over
+ * @returns {string} Text with its leading space, or '' without a finite positive duration
+ */
+function queueRateText(total, seconds) {
+    if (!Number.isFinite(total) || !Number.isFinite(seconds) || seconds <= 0) return '';
+    const perHour = (total * 3600) / seconds;
+    return ` (${total < 0 ? '-' : ''}${formatLargeNumber(Math.abs(Math.round(perHour)))}/hr)`;
+}
+
+/**
+ * Draw the queue footer: time, value and XP on one line, catalysts on a smaller one under it. With nothing
+ * but a time, the line keeps its "Total time:" lead. An open catalyst note stays open across a redraw.
+ * @param {HTMLElement} totalDiv - The footer element; its title, if any, is carried onto each figure
+ * @param {Object} parts - What to show
+ * @param {string} parts.timeText - The "Total time: …" line
+ * @param {{name: string, html: string}|null} [parts.value] - Total profit or estimated value
+ * @param {{name: string, html: string}|null} [parts.xp] - Total XP
+ * @param {{html: string, notes: string[]}|null} [parts.catalysts] - The catalyst line
+ * @param {boolean} [parts.noteOpen] - Whether the note was open on the footer this one replaces
+ */
+function renderQueueFooter(totalDiv, { timeText, value = null, xp = null, catalysts = null, noteOpen = false }) {
+    const current = totalDiv.querySelector('[data-mwi-queue-note]');
+    const open = current ? !current.hidden : noteOpen;
+
+    let html = timeText;
+    if (value || xp) {
+        const figures = [{ name: 'Total time', html: timeText.replace(/^Total time: /, '') }, value, xp];
+        html = figures
+            .filter(Boolean)
+            .map(
+                (figure) =>
+                    `<span data-mwi-queue-figure="${figure.name}" style="display: inline-block;">${figure.html}</span>`
+            )
+            .join(' · ');
+    }
+
+    if (catalysts) {
+        const notes = catalysts.notes;
+        const toggle = notes.length
+            ? ` <button type="button" data-mwi-queue-note-toggle aria-expanded="${open}" aria-label="About these figures" ` +
+              'style="background: none; border: none; color: inherit; font: inherit; cursor: help; padding: 0 6px;">ⓘ</button>'
+            : '';
+        const note = notes.length ? `<div data-mwi-queue-note${open ? '' : ' hidden'}>${notes.join('<br>')}</div>` : '';
+        html += `<div style="font-weight: normal; font-size: 0.85em;">${catalysts.html}${toggle}${note}</div>`;
+    }
+
+    totalDiv.innerHTML = html;
+
+    for (const figure of totalDiv.querySelectorAll('[data-mwi-queue-figure]')) {
+        const name = figure.dataset.mwiQueueFigure;
+        figure.title = totalDiv.title ? `${name}. ${totalDiv.title}` : name;
+    }
+    const button = totalDiv.querySelector('[data-mwi-queue-note-toggle]');
+    if (button) {
+        button.title = catalysts.notes.join(' ');
+        button.addEventListener('click', (event) => {
+            // The footer sits inside the game's queue popup: the press is ours alone
+            event.preventDefault();
+            event.stopPropagation();
+            const note = totalDiv.querySelector('[data-mwi-queue-note]');
+            note.hidden = !note.hidden;
+            button.setAttribute('aria-expanded', String(!note.hidden));
+        });
+    }
 }
 
 /**
@@ -1651,6 +1726,11 @@ class ActionTimeDisplay {
         }
         tally.total += total;
         tally.hasAny = true;
+        if (Number.isFinite(combat.seconds) && combat.seconds > 0) {
+            tally.seconds = (tally.seconds || 0) + combat.seconds;
+        } else {
+            tally.untimed = true;
+        }
         // What any row's figure left out or estimated, the total did too
         for (const key of ['unpricedDrops', 'unpricedCosts', 'estimatedCosts']) {
             if (combat.gaps?.[key]?.length) tally[key] = [...(tally[key] || []), ...combat.gaps[key]];
@@ -1912,14 +1992,14 @@ class ActionTimeDisplay {
      * rather than read low.
      *
      * @param {{total: number, hasAny: boolean, incomplete: boolean}} tally - The running XP tally
-     * @returns {string} HTML to append after the total time and total profit lines
+     * @returns {{name: string, html: string}|null} The footer's XP figure, or null when there is none
      */
-    queueXpTotalText(tally) {
-        if (!this.queueXpApplies() || !tally?.hasAny) return '';
+    queueXpTotalPart(tally) {
+        if (!this.queueXpApplies() || !tally?.hasAny) return null;
         const color = config.getSettingValue('color_info', '#60a5fa');
         const incomplete = tally.incomplete ? ' + [?]' : '';
         const amount = formatLargeNumber(Math.round(tally.total));
-        return `<br>Total XP: <span style="color: ${color};">${amount}</span>${incomplete}`;
+        return { name: 'Total XP', html: `<span style="color: ${color};">${amount}</span> XP${incomplete}` };
     }
 
     /**
@@ -5080,32 +5160,30 @@ class ActionTimeDisplay {
     }
 
     /**
-     * The footer's catalyst lines, or '' when no queued row uses a catalyst.
+     * The footer's catalyst line, or null when no queued row uses a catalyst.
      * @param {{byHrid: Object, windowed: boolean}} tally - What the rows need, by catalyst
      * @param {Object} held - Inventory counts by hrid at the start of the pass
-     * @returns {string} HTML to append after the total lines
+     * @returns {{html: string, notes: string[]}|null} Each catalyst's need against what is held, and the notes
+     *   on how the need was counted
      */
-    queueCatalystTotalText(tally, held) {
+    queueCatalystTotalPart(tally, held) {
         const hrids = Object.keys(tally?.byHrid || {}).filter((hrid) => tally.byHrid[hrid] > 0);
-        if (hrids.length === 0) return '';
-        const lines = hrids.map((hrid) => {
+        if (hrids.length === 0) return null;
+        const entries = hrids.map((hrid) => {
             const needed = tally.byHrid[hrid];
             const have = held?.[hrid] || 0;
             const name = dataManager.getItemDetails(hrid)?.name || hrid;
-            const short = have < needed;
-            const style = short ? ` style="color: ${config.COLOR_LOSS};"` : '';
-            return `<br><span${style}>Catalysts: ~${formatLargeNumber(needed)} ${name} needed, you hold ${formatLargeNumber(have)}</span>`;
+            if (have < needed) {
+                return `<span style="color: ${config.COLOR_LOSS};">${name}: need ~${formatLargeNumber(needed)}, have ${formatLargeNumber(have)}</span>`;
+            }
+            return `<span>${name}: ~${formatLargeNumber(needed)} of ${formatLargeNumber(have)}</span>`;
         });
-        const note = tally.windowed
-            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(∞ actions counted over the sim window)</span>'
-            : '';
-        const behind = tally.behindEndless
-            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(counted as if the endless action before it ends)</span>'
-            : '';
-        const retransmuted = tally.retransmuted
-            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(expected, counting retransmuted outputs)</span>'
-            : '';
-        return lines.join('') + note + behind + retransmuted;
+        const notes = [
+            tally.windowed ? '(∞ actions counted over the sim window)' : '',
+            tally.behindEndless ? '(counted as if the endless action before it ends)' : '',
+            tally.retransmuted ? '(expected, counting retransmuted outputs)' : '',
+        ].filter(Boolean);
+        return { html: entries.join(' · '), notes };
     }
 
     /**
@@ -5875,6 +5953,7 @@ class ActionTimeDisplay {
             queueMenu.querySelectorAll(`.${ZONE_SIM_CLASS}`).forEach((el) => el.remove());
             queueMenu.querySelectorAll(`.${QUEUE_SIM_HEADER_CLASS}`).forEach((el) => el.remove());
             const existingTotal = document.querySelector('#mwi-queue-total-time');
+            const noteOpen = existingTotal?.querySelector('[data-mwi-queue-note]')?.hidden === false;
             if (existingTotal) {
                 existingTotal.remove();
             }
@@ -5956,6 +6035,7 @@ class ActionTimeDisplay {
                     let actionTimeSeconds = 0; // Time spent on this action (for profit calculation)
                     let count = 0; // Queued action count for profit calculation
                     let baseActionsNeeded = 0; // Time-consuming actions for time calculation
+                    let wholeSeconds = 0; // As actionTimeSeconds, without taking off the time already spent
 
                     if (isEnhancing) {
                         // Enhancing: use enhancement-specific time calculation, capped at what
@@ -6036,6 +6116,7 @@ class ActionTimeDisplay {
                                 const totalTime = Math.max(0, baseActionsNeeded * actionTime - elapsedInCurrentUnit);
                                 accumulatedTime += totalTime;
                                 actionTimeSeconds = totalTime;
+                                wholeSeconds = baseActionsNeeded * actionTime;
                             }
                         } else {
                             // Could not calculate action time
@@ -6083,6 +6164,7 @@ class ActionTimeDisplay {
                             const totalTime = Math.max(0, baseActionsNeeded * actionTime - elapsedInCurrentUnit);
                             accumulatedTime += totalTime;
                             actionTimeSeconds = totalTime;
+                            wholeSeconds = baseActionsNeeded * actionTime;
                         }
                     }
 
@@ -6124,6 +6206,7 @@ class ActionTimeDisplay {
                         actionsToCalculate.push({
                             ...currentAction,
                             timeSeconds: actionTimeSeconds,
+                            rateSeconds: wholeSeconds,
                             count: count,
                             baseActionsNeeded: baseActionsNeeded,
                         });
@@ -6517,12 +6600,14 @@ class ActionTimeDisplay {
                 totalText = `Total time: ${simMark}${timeReadable(accumulatedTime)}`;
             }
 
-            // Total XP sits under Total profit, and is written here rather than in the async pass
-            // because it needs nothing from the market: a queue with the value line switched off,
-            // or with nothing the market can answer, still shows it.
-            const xpText = this.queueXpTotalText(xpTally) + this.queueCatalystTotalText(catalystTally, heldAtStart);
-
-            totalDiv.innerHTML = totalText + xpText;
+            // Total XP and the catalysts are written here rather than only in the async pass
+            // because they need nothing from the market: a queue with the value line switched off,
+            // or with nothing the market can answer, still shows them.
+            const footerParts = {
+                xp: this.queueXpTotalPart(xpTally),
+                catalysts: this.queueCatalystTotalPart(catalystTally, heldAtStart),
+                noteOpen,
+            };
             if (unmatchedRows > 0) totalDiv.title = this.unmatchedRowsTitle(unmatchedRows);
 
             // Say why the total is marked when a material limit is the reason (or part of it) —
@@ -6533,6 +6618,9 @@ class ActionTimeDisplay {
                     : 'Estimated, not measured: a material limit in this total rests on an expected draw, not a guaranteed count.';
                 totalDiv.title = totalDiv.title ? `${totalDiv.title} ${estimateTitle}` : estimateTitle;
             }
+
+            // After the title, which each figure carries too
+            renderQueueFooter(totalDiv, { timeText: totalText, ...footerParts });
 
             // Insert after queue menu
             queueMenu.insertAdjacentElement('afterend', totalDiv);
@@ -6553,7 +6641,7 @@ class ActionTimeDisplay {
                     totalText,
                     queueMenu,
                     valueTally,
-                    xpText
+                    footerParts
                 );
             }
         } catch (error) {
@@ -6576,8 +6664,8 @@ class ActionTimeDisplay {
      *   rows the market pass cannot answer contribute, and whether any row had no figure to
      *   contribute at all — a fight with no simulated rate, or a row that runs forever with
      *   nothing to bound it
-     * @param {string} [xpText] - The already-built Total XP line, rewritten alongside the value
-     *   line so the footer never loses it when this pass replaces the total's markup
+     * @param {Object} [footerParts] - The XP and catalyst parts of {@link renderQueueFooter}, redrawn
+     *   alongside the value so the footer never loses them when this pass replaces the total's markup
      */
     async calculateAndDisplayTotalProfit(
         totalDiv,
@@ -6585,7 +6673,7 @@ class ActionTimeDisplay {
         baseText,
         queueMenu,
         valueTally = null,
-        xpText = ''
+        footerParts = {}
     ) {
         // Generate unique ID for this calculation to prevent race conditions
         const calculationId = Date.now() + Math.random();
@@ -6596,6 +6684,9 @@ class ActionTimeDisplay {
             let hasProfitData = false;
             let hasIncompleteProfitData = Boolean(valueTally?.incomplete);
             let hasSellTaxExcluded = false;
+            // The total's rate divides by the time of exactly the rows the total counts
+            let profitSeconds = 0;
+            let hasUntimedProfit = false;
 
             // Create all profit calculation promises at once (parallel execution)
             const profitPromises = actionsToCalculate.map(
@@ -6624,6 +6715,9 @@ class ActionTimeDisplay {
                     if (action.isReachable !== false) {
                         totalProfit += actionProfit;
                         hasProfitData = true;
+                        const seconds = action.rateSeconds ?? action.timeSeconds;
+                        if (Number.isFinite(seconds) && seconds > 0) profitSeconds += seconds;
+                        else hasUntimedProfit = true;
                         if (this._sellTaxExcludedRows.has(action)) hasSellTaxExcluded = true;
                     }
                     if (action.divIndex !== undefined) {
@@ -6642,7 +6736,7 @@ class ActionTimeDisplay {
                                 config.getSettingValue('actionQueue_valueMode', 'profit') === 'estimated_value'
                                     ? 'Value'
                                     : 'Profit';
-                            let html = `${queueValueLabelHtml(valueLabel)}<span style="color: ${profitColor};">${profitSign}${formatLargeNumber(Math.abs(Math.round(actionProfit)))}</span>`;
+                            let html = `${queueValueLabelHtml(valueLabel)}<span style="color: ${profitColor};">${profitSign}${formatLargeNumber(Math.abs(Math.round(actionProfit)))}${queueRateText(actionProfit, action.timeSeconds)}</span>`;
                             html += sellTaxMarkerHtml(this._sellTaxExcludedRows.has(action), config.COLOR_WARNING);
                             html += this.buildQueueCoinifyCashLine(action);
                             profitDiv.innerHTML = html;
@@ -6667,6 +6761,8 @@ class ActionTimeDisplay {
             if (valueTally?.hasAny) {
                 totalProfit += valueTally.total;
                 hasProfitData = true;
+                if (valueTally.untimed || !valueTally.seconds) hasUntimedProfit = true;
+                else profitSeconds += valueTally.seconds;
             }
 
             // Update display with value
@@ -6684,15 +6780,21 @@ class ActionTimeDisplay {
                 // As on the rows: a negative total says so in the number, not only in its colour
                 const valueSign = totalProfit >= 0 ? '+' : '-';
                 const valueLabel = isEstimatedValue ? 'Estimated value' : 'Total profit';
+                // Said in the figure itself, so a gross value is never read as profit
+                const valueWord = isEstimatedValue ? ' value' : '';
+                const rate = hasUntimedProfit ? '' : queueRateText(totalProfit, profitSeconds);
                 // A row that could not be valued — a fight with no simulated rate, or one that
                 // runs forever with nothing to bound it — leaves the total short, and says so the
                 // way the time total says it: `+ [?]`, not a quietly smaller number
                 const incomplete = hasIncompleteProfitData ? ' + [?]' : '';
                 const amount = hasProfitData
-                    ? `<span style="color: ${valueColor};">${gapMark(valueTally, { revenue: isEstimatedValue })}${valueSign}${formatLargeNumber(Math.abs(Math.round(totalProfit)))}</span>${incomplete}${sellTaxMarkerHtml(hasSellTaxExcluded, config.COLOR_WARNING)}`
-                    : '<span style="color: #aaa;">-- ⚠</span>';
-                const valueText = `<br>${valueLabel}: ${amount}`;
-                totalDiv.innerHTML = baseText + valueText + xpText;
+                    ? `<span style="color: ${valueColor};">${gapMark(valueTally, { revenue: isEstimatedValue })}${valueSign}${formatLargeNumber(Math.abs(Math.round(totalProfit)))}${valueWord}${rate}</span>${incomplete}${sellTaxMarkerHtml(hasSellTaxExcluded, config.COLOR_WARNING)}`
+                    : `<span style="color: #aaa;">-- ⚠${valueWord}</span>`;
+                renderQueueFooter(totalDiv, {
+                    ...footerParts,
+                    timeText: baseText,
+                    value: { name: valueLabel, html: amount },
+                });
             }
         } catch (error) {
             console.warn('[Action Time Display] Error calculating total profit:', error);
