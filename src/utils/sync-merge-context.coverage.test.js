@@ -969,55 +969,121 @@ describe('who asks for the context', () => {
     });
 });
 
-describe.each(Object.entries(FIXTURES))('%s, handed a context', (label, { store, key, a, b }) => {
-    const options = () => recorded.options.find((candidate) => candidate.label === label);
+describe('every fixture, handed a context', () => {
+    const rows = Object.entries(FIXTURES);
+    const optionsOf = (label) => recorded.options.find((candidate) => candidate.label === label);
+    /** Fixtures whose registration did not ask, counted from the registrations so a skip cannot pass on nothing */
+    const notAsking = () => rows.length - registered().filter((options) => options.wantsContext === true).length;
 
-    test.each(CONTEXTS)('the upload fold with %j keeps the input, with no bad number', (context) => {
-        const { merge } = mergeForKey(store, key);
+    test('the upload fold keeps the input, with no bad number', () => {
+        const failures = [];
+        let checked = 0;
 
-        for (const [first, second] of [
-            [a, b],
-            [b, a],
-        ]) {
-            const result = merge(clone(first), clone(second), context);
-            expect(badNumbers(result)).toEqual([]);
-            expect(keptSomething(result, [first, second])).toBe(true);
+        for (const [label, { store, key, a, b }] of rows) {
+            for (const context of CONTEXTS) {
+                checked += 1;
+                try {
+                    const { merge } = mergeForKey(store, key);
 
-            // What goes to the gist is this as JSON, and the next device folds that
-            const stored = clone(result);
-            const again = merge(stored, clone(stored), context);
-            expect(keptSomething(again, [first, second])).toBe(true);
+                    for (const [first, second] of [
+                        [a, b],
+                        [b, a],
+                    ]) {
+                        const result = merge(clone(first), clone(second), context);
+                        expect(badNumbers(result), 'bad number').toEqual([]);
+                        expect(keptSomething(result, [first, second]), 'kept nothing of the input').toBe(true);
+
+                        // What goes to the gist is this as JSON, and the next device folds that
+                        const stored = clone(result);
+                        const again = merge(stored, clone(stored), context);
+                        expect(keptSomething(again, [first, second]), 'kept nothing on the second fold').toBe(true);
+                    }
+                } catch (error) {
+                    failures.push(`${label} ${JSON.stringify(context)}: ${error.message}`);
+                }
+            }
         }
+
+        expect(failures).toEqual([]);
+        expect(rows.length).toBeGreaterThan(100);
+        expect(checked).toBe(rows.length * CONTEXTS.length);
     });
 
-    test.each(CONTEXTS)('the pull fold with %j keeps the input, with no bad number', (context) => {
-        const { mergeForPull } = mergeForKey(store, key);
+    test('the pull fold keeps the input, with no bad number', () => {
+        const failures = [];
+        let checked = 0;
 
-        const result = mergeForPull(clone(a), clone(b), context);
-        expect(badNumbers(result)).toEqual([]);
-        expect(keptSomething(result, [a, b])).toBe(true);
+        for (const [label, { store, key, a, b }] of rows) {
+            for (const context of CONTEXTS) {
+                checked += 1;
+                try {
+                    const { mergeForPull } = mergeForKey(store, key);
+
+                    const result = mergeForPull(clone(a), clone(b), context);
+                    expect(badNumbers(result), 'bad number').toEqual([]);
+                    expect(keptSomething(result, [a, b]), 'kept nothing of the input').toBe(true);
+                } catch (error) {
+                    failures.push(`${label} ${JSON.stringify(context)}: ${error.message}`);
+                }
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(rows.length).toBeGreaterThan(100);
+        expect(checked).toBe(rows.length * CONTEXTS.length);
     });
 
     test('a merge that did not ask folds the same with a context as without', () => {
-        const { merge, mergeForPull } = mergeForKey(store, key);
-        if (options().wantsContext === true) return;
+        const failures = [];
+        let checked = 0;
 
-        for (const context of CONTEXTS) {
-            expect(merge(clone(a), clone(b), context)).toEqual(merge(clone(a), clone(b)));
-            if (!options().pull) {
-                expect(mergeForPull(clone(a), clone(b), context)).toEqual(mergeForPull(clone(a), clone(b)));
+        for (const [label, { store, key, a, b }] of rows) {
+            try {
+                const { merge, mergeForPull } = mergeForKey(store, key);
+                if (optionsOf(label).wantsContext === true) continue;
+                checked += 1;
+
+                for (const context of CONTEXTS) {
+                    const named = `with ${JSON.stringify(context)}`;
+                    expect(merge(clone(a), clone(b), context), `merge ${named}`).toEqual(merge(clone(a), clone(b)));
+                    if (!optionsOf(label).pull) {
+                        expect(mergeForPull(clone(a), clone(b), context), `pull ${named}`).toEqual(
+                            mergeForPull(clone(a), clone(b))
+                        );
+                    }
+                }
+            } catch (error) {
+                failures.push(`${label}: ${error.message}`);
             }
         }
+
+        expect(failures).toEqual([]);
+        expect(checked).toBeGreaterThan(80);
+        expect(checked).toBe(notAsking());
     });
 
     test('a merge that did not ask receives two arguments and no more', () => {
-        const { merge, mergeForPull } = mergeForKey(store, key);
-        if (options().wantsContext === true) return;
-        recorded.calls.delete(label);
+        const failures = [];
+        let checked = 0;
 
-        merge(clone(a), clone(b), CONTEXTS[0]);
-        if (!options().pull) mergeForPull(clone(a), clone(b), CONTEXTS[2]);
+        for (const [label, { store, key, a, b }] of rows) {
+            try {
+                const { merge, mergeForPull } = mergeForKey(store, key);
+                if (optionsOf(label).wantsContext === true) continue;
+                checked += 1;
+                recorded.calls.delete(label);
 
-        expect(new Set(recorded.calls.get(label))).toEqual(new Set([2]));
+                merge(clone(a), clone(b), CONTEXTS[0]);
+                if (!optionsOf(label).pull) mergeForPull(clone(a), clone(b), CONTEXTS[2]);
+
+                expect(new Set(recorded.calls.get(label)), 'argument counts').toEqual(new Set([2]));
+            } catch (error) {
+                failures.push(`${label}: ${error.message}`);
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(checked).toBeGreaterThan(80);
+        expect(checked).toBe(notAsking());
     });
 });
