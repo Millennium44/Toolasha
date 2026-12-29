@@ -93,7 +93,8 @@ import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { blockHeldKey } from '../../utils/action-press.js';
 import connectionState from '../../core/connection-state.js';
-import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
+import { alchemyBeatsSelling } from './transmute-beats-selling.js';
+import { beatsSellingHourText, measureItem } from './alchemy-hour-bound.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import { serverNow } from '../../core/server-clock.js';
 
@@ -748,12 +749,29 @@ class BulkSellAssistant {
         let text = '';
         try {
             const found = alchemyBeatsSelling(this.current.itemHrid);
-            if (found) text = alchemyBeatsSellingText(found.gainPerHour, found.actionType);
+            if (found) text = beatsSellingHourText(this.current.itemHrid, found);
         } catch (error) {
             console.error('[BulkSellAssistant] Transmute hint failed:', error);
         }
         this._transmuteHintMemo = { key, at: Date.now(), text };
+        if (text) this._measureHinted(this.current.itemHrid, key);
         return text;
+    }
+
+    /**
+     * Look up the volume of the item the hint is about, and redraw the step once it is known.
+     * @param {string} itemHrid
+     * @param {string} key - The step the hint is for
+     */
+    async _measureHinted(itemHrid, key) {
+        try {
+            if (!(await measureItem(itemHrid))) return;
+            if (!this.current || this._stepKey() !== key) return;
+            this._transmuteHintMemo = null;
+            this._render();
+        } catch (error) {
+            console.error('[BulkSellAssistant] Measuring volume failed:', error);
+        }
     }
 
     /** Skip was pressed while the hint was up: remember the item for the end summary, once per name */

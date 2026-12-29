@@ -16,7 +16,7 @@ import dataManager from '../../core/data-manager.js';
 import {
     buysFromProfitData,
     catalystBound,
-    otherCatalysts,
+    catalystRetries,
     SHOP_PRICES_SETTING,
     watchBuys,
 } from '../../utils/alchemy-buys.js';
@@ -1080,7 +1080,8 @@ class AlchemyBestItems {
      */
     async capRowOnOtherCatalysts(entry, first, pass, breathe) {
         let best = first;
-        for (const hrid of otherCatalysts(entry.action, entry.profitData?.winningCatalystHrid || null)) {
+        const used = entry.profitData?.winningCatalystHrid || null;
+        for (const hrid of catalystRetries(first.liquidityLimit, entry.action, used)) {
             const pause = breathe();
             if (pause) await pause;
             const other = this.rowOnCatalyst(entry, hrid, pass);

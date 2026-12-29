@@ -51,6 +51,7 @@ import alchemyProfitDisplay from '../features/alchemy/alchemy-profit-display.js'
 import alchemyBestItems from '../features/alchemy/alchemy-best-items.js';
 import alchemyItemPins from '../features/alchemy/alchemy-item-pins.js';
 import alchemyItemSort from '../features/alchemy/alchemy-item-sort.js';
+import alchemyOpenBest from '../features/alchemy/alchemy-open-best.js';
 import alchemyCatalystMark from '../features/alchemy/alchemy-catalyst-mark.js';
 import alchemyCatalystCheck from '../features/alchemy/alchemy-catalyst-check.js';
 import { describeAlchemyMenus } from '../features/alchemy/alchemy-item-selector.js';
@@ -129,6 +130,7 @@ toolashaRoot.Actions = {
     alchemyBestItems,
     alchemyItemPins,
     alchemyItemSort,
+    alchemyOpenBest,
     alchemyCatalystMark,
     alchemyCatalystCheck,
     transmuteHistoryTracker,
