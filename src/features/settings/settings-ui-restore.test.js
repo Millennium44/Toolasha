@@ -111,6 +111,8 @@ async function pressRestore(json) {
     click.mockRestore();
     Object.defineProperty(input, 'files', { value: [{ text: async () => json }] });
     input.dispatchEvent(new Event('change'));
+    // Most restores end in a message, which a busy machine can take longer than a fixed wait to reach
+    for (let i = 0; i < 60 && !alert.mock?.calls.length; i++) await new Promise((resolve) => setTimeout(resolve, 5));
     await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
