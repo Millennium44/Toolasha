@@ -103,13 +103,27 @@ const climb = (run) => `+${run.startLevel} to +${run.targetLevel}`;
 /** @returns {string} How a run ended and the level reached */
 const endedText = (run) => (run.ended === 'reached' ? `reached +${run.level}` : `${run.ended} at +${run.level}`);
 
-const costText = (run) => formatKMB(run.cost, 1) + (run.unpriced ? '*' : '');
+const costText = (run) => (run.gap > 0 ? '≥' : '') + formatKMB(run.cost, 1) + (run.unpriced ? '*' : '');
 
-/** The line explaining the `*` of {@link costText}, shown only while one is on screen */
-function createUnpricedNote() {
+/**
+ * What the marks of {@link costText} on the runs on screen mean, empty when none has one.
+ * @param {Array<{unpriced: boolean, gap: number}>} runs - The runs on screen
+ * @returns {string}
+ */
+const costMarks = (runs) =>
+    [
+        runs.some((run) => run.unpriced) && '*: an input had no price, so cost leaves it out',
+        runs.some((run) => run.gap > 0) &&
+            '≥: attempts made while no page was connected are in neither the count nor the cost',
+    ]
+        .filter(Boolean)
+        .join('. ');
+
+/** The line explaining the marks of {@link costText}, shown only while one is on screen */
+function createCostNote(runs = []) {
     const note = document.createElement('div');
     note.className = 'mwi-enhancing-history-unpriced';
-    note.textContent = '*: an input had no price, so cost leaves it out';
+    note.textContent = costMarks(runs);
     note.style.cssText = `color: #888; font-size: ${HISTORY_TYPE_SCALE.note}; margin-top: 6px; contain: inline-size;`;
     return note;
 }
@@ -468,23 +482,23 @@ class EnhancingHistoryViewer {
         }).sort((a, b) => this.getItemName(a.inputItemHrid).localeCompare(this.getItemName(b.inputItemHrid)));
         const host = document.createElement('div');
         container.appendChild(host);
-        const unpriced = createUnpricedNote();
-        // Run lines, and so their `*`, are on screen only under an open item
-        const showUnpriced = () => {
-            const shown = groups.some(
-                (group) => this.openItems.has(group.inputItemHrid) && group.runs.some((run) => run.unpriced)
+        const note = createCostNote();
+        // Run lines, and so their marks, are on screen only under an open item
+        const showNote = () => {
+            note.textContent = costMarks(
+                groups.filter((group) => this.openItems.has(group.inputItemHrid)).flatMap((group) => group.runs)
             );
-            unpriced.style.display = shown ? '' : 'none';
+            note.style.display = note.textContent ? '' : 'none';
         };
         renderTotalsSection(host, {
             heading: 'By Item',
             columns: ITEM_COLUMNS,
-            rows: groups.map((group, index) => this.buildItemRow(group, index, showUnpriced)),
+            rows: groups.map((group, index) => this.buildItemRow(group, index, showNote)),
             sort: this.itemSort,
             legendParts: ['Fewer attempts than expected is lucky.'],
         });
-        host.appendChild(unpriced);
-        showUnpriced();
+        host.appendChild(note);
+        showNote();
     }
 
     /** One item's line, with the row of its runs hung under it */
@@ -650,7 +664,7 @@ class EnhancingHistoryViewer {
         page.forEach((run, index) => tbody.appendChild(this.buildRunRow(run, index)));
         table.append(thead, tbody);
         container.appendChild(table);
-        if (page.some((run) => run.unpriced)) container.appendChild(createUnpricedNote());
+        if (costMarks(page)) container.appendChild(createCostNote(page));
     }
 
     buildRunHeader({ key, label, sortable, filterable }) {

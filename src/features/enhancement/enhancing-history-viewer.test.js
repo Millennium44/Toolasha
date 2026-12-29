@@ -265,6 +265,16 @@ describe('the window', () => {
         expect(text()).toContain('Showing all 2 runs');
     });
 
+    test('a run with attempts missed in a gap has its cost as a floor in both views, and says why', () => {
+        addRun({}).gapAttempts = 3;
+        open();
+        itemRows()[0].click();
+        expect(q('.mwi-enhancing-history-run').textContent).toMatch(/≥\d/);
+        expect(text()).toContain('≥: attempts made while no page was connected');
+        view('runs');
+        expect(text()).toMatch(/≥\d[^≥]*≥: attempts made/);
+    });
+
     test('split runs offer the merge in the tracker', () => {
         const first = addRun({ target: 5, to: 2 });
         const second = addRun({ from: 2, target: 5 });
