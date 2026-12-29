@@ -169,7 +169,8 @@ export function sumHours(entries) {
  * @param {Object} group - Totals group: `net`, `revenueUnpriced`, `inputUnpriced`, `todaysPriceSessions`,
  *   `catalystTodaysPriceSessions`, `impossible`
  * @param {{hours: number, estimated: boolean, unknown: boolean}} hours - Summed session hours
- * @returns {{text: string, title: string|undefined}}
+ * @returns {{text: string, title: string|undefined, value?: number|null}} `value` is the figure behind the text,
+ *   absent where there is none
  */
 export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (group.impossible) {
@@ -204,7 +205,13 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if ((group.catalystEstimatedSessions || 0) > 0) notes.push('◇ A catalyst was estimated, not measured.');
     if (group.revenueUnpriced) notes.push('Includes an unpriced output — this figure is incomplete, not confirmed.');
     if (group.revenueShopValued) notes.push('Includes an output valued at its best Labyrinth Shop conversion.');
-    return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' ') };
+    const missing =
+        group.revenueUnpriced ||
+        group.inputUnpriced ||
+        group.catalystUnpricedSessions > 0 ||
+        group.catalystUnrecordedSessions > 0;
+    const value = net === 0 && missing ? null : net / hours.hours;
+    return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' '), value };
 }
 
 /**

@@ -36,6 +36,8 @@ import {
     breakEvenBound,
     createItemCell,
     createTotalsCell,
+    createTotalsSort,
+    totalsFigure,
     groupSessionsByInputItem,
     renderTotalsSection,
     totalsRowStyle,
@@ -186,6 +188,8 @@ class CoinifyHistoryViewer {
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
         this.loadGeneration = 0;
+        /** How the totals table is sorted; kept while the window is open, never saved */
+        this.totalsSort = createTotalsSort();
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -245,6 +249,7 @@ class CoinifyHistoryViewer {
         forgetIncludePreFix('coinify');
         this.sessions = [];
         this.filteredSessions = [];
+        this.totalsSort = createTotalsSort();
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -895,6 +900,7 @@ class CoinifyHistoryViewer {
             heading: 'Totals by Input Item',
             columns: COINIFY_TOTALS_COLUMNS,
             rows,
+            sort: this.totalsSort,
             legendParts: [...COINIFY_TOTALS_LEGEND, preFixLegend('coinify')],
             controls: createPreFixToggle({
                 sessions: this.filteredSessions,
@@ -932,22 +938,28 @@ class CoinifyHistoryViewer {
         const nameSpan = document.createElement('span');
         nameSpan.textContent = this.getItemName(group.inputItemHrid);
         itemLine.appendChild(nameSpan);
+        itemCell.totalsSort = this.getItemName(group.inputItemHrid);
         row.appendChild(itemCell);
 
-        row.appendChild(createTotalsCell(String(group.sessionCount)));
-        row.appendChild(createTotalsCell(String(group.attempts)));
-        row.appendChild(createTotalsCell(String(group.netConsumed)));
+        row.appendChild(createTotalsCell(String(group.sessionCount), { sort: group.sessionCount }));
+        row.appendChild(createTotalsCell(String(group.attempts), { sort: group.attempts }));
+        row.appendChild(createTotalsCell(String(group.netConsumed), { sort: group.netConsumed }));
 
         const successPct = group.successRate !== null ? `${(group.successRate * 100).toFixed(1)}%` : '—';
-        row.appendChild(createTotalsCell(`${group.successes} (${successPct})`));
+        row.appendChild(
+            createTotalsCell(`${group.successes} (${successPct})`, {
+                sort: group.successRate === null ? null : [group.successRate, group.successes],
+            })
+        );
 
-        row.appendChild(createTotalsCell(formatKMB(group.revenue, 1)));
+        row.appendChild(createTotalsCell(formatKMB(group.revenue, 1), { sort: group.revenue }));
         row.appendChild(
             createTotalsCell(
                 formatKMB(group.inputCost, 1) +
                     (group.inputUnpriced ? '*' : '') +
                     (group.todaysPriceSessions > 0 ? TODAYS_PRICE_MARK : ''),
                 {
+                    sort: totalsFigure(group.inputCost, group.inputUnpriced),
                     title: joinTitles(
                         group.inputUnpriced
                             ? 'At least one session in this group has an unpriced input — this total is incomplete, not fully costed.'
@@ -959,10 +971,19 @@ class CoinifyHistoryViewer {
         );
 
         const [catalystText, catalystTitle] = formatCoinifyCatalystTotal(group);
-        row.appendChild(createTotalsCell(catalystText, { title: catalystTitle }));
+        row.appendChild(
+            createTotalsCell(catalystText, {
+                title: catalystTitle,
+                sort: totalsFigure(
+                    group.catalystCost,
+                    group.catalystUnpricedSessions > 0 || group.catalystUnrecordedSessions > 0
+                ),
+            })
+        );
 
         row.appendChild(
             createTotalsCell(formatKMB(group.net, 1), {
+                sort: group.net,
                 color: group.net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
                 bold: true,
             })
@@ -973,13 +994,16 @@ class CoinifyHistoryViewer {
                 group.breakEvenInputValue !== null && !bound.noBound
                     ? bound.prefix + formatKMB(group.breakEvenInputValue, 1)
                     : '—',
-                { title: bound.title }
+                {
+                    title: bound.title,
+                    sort: bound.noBound ? null : group.breakEvenInputValue,
+                }
             )
         );
 
         const hours = sumHours([this.hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours);
-        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
 
         return row;
     }
@@ -1024,6 +1048,7 @@ class CoinifyHistoryViewer {
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
 
         const itemCell = document.createElement('td');
         itemCell.textContent = 'All items';

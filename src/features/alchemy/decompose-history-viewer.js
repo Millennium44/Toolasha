@@ -38,6 +38,8 @@ import {
     breakEvenBound,
     createItemCell,
     createTotalsCell,
+    createTotalsSort,
+    totalsFigure,
     groupSessionsByInputItem,
     poolEquivalentGroups,
     renderTotalsSection,
@@ -212,6 +214,8 @@ class DecomposeHistoryViewer {
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
         this.loadGeneration = 0;
+        /** How the totals table is sorted; kept while the window is open, never saved */
+        this.totalsSort = createTotalsSort();
         this.currentPage = 1;
         this.rowsPerPage = 50;
         this.showAll = false;
@@ -272,6 +276,7 @@ class DecomposeHistoryViewer {
         forgetIncludePreFix('decompose');
         this.sessions = [];
         this.filteredSessions = [];
+        this.totalsSort = createTotalsSort();
         // The filter popup and its document click listener live outside the modal
         this.closeActiveFilterPopup();
         if (this.modal) {
@@ -1182,6 +1187,7 @@ class DecomposeHistoryViewer {
             heading: 'Totals by Input Item',
             columns: DECOMPOSE_TOTALS_COLUMNS,
             rows,
+            sort: this.totalsSort,
             legendParts: [...DECOMPOSE_TOTALS_LEGEND, preFixLegend('decompose')],
             controls: createPreFixToggle({
                 sessions: this.filteredSessions,
@@ -1229,19 +1235,26 @@ class DecomposeHistoryViewer {
             itemCell.title = this.pooledMembershipTitle(group);
         }
         itemLine.appendChild(nameSpan);
+        itemCell.totalsSort = this.getItemName(group.pooled ? group.memberHrids[0] : group.inputItemHrid);
+        if (group.pooled) row.totalsKind = 'pooled';
         row.appendChild(itemCell);
 
-        row.appendChild(createTotalsCell(String(group.sessionCount)));
-        row.appendChild(createTotalsCell(String(group.attempts)));
-        row.appendChild(createTotalsCell(String(group.netConsumed)));
+        row.appendChild(createTotalsCell(String(group.sessionCount), { sort: group.sessionCount }));
+        row.appendChild(createTotalsCell(String(group.attempts), { sort: group.attempts }));
+        row.appendChild(createTotalsCell(String(group.netConsumed), { sort: group.netConsumed }));
 
         const successPct = group.successRate !== null ? `${(group.successRate * 100).toFixed(1)}%` : '—';
-        row.appendChild(createTotalsCell(`${group.successes} (${successPct})`));
+        row.appendChild(
+            createTotalsCell(`${group.successes} (${successPct})`, {
+                sort: group.successRate === null ? null : [group.successRate, group.successes],
+            })
+        );
 
         row.appendChild(
             createTotalsCell(
                 formatKMB(group.revenue, 1) + (group.revenueUnpriced ? '¶' : '') + (group.revenueShopValued ? '§' : ''),
                 {
+                    sort: totalsFigure(group.revenue, group.revenueUnpriced),
                     title:
                         [
                             group.revenueUnpriced
@@ -1262,6 +1275,7 @@ class DecomposeHistoryViewer {
                     (group.inputUnpriced ? '*' : '') +
                     (group.todaysPriceSessions > 0 ? TODAYS_PRICE_MARK : ''),
                 {
+                    sort: totalsFigure(group.inputCost, group.inputUnpriced),
                     title: joinTitles(
                         group.inputUnpriced
                             ? 'At least one session in this group has an unpriced input — this total is incomplete, not fully costed.'
@@ -1273,9 +1287,17 @@ class DecomposeHistoryViewer {
         );
 
         const [catalystText, catalystTitle] = formatDecomposeCatalystTotal(group);
-        row.appendChild(createTotalsCell(catalystText, { title: catalystTitle }));
+        row.appendChild(
+            createTotalsCell(catalystText, {
+                title: catalystTitle,
+                sort: totalsFigure(
+                    group.catalystCost,
+                    group.catalystUnpricedSessions > 0 || group.catalystUnrecordedSessions > 0
+                ),
+            })
+        );
 
-        row.appendChild(createTotalsCell(formatKMB(group.coinCost, 1)));
+        row.appendChild(createTotalsCell(formatKMB(group.coinCost, 1), { sort: group.coinCost }));
         // Net and Break-even both derive from revenue, so an unpriced output
         // poisons them the same way it poisons revenue itself — carrying the
         // ¶ mark through here is what keeps a genuinely bad Net (a real loss)
@@ -1285,6 +1307,7 @@ class DecomposeHistoryViewer {
             createTotalsCell(
                 formatKMB(group.net, 1) + (group.revenueUnpriced ? '¶' : '') + (group.revenueShopValued ? '§' : ''),
                 {
+                    sort: totalsFigure(group.net, group.revenueUnpriced),
                     color: group.net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
                     bold: true,
                     title: group.revenueUnpriced
@@ -1304,6 +1327,10 @@ class DecomposeHistoryViewer {
                     (group.revenueUnpriced ? '¶' : '') +
                     (group.revenueShopValued ? '§' : ''),
                 {
+                    sort:
+                        bound.noBound || group.breakEvenInputValue === null
+                            ? null
+                            : totalsFigure(group.breakEvenInputValue, group.revenueUnpriced),
                     title:
                         [
                             bound.title,
@@ -1321,7 +1348,7 @@ class DecomposeHistoryViewer {
             ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
             : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours, { shopMark: '§' });
-        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
 
         return row;
     }
@@ -1391,6 +1418,7 @@ class DecomposeHistoryViewer {
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
 
         const itemCell = document.createElement('td');
         itemCell.textContent = 'All items';
