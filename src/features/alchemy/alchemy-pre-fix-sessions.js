@@ -100,15 +100,19 @@ export function forgetIncludePreFix(kind) {
 }
 
 /**
- * Read one window's remembered toggle state; true when never set or unreadable.
+ * Read one window's remembered toggle state; true when never set or unreadable. A read that failed is not remembered,
+ * so the next open asks again.
  * @param {string} kind - The window
  * @returns {Promise<boolean>}
  */
 export async function loadIncludePreFix(kind) {
     try {
-        const include = (await storage.get(storageKey(kind), 'settings', true)) !== false;
-        knownToggles.set(kind, include);
-        return include;
+        const read = await storage.tryGet(storageKey(kind), 'settings');
+        if (!read) return true;
+        const include = !(read.found && read.value === false);
+        // Pressed while the read was on its way: the press is the newer answer
+        if (!knownToggles.has(kind)) knownToggles.set(kind, include);
+        return knownToggles.get(kind);
     } catch (error) {
         console.error('[AlchemyPreFixSessions] Failed to read toggle state:', error);
         return true;

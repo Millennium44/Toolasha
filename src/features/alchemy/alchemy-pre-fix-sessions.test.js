@@ -12,11 +12,18 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const INPUT_HRID = '/items/gem';
 const OUTPUT_HRID = '/items/dust';
 
-const mocks = vi.hoisted(() => ({ stored: new Map() }));
+const mocks = vi.hoisted(() => ({ stored: new Map(), unreadable: false }));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => (mocks.stored.has(key) ? mocks.stored.get(key) : fallback),
+        // As storage answers: null when the read could not be made
+        tryGet: async (key) => {
+            if (mocks.unreadable) return null;
+            return mocks.stored.has(key)
+                ? { found: true, value: mocks.stored.get(key) }
+                : { found: false, value: null };
+        },
         set: async (key, value) => {
             mocks.stored.set(key, value);
             return true;
@@ -80,7 +87,8 @@ vi.mock('../../core/data-manager.js', () => ({
 const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
 const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
-const { PRE_FIX_MARKER } = await import('./alchemy-pre-fix-sessions.js');
+const { PRE_FIX_MARKER, forgetIncludePreFix, knownIncludePreFix, loadIncludePreFix, saveIncludePreFix } =
+    await import('./alchemy-pre-fix-sessions.js');
 
 /**
  * @param {string} id
@@ -155,6 +163,42 @@ afterEach(() => {
         viewer.modal?.remove();
         viewer.modal = null;
     }
+});
+
+describe('the remembered choice', () => {
+    const KEY = 'alchemyHistory_includePreFix_coinify';
+    beforeEach(() => {
+        forgetIncludePreFix('coinify');
+        mocks.unreadable = false;
+    });
+    afterEach(() => {
+        forgetIncludePreFix('coinify');
+        mocks.stored.delete(KEY);
+        mocks.unreadable = false;
+    });
+
+    test('a read that failed is not remembered: the next one finds the saved choice', async () => {
+        mocks.stored.set(KEY, false);
+        mocks.unreadable = true;
+        expect(await loadIncludePreFix('coinify')).toBe(true);
+        expect(knownIncludePreFix('coinify')).toBeUndefined();
+        mocks.unreadable = false;
+        expect(await loadIncludePreFix('coinify')).toBe(false);
+        expect(knownIncludePreFix('coinify')).toBe(false);
+    });
+
+    test('a press while the read is on its way wins over it', async () => {
+        mocks.stored.set(KEY, true);
+        const reading = loadIncludePreFix('coinify');
+        await saveIncludePreFix('coinify', false);
+        expect(await reading).toBe(false);
+        expect(knownIncludePreFix('coinify')).toBe(false);
+    });
+
+    test('never set: included, and remembered', async () => {
+        expect(await loadIncludePreFix('coinify')).toBe(true);
+        expect(knownIncludePreFix('coinify')).toBe(true);
+    });
 });
 
 describe.each(VIEWERS)('%s history: sessions recorded before the tracker fix', (kind, viewer) => {
