@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy rankings put real buyers first
+
+If you sell by listing, Best Items, Alchemy Lookup, Queue alchemy, tabs sorted by alchemy profit and Alchemize now put profits real buyers would pay first. One that rests on an asking price nobody pays goes last, in gray, with what buyers pay, and is only picked for you when it still earns more sold straight to them. The Alchemy panel says the same beside its figure.
+
 ### Alchemize opens the best tab
 
 Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
