@@ -97,6 +97,8 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
 vi.mock('./expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    // Sales go into buy offers in this suite
+    getPricingMode: (_context, side) => (side === 'buy' ? 'ask' : 'bid'),
     getItemPriceInfo: (hrid, options) => {
         const entry = world.prices[hrid];
         const base = entry?.[options?.side === 'buy' ? 'ask' : 'bid'];

@@ -10,6 +10,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
 
+### Orange and teal dots need real buyers
+
+If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
+
+### The loot log shows profit per hour
+
+Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts.
+
 ### Sort a tab by alchemy profit
 
 A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.

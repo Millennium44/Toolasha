@@ -66,6 +66,11 @@ vi.mock('./loot-log-history.js', () => ({
         _save: vi.fn(),
     },
 }));
+vi.mock('../enhancement/untradable-cape-value.js', () => ({ getUntradableCapeValue: () => null }));
+vi.mock('../../utils/refined-item-cost.js', () => ({
+    priceInputWithRefinementFallback: () => ({ price: 0, basis: null, unpriced: true }),
+}));
+vi.mock('../../utils/untradable-cape.js', () => ({ isUntradableCape: () => false }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getEnhancementMaterialPrice: () => 0,
     getCheapestProtectionPrice: () => ({ price: 0 }),

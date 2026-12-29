@@ -94,6 +94,11 @@ const enhancing = vi.hoisted(() => ({
     protection: vi.fn(() => ({ price: 0 })),
     calculateEnhancement: null,
 }));
+vi.mock('../enhancement/untradable-cape-value.js', () => ({ getUntradableCapeValue: () => null }));
+vi.mock('../../utils/refined-item-cost.js', () => ({
+    priceInputWithRefinementFallback: () => ({ price: 0, basis: null, unpriced: true }),
+}));
+vi.mock('../../utils/untradable-cape.js', () => ({ isUntradableCape: () => false }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getEnhancementMaterialPrice: (...args) => enhancing.material(...args),
     getCheapestProtectionPrice: (...args) => enhancing.protection(...args),
@@ -1541,7 +1546,7 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
         const third = document.createElement('div');
         stats.injectTimeAndDailyOutput(third, log);
         expect(third.querySelector('.mwi-loot-log-day-value').textContent).toContain('Daily Output: ≥ 0/0');
-        expect(third.querySelector('.mwi-loot-log-day-profit').textContent).toContain('Daily Profit: ≥ 0/0');
+        expect(third.querySelector('.mwi-loot-log-hour-profit').textContent).toContain('Hourly Profit: ≥ 0/0');
 
         const details = stats.buildItemBreakdown(log.drops);
         expect(details.textContent).toContain('≥ 0/0');
