@@ -455,6 +455,7 @@ export function computeUseIt(itemHrid, deps) {
                         sell(sold.itemHrid, units, units * (sold.sellValue ?? 0));
                     }
                     for (const extra of book?.extraCatalysts ?? []) {
+                        // One catalyst can be listed twice: the copy's own attempt and the later ones
                         extras.set(extra.itemHrid, (extras.get(extra.itemHrid) ?? 0) + line.qty * extra.units);
                     }
                 } else if (line.role === 'output' && !line.kept && !line.ignored) {

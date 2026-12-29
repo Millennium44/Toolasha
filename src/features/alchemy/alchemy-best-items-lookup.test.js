@@ -477,6 +477,19 @@ describe('the Lookup tab', () => {
             expect(panelText()).not.toContain('could not be drawn');
         });
 
+        test('picking an item asks no volume for a folded-away source until its toggle is opened', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            fakes.asked = [];
+            openLookup();
+            await pick('Provoke');
+            expect(fakes.asked).toContain(BOOK);
+            expect(fakes.asked).not.toContain(BOOK_B);
+            q('[data-mwi-lookup-worse-toggle]').click();
+            await settle();
+            expect(fakes.asked).toContain(BOOK_B);
+            fakes.asked = undefined;
+        });
+
         test('with an unpriced side output, "buy it" is not declared and that row is not folded as worse', async () => {
             // Elusiveness drops the unpriced Mystery: its saving is only a lower bound
             fakes.prices[BOOK].ask = 5000;

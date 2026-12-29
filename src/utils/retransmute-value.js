@@ -634,7 +634,18 @@ export function retransmuteBookValue(hrid, result, options = {}) {
         figure = {
             sell: node.sell,
             sells: flow.sells,
-            extraCatalysts: flow.extraCatalysts,
+            // The attempt on this copy itself, then those on what it makes
+            extraCatalysts: [
+                ...(node.terms.catalystHrid && node.terms.catalystUnitsPerAttempt > 0
+                    ? [
+                          {
+                              itemHrid: node.terms.catalystHrid,
+                              units: node.terms.catalystUnitsPerAttempt / (bulkMultiplier || 1),
+                          },
+                      ]
+                    : []),
+                ...flow.extraCatalysts,
+            ],
             retransmute: successRate * returned - cost,
             value: node.value,
             hours: (actionsPerHour > 0 ? 1 / actionsPerHour / (bulkMultiplier || 1) : 0) + flow.extraHours,

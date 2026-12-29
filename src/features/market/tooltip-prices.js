@@ -3248,13 +3248,28 @@ class TooltipPrices {
                     .filter((best) => best.instead)
                     .map((best) => [best.pick, catalystNote(best.pick.winningCatalystHrid || null, best.instead)])
             );
-            const toBuyers = picks.some((best) => best.instead)
-                ? this.buildBuyersFigures(
-                      picks.map((best) => best.pick),
-                      alchemyProfits?.transmute ?? null,
-                      retransmute
-                  )
-                : buyers;
+            // The Retransmute line's own catalyst may run short where the Transmute row's does not
+            const retried = retransmute
+                ? boundOnCatalysts({
+                      actionType: 'transmute',
+                      first: retransmute,
+                      catalystOf: (figure) => figure.plain.winningCatalystHrid || null,
+                      on: (catalystHrid) =>
+                          this.buildRetransmuteTooltipFigure(
+                              this.alchemyResultOnCatalyst(itemHrid, enhancementLevel, 'transmute', catalystHrid, false)
+                          ),
+                      boundOf: (figure) => boundResultHour(figure.plain, { plan: figure.plan }),
+                  })
+                : null;
+            const looped = retried?.pick ?? null;
+            const toBuyers =
+                retried?.instead || picks.some((best) => best.instead)
+                    ? this.buildBuyersFigures(
+                          picks.map((best) => best.pick),
+                          alchemyProfits?.transmute ?? null,
+                          looped
+                      )
+                    : buyers;
             const rare = (p) => Number(Boolean(bounds.get(p).supply?.rare));
             // Ranked by what can be had: a rarely sold row never leads
             const rows = picks
@@ -3349,10 +3364,7 @@ class TooltipPrices {
                     html += `<div style="opacity: 0.7; font-size: 0.9em; margin-left: 10px;" title="${escapeAttribute(estimate.title)}">${escapeAttribute(estimate.text)}</div>`;
                 }
 
-                const again =
-                    retransmute && profit.actionType === 'transmute'
-                        ? boundResultHour(retransmute.plain, { plan: retransmute.plan })
-                        : null;
+                const again = looped && profit.actionType === 'transmute' ? retried.bound : null;
                 // Two rows printing the same hourly figure say nothing the first does not
                 const sameText = again && hourText(again) === hourText(bound);
                 // Retransmuting that the market leaves no better than selling every output is not offered
@@ -3361,14 +3373,15 @@ class TooltipPrices {
                     again &&
                     (again.supply || bound.supply) &&
                     (again.perHour ?? -Infinity) <=
-                        ((notes.has(profit) ? bound : boundResultHour(retransmute.plain)).perHour ?? -Infinity);
+                        ((notes.has(profit) || retried.instead ? bound : boundResultHour(looped.plain)).perHour ??
+                            -Infinity);
                 if (again && !sameText && !beaten) {
-                    const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
-                    const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
+                    const color = looped.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
+                    const perActionColor = looped.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
                     // The mark follows the equipped result's own missing prices (an unpriced tea the optimized row drops
                     // still counts here), or a chain book with no real order (a floor)
-                    const plainOutput = (retransmute.plain.unpricedOutputs?.length ?? 0) > 0;
-                    const plainTea = Boolean(retransmute.plain.hasMissingPrices);
+                    const plainOutput = (looped.plain.unpricedOutputs?.length ?? 0) > 0;
+                    const plainTea = Boolean(looped.plain.hasMissingPrices);
                     const [mark, warning] =
                         plainOutput && plainTea
                             ? ['~ ', 'An output and a tea have no market price, so this is rough.']
@@ -3376,12 +3389,15 @@ class TooltipPrices {
                               ? ['≤ ', 'A tea has no market price, so its cost is left out: a ceiling.']
                               : plainOutput
                                 ? ['≥ ', 'An output has no market price, so this is a floor.']
-                                : retransmute.partial
+                                : looped.partial
                                   ? ['≥ ', 'Some outputs have no market price, so this is rough or a floor.']
                                   : ['', ''];
-                    const title = [retransmute.title, warning, supplyTitle(again)].filter(Boolean).join('\n');
+                    const swapped = retried.instead
+                        ? catalystNote(looped.plain.winningCatalystHrid || null, retried.instead)
+                        : '';
+                    const title = [looped.title, warning, supplyTitle(again), swapped].filter(Boolean).join('\n');
                     html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${hourText(again, mark)}`;
-                    html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
+                    html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(looped.perAction)}/action)</span>`;
                     html += buyersBounded(toBuyers.retransmute, again);
                     html += '</div>';
                 }

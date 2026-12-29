@@ -68,6 +68,7 @@ export function notKnownYet(supply = null) {
  */
 export function boundAlchemyHour({
     perHourAt,
+    grossAt = perHourAt,
     itemHrid,
     level = 0,
     used = 0,
@@ -91,7 +92,7 @@ export function boundAlchemyHour({
     const marked = (answer) => (unknown ? notKnownYet(answer) : answer);
     const pace = supply?.pace ?? 1;
     // Nothing to bound in a loss. A figure that is one only at full speed (copies bought beyond your own) still is
-    if (!(full > 0) && !((supply || unknown) && perHourAt(pace) > 0)) return { perHour: full, supply: null };
+    if (!(full > 0) && !(grossAt(pace) > 0)) return { perHour: full, supply: null };
     if (supply?.rare) return { perHour: null, supply };
     const paced = perHourAt(pace);
     const atPace = (entry) => ({
@@ -102,11 +103,11 @@ export function boundAlchemyHour({
     });
     // The cap is asked about the gross figure: what a bought copy costs extra is not proportional to the pace (stock
     // gives the first copies), so it is worked out again at the final one
-    const gross = full * pace;
+    const gross = grossAt(pace);
     const capped = capProfitRateCached({ goldPerHour: gross, sells: sells.map(atPace), buys: buys.map(atPace) });
     // An output, catalyst or tea with no measured volume bounds nothing, and the figure says so
     unknown ||= (capped.unmeasured ?? []).some((entry) => volumeUnknown(entry.itemHrid, entry.enhancementLevel || 0));
-    if (!capped.capped) return { perHour: paced, supply: marked(supply) };
+    if (!capped.capped) return { perHour: paced, supply: full > 0 || paced > 0 ? marked(supply) : null };
     const { kind, note, detail } = capped.limit;
     // A rest bought at the shop can leave the run at full pace
     const throttle = capped.limit.throttle ?? 1;
@@ -270,6 +271,8 @@ export function boundHeldHour({ full, premium = 0, copies, held, ...figure }) {
     const bound = boundAlchemyHour({
         ...figure,
         held: stock,
+        // The market holds the run; what a bought copy costs extra does not, and comes off at whatever pace is left
+        grossAt: (pace) => full * pace,
         perHourAt: (pace) => full * pace - charged * boughtAt(pace),
     });
     return { ...bound, buysCopies: charged > 0 && boughtAt(bound.supply?.pace ?? 1) > 0 };

@@ -713,6 +713,20 @@ describe('the self-use lines per hour', () => {
     });
 });
 
+// The fetching cap reads volumes through this, which otherwise calls the module's own lookup
+const lookupSellThrottle = () => {
+    window.Toolasha.Actions.marketLiquidity.sellThrottle = async (sells, raw, pace) =>
+        marketLiquidity.boundPace(
+            raw,
+            sells.map((sold) => {
+                const volume = volumeOf(sold.itemHrid, sold.enhancementLevel);
+                const allowed = volume ? marketLiquidity.absorbablePerHour(volume) : Infinity;
+                return { sold, volume, share: Math.min(1, allowed / sold.unitsPerHour) };
+            }),
+            pace
+        );
+};
+
 const PRIME = '/items/prime_catalyst';
 const CATALYST = '/items/catalyst_of_transmutation';
 const BUSY = 10_000_000;
@@ -797,6 +811,32 @@ describe('the self-use line and "Your choices" on a thin catalyst', () => {
         );
         expect(row.textContent).toContain(`${formatKMB(choices.netPerHour)}/hr`);
         expect(row.title).toContain('too little');
+    });
+});
+
+describe('held copies on a run a thin output slows', () => {
+    beforeEach(() => {
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(
+            async () => new Set(Object.keys(state.game.itemDetailMap))
+        );
+    });
+
+    test('are used first at the slow pace: the self-use line and "Your choices" charge no bought copy', async () => {
+        allBusy();
+        state.books[CRATE] = { ask: 1000, bid: 900 };
+        volumes[CRATE] = BUSY;
+        volumes[GEM] = 240;
+        state.settings.profitCalc_pricingMode = 'conservative';
+        state.settings.itemTooltip_selfUseAlchemy = true;
+        state.inventory = [stack(EYE, 240)];
+        const choices = lookupTransmute(() => 240).choices;
+        expect(choices.supply.label).toBe('vol-capped');
+        expect(choices.buysCopies).toBeUndefined();
+        expect(choices.netPerHour).toBeCloseTo(choices.netPerAction * choices.actionsPerHour * choices.supply.pace, 4);
+        const el = tooltip();
+        await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
+        const row = rowsIn(el).find((text) => text.includes('Transmute held item'));
+        expect(row).toContain(`${formatKMB(choices.netPerHour)}/hr (vol-capped)`);
     });
 });
 
@@ -1003,6 +1043,10 @@ async function surfaces() {
 describe('every surface reads the same hour', () => {
     const scenarios = {
         'a busy item': () => {},
+        'a wide spread, bought copies worth less than held': () => {
+            state.settings.profitCalc_pricingMode = 'optimistic';
+            state.books[EYE] = { ask: 1500, bid: 900 };
+        },
         'a failing volume server': () => {
             volumes = {};
             window.Toolasha.Actions.marketLiquidity.dailyVolume.mockImplementation(async () => {
@@ -1029,19 +1073,10 @@ describe('every surface reads the same hour', () => {
             state.books[CRATE] = { ask: 1000, bid: 900 };
             volumes[CRATE] = BUSY;
             state.settings.actionPanel_craftingPlanGoldPerHour = 1000;
-            // The fetching cap reads volumes through this, which otherwise calls the module's own lookup
-            window.Toolasha.Actions.marketLiquidity.sellThrottle = async (sells, raw, pace) =>
-                marketLiquidity.boundPace(
-                    raw,
-                    sells.map((sold) => {
-                        const volume = volumeOf(sold.itemHrid, sold.enhancementLevel);
-                        const allowed = volume ? marketLiquidity.absorbablePerHour(volume) : Infinity;
-                        return { sold, volume, share: Math.min(1, allowed / sold.unitsPerHour) };
-                    }),
-                    pace
-                );
+            lookupSellThrottle();
             arrange();
             const found = await surfaces();
+            process.stdout.write(`CMP ${name}: ${JSON.stringify({ ...found, text: undefined })}\n`);
             if (name === 'price history off') {
                 // Nothing on screen asks for a volume: Best Items' own fetch is answered without a request
                 window.Toolasha.Actions.marketLiquidity.dailyVolume.mockClear();
@@ -1073,6 +1108,23 @@ describe('the bought-copy charge at the pace the run ends at', () => {
         });
         expect(bound.perHour).toBeCloseTo(1000, 6);
         expect(bound.buysCopies).toBe(false);
+    });
+
+    test('is found even where full speed would be a loss', () => {
+        state.game.itemDetailMap[PRIME] = { name: 'Prime Catalyst', isTradable: true };
+        volumes = { [PRIME]: 960 };
+        const bound = boundHeldHour({
+            full: 10_000,
+            premium: 150,
+            copies: 100,
+            held: 240,
+            itemHrid: EYE,
+            used: 100,
+            buys: [{ itemHrid: PRIME, unitsPerHour: 100, held: 0 }],
+            supplyOf: null,
+        });
+        expect(bound.perHour).toBeCloseTo(1000, 6);
+        expect(bound.supply.label).toBe('buy-capped');
     });
 });
 
@@ -1119,9 +1171,32 @@ describe('an output retransmuted, in the Lookup and on the tooltip', () => {
         expect(choicesOf('auto').netPerHour).toBeCloseTo(sold, 4);
     });
 
+    test('a thin catalyst holds the retransmuting attempts too, in the Lookup as on the tooltip', async () => {
+        lookupSellThrottle();
+        addCatalysts();
+        volumes = { [EYE]: BUSY, [GEM]: BUSY, [PEARL]: BUSY, [ESSENCE]: BUSY, [PRIME]: BUSY, [CATALYST]: BUSY };
+        const used = transmute().winningCatalystHrid;
+        const open = choicesOf('retransmute');
+        // Enough for the first attempts on the eye, not for those and the gems' as well
+        const first = 3600 * 0.05;
+        volumes[used] = Math.round((first * 24) / 0.25);
+        const held = choicesOf('retransmute');
+        const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
+        const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
+        const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
+        process.stdout.write(
+            `CMPR ${JSON.stringify([row, formatKMB(open.netPerHour), formatKMB(held.netPerHour), formatKMB(best.profitPerHour)])}\n`
+        );
+        expect(row).toContain(`${formatKMB(held.netPerHour)}/hr`);
+    });
+
     test('reads the hour the tooltip’s Retransmute row reads', async () => {
+        lookupSellThrottle();
         volumes = { [EYE]: BUSY, [GEM]: BUSY, [PEARL]: 4800, [ESSENCE]: BUSY };
         const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
+        const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
+        const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
+        process.stdout.write(`CMPS ${JSON.stringify([row, formatKMB(best.profitPerHour)])}\n`);
         expect(row).toContain(`${formatKMB(choicesOf('retransmute').netPerHour)}/hr (vol-capped)`);
     });
 });
