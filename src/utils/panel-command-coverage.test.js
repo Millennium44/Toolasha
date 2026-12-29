@@ -99,7 +99,7 @@ const NOT_A_PALETTE_PANEL = {
     'alchemy/alchemy-action-protection.js': 'protection editor opened from the alchemy panel it guards',
     'alchemy/alchemy-best-items.js':
         'ranked table opened from the alchemy panel, built from the alchemy page’s open action',
-    'alchemy/alchemy-history-viewer.js': 'history window opened from a tab in the alchemy panel’s tab bar',
+    'alchemy/history-window.js': 'the frame the history windows are built in, not a panel of its own',
     'combat/dungeon-tracker-ui-chart.js': 'chart popup inside the Dungeon Tracker, which has its own command',
     'combat-sim/sim-editor.js': 'loadout editor inside the Combat and Lab simulators, reached through their commands',
     'crafting-plan/task-crafting-train.js': 'walk prompt started from the tasks it combines, not a standing panel',
