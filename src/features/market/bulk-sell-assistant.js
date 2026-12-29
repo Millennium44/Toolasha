@@ -553,6 +553,8 @@ const PRESS_MAX_LAG_MS = 100;
 const RELIST_DEAD_MS = 600;
 /** How long after the price moved under an open form a press may still have been made on the old one */
 const REPRICE_READ_MS = 600;
+/** How old the last book of an item may be to go by when the game sends none for its page, being open already */
+const REUSED_BOOK_MAX_AGE_MS = 60 * 1000;
 /** How far, in percent, an open form follows a drop in price without a press */
 const FOLLOW_DOWN_PCT = 5;
 /** How long a cancel or a collect waits for the game's answer before the strip says there was none */
@@ -730,6 +732,8 @@ class BulkSellAssistant {
         this._bookStale = false;
         /** When the order book of the step in hand came in */
         this._bookAt = 0;
+        /** Whether that book is one from before the step (see `_onNoBook`) */
+        this._bookReused = false;
         /** Until when a press on the main button is taken for one meant for its last label */
         this._mainHeldUntil = 0;
         this._mainHoldTimer = null;
@@ -4190,9 +4194,35 @@ class BulkSellAssistant {
         this._vendorMenuPending = false;
         this._navigatedSinceClick = true;
         this._bookStale = false;
+        this._bookReused = false;
         navigateToMarketplace(this.current.itemHrid, this.current.enhancementLevel);
         // No order book within the timeout → item isn't marketable right now
-        this.bookTimeout = setTimeout(() => this._skip('no market data'), 3000);
+        this.bookTimeout = setTimeout(() => this._onNoBook(), 3000);
+    }
+
+    /**
+     * The game sent no book for the step. With the item's page open already it may not, so the last one it sent for
+     * the item serves while it is recent; an older one is asked for again, by a press and once a step.
+     */
+    _onNoBook() {
+        const sent = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
+        const at = dataManager.getLastOrderBooksAt?.() || 0;
+        const recent = Date.now() - at <= REUSED_BOOK_MAX_AGE_MS;
+        if (sent?.itemHrid !== this.current.itemHrid || (!recent && this.current.askedAgain)) {
+            this._skip('no market data');
+            return;
+        }
+        this.bookTimeout = null;
+        this._bookAt = at;
+        this._bookReused = true;
+        if (recent) this._decideAndOpen(this._latestBook());
+        else this._askAgain(this._latestBook(), null);
+    }
+
+    /** Have the present book loaded by the player's next press, which is one more request */
+    _askAgain(book, asked) {
+        this.current.askedAgain = true;
+        this._enterRelist({ phase: 'price' }, book, asked);
     }
 
     /**
@@ -4294,6 +4324,7 @@ class BulkSellAssistant {
             if (data.marketItemOrderBooks?.itemHrid === this.current?.itemHrid) {
                 this._bookAt = Date.now();
                 this._bookStale = false;
+                this._bookReused = false;
             }
             const far = this._farOffer?.price;
             if (this._followMarket() || far !== this._farOffer?.price) this._render();
@@ -4314,6 +4345,7 @@ class BulkSellAssistant {
             : orderBooks?.[String(this.current.enhancementLevel)];
         this._bookAt = Date.now();
         this._bookStale = false;
+        this._bookReused = false;
         if (this.state === 'relisting' && this._relist.phase !== 'cancel' && this._relist.phase !== 'price') {
             // An answer is awaited, or units wait to be collected: decided from this book once that is done
             this._book = book || null;
@@ -4592,6 +4624,12 @@ class BulkSellAssistant {
     _offerCancel(result, book, before) {
         const found = this._toCancel(result, book);
         if (!found.length) return false;
+        if (this._bookReused) {
+            // Nothing is canceled on a book from before the step; with no newer one to be had, there is no offer
+            if (this.current.askedAgain) return false;
+            this._askAgain(book, before);
+            return true;
+        }
         this._enterRelist({ phase: 'cancel', listing: found[0], more: found.slice(1) }, book, before);
         return true;
     }

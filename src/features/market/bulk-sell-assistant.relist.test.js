@@ -63,6 +63,7 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (name) => world.events.delete(name),
         getItemDetails: () => null,
         getLastOrderBooks: () => (world.lastBooks ? { marketItemOrderBooks: world.lastBooks } : null),
+        getLastOrderBooksAt: () => world.lastBooksAt ?? 0,
         get characterItems() {
             return game.items;
         },
@@ -1310,6 +1311,92 @@ describe('a press meant for what the button did before', () => {
         await wait();
         await press('main');
         expect(world.navigations).toBe(2);
+    });
+});
+
+describe('a market page already open on the item, whose book the game does not send again', () => {
+    /** The page was opened this long ago, before the run */
+    const pageOpen = (asks, ago = 20000, itemHrid = CHEESE) => {
+        world.lastBooksAt = Date.now() - ago;
+        world.lastBooks = {
+            itemHrid,
+            orderBooks: [
+                {
+                    asks: asks.map(([price, quantity, listingId = 90]) => ({ price, quantity, listingId })),
+                    bids: [{ price: 90000, quantity: 1000, listingId: 91 }],
+                },
+            ],
+        };
+    };
+    const start = async () => {
+        await press('main');
+        await wait(3000);
+    };
+    afterEach(() => (world.lastBooksAt = 0));
+
+    test('is sold from the book already here, with no second request', async () => {
+        pageOpen([[132000, 55, 1]]);
+        await start();
+        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+        expect(world.navigations).toBe(1);
+        await press('main');
+        expect(world.sales).toHaveLength(1);
+    });
+
+    test('has an old book asked for again with a press, not skipped', async () => {
+        game.listings = [];
+        pageOpen([[132000, 55]], 10 * 60 * 1000);
+        await start();
+        expect(label()).toBe('▶ Check price');
+        expect(world.navigations).toBe(1);
+        await press('main');
+        expect(world.navigations).toBe(2);
+        sendBook([[126000, 5]]);
+        await wait();
+        expect(headline()).toContain('@ 126.0K');
+    });
+
+    test('has a book from before the step asked for again before a cancel is offered on it', async () => {
+        pageOpen(UNDERCUT);
+        await start();
+        expect(label()).toBe('▶ Check price');
+        await press('main');
+        sendBook(UNDERCUT);
+        await wait();
+        expect(label()).toBe(OFFER);
+    });
+
+    test('is listed without the offer when the game sends no book the second time either', async () => {
+        pageOpen(UNDERCUT);
+        await start();
+        await start();
+        expect(headline()).toContain('List 60× Cheese @ 129.0K');
+        expect(game.sent).toEqual([]);
+    });
+
+    test('is skipped when the book stays old the second time', async () => {
+        pageOpen(UNDERCUT, 10 * 60 * 1000);
+        await start();
+        await start();
+        expect(headline()).toContain('no market data');
+    });
+
+    test('is asked for again in the next run too', async () => {
+        pageOpen(UNDERCUT);
+        await start();
+        await press('stop');
+        await start();
+        expect(label()).toBe('▶ Check price');
+    });
+
+    test.each([
+        ['another item', () => pageOpen([[5, 5]], 1000, MILK)],
+        ['no item', () => {}],
+    ])('is skipped as before when the last book is of %s', async (_what, set) => {
+        set();
+        await start();
+        expect(headline()).toContain('no market data');
+        expect(world.opened).toEqual([]);
     });
 });
 
