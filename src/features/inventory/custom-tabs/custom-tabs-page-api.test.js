@@ -607,10 +607,11 @@ describe('sync', () => {
     test('a removed tab comes back with its header buttons', async () => {
         const saved = layout();
         const empty = saved.tabs.find((t) => t.id === 'empty');
-        Object.assign(empty, { transmuteButton: true, sellButton: true, openLootButton: true });
+        Object.assign(empty, { transmuteButton: true, alchemySort: true, sellButton: true, openLootButton: true });
         await start(saved);
         expect(read().tabs.find((t) => t.id === 'empty')).toMatchObject({
             transmuteButton: true,
+            alchemySort: true,
             sellButton: true,
             openLootButton: true,
         });
@@ -621,6 +622,7 @@ describe('sync', () => {
         await flush();
         expect(stored().tabs.find((t) => t.id === back.refs.empty)).toMatchObject({
             transmuteButton: true,
+            alchemySort: true,
             sellButton: true,
             openLootButton: true,
         });

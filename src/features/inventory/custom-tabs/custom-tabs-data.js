@@ -112,7 +112,15 @@ function itemsStampOf(tab) {
 }
 
 /** A tab's own fields: what `ownStampOf` dates, alongside the order of its children */
-const OWN_FIELDS = ['name', 'color', 'transmuteButton', 'sellButton', 'openLootButton', 'readBooksButton'];
+const OWN_FIELDS = [
+    'name',
+    'color',
+    'transmuteButton',
+    'alchemySort',
+    'sellButton',
+    'openLootButton',
+    'readBooksButton',
+];
 
 /**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
@@ -1710,6 +1718,26 @@ export function setTabTransmuteButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.transmuteButton = true;
         else delete result.tab.transmuteButton;
+        stampTab(c, tabId, serverNow(), { own: true });
+    }
+    return c;
+}
+
+/**
+ * Order a tab by the profit per hour of each item's best alchemy action (stored as `alchemySort`, applied only while
+ * `transmuteButton` is on). Off is no field at all, as for {@link setTabTransmuteButton}. The tab's `items` are never
+ * reordered.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {boolean} on
+ * @returns {Object} new config
+ */
+export function setTabAlchemySort(config, tabId, on) {
+    const c = clone(config);
+    const result = _findNode(c.tabs, tabId);
+    if (result) {
+        if (on) result.tab.alchemySort = true;
+        else delete result.tab.alchemySort;
         stampTab(c, tabId, serverNow(), { own: true });
     }
     return c;
