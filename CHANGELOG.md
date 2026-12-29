@@ -218,6 +218,10 @@ Stepping through My Listings no longer moves the button around: Refresh, Next an
 
 Runs under 5 minutes used to show a dash. They now show their hourly profit, faded and marked "?", because a few lucky or unlucky tries can put it far off.
 
+### Open loot opens a single chest in one press
+
+In a tab's Open loot button, a chest you have only one of opens straight away, the way a right click does. Stacks, and chests that sell for more unopened, still show the game's popup first.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
