@@ -42,7 +42,14 @@ import {
     expectedLootPerChest,
     changedExpectation,
 } from '../../utils/chest-tally.js';
-import { DROP_RECORD_KEY, noteDropTables, chestChanges } from '../../utils/chest-drop-changes.js';
+import {
+    DROP_RECORD_KEY,
+    SPLIT_KEY,
+    noteDropTables,
+    chestChanges,
+    makeSplits,
+    addUndatedToSplits,
+} from '../../utils/chest-drop-changes.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
@@ -94,7 +101,7 @@ import {
 import { findBestTaskShopValue, TASK_TOKEN_HRID } from '../../utils/task-shop-value.js';
 import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
 import { COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
+import { characterKey, readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -791,12 +798,12 @@ class TreasureTracker {
         this._dialogWatch = null;
         this.settings = { ...DEFAULT_SETTINGS };
         this.configMode = false;
-        /** The per-day opening record, handed in by its recorder: `{ load, fold, dayId }` */
+        /** The per-day opening record, handed in by its recorder: `{ load, dayId }` */
         this.openingSource = null;
-        /** This character's day rows, copied from the recorder: `{ firstDay, days }`, or null until read */
-        this.openingDays = null;
-        /** Openings that arrived while the day rows were being read, or null when no read is out */
-        this._daysPending = null;
+        /** This character's splits (`chest-drop-changes.js`), or null until read */
+        this.splits = null;
+        /** The ledger in hand is this character's loaded one */
+        this._ledgerLoaded = false;
         /** The game-wide drop table record (`chest-drop-changes.js`), or null until read */
         this.dropRecord = null;
         /** The drop map the record was last checked against */
@@ -912,9 +919,9 @@ class TreasureTracker {
         this.lootOpenedHandler = (data, context) => this._onLootOpened(data, context);
         webSocketHook.on('loot_opened', this.lootOpenedHandler);
 
-        // After the handler, in the same turn, so no opening falls between the read and the counting of it
-        this._loadOpeningDays();
+        this._ledgerLoaded = true;
         this._checkDropTables();
+        this._makeSplits();
 
         registerCommand({
             name: 'Treasure Tracker',
@@ -933,46 +940,47 @@ class TreasureTracker {
         this.openingSource = source;
     }
 
-    /** A sync pull brought days the copy does not hold: read them again */
+    /** A sync pull brought day rows, which may let a split be made */
     openingRecordPulled() {
-        if (this.isInitialized) this._loadOpeningDays();
+        this._makeSplits();
     }
 
     /**
-     * Read this character's day rows and keep a copy that this tracker counts further openings into itself: the
-     * recorder folds an opening only after an await, which would leave the popup one opening behind.
+     * Read this character's splits, making any that the ledger, the drop record and the day rows now allow. Writes
+     * only the split record.
      * @returns {Promise<void>}
      */
-    async _loadOpeningDays() {
+    async _makeSplits() {
         const source = this.openingSource;
-        if (!source) return;
+        if (!source || !this._ledgerLoaded || !this.dropRecord) return;
         const owner = this._owner();
-        const pending = [];
-        this._daysPending = pending;
+        const key = characterKey(SPLIT_KEY);
+        const before = this.tally;
         try {
             const rows = await source.load();
-            if (this._daysPending !== pending || !this._stillOurs(owner)) return;
-            // Copied before anything else runs: the recorder's rows are live and it is about to add to them
-            const days = {};
-            let firstDay = null;
-            for (const row of rows) {
-                days[row.d] = structuredClone(row);
-                if (!firstDay || row.d < firstDay) firstDay = row.d;
+            if (!this._stillOurs(owner)) return;
+            // An opening landed during the read, and the recorder may not have added it to these rows yet
+            if (this.tally !== before) {
+                await this._makeSplits();
+                return;
             }
-            this.openingDays = { firstDay, days };
-            for (const opening of pending) this._foldOpeningDay(opening);
-            this._daysPending = null;
+            const input = {
+                record: this.dropRecord,
+                tally: before,
+                rows,
+                dayOf: source.dayId,
+                now: Date.now(),
+                testServer: isTestServer(),
+            };
+            const result = await storage.update(key, (current) => makeSplits(current, input), 'settings');
+            if (!result || !this._stillOurs(owner)) return;
+            const next = result.value ?? {};
+            if (JSON.stringify(next) === JSON.stringify(this.splits)) return;
+            this.splits = next;
             this._redraw();
         } catch (error) {
-            console.error('[TreasureTracker] Reading the daily chest record failed:', error);
+            console.error('[TreasureTracker] Splitting openings at a drop table change failed:', error);
         }
-    }
-
-    /** Add one opening to the copy of the day rows */
-    _foldOpeningDay({ day, chestHrid, count, gainedItems }) {
-        if (!this.openingDays) return;
-        this.openingDays.days[day] ??= { d: day, openings: {} };
-        this.openingSource.fold(this.openingDays.days[day], chestHrid, count, gainedItems);
     }
 
     /**
@@ -997,7 +1005,10 @@ class TreasureTracker {
             }
             const firstRead = !this.dropRecord;
             this.dropRecord = result.value ?? null;
-            if (firstRead || result.written) this._redraw();
+            if (firstRead || result.written) {
+                this._redraw();
+                await this._makeSplits();
+            }
         } catch (error) {
             this._checkedDropMap = null;
             console.error('[TreasureTracker] Checking the drop tables failed:', error);
@@ -1024,15 +1035,8 @@ class TreasureTracker {
         const changes = chestChanges(this.dropRecord, chestHrid, isTestServer());
         const changed = {};
         for (const [itemHrid, list] of Object.entries(changes)) {
-            changed[itemHrid] = changedExpectation(
-                entry,
-                chestHrid,
-                itemHrid,
-                perChest[itemHrid] || 0,
-                list,
-                this.openingDays,
-                this.openingSource?.dayId
-            );
+            const splits = this.splits?.[chestHrid]?.[itemHrid];
+            changed[itemHrid] = changedExpectation(entry, perChest[itemHrid] || 0, list, splits);
         }
         return changed;
     }
@@ -1048,8 +1052,6 @@ class TreasureTracker {
      */
     async _refreshFromPull() {
         if (!this.isInitialized) return;
-        // The pull that moved the ledger may have moved the day rows with it
-        this._loadOpeningDays();
         const owner = this._owner();
         const held = this.tally;
         const replaced = this._replaced;
@@ -1066,6 +1068,7 @@ class TreasureTracker {
         if (JSON.stringify(folded) === JSON.stringify(this.tally)) return;
         this.tally = folded;
         this._render();
+        this._makeSplits();
     }
 
     disable() {
@@ -1085,8 +1088,8 @@ class TreasureTracker {
             // follows a character switch reads the arriving character's, rather
             // than saving this one's under their key on the next chest.
             this.tally = {};
-            this.openingDays = null;
-            this._daysPending = null;
+            this.splits = null;
+            this._ledgerLoaded = false;
             this.scrollGrants = {};
             this.ledger.reset();
             this.settings = { ...DEFAULT_SETTINGS };
@@ -1133,13 +1136,11 @@ class TreasureTracker {
         const count = data.openedItem.count || 1;
         this.tally = recordOpening(this.tally, chestHrid, count, data.gainedItems);
         this._save();
-        if (this.openingSource) {
-            const day = this.openingSource.dayId(Date.now());
-            const opening = { day, chestHrid, count, gainedItems: data.gainedItems };
-            this._daysPending?.push(opening);
-            this._foldOpeningDay(opening);
-        }
         this._checkDropTables();
+        // A chest with no split yet may have one now. Queued, so the recorder's read is ahead of this one
+        if (Object.values(this._changed(chestHrid) || {}).some((info) => info?.expected === null)) {
+            queueMicrotask(() => this._makeSplits());
+        }
         if (this.panel) this._render();
         if (config.getSetting('treasureTracker_popup')) this._showOpening(chestHrid);
     }
@@ -2546,6 +2547,7 @@ class TreasureTracker {
             this.tally = resetTally(this.tally);
             this._save({ replace: true });
             this._render();
+            this._makeSplits();
         });
         wipe.style.color = COLORS.bad;
         wipe.style.marginLeft = 'auto';
@@ -2683,8 +2685,14 @@ class TreasureTracker {
             // A delete or replacing import confirmed during the read is the newest word; the read predates it
             if (replaced === this._replaced) this.tally = mergeStoredTally(this.ledger.get(), this.tally);
         }
+        const key = characterKey(SPLIT_KEY);
         this.tally = mergeTally(this.tally, incoming, mode, Date.now());
         this._save({ replace: mode !== 'append' });
+        if (mode === 'append') {
+            const result = await storage.update(key, (current) => addUndatedToSplits(current, incoming), 'settings');
+            if (result && this._stillOurs(owner)) this.splits = result.value ?? {};
+        }
+        await this._makeSplits();
         return true;
     }
 
@@ -2995,6 +3003,7 @@ class TreasureTracker {
             // a fresh `since` stamp, so it still wins whole over a stale copy of itself
             this._save();
             this._render();
+            this._makeSplits();
         });
 
         // A chest you have never opened has no verdict to show and nothing to

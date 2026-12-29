@@ -12,7 +12,7 @@ import {
     sortSummary,
     changedExpectation,
 } from './chest-tally.js';
-import { noteDropTables, chestChanges, ADDED_DROPS } from './chest-drop-changes.js';
+import { noteDropTables, chestChanges, makeSplits, addUndatedToSplits, ADDED_DROPS } from './chest-drop-changes.js';
 
 const CHEST = '/items/small_chest';
 const dropTable = [
@@ -587,101 +587,106 @@ const BOX = '/items/purdoras_box_skilling';
 const COMPASS = '/items/explorers_compass';
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 /** Day rows from `[day, boxes opened, compasses gained]` */
-const dayRecord = (rows) => ({
-    firstDay: rows[0]?.[0] ?? null,
-    days: Object.fromEntries(
-        rows.map(([d, count, got = 0]) => [d, { openings: { [BOX]: { count, gained: { [COMPASS]: got } } } }])
-    ),
-});
+const dayRows = (rows) =>
+    rows.map(([d, count, got = 0]) => ({ d, openings: { [BOX]: { count, gained: { [COMPASS]: got } } } }));
 const compassTable = (rate) => [
     { itemHrid: '/items/coin', dropRate: 1, minCount: 1, maxCount: 1 },
     ...(rate ? [{ itemHrid: COMPASS, dropRate: rate, minCount: 1, maxCount: 1 }] : []),
 ];
-/** The expected compasses and whether the row is marked, as the panel would have them */
-function judged({ entry, rows, record = null, testServer = false, rate = 0.02 }) {
-    const changes = chestChanges(record, BOX, testServer)[COMPASS];
-    const info = changedExpectation(entry, BOX, COMPASS, rate, changes, rows && dayRecord(rows), dayOf);
-    const performance = chestPerformance(entry, compassTable(rate), () => 1, { [COMPASS]: info });
-    const item = performance.items.find((i) => i.itemHrid === COMPASS);
-    return { expected: item.changed?.expected === null ? null : item.expectedCount, marked: Boolean(item.changed) };
-}
 const box = (opened, compasses, extra = {}) => ({ opened, loot: { [COMPASS]: compasses }, ...extra });
 const BEFORE = ['2026-12-01', 100];
 const AFTER = ['2026-12-24', 675, 7];
 const at = (day) => Date.parse(`${day}T12:00:00Z`);
 const changed = (...list) => ({ chests: {}, changes: { [BOX]: { [COMPASS]: list } } });
+/** A re-rating from 0.01, noticed by this device, of an item that is not in the built-in list */
+const RATED = '/items/rare';
+const rerated = { chests: {}, changes: { [BOX]: { [RATED]: [{ t: at('2027-03-03'), before: 0.01 }] } } };
+
+/** One look at the ledger: what is stored afterwards */
+function look(stored, entry, rows, { record = null, now = at('2027-03-10'), testServer = false } = {}) {
+    const input = { record, tally: { [BOX]: entry }, rows: dayRows(rows), dayOf, now, testServer };
+    return makeSplits(stored, input) ?? stored;
+}
+
+/** The expected count the stored splits give, null when they say nothing */
+function owed(stored, entry, { item = COMPASS, rate = 0.02, record = null, testServer = false } = {}) {
+    const changes = chestChanges(record, BOX, testServer)[item];
+    return changedExpectation(entry, rate, changes, stored?.[BOX]?.[item]).expected;
+}
 
 describe('a drop added or re-rated after the boxes were opened', () => {
     test.each([
-        ['the reported box', { entry: box(6245, 7), rows: [BEFORE, AFTER] }, 13.5, true],
-        ['no day rows', { entry: box(6245, 7), rows: null }, null, true],
-        ['rows that begin after the change', { entry: box(6245, 7), rows: [['2026-12-25', 675, 7]] }, null, true],
-        [
-            'rows short of the lifetime loot',
-            { entry: box(6245, 7), rows: [BEFORE, ['2026-12-24', 675, 3]] },
-            null,
-            true,
-        ],
-        [
-            'reset after the change',
-            { entry: box(100, 2, { since: at('2026-12-26') }), rows: [BEFORE, AFTER] },
-            2,
-            false,
-        ],
-        [
-            'import-replace stamp on older counts',
-            { entry: box(6245, 7, { since: at('2026-12-26') }), rows: [BEFORE, AFTER] },
-            13.5,
-            true,
-        ],
-        ['more rows than opened', { entry: box(600, 7), rows: [BEFORE, AFTER] }, 12, false],
-        [
-            'the test server date',
-            { entry: box(6245, 7), rows: [BEFORE, ['2026-12-19', 200], AFTER], testServer: true },
-            17.5,
-            true,
-        ],
-        ['nothing opened', { entry: box(0, 0), rows: [BEFORE, AFTER] }, 0, false],
-        [
-            'a rate that doubled',
-            {
-                entry: box(6245, 70),
-                rows: [BEFORE, ['2027-01-10', 500, 69], ['2027-03-03', 675, 1]],
-                record: changed({ t: at('2027-03-03'), before: 0.01 }),
-                rate: 0.02,
-            },
-            // The built-in addition comes first: none owed before Dec 24, 0.01 until Mar 3, 0.02 since
-            500 * 0.01 + 675 * 0.02,
-            true,
-        ],
-    ])('%s', (name, input, expected, marked) => {
-        const got = judged(input);
-        if (expected === null) expect(got.expected).toBeNull();
-        else expect(got.expected).toBeCloseTo(expected, 9);
-        expect(got.marked).toBe(marked);
+        ['the reported box', box(6245, 7), [BEFORE, AFTER], 13.5],
+        ['a new install, every box in the rows', box(100, 3), [['2026-12-24', 100, 3]], 2],
+        ['no day rows', box(6245, 7), [], null],
+        ['rows that begin after the change', box(6245, 7), [['2026-12-25', 675, 7]], null],
+        ['rows short of the lifetime loot', box(6245, 7), [BEFORE, ['2026-12-24', 675, 3]], null],
+        ['rows holding more than the lifetime loot', box(6245, 7), [BEFORE, ['2026-12-24', 675, 9]], null],
+        ['nothing dropped and no rows since', box(1300, 0), [BEFORE], null],
+    ])('the split is made from the day rows: %s', (name, entry, rows, expected) => {
+        const got = owed(look(undefined, entry, rows), entry);
+        if (expected === null) expect(got).toBeNull();
+        else expect(got).toBeCloseTo(expected, 9);
     });
 
-    const RATED = '/items/rare';
-    const rated = (rate, changes) => {
-        const rows = dayRecord([BEFORE, ['2027-03-03', 500], ['2027-04-02', 175]]);
-        const info = changedExpectation(box(6245, 0), BOX, RATED, rate, changes, rows, dayOf);
-        return info.expected;
-    };
+    test('the test server date', () => {
+        const rows = [BEFORE, ['2026-12-19', 200], AFTER];
+        const stored = look(undefined, box(6245, 7), rows, { testServer: true });
+        expect(owed(stored, box(6245, 7), { testServer: true })).toBeCloseTo(17.5, 9);
+    });
+
+    test('once made, the split counts later boxes with no rows at all, and is not remade', () => {
+        const stored = look(undefined, box(6245, 7), [BEFORE, AFTER]);
+        expect(look(stored, box(6345, 9), [])).toBe(stored);
+        expect(owed(stored, box(6345, 9))).toBeCloseTo(15.5, 9);
+    });
 
     test.each([
-        ['a doubled rate', 0.02, [{ t: at('2027-03-03'), before: 0.01 }], 5570 * 0.01 + 675 * 0.02],
-        ['a removed item', 0, [{ t: at('2027-03-03'), before: 0.02 }], 5570 * 0.02],
-        [
-            'two changes to one item',
-            0.04,
-            [
-                { t: at('2027-03-03'), before: 0.01 },
-                { t: at('2027-04-02'), before: 0.02 },
-            ],
-            5570 * 0.01 + 500 * 0.02 + 175 * 0.04,
-        ],
-    ])('expected is summed over the periods: %s', (name, rate, changes, expected) => {
-        expect(rated(rate, changes)).toBeCloseTo(expected, 9);
+        ['noticed at 6,000, now 7,000', box(6000, 0), [], at('2027-03-10'), box(7000, 0), 80],
+        ['noticed on the day, less that day', box(6000, 0), [['2027-03-03', 100]], at('2027-03-03'), box(6000, 0), 61],
+        ['never opened at the time', undefined, [], at('2027-03-10'), box(50, 0), 1],
+    ])('a change this device noticed: %s', (name, then, rows, now, later, expected) => {
+        const stored = look(undefined, then, rows, { record: rerated, now });
+        expect(owed(stored, later, { item: RATED, record: rerated })).toBeCloseTo(expected, 9);
+    });
+
+    const made = () => look(undefined, box(6245, 7), [BEFORE, AFTER]);
+    const stamp = at('2026-12-26');
+
+    test.each([
+        ['a reset, every later box in the rows', box(10, 0, { since: stamp }), [BEFORE, AFTER], 0.2],
+        ['a replacing import of 5,000', box(5000, 40, { since: stamp }), [BEFORE, AFTER], null],
+        ['an older restored copy', box(5000, 2), [BEFORE, AFTER], null],
+    ])('a split that no longer holds is made again or left unrecorded: %s', (name, entry, rows, expected) => {
+        const got = owed(look(made(), entry, rows), entry);
+        if (expected === null) expect(got).toBeNull();
+        else expect(got).toBeCloseTo(expected, 9);
+    });
+
+    test('a bucket reset after a noticed change is not taken as all opened before it', () => {
+        const entry = box(10, 0, { since: at('2027-03-05') });
+        const stored = look(undefined, entry, [], { record: rerated });
+        expect(owed(stored, entry, { item: RATED, record: rerated })).toBeNull();
+    });
+
+    test('imported openings count as before the change', () => {
+        const stored = addUndatedToSplits(made(), { [BOX]: box(1000, 0) });
+        expect(owed(stored, box(7245, 7))).toBeCloseTo(13.5, 9);
+    });
+
+    test('a stored value that is not a record is left alone', () => {
+        const input = { record: null, tally: { [BOX]: box(10, 0) }, rows: [], dayOf, now: 0, testServer: false };
+        expect(makeSplits('garbled', input)).toBeUndefined();
+    });
+
+    test.each([
+        ['a doubled rate', 0.02, [0.01], 5570 * 0.01 + 675 * 0.02],
+        ['a removed item', 0, [0.02], 5570 * 0.02],
+        ['two changes to one item', 0.04, [0.01, 0.02], 5570 * 0.01 + 500 * 0.02 + 175 * 0.04],
+    ])('expected is summed over the periods: %s', (name, rate, befores, expected) => {
+        const changes = befores.map((before, i) => ({ t: i, before }));
+        const splits = { 0: { openedBefore: 5570, since: 0 }, 1: { openedBefore: 6070, since: 0 } };
+        expect(changedExpectation(box(6245, 0), rate, changes, splits).expected).toBeCloseTo(expected, 9);
     });
 
     test('a chest with no changed entry is figured exactly as before', () => {

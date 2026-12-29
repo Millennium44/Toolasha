@@ -391,7 +391,6 @@ const chestOpeningRecorder = new ChestOpeningRecorder();
 // this module imports the tracker
 treasureTracker?.useOpeningRecord?.({
     load: () => chestOpeningRecorder.load(),
-    fold: foldOpening,
     dayId: localDayId,
 });
 

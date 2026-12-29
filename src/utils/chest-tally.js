@@ -323,52 +323,47 @@ export function sameExpected(a, b) {
 }
 
 /**
+ * Whether a stored split still describes a bucket: same reset stamp, and no fewer openings than it put before.
+ * @param {{openedBefore: number, since: number}|undefined} split
+ * @param {Object|undefined} entry - `{ opened, since }` for one chest
+ * @returns {boolean} False after a reset, a replacing import or a restored older copy
+ */
+export function splitHolds(split, entry) {
+    return Boolean(split) && split.since === sinceOf(entry) && (entry?.opened || 0) >= split.openedBefore;
+}
+
+/**
  * What a whole run owed of one item whose expected count per chest has changed, period by period.
  *
- * The ledger has no dates, so the boxes opened in each period come from the per-day opening record. A change's
- * whole local day belongs to the new period. The oldest period is whatever of `opened` the later ones leave.
+ * The ledger has no dates, so each change keeps how many of the chest's openings came before it
+ * (`chest-drop-changes.js`); everything opened since is the difference.
  *
- * @param {Object} entry - `{ opened, loot }` for one chest
- * @param {string} chestHrid - The chest
- * @param {string} itemHrid - The item
+ * @param {Object} entry - `{ opened, since }` for one chest
  * @param {number} perChestNow - Expected count per chest on the current table
  * @param {Array<{t: number, before: number}>} changes - Oldest first: when, and the expected count per chest until then
- * @param {{firstDay: string|null, days: Object}|null} record - Day rows by day id, or null when not loaded
- * @param {(t: number) => string} dayOf - Local day id of a time
+ * @param {Object|undefined} splits - `{ [t]: { openedBefore, since } }` for this chest and item
  * @returns {Object|undefined} Undefined with nothing opened or no change. Else `{ changes, now, opened, since,
- *   expected }`: `since` is what was opened from the first change's day on, and `expected` is null when the record
- *   cannot say
+ *   expected }`: `since` is what was opened after the first change, and `expected` is null when any change has no
+ *   split that holds
  */
-export function changedExpectation(entry, chestHrid, itemHrid, perChestNow, changes, record, dayOf) {
+export function changedExpectation(entry, perChestNow, changes, splits) {
     const opened = entry?.opened || 0;
     if (!opened || !changes?.length) return undefined;
     const info = { changes, now: perChestNow, opened, since: null, expected: null };
-    if (!record?.firstDay) return info;
-    const starts = changes.map((change) => dayOf(change.t));
-    if (record.firstDay > starts[0]) return info;
 
-    let remaining = opened;
-    let expected = 0;
-    let gained = 0;
-    const days = Object.entries(record.days);
-    for (let i = changes.length - 1; i >= 0; i--) {
-        let count = 0;
-        for (const [day, row] of days) {
-            if (day < starts[i] || (i + 1 < starts.length && day >= starts[i + 1])) continue;
-            const opening = row.openings?.[chestHrid];
-            count += opening?.count || 0;
-            gained += opening?.gained?.[itemHrid] || 0;
-        }
-        count = Math.min(Math.max(count, 0), remaining);
-        remaining -= count;
-        expected += count * (i + 1 < changes.length ? changes[i + 1].before : perChestNow);
+    const marks = [];
+    for (const change of changes) {
+        const split = splits?.[change.t];
+        if (!splitHolds(split, entry)) return info;
+        marks.push(Math.max(split.openedBefore, marks[marks.length - 1] || 0));
     }
-    // An item that did not exist before cannot have dropped before, so rows holding fewer of it than the lifetime
-    // loot are incomplete (another device, recording off)
-    if (changes[0].before === 0 && gained < (entry.loot?.[itemHrid] || 0)) return info;
-
-    info.since = opened - remaining;
-    info.expected = expected + remaining * changes[0].before;
+    let expected = marks[0] * changes[0].before;
+    for (let i = 0; i < changes.length; i++) {
+        const last = i + 1 === changes.length;
+        expected += ((last ? opened : marks[i + 1]) - marks[i]) * (last ? perChestNow : changes[i + 1].before);
+    }
+    info.since = opened - marks[0];
+    info.expected = expected;
     return info;
 }
 
