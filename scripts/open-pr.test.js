@@ -62,6 +62,7 @@ beforeEach(() => {
         'scripts/changelog-pr-entries.mjs',
         'scripts/pr-tests.mjs',
         'scripts/github-only.mjs',
+        'scripts/test-warnings.mjs',
         'vitest.github-only.js',
     ]) {
         write(name, readFileSync(`${SCRIPTS}/../${name}`, 'utf8').replace(/\r/g, ''));
@@ -179,7 +180,7 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         const own = `${top.split('/').pop()}/origin`;
         expect(log()).toContain(`gh pr list --repo ${own} `);
         expect(log()).toContain(`gh pr create --repo ${own} --base main --head pr/x `);
-        expect(log()).toMatch(/^vitest run --passWithNoTests src\/a\.test\.js$/m);
+        expect(log()).toMatch(/^vitest run --passWithNoTests .* src\/a\.test\.js$/m);
         expect(existsSync(`${repo}/.git/quick-passed/${head}`)).toBe(true);
         expect(existsSync(`${repo}/.git/gates-passed`)).toBe(false);
         expect(existsSync(`${repo}/.git/integ-lock`)).toBe(false);

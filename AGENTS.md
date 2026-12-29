@@ -288,7 +288,8 @@ Every brief to a sub-agent carries these lines:
   different path through the code, or for saved data, sync, prices and figures, and the sims. The hard shapes
   (duplicates, stacks of three or more, nonzero tiers and levels, unpriced items, an empty or zero input) are rows of
   ONE `it.each` table. Extend the module's existing test file; a new file needs a reason (the heap ceiling above).
-  Do not pin wording or styles unless the wording is the feature. No real waits: use fake timers.
+  Do not pin wording or styles unless the wording is the feature. No real waits: use fake timers. `fast-check.sh` and
+  `open-pr.sh` warn about many test lines, a second file, real waits and slow tests; they never fail on it.
 - **Test a callback through its real caller.** A test of an `onChange`, `onReset` or similar callback presses
   the real button or calls the real method that fires it, never the callback by hand. In #1123 hand-fired
   callbacks passed while Reset to Party never fired the callback at all (a P1).

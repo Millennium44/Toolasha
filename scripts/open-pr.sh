@@ -138,8 +138,12 @@ picked="$(node "$SCRIPT_DIR/pr-tests.mjs" <<<"$changed")" || fail "could not pic
 mapfile -t tests < <(grep . <<<"$picked" || true)
 if [ "${#tests[@]}" -gt 0 ]; then
     echo "[open-pr] running ${#tests[@]} test files; the PR's CI runs them all"
-    run "a test of the change" node_modules/.bin/vitest run --passWithNoTests "${tests[@]}"
+    report="$(dirname "$log")/tests.json"
+    run "a test of the change" node_modules/.bin/vitest run --passWithNoTests \
+        --reporter=default --reporter=json --outputFile="$report" "${tests[@]}"
     grep -E '^ *(Test Files|Tests) ' "$log" || true
+    # Slow tests are named, never refused
+    [ ! -f "$report" ] || node "$SCRIPT_DIR/test-warnings.mjs" slow "$report" || true
 fi
 if grep -qE '^src/(utils|core)/.*\.js$' <<<"$(grep -v '\.test\.js$' <<<"$added" || true)"; then
     run "the bundle precheck" node_modules/.bin/vitest run scripts/bundle-sharing-precheck.test.js
