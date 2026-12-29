@@ -47,6 +47,7 @@ import {
     PRIME_CATALYST,
     TYPE_CATALYSTS,
 } from './alchemy-catalyst-mark.js';
+import { alchemyActionBlock, rankAlchemyActions } from './alchemy-best-action.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import {
     ALCHEMY_PANEL_SELECTOR,
@@ -233,50 +234,6 @@ export function planCatalystBuys(wants, owned, askOf) {
 const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
 
 /**
- * The best alchemy action for an item, ranked as the item tooltip's Profits section ranks its rows: the figures are
- * `calculateAllProfits` under the equipped setup (following the personal-use sell-tax switch), a partial figure (an
- * unpriced output or tea) sorts after every complete one, then higher profit per hour first; a tie keeps the
- * Coinify, Decompose, Transmute order.
- *
- * @param {string} hrid - A base item
- * @param {Array<string>} candidates - The actions the walk may use for it
- * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean}|null} Null when no candidate
- *   has a figure
- */
-export function rankAlchemyActions(hrid, candidates) {
-    let profits = null;
-    try {
-        profits = alchemyProfitCalculator.calculateAllProfits?.(hrid, 0, { honorExcludeSellTax: true }) || null;
-    } catch (error) {
-        console.error('[TransmuteQueueWalk] Profit figures failed:', error);
-    }
-    const missingOutput = (p) => (p.unpricedOutputs?.length ?? 0) > 0;
-    const missingTea = (p) => Boolean(p.hasMissingPrices);
-    const isPartial = (p) => missingTea(p) || missingOutput(p);
-    // An unpriced output counts as 0 revenue, so the figure is a floor (the true profit is at least this)
-    const isFloor = (p) => missingOutput(p) && !missingTea(p);
-    const rows = ALCHEMY_ACTION_TYPES.filter((type) => candidates.includes(type) && profits?.[type])
-        .map((type) => ({ type, profit: profits[type] }))
-        .filter(({ profit }) => Number.isFinite(profit.profitPerHour));
-    const byProfit = (a, b) => b.profit.profitPerHour - a.profit.profitPerHour;
-    const complete = rows.filter(({ profit }) => !isPartial(profit)).sort(byProfit);
-    const bestComplete = complete.length ? complete[0].profit.profitPerHour : -Infinity;
-    // A floor above the best complete figure is certainly better, so it ranks first; any other partial is unknown
-    // and ranks after every complete one
-    const promoted = rows.filter(({ profit }) => isFloor(profit) && profit.profitPerHour > bestComplete).sort(byProfit);
-    const rest = rows.filter((row) => !promoted.includes(row) && isPartial(row.profit)).sort(byProfit);
-    const top = [...promoted, ...complete, ...rest][0];
-    if (!top) return null;
-    const partial = isPartial(top.profit);
-    const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
-    // A loss is claimed only when every candidate has a complete figure and each is negative
-    const loses = candidates.every(
-        (type) => profits?.[type] && !isPartial(profits[type]) && profits[type].profitPerHour < 0
-    );
-    return { action: top.type, perHour: top.profit.profitPerHour, partial, bound, loses };
-}
-
-/**
  * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
  * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
  * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
@@ -459,7 +416,7 @@ class TransmuteQueueWalk {
             const reasons = [];
             const actions = [];
             for (const type of item.actions) {
-                const blocked = this._actionBlock(type, item.hrid);
+                const blocked = alchemyActionBlock(type, item.hrid);
                 if (blocked) reasons.push(blocked);
                 else actions.push(type);
             }
@@ -702,32 +659,6 @@ class TransmuteQueueWalk {
         }
         this._orderFrom(this.index + (this.pause ? 2 : 1));
         this._refreshCatalyst();
-    }
-
-    /**
-     * Why an item cannot be put through an alchemy action at this character's alchemy level, or '' when it can.
-     * @param {string} type - coinify, decompose or transmute
-     * @param {string} hrid
-     * @returns {string}
-     * @private
-     */
-    _actionBlock(type, hrid) {
-        const gameData = dataManager.getInitClientData?.();
-        const requirement = gameData?.actionDetailMap?.[alchemyActionHrid(type)]?.levelRequirement;
-        const level = dataManager.getSkills?.()?.find((skill) => skill.skillHrid === '/skills/alchemy')?.level || 1;
-        if (requirement?.skillHrid === '/skills/alchemy' && level < (requirement.level || 1)) {
-            return `needs Alchemy level ${requirement.level} to ${type}`;
-        }
-        try {
-            const details = dataManager.getItemDetails?.(hrid);
-            const base = alchemyProfitCalculator.baseSuccessRateFor?.(type, details) ?? null;
-            const penalty = alchemyProfitCalculator.getUnderLevelPenalty?.(details?.itemLevel) ?? 0;
-            const rate = alchemyProfitCalculator.calculateSuccessRateBreakdown?.(base, 0, null, penalty)?.total;
-            if (base !== null && Number.isFinite(rate) && rate <= 0) return 'alchemy level too low to succeed';
-        } catch (error) {
-            console.error('[TransmuteQueueWalk] Level check failed:', error);
-        }
-        return '';
     }
 
     /** @private */

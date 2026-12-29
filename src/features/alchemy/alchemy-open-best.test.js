@@ -1,0 +1,353 @@
+/** @vitest-environment happy-dom */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const HOLY_MILK = '/items/holy_milk';
+const CHAR = 4242;
+
+const state = vi.hoisted(() => ({
+    settings: {},
+    character: 4242,
+    listeners: {},
+    inventory: [],
+    items: {},
+    level: 100,
+    profits: {},
+    profitCalls: [],
+    evReady: true,
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key) => state.settings[key],
+        getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInventory: () => state.inventory,
+        getItemDetails: (hrid) => state.items[hrid],
+        getCurrentCharacterId: () => state.character,
+        getSkills: () => [{ skillHrid: '/skills/alchemy', level: state.level }],
+        getInitClientData: () => ({
+            itemDetailMap: state.items,
+            actionDetailMap: {
+                '/actions/alchemy/transmute': { levelRequirement: { skillHrid: '/skills/alchemy', level: 1 } },
+                '/actions/alchemy/decompose': { levelRequirement: { skillHrid: '/skills/alchemy', level: 1 } },
+                '/actions/alchemy/coinify': { levelRequirement: { skillHrid: '/skills/alchemy', level: 1 } },
+            },
+        }),
+        on: (name, fn) => (state.listeners[name] = fn),
+        off: (name) => delete state.listeners[name],
+    },
+}));
+vi.mock('../market/alchemy-profit-calculator.js', () => ({
+    default: {
+        calculateAllProfits: (hrid, level, options) => {
+            state.profitCalls.push([hrid, level, options]);
+            return state.profits;
+        },
+    },
+}));
+vi.mock('../market/expected-value-calculator.js', () => ({
+    default: {
+        get isInitialized() {
+            return state.evReady;
+        },
+    },
+}));
+vi.mock('./alchemy-catalyst-mark.js', () => ({ requestExpectedValue: vi.fn(async () => {}) }));
+
+const { default: openBest, SETTING, EXPECTED_VALUE_WAIT_MS } = await import('./alchemy-open-best.js');
+const { openAlchemyOnItem } = await import('../../utils/alchemy-navigation.js');
+
+const figure = (perHour, extra = {}) => ({ profitPerHour: perHour, unpricedOutputs: [], ...extra });
+const unpriced = (perHour) => figure(perHour, { unpricedOutputs: ['/items/x'] });
+
+const hashOf = (hrid, level = 0) => `${state.character}::/item_locations/inventory::${hrid}::${level}`;
+
+let game;
+let clicks;
+/** The tab the game opens on */
+let gameTab = 0;
+
+/** The alchemy panel as the game draws it: a tab strip and the input slot */
+function drawPanel(hash) {
+    document.querySelector('.panel-host')?.remove();
+    const [, , hrid, level] = hash.split('::');
+    const host = document.createElement('div');
+    host.className = 'panel-host';
+    host.innerHTML =
+        '<div class="AlchemyPanel_tabsComponentContainer__a"><div role="tablist">' +
+        ['Coinify', 'Decompose', 'Transmute', 'Unrefine']
+            .map((name, i) => `<button role="tab" aria-selected="${i === gameTab}">${name}</button>`)
+            .join('') +
+        '</div></div>' +
+        '<div class="SkillActionDetail_alchemyComponent__b"><div class="SkillActionDetail_itemRequirements__c">' +
+        '<div class="Item_itemContainer__d"><svg><use></use></svg>' +
+        `<div class="Item_enhancementLevel__e">${Number(level) ? `+${level}` : ''}</div></div></div></div>`;
+    host.querySelector('use').setAttribute('href', `/static/items_sprite.svg#${hrid.split('/').pop()}`);
+    document.body.appendChild(host);
+    const tabs = [...host.querySelectorAll('[role="tab"]')];
+    tabs.forEach((tab, i) =>
+        tab.addEventListener('click', () => {
+            clicks.push(i);
+            tabs.forEach((other) => other.setAttribute('aria-selected', String(other === tab)));
+        })
+    );
+}
+
+/** The item popup with the game's button, in any language, wired as the game's handler is */
+function pressAlchemize(hash, { label = '炼金', className = 'Button_button__1 Button_fullWidth__2' } = {}) {
+    const menu = document.createElement('div');
+    menu.className = 'Item_actionMenu__x';
+    menu.innerHTML = `<div class="Item_name__y">圣牛奶</div><button class="${className}"><span>${label}</span></button>`;
+    menu.querySelector('button').addEventListener('click', () => game.handleAlchemizeItem(hash));
+    document.body.appendChild(menu);
+    menu.querySelector('span').click();
+    menu.remove();
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(EXPECTED_VALUE_WAIT_MS + 500);
+
+async function press(hrid = HOLY_MILK, level = 0, options) {
+    pressAlchemize(hashOf(hrid, level), options);
+    await settle();
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    clicks = [];
+    gameTab = 0;
+    state.settings = { [SETTING]: true };
+    state.character = CHAR;
+    state.evReady = true;
+    state.level = 100;
+    state.profitCalls = [];
+    state.items = {
+        [HOLY_MILK]: {
+            name: 'Holy Milk',
+            itemLevel: 80,
+            alchemyDetail: { isCoinifiable: true, decomposeItems: [{}], transmuteDropTable: [{}] },
+        },
+    };
+    state.inventory = [
+        { itemHrid: HOLY_MILK, count: 5000, enhancementLevel: 0, itemLocationHrid: '/item_locations/inventory' },
+    ];
+    state.profits = { coinify: figure(-718000), decompose: figure(20000), transmute: figure(90000) };
+    game = {
+        state: { alchemyItemOverrideData: null },
+        handleGoToMarketplace: () => {},
+        handleGoToAction: vi.fn(),
+        handleAlchemizeItem: vi.fn((itemHash) => {
+            game.state.alchemyItemOverrideData = { itemHash };
+            drawPanel(itemHash);
+            setTimeout(() => (game.state.alchemyItemOverrideData = null));
+        }),
+    };
+    document.body.innerHTML = '<div id="root"></div>';
+    document.getElementById('root')._reactRootContainer = { current: { stateNode: game } };
+    openBest.initialize();
+});
+
+afterEach(() => {
+    openBest.disable();
+    vi.useRealTimers();
+});
+
+describe('Alchemize opens the best action', () => {
+    it.each([
+        ['coinify', 0, { coinify: figure(500), decompose: figure(20), transmute: figure(90) }],
+        ['decompose', 1, { coinify: figure(-718000), decompose: figure(200), transmute: figure(90) }],
+        ['transmute', 2, { coinify: figure(-718000), decompose: figure(20), transmute: figure(90) }],
+    ])('opens %s when it pays best', async (_name, index, profits) => {
+        state.profits = profits;
+        gameTab = index === 0 ? 2 : 0;
+        await press();
+        expect(clicks).toEqual([index]);
+        expect(state.profitCalls[0]).toEqual([HOLY_MILK, 0, { honorExcludeSellTax: true }]);
+    });
+
+    it('breaks a tie in the walk order', async () => {
+        state.profits = { coinify: figure(5), decompose: figure(90), transmute: figure(90) };
+        await press();
+        expect(clicks).toEqual([1]);
+    });
+
+    it('opens the least bad action when all lose', async () => {
+        state.profits = { coinify: figure(-900), decompose: figure(-20), transmute: figure(-90) };
+        await press();
+        expect(clicks).toEqual([1]);
+    });
+
+    it('does not click a tab that is already the best', async () => {
+        gameTab = 2;
+        await press();
+        expect(clicks).toEqual([]);
+    });
+
+    it('opens a floor that beats every complete figure', async () => {
+        state.profits = { coinify: figure(10), decompose: figure(5), transmute: unpriced(90) };
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('counts a ceiling below the winner as beaten', async () => {
+        state.profits = {
+            coinify: figure(10),
+            decompose: figure(50),
+            transmute: figure(40, { hasMissingPrices: true }),
+        };
+        await press();
+        expect(clicks).toEqual([1]);
+    });
+
+    it.each([
+        ['nothing is priced', { coinify: unpriced(0), decompose: unpriced(5), transmute: unpriced(9) }],
+        [
+            'a floor below the winner may be higher',
+            { coinify: figure(10), decompose: figure(5), transmute: unpriced(1) },
+        ],
+        [
+            'the winner is a ceiling',
+            { coinify: figure(1), decompose: figure(2), transmute: figure(9, { hasMissingPrices: true }) },
+        ],
+        ['one action has no figure', { coinify: figure(1), decompose: figure(2) }],
+        ['there are no figures', {}],
+    ])("keeps the game's tab when %s", async (_name, profits) => {
+        state.profits = profits;
+        // A tab no pick can be, so any pick at all would show as a click
+        gameTab = 3;
+        await press();
+        expect(clicks).toEqual([]);
+    });
+
+    it('opens the only action an item has', async () => {
+        state.items[HOLY_MILK].alchemyDetail = { decomposeItems: [{}] };
+        state.profits = { decompose: figure(-5) };
+        await press();
+        expect(clicks).toEqual([1]);
+    });
+
+    it('leaves a refined item with Unrefine alone', async () => {
+        state.items[HOLY_MILK].alchemyDetail.unrefineDetail = { baseItemHrid: '/items/milk' };
+        await press();
+        expect(clicks).toEqual([]);
+    });
+
+    it('does not pick an action the alchemy level cannot do', async () => {
+        const data = (await import('../../core/data-manager.js')).default;
+        const original = data.getInitClientData;
+        data.getInitClientData = () => ({
+            actionDetailMap: {
+                '/actions/alchemy/transmute': { levelRequirement: { skillHrid: '/skills/alchemy', level: 101 } },
+            },
+        });
+        await press();
+        data.getInitClientData = original;
+        expect(clicks).toEqual([1]);
+    });
+
+    it('prices an enhanced copy at its own level', async () => {
+        state.inventory.push({ ...state.inventory[0], enhancementLevel: 3, count: 1 });
+        await press(HOLY_MILK, 3);
+        expect(state.profitCalls[0][1]).toBe(3);
+        expect(clicks).toEqual([2]);
+    });
+
+    it("chooses after the game's own move off the tab it opened on", async () => {
+        game.handleAlchemizeItem.mockImplementation((itemHash) => {
+            game.state.alchemyItemOverrideData = { itemHash };
+            drawPanel(itemHash);
+            setTimeout(() => {
+                game.state.alchemyItemOverrideData = null;
+                const tabs = [...document.querySelectorAll('[role="tab"]')];
+                tabs.forEach((tab, i) => tab.setAttribute('aria-selected', String(i === 1)));
+            });
+        });
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('clicks once for two quick presses', async () => {
+        state.evReady = false;
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(300);
+        pressAlchemize(hashOf(HOLY_MILK));
+        state.evReady = true;
+        await settle();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('leaves a player tab click made during the wait', async () => {
+        state.evReady = false;
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(300);
+        // The tab the game opened on: choosing it again is still the player's choice
+        document.querySelector('[role="tab"]').click();
+        state.evReady = true;
+        await settle();
+        expect(clicks).toEqual([0]);
+    });
+
+    it('waits a short time for expected values, then opens', async () => {
+        state.evReady = false;
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(400);
+        expect(clicks).toEqual([]);
+        state.evReady = true;
+        await settle();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('gives up when expected values stay unloaded, and does not move later', async () => {
+        state.evReady = false;
+        await press();
+        state.evReady = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(clicks).toEqual([]);
+    });
+
+    it.each([
+        ['the setting is turned off', () => (state.settings[SETTING] = false)],
+        ['the character switches', () => (state.character = 7)],
+        ['the switching event fires', () => state.listeners.character_switching()],
+        ['the panel closes', () => document.querySelector('.panel-host').remove()],
+        ['the item is gone', () => (state.inventory = [])],
+        ['another item is put in the slot', () => document.querySelector('use').setAttribute('href', '#milk')],
+        ['the feature is disabled', () => openBest.disable()],
+    ])('does nothing when %s during the wait', async (_name, change) => {
+        state.evReady = false;
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(300);
+        change();
+        state.evReady = true;
+        await settle();
+        expect(clicks).toEqual([]);
+    });
+
+    it('does not catch a trip Toolasha makes itself', async () => {
+        openAlchemyOnItem(game, { itemHrid: HOLY_MILK, actionType: 'coinify' });
+        await settle();
+        expect(game.handleAlchemizeItem).toHaveBeenCalled();
+        expect(clicks).toEqual([]);
+    });
+
+    it('does not catch a Toolasha button inside the item menu', async () => {
+        await press(HOLY_MILK, 0, { className: 'mwi-view-action-popup-button' });
+        expect(clicks).toEqual([]);
+    });
+
+    it('ignores another menu button', async () => {
+        game.handleAlchemizeItem.mockImplementation(() => {});
+        await press();
+        expect(state.profitCalls).toEqual([]);
+    });
+
+    it('does nothing when the setting is off', async () => {
+        openBest.disable();
+        state.settings[SETTING] = false;
+        openBest.initialize();
+        await press();
+        expect(clicks).toEqual([]);
+    });
+});

@@ -792,6 +792,14 @@ export const settingsGroups = {
                 default: true,
                 help: "Adds a Game / Profit/hr / XP/hr toggle to the Alchemize Item picker, remembered per tab. Game by default, so the picker's order never changes until a tab is switched to Profit/hr or XP/hr.",
             },
+            alchemy_openBestAction: {
+                id: 'alchemy_openBestAction',
+                needsPrices: true,
+                label: 'Alchemy panel: Open Alchemize on the best action',
+                type: 'checkbox',
+                default: true,
+                help: "After you press Alchemize in an item's menu, shows the Coinify, Decompose or Transmute tab with the highest profit per hour. The game's tab stays when a missing price leaves that unsure. Nothing is queued.",
+            },
             alchemy_transmuteHistory: {
                 id: 'alchemy_transmuteHistory',
                 needsPrices: true,
