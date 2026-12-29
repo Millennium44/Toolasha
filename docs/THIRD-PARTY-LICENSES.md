@@ -337,10 +337,3 @@ The one exception to "no code" above: `src/utils/upgrade-enhancement.js` and its
 decimal being the chance of one extra level, and a recipe that retains enhancement keeps the whole
 level. The rule was also checked against the game client's own recipe panel text. The code is
 Toolasha's own rewrite of that rule.
-
-## Metz Combat Sim Helper
-
-The group combat loadout entry in the Metz export (`src/features/combat/combat-sim-export-metz.js`) follows
-**Metz Combat Sim Helper** by Metzli, version 0.8.16, MIT
-(<https://greasyfork.org/en/scripts/596494>): a party member's View Loadout sent as one saved loadout marked
-`groupCombat`, and your own marked by the loadout your party slot names. The code is Toolasha's own.
