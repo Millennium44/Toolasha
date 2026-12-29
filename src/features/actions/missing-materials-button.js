@@ -83,6 +83,7 @@ import {
 } from '../../utils/inventory-reservations.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 import { goalPlanner } from '../../utils/bundle-bridge.js';
+import { BILL_LINE_FIELDS, describeLineTerms, fillBillForm, mergeLineTerms } from './bill-line-price.js';
 
 /**
  * The owner this feature claims stock under, while its tabs are open.
@@ -123,6 +124,9 @@ let enhancingPanelWatchers = [];
 let inventoryUpdateHandler = null;
 let unsubscribeBaseReservations = null;
 let baseQueueHandler = null;
+let billListingsHandler = null;
+/** Counts tab presses that open a form, so an older one gives way */
+let linePress = 0;
 let billCharacterHandler = null;
 let billGeneration = 0;
 let storedActionHrid = null;
@@ -1667,6 +1671,8 @@ async function waitForMarketplace() {
 
 /** Marks the Next control, so the badge refresh finds it */
 const NEXT_ATTR = 'data-mwi-next-item';
+/** On a tab while Next is pressing it */
+const NEXT_PRESS_ATTR = 'data-mwi-next-press';
 
 /** The beat a navigation takes before its order form's button is looked for, as the Consumables walk waits */
 const NEXT_OPEN_DELAY_MS = 400;
@@ -1757,7 +1763,7 @@ function recommendedForm(itemHrid, level, count) {
  * has not been seen to start at the level of the page it was opened from.
  * @returns {Promise<boolean>} False when no form was asked for
  */
-async function openOrderForm(shortcuts, mode, level, isCancelled, isReady) {
+async function openOrderForm(shortcuts, mode, level, isCancelled, isReady, instantOnly = false) {
     if (level > 0 && mode !== 'instant') return false;
     if (mode === 'instant') {
         try {
@@ -1766,11 +1772,170 @@ async function openOrderForm(shortcuts, mode, level, isCancelled, isReady) {
         } catch (error) {
             // An empty book has no Buy Now to take: a buy order, as the walk does
             if (error?.message === 'Cancelled' || isCancelled()) throw error;
-            if (level > 0) return false;
+            if (level > 0 || instantOnly) return false;
         }
     }
     await shortcuts.clickListingButton('+ New Buy Listing', 'Button_buy', 3000, isCancelled, isReady);
     return true;
+}
+
+/**
+ * After a navigation to a line's item: wait a beat, then open its buy form, only on that item's own page at that
+ * level.
+ *
+ * @param {Object} options
+ * @param {string} options.itemHrid - The line's item
+ * @param {number} options.level - The line's enhancement level
+ * @param {Object|null} options.pageBefore - The marketplace page the press started on
+ * @param {() => boolean} options.stopped - Whether the press is over: overtaken, the bill gone, a window up
+ * @param {() => 'instant'|'order'} options.mode - Which form to open
+ * @param {boolean} [options.instantOnly] - Never fall back to a buy listing
+ * @returns {Promise<'opened'|'hand'|'over'>} `hand` when the player has to open the form
+ */
+async function openFormAfterNavigation({ itemHrid, level, pageBefore, stopped, mode, instantOnly = false }) {
+    // Not on the module's timer registry: cleanup() clears that, and a house row's press would wait for good
+    await new Promise((resolve) => setTimeout(resolve, NEXT_OPEN_DELAY_MS));
+    const shortcuts = nextFormShortcuts();
+    if (!shortcuts) return 'over';
+    let reached = false;
+    const shows = (current) => current?.itemHrid === itemHrid && current.enhancementLevel === level;
+    // Overtaken, the bill gone, a window up, or a page that is neither this item's nor the one the press
+    // started on: this press is over for good, so nothing opens by itself later
+    let over = false;
+    const isCancelled = () => {
+        if (over || stopped()) over = true;
+        else {
+            const current = shortcuts.currentMarketItem();
+            if (shows(current)) reached = true;
+            else if (current) {
+                const notCaughtUp =
+                    current.itemHrid === pageBefore?.itemHrid &&
+                    current.enhancementLevel === pageBefore.enhancementLevel;
+                over = reached || !notCaughtUp;
+            }
+        }
+        return over;
+    };
+    // The form is opened only on this item's own page at this level, never on whatever is still up
+    const isReady = () => shows(shortcuts.currentMarketItem());
+    if (isCancelled()) return 'over';
+    try {
+        const asked = await openOrderForm(shortcuts, mode(), level, isCancelled, isReady, instantOnly);
+        return asked ? 'opened' : 'hand';
+    } catch (error) {
+        if (error?.message === 'Cancelled' || isCancelled()) return 'over';
+        throw error;
+    }
+}
+
+/** The order ids an item's bill lines were already netted by */
+function creditedOrders(itemHrid) {
+    return new Set(
+        (storedMaterialList?.lines || [])
+            .filter((line) => line.itemHrid === itemHrid)
+            .flatMap((line) => (line.orderCredit?.orders || []).map((order) => order.id))
+    );
+}
+
+/** The price terms of the open bill's lines for one item and level */
+function lineTerms(itemHrid, level) {
+    return mergeLineTerms(
+        (storedMaterialList?.lines || []).filter(
+            (line) => line.itemHrid === itemHrid && Math.floor(Number(line.enhancementLevel) || 0) === level
+        )
+    );
+}
+
+/** A material line as its tab draws it: what is already on order, and the line's price terms */
+function billTabMaterial(material) {
+    const level = material.enhancementLevel || 0;
+    const terms = lineTerms(material.itemHrid, level);
+    const orderedUnits =
+        material.missing > 0 ? buyUnitsOnOrder(material.itemHrid, level, creditedOrders(material.itemHrid)).units : 0;
+    return {
+        ...material,
+        orderedUnits,
+        ...(terms ? { unitPrice: terms.price, lineTitle: describeLineTerms(terms) } : {}),
+    };
+}
+
+/** Units of a tab's line that are short and on no buy order of the player's */
+function unorderedUnits(tab) {
+    const missing = Number(tab?.getAttribute('data-missing-quantity')) || 0;
+    if (missing <= 0) return 0;
+    const itemHrid = tab.getAttribute('data-item-hrid');
+    const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
+    return Math.max(0, missing - buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid)).units);
+}
+
+/** A tab's `unorderedUnits` for as long as its bill and character are the open ones */
+function billQuantity(tabRef) {
+    const generation = billGeneration;
+    const characterId = dataManager.getCurrentCharacterId?.();
+    return () =>
+        generation === billGeneration && dataManager.getCurrentCharacterId?.() === characterId
+            ? unorderedUnits(tabRef.tab)
+            : 0;
+}
+
+/**
+ * Arm the buy form for one line. A line with a price or a maximum fills its own form, so that no other writer's
+ * price or amount applies to it.
+ */
+function armLine(itemHrid, enhancementLevel, quantity) {
+    const terms = lineTerms(itemHrid, enhancementLevel);
+    const generation = billGeneration;
+    const characterId = dataManager.getCurrentCharacterId?.();
+    const fillForm = terms?.claimsPrice
+        ? (modal) =>
+              fillBillForm(modal, {
+                  itemHrid,
+                  level: enhancementLevel,
+                  terms,
+                  quantity,
+                  isCurrent: () =>
+                      generation === billGeneration && dataManager.getCurrentCharacterId?.() === characterId,
+              })
+        : null;
+    autofillManager.setPendingCalculation(quantity, {
+        itemHrid,
+        enhancementLevel,
+        ...(fillForm ? { fillForm } : {}),
+    });
+}
+
+/** A press on the tab of a line with terms: open the form the line asks for. Nothing inside it is pressed */
+async function openLineForm({ tab, itemHrid, level, terms, pageBefore, quantity }) {
+    const press = ++linePress;
+    if (!nextFormShortcuts() || windowShowing() || !(quantity() > 0)) return;
+    const mine = billGeneration;
+    let overtaken = false;
+    const onOtherClick = (event) => {
+        if (tab.contains(event.target)) return;
+        if (event.isTrusted || event.target?.closest?.('[role="tab"]')) overtaken = true;
+    };
+    document.addEventListener('click', onOtherClick, true);
+    const name = dataManager.getItemDetails?.(itemHrid)?.name || itemHrid.split('/').pop().replace(/_/g, ' ');
+    const label = level > 0 ? `${name} +${level}` : name;
+    try {
+        const outcome = await openFormAfterNavigation({
+            itemHrid,
+            level,
+            pageBefore,
+            stopped: () =>
+                overtaken || press !== linePress || mine !== billGeneration || windowShowing() || !(quantity() > 0),
+            mode: () => terms.form || 'order',
+            instantOnly: terms.form === 'instant',
+        });
+        if (outcome === 'hand') {
+            showToast(`Open the buy form for ${label} by hand. Nothing was filled.`, { kind: 'warn' });
+        }
+    } catch (error) {
+        console.error('[MissingMats] Opening a buy form failed:', error);
+        showToast(`Could not open the buy form for ${label}. Open it by hand.`, { kind: 'warn' });
+    } finally {
+        document.removeEventListener('click', onOtherClick, true);
+    }
 }
 
 /**
@@ -1790,6 +1955,7 @@ async function openOrderForm(shortcuts, mode, level, isCancelled, isReady) {
  * @param {(quantity: () => number) => void} options.disarm - Disarm that amount if it is still the one armed, when
  *   the bill went away during a press
  * @param {(itemHrid: string) => Set} [options.creditedOrders] - Order ids the bill is already netted by
+ * @param {(itemHrid: string, level: number) => Object|null} [options.lineTermsFor] - A line's price terms
  * @returns {HTMLElement} The control, with `noteOpened(tab)` for the row's tab clicks
  */
 export function createNextMaterialControl({
@@ -1800,6 +1966,7 @@ export function createNextMaterialControl({
     arm,
     disarm,
     creditedOrders = () => new Set(),
+    lineTermsFor = () => null,
 }) {
     // The crafting plan's walk has a Next of its own on screen while it is buying
     addStyles(`html[data-mwi-walk-buying] [${NEXT_ATTR}] { display: none !important; }`, 'mwi-next-material-style');
@@ -1944,45 +2111,29 @@ export function createNextMaterialControl({
         };
         try {
             const pageBefore = nextFormShortcuts()?.currentMarketItem();
-            // The item's own tab selects it, arming the whole shortfall; that is then cut to what is not on order
+            // The item's own tab selects it; the mark keeps that click from opening a form of its own
+            next.tab.setAttribute(NEXT_PRESS_ATTR, 'true');
             next.tab.click();
+            next.tab.removeAttribute(NEXT_PRESS_ATTR);
             arm(next.hrid, next.level, quantity);
             document.addEventListener('click', onOtherClick, true);
             const mine = opens;
             refresh();
             if (!nextFormShortcuts()) return;
-            // Not on the module's timer registry: cleanup() clears that, and a house row's press would wait for good
-            await new Promise((resolve) => setTimeout(resolve, NEXT_OPEN_DELAY_MS));
-            const shortcuts = nextFormShortcuts();
-            if (!shortcuts) return;
-            let reached = false;
-            const shows = (current) => current?.itemHrid === next.hrid && current.enhancementLevel === next.level;
-            // Overtaken, the bill gone, a window up, or a page that is neither this item's nor the one the press
-            // started on: this press is over for good, so nothing opens by itself later
-            let over = false;
-            const isCancelled = () => {
-                if (over || overtaken || gone() || opens !== mine || windowShowing() || unordered() <= 0) over = true;
-                else {
-                    const current = shortcuts.currentMarketItem();
-                    if (shows(current)) reached = true;
-                    else if (current) {
-                        const notCaughtUp =
-                            current.itemHrid === pageBefore?.itemHrid &&
-                            current.enhancementLevel === pageBefore.enhancementLevel;
-                        over = reached || !notCaughtUp;
-                    }
-                }
-                return over;
-            };
-            // The form is opened only on this item's own page at this level, never on whatever is still up
-            const isReady = () => shows(shortcuts.currentMarketItem());
-            if (isCancelled()) return;
-            const mode = recommendedForm(next.hrid, next.level, unordered());
+            const terms = lineTermsFor(next.hrid, next.level);
             try {
-                const asked = await openOrderForm(shortcuts, mode, next.level, isCancelled, isReady);
-                if (!asked) message = `Open the buy form for ${lineName(next.tab)} by hand`;
-            } catch (error) {
-                if (error?.message === 'Cancelled' || isCancelled()) return;
+                const outcome = await openFormAfterNavigation({
+                    itemHrid: next.hrid,
+                    level: next.level,
+                    pageBefore,
+                    stopped: () => overtaken || gone() || opens !== mine || windowShowing() || unordered() <= 0,
+                    mode: () =>
+                        terms?.form ||
+                        (terms?.claimsPrice ? 'order' : recommendedForm(next.hrid, next.level, unordered())),
+                    instantOnly: terms?.form === 'instant',
+                });
+                if (outcome === 'hand') message = `Open the buy form for ${lineName(next.tab)} by hand`;
+            } catch {
                 showToast(
                     `Could not open the buy form for ${lineName(next.tab)}. The quantity is filled in, finish it by hand.`,
                     { kind: 'warn' }
@@ -2025,19 +2176,24 @@ export function createNextMaterialControl({
  */
 function makeMaterialClickHandler(tabRef) {
     return (_e, mat) => {
-        // Read the current missing quantity from the tab's data attribute,
-        // which is kept up-to-date by the inventory listener. Armed for this
-        // tab's item: the calculation persists on purpose, so without the item
-        // it would go on filling buy boxes long after this tab is gone.
-        autofillManager.setPendingCalculation(
-            () => parseInt(tabRef.tab?.getAttribute('data-missing-quantity') || '0', 10),
-            { itemHrid: mat.itemHrid, enhancementLevel: mat.enhancementLevel || 0 }
-        );
+        const level = mat.enhancementLevel || 0;
+        // What is missing and on no buy order, read off the tab as the form fills. Armed for this tab's item:
+        // the calculation persists on purpose, so without the item it would go on filling buy boxes long after
+        // this tab is gone.
+        const quantity = billQuantity(tabRef);
+        const terms = lineTerms(mat.itemHrid, level);
+        // The buy form's observer is otherwise only started with the action panel button
+        if (terms) autofillManager.initialize?.();
+        armLine(mat.itemHrid, level, quantity);
+        const pageBefore = terms ? nextFormShortcuts()?.currentMarketItem() : null;
         // A material is the unenhanced item; a bill line may name a level — a
         // piece of gear the Upgrade tab wants at +7 — and the listing to open
         // is that level's, not the +0 one underneath it
-        navigateToMarketplace(mat.itemHrid, mat.enhancementLevel || 0);
+        navigateToMarketplace(mat.itemHrid, level);
         noteOpenedTab(tabRef.tab);
+        // Next opens the form itself, and any press ends an earlier one
+        if (!terms || tabRef.tab?.hasAttribute(NEXT_PRESS_ATTR)) linePress++;
+        else openLineForm({ tab: tabRef.tab, itemHrid: mat.itemHrid, level, terms, pageBefore, quantity });
     };
 }
 
@@ -2073,13 +2229,10 @@ function buildTesterMaterialTab(material, testerTab) {
               // went on filling every later buy box, for any item. A dialog
               // that names no item (the Shop's own, when it draws no item
               // icon) still fills — see modalItemHrid.
-              autofillManager.setPendingCalculation(
-                  () => parseInt(tabRef.tab?.getAttribute('data-missing-quantity') || '0', 10),
-                  { itemHrid: mat.itemHrid }
-              );
+              autofillManager.setPendingCalculation(billQuantity(tabRef), { itemHrid: mat.itemHrid });
           }
         : makeMaterialClickHandler(tabRef);
-    const tab = createMaterialTab(material, testerTab, handler, { owner: TAB_OWNER });
+    const tab = createMaterialTab(billTabMaterial(material), testerTab, handler, { owner: TAB_OWNER });
     tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
     tabRef.tab = tab;
     tab.setAttribute('data-tester-sold', sold ? 'true' : 'false');
@@ -2096,7 +2249,7 @@ function buildTesterMaterialTab(material, testerTab) {
  */
 function buildMarketplaceMaterialTab(material, referenceTab) {
     const tabRef = { tab: null };
-    const tab = createMaterialTab(material, referenceTab, makeMaterialClickHandler(tabRef), {
+    const tab = createMaterialTab(billTabMaterial(material), referenceTab, makeMaterialClickHandler(tabRef), {
         owner: TAB_OWNER,
         // The tab is still in the row while this runs
         onDismiss: () =>
@@ -2198,7 +2351,7 @@ function createBuyNextControl() {
     const refreshNote = () => {
         const next = nextBuyableTab();
         note.textContent = next
-            ? `${next.getAttribute('data-item-name')} × ${next.getAttribute('data-missing-quantity')}`
+            ? `${next.getAttribute('data-item-name')} × ${unorderedUnits(next)}`
             : 'nothing left to buy';
     };
     refreshNote();
@@ -2218,7 +2371,7 @@ function createBuyNextControl() {
         }
         busy = true;
         const name = tab.getAttribute('data-item-name') || '';
-        const quantity = parseInt(tab.getAttribute('data-missing-quantity') || '0', 10);
+        const quantity = unorderedUnits(tab);
         note.textContent = `buying ${name} × ${quantity}…`;
         // The flow below waits on the game for seconds. A bill closed, replaced or switched to another character in
         // that time, or a purchase that already covered the line, must not still press Buy for the old figure.
@@ -2228,7 +2381,7 @@ function createBuyNextControl() {
             generation === billGeneration &&
             dataManager.getCurrentCharacterId?.() === characterId &&
             document.body.contains(tab) &&
-            parseInt(tab.getAttribute('data-missing-quantity') || '0', 10) >= quantity;
+            unorderedUnits(tab) >= quantity;
         try {
             const outcome = await buyOneFromTesterShop(name, quantity, stillWanted);
             note.textContent = outcome.ok ? `bought ${name} × ${quantity}` : `${name}: ${outcome.reason}`;
@@ -2255,7 +2408,7 @@ function nextBuyableTab() {
         currentMaterialsTabs.find(
             (tab) =>
                 tab.getAttribute('data-tester-sold') === 'true' &&
-                parseInt(tab.getAttribute('data-missing-quantity') || '0', 10) > 0 &&
+                unorderedUnits(tab) > 0 &&
                 document.body.contains(tab)
         ) || null
     );
@@ -2382,6 +2535,8 @@ async function buyOneFromTesterShop(itemName, quantity, stillWanted = () => true
  * @returns {Promise<boolean>} Whether a page opened and tabs were drawn
  */
 async function openWhereBought(materials, strategyInfo = null) {
+    // An earlier bill's arming, its price terms with it, does not carry over
+    autofillManager.clearQuantity();
     const generation = billGeneration;
     const characterId = dataManager.getCurrentCharacterId?.();
     const isCurrent = () => generation === billGeneration && dataManager.getCurrentCharacterId?.() === characterId;
@@ -2760,15 +2915,10 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
         getTabs: () => currentMaterialsTabs,
         owner: TAB_OWNER,
         isCurrent: () => generation === billGeneration,
-        arm: (itemHrid, enhancementLevel, quantity) =>
-            autofillManager.setPendingCalculation(quantity, { itemHrid, enhancementLevel }),
+        arm: armLine,
         disarm: (quantity) => autofillManager.clearPending(quantity),
-        creditedOrders: (itemHrid) =>
-            new Set(
-                (storedMaterialList?.lines || [])
-                    .filter((line) => line.itemHrid === itemHrid)
-                    .flatMap((line) => (line.orderCredit?.orders || []).map((order) => order.id))
-            ),
+        creditedOrders,
+        lineTermsFor: lineTerms,
     });
     insertTabInOrder(tabsContainer, next, 'next');
     currentMaterialsTabs.push(next);
@@ -2791,6 +2941,12 @@ function setupInventoryListener() {
     if (inventoryUpdateHandler) {
         webSocketHook.off('*', inventoryUpdateHandler);
     }
+
+    // A buy order placed, filled or cancelled moves the badges. Heard from the data manager as well as the
+    // socket below, since its copy of the listings is current by then
+    if (billListingsHandler) dataManager.off('market_listings_updated', billListingsHandler);
+    billListingsHandler = () => updateTabsOnInventoryChange();
+    dataManager.on('market_listings_updated', billListingsHandler);
 
     // Create new listener that watches for inventory-related messages
     inventoryUpdateHandler = (data) => {
@@ -2933,7 +3089,7 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
         const material = tabMaterials.find((m) => m.itemHrid === itemHrid && (m.enhancementLevel || 0) === level);
 
         if (material) {
-            updateTabBadge(tab, material);
+            updateTabBadge(tab, billTabMaterial(material));
         }
     });
     // Controls pinned beside the tabs (Buy next) re-read the badges
@@ -2981,6 +3137,8 @@ function handleMarketplaceCleanup() {
         dataManager.off('items_updated', baseQueueHandler);
     }
     baseQueueHandler = null;
+    if (billListingsHandler) dataManager.off('market_listings_updated', billListingsHandler);
+    billListingsHandler = null;
     if (billCharacterHandler) dataManager.off('character_switching', billCharacterHandler);
     billCharacterHandler = null;
 
@@ -3379,8 +3537,9 @@ function assertOwnedListAvailable(materials) {
  * action panel button builds, from a list instead of a recipe. A line that
  * names an enhancement level opens that level's listing.
  *
- * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number, onOrder?: number}>} lines - Totals
- *   needed. A line's `onOrder` is the resting buy-order units its `count` was already netted by (the total is
+ * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number, onOrder?: number, price?: number,
+ *   maxPrice?: number, form?: 'order'|'instant'}>} lines - Totals needed. `price`, `maxPrice` and `form` make the
+ *   line's tab open that buy form filled in, see bill-line-price.js. A line's `onOrder` is the resting buy-order units its `count` was already netted by (the total is
  *   what is wanted less those); they are credited by order, see order-credit.js
  * @param {Object} [options] - Options
  * @param {string|null} [options.ownerId] - The caller's reservation-ledger owner id, when it
@@ -3601,6 +3760,8 @@ export async function openAlchemyMissingMaterials(itemHrid, actionType, numActio
 }
 
 export default {
+    /** The optional line fields `openMaterialsList` understands, for other scripts to check */
+    billLineFields: BILL_LINE_FIELDS,
     initialize,
     openAlchemyMissingMaterials,
     cleanup,

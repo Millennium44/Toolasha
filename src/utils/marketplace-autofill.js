@@ -547,6 +547,16 @@ function raisePriceToCoverQuantity(modal, itemHrid, quantity) {
 let latestIntentOwner = null;
 
 /**
+ * Whether the standing arming sets this buy form's price itself (see `fillForm` in `setPendingCalculation`), so no
+ * price strategy is to fill it.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {boolean}
+ */
+export function buyPriceClaimed(modal) {
+    return Boolean(latestIntentOwner?.claimsPrice?.(modal));
+}
+
+/**
  * Create an autofill manager instance
  * Manages storing quantity to autofill and observing buy modals
  * @param {string} observerId - Unique ID for this observer (e.g., 'MissingMats-Actions')
@@ -557,8 +567,16 @@ export function createAutofillManager(observerId) {
     let pendingCalculation = null;
     let armedItemHrid = null;
     let armedLevel = null;
+    let armedFill = null;
     let observerUnregister = null;
-    const self = {};
+    const self = {
+        claimsPrice(modal) {
+            if (!armedFill) return false;
+            const item = modalItemHrid(modal);
+            const level = readEnhancementLevel(modal);
+            return (!item || item === armedItemHrid) && (level === null || level === armedLevel);
+        },
+    };
 
     /** Stand down from filling, without touching another manager's claim */
     const releaseIntent = () => {
@@ -570,6 +588,7 @@ export function createAutofillManager(observerId) {
         pendingCalculation = null;
         armedItemHrid = null;
         armedLevel = null;
+        armedFill = null;
         releaseIntent();
     };
 
@@ -588,6 +607,7 @@ export function createAutofillManager(observerId) {
             pendingCalculation = null;
             armedItemHrid = itemHrid;
             armedLevel = null;
+            armedFill = null;
             latestIntentOwner = self;
         },
 
@@ -605,8 +625,11 @@ export function createAutofillManager(observerId) {
          * @param {string} [options.itemHrid] - Arm for this item only; see `setQuantity`
          * @param {number} [options.enhancementLevel] - Arm for this level only: a form showing another level is
          *   left alone. A form whose level cannot be read, and an arming with no level, fill as before
+         * @param {Function} [options.fillForm] - Fills this arming's buy forms itself, price and amount, in place
+         *   of the amount fill here; returns false when the form is not ready. Needs `itemHrid`
          */
-        setPendingCalculation(fn, { itemHrid = null, enhancementLevel = null } = {}) {
+        setPendingCalculation(fn, { itemHrid = null, enhancementLevel = null, fillForm = null } = {}) {
+            armedFill = fillForm;
             armedLevel = enhancementLevel;
             pendingCalculation = fn;
             activeQuantity = null;
@@ -676,6 +699,8 @@ export function createAutofillManager(observerId) {
                     const level = readEnhancementLevel(modal);
                     if (level !== null && level !== armedLevel) return false;
                 }
+
+                if (armedFill) return armedFill(modal);
 
                 const filled = handleBuyModal(
                     modal,

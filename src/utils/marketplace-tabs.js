@@ -222,8 +222,12 @@ function reservedBadgeLine(material) {
  */
 export function missingCostSuffix(material) {
     try {
-        if (!material?.itemHrid || !(material.missing > 0) || material.isTradeable === false) return '';
+        // Units already on a buy order are not costed again
+        const missing = material?.missing - (material?.orderedUnits || 0);
+        if (!material?.itemHrid || !(missing > 0) || material.isTradeable === false) return '';
         if (isIronCowCharacter()) return '';
+        // A line that names its price is costed at it
+        if (material.unitPrice > 0) return ` · ${formatKMB(material.unitPrice * missing)}`;
         const level = Math.max(0, Math.floor(Number(material.enhancementLevel) || 0));
         const info = getItemPriceInfo(material.itemHrid, {
             enhancementLevel: level,
@@ -232,7 +236,7 @@ export function missingCostSuffix(material) {
             marketQuote: true,
         });
         if (!(info?.price > 0)) return '';
-        return ` · ${info.estimated ? '~' : ''}${formatKMB(info.price * material.missing)}`;
+        return ` · ${info.estimated ? '~' : ''}${formatKMB(info.price * missing)}`;
     } catch (error) {
         console.error('[MarketplaceTabs] Could not price a missing line:', error);
         return '';
@@ -260,6 +264,39 @@ export function materialTabName(material) {
     return level > 0 && !titleCase.endsWith(` +${level}`) ? `${titleCase} +${level}` : titleCase;
 }
 
+/**
+ * The colored status line of a material tab. `orderedUnits` is how many of the missing units are already on the
+ * player's own buy orders, for a line that counts them.
+ * @param {Object} material - A material line
+ * @returns {{statusColor: string, statusText: string}}
+ */
+function materialStatus(material) {
+    if (!material.isTradeable) return { statusColor: '#888888', statusText: 'Not Tradeable' };
+    if (!(material.missing > 0)) {
+        return { statusColor: '#4ade80', statusText: `Sufficient (${formatWithSeparator(material.required)})` };
+    }
+    const ordered = material.orderedUnits || 0;
+    if (ordered >= material.missing) {
+        return { statusColor: '#60a5fa', statusText: `On order: ${formatWithSeparator(material.missing)}` };
+    }
+    // Show queued amount if any materials are reserved by queue
+    const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
+    const orderedText = ordered > 0 ? ` · ${formatWithSeparator(ordered)} on order` : '';
+    return {
+        statusColor: '#ef4444',
+        statusText:
+            `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}${orderedText}` +
+            missingCostSuffix(material),
+    };
+}
+
+/** The attributes beside the badge: units on order for other readers, and the line's price terms as a tooltip */
+function markMaterialTab(tab, material) {
+    if (material.orderedUnits > 0) tab.setAttribute('data-on-order', String(material.orderedUnits));
+    else tab.removeAttribute('data-on-order');
+    if (material.lineTitle) tab.title = material.lineTitle;
+}
+
 export function createMaterialTab(material, referenceTab, onClickCallback, options = {}) {
     // Clone reference tab structure
     const tab = referenceTab.cloneNode(true);
@@ -271,25 +308,9 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
     if (options.owner) tab.setAttribute('data-mwi-tab-owner', options.owner);
     ensurePriceHooks();
 
-    // Color coding:
-    // - Red: Missing materials (missing > 0)
-    // - Green: Sufficient materials (missing = 0)
-    // - Gray: Not tradeable
-    let statusColor;
-    let statusText;
-
-    if (!material.isTradeable) {
-        statusColor = '#888888'; // Gray - not tradeable
-        statusText = 'Not Tradeable';
-    } else if (material.missing > 0) {
-        statusColor = '#ef4444'; // Red - missing materials
-        // Show queued amount if any materials are reserved by queue
-        const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}${missingCostSuffix(material)}`;
-    } else {
-        statusColor = '#4ade80'; // Green - sufficient materials
-        statusText = `Sufficient (${formatWithSeparator(material.required)})`;
-    }
+    // Red: missing. Blue: on order. Green: sufficient. Gray: not tradeable
+    const { statusColor, statusText } = materialStatus(material);
+    markMaterialTab(tab, material);
 
     // Update text content
     const badgeSpan = tab.querySelector('[class*="TabsComponent_badge"]');
@@ -874,20 +895,8 @@ export function updateTabBadge(tab, update) {
     // level and owner note the tab was built with, so its cost tail and +N stay.
     const material = update?.itemHrid ? { ...update } : { ...tabMaterials.get(tab)?.material, ...update };
 
-    let statusColor;
-    let statusText;
-
-    if (!material.isTradeable) {
-        statusColor = '#888888';
-        statusText = 'Not Tradeable';
-    } else if (material.missing > 0) {
-        statusColor = '#ef4444';
-        const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-        statusText = `Missing: ${formatWithSeparator(material.missing)}${queuedText}${missingCostSuffix(material)}`;
-    } else {
-        statusColor = '#4ade80';
-        statusText = `Sufficient (${formatWithSeparator(material.required)})`;
-    }
+    const { statusColor, statusText } = materialStatus(material);
+    markMaterialTab(tab, material);
 
     const titleCaseName = materialTabName(material);
 
