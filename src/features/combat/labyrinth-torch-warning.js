@@ -84,11 +84,12 @@ function highestTaken({ skillHrid, monsterHrid }) {
         : labyrinthClearRate.getCombatSkipRoomLevel(monsterHrid);
     if (level > 0) return level;
     // 0 is "no skip level set", and also one so low that no room is left or a character level not known yet. With a
-    // skip level set, count no rooms: too few only makes the warning late, too many makes it false
-    const threshold = skillHrid
-        ? labyrinthClearRate.getSkipThreshold(skillHrid)
-        : labyrinthClearRate.getCombatSkipThreshold(monsterHrid);
-    return threshold ? 0 : Infinity;
+    // skip level set, count no rooms: too few only makes the warning late, too many makes it false. A saved 0 is set
+    // (skip from the own level up), so what counts is whether one is saved, not what it is
+    const isSet = skillHrid
+        ? labyrinthClearRate.hasSkillSkipSetting(skillHrid)
+        : labyrinthClearRate._hasSkipSetting(labyrinthClearRate._combatSkipKey(monsterHrid));
+    return isSet ? 0 : Infinity;
 }
 
 const isSkipped = (room) => Number(room.recommendedLevel) > highestTaken(room);

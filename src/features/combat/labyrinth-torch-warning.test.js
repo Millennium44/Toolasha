@@ -111,6 +111,9 @@ vi.mock('./labyrinth-clear-rate.js', () => ({
         getCombatSkipRoomLevel: (hrid) => game.skipLevels[hrid] ?? 0,
         getSkipThreshold: (hrid) => game.thresholds[hrid] ?? 0,
         getCombatSkipThreshold: (hrid) => game.thresholds[hrid] ?? 0,
+        hasSkillSkipSetting: (hrid) => hrid in game.thresholds,
+        _combatSkipKey: (hrid) => hrid,
+        _hasSkipSetting: (key) => key in game.thresholds,
     },
 }));
 
@@ -460,11 +463,27 @@ describe('the line in the bar', () => {
         game.thresholds = { '/monsters/dryad': 15 };
         await send(10, 40, 35);
         expect(line()).toBeNull();
+        // A saved 0 is a skip level too
+        game.thresholds = { '/monsters/dryad': 0 };
+        await send(10, 40, 35);
+        expect(line()).toBeNull();
         // A threshold that was never set skips nothing
         game.thresholds = {};
         await send(10, 40, 35);
         expect(line()).not.toBeNull();
     });
+});
+
+test('a skill room is not counted when its saved skip threshold of 0 leaves no room of the skill', async () => {
+    const brewing = { roomType: '/labyrinth_room_types/skilling', skillHrid: '/skills/brewing', recommendedLevel: 205 };
+    const roomData = message(10, 40, 35).labyrinth.roomData.map((row) =>
+        row.map((cell) => (cell.isCleared ? cell : { ...brewing }))
+    );
+    await send(10, 40, 35, { roomData });
+    expect(line()).not.toBeNull();
+    game.thresholds = { '/skills/brewing': 0 };
+    await send(10, 40, 35, { roomData });
+    expect(line()).toBeNull();
 });
 
 test('every message the game sends during a run can be judged as it is', () => {

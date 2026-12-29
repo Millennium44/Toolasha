@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import labyrinthClearRate from './labyrinth-clear-rate.js';
 import warning, { LINE_CLASS } from './labyrinth-torch-warning.js';
 
@@ -86,4 +87,21 @@ describe('the bar the clear rate calculator builds', () => {
         expect(part('button').style.visibility).toBe('hidden');
         await vi.waitFor(() => expect(line().style.left).toBe('101px'));
     });
+});
+
+test('the calculator tells a saved skip threshold of 0 from none, by the names the warning asks with', () => {
+    const before = dataManager.characterData;
+    const isSet = (hrid) => labyrinthClearRate._hasSkipSetting(labyrinthClearRate._combatSkipKey(hrid));
+    try {
+        dataManager.characterData = { characterSetting: { labyrinthSkipBrewing: 0, labyrinthSkipGiantScorpion: 0 } };
+        expect(labyrinthClearRate.getTargetRoomLevel('/skills/brewing')).toBe(0);
+        expect(labyrinthClearRate.hasSkillSkipSetting('/skills/brewing')).toBe(true);
+        expect(isSet('/monsters/giant_scorpion')).toBe(true);
+        dataManager.characterData = { characterSetting: {} };
+        expect(labyrinthClearRate.getTargetRoomLevel('/skills/brewing')).toBe(0);
+        expect(labyrinthClearRate.hasSkillSkipSetting('/skills/brewing')).toBe(false);
+        expect(isSet('/monsters/giant_scorpion')).toBe(false);
+    } finally {
+        dataManager.characterData = before;
+    }
 });
