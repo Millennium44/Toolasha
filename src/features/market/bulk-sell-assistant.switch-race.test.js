@@ -70,6 +70,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        tryGet: async () => ({ found: false, value: null }),
         get: async (_key, _store, fallback = null) => {
             // The read the switch lands inside
             if (world.gate) await world.gate;

@@ -32,7 +32,12 @@ vi.mock('../../core/dom-observer.js', () => ({
     default: { onClass: () => () => {}, register: () => () => {} },
 }));
 vi.mock('../../core/storage.js', () => ({
-    default: { get: async (_key, _store, fallback = null) => fallback, set: async () => true, setJSON: async () => {} },
+    default: {
+        tryGet: async () => ({ found: false, value: null }),
+        get: async (_key, _store, fallback = null) => fallback,
+        set: async () => true,
+        setJSON: async () => {},
+    },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => ({ ask: 100, bid: 90 }) } }));
 vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({

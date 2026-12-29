@@ -66,6 +66,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        tryGet: async () => ({ found: false, value: null }),
         get: async (key, _store, fallback = null) => store.data[key] ?? fallback,
         set: async (key, value) => {
             store.data[key] = value;
@@ -3519,7 +3520,7 @@ describe('the strip does not move its controls', () => {
      * `display` is exactly "would the things beside this have moved".
      */
     const layout = () =>
-        [...bulkSell.chip.querySelector(`.${CHIP}-status`).parentElement.children].map(
+        [...bulkSell.chip.querySelector(`.${CHIP}-line`).parentElement.children].map(
             (element) => `${element.className}:${element.style.display}`
         );
 
@@ -3631,12 +3632,12 @@ describe('the strip does not move its controls', () => {
     });
 
     test('the status line is a fixed slot rather than one that follows its text', () => {
-        const status = bulkSell.chip.querySelector(`.${CHIP}-status`);
-        expect(status.style.width).toBe('340px');
-        // Grows to exactly 340px, and gives width up only when the strip hits its
+        const status = bulkSell.chip.querySelector(`.${CHIP}-line`);
+        expect(status.style.width).toBe('440px');
+        // Grows to exactly 440px, and gives width up only when the strip hits its
         // screen-width cap on a phone
         expect(status.style.flex).toBe('1 1 0px');
-        expect(status.style.maxWidth).toBe('340px');
+        expect(status.style.maxWidth).toBe('440px');
 
         enter('idle');
         const short = status.style.width;
@@ -3644,7 +3645,7 @@ describe('the strip does not move its controls', () => {
 
         expect(status.style.width).toBe(short);
         // and it is never taken out of the row, however little it has to say
-        expect(status.style.display).toBe('');
+        expect(status.style.display).toBe('flex');
     });
 });
 
@@ -3706,7 +3707,7 @@ describe('the folded-out status line', () => {
         expect(detail().textContent).not.toContain('Crimson Cheese');
         expect(status().title).toBe(`${status().textContent}\n${detail().textContent}`);
         // Downwards, never sideways: capped at the status line's own width
-        expect(detail().style.maxWidth).toBe('340px');
+        expect(detail().style.maxWidth).toBe('440px');
         expect(detail().style.whiteSpace).toBe('normal');
         expect(more().textContent).toBe('▴');
         expect(more().getAttribute('aria-expanded')).toBe('true');
@@ -4616,7 +4617,8 @@ describe('the status bar and its Retry button', () => {
 
         test('on a wide screen it keeps its fixed width, and follows a resize either way', () => {
             const status = part('status');
-            expect(status.style.width).toBe('340px');
+            const line = part('line');
+            expect(line.style.width).toBe('440px');
             expect(status.style.whiteSpace).toBe('nowrap');
 
             window.innerWidth = 400;
@@ -4625,7 +4627,7 @@ describe('the status bar and its Retry button', () => {
 
             window.innerWidth = 1280;
             window.dispatchEvent(new Event('resize'));
-            expect(status.style.width).toBe('340px');
+            expect(line.style.width).toBe('440px');
             expect(status.style.whiteSpace).toBe('nowrap');
         });
 

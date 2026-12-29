@@ -47,7 +47,9 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
-vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
+vi.mock('../../core/storage.js', () => ({
+    default: { tryGet: async () => ({ found: false, value: null }), get: async () => null, set: async () => {} },
+}));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('../inventory/watchlist.js', () => ({ watchlistEntries: () => [] }));
 vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
