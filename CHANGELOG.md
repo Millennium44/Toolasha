@@ -91,6 +91,10 @@ A custom tab with Queue alchemy can now stand in order of each item's best profi
 
 Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
 
+### Alchemize opens the best tab
+
+Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
