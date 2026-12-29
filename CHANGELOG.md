@@ -89,9 +89,9 @@ With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup,
 
 If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
 
-### The loot log shows profit per hour
+### The loot log shows profit per hour and per day
 
-Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts.
+Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts. Daily Profit is that rate over a day; Daily Output stays the loot before costs.
 
 ### Sort a tab by alchemy profit
 

@@ -142,6 +142,7 @@ const drawNative = (entry) => {
     return row;
 };
 const hourly = (row) => row.querySelector('.mwi-loot-log-hour-profit');
+const daily = (row) => row.querySelector('.mwi-loot-log-day-profit');
 const perHour = (ask, bid, seconds) => [(ask * 3600) / seconds, (bid * 3600) / seconds];
 const profitOf = (entry) => {
     const profit = stats.calculateProfit(entry);
@@ -172,6 +173,7 @@ describe('transmute', () => {
         expect([...rates.children].map((el) => el.className)).toEqual([
             'mwi-loot-log-hour-profit',
             'mwi-loot-log-day-value',
+            'mwi-loot-log-day-profit',
         ]);
         expect(hourly(row).textContent).toMatch(/^Hourly Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? \(at this rate\)$/);
         expect(hourly(row).title).toContain('After market tax and what was used.');
@@ -304,6 +306,8 @@ describe('what cannot be known', () => {
         const row = drawNative(transmute({ endTime: '2026-12-29T00:44:00.000Z' }));
         expect(hourly(row).textContent).toBe('Hourly Profit: —');
         expect(hourly(row).title).toContain('no duration');
+        expect(daily(row).textContent).toBe('Daily Profit: —');
+        expect(daily(row).title).toContain('no duration');
     });
 
     test('an unpriced input marks the profit, per side', () => {
@@ -341,6 +345,14 @@ describe('the other runs', () => {
         expect(hourly(row).textContent).toBe(
             `Hourly Profit: ${(hourAsk / 1e6).toFixed(1)}M/${(hourBid / 1e6).toFixed(1)}M (at this rate)`
         );
+        // A day of the same rate, under the output before costs
+        expect(daily(row).textContent).toBe(
+            `Daily Profit: ${((hourAsk * 24) / 1e6).toFixed(1)}M/${((hourBid * 24) / 1e6).toFixed(1)}M (at this rate)`
+        );
+        expect(
+            [...row.querySelector('.mwi-loot-log-rates').children].map((el) => el.textContent.split(':')[0])
+        ).toEqual(['Hourly Profit', 'Daily Output', 'Daily Profit']);
+        expect(daily(row).title).toContain('too short to be a rate');
         // The run total keeps its own line under Total Value; the hourly one is named apart
         const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
             el.textContent.startsWith('Profit: ')
