@@ -523,7 +523,7 @@ describe('a transmute output that is also a bonus drop', () => {
     });
 
     test('keeps the estimate near what the other outputs imply, not every bonus essence', () => {
-        // 70 successes on eight tenths of this run's table share imply about 8 on the essence row, not 30
+        // 70 successes on nine tenths of the table imply about 8 on the essence row, not 30
         const drops = { '/items/milking_essence::0': 700, '/items/alchemy_essence::0': 300 };
         expect(charged(run(0, { drops }))).toBe(78);
     });
