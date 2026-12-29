@@ -55,6 +55,7 @@ import { buildHeldPool, craftUnitFigures, evaluateLevel } from '../actions/craft
 import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { canStartAction } from '../../utils/efficiency.js';
+import { MIN_BUYER_PERCENT } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax, outputTaxRate } from '../../utils/profit-helpers.js';
 import {
     ARTISAN_MATERIAL_MODE,
@@ -65,6 +66,8 @@ import {
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { yieldToEventLoop } from '../../utils/background-work.js';
 
+export { MIN_BUYER_PERCENT };
+
 /** The setting that draws the craft routes (a child of the "Instead of selling" setting) */
 export const CRAFT_SELLING_SETTING = 'itemTooltip_craftInsteadOfSelling';
 
@@ -73,9 +76,6 @@ export const CRAFT_LEVELS = Object.freeze([0, 5, 7]);
 
 /** Most routes shown */
 export const MAX_CRAFT_ROUTES = 3;
-
-/** A sale at the asking price counts only when buy offers reach this percentage of it */
-export const MIN_BUYER_PERCENT = 70;
 
 /** Most recipes costed for one item; backed products first, then the best-selling */
 const MAX_RECIPES = 40;

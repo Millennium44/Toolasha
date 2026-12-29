@@ -97,8 +97,15 @@ export const PRODUCTION_TYPES = [
  */
 export const ALL_SKILL_TYPES = [...GATHERING_TYPES, ...PRODUCTION_TYPES];
 
+/**
+ * A sale at the asking price counts only when buy offers reach this percentage of it: the rule the craft and
+ * alchemy "beats selling" figures share for players who sell by listing.
+ */
+export const MIN_BUYER_PERCENT = 70;
+
 export default {
     MARKET_TAX,
+    MIN_BUYER_PERCENT,
     COWBELL_BAG_HRID,
     COWBELL_BAG_TAX,
     floorPriceAfterTax,

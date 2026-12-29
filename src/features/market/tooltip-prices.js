@@ -1832,8 +1832,18 @@ class TooltipPrices {
             const missing = unpricedNote(route.unpriced, nameOf, isCrate);
             if (missing) parts.push(missing);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
-            html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
             const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
+            if (route.backed === false) {
+                // Gray and after the rest: the outputs sell far above what anyone offers for them
+                const buyers = route.buyersPay > 0 ? `buyers pay ${formatKMB(route.buyersPay, 2)}` : 'no buy offers';
+                const why =
+                    `Buy offers for the outputs reach under ${MIN_BUYER_PERCENT}% of their value at your sell price. ` +
+                    "Buyers pay: what one unit's outputs bring at the best buy offers, before tax.";
+                html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover} · ${escapeAttribute(why)}">`;
+                html += `• ${label}: ${atLeast}+${formatKMB(route.margin)}/unit at the asking price, ${buyers}</div>`;
+                continue;
+            }
+            html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
             const versus = `vs ${formatKMB(sellValue)} after tax`;
             const bold = (text) =>
                 `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;

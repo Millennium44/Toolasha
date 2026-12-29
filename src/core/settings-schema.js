@@ -1384,7 +1384,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items where alchemy beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Dot on +0 inventory items where alchemy pays more per hour than selling, after your gold rate (set "Your gold rate (gold/hr)"). If crafting also wins (its own setting), both dots show, the better one on top. Off by default because it marks icons.',
+                help: 'Dot on +0 items where alchemy beats selling per hour after your gold rate ("Your gold rate (gold/hr)"). If you sell by listing, buy offers for the outputs must reach 70% of their value at your sell price. With the crafting dot, the better one is on top. Off by default: marks icons.',
             },
             inventory_craftDots: {
                 id: 'inventory_craftDots',
