@@ -739,6 +739,8 @@ class BulkSellAssistant {
         /** When the market last moved this step's listing price, and whether a press was already held for it */
         this._repricedAt = 0;
         this._repriceHeld = false;
+        /** Whether this step's press was already held for an older listing its price went under */
+        this._strandTold = false;
         /** Places in the queue left unsold because every listing slot was taken */
         this._slotless = new Set();
     }
@@ -4878,18 +4880,36 @@ class BulkSellAssistant {
     }
 
     /**
+     * An older listing of the player's that this open form would be posted in front of, where no cancel was offered:
+     * the market went under it only after the form was opened. Said once a step.
+     * @returns {{units: number, price: number, cheaper: number}|null}
+     */
+    _strandedByForm() {
+        const modal = document.querySelector('[class*="Modal_modalContainer"]');
+        if (this._strandTold || !modal || this._playerPricedForms.has(modal)) return null;
+        if (!this.decision || this.decision.vendor || !this._gameHandler('handleCancelMarketListing')) return null;
+        return this._cancelable({ decision: this.decision }, this._latestBook())[0] ?? null;
+    }
+
+    /**
      * Hold a press made on a price the market has moved from: always when the move is only seen now, and once a step
-     * when it came a moment before the press. A book that changes at every press does not hold every one.
+     * when it came a moment before the press, or went under an older listing of the player's. A book that changes at every press does not hold every one.
      * @returns {boolean} True when this press sells nothing
      */
     _holdForMarket() {
         const seenNow = this._followMarket();
         const justMoved = !this._repriceHeld && Date.now() - this._repricedAt < REPRICE_READ_MS;
-        if (!seenNow && !justMoved) return false;
-        this._repriceHeld = true;
-        if (!this.decision.blocked) {
-            const price = formatWithSeparator(this.decision.price);
-            this.confirmNote = `the lowest offer changed, so the price is now ${price}; press again to post at that`;
+        const stranded = this._strandedByForm();
+        if (!seenNow && !justMoved && !stranded) return false;
+        if (seenNow || justMoved) this._repriceHeld = true;
+        const number = formatWithSeparator;
+        if (stranded) {
+            this._strandTold = true;
+            this.confirmNote =
+                `someone sells at ${number(stranded.cheaper)}, under your old ${number(stranded.units)} @ ` +
+                `${number(stranded.price)}; ↻ to cancel that one first, or press again to post`;
+        } else if (!this.decision.blocked) {
+            this.confirmNote = `the lowest offer changed, so the price is now ${number(this.decision.price)}; press again to post at that`;
         }
         this._render();
         return true;
@@ -5717,6 +5737,7 @@ class BulkSellAssistant {
         this._notPosted = false;
         this._repricedAt = 0;
         this._repriceHeld = false;
+        this._strandTold = false;
         this._changingChoice = false;
         // A form left open is the player's again
         for (const form of globalThis.document?.querySelectorAll('[data-mwi-bulk-sell]') ?? []) {

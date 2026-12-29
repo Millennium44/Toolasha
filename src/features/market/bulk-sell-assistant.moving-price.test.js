@@ -433,6 +433,53 @@ describe('a cheaper offer while the form is open', () => {
     });
 });
 
+describe('an offer under the player’s own listing while the form is open', () => {
+    const beside = async () => {
+        game.listings = [mine()];
+        await open([[132000, 55, 1]]);
+        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+        sendBook([
+            [129000, 20],
+            [132000, 55, 1],
+        ]);
+        await wait();
+        expect(headline()).toContain('@ 129.0K');
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('129,000, under your old 55 @ 132,000');
+    };
+
+    test('holds the press once, and the next one posts', async () => {
+        await beside();
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '129000' })]);
+        expect(game.sent).toEqual([]);
+    });
+
+    test('is answered with the cancel offer on ↻', async () => {
+        await beside();
+        await press('retry');
+        sendBook([
+            [129000, 20],
+            [132000, 55, 1],
+        ]);
+        await wait();
+        await press('main');
+        expect(game.sent).toEqual([['cancel', 1]]);
+    });
+
+    test('holds nothing where the player already left that listing', async () => {
+        game.listings = [mine()];
+        await open([
+            [129000, 20],
+            [132000, 55, 1],
+        ]);
+        await press('leave');
+        await press('main');
+        expect(world.sales).toHaveLength(1);
+    });
+});
+
 describe('the price stays', () => {
     const stays = async (at = '356400') => {
         await wait();
