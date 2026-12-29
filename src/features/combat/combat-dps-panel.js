@@ -1476,6 +1476,18 @@ export default {
     },
     /** For tests, and for a settings change that wants the board now */
     getPanel,
+    /** @returns {boolean} Whether the panel is on the page now; asking never builds it */
+    isOpen: () => Boolean(panel?.isOpen()),
+    /** @returns {HTMLElement|null} The panel's root element while it is built */
+    get panel() {
+        return panel?.panel ?? null;
+    },
+    /** Open or raise the panel; nothing while the feature is off. `{ remember: false }` leaves no open flag */
+    show: (options) => {
+        if (unregister) getPanel().show(options);
+    },
+    /** Close the panel. `{ remember: false }` leaves the open flag as it was */
+    hide: (options) => panel?.hide(options),
     /** Reset the remembered tab and scope — for tests, which must not inherit either */
     _resetTab: () => {
         tab = 'damage';
