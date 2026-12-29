@@ -147,6 +147,10 @@ Click any header in Totals by Input Item to sort it. Each run now shows when it 
 
 The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting. Alchemy runs also show their total profit, like every other run.
 
+### Character cards show your belt and talismans
+
+View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
