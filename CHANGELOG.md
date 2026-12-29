@@ -121,7 +121,7 @@ Some crafts, like Crushed Philosopher's Stone, only make money because Artisan n
 
 ### Labyrinth Path spends spare shrouds when torches run short
 
-When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches it plans as before. It also works the route out faster.
+When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches, or with shrouds that could fail on that floor (from about floor 10, any but expert ones), it plans as before. It also works the route out faster.
 
 ### Alchemy history opens right away
 
