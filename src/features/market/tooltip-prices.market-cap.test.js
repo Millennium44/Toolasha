@@ -755,6 +755,7 @@ describe('a bought copy that costs less than a held one is worth', () => {
         return rowsIn(el).find((row) => row.includes('Transmute held item'));
     };
     for (const mode of ['conservative', 'hybrid', 'optimistic', 'patientBuy']) {
+        // eslint-disable-next-line no-loop-func
         test(`adds nothing to any hourly figure (${mode})`, async () => {
             allBusy();
             state.books[CRATE] = { ask: 1000, bid: 900 };
@@ -1183,7 +1184,9 @@ describe('an output retransmuted, in the Lookup and on the tooltip', () => {
         const row = (await rowsOf(EYE)).find((text) => text.startsWith('• Retransmute:'));
         const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
         const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
+        expect(held.netPerHour).toBeLessThan(open.netPerHour);
         expect(row).toContain(`${formatKMB(held.netPerHour)}/hr`);
+        expect(formatKMB(best.profitPerHour)).toBe(formatKMB(held.netPerHour));
     });
 
     test('reads the hour the tooltip’s Retransmute row reads', async () => {
@@ -1193,5 +1196,6 @@ describe('an output retransmuted, in the Lookup and on the tooltip', () => {
         const ranked = rankAlchemyType('transmute').filter((entry) => entry.itemHrid === EYE);
         const [best] = await bestItems.withLiquidityCaps(ranked.map((entry) => bestItems.withRetransmute(entry)));
         expect(row).toContain(`${formatKMB(choicesOf('retransmute').netPerHour)}/hr (vol-capped)`);
+        expect(formatKMB(best.profitPerHour)).toBe(formatKMB(choicesOf('retransmute').netPerHour));
     });
 });
