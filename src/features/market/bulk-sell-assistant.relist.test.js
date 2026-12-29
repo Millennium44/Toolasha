@@ -1261,6 +1261,19 @@ describe('leaving the old listing', () => {
         expect(world.sales).toEqual([]);
     });
 
+    test('with a saved Now that has to list offers no cancel and no word of it', async () => {
+        await bulkSell.setSellChoices('alice', [{ itemHrid: CHEESE, enhancementLevel: 0, choice: 'now' }]);
+        await press('main');
+        // No buy order, so Now lists
+        sendBook(UNDERCUT, []);
+        await wait();
+        expect(label()).toBe('✔ Confirm');
+        expect(headline()).toContain('List 60× Cheese @ 129.0K');
+        await press('main');
+        expect(world.sales).toHaveLength(1);
+        expect(game.sent).toEqual([]);
+    });
+
     test('with Now sells the new units and cancels nothing', async () => {
         await open();
         await press('choice-now');

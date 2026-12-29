@@ -4533,7 +4533,8 @@ class BulkSellAssistant {
      */
     _cancelable(result, book) {
         const decision = result?.decision;
-        if (!decision || decision.insta || decision.blocked) return [];
+        // Now lists only for want of a buy order, and sells what is in the bag once there is one
+        if (!decision || decision.insta || decision.blocked || this.current.choice === 'now') return [];
         const settled = this._canceledHere().filter((entry) => entry.stage !== 'unanswered');
         const passed = new Set([...(this.current.left || []), ...settled.map((entry) => String(entry.id))]);
         return undercutListings({ own: this._ownListings(), book, newPrice: decision.price }).filter(
