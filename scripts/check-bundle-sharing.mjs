@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/alchemy-buys.js',
+        // What the volume cap buys for an alchemy row: Best Items (actions) and the tooltip and Lookup (market)
+        'stateless: constants and functions that read the game data and held stock through shared modules',
+    ],
+    [
         'src/utils/action-press.js',
         'Stateless: one function that adds a listener to the button handed to it. A copy per bundle is harmless.',
     ],
@@ -171,7 +176,7 @@ const ALLOWLIST = new Map([
     [
         'src/utils/transmute-queue-items.js',
         // The custom tab header (market) and the transmute queue walk (actions) sort a tab's items with it
-        'Pure functions over the data manager and the belt alias table; no module state to share.',
+        'Pure functions over the data manager, the belt alias table and a calculator handed in; no module state.',
     ],
     [
         'src/utils/open-loot-items.js',

@@ -344,21 +344,26 @@ describe('calculators under a panel read its pick', () => {
 });
 
 describe('a panel with no readable picker', () => {
+    afterEach(() => vi.useRealTimers());
+
     test('is searched once per batch of added nodes, however many follow it', async () => {
+        // The check runs on a timer: driven by hand, a slow machine cannot merge two batches or leave one waiting
+        vi.useFakeTimers();
+        const flush = () => vi.advanceTimersByTimeAsync(20);
         const panel = buildPanel();
         game.noPicker = true;
         const stops = [1, 2, 3, 4].map(() => watchPanelLoadout(panel, () => {}));
         game.walks = 0;
         for (let i = 0; i < 10; i++) {
             panel.appendChild(document.createElement('i'));
-            await settle();
+            await flush();
         }
         expect(game.walks).toBe(10);
         panel.querySelector('input').parentNode.appendChild(document.createTextNode('x'));
-        await settle();
+        await flush();
         game.walks = 0;
         panel.querySelector('i').remove();
-        await settle();
+        await flush();
         expect(game.walks).toBe(0);
         stops.forEach((stop) => stop());
     });

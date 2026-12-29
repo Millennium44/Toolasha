@@ -72,6 +72,9 @@ import {
     alchemyActionHrid,
     classifyTransmuteEntries,
     heldCounts,
+    alchemyActionBlock,
+    orderByAlchemyPick,
+    rankAlchemyActions as rankPick,
 } from '../../utils/transmute-queue-items.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
@@ -93,6 +96,8 @@ const ORDER_OPTIONS = [
     ['profit', 'Most profit first'],
     ['tab', 'Tab order'],
 ];
+/** The third choice, offered only by a walk started with the order of its entries to keep */
+const GIVEN_OPTION = ['given', 'Given order'];
 /** How long after Queue it the game has to answer with a new row before the press is called ignored */
 export const ACCEPT_TIMEOUT_MS = 4000;
 /** How often the panel is read while a step is set up and waiting */
@@ -233,76 +238,24 @@ export function planCatalystBuys(wants, owned, askOf) {
 const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
 
 /**
- * The best alchemy action for an item, ranked as the item tooltip's Profits section ranks its rows: the figures are
- * `calculateAllProfits` under the equipped setup (following the personal-use sell-tax switch), a partial figure (an
- * unpriced output or tea) sorts after every complete one, then higher profit per hour first; a tie keeps the
- * Coinify, Decompose, Transmute order.
- *
+ * {@link rankPick} with this bundle's calculator: the pick the walk queues.
  * @param {string} hrid - A base item
  * @param {Array<string>} candidates - The actions the walk may use for it
- * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean}|null} Null when no candidate
- *   has a figure
+ * @returns {Object|null}
  */
 export function rankAlchemyActions(hrid, candidates) {
-    let profits = null;
-    try {
-        profits = alchemyProfitCalculator.calculateAllProfits?.(hrid, 0, { honorExcludeSellTax: true }) || null;
-    } catch (error) {
-        console.error('[TransmuteQueueWalk] Profit figures failed:', error);
-    }
-    const missingOutput = (p) => (p.unpricedOutputs?.length ?? 0) > 0;
-    const missingTea = (p) => Boolean(p.hasMissingPrices);
-    const isPartial = (p) => missingTea(p) || missingOutput(p);
-    // An unpriced output counts as 0 revenue, so the figure is a floor (the true profit is at least this)
-    const isFloor = (p) => missingOutput(p) && !missingTea(p);
-    const rows = ALCHEMY_ACTION_TYPES.filter((type) => candidates.includes(type) && profits?.[type])
-        .map((type) => ({ type, profit: profits[type] }))
-        .filter(({ profit }) => Number.isFinite(profit.profitPerHour));
-    const byProfit = (a, b) => b.profit.profitPerHour - a.profit.profitPerHour;
-    const complete = rows.filter(({ profit }) => !isPartial(profit)).sort(byProfit);
-    const bestComplete = complete.length ? complete[0].profit.profitPerHour : -Infinity;
-    // A floor above the best complete figure is certainly better, so it ranks first; any other partial is unknown
-    // and ranks after every complete one
-    const promoted = rows.filter(({ profit }) => isFloor(profit) && profit.profitPerHour > bestComplete).sort(byProfit);
-    const rest = rows.filter((row) => !promoted.includes(row) && isPartial(row.profit)).sort(byProfit);
-    const top = [...promoted, ...complete, ...rest][0];
-    if (!top) return null;
-    const partial = isPartial(top.profit);
-    const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
-    // A loss is claimed only when every candidate has a complete figure and each is negative
-    const loses = candidates.every(
-        (type) => profits?.[type] && !isPartial(profits[type]) && profits[type].profitPerHour < 0
-    );
-    return { action: top.type, perHour: top.profit.profitPerHour, partial, bound, loses };
+    return rankPick(hrid, candidates, alchemyProfitCalculator);
 }
 
 /**
- * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
- * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
- * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
- *
+ * {@link orderByAlchemyPick} with the walk's own pick.
  * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
- * @param {'profit'|'tab'} order
- * @param {Array} [all] - Every step of the walk: the best complete figure is taken from all of them, so sorting the
- *   steps left does not promote a floor that the whole walk's order did not
+ * @param {'profit'|'tab'|'given'} order
+ * @param {Array} [all] - Every step of the walk
  * @returns {Array} A new array of the same steps
  */
 export function orderWalkSteps(steps, order, all = steps) {
-    const byTab = [...steps].sort((a, b) => a.tabIndex - b.tabIndex);
-    if (order === 'tab') return byTab;
-    const ranks = new Map(all.map((step) => [step, rankAlchemyActions(step.hrid, step.actions)]));
-    const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
-    const known = rows.filter((row) => row.rank);
-    const byProfit = (a, b) => b.rank.perHour - a.rank.perHour;
-    const complete = known.filter((row) => !row.rank.partial).sort(byProfit);
-    const bestComplete = [...ranks.values()].reduce(
-        (best, rank) => (rank && !rank.partial ? Math.max(best, rank.perHour) : best),
-        -Infinity
-    );
-    const promoted = known.filter((row) => row.rank.bound === '≥' && row.rank.perHour > bestComplete).sort(byProfit);
-    const rest = known.filter((row) => row.rank.partial && !promoted.includes(row)).sort(byProfit);
-    const unknown = rows.filter((row) => !row.rank);
-    return [...promoted, ...complete, ...rest, ...unknown].map((row) => row.step);
+    return orderByAlchemyPick(steps, order, all, (step) => rankAlchemyActions(step.hrid, step.actions));
 }
 
 /**
@@ -395,8 +348,10 @@ class TransmuteQueueWalk {
     /** @private */
     _reset() {
         this.tabName = '';
-        /** 'profit' or 'tab', read at start and changed only by the panel's control */
+        /** 'profit', 'tab' or 'given', read at start and changed only by the panel's control */
         this.order = 'profit';
+        /** Whether this walk was started with an order to keep */
+        this.hasGivenOrder = false;
         this.characterId = null;
         this.steps = [];
         this.index = 0;
@@ -431,11 +386,14 @@ class TransmuteQueueWalk {
 
     /**
      * Start a walk over a tab's items.
-     * @param {{tabName: string, entries: Array<string>}} params
+     * @param {{tabName: string, entries: Array<string>, order?: 'given'}} params - `order: 'given'`: this walk queues
+     *   the items in the order of `entries`, leaving the saved order choice as it is; the panel's Order control shows
+     *   it and can switch away. A catalyst still in use is queued after its users all the same. Any other value is
+     *   ignored.
      * @returns {{started: boolean, shown?: boolean, message: string}} `shown`: the walk's panel says why it did not
      *   start, so the caller need not
      */
-    start({ tabName = '', entries = [] } = {}) {
+    start({ tabName = '', entries = [], order } = {}) {
         if (this.active) return { started: false, message: 'An alchemy walk is already running.' };
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
@@ -449,7 +407,8 @@ class TransmuteQueueWalk {
         this._removePanel();
         this._reset();
         this.tabName = tabName;
-        this.order = chosenOrder();
+        this.hasGivenOrder = order === 'given';
+        this.order = this.hasGivenOrder ? 'given' : chosenOrder();
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
 
         const { items, skipped } = classifyTransmuteEntries(entries);
@@ -586,8 +545,11 @@ class TransmuteQueueWalk {
      * @private
      */
     _applyOrder(order) {
-        this.order = order === 'tab' ? 'tab' : 'profit';
-        config.setSettingValue(ORDER_SETTING, this.order);
+        if (order === 'given' && this.hasGivenOrder) this.order = 'given';
+        else {
+            this.order = order === 'tab' ? 'tab' : 'profit';
+            config.setSettingValue(ORDER_SETTING, this.order);
+        }
         if (!this.active) return;
         if (this.buy) {
             this._orderFrom(0);
@@ -704,30 +666,9 @@ class TransmuteQueueWalk {
         this._refreshCatalyst();
     }
 
-    /**
-     * Why an item cannot be put through an alchemy action at this character's alchemy level, or '' when it can.
-     * @param {string} type - coinify, decompose or transmute
-     * @param {string} hrid
-     * @returns {string}
-     * @private
-     */
+    /** @private */
     _actionBlock(type, hrid) {
-        const gameData = dataManager.getInitClientData?.();
-        const requirement = gameData?.actionDetailMap?.[alchemyActionHrid(type)]?.levelRequirement;
-        const level = dataManager.getSkills?.()?.find((skill) => skill.skillHrid === '/skills/alchemy')?.level || 1;
-        if (requirement?.skillHrid === '/skills/alchemy' && level < (requirement.level || 1)) {
-            return `needs Alchemy level ${requirement.level} to ${type}`;
-        }
-        try {
-            const details = dataManager.getItemDetails?.(hrid);
-            const base = alchemyProfitCalculator.baseSuccessRateFor?.(type, details) ?? null;
-            const penalty = alchemyProfitCalculator.getUnderLevelPenalty?.(details?.itemLevel) ?? 0;
-            const rate = alchemyProfitCalculator.calculateSuccessRateBreakdown?.(base, 0, null, penalty)?.total;
-            if (base !== null && Number.isFinite(rate) && rate <= 0) return 'alchemy level too low to succeed';
-        } catch (error) {
-            console.error('[TransmuteQueueWalk] Level check failed:', error);
-        }
-        return '';
+        return alchemyActionBlock(type, hrid, alchemyProfitCalculator);
     }
 
     /** @private */
@@ -1650,6 +1591,7 @@ class TransmuteQueueWalk {
         panel.querySelector('[data-role="order-row"]').style.display = this.active && !this.collapsed ? 'flex' : 'none';
         const orderSelect = panel.querySelector('[data-role="order"]');
         // Written only when it differs, so a redraw leaves an open list alone
+        this._syncGivenOption(orderSelect);
         if (orderSelect.value !== this.order) orderSelect.value = this.order;
         // The buy walk is filling forms: a reorder here could leave the buy step and open Alchemy under it
         orderSelect.disabled = this.buy?.phase === 'buying';
@@ -1689,6 +1631,19 @@ class TransmuteQueueWalk {
         buttons.querySelector('[data-role="stop"]').textContent = this.active ? 'Stop' : 'Close';
         for (const button of buttons.querySelectorAll('button')) {
             if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
+        }
+    }
+
+    /** The given order is a choice only in a walk that was started with one. @private */
+    _syncGivenOption(select) {
+        const [value, label] = GIVEN_OPTION;
+        const held = select.querySelector(`option[value="${value}"]`);
+        if (!this.hasGivenOrder) held?.remove();
+        else if (!held) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
         }
     }
 

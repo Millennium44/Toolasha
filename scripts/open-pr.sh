@@ -12,6 +12,8 @@
 # both a build and the bundle smoke test when the bundle wiring changed. They run in ../Toolasha-integ under the same
 # lock as the gates and landings.
 set -euo pipefail
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 
 fail() {
     echo "[open-pr] $*" >&2
@@ -119,7 +121,15 @@ log="$(mktemp -d)/open-pr.log"
 run() { # <what> <command...>
     local what="$1"
     shift
-    gates_run_watched "$log" "$@" && return 0
+    local status=0
+    gates_run_watched "$log" "$@" || status=$?
+    # As in gates.sh: a run that died before it reported is no result, so it gets one more try
+    if gates_crashed "$status" "$log"; then
+        echo "[open-pr] $what crashed before reporting (exit $status); running it once more"
+        status=0
+        gates_run_watched "$log" "$@" || status=$?
+    fi
+    [ "$status" -ne 0 ] || return 0
     tail -n 40 "$log" >&2
     fail "$what failed; the branch was not changed or pushed (log: $log)"
 }

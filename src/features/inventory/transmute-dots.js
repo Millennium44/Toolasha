@@ -5,6 +5,7 @@
  * "Instead of selling" line, read through `alchemyBeatsSelling`. Orange: crafting the held item into a product
  * (at +0, +5 or +7), or enhancing the held copy to +5 or +7, and selling that beats selling the item, read
  * through the tooltip's craft routes (`settleCraftDotRoutes`). Each figure has one formula, never a second.
+ * A player who sells by listing gets an orange dot only for a product with real buyers (`buyerBacking`).
  * A tile gets a dot for each that applies, the higher gain per hour on top; either one's hover lists both, best first.
  *
  * A price move alone is followed at most once per `PRICE_GAP_MS`; anything else is followed at once.
@@ -27,6 +28,12 @@ import {
     pricingSignature,
 } from '../market/alchemy-instead-of-buying.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText, heldCopiesGainText } from '../market/transmute-beats-selling.js';
+import {
+    beatsSellingHourText,
+    boundCraftRouteHour,
+    measureItem,
+    VOLUME_DWELL_MS,
+} from '../market/alchemy-hour-bound.js';
 import {
     craftHeldBucket,
     craftRouteGainPerHour,
@@ -197,14 +204,17 @@ function bestPerHour(routes) {
     return best;
 }
 
-/** The hover's first line for a craft or enhance route */
-function craftHeadline({ route, gainPerHour }) {
+/** The hover's first line for a craft or enhance route; held to supply when `hrid` is given */
+function craftHeadline({ route, gainPerHour }, hrid = null) {
     const name = dataManager.getInitClientData?.()?.itemDetailMap?.[route.productHrid]?.name || 'its product';
     const what =
         route.kind === 'enhance'
             ? `Enhance to +${route.level}`
             : `Craft into ${name}${route.level > 0 ? `, enhance to +${route.level}` : ''}`;
-    return `${what}: +${formatKMB(gainPerHour)}/hr over your gold rate`;
+    const bound = hrid ? boundCraftRouteHour(hrid, route, gainPerHour) : { perHour: gainPerHour, label: '' };
+    const mark = bound.label ? ` (${bound.label})` : '';
+    if (bound.perHour === null) return `${what}${mark}`;
+    return `${what}: +${formatKMB(bound.perHour)}/hr over your gold rate${mark}`;
 }
 
 /**
@@ -277,8 +287,8 @@ function paint(itemElem, win, craft, hrid) {
         figures.push({
             gain: win.gainPerHour,
             color: DOT_COLOR,
-            lines: [
-                alchemyBeatsSellingText(win.gainPerHour, win.actionType),
+            lines: (bounded) => [
+                bounded ? beatsSellingHourText(hrid, win) : alchemyBeatsSellingText(win.gainPerHour, win.actionType),
                 heldCopiesGainText(win.gainPerUnit, held),
             ],
         });
@@ -287,15 +297,22 @@ function paint(itemElem, win, craft, hrid) {
         figures.push({
             gain: craft.gainPerHour,
             color: CRAFT_DOT_COLOR,
-            lines: [craftHeadline(craft), craftHeldLine(craft, held), saleLine(craft)],
+            lines: (bounded) => [
+                craftHeadline(craft, bounded ? hrid : null),
+                craftHeldLine(craft, held),
+                saleLine(craft),
+            ],
         });
     }
     // Best first, and on top
     figures.sort((a, b) => b.gain - a.gain);
-    const title = figures
-        .flatMap((figure) => figure.lines)
-        .filter(Boolean)
-        .join('\n');
+    const titleOf = (bounded) =>
+        figures
+            .flatMap((figure) => figure.lines(bounded))
+            .filter(Boolean)
+            .join('\n');
+    // Drawing works nothing extra out: the hourly figures are held to supply when a hover asks for them
+    const title = titleOf(false);
     const dots = [...itemElem.querySelectorAll(`.${DOT_CLASS}`)];
     dots.splice(figures.length).forEach((dot) => dot.remove());
     // Only a tile getting a new dot: the style read forces a recalculation, and a sweep repaints every dotted tile
@@ -305,6 +322,25 @@ function paint(itemElem, win, craft, hrid) {
     figures.forEach((figure, i) => {
         const dot = dots[i] ?? itemElem.appendChild(createDot(i));
         dot.title = title;
+        const showBounded = () => {
+            try {
+                dot.title = titleOf(true);
+            } catch (error) {
+                console.error('[TransmuteDots] Hover figure failed for', hrid, error);
+            }
+        };
+        dot.onpointerenter = () => {
+            showBounded();
+            // Resting on the dot looks that one item's volume up, as resting on its tooltip does
+            const timer = setTimeout(async () => {
+                try {
+                    if (await measureItem(hrid)) showBounded();
+                } catch (error) {
+                    console.error('[TransmuteDots] Measuring volume failed for', hrid, error);
+                }
+            }, VOLUME_DWELL_MS);
+            dot.onpointerleave = () => clearTimeout(timer);
+        };
         dot.style.background = figure.color;
     });
 }

@@ -14,6 +14,34 @@ Between routes with the same shrouds and chests, Path now takes the one with few
 
 Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
 
+### Alchemize opens the best tab
+
+Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
+
+### Hourly profit follows what the market trades
+
+With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.
+
+### Orange and teal dots need real buyers
+
+If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
+
+### The loot log shows profit per hour
+
+Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts.
+
+### Sort a tab by alchemy profit
+
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
+
+### Tab edits no longer undo a reorder
+
+Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
+
+### Production income keeps the action before a quick reconnect
+
+An action that finished just before a quick reconnect is no longer left out of your production income.
+
 ### See who is in a Metz export before you send it
 
 The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
@@ -94,6 +122,14 @@ Some crafts, like Crushed Philosopher's Stone, only make money because Artisan n
 ### Labyrinth Path spends spare shrouds when torches run short
 
 When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches it plans as before. It also works the route out faster.
+
+### Alchemy history opens right away
+
+The window says when your browser's storage is slow or could not be read, and is usually already loaded when you press it.
+
+### Alchemy history: sort totals, see when runs ended
+
+Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
 
 <!-- shipped in 3.109.0 -->
 
