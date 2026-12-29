@@ -43,6 +43,7 @@ export default class AlchemySortPicks {
     reset() {
         this._picks = new Map();
         this.stamp = null;
+        this._characterId = null;
         this._itemDetailMap = null;
         this._valuesAsked = false;
     }
@@ -63,7 +64,10 @@ export default class AlchemySortPicks {
      * @param {boolean} hold - Keep them (the player is pointing at the grid or dragging), so no tile moves under it
      */
     refresh(hold) {
-        if (hold && this.stamp !== null) return;
+        // Another character's picks are never held, wherever the pointer rests
+        const characterId = dataManager.getCurrentCharacterId?.();
+        if (hold && this.stamp !== null && characterId === this._characterId) return;
+        this._characterId = characterId;
         const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
         const stamp = this._stamp();
         if (stamp === this.stamp && itemDetailMap === this._itemDetailMap) return;

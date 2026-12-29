@@ -3737,7 +3737,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const at = (hrid) => places.get(hrid) ?? Number.MAX_SAFE_INTEGER;
         return {
             entries: [...entries].sort((a, b) => at(a) - at(b)),
-            sorted: ['ask', 'bid'].includes(inventorySort.currentMode),
+            // A tab sorted by alchemy profit does not stand in value order
+            sorted: !isAlchemySorted(tab) && ['ask', 'bid'].includes(inventorySort.currentMode),
         };
     }
 

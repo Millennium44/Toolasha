@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     anySetting: new Set(),
     walk: null,
     ev: null,
+    stored: {},
 }));
 const sort = vi.hoisted(() => ({ onModeChange: () => () => {}, currentMode: 'none' }));
 const calculator = vi.hoisted(() => ({
@@ -35,8 +36,8 @@ const calculator = vi.hoisted(() => ({
 
 vi.mock('../../../core/storage.js', () => ({
     default: {
-        get: async (_key, _store, fallback = null) => fallback,
-        tryGet: async () => ({ found: false, value: null }),
+        get: async (key, _store, fallback = null) => state.stored[key] ?? fallback,
+        tryGet: async (key) => ({ found: key in state.stored, value: state.stored[key] ?? null }),
         set: async () => true,
         delete: async () => true,
         getAllKeys: async () => [],
@@ -251,6 +252,7 @@ beforeEach(() => {
     state.settings = {};
     state.walk = walk;
     state.ev = null;
+    state.stored = {};
     sort.currentMode = 'none';
     bag();
 });
@@ -373,6 +375,41 @@ describe('a tab sorted by alchemy profit', () => {
         state.charId = ui._configCharId = 'other';
         await ui._applyLayout();
         expect(shown('a')).toEqual(['high', 'low']);
+    });
+
+    test('a character switch is not held by a resting pointer', async () => {
+        await open([tab('a', ['/items/low', '/items/high'])])._applyLayout();
+        vi.spyOn(inv, 'matches').mockImplementation((selector) => selector === ':hover');
+        state.profits['/items/low'] = { decompose: pays(5000) };
+        state.stored.other_inventoryTabs_config = {
+            version: 1,
+            tabs: [tab('a', ['/items/low', '/items/high'])],
+        };
+        state.charId = 'other';
+        await ui._reloadForCurrentCharacter();
+        await vi.waitFor(() => expect(shown('a')).toEqual(['low', 'high']));
+    });
+
+    test('a drop inside a sorted tab moves the stored order, as under Ask, and the view stays ranked', async () => {
+        await open([tab('a', ['/items/low', '/items/high'])])._applyLayout();
+        const tileOf = (name) => inv.querySelector(`[data-name="${name}"]`);
+        const data = JSON.stringify({ hrid: '/items/high', sourceTabId: 'a' });
+        const drop = new Event('drop', { cancelable: true });
+        Object.assign(drop, { clientX: -1, dataTransfer: { getData: () => data } });
+        tileOf('low').dispatchEvent(drop);
+        expect(findTab(ui._config, 'a').tab.items).toEqual(['/items/high', '/items/low']);
+        await ui._applyLayout();
+        expect(shown('a')).toEqual(['high', 'low']);
+    });
+
+    test('its tiles are not handed to the other walks as value-sorted', async () => {
+        sort.currentMode = 'ask';
+        const sorted = tab('a', ['/items/low', '/items/high']);
+        await open([sorted])._applyLayout();
+        expect(ui._asShown(sorted, sorted.items)).toEqual({
+            entries: ['/items/high', '/items/low'],
+            sorted: false,
+        });
     });
 
     test('starts the expected values itself and redraws when they arrive', async () => {
