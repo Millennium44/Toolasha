@@ -528,15 +528,21 @@ class LootLogStats {
      * pass redraws every row rather than taking an unchanged stamp as already drawn.
      */
     removeStatsOverlays() {
-        document.querySelectorAll('.LootLogPanel_actionLoot__32gl_').forEach((row) => {
-            row.querySelectorAll(
-                '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-rates, .mwi-loot-log-enhancing'
-            ).forEach((el) => el.remove());
-            delete row.dataset.mwiLootLogStamp;
-        });
+        document.querySelectorAll('.LootLogPanel_actionLoot__32gl_').forEach((row) => this.clearRowOverlays(row));
         document.querySelectorAll('.mwi-enh-merge-panel').forEach((el) => el.remove());
         this.enhSummaries.clear();
         this.enhSelected.clear();
+    }
+
+    /**
+     * Take everything drawn on one row off it, with its stamp.
+     * @param {HTMLElement} row - Loot log element
+     */
+    clearRowOverlays(row) {
+        row.querySelectorAll(
+            '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-rates, .mwi-loot-log-enhancing'
+        ).forEach((el) => el.remove());
+        delete row.dataset.mwiLootLogStamp;
     }
 
     /**
@@ -597,12 +603,18 @@ class LootLogStats {
         const isEnhancing = logData.actionHrid === '/actions/enhancing/enhance';
         // Enhancing has its own opt-in summary and no drop table. When the summary
         // is off, return before stamping so turning it on later re-processes.
-        if (isEnhancing && !config.getSetting('lootLogEnhancingCost')) return;
+        if (isEnhancing && !config.getSetting('lootLogEnhancingCost')) {
+            this.clearRowOverlays(lootElem);
+            return;
+        }
 
         // Skip re-injection only when the matched log entry hasn't changed since last time;
         // ongoing entries keep updating (endTime/actionCount grow) and must be refreshed
         const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}`;
         if (lootElem.dataset.mwiLootLogStamp === stamp) return;
+        // A new run at the top moves every entry one row down, and the game reuses the rows: what the row showed
+        // for another entry goes, whichever kind of entry that was
+        this.clearRowOverlays(lootElem);
         lootElem.dataset.mwiLootLogStamp = stamp;
 
         if (isEnhancing) {

@@ -52,6 +52,7 @@ vi.mock('../enhancement/untradable-cape-value.js', () => ({
 vi.mock('./loot-log-history.js', () => ({ default: { _load: async () => [] } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
 
+const { default: config } = await import('../../core/config.js');
 const { LootLogStats, buildLootLogSummaryText } = await import('./loot-log-stats.js');
 const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 const { readAlchemyRun } = await import('./loot-log-alchemy.js');
@@ -80,6 +81,7 @@ const transmute = (extra = {}) => ({
 
 let stats;
 beforeEach(() => {
+    config.getSetting.mockImplementation((key) => key === 'lootLogStats' || key === 'lootLogEnhancingCost');
     game.ironCow = false;
     game.conservation = 0;
     game.actions = {};
@@ -345,6 +347,52 @@ describe('the other runs', () => {
         expect(hourly(row).textContent).not.toContain('~');
         stats.removeStatsOverlays();
         expect(row.querySelector('.mwi-loot-log-rates')).toBeNull();
+    });
+
+    test('a new run moves every entry one row down, and each row then shows its own figures', () => {
+        // The game adds the new run at the top and keeps the rows, so each row now holds the entry that was above it
+        const older = transmute({ endTime: '2026-12-29T00:45:15.000Z', actionCount: 3 });
+        const newer = transmute({
+            startTime: '2026-12-29T00:50:00.000Z',
+            endTime: '2026-12-29T00:51:10.000Z',
+            actionCount: 20,
+        });
+        const row = drawNative(older);
+        const avgTime = () => [...row.querySelectorAll('.mwi-loot-log-avgtime')].map((el) => el.textContent);
+        expect(avgTime()).toEqual(['⏱25.00s']);
+
+        stats.currentLootLogData = [newer];
+        stats.processVisibleRows();
+        expect(avgTime()).toEqual(['⏱3.50s']);
+        const [ask, bid] = profitOf(newer);
+        const [hourAsk, hourBid] = perHour(ask, bid, 70);
+        const short = (n) => `${(n / 1e6).toFixed(1)}M`;
+        expect(hourly(row).textContent).toBe(`Profit: ${short(hourAsk)}/${short(hourBid)} per hour (at this rate)`);
+        expect(row.querySelectorAll('.mwi-loot-log-rates')).toHaveLength(1);
+        // On the duration line, not inside the block above it
+        expect(row.children[2].querySelector('.mwi-loot-log-rates')).not.toBeNull();
+    });
+
+    test.each([true, false])('a row that now holds an enhancing run drops the old figures (summary on: %s)', (on) => {
+        config.getSetting.mockImplementation((key) => key === 'lootLogStats' || (on && key === 'lootLogEnhancingCost'));
+        const row = drawNative(transmute());
+        expect(hourly(row)).not.toBeNull();
+        stats.currentLootLogData = [
+            transmute({ actionHrid: '/actions/enhancing/enhance', endTime: '2026-12-29T00:47:00.000Z' }),
+        ];
+        stats.processVisibleRows();
+        expect(
+            row.querySelector('[class*="mwi-loot-log-value"], .mwi-loot-log-avgtime, .mwi-loot-log-rates')
+        ).toBeNull();
+
+        // And back: an enhancing line left on the row goes when another run takes it
+        const line = document.createElement('div');
+        line.className = 'mwi-loot-log-enhancing';
+        row.children[1].appendChild(line);
+        stats.currentLootLogData = [transmute()];
+        stats.processVisibleRows();
+        expect(row.querySelector('.mwi-loot-log-enhancing')).toBeNull();
+        expect(hourly(row)).not.toBeNull();
     });
 
     test('the copy button writes the run total the hourly line is made from', async () => {
