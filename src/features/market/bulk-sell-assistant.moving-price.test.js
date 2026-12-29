@@ -674,6 +674,25 @@ describe('an offer more than 5% under the price the form opened at', () => {
         expect(detail()).not.toContain('Someone now sells');
     });
 
+    test('is what a form opened again for another choice holds, once a press had gone to it', async () => {
+        await opened();
+        await goTo(FAR);
+        await press('main');
+        // The game and price auto-fill price a form they open from the last book, which is this one
+        world.price = FAR;
+        for (const choice of ['list', 'now', 'auto']) {
+            await press(`choice-${choice}`);
+            await wait(2000);
+        }
+        expect(price()).toBe('300000');
+        expect(headline()).toContain('List 60× Cheese @ 300.0K');
+        expect(detail()).not.toContain('Someone now sells');
+        // A further drop is told of again
+        await goTo(270000);
+        expect(price()).toBe('300000');
+        expect(detail()).toContain('Someone now sells at 270,000');
+    });
+
     test('is what the step opens at when it is started over with Retry', async () => {
         await opened();
         await goTo(FAR);
