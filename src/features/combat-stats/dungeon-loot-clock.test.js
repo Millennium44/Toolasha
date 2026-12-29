@@ -139,11 +139,11 @@ describe('timings recorded from a five-player Constellation Temple group', () =>
     const recorded = fight(
         [0, 1, 1, 0],
         [1643, 1, 50, 0],
-        [1700, 2, 1, 1],
-        [3383, 2, 50, 1],
-        [3386, 3, 1, 2],
-        [4943, 3, 50, 2],
-        [4985, 4, 1, 3]
+        [1700, 2, 1, 6],
+        [3383, 2, 50, 6],
+        [3386, 3, 1, 12],
+        [4943, 3, 50, 12],
+        [4985, 4, 1, 18]
     );
 
     test('rates each chest over whole runs and holds that through the next one', () => {

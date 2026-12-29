@@ -1963,7 +1963,7 @@ class CombatStatsUI {
                                             `;
                                             dropRow.innerHTML = `
                                                 <span style="overflow-wrap: break-word;">${drop.itemName}</span>
-                                                <span style="text-align: right;">${formatPercentage(drop.dropRate, drop.dropRate >= 0.1 ? 0 : 1)}</span>
+                                                <span style="text-align: right;">${formatPercentage(drop.dropRate, Number.isInteger(+(drop.dropRate * 100).toFixed(6)) ? 0 : 1)}</span>
                                                 <span style="text-align: right;">${drop.avgCount >= 10000 ? formatKMB(drop.avgCount) : drop.avgCount.toFixed(drop.avgCount >= 100 ? 0 : 2)}</span>
                                                 <span style="text-align: right;" title="${drop.hasPriceData ? formatWithSeparator(Math.round(drop.priceEach)) : ''}">${drop.hasPriceData ? guess + shortNumber(drop.priceEach) : '—'}</span>
                                                 <span style="text-align: right;" title="${drop.hasPriceData ? formatWithSeparator(Math.round(drop.expectedValue)) : ''}">${drop.hasPriceData ? guess + shortNumber(drop.expectedValue) : '—'}</span>
