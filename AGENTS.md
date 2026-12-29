@@ -29,6 +29,7 @@ npm test -- -t "numberFormatter"
 ```
 
 **Pre-commit hooks:** ESLint + Prettier + tests related to the staged files run on commit (no builds; `scripts/gates.sh` and CI build).
+These tests do not wait in the line of heavy jobs (below), so a commit never hangs behind another chat's build.
 **Manual testing:** Install `dist/Toolasha-dev.user.js` in Tampermonkey and open <https://test.milkywayidle.com/game>.
 
 ### Committing a multi-line message
@@ -183,7 +184,8 @@ push to `main` or merge.
   dependency updates: those land on green CI and our own pre-PR review. Ask again only after fixing something serious.
 - **Opening one** (the maintainer's session): `bash scripts/open-pr.sh <branch> --title "<title>" --body-file <file>`
   brings the branch up to date with `main` first (a rebase if it was never pushed, a merge of `main` if it was), runs
-  the quick checks and the tests that reach the change, pushes, then opens the PR. The full gates do not run here:
+  the quick checks and a few tests (the changed ones, those named after a changed module, those that scan the source
+  tree: `scripts/pr-tests.mjs`), pushes, then opens the PR, whose CI runs every test. The full gates do not run here:
   they run once, at landing (maintainer, 2026-12-27).
 - **The in-game check comes before the landing** (maintainer, 2026-12-27). Finish every live check you planned, then
   record it: `bash scripts/live-check.sh <pr> "<what was checked>" [--not-checked "<what was not>"]`, or
@@ -199,7 +201,7 @@ push to `main` or merge.
   singly needed three changelog re-syncs and three extra CI waits.
   `bash scripts/land-stack.sh [--push] <pr> ...` does this in `../Toolasha-integ`: it checks each PR (open, an in-game check on record, CI,
   a Codex review or carry-over if one was asked for or ran, no unresolved threads), cherry-picks them in order with `HUSKY=0` (restacking a PR cut from an older head of the PR below it), verifies each
-  stacked patch equals its PR head's, runs the full gates, and with `--push` pushes the PR branches atomically, then main (one push for both makes GitHub close the PRs instead of merging them).
+  stacked patch equals its PR head's, runs the full gates (the suite on GitHub, a few minutes), and with `--push` pushes the PR branches atomically, then main (one push for both makes GitHub close the PRs instead of merging them).
   It refuses a run that holds both a commit and its revert (release-please would list the reverted change): drop both
   from the PR branch, or pass `--allow-reverts`.
   A PR whose branch has merge commits (Auto-fix merges main into it to clear a changelog conflict) is not
@@ -224,7 +226,8 @@ Every brief to a sub-agent carries these lines:
   resolves the overlap once, at landing.
 - **A branch already pushed is caught up with `main` by merging `origin/main`, never by rebasing** (a
   force-push is refused). **Copy commit hashes in the hand-back from `git rev-parse HEAD`**, never type them.
-- **Run only the tests your change reaches, never the full gates** — the integrator runs those once.
+- **Run only the tests your change reaches, never the full gates** — the integrator runs those once. Name the
+  files; a folder, `related` or the whole suite is a heavy job on the PC that runs the game.
 - **In a `.claude/worktrees` checkout, run the main checkout's tools** (`C:/dev/Toollennium/Toolasha/node_modules/.bin/vitest`,
   `prettier`, `eslint`, `commitlint`): imports resolve from the main checkout's `node_modules`. Never link `node_modules`
   into the worktree; cleanup can delete through the link. Claude's `guard-bash` hook refuses both the link and `npx`.
@@ -280,11 +283,14 @@ Every brief to a sub-agent carries these lines:
   before the all-together check, profit left out), what it caps — and check each one off in the new
   path, in the report. Most review rounds on ported code were one of these rediscovered.
 - **Every way it can end.** List each outcome the change can reach — accepted, rejected, stopped, capped,
-  skipped, nothing to do, empty input — say what the UI shows for each, and test each. Reviewers find
-  the branch nobody rendered.
-- **Hard fixtures by default**: duplicates, same-named items or loadouts, stacks of three or more,
-  nonzero tiers and levels, unpriced items, an empty or zero input. A fixture that only has the easy
-  shape passes code that breaks on the real one.
+  skipped, nothing to do, empty input — and say what the UI shows for each. Reviewers find the branch
+  nobody rendered.
+- **Few tests, the right ones** (maintainer, 2026-12-29). One test that fails before the fix. Another only for a
+  different path through the code, or for saved data, sync, prices and figures, and the sims. The hard shapes
+  (duplicates, stacks of three or more, nonzero tiers and levels, unpriced items, an empty or zero input) are rows of
+  ONE `it.each` table. Extend the module's existing test file; a new file needs a reason (the heap ceiling above).
+  Do not pin wording or styles unless the wording is the feature. No real waits: use fake timers. `fast-check.sh` and
+  `open-pr.sh` warn about many test lines, a second file, real waits and slow tests; they never fail on it.
 - **Test a callback through its real caller.** A test of an `onChange`, `onReset` or similar callback presses
   the real button or calls the real method that fires it, never the callback by hand. In #1123 hand-fired
   callbacks passed while Reset to Party never fired the callback at all (a P1).
@@ -379,9 +385,18 @@ plus ESLint and Prettier on the touched files, and hand off. The integrating ses
 integration) load the machine enough that the test server's tabs lose their storage connection.
 
 Before a direct push to `main`, run `bash scripts/gates.sh` and see `All gates passed.` It mirrors CI step for step: ESLint, Prettier
-with CI's globs (`CHANGELOG.md` included), the suite, both builds, the bundle-sharing check, the 2 MiB
-`@require` ceiling, and the `@require` classic-script check. A branch that passes it will not learn
+with CI's globs (`CHANGELOG.md` included), both builds, the bundle-sharing check, the 2 MiB
+`@require` ceiling, the `@require` classic-script check, and the suite. A branch that passes it will not learn
 anything new from CI. Never report a gate result from a run you did not do.
+
+**The full suite runs on GitHub, not on this PC** (maintainer, 2026-12-29: it slowed the game). The gates push HEAD to
+a temporary branch, `gate/<sha>`, run the rest here meanwhile, and pass only on a successful CI run of exactly that
+commit. A failed run prints the failed jobs and tests. A cancelled, missing or late run, or no GitHub, is not a pass:
+the gates say why and run the whole suite here, as they do on a tree with uncommitted changes. A `gate/` branch left
+on origin by a killed run can be deleted by hand.
+**Before each release**, run everything here once: `GATES_TESTS=local bash scripts/gate-branch.sh origin/main`.
+The slowest simulation tests (`vitest.github-only.js`) run on GitHub, in that run and in the fallback; an ordinary local
+run leaves them out unless you name the file.
 
 To run the full gates on a branch without landing it (a large or risky change, a direct push to `main`), run
 `bash scripts/gate-branch.sh <branch>`. It runs them in
@@ -395,8 +410,9 @@ long as it takes (`INTEG_LOCK_WAIT=<seconds>` caps it). A holder or ticket whose
 branch cut before 2026-12-09 runs its own older copy of the lock, without the queue.
 
 **Which pushes need it** (maintainer, 2026-12-27): only what reaches `main`, once. `land-stack.sh` runs the full gates
-on the whole stack; a direct push to `main` runs them itself. Opening a PR (`open-pr.sh`) and a review fix pushed to an
-open PR run only the suites they reach plus ESLint and Prettier on the touched files, and the PR's CI checks the rest.
+on the whole stack; a direct push to `main` runs them itself. Opening a PR (`open-pr.sh`) runs its few tests, a review
+fix pushed to an open PR the test files it touches or that are named after its modules, both with ESLint and Prettier on
+the touched files; the PR's CI runs the rest.
 
 **The pass stamp**: when the gates print `All gates passed.` on a clean tracked tree, `gates.sh` (and
 `gate-branch.sh`) write a file named after the head sha in `<git common dir>/gates-passed/`. Claude's `guard-bash`
@@ -404,9 +420,16 @@ hook refuses a `git push` to main from the main session unless the head has one.
 `quick-passed/`, and the hook refuses a hand-typed `gh pr create` on a head with neither; the maintainer-approved exception is `ALLOW_UNGATED=1` on the command. A test run that dies in a V8 crash with no summary
 line is retried once by the script; a run that printed a summary keeps its result.
 
+**One heavy job at a time on this PC** (maintainer, 2026-12-29), over all chats and checkouts, first come, first
+served: a full Vitest run, `related`, a run of a folder or of more than 20 files, every Rollup build, and the gates'
+lint-and-build step. They wait by themselves (`scripts/heavy-queue.mjs`) and print who has the turn and their place in
+line; never start one again because it waits. Small runs, watch mode and CI do not wait. A job that ends or is killed
+gives its turn back, and one that still holds it after an hour is passed. For another long job of your own: `node scripts/heavy-queue.mjs --label "<what>" -- <command>`.
+Never wait for GitHub or for the integ lock inside one.
+
 **Test runs share the machine**: `scripts/share-machine.mjs` gives each Vitest run fewer workers while others are going
-(the full gates keep half the cores, a run beside them takes two), and the time limit is 30 seconds a test. A test
-that still times out is retried by the gates once; never raise a limit to hide one that is slow alone.
+(never more than four, two beside the full gates), and the time limit is 30 seconds a test. A test that still
+times out here is retried by the gates once; never raise a limit to hide one that is slow alone.
 
 While `gates.sh` runs it holds a lock in the checkout's git dir (`.git/gates-running`); Claude's
 `guard-bash` hook refuses `git switch`/`checkout` there until it finishes, since a switch mid-run gates and

@@ -72,6 +72,17 @@ function cycle(device, state, pulls) {
     }
 }
 
+/** Whether a pull would leave this device's log exactly as it is */
+function pullIsNoOp(device, state) {
+    build.released = device.old ? released : null;
+    try {
+        const pulled = mergeForKey('settings', KEY).foldPull(structuredClone(device.log), structuredClone(state.gist));
+        return JSON.stringify(pulled) === JSON.stringify(device.log);
+    } finally {
+        build.released = null;
+    }
+}
+
 /**
  * Devices with full cleared lists in their own orders, each with its own clock, and notices some have cleared and
  * some nobody has.
@@ -107,11 +118,16 @@ function check(seedStart, runs, old, pullChance, deviceCounts = [2, 3, 4]) {
         const held = devices.map((device) => device.log.entries.map(name).filter((id) => uncleared.has(id)));
         const state = { gist: null };
         let pushes = 0;
+        // A round with no upload, after which no pull would change a log, repeats for good: the rounds left only
+        // draw their random values, so every run that follows is the same one as before
+        let settled = false;
         for (let round = 0; round < 35; round++) {
             pushes = 0;
             for (const device of [...devices].sort(() => rnd() - 0.5)) {
-                pushes += Number(cycle(device, state, rnd() < pullChance));
+                const pulls = rnd() < pullChance;
+                if (!settled) pushes += Number(cycle(device, state, pulls));
             }
+            settled ||= pushes === 0 && (pullChance === 0 || devices.every((device) => pullIsNoOp(device, state)));
         }
         if (pushes) loops.push(run);
         devices.forEach((device, d) => {

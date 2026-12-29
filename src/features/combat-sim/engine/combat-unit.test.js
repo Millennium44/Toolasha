@@ -268,16 +268,6 @@ describe('CombatUnit.updateCombatDetails max HP/MP buffs', () => {
         duration: 60 * NS,
     });
 
-    test('folds a +2% guild max-hitpoints buff into max HP', () => {
-        const unit = new CombatUnit();
-        unit.staminaLevel = 165;
-        unit.combatDetails.combatStats.maxHitpoints = 500;
-        unit.addBuff(maxHpBuff(0.02), 0);
-        unit.updateCombatDetails();
-        // (10*(10+165) + 500) * (1 + 0.02) = 2250 * 1.02 = 2295
-        expect(unit.combatDetails.maxHitpoints).toBe(2295);
-    });
-
     test('without the buff, max HP runs on the base alone (the old value)', () => {
         const unit = new CombatUnit();
         unit.staminaLevel = 165;

@@ -25,6 +25,10 @@ if [ -f CHANGELOG.md ]; then
     fi
 fi
 
+# Many test lines, a second test file for a module, real waits: warnings only (test-warnings.mjs)
+warnings="$(dirname "$0")/test-warnings.mjs"
+[ ! -f "$warnings" ] || node "$warnings" diff "$mb" || true
+
 bin="node_modules/.bin"
 [ -x "$bin/prettier" ] || { echo "[fast-check] no node_modules here ($(pwd))" >&2; exit 2; }
 

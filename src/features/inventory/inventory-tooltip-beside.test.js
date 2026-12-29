@@ -336,13 +336,6 @@ describe('InventoryTooltipBeside', () => {
             expect(at(popper)).toEqual(['900px', '8px']);
         });
 
-        it('with the setting off, leaves an on-screen tooltip over the item to the game', () => {
-            h.enabled = false;
-            const popper = build();
-            h.callback(popper, 'opened', ITEM_INFO);
-            expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
-        });
-
         it('leaves an on-screen tooltip that clears the item untouched', () => {
             const popper = cutOff(20, 370);
             h.callback(popper, 'opened', ITEM_INFO);

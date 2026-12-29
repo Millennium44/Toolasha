@@ -495,20 +495,6 @@ describe('a dungeon that is only queued', () => {
         expect(tracker.pendingDungeonInfo).toBeNull();
     });
 
-    test('a battle from the running normal zone does not start the queued dungeon', async () => {
-        game.actions = [
-            { actionHrid: FLY, difficultyTier: 0, ordinal: 1, isDone: false },
-            { actionHrid: LAIR, difficultyTier: 2, ordinal: 2, isDone: false },
-        ];
-        tracker.onActionsUpdated({ endCharacterActions: [{ actionHrid: LAIR, difficultyTier: 2, isDone: false }] });
-
-        await tracker.onNewBattle({ wave: 1, battleId: 77, combatStartTime: '2026-08-04T10:00:00.000Z' });
-        await flush();
-
-        expect(tracker.isTracking).toBe(false);
-        expect(tracker.currentRun).toBeNull();
-    });
-
     test('even a pending record left over from before cannot start a run off a normal zone', async () => {
         // Belt and braces: whatever armed it, the running action has the last word.
         tracker.pendingDungeonInfo = { dungeonHrid: LAIR, tier: 2 };

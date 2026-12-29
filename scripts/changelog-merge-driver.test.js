@@ -21,13 +21,18 @@ describe('CHANGELOG.md merge driver', { timeout: 60_000 }, () => {
     };
 
     test('a changelog larger than 1 MiB is merged whole, not cut short', () => {
-        const history = Array.from({ length: 40000 }, (_, i) => `### Entry ${i}\n\nBody of entry ${i}.\n`).join('\n');
-        expect(history.length).toBeGreaterThan(2 * 1024 * 1024 * 0.5);
+        // Few entries with long bodies: the size is what matters, and Prettier's time goes with the entry count
+        const words = 'word '.repeat(200).trim();
+        const history = Array.from({ length: 1200 }, (_, i) => `### Entry ${i}\n\nBody of entry ${i}. ${words}\n`).join(
+            '\n'
+        );
+        expect(history.length).toBeGreaterThan(1024 * 1024);
         const base = `# Changelog\n\n## Unreleased\n\n${history}`;
         const ours = `# Changelog\n\n## Unreleased\n\n### Ours\n\nOurs body.\n\n${history}`;
         const theirs = `# Changelog\n\n## Unreleased\n\n### Theirs\n\nTheirs body.\n\n${history}`;
         const merged = run(base, ours, theirs);
-        expect(merged).toContain('### Entry 39999');
+        expect(merged).toContain('Body of entry 1199. word');
+        expect(merged.trimEnd().endsWith(words)).toBe(true);
         expect(merged).toContain('### Ours');
         expect(merged).toContain('### Theirs');
         expect(merged.length).toBeGreaterThan(history.length);

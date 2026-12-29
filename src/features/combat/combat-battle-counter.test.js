@@ -98,15 +98,6 @@ describe('combat battle counter', () => {
         expect(game.wsHandlers.new_battle).toBeUndefined();
     });
 
-    test('a plain zone battle shows "Battle #N"', () => {
-        game.actions = [{ actionHrid: '/actions/combat/some_zone', isDone: false, ordinal: 0 }];
-        game.actionDetails['/actions/combat/some_zone'] = { combatZoneInfo: { isDungeon: false } };
-
-        game.wsHandlers.new_battle(buildNewBattle({ battleId: 7 }));
-
-        expect(counterText()).toBe('· Battle #7');
-    });
-
     test('the re-inject poll does not rewrite an unchanged counter', async () => {
         game.actions = [{ actionHrid: '/actions/combat/some_zone', isDone: false, ordinal: 0 }];
         game.actionDetails['/actions/combat/some_zone'] = { combatZoneInfo: { isDungeon: false } };

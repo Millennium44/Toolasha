@@ -1,7 +1,7 @@
 /**
  * The combat route on made-up zones whose rates the tests set, fought by a stand-in for the simulator under the real
- * `stageFights` and `stageRates`, and once on the real engine. Every figure asked for is worked out here from the rates
- * the zone was given, never read back from the module.
+ * `stageFights` and `stageRates` (`leveling-route-combat.engine.test.js` has the real engine). Every figure asked for
+ * is worked out here from the rates the zone was given, never read back from the module.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -53,7 +53,6 @@ import { combatLevel } from '../../utils/combat-level.js';
 import { _resetMarketValues } from '../../utils/market-values.js';
 import { GAME_DATA } from './engine/seeded-fight.fixture.js';
 import { combatRoute, gridOf, routeAge, routePath } from './leveling-route-combat.js';
-import { runEngine } from './same-fight.fixture.js';
 
 const COMBAT = '/action_types/combat';
 const CHARM = '/item_locations/charm';
@@ -1629,50 +1628,4 @@ describe('what the route rests on', () => {
         const result = await route(state, freeze(attackTo(75)));
         expect(result.status).toBe('done');
     });
-});
-
-test('on the real engine, a route is what the engine’s own fights come to', async () => {
-    const hrids = [0, 2].map((difficultyTier) => ({ zoneHrid: FIELD, difficultyTier }));
-    const state = account({ level: 125, worn: piece('basic_attack_charm', 5) });
-    const engine = async (params) => runEngine(params);
-    const request = { goal: { skillHrid: skill('attack'), level: 127 }, today: hrids[0], places: hrids, charms: [] };
-    const result = await combatRoute(state, request, {}, deps({ runSimulation: engine }));
-    expect(result.status).toBe('done');
-    const [stage] = result.stages;
-    // Two levels of one skill in one zone: between the engine's own rate at either end
-    const rate = (levels) => {
-        const each = [3, 4].map((seed) => {
-            const fight = runEngine({
-                gameData: { ...CLIENT, talismansEnabled: false, dragonPlanetRules: true },
-                playerDTOs: [
-                    {
-                        hrid: 'player1',
-                        ...Object.fromEntries(NAMES.map((name) => [`${name}Level`, levels[skill(name)]])),
-                        equipment: {
-                            '/equipment_types/two_hand': { hrid: item('mayhem_flail'), enhancementLevel: 7 },
-                            '/equipment_types/charm': { hrid: item('basic_attack_charm'), enhancementLevel: 5 },
-                        },
-                        food: [null, null, null],
-                        drinks: [null, null, null],
-                        abilities: state.combat.abilities,
-                        houseRooms: {},
-                        debuffOnLevelGap: 0,
-                    },
-                ],
-                zoneHrid: stage.zoneHrid,
-                difficultyTier: stage.difficultyTier,
-                hours: 100,
-                communityBuffs: { mooPass: false, comExp: 0, comDrop: 0 },
-                seed,
-                taskDamageMode: 'off',
-            });
-            return fight.experienceGained.player1.attack / 100;
-        });
-        return (each[0] + each[1]) / 2;
-    };
-    const ends = [rate(stage.from), rate(stage.to)];
-    const perHour = stage.xpPerHour[skill('attack')];
-    expect(perHour).toBeGreaterThan(Math.min(...ends) * 0.9999);
-    expect(perHour).toBeLessThan(Math.max(...ends) * 1.0001);
-    expect(stage.hours).toBeCloseTo((TABLE[127] - TABLE[125]) / perHour, 6);
 });

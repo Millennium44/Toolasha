@@ -43,24 +43,30 @@ function collectStrings(obj, prefix = '') {
     return found;
 }
 
+/**
+ * @param {Array<[string, string]>} rows - [path, value] pairs
+ * @returns {Array<string>} One line per value that still carries a build hash
+ */
+function hashed(rows) {
+    return rows
+        .filter(([, value]) => HASH_SUFFIX.test(value))
+        .map(([path, value]) => `${path} carries a build hash: ${value}`);
+}
+
 describe('GAME selectors carry no build hash', () => {
-    for (const [path, value] of collectStrings(GAME)) {
-        test(`${path} (${value})`, () => {
-            expect(value).not.toMatch(HASH_SUFFIX);
-        });
-    }
+    test('no GAME selector ends in a hash', () => {
+        const rows = collectStrings(GAME);
+        expect(rows.length).toBeGreaterThan(80);
+        expect(hashed(rows)).toEqual([]);
+    });
 });
 
 describe('the rest of selectors.js (sanity — these were never hashed)', () => {
-    for (const [path, value] of [
-        ...collectStrings(TOOLASHA),
-        ...collectStrings(ENHANCEMENT),
-        ...collectStrings(COMBAT_SIM),
-    ]) {
-        test(`${path} (${value})`, () => {
-            expect(value).not.toMatch(HASH_SUFFIX);
-        });
-    }
+    test('no other selector ends in a hash', () => {
+        const rows = [...collectStrings(TOOLASHA), ...collectStrings(ENHANCEMENT), ...collectStrings(COMBAT_SIM)];
+        expect(rows.length).toBeGreaterThan(20);
+        expect(hashed(rows)).toEqual([]);
+    });
 });
 
 describe('the two prefixes that would otherwise collide with a sibling class', () => {
@@ -89,12 +95,25 @@ describe('the two prefixes that would otherwise collide with a sibling class', (
 });
 
 describe('every GAME selector is still a usable selector', () => {
-    for (const [path, value] of collectStrings(GAME)) {
-        test(`${path} parses without throwing`, () => {
+    test('every GAME selector parses without throwing', () => {
+        const rows = collectStrings(GAME);
+        const failures = [];
+        let checked = 0;
+
+        for (const [path, value] of rows) {
+            checked += 1;
             // A malformed selector throws on first use — this is what actually
             // caught the tag-prefixed entries (`div[class*="..."]`) during the
             // conversion, where a stray character breaks the attribute syntax.
-            expect(() => document.querySelectorAll(value)).not.toThrow();
-        });
-    }
+            try {
+                document.querySelectorAll(value);
+            } catch (error) {
+                failures.push(`${path} does not parse: ${error.message}`);
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(rows.length).toBeGreaterThan(80);
+        expect(checked).toBe(rows.length);
+    });
 });

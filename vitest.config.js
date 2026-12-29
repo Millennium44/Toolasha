@@ -1,8 +1,14 @@
 import { defineConfig } from 'vitest/config';
 import forksFiles from './vitest.forks-files.js';
+import githubOnlyFiles from './vitest.github-only.js';
+import { githubOnlyExcludes } from './scripts/github-only.mjs';
 import { happyDomBundle } from './scripts/happy-dom-bundle.mjs';
 import './scripts/yield-to-game.mjs';
 import { takeWorkerShare } from './scripts/share-machine.mjs';
+import { waitForTurn } from './scripts/heavy-queue.mjs';
+
+// A full run waits its turn behind the other heavy jobs of this PC, before it counts the runs beside it
+await waitForTurn('vitest');
 
 // The production build injects the fork changelog and overview as virtual
 // modules (see changelogPlugin/overviewPlugin in rollup.config.js). Tests have
@@ -23,7 +29,12 @@ const forkVirtualsStub = () => ({
 
 // Agent worktrees live under .claude/worktrees and carry a full copy of src/, so
 // without the .claude exclusion the suite runs every test twice and the mathjs-heavy ones time out.
-const EXCLUDE = ['**/node_modules/**', '**/dist/**', '.claude/**'];
+const EXCLUDE = [
+    '**/node_modules/**',
+    '**/dist/**',
+    '.claude/**',
+    ...githubOnlyExcludes(githubOnlyFiles, import.meta.dirname),
+];
 
 // See scripts/happy-dom-bundle.mjs: the DOM environment loads from one file instead of 600
 const happyDomFile = await happyDomBundle();
@@ -42,9 +53,8 @@ export default defineConfig({
         setupFiles: ['./vitest.setup.js'],
         execArgv,
         exclude: EXCLUDE,
-        // Half the cores, not all of them: the suite is often run while the
-        // game (and sometimes several concurrent agent suites) share the same
-        // machine, and a full-width worker pool starves the foreground tab. Less than half beside other runs.
+        // Four at most: the suite often runs while the game, and other agents' suites, share this machine, and a
+        // full-width worker pool starves the foreground tab. Fewer beside other runs (scripts/share-machine.mjs).
         maxWorkers: takeWorkerShare(),
         // A loaded machine can hold a passing test up for longer than Vitest's 5 s (10 s for a hook)
         testTimeout: 30_000,

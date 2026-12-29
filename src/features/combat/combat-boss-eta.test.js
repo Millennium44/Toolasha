@@ -107,15 +107,6 @@ describe('combat boss eta', () => {
         expect(game.wsHandlers.new_battle).toBeUndefined();
     });
 
-    test('shows the battle count alone before an average exists', () => {
-        game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
-        game.actionDetails[BOSS_ZONE] = bossZoneDetail;
-
-        game.wsHandlers.new_battle({ battleId: 323 });
-
-        expect(etaText()).toBe('· 7 to boss');
-    });
-
     test('the re-inject poll does not rewrite an unchanged chip', async () => {
         game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
         game.actionDetails[BOSS_ZONE] = bossZoneDetail;

@@ -8,8 +8,9 @@
 # merged in, so nothing is ever force-pushed. CHANGELOG.md is merged entry by entry (changelog-pr-entries.mjs
 # --with-edits). Any other conflict stops the run with the branch as it was.
 #
-# Quick checks: fast-check.sh, the tests that import a changed file, the bundle precheck for a new shared module, and
-# both a build and the bundle smoke test when the bundle wiring changed. They run in ../Toolasha-integ under the same
+# Quick checks: fast-check.sh, a few tests (the changed ones, those named after a changed module and those that scan
+# the source tree: scripts/pr-tests.mjs), the bundle precheck for a new shared module, and both a build and the bundle
+# smoke test when the bundle wiring changed. The PR's CI runs every test. They run in ../Toolasha-integ under the same
 # lock as the gates and landings.
 set -euo pipefail
 # Give way to a game on this machine (yield-to-game.sh)
@@ -133,11 +134,16 @@ run() { # <what> <command...>
     tail -n 40 "$log" >&2
     fail "$what failed; the branch was not changed or pushed (log: $log)"
 }
-mapfile -t js < <(grep -E '^(src|scripts)/.*\.(js|mjs|cjs)$' <<<"$changed" || true)
-if [ "${#js[@]}" -gt 0 ]; then
-    echo "[open-pr] tests that reach ${#js[@]} changed files"
-    run "a test that reaches the change" node_modules/.bin/vitest related --run --passWithNoTests "${js[@]}"
+picked="$(node "$SCRIPT_DIR/pr-tests.mjs" <<<"$changed")" || fail "could not pick the tests to run; nothing was pushed"
+mapfile -t tests < <(grep . <<<"$picked" || true)
+if [ "${#tests[@]}" -gt 0 ]; then
+    echo "[open-pr] running ${#tests[@]} test files; the PR's CI runs them all"
+    report="$(dirname "$log")/tests.json"
+    run "a test of the change" node_modules/.bin/vitest run --passWithNoTests \
+        --reporter=default --reporter=json --outputFile="$report" "${tests[@]}"
     grep -E '^ *(Test Files|Tests) ' "$log" || true
+    # Slow tests are named, never refused
+    [ ! -f "$report" ] || node "$SCRIPT_DIR/test-warnings.mjs" slow "$report" || true
 fi
 if grep -qE '^src/(utils|core)/.*\.js$' <<<"$(grep -v '\.test\.js$' <<<"$added" || true)"; then
     run "the bundle precheck" node_modules/.bin/vitest run scripts/bundle-sharing-precheck.test.js

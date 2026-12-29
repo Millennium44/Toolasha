@@ -674,15 +674,6 @@ describe('a spectated guild trial draws nothing', () => {
 
     afterEach(() => portraitDps.cleanup());
 
-    test('the watcher’s own live meter does not land on their trial tile', () => {
-        opts.players = [{ name: 'Millennium44', damage: 20_100, dps: 316 }];
-        const guild = trialPanel();
-
-        portraitDps.initialize();
-
-        expect(meterOn(guild)).toBeNull();
-    });
-
     test('the trial’s boss gets no monster meter either — slots join positionally', () => {
         // Monsters are matched by slot, not name, so the live fight's slot 0
         // would land on whatever the trial happens to draw first

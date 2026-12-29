@@ -22,23 +22,62 @@ describe('bundle-bridge', () => {
         expect(accessors.length).toBeGreaterThan(0);
     });
 
-    test.each(accessors.map(([name]) => name))('%s() is null with no window', (name) => {
-        delete globalThis.window;
-        expect(bridge[name]()).toBeNull();
-    });
+    /**
+     * Run every accessor with its own window, and collect the ones that answer wrongly.
+     * @param {Function} setUp - Puts globalThis.window into the state under test
+     * @param {Function} check - Asserts one accessor's answer
+     */
+    const everyAccessor = (setUp, check) => {
+        const failures = [];
+        let checked = 0;
 
-    test.each(accessors.map(([name]) => name))('%s() is null with a window but no namespace', (name) => {
-        globalThis.window = {};
-        expect(bridge[name]()).toBeNull();
-    });
-
-    test.each(accessors.map(([name]) => name))('%s() is null with a namespace missing its target', (name) => {
-        globalThis.window = { Toolasha: {} };
-        if (name === 'toolashaRoot') {
-            expect(bridge.toolashaRoot()).toEqual({});
-        } else {
-            expect(bridge[name]()).toBeNull();
+        for (const [name] of accessors) {
+            checked += 1;
+            delete globalThis.window;
+            try {
+                setUp();
+                check(name);
+            } catch (error) {
+                failures.push(`${name}(): ${error.message}`);
+            } finally {
+                delete globalThis.window;
+            }
         }
+
+        expect(failures).toEqual([]);
+        expect(accessors.length).toBeGreaterThan(60);
+        expect(checked).toBe(accessors.length);
+    };
+
+    test('every accessor is null with no window', () => {
+        everyAccessor(
+            () => {},
+            (name) => expect(bridge[name]()).toBeNull()
+        );
+    });
+
+    test('every accessor is null with a window but no namespace', () => {
+        everyAccessor(
+            () => {
+                globalThis.window = {};
+            },
+            (name) => expect(bridge[name]()).toBeNull()
+        );
+    });
+
+    test('every accessor is null with a namespace missing its target', () => {
+        everyAccessor(
+            () => {
+                globalThis.window = { Toolasha: {} };
+            },
+            (name) => {
+                if (name === 'toolashaRoot') {
+                    expect(bridge.toolashaRoot()).toEqual({});
+                } else {
+                    expect(bridge[name]()).toBeNull();
+                }
+            }
+        );
     });
 
     test('an accessor hands back the live module, not a copy', () => {

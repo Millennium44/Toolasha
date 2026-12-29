@@ -8,6 +8,10 @@ import { dirname, join, normalize } from 'path';
 import { sliceForkChangelog } from './scripts/changelog-slice.js';
 import captureGlobalsPlugin from './scripts/capture-globals.js';
 import './scripts/yield-to-game.mjs';
+import { waitForTurn } from './scripts/heavy-queue.mjs';
+
+// One heavy job at a time on this PC. Nothing waits when another program only reads this config
+await waitForTurn('rollup');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

@@ -14,6 +14,7 @@ const RUNS_THE_LAB = /lab:replay|replay-lab[/\\]run\.mjs/;
 
 const GATES = [
     'scripts/gates.sh',
+    'scripts/gates-side.sh',
     'scripts/gates-lib.sh',
     'scripts/fast-check.sh',
     'scripts/open-pr.sh',

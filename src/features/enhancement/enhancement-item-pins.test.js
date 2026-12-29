@@ -55,64 +55,16 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 }));
 
 const { togglePin, orderTiles, sameOrder, mergePins, default: pins } = await import('./enhancement-item-pins.js');
+const shared = await import('../../utils/item-picker-pins.js');
 
-/** Stand-ins for tiles; the ordering never touches the DOM */
-const tile = (hrid) => ({ hrid });
-const hridOf = (t) => t.hrid;
-
-describe('togglePin', () => {
-    test('pins and unpins within the one bucket', () => {
-        const pinned = togglePin({}, 'enhance', '/items/cheese_sword');
-        expect(pinned.enhance).toEqual(['/items/cheese_sword']);
-        expect(togglePin(pinned, 'enhance', '/items/cheese_sword').enhance).toEqual([]);
-    });
-
-    test('a new pin goes to the end, not the front', () => {
-        const pins = togglePin(togglePin({}, 'enhance', '/items/a'), 'enhance', '/items/b');
-        expect(pins.enhance).toEqual(['/items/a', '/items/b']);
-    });
-});
-
-describe('orderTiles', () => {
-    const tiles = ['/items/a', '/items/b', '/items/c', '/items/d'].map(tile);
-
-    test('pinned first, in pin order', () => {
-        const out = orderTiles(tiles, ['/items/c', '/items/a'], hridOf);
-        expect(out.map(hridOf)).toEqual(['/items/c', '/items/a', '/items/b', '/items/d']);
-    });
-
-    test('a pin for an item not on screen changes nothing', () => {
-        const out = orderTiles(tiles, ['/items/zzz'], hridOf);
-        expect(out.map(hridOf)).toEqual(['/items/a', '/items/b', '/items/c', '/items/d']);
-    });
-
-    test('a cell standing for no item keeps the front', () => {
-        const withRemove = [tile(''), ...tiles];
-        const out = orderTiles(withRemove, ['/items/c'], hridOf);
-        expect(out.map(hridOf)).toEqual(['', '/items/c', '/items/a', '/items/b', '/items/d']);
-    });
-
-    test('no pins leaves the order alone', () => {
-        expect(orderTiles(tiles, [], hridOf)).toEqual(tiles);
-    });
-});
-
-describe('sameOrder', () => {
-    const [a, b, c] = ['a', 'b', 'c'].map(tile);
-
-    test('recognises an order that has not moved', () => {
-        expect(sameOrder([a, b, c], [a, b, c])).toBe(true);
-    });
-
-    test('spots a move', () => {
-        expect(sameOrder([a, b, c], [b, a, c])).toBe(false);
-    });
-});
-
-describe('mergePins', () => {
-    test('keeps the stored order and appends what was pinned since', () => {
-        const merged = mergePins({ enhance: ['/items/a', '/items/b'] }, { enhance: ['/items/b', '/items/c'] });
-        expect(merged).toEqual({ enhance: ['/items/a', '/items/b', '/items/c'] });
+describe('the re-exports', () => {
+    test('hands on the shared ordering and merge functions', () => {
+        expect([togglePin, orderTiles, sameOrder, mergePins]).toEqual([
+            shared.togglePin,
+            shared.orderTiles,
+            shared.sameOrder,
+            shared.mergePins,
+        ]);
     });
 });
 

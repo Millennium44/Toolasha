@@ -15,6 +15,18 @@ const game = vi.hoisted(() => ({
     handlers: new Map(),
 }));
 
+vi.mock('../../utils/talisman-reroll-solver.js', async (importOriginal) => {
+    const real = await importOriginal();
+    const { sharedSolves } = await import('../../__fixtures__/talisman-reroll.js');
+    return { ...real, solveSteps: sharedSolves(real.solveSteps) };
+});
+// Nothing here looks at the luck range, and playing 600 runs per result was most of this file's time
+vi.mock('../../utils/talisman-reroll-luck.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    simulateLuck: function* () {
+        return { status: 'omitted', reason: 'stubbed' };
+    },
+}));
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     ...(await importOriginal()),
     isTestServer: () => game.server,

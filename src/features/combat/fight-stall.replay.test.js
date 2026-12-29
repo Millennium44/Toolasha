@@ -175,6 +175,19 @@ function replay(messages, offset = 0, onMessage = null) {
     return figures;
 }
 
+const baselines = new Map();
+
+/**
+ * The figures of a recording played with no freeze, each played once: the same messages give the same figures.
+ * `part` names the messages `keep` leaves in.
+ */
+function unfrozen(messages, part = 'all', keep = null) {
+    if (!baselines.has(messages)) baselines.set(messages, new Map());
+    const parts = baselines.get(messages);
+    if (!parts.has(part)) parts.set(part, replay(keep ? messages.filter(keep) : messages));
+    return structuredClone(parts.get(part));
+}
+
 /** Percent off the unfrozen figure */
 const error = (frozen, plain) => (100 * (frozen - plain)) / plain;
 
@@ -189,7 +202,7 @@ const SESSIONS = {
 
 describe.each(Object.entries(SESSIONS))('a freeze, %s', (_name, messages) => {
     test.each([5, 30, 59, 61, 120, 600])('%i s', (length) => {
-        const plain = replay(messages);
+        const plain = unfrozen(messages);
         // Several places, so no one alignment with a battle's start decides it
         for (const from of [120_000, 151_300, 187_000, 222_900]) {
             const frozen = replay(freeze(messages, [[from, length * 1000]]));
@@ -217,7 +230,7 @@ function disconnect(messages, from, length) {
 
 describe.each(Object.entries(SESSIONS))('a freeze worked off unevenly, %s', (_name, messages) => {
     test.each([5, 30, 59, 61, 120, 600])('%i s', (length) => {
-        const plain = replay(messages);
+        const plain = unfrozen(messages);
         for (const [seed, from] of [120_000, 151_300, 187_000, 222_900].entries()) {
             const frozen = replay(freezeUnevenly(messages, [[from, length * 1000]], seed + 1));
             expect(frozen.damage).toBe(plain.damage);
@@ -327,10 +340,11 @@ describe('what a freeze must not do', () => {
 
     function disconnected(from, length) {
         const gone = replay(disconnect(many, from, length * 1000));
-        const plain = replay(many);
+        const plain = unfrozen(many);
         // No more than the delivered stretch: the lost one is not billed at the session average
-        const before = replay(many.filter((message) => message.at < from));
-        const after = replay(many.filter((message) => message.at >= from + length));
+        const before = unfrozen(many, `before ${from}`, (message) => message.at < from);
+        const resumed = from + length * 1000;
+        const after = unfrozen(many, `from ${resumed}`, (message) => message.at >= resumed);
         expect(gone.seconds).toBeLessThanOrEqual(before.seconds + after.seconds + 0.1);
         expect(gone.seconds).toBeLessThan(plain.seconds);
     }
@@ -340,14 +354,15 @@ describe('what a freeze must not do', () => {
         const [from, later] = [150_000, 150_000 + length * 2000 + 60_000];
         for (let seed = 1; seed <= 4; seed++) {
             const frozen = freezeUnevenly(many, [[from, length * 1000]], seed);
-            const gained = (messages) =>
-                replay(messages).seconds - replay(messages.filter((message) => message.at < later)).seconds;
-            expect(gained(frozen)).toBeCloseTo(gained(many), 6);
+            const early = (message) => message.at < later;
+            const gained = replay(frozen).seconds - replay(frozen.filter(early)).seconds;
+            const asPlayed = unfrozen(many).seconds - unfrozen(many, `before ${later}`, early).seconds;
+            expect(gained).toBeCloseTo(asPlayed, 6);
         }
     });
 
     test('two freezes in a row', () => {
-        const plain = replay(many);
+        const plain = unfrozen(many);
         const frozen = replay(
             freeze(many, [
                 [150_000, 90_000],
@@ -359,7 +374,7 @@ describe('what a freeze must not do', () => {
     });
 
     test.each([61, 90, 600])('a device clock stepping %i s forward mid-fight bills nothing extra', (step) => {
-        const plain = replay(many);
+        const plain = unfrozen(many);
         for (const from of busy) {
             const stepped = many.map((message) =>
                 message.at < from ? message : { ...message, at: message.at + step * 1000 }
@@ -393,7 +408,7 @@ describe('what a freeze must not do', () => {
     });
 
     test('a queued respawn wait is not counted as waiting for the fights inside it', () => {
-        const plain = replay(many);
+        const plain = unfrozen(many);
         const frozen = replay(freeze(many, [[150_000, 120_000]]));
         expect(frozen.time.session).toBeCloseTo(plain.time.session, 0);
         expect(frozen.time.wait).toBeLessThanOrEqual(plain.time.wait + 1);
@@ -520,7 +535,7 @@ describe('a backlog holding several battles', () => {
         ['in the wait after a battle', 36_500, 50_000],
         ['in the middle of a fight', 12_000, 90_000],
     ])('a dead player’s time holds nothing of a freeze that began %s', (_name, into, length) => {
-        const plain = replay(messages).time;
+        const plain = unfrozen(messages).time;
         const dead = (time) => time.players.find((player) => player.name === 'C');
         const time = replay(freeze(messages, [[starts[1] + into, length]])).time;
         const row = dead(time);

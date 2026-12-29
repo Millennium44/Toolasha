@@ -74,7 +74,9 @@ const { default: inventorySort } = await import('./inventory-sort.js');
 const { default: badgePrices } = await import('./inventory-badge-prices.js');
 
 const XLINK = 'http://www.w3.org/1999/xlink';
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms) => vi.advanceTimersByTimeAsync(ms);
+// Each test starts an hour on, so no pass of the one before it looks recent
+let clock = Date.now();
 
 /** A tile as the game's Item component draws it: the icon names its sprite on href and on xlink:href */
 function tile(id, count) {
@@ -96,6 +98,8 @@ const shown = (selector) =>
     );
 
 beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime((clock += 3_600_000));
     for (const [id, ask] of [
         ['log', 10],
         ['ore', 5000],
@@ -119,6 +123,7 @@ afterEach(() => {
     badgeManager.disable();
     document.body.innerHTML = '';
     mocks.inventory.length = 0;
+    vi.useRealTimers();
 });
 
 /** What a press on the folded heading does: the same span reads the plain name, and tiles are added */

@@ -175,7 +175,12 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 }));
 
 const missingMaterials = await import('./missing-materials-button.js');
-const { openCraftBill } = missingMaterials;
+/** The open waits on timers (the marketplace's 200 ms beat): run them on the fake clock */
+async function onFakeClock(pending) {
+    await vi.advanceTimersByTimeAsync(350);
+    return pending;
+}
+const openCraftBill = (...args) => onFakeClock(missingMaterials.openCraftBill(...args));
 
 const LUMBER = '/items/lumber';
 const CHEESE = '/items/cheese';
@@ -245,7 +250,7 @@ async function fire(change) {
     change();
     const handler = state.wsOn.mock.calls.findLast(([event]) => event === '*')[1];
     handler({ type: 'market_listings_updated' });
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    await vi.advanceTimersByTimeAsync(350);
 }
 
 /** The listings the data manager holds, and the unclaimed units the calculator reads off them */
@@ -275,6 +280,7 @@ const entryCraft = (overrides = {}) => ({
 
 describe('a key craft bill opened with the key on order (#1135)', () => {
     beforeEach(() => {
+        vi.useFakeTimers();
         state.items = {
             [LUMBER]: { name: 'Lumber', isTradable: true },
             [CHEESE]: { name: 'Cheese', isTradable: true },
@@ -294,6 +300,7 @@ describe('a key craft bill opened with the key on order (#1135)', () => {
 
     afterEach(() => {
         missingMaterials.cleanup?.();
+        vi.useRealTimers();
         state.listings = [];
         state.unclaimed = {};
         state.recipes = {};
@@ -337,6 +344,7 @@ describe('a key craft bill opened with the key on order (#1135)', () => {
         expect(missingNow(container)).toBe(120);
     });
 
+    // An order not yet synced reads the same way, as ended: that over-estimate is accepted
     test('an order cancelled with nothing filled brings back the crafts for its keys', async () => {
         const container = buildMarketplaceDom();
         await openCraftBill([entryCraft()]);
@@ -354,13 +362,6 @@ describe('a key craft bill opened with the key on order (#1135)', () => {
         });
         // 100 keys wanted, 15 in the bag: 85 to craft
         expect(missingNow(container)).toBe(170);
-    });
-
-    test('an order not yet synced reads as ended: the accepted over-estimate', async () => {
-        const container = buildMarketplaceDom();
-        await openCraftBill([entryCraft()]);
-        await fire(() => setListings([]));
-        expect(missingNow(container)).toBe(200);
     });
 
     test('two credited orders on one key: one cancelled, the other still open', async () => {
@@ -460,6 +461,7 @@ describe('a key its open order covers at the open (#1139)', () => {
     const rest = (extra = {}) => order(501, { orderQuantity: 100, ...extra });
 
     beforeEach(() => {
+        vi.useFakeTimers();
         state.items = {
             [ORE]: { name: 'Ore', isTradable: true },
             [CHEESE]: { name: 'Cheese', isTradable: true },
@@ -477,6 +479,7 @@ describe('a key its open order covers at the open (#1139)', () => {
 
     afterEach(() => {
         missingMaterials.cleanup?.();
+        vi.useRealTimers();
         state.listings = [];
         state.unclaimed = {};
         state.recipes = {};

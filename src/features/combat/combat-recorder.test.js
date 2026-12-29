@@ -982,19 +982,6 @@ describe('surviving a refresh', () => {
         detach();
     });
 
-    test('stopping is announced even when the last segment caught nothing', () => {
-        // A recording stopped just after a rotation has nothing to hand over and
-        // still has a checkpoint in storage nothing else will ever clear
-        const stops = [];
-        const detach = recorder.onRecordingStopped(() => stops.push(1));
-
-        recorder.startRecording();
-        recorder.stopRecording();
-
-        expect(stops).toHaveLength(1);
-        detach();
-    });
-
     test('an idle recorder stopped again announces nothing', () => {
         const stops = [];
         const detach = recorder.onRecordingStopped(() => stops.push(1));

@@ -42,7 +42,8 @@ const openPr = (branch, extra = '', env = {}) =>
     sh(
         `PATH="${STUBS}:$PATH" bash scripts/open-pr.sh ${branch} --title "fix: a thing" --body-file "${top}/body.md" ${extra}`,
         repo,
-        env
+        // Vitest is a stub here: its end is looked for at once, not after the second a real run is polled at
+        { GATES_WATCH_POLL: '0.05', ...env }
     );
 
 beforeEach(() => {
@@ -53,8 +54,18 @@ beforeEach(() => {
     ok('git config user.email t@t && git config user.name t && git config commit.gpgsign false');
     // As in the real repository: the changelog is merged with its own driver (here plain union, the mangling part)
     ok('git config merge.changelog.driver "git merge-file --union %A %O %B"');
-    for (const name of ['open-pr.sh', 'live-check.sh', 'gates-lib.sh', 'fast-check.sh', 'changelog-pr-entries.mjs']) {
-        write(`scripts/${name}`, readFileSync(`${SCRIPTS}/${name}`, 'utf8').replace(/\r/g, ''));
+    for (const name of [
+        'scripts/open-pr.sh',
+        'scripts/live-check.sh',
+        'scripts/gates-lib.sh',
+        'scripts/fast-check.sh',
+        'scripts/changelog-pr-entries.mjs',
+        'scripts/pr-tests.mjs',
+        'scripts/github-only.mjs',
+        'scripts/test-warnings.mjs',
+        'vitest.github-only.js',
+    ]) {
+        write(name, readFileSync(`${SCRIPTS}/../${name}`, 'utf8').replace(/\r/g, ''));
     }
     const lines = Array.from({ length: 12 }, (_, i) => `export const v${i} = ${i};`).join('\n');
     commit('chore: base', {
@@ -62,6 +73,7 @@ beforeEach(() => {
         '.gitattributes': '* text=auto eol=lf\nCHANGELOG.md merge=changelog\n',
         'CHANGELOG.md': changelog(entry('Kept', 'Kept text.'), entry('Older', 'Older text.')),
         'src/a.js': `${lines}\n`,
+        'src/a.test.js': 'export const base = 1;\n',
         'src/b.js': 'export const b = 1;\n',
     });
     ok('git push -q origin main && git branch -q -u origin/main main');
@@ -124,7 +136,7 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         const r = openPr('pr/x');
         expect(r.stdout + r.stderr).toContain('crashed before reporting (exit 3); running it once more');
         expect(r.status).toBe(0);
-        expect(log().match(/^vitest related/gm)).toHaveLength(2);
+        expect(log().match(/^vitest run/gm)).toHaveLength(2);
         expect(log()).toContain('gh pr create');
     });
 
@@ -133,8 +145,8 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         crashingVitest(9);
         const r = openPr('pr/x');
         expect(r.status).not.toBe(0);
-        expect(r.stdout + r.stderr).toContain('a test that reaches the change failed');
-        expect(log().match(/^vitest related/gm)).toHaveLength(2);
+        expect(r.stdout + r.stderr).toContain('a test of the change failed');
+        expect(log().match(/^vitest run/gm)).toHaveLength(2);
         expect(remoteSha('pr/x')).toBe('');
         expect(log()).not.toContain('gh pr create');
     });
@@ -168,7 +180,7 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         const own = `${top.split('/').pop()}/origin`;
         expect(log()).toContain(`gh pr list --repo ${own} `);
         expect(log()).toContain(`gh pr create --repo ${own} --base main --head pr/x `);
-        expect(log()).toMatch(/vitest related .*src\/a\.js/);
+        expect(log()).toMatch(/^vitest run --passWithNoTests .* src\/a\.test\.js$/m);
         expect(existsSync(`${repo}/.git/quick-passed/${head}`)).toBe(true);
         expect(existsSync(`${repo}/.git/gates-passed`)).toBe(false);
         expect(existsSync(`${repo}/.git/integ-lock`)).toBe(false);
@@ -218,7 +230,7 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         ok('git push -q origin main');
         const cases = [
             ['pr/conflict', {}, 'conflicts with main in: src/b.js'],
-            ['pr/red', { FAIL_vitest: '1' }, 'a test that reaches the change failed'],
+            ['pr/red', { FAIL_vitest: '1' }, 'a test of the change failed'],
             ['pr/entry', {}, 'could not rebuild CHANGELOG.md'],
         ];
         for (const [branch, env, message] of cases) {

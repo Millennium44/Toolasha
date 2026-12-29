@@ -183,29 +183,66 @@ describe('the feature bundles', () => {
     });
 });
 
-describe.each(lifecycleModules)('$name', ({ module, teardown }) => {
+/** How long one teardown step may take before its row is failed and the next row runs */
+const ROW_LIMIT_MS = 5000;
+
+/**
+ * A teardown that never settles must not hide every row after it.
+ * @param {Promise<*>} promise - The step
+ * @param {string} step - What it is, for the failure
+ * @returns {Promise<*>} The step's own result
+ */
+async function withinLimit(promise, step) {
+    let timer;
+    const limit = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${step} did not finish in ${ROW_LIMIT_MS} ms`)), ROW_LIMIT_MS);
+    });
+    try {
+        return await Promise.race([promise, limit]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+describe('every feature', () => {
     test('tears down without throwing, twice, and does not stay initialised', async () => {
-        // The wrapper swallows the return value so a rejection — sync throw or
-        // async — is the only way this can fail.
-        const tearDown = async () => {
-            await module[teardown]();
-        };
-        // Teardown catches its own failures now, so a throw inside one shows up
-        // as this log rather than as a rejection — which is what a misnamed
-        // helper method (`cleanupRegistry.cleanup()` against a registry that
-        // only has `cleanupAll()`) looks like from out here.
-        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-        try {
-            await expect(tearDown()).resolves.toBeUndefined();
-            await expect(tearDown()).resolves.toBeUndefined();
-            const partWay = logged.mock.calls.filter((args) => String(args[0]).includes('Disable failed part-way'));
-            expect(partWay, `teardown threw part-way: ${JSON.stringify(partWay)}`).toEqual([]);
-        } finally {
-            logged.mockRestore();
+        const failures = [];
+        let checked = 0;
+
+        for (const { name, module, teardown } of lifecycleModules) {
+            checked += 1;
+            // The wrapper swallows the return value so a rejection — sync throw or
+            // async — is the only way this can fail.
+            const tearDown = async () => {
+                await module[teardown]();
+            };
+            // Teardown catches its own failures now, so a throw inside one shows up
+            // as this log rather than as a rejection — which is what a misnamed
+            // helper method (`cleanupRegistry.cleanup()` against a registry that
+            // only has `cleanupAll()`) looks like from out here.
+            const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+            let step = `first ${teardown}()`;
+            try {
+                await withinLimit(tearDown(), step);
+                step = `second ${teardown}()`;
+                await withinLimit(tearDown(), step);
+                step = 'after teardown';
+                const partWay = logged.mock.calls.filter((args) => String(args[0]).includes('Disable failed part-way'));
+                if (partWay.length) failures.push(`${name}: teardown threw part-way: ${JSON.stringify(partWay)}`);
+
+                for (const flag of INIT_FLAGS) {
+                    if (flag in module && module[flag]) {
+                        failures.push(`${name}: ${flag} left set after ${teardown}()`);
+                    }
+                }
+            } catch (error) {
+                failures.push(`${name}: ${step}: ${error?.message ?? error}`);
+            } finally {
+                logged.mockRestore();
+            }
         }
 
-        for (const flag of INIT_FLAGS) {
-            if (flag in module) expect(module[flag], `${flag} left set after ${teardown}()`).toBeFalsy();
-        }
-    });
+        expect(failures).toEqual([]);
+        expect(checked).toBe(lifecycleModules.length);
+    }, 120_000);
 });

@@ -95,28 +95,21 @@ describe('QueuedActions edit-menu width contract', () => {
         actionTimeDisplay.cleanupRegistry.cleanupAll();
     });
 
-    test('one pinned preferred width replaces the intrinsic sizing that caused the 164px/338px flip', () => {
+    test('a pinned width with the 280px floor replaces the intrinsic sizing, shrinking through dvw and vw', () => {
+        // The intrinsic sizing is what flipped the popup between 164px and 338px; narrow viewports shrink
+        // continuously through CSS, not a JS measurement
         actionTimeDisplay.initializeQueueObserver();
+        const css = styleText();
 
-        expect(styleText()).toContain(`.${MARKER_CLASS} {`);
-        expect(styleText()).toContain('width: min(414px, calc(100vw - 64px));');
-        expect(styleText()).toContain('max-width: min(414px, 100%);');
+        expect(css).toContain(`.${MARKER_CLASS} {`);
+        expect(css).toContain('width: min(414px, calc(100vw - 64px));');
+        expect(css).toContain('max-width: min(414px, 100%);');
+        expect(css).toContain('min-width: min(280px, 100%);');
+        expect(css).toContain('@supports (width: 100dvw)');
+        expect(css).toContain('width: min(414px, calc(100dvw - 64px));');
     });
 
-    test('the 280px native floor survives, giving way only when the box around the menu cannot fit it', () => {
-        actionTimeDisplay.initializeQueueObserver();
-
-        expect(styleText()).toContain('min-width: min(280px, 100%);');
-    });
-
-    test('constrained viewports shrink continuously via dvw with a vw fallback, not a JS measurement', () => {
-        actionTimeDisplay.initializeQueueObserver();
-
-        expect(styleText()).toContain('@supports (width: 100dvw)');
-        expect(styleText()).toContain('width: min(414px, calc(100dvw - 64px));');
-    });
-
-    test('injected rows wrap inside the popup instead of widening it', () => {
+    test('rows wrap inside the popup, and the delete button stays on screen and right-aligned', () => {
         actionTimeDisplay.initializeQueueObserver();
         const css = styleText();
 
@@ -125,24 +118,12 @@ describe('QueuedActions edit-menu width contract', () => {
         expect(css).toContain('white-space: normal;');
         expect(css).toContain('overflow-wrap: anywhere;');
         expect(css).toContain('min-width: 0;');
-    });
-
-    test('native queue rows can wrap and shrink before the delete button is pushed off-screen', () => {
-        actionTimeDisplay.initializeQueueObserver();
-        const css = styleText();
-
         expect(css).toContain('overflow-x: hidden;');
         expect(css).toContain(`.${MARKER_CLASS} [class*="QueuedActions_action__"]`);
         expect(css).toContain('flex-wrap: wrap;');
         expect(css).toContain(`.${MARKER_CLASS} [class*="QueuedActions_actionText"]`);
         expect(css).toContain('max-width: 100%;');
-    });
-
-    test('the text column has a zero flex-basis and the delete button stays right-aligned on wrap', () => {
-        actionTimeDisplay.initializeQueueObserver();
-        const css = styleText();
         const textRule = css.match(/\[class\*="QueuedActions_actionText"\] \{[^}]*\}/)?.[0] ?? '';
-
         expect(textRule).toContain('flex: 1 1 0%;');
         const buttonRule =
             css.match(/\[class\*="QueuedActions_action__"\] \[class\*="Button_warning__"\] \{[^}]*\}/)?.[0] ?? '';
@@ -261,7 +242,7 @@ describe('QueuedActions edit-menu width contract', () => {
 describe('compact rows on a phone', () => {
     afterEach(() => actionTimeDisplay.cleanupRegistry.cleanupAll());
 
-    test('keeps each figure whole, moves catalysts up and widens the delete hit area', () => {
+    test('keeps figures whole and names ellipsized on one line, with a wide, unclipped delete button', () => {
         document.head.querySelectorAll('style').forEach((el) => el.remove());
         actionTimeDisplay.initializeQueueObserver();
         const css = styleText();
@@ -270,13 +251,6 @@ describe('compact rows on a phone', () => {
         expect(css).toMatch(/\.mwi-queue-action-catalysts \{\s*order: 1;/);
         expect(css).toMatch(/\.mwi-queue-value-label \{\s*display: none;/);
         expect(css).toMatch(/Button_warning__"\]::after \{[^}]*inset: -6px;/);
-    });
-
-    test('puts Cash on the profit line, keeps the count by an ellipsized name and unclips the delete button', () => {
-        document.head.querySelectorAll('style').forEach((el) => el.remove());
-        actionTimeDisplay.initializeQueueObserver();
-        const css = styleText();
-
         expect(css).toMatch(/\.mwi-queue-action-profit br \{\s*display: none;/);
         // On the name's own span: the game keeps the box around it a flex row, where text-overflow does nothing
         expect(css).toMatch(/\[class\*="QueuedActions_text__"\] > span:last-of-type \{[^}]*text-overflow: ellipsis;/);

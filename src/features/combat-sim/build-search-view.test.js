@@ -337,6 +337,8 @@ function become({
 
 const root = () => document.querySelector('.mwi-csim-best-build');
 const q = (selector) => root().querySelector(selector);
+/** `vi.waitFor`, looking every 5 ms instead of every 50 */
+const waitFor = (check, options) => vi.waitFor(check, { interval: 5, ...options });
 const all = (selector) => [...root().querySelectorAll(selector)];
 const press = (action) => q(`[data-action="${action}"]`).click();
 const pick = (name, value) => {
@@ -348,7 +350,7 @@ const lines = (role) => all(`[data-line="${role}"]`).map((node) => node.textCont
 const message = () => q('[data-message]')?.textContent ?? null;
 const footer = () => document.querySelector('#mwi-csim-status').textContent;
 const section = () => combatSimUI._bestBuild;
-const finished = () => vi.waitFor(() => expect(section().isBusy()).toBe(false), { timeout: 25_000 });
+const finished = () => waitFor(() => expect(section().isBusy()).toBe(false), { timeout: 25_000 });
 const search = async () => {
     press('search');
     await finished();
@@ -382,7 +384,7 @@ function holdSimulations() {
 async function openPanel() {
     combatSimUI.buildPanel();
     combatSimUI.show();
-    await vi.waitFor(() => expect(combatSimUI._editor.getEditedDTOs()?.player1).toBeTruthy());
+    await waitFor(() => expect(combatSimUI._editor.getEditedDTOs()?.player1).toBeTruthy());
     chooseZone('alpha');
     openTab('upgrade');
 }
@@ -432,10 +434,10 @@ const analyze = async (modes = ['equipment']) => {
         box.checked = modes.includes(box.getAttribute('data-upgrade-mode'));
     });
     document.querySelector('#mwi-csim-upgrade-run').click();
-    await vi.waitFor(() => expect(combatSimUI._upgradeResultsData?.results?.length).toBeGreaterThan(0), {
+    await waitFor(() => expect(combatSimUI._upgradeResultsData?.results?.length).toBeGreaterThan(0), {
         timeout: 20_000,
     });
-    await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false), { timeout: 20_000 });
+    await waitFor(() => expect(combatSimUI._isBusy()).toBe(false), { timeout: 20_000 });
 };
 
 describe('an answer', () => {
@@ -529,7 +531,7 @@ describe('an answer', () => {
         expect(root().textContent).not.toContain('left to them');
         const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
         press('copy');
-        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        await waitFor(() => expect(writeText).toHaveBeenCalled());
         expect(writeText.mock.calls[0][0]).toContain('also worn by Boss, Farm');
     });
 
@@ -605,10 +607,10 @@ describe('Load into the editor', () => {
 
         fought = [];
         document.querySelector('#mwi-csim-run').click();
-        await vi.waitFor(() => expect(fought.length).toBeGreaterThan(0));
+        await waitFor(() => expect(fought.length).toBeGreaterThan(0));
         expect(fought[0].playerDTOs).toEqual([checked]);
         expect([...dataManager.characterEquipment]).toEqual(inGame);
-        await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
+        await waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
     });
 
     test('refused once the build on Configure is another one, and while a run is going', async () => {
@@ -650,14 +652,14 @@ describe('Load into the editor', () => {
         await search();
         const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
         press('copy');
-        await vi.waitFor(() => expect(footer()).toBe('Copied the build.'));
+        await waitFor(() => expect(footer()).toBe('Copied the build.'));
         const text = writeText.mock.calls[0][0];
         expect(text).toContain('- Hands: nothing worn → Gloves (you have it)');
         for (const role of ['fight', 'verdict', 'worn', 'plan', 'best']) expect(text).toContain(line(role));
         vi.spyOn(console, 'error').mockImplementation(() => {});
         writeText.mockRejectedValue(new Error('no focus'));
         press('copy');
-        await vi.waitFor(() => expect(footer()).toBe('Could not copy to the clipboard.'));
+        await waitFor(() => expect(footer()).toBe('Could not copy to the clipboard.'));
     });
 });
 
@@ -697,7 +699,7 @@ describe('every way it can end', () => {
         await search();
         const hold = holdSimulations();
         press('search');
-        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         expect(q('[data-progress]').textContent).toMatch(/^Searching: 0 of up to 6,000 h simulated$/);
         expect(line('best')).toBeNull();
         press('stop');
@@ -867,7 +869,7 @@ describe('beside the rest of the panel', () => {
         setBudget('', 'xp');
         const hold = holdSimulations();
         press('search');
-        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         const refusal = 'A best build search is running. Stop it at the foot of the Upgrade tab first.';
         for (const [button, tab] of [
             ['#mwi-csim-run', 'configure'],
@@ -905,7 +907,7 @@ describe('beside the rest of the panel', () => {
         setBudget('', 'xp');
         const hold = holdSimulations();
         press('search');
-        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         dataManager.emit('character_switching', {});
         dataManager.currentCharacterId = 8;
         hold.release();
@@ -922,7 +924,7 @@ describe('beside the rest of the panel', () => {
         setBudget('', 'xp');
         const hold = holdSimulations();
         press('search');
-        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         const held = section();
         const listeners = vi.spyOn(dataManager, 'off');
         combatSimUI.destroy();
@@ -991,14 +993,14 @@ describe('the kept answer', () => {
         await openPanel();
         setBudget('', 'xp');
         await search();
-        await vi.waitFor(() => expect(io.store.has(`${BEST_BUILD_KEY}_7`)).toBe(true));
+        await waitFor(() => expect(io.store.has(`${BEST_BUILD_KEY}_7`)).toBe(true));
     };
 
     test('is there after a reload with its age, for its fight and character only', async () => {
         await findOne();
         io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`].at -= 2 * 3600e3;
         await reopen();
-        await vi.waitFor(() => expect(line('best')).toContain('14.0K'));
+        await waitFor(() => expect(line('best')).toContain('14.0K'));
         expect(q('[data-age]').textContent).toBe('Found 2h 0m ago.');
         expect(line('stale')).toBeNull();
         chooseZone('beta');
@@ -1033,7 +1035,7 @@ describe('the kept answer', () => {
         combatSimUI.destroy();
         dataManager.initClientData = client;
         await openPanel();
-        await vi.waitFor(() => expect(lines('stale').join()).toContain(said));
+        await waitFor(() => expect(lines('stale').join()).toContain(said));
     });
 
     test('says so when a piece it counted as owned, or its food, is gone; what is to be bought is not missing', async () => {
@@ -1068,7 +1070,7 @@ describe('the kept answer', () => {
         await findOne();
         io.fetchedAt += 3600e3;
         await reopen();
-        await vi.waitFor(() => expect(line('best')).not.toBeNull());
+        await waitFor(() => expect(line('best')).not.toBeNull());
         expect(line('stale')).toBeNull();
     });
 
@@ -1099,7 +1101,7 @@ describe('the kept answer', () => {
         });
         io.store.set(`${BEST_BUILD_INPUTS_KEY}_7`, { v: 2, mode: 'steal', size: 'quick' });
         await openPanel();
-        await vi.waitFor(() => expect(line('best')).toContain('200 EXP/h'));
+        await waitFor(() => expect(line('best')).toContain('200 EXP/h'));
         expect(q('[data-field="mode"]').value).toBe('owned');
         expect(q('[data-field="size"]').value).toBe('quick');
         chooseZone('beta');
@@ -1353,7 +1355,7 @@ describe('a build that is not the one worn', () => {
         expect(line('verdict')).toMatch(/^Better than what you have now/);
         expect(line('worn')).toContain('Worn now: 10.0K');
         expect(lines('change')).toEqual(['Hands: nothing worn → Gloves (you have it)']);
-        await vi.waitFor(() =>
+        await waitFor(() =>
             expect(io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`].shown).toBe('search')
         );
         // Something better than it does take its place
@@ -1504,7 +1506,7 @@ describe('prices and what else an answer rests on', () => {
         setBudget('', 'xp');
         const hold = holdSimulations();
         press('search');
-        await vi.waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
+        await waitFor(() => expect(hold.waiting.length).toBeGreaterThan(0));
         await setCustomPriceOverride(item('cake'), 0, 90, null);
         hold.release();
         await finished();
@@ -1839,7 +1841,7 @@ describe('talismans', () => {
         const writeText = vi.fn(async () => {});
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
         press('copy');
-        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+        await waitFor(() => expect(writeText).toHaveBeenCalled());
         expect(writeText.mock.calls[0][0]).toContain(`- ${CHANGE}`);
         vi.unstubAllGlobals();
 
@@ -1848,8 +1850,8 @@ describe('talismans', () => {
         expect(combatSimUI._editor.getEditedDTOs().player1.talismans).toEqual(found);
         fought.length = 0;
         document.querySelector('#mwi-csim-run').click();
-        await vi.waitFor(() => expect(fought.length).toBeGreaterThan(0));
-        await vi.waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
+        await waitFor(() => expect(fought.length).toBeGreaterThan(0));
+        await waitFor(() => expect(combatSimUI._isBusy()).toBe(false));
         expect(fought[0].playerDTOs[0].talismans).toEqual(found);
         expect(fought[0].gameData.talismansEnabled).toBe(true);
     });
@@ -1868,7 +1870,7 @@ describe('talismans', () => {
         await openPanel();
         setBudget('', 'xp');
         press('search');
-        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        await waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
         // With the 400 h that check what they find
         expect(progress.some((text) => /of up to 6,000 h simulated, then up to 1,300 h on talismans/.test(text))).toBe(
             true
@@ -1888,7 +1890,7 @@ describe('talismans', () => {
 
     test('the card says how many changes were left out, and an answer without the count still reads', async () => {
         await searched();
-        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        await waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
         const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
         expect(record.leftOut).toBe(0);
         const { leftOut: _leftOut, extrasStopped: _stopped, ...older } = record;
@@ -1900,7 +1902,7 @@ describe('talismans', () => {
 
     test('a kept answer says when the talisman it uses is gone, and is kept where version 2 will not read it', async () => {
         await searched();
-        await vi.waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
+        await waitFor(() => expect(io.store.get(`${BEST_BUILD_KEY}_7`)?.v).toBe(3));
         const record = io.store.get(`${BEST_BUILD_KEY}_7`).fights[`${zone('alpha')}|0`];
         expect(isKeptAnswer(record, CLIENT)).toBe(true);
         own(talisman(1, 1, A), talisman(2, 0, modifier('critical_damage', 2)));
@@ -1917,7 +1919,7 @@ describe('talismans', () => {
         expect(record.talismansSearched).toBeUndefined();
         io.store.set(`${BEST_BUILD_KEY}_7`, { v: 2, fights: { [`${zone('alpha')}|0`]: record } });
         await openPanel();
-        await vi.waitFor(() => expect(line('verdict')).not.toBeNull());
+        await waitFor(() => expect(line('verdict')).not.toBeNull());
         expect(lines('note')).toContain(OLD_NOTE);
     });
 
@@ -2023,7 +2025,7 @@ describe('talismans', () => {
         ['every sim failing', 'Trying talismans and belts failed'],
     ])('a better kept answer stays when %s ends the next talisman step', async (how, said) => {
         await searched();
-        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        await waitFor(() => expect(kept()?.v).toBe(3));
         const before = structuredClone(kept());
         const run = io.simulate;
         const held = [];
@@ -2037,7 +2039,7 @@ describe('talismans', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {});
         press('search');
         if (how === 'Stop') {
-            await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+            await waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
             press('stop');
             holding = false;
             held.forEach((resolve) => resolve());
@@ -2062,7 +2064,7 @@ describe('talismans', () => {
             return run(params, onProgress, options);
         };
         press('search');
-        await vi.waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
+        await waitFor(() => expect(held.length).toBeGreaterThan(0), { timeout: 20_000 });
         press('stop');
         holding = false;
         held.forEach((resolve) => resolve());
@@ -2108,12 +2110,12 @@ describe('talismans', () => {
         world.xp = { wide_belt: 3000 };
         await searched();
         expect(lines('change').length).toBe(1);
-        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        await waitFor(() => expect(kept()?.v).toBe(3));
     });
 
     test('where talismans were tried the card does not say there was nothing to try', async () => {
         await searched();
-        await vi.waitFor(() => expect(kept()?.v).toBe(3));
+        await waitFor(() => expect(kept()?.v).toBe(3));
         const record = kept().fights[`${zone('alpha')}|0`];
         const verdict = (talismansSearched) =>
             answerLines({ ...record, ending: 'no-moves', shown: 'worn', talismansSearched }).find(

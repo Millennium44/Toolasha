@@ -96,7 +96,9 @@ describe('the rotation audit', () => {
     test.each(waits)('%s: a wait of %i ms as a battle opens is not a freeze', (_name, wait, recording) => {
         const { ticks } = session(recording);
         const starts = ticks.flatMap((tick, index) => (index && tick.type === 'new_battle' ? [index] : []));
-        for (const start of starts.slice(0, 15)) {
+        // Six starts spread over the whole session, the first and the last among them
+        const spread = new Set([0, 1, 2, 3, 4, 5].map((i) => starts[Math.round((i * (starts.length - 1)) / 5)]));
+        for (const start of spread) {
             for (const from of [start, start + 1]) {
                 const waited = ticks.map((tick, index) => ({ ...tick, at: tick.at + (index >= from ? wait : 0) }));
                 expect(play(recording, waited)).toEqual(play(recording, waited, { watching: false }));
