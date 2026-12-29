@@ -36,6 +36,18 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 /** Repo-relative, always with forward slashes — the paths below are split on '/' */
 const rel = (path) => relative(ROOT, path).split(sep).join('/');
+/** Every check reads the same few hundred files, so each is read from disk once */
+const sources = new Map();
+
+/**
+ * @param {string} file - Repo-relative path
+ * @returns {string} Its text. Throws, as `readFileSync` does, when there is no such file
+ */
+function sourceOf(file) {
+    if (!sources.has(file)) sources.set(file, readFileSync(join(ROOT, file), 'utf8'));
+    return sources.get(file);
+}
+
 const LIBRARIES = ['core', 'utils', 'sim', 'simui', 'market', 'actions', 'combat', 'guild', 'ui'];
 
 /**
@@ -54,7 +66,7 @@ const ownerLibrary = (file, global) => (SIMUI_OWNED.has(file) ? 'simui' : global
  * @returns {Array<{file: string, global: string}>}
  */
 function externals() {
-    const config = readFileSync(join(ROOT, 'rollup.config.js'), 'utf8');
+    const config = sourceOf('rollup.config.js');
     const pattern = /join\(__dirname,\s*'([^']+\.js)'\)\),?\s*'([\w.]+)'/g;
     return [...config.matchAll(pattern)].map((match) => ({
         file: match[1],
@@ -68,7 +80,7 @@ function externals() {
  * @returns {Array<string>} Repo-relative paths
  */
 function importsOf(file) {
-    const source = readFileSync(join(ROOT, file), 'utf8');
+    const source = sourceOf(file);
     const here = dirname(join(ROOT, file));
 
     return [...source.matchAll(/from\s*'(\.[^']+\.js)'|import\s*'(\.[^']+\.js)'/g)]
@@ -160,7 +172,7 @@ function crossBundleNamedImports(file, owner) {
         );
         if (!elsewhere) continue;
 
-        const match = readFileSync(join(ROOT, path), 'utf8').match(pattern);
+        const match = sourceOf(path).match(pattern);
         if (!match) continue;
 
         importers.push(path);
@@ -187,25 +199,36 @@ describe('a module behind a cross-bundle global', () => {
         expect(checks.length).toBeGreaterThan(0);
     });
 
-    for (const entry of checks) {
-        const name = entry.file.split('/').pop();
+    test('each exposes what callers in other bundles import from it', () => {
+        const failures = [];
+        let checked = 0;
 
-        test(`${name} exposes what ${entry.owner}.js callers import from it`, () => {
-            // Whatever shape the library uses — `import * as`, a hand-built
-            // object, or a top-level re-export — every binding another bundle
-            // imports has to be reachable at the global, because that is the
-            // property the compiled import reads.
-            const library = readFileSync(join(ROOT, 'src/libraries', `${entry.owner}.js`), 'utf8');
-            const namespaced = new RegExp(`import\\s*\\*\\s*as\\s+\\w+\\s*from\\s*'[^']*/${name}'`).test(library);
-            if (namespaced) return;
+        for (const entry of checks) {
+            checked += 1;
+            const name = entry.file.split('/').pop();
+            try {
+                // Whatever shape the library uses — `import * as`, a hand-built
+                // object, or a top-level re-export — every binding another bundle
+                // imports has to be reachable at the global, because that is the
+                // property the compiled import reads.
+                const library = sourceOf(`src/libraries/${entry.owner}.js`);
+                const namespaced = new RegExp(`import\\s*\\*\\s*as\\s+\\w+\\s*from\\s*'[^']*/${name}'`).test(library);
+                if (namespaced) continue;
 
-            const missing = [...entry.bindings].filter((binding) => !new RegExp(`\\b${binding}\\b`).test(library));
-            expect(
-                missing,
-                `${entry.global} is missing ${missing.join(', ')}, imported by ${entry.importers.join(', ')}`
-            ).toEqual([]);
-        });
-    }
+                const missing = [...entry.bindings].filter((binding) => !new RegExp(`\\b${binding}\\b`).test(library));
+                if (missing.length) {
+                    failures.push(
+                        `${name}: ${entry.global} is missing ${missing.join(', ')}, imported by ${entry.importers.join(', ')}`
+                    );
+                }
+            } catch (error) {
+                failures.push(`${name}: ${error.message}`);
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(checked).toBe(checks.length);
+    }, 60_000);
 });
 
 /**
@@ -230,7 +253,7 @@ describe('a module behind a cross-bundle global', () => {
  * cannot drift from them.
  */
 function bridgeAccessors() {
-    const source = readFileSync(join(ROOT, 'src/utils/bundle-bridge.js'), 'utf8');
+    const source = sourceOf('src/utils/bundle-bridge.js');
     const accessors = [];
     for (const match of source.matchAll(/export function (\w+)\(\)\s*{([\s\S]*?)}/g)) {
         const [, name, body] = match;
@@ -257,7 +280,7 @@ function bridgeOwnerOf(prop) {
         const libPath = `src/libraries/${owner}.js`;
         let source;
         try {
-            source = readFileSync(join(ROOT, libPath), 'utf8');
+            source = sourceOf(libPath);
         } catch {
             continue;
         }
@@ -287,7 +310,7 @@ function defaultImportersOf(file) {
     const target = join(ROOT, file);
     return files.filter((path) => {
         if (path === file) return false;
-        const source = readFileSync(join(ROOT, path), 'utf8');
+        const source = sourceOf(path);
         const here = dirname(join(ROOT, path));
         for (const match of source.matchAll(/import\s+(?:\*\s*as\s+)?\w+\s*(?:,\s*\{[^}]*\})?\s*from\s*'(\.[^']+)'/g)) {
             if (resolve(here, match[1]) === target) return true;
@@ -303,7 +326,7 @@ function defaultImportersOf(file) {
  * @returns {boolean}
  */
 function readsBridgeAccessor(path, name) {
-    const match = /import\s*{([^}]*)}\s*from\s*'[^']*\/bundle-bridge\.js'/.exec(readFileSync(join(ROOT, path), 'utf8'));
+    const match = /import\s*{([^}]*)}\s*from\s*'[^']*\/bundle-bridge\.js'/.exec(sourceOf(path));
     if (!match) return false;
     return match[1].split(',').some(
         (binding) =>
@@ -360,31 +383,42 @@ describe('a stateful singleton behind the bundle bridge', () => {
         expect(checks.length).toBeGreaterThan(0);
     });
 
-    for (const entry of checks) {
-        const name = entry.file.split('/').pop();
+    test('each is read through the bridge by callers outside its owner bundle', () => {
+        const failures = [];
+        let checked = 0;
 
-        test(`${name} is read through the bridge by callers outside the ${entry.owner} bundle`, () => {
-            // A default import that lands in another bundle mints a second, empty
-            // instance. It is tolerable only as a dev fallback, which means the
-            // file must also read the live copy through the bridge accessor.
-            // The bug shape is a file that can only ever see the empty
-            // duplicate: it lands in a bundle other than the owner's and is
-            // never co-bundled with the live copy. A file that is also in the
-            // owner bundle resolves the direct import to the live copy there;
-            // its presence in another bundle is a plain duplication concern, not
-            // this stale-state one, and is out of scope here.
-            const offenders = defaultImportersOf(entry.file).filter((path) => {
-                const inOwnerBundle = strictBundles[entry.owner]?.has(path);
-                const inOtherBundle = LIBRARIES.some(
-                    (library) => library !== entry.owner && strictBundles[library].has(path)
-                );
-                return inOtherBundle && !inOwnerBundle && !readsBridgeAccessor(path, entry.name);
-            });
-            expect(
-                offenders,
-                `${name} is default-imported across a bundle boundary without reading ${entry.name}() from the bridge in: ${offenders.join(', ')}`
-            ).toEqual([]);
-            // Reads every source file, so a busy machine, not a bug, is what takes it past the default limit
-        }, 60_000);
-    }
+        for (const entry of checks) {
+            checked += 1;
+            const name = entry.file.split('/').pop();
+            try {
+                // A default import that lands in another bundle mints a second, empty
+                // instance. It is tolerable only as a dev fallback, which means the
+                // file must also read the live copy through the bridge accessor.
+                // The bug shape is a file that can only ever see the empty
+                // duplicate: it lands in a bundle other than the owner's and is
+                // never co-bundled with the live copy. A file that is also in the
+                // owner bundle resolves the direct import to the live copy there;
+                // its presence in another bundle is a plain duplication concern, not
+                // this stale-state one, and is out of scope here.
+                const offenders = defaultImportersOf(entry.file).filter((path) => {
+                    const inOwnerBundle = strictBundles[entry.owner]?.has(path);
+                    const inOtherBundle = LIBRARIES.some(
+                        (library) => library !== entry.owner && strictBundles[library].has(path)
+                    );
+                    return inOtherBundle && !inOwnerBundle && !readsBridgeAccessor(path, entry.name);
+                });
+                if (offenders.length) {
+                    failures.push(
+                        `${name} is default-imported across a bundle boundary without reading ${entry.name}() from the bridge in: ${offenders.join(', ')}`
+                    );
+                }
+            } catch (error) {
+                failures.push(`${name}: ${error.message}`);
+            }
+        }
+
+        expect(failures).toEqual([]);
+        expect(checked).toBe(checks.length);
+        // Reads every source file, so a busy machine, not a bug, is what takes it past the default limit
+    }, 60_000);
 });
