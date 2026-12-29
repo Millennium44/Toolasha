@@ -30,6 +30,10 @@
  * repeated click in one place rather than a press here, a press there. Skip
  * keeps its own slot beside it: sharing the primary slot would make an
  * impatient extra click skip an item that was one press from selling.
+ *
+ * An item the player already has listed, where another seller has since gone under that listing, comes with an offer
+ * first: cancel the old listing, so that its units are posted together with the new ones. Every cancel and every
+ * collect is one press on a button that names it (see `_offerCancel`); a timer never sends either.
  */
 
 import config from '../../core/config.js';
@@ -79,6 +83,16 @@ import {
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
+import {
+    CanceledUnits,
+    ownRowAt,
+    ownSellListings,
+    uncollectedListings,
+    undercutListings,
+    withoutListings,
+} from './bulk-sell-relist.js';
+import { getGameObject } from '../../utils/item-navigation.js';
+import { showToast } from '../../utils/toast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
 import { parseItemHash } from '../../utils/item-hash.js';
@@ -534,6 +548,16 @@ const AFTER_CLOSE_WATCH_MS = 1500;
 const SALE_ANSWER_WAIT_MS = 8000;
 /** A press that would go out later than this after the player's own click is handed back instead */
 const PRESS_MAX_LAG_MS = 100;
+/** How long after the main button's meaning changed a press on it still counts as one for what it said before */
+const RELIST_DEAD_MS = 600;
+/** How long a cancel or a collect waits for the game's answer before the strip says there was none */
+const RELIST_ANSWER_WAIT_MS = 8000;
+/** How long units that came back are awaited in the bag, and how long of that a newer order book is */
+const RELIST_ARRIVE_WAIT_MS = 3000;
+const RELIST_BOOK_WAIT_MS = 1000;
+const RELIST_POLL_MS = 100;
+/** A listing is not canceled on prices older than this */
+const RELIST_BOOK_MAX_AGE_MS = 5 * 60 * 1000;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
 
 /**
@@ -568,7 +592,7 @@ class BulkSellAssistant {
         this.isInitialized = false;
         this.watcher = null;
         this.chip = null;
-        this.state = 'idle'; // idle | preparing | awaiting_confirm | awaiting_next | done
+        this.state = 'idle'; // idle | preparing | relisting | awaiting_confirm | awaiting_next | done
         this.queue = [];
         this.index = 0;
         this.current = null;
@@ -687,6 +711,28 @@ class BulkSellAssistant {
         this._formPrice = null;
         this._decidedFor = null;
         this._unwatchChoices = null;
+        /**
+         * What the `relisting` state is on: `phase` is 'cancel' (offered), 'canceling', 'collect' (offered),
+         * 'collecting', 'arriving' (units on their way to the bag) or 'price' (the book is older than the cancel)
+         */
+        this._relist = null;
+        /** Units of canceled listings not posted again yet. Not a step's: Skip, Stop and Retry leave it */
+        this._canceled = new CanceledUnits((itemHrid, level) => this._bagCount(itemHrid, level));
+        /** Whether a listing was canceled since the order book in hand was sent */
+        this._bookStale = false;
+        /** When the order book of the step in hand came in */
+        this._bookAt = 0;
+        /** Until when a press on the main button is taken for one meant for its last label */
+        this._mainHeldUntil = 0;
+        this._mainHoldTimer = null;
+        this._relistTimer = null;
+        this._relistNoticeOff = null;
+        this._leaveButton = null;
+        this._listingsHandler = null;
+        /** A step whose form was closed with units of a canceled listing still to post */
+        this._notPosted = false;
+        /** The step, by `_opSeq`, that was told its canceled units are not in the bag yet */
+        this._missingToldSeq = null;
     }
 
     /**
@@ -1023,6 +1069,8 @@ class BulkSellAssistant {
 
         this.bookHandler = (data) => this._onOrderBook(data);
         dataManager.on('market_item_order_books_updated', this.bookHandler);
+        this._listingsHandler = (data) => this._onListings(data);
+        dataManager.on('market_listings_updated', this._listingsHandler);
 
         this.modalUnregister = domObserver.onClass('BulkSellAssistant', 'Modal_modalContainer', (modal) =>
             this._onModal(modal)
@@ -1638,6 +1686,11 @@ class BulkSellAssistant {
             if (this.retryTimeout) return { offered: true, enabled: false, title: 'Retrying…' };
             return { offered: true, enabled: true, title: ready };
         }
+        if (this.state === 'relisting') {
+            const open = this._relistOpen();
+            const waiting = 'The game has not answered yet. Retry comes back when it has.';
+            return { offered: true, enabled: open, title: open ? ready : waiting };
+        }
         if (this.state === 'awaiting_confirm') {
             if (this._confirmSent() || this._vendorArming) {
                 return {
@@ -1653,7 +1706,9 @@ class BulkSellAssistant {
             // step is not one to start over
             if (this._sellAgain > 0 || this._afterCloseWatch) return none;
             if (this.statusNote) {
-                return NOT_RETRYABLE_NOTES.includes(this.statusNote)
+                // Units of a canceled listing can still be on their way to an empty bag
+                return NOT_RETRYABLE_NOTES.includes(this.statusNote) &&
+                    !(this.statusNote === 'no longer in inventory' && this._canceledHere().length > 0)
                     ? none
                     : { offered: true, enabled: true, title: ready };
             }
@@ -1680,12 +1735,19 @@ class BulkSellAssistant {
         const join = (...parts) => parts.filter(Boolean).join(' ');
 
         if (this.state === 'idle' || this.state === 'done') {
+            const back = this._canceled.lines({ named: true }).join(' ');
             return {
                 headline: this.statusNote || 'Sell every tradable item, one confirm each',
-                detail: sentence(this.statusDetail),
+                detail: join(
+                    back,
+                    back ? 'Press Bulk Sell to post what is in your inventory.' : '',
+                    sentence(this.statusDetail)
+                ),
                 urgent: false,
+                pinned: Boolean(back),
             };
         }
+        if (this.state === 'relisting') return this._relistParts(lead, name);
         if (this.state === 'preparing') {
             if (this.retryTimeout) {
                 const verb = this._changingChoice ? 'Changing' : 'Retrying';
@@ -1725,7 +1787,9 @@ class BulkSellAssistant {
                     ? 'Type a price in the form, or press Skip.'
                     : 'Confirm in the modal, or press Confirm here.';
             const choiceNote = [d?.choiceNote, this.current.choiceSaveNote].filter(Boolean).map(sentence).join(' ');
-            const urgent = Boolean(this.confirmNote || warning || choiceNote);
+            // Units in the bag are in the count above; those that are not would be left out in silence
+            const missing = this._missingLines().join(' ');
+            const urgent = Boolean(this.confirmNote || warning || choiceNote || missing);
             const transmute = this._transmuteHint();
             return {
                 // The mark ahead of the progress, so the first row says something needs a look even when the
@@ -1737,6 +1801,7 @@ class BulkSellAssistant {
                     this.confirmNote ? sentence(`can’t confirm: ${this.confirmNote}`) : '',
                     sentence(warning),
                     choiceNote,
+                    missing,
                     sentence(d?.reason),
                     // A refusal is what the player has to act on; the hint to confirm would contradict it
                     this.confirmNote ? '' : hint
@@ -1752,11 +1817,19 @@ class BulkSellAssistant {
                     urgent: true,
                 };
             }
+            const back = this._backLines().join(' ');
+            if (this._sellAgain > 0 && this._notPosted) {
+                return {
+                    headline: `⚠ ${lead}${name}: ${formatWithSeparator(this._sellAgain)} not posted yet`,
+                    detail: join(back, 'Press Sell again to post them, or Skip to leave them.'),
+                    urgent: true,
+                };
+            }
             if (this._sellAgain > 0) {
                 return {
                     headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale`,
-                    detail: 'Press Sell again for the rest, or Skip to leave it.',
-                    urgent: false,
+                    detail: join(back, 'Press Sell again for the rest, or Skip to leave it.'),
+                    urgent: Boolean(back),
                 };
             }
             if (this._afterCloseWatch) {
@@ -1771,8 +1844,8 @@ class BulkSellAssistant {
                 ? `${lead}Skipped ${name}${this.statusNote === 'skipped' ? '' : ` (${this.statusNote})`}`
                 : `${lead}${name} dealt with`;
             const unsaved = sentence(this.current?.choiceSaveNote);
-            const detail = `${unsaved ? `${unsaved} ` : ''}Press Next for the next item.${retry}`;
-            return { headline, detail, urgent: Boolean(unsaved) };
+            const detail = join(back, unsaved, `Press Next for the next item.${retry}`);
+            return { headline, detail, urgent: Boolean(unsaved || back) };
         }
         return { headline: '', detail: '', urgent: false };
     }
@@ -1811,8 +1884,8 @@ class BulkSellAssistant {
         const retryBtn = this.chip.querySelector(`.${CHIP_ID}-retry`);
         const detailBox = this.chip.querySelector(`.${CHIP_ID}-detail`);
         const moreBtn = this.chip.querySelector(`.${CHIP_ID}-more`);
-        const setMain = (label) => {
-            if (this.panelWidget?.setMainLabel) this.panelWidget.setMainLabel(label);
+        const setMain = (label, options) => {
+            if (this.panelWidget?.setMainLabel) this.panelWidget.setMainLabel(label, options);
             else mainBtn.textContent = label;
         };
         // The headline in the row; what it lacks underneath when there is any, folded out by the toggle (or
@@ -1833,6 +1906,7 @@ class BulkSellAssistant {
             detailBox.textContent = detail;
             detailBox.style.display = open ? '' : 'none';
             this._renderOverrideButton(detailBox);
+            this._renderLeaveButton(detailBox);
             if (this._clearNote) {
                 const failed = document.createElement('div');
                 failed.className = `${CHIP_ID}-clear-failed`;
@@ -1896,6 +1970,12 @@ class BulkSellAssistant {
             skipBtn.title = this._transmuteHint()
                 ? 'Leave this item unsold, to transmute it, and move on'
                 : 'Skip this item';
+        } else if (this.state === 'relisting') {
+            const { label, title } = this._relistButton();
+            setMain(label, { passing: true });
+            setMainEnabled(this._relistOpen() && !this._mainHeld(), title);
+            show(skipBtn, true);
+            skipBtn.title = 'Leave this item as it is and move on';
         } else if (this.state === 'awaiting_confirm') {
             const d = this.decision;
             setMain('✔ Confirm');
@@ -1904,6 +1984,8 @@ class BulkSellAssistant {
             // vendor step) shows exactly what this step queued.
             if (this._confirmSent()) {
                 setMainEnabled(false, 'Already confirmed — waiting for the game to close the modal or menu');
+            } else if (this._mainHeld()) {
+                setMainEnabled(false, 'The form has just opened');
             } else if (d?.vendor) {
                 setMainEnabled(
                     true,
@@ -1952,6 +2034,7 @@ class BulkSellAssistant {
         if (this.state === 'awaiting_next') return !this._afterCloseWatch;
         // A form or item menu being opened for the step: nothing to replace until it is there
         if (this.state === 'preparing') return !this.decision && !this._vendorMenuPending;
+        if (this.state === 'relisting') return this._relistOpen();
         return !this._confirmSent() && !this._vendorArming && !this._priceWait;
     }
 
@@ -2059,7 +2142,9 @@ class BulkSellAssistant {
             !this.advanceTimeout &&
             !this.retryTimeout &&
             Boolean(this.decision || this._vendorMenuPending);
-        if (deciding || (this.state === 'awaiting_confirm' && !this._confirmSent())) this._redecide();
+        // No form is open yet here, so there is none to replace. With an answer on its way the choice waits for it
+        if (this.state === 'relisting' && this._relistOpen()) this._decideAndOpen(this._latestBook());
+        else if (deciding || (this.state === 'awaiting_confirm' && !this._confirmSent())) this._redecide();
         else this._render();
     }
 
@@ -2392,6 +2477,10 @@ class BulkSellAssistant {
         if (this.state !== 'awaiting_confirm' || !this.current) return { why: 'there is no sale waiting' };
         if (this.current.choicePinned && (this.current.choice ?? null) !== this._decidedFor) {
             return { why: 'the choice changed; Retry, or Skip' };
+        }
+        // Units that came back after this form opened were to be listed again, not sold off by a rule
+        if (this._listsAgain() && (this.decision?.insta || this.decision?.vendor)) {
+            return { why: 'units of your old listing came back, so this is to be listed; press ↻' };
         }
         if (this.decision?.vendor) return this._vendorConfirmTarget();
 
@@ -2975,7 +3064,8 @@ class BulkSellAssistant {
     _latestBook() {
         const sent = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
         const level = this.current.enhancementLevel || 0;
-        return (sent?.itemHrid === this.current.itemHrid && sent.orderBooks?.[level]) || this._book;
+        const book = (sent?.itemHrid === this.current.itemHrid && sent.orderBooks?.[level]) || this._book;
+        return this._withoutCanceled(book);
     }
 
     /**
@@ -2991,13 +3081,16 @@ class BulkSellAssistant {
 
     /**
      * What a listing that follows the lowest offer goes in at. It steps under that offer only while that stays above
-     * the best buy offer: on or under it the listing would sell straight into it.
+     * the best buy offer: on or under it the listing would sell straight into it. Beside the player's own listing it
+     * goes in at the same price.
      * @param {Object|null} book - The item's order book
      * @returns {number|null} Null with no sell offers
      */
     _followedPrice(book) {
         const price = followedSellPrice(book, this.current.enhancementLevel || 0, this._undercuts());
         const lowest = book?.asks?.[0]?.price;
+        // One's own listing is never undercut, alone at that price or not
+        if (price < lowest && ownRowAt(book.asks, lowest, this._ownListings())) return lowest;
         const stepped = price < lowest && price <= (book.bids?.[0]?.price ?? 0) ? lowest : price;
         return stepped;
     }
@@ -3162,6 +3255,7 @@ class BulkSellAssistant {
             return;
         }
         if (!this._syncLiveCountForConfirm()) return;
+        if (this._holdForCanceled()) return;
         if (this._awaitExactPrice()) return;
         const target = this._confirmTarget();
         if (target.why) {
@@ -3542,6 +3636,8 @@ class BulkSellAssistant {
      * nothing yet to confirm and skipping is the other button's job.
      */
     _onMainClick() {
+        // A double press meant for the button's last label is not one for this one
+        if ((this.state === 'relisting' || this.state === 'awaiting_confirm') && this._mainHeld()) return;
         // The flag is cleared only where the click is consumed: an ignored click
         // (a double-click's second press while `preparing`) must not erase the
         // navigation the first press already made, or a book that then fails
@@ -3559,6 +3655,8 @@ class BulkSellAssistant {
             this.state = 'preparing';
             this._render();
             this._prepareCurrent();
+        } else if (this.state === 'relisting') {
+            this._onRelistClick();
         } else if (this.state === 'awaiting_confirm') {
             this._navigatedSinceClick = false;
             this._onConfirmClick();
@@ -3578,6 +3676,8 @@ class BulkSellAssistant {
     _onRetryClick() {
         if (!this._retryState().enabled) return;
         const key = this._stepKey();
+        // Starting over asks again about a listing that was to be left
+        delete this.current.left;
         this._clearTransient();
         this._dismissOpenSurfaces(true);
         // This click's one game action is the navigation the restarted step makes, so a failure along the
@@ -3955,12 +4055,16 @@ class BulkSellAssistant {
      * @returns {number}
      */
     _rawLiveCount() {
-        const level = this.current?.enhancementLevel || 0;
+        return this._bagCount(this.current?.itemHrid, this.current?.enhancementLevel || 0);
+    }
+
+    /** @returns {number} Units of an item at a level in inventory */
+    _bagCount(itemHrid, level) {
         return (dataManager.characterItems || [])
             .filter(
                 (item) =>
                     item.itemLocationHrid === '/item_locations/inventory' &&
-                    item.itemHrid === this.current?.itemHrid &&
+                    item.itemHrid === itemHrid &&
                     (item.enhancementLevel || 0) === level
             )
             .reduce((sum, item) => sum + (item.count || 0), 0);
@@ -3989,6 +4093,23 @@ class BulkSellAssistant {
         this.state = 'preparing';
         this._render();
 
+        if (this._skipUnsellable()) return;
+
+        // The vendor comparison waits for the order book (`_decideAndOpen`): the book's own bid and ask are the
+        // market side of it, where the cached prices that used to stand in here could be hours old
+        this._vendorMenuPending = false;
+        this._navigatedSinceClick = true;
+        this._bookStale = false;
+        navigateToMarketplace(this.current.itemHrid, this.current.enhancementLevel);
+        // No order book within the timeout → item isn't marketable right now
+        this.bookTimeout = setTimeout(() => this._skip('no market data'), 3000);
+    }
+
+    /**
+     * Skip the step when there is nothing of it that may be sold right now; otherwise take the count as it stands.
+     * @returns {boolean} True when it was skipped
+     */
+    _skipUnsellable() {
         // Revalidate before doing anything the server could reject: the item this
         // step named may have been locked after the queue was built (see
         // `_isCurrentLocked`). Checked before the vendor path too — a vendor sale
@@ -3996,15 +4117,15 @@ class BulkSellAssistant {
         // ever catch it.
         if (this._isCurrentLocked()) {
             this._skipLockedCurrent();
-            return;
+            return true;
         }
         if (this._isCurrentFavorite()) {
             this._skipFavoriteCurrent();
-            return;
+            return true;
         }
         if (this._isCurrentHeld()) {
             this._skipHeldCurrent();
-            return;
+            return true;
         }
 
         // The stack is sold as it stands now, not as it stood when the queue was built: production or
@@ -4015,20 +4136,13 @@ class BulkSellAssistant {
             if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
                 this._countKeptAsHeld(this._rawLiveCount());
                 this._skip('held for queued actions or reservations');
-                return;
+                return true;
             }
             this._skip('no longer in inventory');
-            return;
+            return true;
         }
         if (live !== this.current.count) this.current.count = live;
-
-        // The vendor comparison waits for the order book (`_decideAndOpen`): the book's own bid and ask are the
-        // market side of it, where the cached prices that used to stand in here could be hours old
-        this._vendorMenuPending = false;
-        this._navigatedSinceClick = true;
-        navigateToMarketplace(this.current.itemHrid, this.current.enhancementLevel);
-        // No order book within the timeout → item isn't marketable right now
-        this.bookTimeout = setTimeout(() => this._skip('no market data'), 3000);
+        return false;
     }
 
     /**
@@ -4056,6 +4170,8 @@ class BulkSellAssistant {
     _vendorPlan(result) {
         if (!config.getSetting('market_bulkSellVendorCheck')) return null;
         if (this.current.enhancementLevel !== 0) return null;
+        // Units of a canceled listing were to be listed again; only the player's own Now sells them off
+        if (this._listsAgain()) return null;
         // A chosen listing with no sell offer is the player's to price; there is no listing figure to weigh
         if (result?.decision?.choiceRoute === 'list' && !result.askPrice) return null;
         // The vendor menu's "All" sells the whole stack, which would sell what is being kept back
@@ -4084,7 +4200,7 @@ class BulkSellAssistant {
     }
 
     _onOrderBook(data) {
-        if (this.state !== 'preparing' || !this.current) return;
+        if ((this.state !== 'preparing' && this.state !== 'relisting') || !this.current) return;
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
         // and one arriving after a skip, while the next item waits to open, is the skipped item's
         if (this.retryTimeout || this.advanceTimeout) return;
@@ -4098,6 +4214,13 @@ class BulkSellAssistant {
         const book = Array.isArray(orderBooks)
             ? orderBooks[this.current.enhancementLevel]
             : orderBooks?.[String(this.current.enhancementLevel)];
+        this._bookAt = Date.now();
+        this._bookStale = false;
+        if (this.state === 'relisting' && this._relist.phase !== 'cancel' && this._relist.phase !== 'price') {
+            // An answer is awaited, or units wait to be collected: decided from this book once that is done
+            this._book = book || null;
+            return;
+        }
         this._decideAndOpen(book || null);
     }
 
@@ -4112,15 +4235,31 @@ class BulkSellAssistant {
      * (a listing's whole edge over insta-selling is the spread, and a sliver
      * of an edge is not worth the slot and the wait).
      */
-    _decideAndOpen(book) {
+    _decideAndOpen(sentBook) {
+        const book = this._withoutCanceled(sentBook);
+        const asked = this._relist;
+        if (this.state === 'relisting') {
+            this._endRelistWait();
+            this._relist = null;
+            this.state = 'preparing';
+        }
         // Pinned to the step here: a choice saved elsewhere meanwhile applies the next time the item comes up
         if (!this.current.choicePinned) {
             this.current.choice = sellChoices.lookup(this.current.itemHrid, this.current.enhancementLevel);
         }
         this._decidedFor = this.current.choice ?? null;
+        if (this._offerCollect(book, asked)) return;
         const result = this._evaluateBook(book);
         if (!result) {
+            if (asked) this._navigatedSinceClick = true;
             this._skipNoOrders(book);
+            return;
+        }
+        // The vendor takes this step, or a buy offer does: nothing is listed, so no older listing is in the way
+        if (!this._vendorPlan(result) && this._offerCancel(result, book, asked)) return;
+        if (this._bookStale) {
+            // Never the price from before the cancel: the present book is one press, and one request, away
+            this._enterRelist({ phase: 'price' }, book, asked);
             return;
         }
         // Kept so a stack that grows before the press, or a changed choice, can be walked down the same book again
@@ -4138,6 +4277,8 @@ class BulkSellAssistant {
         open.then(() => {
             if (isStale() || this.state !== 'preparing') return;
             this.state = 'awaiting_confirm';
+            // The press that led here may have been a double one
+            if (asked) this._holdMain();
             this._render();
             this._watchClose();
         }).catch(() => {
@@ -4174,6 +4315,502 @@ class BulkSellAssistant {
                     if (!isStale()) this._skip('sell button not found');
                 });
         });
+    }
+
+    /** @returns {Array<Object>} The player's sell listings of the step's item and level still on the market */
+    _ownListings() {
+        return ownSellListings(
+            dataManager.getMarketListings?.(),
+            this.current.itemHrid,
+            this.current.enhancementLevel || 0
+        );
+    }
+
+    /** A book without the rows of listings that were canceled: they are nobody's offer any more */
+    _withoutCanceled(book) {
+        return withoutListings(book, (id) => this._canceled.ended(id));
+    }
+
+    /** Units of canceled listings of the step's item that are not posted again, by what became of them */
+    _canceledHere() {
+        return this.current ? this._canceled.of(this.current.itemHrid, this.current.enhancementLevel || 0) : [];
+    }
+
+    /** What the strip has to say about them */
+    _backLines() {
+        if (!this.current) return [];
+        return this._canceled.lines({ itemHrid: this.current.itemHrid, level: this.current.enhancementLevel || 0 });
+    }
+
+    /** The same, for a form whose count already holds what is in the bag */
+    _missingLines() {
+        const outside = this._canceledHere().some((entry) => !this._canceled.hasArrived(entry));
+        return outside ? this._backLines() : [];
+    }
+
+    /** @returns {number} Units of canceled listings of the step's item that are in the bag */
+    _canceledInBag() {
+        return this._canceledHere()
+            .filter((entry) => entry.stage === 'bag')
+            .reduce((sum, entry) => sum + entry.units, 0);
+    }
+
+    /**
+     * Whether the step has to list: a listing of its item was canceled to be posted again, so neither a rule nor the
+     * vendor gets those units. Only the player's own Now does.
+     */
+    _listsAgain() {
+        if (!this.current || this.current.choice === 'now') return false;
+        return this._canceledHere().some((entry) => entry.stage !== 'unanswered');
+    }
+
+    /** Hold the main button for a moment: what it does has just changed under the player's finger */
+    _holdMain() {
+        this._releaseMain();
+        this._mainHeldUntil = Date.now() + RELIST_DEAD_MS;
+        this._mainHoldTimer = setTimeout(() => {
+            this._releaseMain();
+            this._render();
+        }, RELIST_DEAD_MS);
+    }
+
+    _releaseMain() {
+        clearTimeout(this._mainHoldTimer);
+        this._mainHoldTimer = null;
+        this._mainHeldUntil = 0;
+    }
+
+    _mainHeld() {
+        return Date.now() < this._mainHeldUntil;
+    }
+
+    /** Whether the relisting step waits for the player, rather than for the game */
+    _relistOpen() {
+        return ['cancel', 'collect', 'price'].includes(this._relist?.phase);
+    }
+
+    /**
+     * Put the step on something the player has to press for.
+     * @param {Object} next - The new `_relist`
+     * @param {Object|null} book - The order book it was decided on
+     * @param {Object|null} before - What was asked until now; the same question keeps its button live
+     */
+    _enterRelist(next, book, before) {
+        const { listing } = next;
+        const same =
+            before?.phase === next.phase &&
+            before.listing?.id === listing?.id &&
+            before.listing?.units === listing?.units &&
+            before.listing?.items === listing?.items &&
+            before.listing?.price === listing?.price;
+        this._relist = {
+            characterId: dataManager.getCurrentCharacterId?.(),
+            baseline: this._rawLiveCount(),
+            note: same ? before.note : '',
+            ...next,
+        };
+        this._book = book;
+        this.decision = null;
+        this.state = 'relisting';
+        if (!same) this._holdMain();
+        this._render();
+    }
+
+    /**
+     * The player's listings of the step's item that another seller has gone under, where the step is one that lists.
+     * @param {Object|null} result - From `_evaluateBook`
+     * @param {Object|null} book - The book it was decided on
+     * @returns {Array<{id: number, units: number, price: number, cheaper: number}>}
+     */
+    _cancelable(result, book) {
+        const decision = result?.decision;
+        if (!decision || decision.insta || decision.blocked) return [];
+        const settled = this._canceledHere().filter((entry) => entry.stage !== 'unanswered');
+        const passed = new Set([...(this.current.left || []), ...settled.map((entry) => String(entry.id))]);
+        return undercutListings({ own: this._ownListings(), book, newPrice: decision.price }).filter(
+            (listing) => !passed.has(String(listing.id))
+        );
+    }
+
+    /**
+     * Offer to cancel the player's older listing before the new one is posted in front of it.
+     * @returns {boolean} True when the step now waits for that answer
+     */
+    _offerCancel(result, book, before) {
+        const found = this._cancelable(result, book);
+        if (!found.length || !this._gameHandler('handleCancelMarketListing')) return false;
+        this._enterRelist({ phase: 'cancel', listing: found[0], more: found.slice(1) }, book, before);
+        return true;
+    }
+
+    /**
+     * Offer to collect what canceled listings of the step's item hold. Read from the game's own list, so it is there
+     * after a reload and for a listing canceled anywhere.
+     * @returns {boolean} True when the step now waits for that answer
+     */
+    _offerCollect(book, before) {
+        const level = this.current.enhancementLevel || 0;
+        const held = uncollectedListings(dataManager.getMarketListings?.(), this.current.itemHrid, level).find(
+            ({ id }) => !this.current.left?.has(String(id))
+        );
+        if (!held || !this._gameHandler('handleClaimMarketListing')) return false;
+        if (!this._canceled.get(held.id)) {
+            this._canceled.add({ ...this._itemOfStep(), id: held.id, units: held.units, price: held.price }).stage =
+                'uncollected';
+        }
+        this._enterRelist({ phase: 'collect', listing: held }, book, before);
+        return true;
+    }
+
+    _itemOfStep() {
+        const { itemHrid, enhancementLevel, name } = this.current;
+        return { itemHrid, level: enhancementLevel || 0, name };
+    }
+
+    /**
+     * One of the game's own market handlers.
+     * @param {string} name
+     * @returns {Function|null} Bound to the game, or null when it cannot be reached
+     */
+    _gameHandler(name) {
+        try {
+            const game = getGameObject();
+            return typeof game?.[name] === 'function' ? game[name].bind(game) : null;
+        } catch (error) {
+            console.error(`[BulkSellAssistant] Finding ${name} failed:`, error);
+            return null;
+        }
+    }
+
+    /** The main button's one action while the step waits on an older listing */
+    _onRelistClick() {
+        if (!this._relistOpen()) return;
+        // Whatever comes of this press, the next item's order book is not opened by it
+        this._navigatedSinceClick = true;
+        if (!config.getSetting('market_bulkSellAssistant')) {
+            this._refuseRelist('Bulk Sell is off');
+            return;
+        }
+        if (dataManager.isCharacterSwitching || this._relist.characterId !== dataManager.getCurrentCharacterId?.()) {
+            this._refuseRelist('the character changed');
+            return;
+        }
+        if (this._relist.phase === 'price') {
+            this._prepareCurrent();
+            return;
+        }
+        if (connectionState.isConnected?.() === false) {
+            this._refuseRelist('the game is disconnected');
+            return;
+        }
+        if (this._relist.phase === 'cancel') this._pressCancel();
+        else this._pressCollect();
+    }
+
+    _refuseRelist(why) {
+        this._relist.note = why;
+        this._render();
+    }
+
+    /** Send the cancel of the listing the button names, if every reason to is still there */
+    _pressCancel() {
+        const { listing } = this._relist;
+        if (this._skipUnsellable()) return;
+        const book = this._latestBook();
+        const result = this._evaluateBook(book);
+        const now = result && !this._vendorPlan(result) ? this._cancelable(result, book)[0] : null;
+        if (!now || now.id !== listing.id || now.units !== listing.units || now.price !== listing.price) {
+            // Sold in part, gone, or nobody is cheaper any more: the button is drawn again and this press sends nothing
+            this._decideAndOpen(book);
+            return;
+        }
+        if (Date.now() - this._bookAt > RELIST_BOOK_MAX_AGE_MS) {
+            this._refuseRelist('these prices are old; press ↻ to check them again');
+            return;
+        }
+        const cancel = this._gameHandler('handleCancelMarketListing');
+        if (!cancel) {
+            this._refuseRelist('the game’s cancel cannot be reached; press Leave it, or cancel it in My Listings');
+            return;
+        }
+        this._canceled.add({ ...this._itemOfStep(), ...listing });
+        this._bookStale = true;
+        this._sendRelist('canceling', 'cancel', () => cancel(listing.id));
+    }
+
+    /** Send the collect of the canceled listing the button names */
+    _pressCollect() {
+        const { listing } = this._relist;
+        const held = uncollectedListings(
+            dataManager.getMarketListings?.(),
+            this.current.itemHrid,
+            this.current.enhancementLevel || 0
+        ).find(({ id }) => id === listing.id);
+        if (!held) {
+            // Collected elsewhere meanwhile
+            const entry = this._canceled.get(listing.id);
+            if (entry?.stage === 'uncollected') entry.stage = 'bag';
+            this._awaitUnits();
+            return;
+        }
+        if (held.items !== listing.items) {
+            this._decideAndOpen(this._latestBook());
+            return;
+        }
+        const claim = this._gameHandler('handleClaimMarketListing');
+        if (!claim) {
+            this._refuseRelist('the game’s collect cannot be reached; collect it in My Listings');
+            return;
+        }
+        const entry = this._canceled.get(listing.id);
+        if (entry && !entry.arrived) entry.baseline = this._rawLiveCount();
+        this._sendRelist('collecting', 'collect', () => claim(listing.id));
+    }
+
+    /**
+     * Send one request from the player's press and wait for the listing's row to answer it. The wait running out, or
+     * an error notice, only changes what the strip says: nothing is ever sent again without a press.
+     * @param {'canceling'|'collecting'} phase
+     * @param {'cancel'|'collect'} back - What is offered again when no answer comes
+     * @param {Function} send - The game's handler, called once
+     */
+    _sendRelist(phase, back, send) {
+        this._endRelistWait();
+        this._relist = { ...this._relist, phase, note: '' };
+        const opSeq = this._opSeq;
+        const unanswered = (note) => {
+            if (opSeq !== this._opSeq || this._relist?.phase !== phase) return;
+            this._relistUnanswered(back, note);
+        };
+        this._relistNoticeOff = onServerNotice((notice) => {
+            if (notice.level !== 'error') return;
+            unanswered(`the game said: ${notice.key.replace('errorNotification.', '')}`);
+        });
+        this._relistTimer = setTimeout(() => unanswered('the game has not answered'), RELIST_ANSWER_WAIT_MS);
+        try {
+            send();
+        } catch (error) {
+            // It may have gone out before it failed, so it is waited for like any other
+            console.error('[BulkSellAssistant] The game’s listing handler failed:', error);
+        }
+        this._render();
+    }
+
+    /** No answer to a cancel or a collect: say so, and offer it again where the listing is still there */
+    _relistUnanswered(back, note) {
+        this._endRelistWait();
+        const { listing } = this._relist;
+        const entry = this._canceled.get(listing.id);
+        if (entry?.stage === 'sent') entry.stage = 'unanswered';
+        // The kept list can know more than any message heard here, as after a reconnect
+        const row = (dataManager.getMarketListings?.() || []).find((kept) => kept?.id === listing.id);
+        const ended = !row || (entry !== null && this._canceled.answer(entry, row));
+        if (!row && entry) this._canceled.vanished(entry);
+        if (ended && !(back === 'collect' && entry?.stage === 'uncollected')) {
+            this._awaitUnits();
+            return;
+        }
+        this._relist = { ...this._relist, phase: back, note: `${note}; look in My Listings before you press again` };
+        this._holdMain();
+        this._render();
+    }
+
+    _endRelistWait() {
+        clearTimeout(this._relistTimer);
+        clearInterval(this._relistTimer);
+        this._relistTimer = null;
+        this._relistNoticeOff?.();
+        this._relistNoticeOff = null;
+    }
+
+    /**
+     * The player's listings changed. Kept up whatever the run is doing: a cancel can be answered after the step it
+     * was pressed in was skipped or stopped.
+     * @param {{endMarketListings: Array<Object>}} data - The game's own rows; the kept list has already dropped a
+     *   canceled listing with nothing to collect
+     */
+    _onListings(data) {
+        const rows = Array.isArray(data?.endMarketListings) ? data.endMarketListings : [];
+        let asked = null;
+        let offerTouched = false;
+        for (const row of rows) {
+            if (!row?.isSell) continue;
+            const onStep = this.state === 'relisting' && this._relist.listing?.id === row.id;
+            let entry = this._canceled.get(row.id);
+            if (!entry && onStep && row.status !== '/market_listing_status/active') {
+                // Canceled in another place while it was on offer here: its units came back all the same
+                entry = this._canceled.add({ ...this._itemOfStep(), ...this._relist.listing }, this._relist.baseline);
+            }
+            const ended = entry ? this._canceled.answer(entry, row) : false;
+            if (onStep && ended) asked = row;
+            else if (
+                this.state === 'relisting' &&
+                row.itemHrid === this.current.itemHrid &&
+                (row.enhancementLevel || 0) === (this.current.enhancementLevel || 0)
+            ) {
+                offerTouched = true;
+            }
+        }
+        if (asked) this._awaitUnits();
+        else if (offerTouched && this._relist.phase === 'cancel') this._decideAndOpen(this._latestBook());
+        else if (this._canceled.size > 0 || this.state === 'relisting') this._render();
+    }
+
+    /**
+     * A listing has ended: collect what it holds, or wait a moment for its units to reach the bag and for the order
+     * book without it, then decide the step again. The wait running out sends nothing; what is missing is said.
+     */
+    _awaitUnits() {
+        this._endRelistWait();
+        // Whatever ended it, the prices in hand are from before
+        this._bookStale = this._bookStale || this._relist.phase !== 'collecting';
+        const { listing } = this._relist;
+        const held = uncollectedListings(
+            dataManager.getMarketListings?.(),
+            this.current.itemHrid,
+            this.current.enhancementLevel || 0
+        ).some(({ id }) => id === listing.id);
+        if (held) {
+            this._decideAndOpen(this._latestBook());
+            return;
+        }
+        this._relist = { ...this._relist, phase: 'arriving', note: '' };
+        const started = Date.now();
+        const settle = () => {
+            const waited = Date.now() - started;
+            const entry = this._canceled.get(listing.id);
+            const here = !entry || this._canceled.hasArrived(entry);
+            if (waited < RELIST_ARRIVE_WAIT_MS && !(here && (!this._bookStale || waited >= RELIST_BOOK_WAIT_MS)))
+                return;
+            this._endRelistWait();
+            this._navigatedSinceClick = true;
+            if (this._skipUnsellable()) return;
+            this._decideAndOpen(this._latestBook());
+        };
+        this._relistTimer = setInterval(settle, RELIST_POLL_MS);
+        this._render();
+    }
+
+    /** "Leave it": the older listings stay as they are, and the new units are posted */
+    _onLeaveClick() {
+        if (this.state !== 'relisting' || !['cancel', 'collect'].includes(this._relist.phase)) return;
+        const { listing, more = [] } = this._relist;
+        this.current.left = new Set([...(this.current.left || []), ...[listing, ...more].map(({ id }) => String(id))]);
+        this._navigatedSinceClick = true;
+        if (this._skipUnsellable()) return;
+        this._decideAndOpen(this._latestBook());
+    }
+
+    /** What the main button says while the step waits on an older listing */
+    _relistButton() {
+        const { phase, listing } = this._relist;
+        const number = formatWithSeparator;
+        if (phase === 'cancel') {
+            return {
+                label: `Cancel old ${number(listing.units)} @ ${number(listing.price)}`,
+                title: 'Cancel this one listing, so its units are posted with the new ones. Nothing is posted yet.',
+            };
+        }
+        if (phase === 'collect') {
+            return {
+                label: `Collect ${number(listing.items)}`,
+                title: 'Collect what the canceled listing holds. Nothing is posted yet.',
+            };
+        }
+        if (phase === 'price') {
+            return { label: '▶ Check price', title: 'Load the present order book, then open the form for all of them' };
+        }
+        return { label: '⏳ Waiting…', title: 'Waiting for the game to answer' };
+    }
+
+    /**
+     * The strip's text while the step waits on an older listing.
+     * @param {string} lead - Progress
+     * @param {string} name - The item
+     * @returns {{headline: string, detail: string, urgent: boolean, pinned: boolean}}
+     */
+    _relistParts(lead, name) {
+        const { phase, listing, more = [], note } = this._relist;
+        const number = formatWithSeparator;
+        const old = listing ? `${number(listing.units)} @ ${number(listing.price)}` : '';
+        const says = {
+            cancel: [
+                `${name}: your older listing${more.length ? ` (1 of ${more.length + 1})` : ''}`,
+                listing && `Someone sells at ${number(listing.cheaper)}, under your ${old}.`,
+            ],
+            canceling: [`${name}: canceling your old ${old}…`, ''],
+            collect: [`${name}: your old listing is canceled`, 'Collect its units to post them with the rest.'],
+            collecting: [`${name}: collecting…`, ''],
+            arriving: [`${name}: checking the bag…`, ''],
+            price: [`${name}: ${number(this._liveCount())} to post`, 'Prices may have moved, so check them first.'],
+        }[phase];
+        const back = phase === 'price' ? this._backLines().join(' ') : '';
+        return {
+            headline: `${note ? '⚠ ' : ''}${lead}${says[0]}`,
+            detail: [note ? sentence(note) : '', back, says[1]].filter(Boolean).join(' '),
+            urgent: Boolean(note),
+            pinned: true,
+        };
+    }
+
+    /**
+     * Put "Leave it" under the offer.
+     * @param {HTMLElement} detailBox - The strip's detail line, just rewritten
+     */
+    _renderLeaveButton(detailBox) {
+        if (this.state !== 'relisting' || !['cancel', 'collect'].includes(this._relist.phase)) return;
+        if (!this._leaveButton) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `${CHIP_ID}-leave`;
+            styleGameButton(button, 'quiet', true);
+            Object.assign(button.style, { fontSize: '13px', display: 'block', marginTop: '4px' });
+            if (hasCoarsePointer()) button.style.minHeight = TOUCH_MIN_SIZE;
+            button.title = 'Leave the old listing as it is and post the new units';
+            button.addEventListener('mousedown', (event) => event.stopPropagation());
+            button.addEventListener('click', () => this._onLeaveClick());
+            this._leaveButton = button;
+        }
+        const count = 1 + (this._relist.more?.length || 0);
+        this._leaveButton.textContent = count > 1 ? `Leave all ${count}` : 'Leave it';
+        detailBox.appendChild(this._leaveButton);
+    }
+
+    /**
+     * A Confirm for a step with units of a canceled listing: held once while some are not in the bag yet, and held
+     * where the market has moved since the price on the strip was decided.
+     * @returns {boolean} True when this press sells nothing
+     */
+    _holdForCanceled() {
+        const back = this._canceledHere();
+        if (!back.length || !this.decision || this.decision.insta || this.decision.vendor) return false;
+        const late = back.some((entry) => entry.stage === 'bag' && !this._canceled.hasArrived(entry));
+        if (late && this._missingToldSeq !== this._opSeq) {
+            this._missingToldSeq = this._opSeq;
+            this.confirmNote =
+                'units of your old listing are not in your inventory yet; press again to post without them';
+            this._render();
+            return true;
+        }
+        const modal = document.querySelector('[class*="Modal_modalContainer"]');
+        if (!modal || this._playerPricedForms.has(modal) || this._overridden()) return false;
+        const present = this._evaluateBook(this._latestBook());
+        if (present && !present.insta && present.decision.price === this.decision.price) return false;
+        this._redecide();
+        // No choice was changed, so the headline does not say one is
+        this._changingChoice = false;
+        this._render();
+        return true;
+    }
+
+    /** Bulk Sell is going away with units of canceled listings unposted: the strip that names them goes too */
+    _tellCanceled() {
+        const lines = this._canceled.lines({ named: true });
+        this._canceled.clear();
+        this._bookStale = false;
+        if (!lines.length) return;
+        const whose = dataManager.isCharacterSwitching ? ' (on the character you left)' : '';
+        showToast(`Bulk Sell${whose}: ${lines.join(' ')}`, { kind: 'warn', duration: 0 });
     }
 
     /** Skip a step whose book has no order it can go by */
@@ -4263,7 +4900,7 @@ class BulkSellAssistant {
         // bids at or above the range minimum count toward insta-selling. With none left the item lists.
         const bids = this._countedBids(book, usual);
         // A chosen listing needs no offer to be opened: the player prices it
-        if (!asks.length && !bids.length && this.current.choice !== 'list') return null;
+        if (!asks.length && !bids.length && this.current.choice !== 'list' && !this._listsAgain()) return null;
 
         const remaining = (rows) =>
             rows.reduce(
@@ -4307,7 +4944,11 @@ class BulkSellAssistant {
         // by this one figure
         const followed = past ? past.price : (this._followedPrice(book) ?? asks[0]?.price ?? null);
         let askPrice = past?.price ?? clampToBand(followed, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
-        if (past && askPrice < past.beside?.price && askPrice <= (book.bids?.[0]?.price ?? 0)) {
+        if (
+            past &&
+            askPrice < past.beside?.price &&
+            (askPrice <= (book.bids?.[0]?.price ?? 0) || ownRowAt(asks, past.beside.price, this._ownListings()))
+        ) {
             askPrice = past.beside.price;
         }
         const bidPrice = bids[0]?.price ?? 0;
@@ -4356,6 +4997,13 @@ class BulkSellAssistant {
             }
         } else if (choice === 'list') {
             choiceRoute = 'list';
+        }
+        // Units of a canceled listing in the count: no rule sells them off, and a sale the player asked for says so
+        const listsAgain = this._listsAgain();
+        if (listsAgain) choiceRoute = 'list';
+        if (choiceRoute === 'now') {
+            const back = this._canceledInBag();
+            if (back > 0) choiceNote = `Now: this also sells the ${formatWithSeparator(back)} from your old listing`;
         }
         const ruled = supplyTriggered || ageTriggered || valueTriggered || spreadTriggered || premiumTriggered;
         // An override is of a listing's price: it never turns the step into selling into the bids
@@ -4409,19 +5057,22 @@ class BulkSellAssistant {
         };
 
         const ratioLabel = supplyRatio === 1 ? '' : ` ×${supplyRatio}`;
-        const reason = choiceRoute
-            ? `your choice: ${choiceRoute === 'now' ? 'sell now' : 'list'}`
-            : insta
-              ? supplyTriggered
-                  ? `supply ${formatKMB(askQty)} > demand ${formatKMB(bidQty)}${ratioLabel}`
-                  : ageTriggered
-                    ? `ask queue ~${frontAskDays.toFixed(1)}d`
-                    : valueTriggered
-                      ? `stack ${formatKMB(stackValue)} < ${formatKMB(minListingValue)} min`
-                      : spreadTriggered
-                        ? `spread ${spreadPct.toFixed(1)}% ≤ ${maxSpreadPct}%`
-                        : `listing earns ~${formatKMB(Math.round(patientPremium))} < ${formatKMB(minPatientPremium)} premium`
-              : 'queue ok';
+        const reason =
+            listsAgain && choice !== 'list'
+                ? 'units of your old listing came back, so this lists'
+                : choiceRoute
+                  ? `your choice: ${choiceRoute === 'now' ? 'sell now' : 'list'}`
+                  : insta
+                    ? supplyTriggered
+                        ? `supply ${formatKMB(askQty)} > demand ${formatKMB(bidQty)}${ratioLabel}`
+                        : ageTriggered
+                          ? `ask queue ~${frontAskDays.toFixed(1)}d`
+                          : valueTriggered
+                            ? `stack ${formatKMB(stackValue)} < ${formatKMB(minListingValue)} min`
+                            : spreadTriggered
+                              ? `spread ${spreadPct.toFixed(1)}% ≤ ${maxSpreadPct}%`
+                              : `listing earns ~${formatKMB(Math.round(patientPremium))} < ${formatKMB(minPatientPremium)} premium`
+                    : 'queue ok';
         const depthNote =
             insta && instaPrice < (bids[0]?.price ?? 0)
                 ? `; fills best-first to ${formatKMB(instaPrice)} so the depth covers the stack` +
@@ -4764,6 +5415,7 @@ class BulkSellAssistant {
             // A sale is the bag falling below its peak; what is left to sell again excludes what is kept back
             if (this._rawLiveCount() >= peak) return false;
             const live = this._liveCount();
+            this._canceled.sold(this.current.itemHrid, this.current.enhancementLevel || 0, live);
             if (live > 0) {
                 this.current.count = live;
                 this._sellAgain = live;
@@ -4781,12 +5433,22 @@ class BulkSellAssistant {
             const answered = check();
             if (answered || Date.now() >= until) {
                 if (!answered && sent) this._offerUnsold(peak);
+                else if (!answered) this._offerNotPosted();
                 clearInterval(this._afterCloseWatch);
                 this._afterCloseWatch = null;
                 // The watch gates the Next button; redraw so it arms again however the watch ended
                 if (this.state === 'awaiting_next') this._render();
             }
         }, 200);
+    }
+
+    /** The form was closed unpressed with units of a canceled listing in the bag: the step stays, however long */
+    _offerNotPosted() {
+        const live = this._liveCount();
+        if (live <= 0 || !(this._canceledInBag() > 0)) return;
+        this.current.count = live;
+        this._sellAgain = live;
+        this._notPosted = true;
     }
 
     /**
@@ -4810,6 +5472,7 @@ class BulkSellAssistant {
             if (gone) return;
             this._unsold = false;
             this._sellAgain = this._liveCount();
+            this._canceled.sold(this.current.itemHrid, this.current.enhancementLevel || 0, this._sellAgain);
             if (this._sellAgain > 0) this.current.count = this._sellAgain;
             this._render();
         }, 200);
@@ -4846,7 +5509,8 @@ class BulkSellAssistant {
         // after this click already opened an order book. Opening the next one
         // is a second game action, so it waits for the player's Next — and an
         // unbroken run of such items can never walk the queue on its own.
-        if (this._navigatedSinceClick) {
+        // Units of a canceled listing are left unposted by this: the strip stays on them until Next
+        if (this._navigatedSinceClick || this._backLines().length > 0) {
             this.state = 'awaiting_next';
             this._stopWatchingRefusal();
             this._render();
@@ -4874,6 +5538,10 @@ class BulkSellAssistant {
     _clearTransient() {
         this._stopHoldingListingPrice();
         this._stopAwaitingPrice();
+        this._endRelistWait();
+        this._relist = null;
+        this._releaseMain();
+        this._notPosted = false;
         this._changingChoice = false;
         // A form left open is the player's again
         for (const form of globalThis.document?.querySelectorAll('[data-mwi-bulk-sell]') ?? []) {
@@ -4922,6 +5590,7 @@ class BulkSellAssistant {
         // cannot resume into the fields this teardown is about to null.
         // `disable()` funnels through here, so both teardown paths are covered.
         noteTeardown(this);
+        this._tellCanceled();
         this._stop('');
         if (this.watcher) {
             this.watcher();
@@ -4930,6 +5599,10 @@ class BulkSellAssistant {
         if (this.bookHandler) {
             dataManager.off('market_item_order_books_updated', this.bookHandler);
             this.bookHandler = null;
+        }
+        if (this._listingsHandler) {
+            dataManager.off('market_listings_updated', this._listingsHandler);
+            this._listingsHandler = null;
         }
         if (this.modalUnregister) {
             this.modalUnregister();

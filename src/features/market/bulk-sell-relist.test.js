@@ -1,0 +1,187 @@
+/**
+ * Which of the player's listings are undercut, what a listing's row says after a cancel, and which units are still to
+ * be posted, on the game's own row shapes.
+ */
+import { describe, expect, test } from 'vitest';
+import { buildCancelledListing, buildPlacedListing } from '../../__fixtures__/wire/market.js';
+import {
+    CanceledUnits,
+    ownRowAt,
+    ownSellListings,
+    readListingRow,
+    uncollectedListings,
+    undercutListings,
+    withoutListings,
+} from './bulk-sell-relist.js';
+
+const CHEESE = '/items/cheese';
+const mine = (id, orderQuantity, price, more = {}) => buildPlacedListing({ id, orderQuantity, price, ...more });
+const ask = (listingId, price, quantity = 5) => ({ listingId, price, quantity });
+
+describe('undercut listings', () => {
+    const own = [mine(1, 55, 132), mine(2, 40, 129), mine(3, 7, 135, { filledQuantity: 3 })];
+
+    test('are those above another seller, dearest first, with what is left of each', () => {
+        const book = { asks: [ask(2, 129, 40), ask(90, 130), ask(1, 132, 55), ask(3, 135, 4)] };
+        expect(undercutListings({ own, book, newPrice: 129 })).toEqual([
+            { id: 3, units: 4, price: 135, cheaper: 130 },
+            { id: 1, units: 55, price: 132, cheaper: 130 },
+        ]);
+    });
+
+    test.each([
+        ['a tie', [ask(90, 132)]],
+        ['one’s own listings alone', [ask(2, 129), ask(1, 132)]],
+        ['a row with no seller’s id', [{ price: 100, quantity: 5 }]],
+        ['a row with nothing left', [ask(90, 100, 0)]],
+        ['an empty book', []],
+        ['no book', null],
+    ])('are none for %s', (_what, asks) => {
+        const only = [mine(1, 55, 132), mine(2, 40, 129)].filter(({ id }) => id === 1);
+        expect(undercutListings({ own: asks?.length === 2 ? own : only, book: { asks }, newPrice: 99 })).toEqual([]);
+    });
+
+    test('are none where the new listing would not be cheaper, or has no price', () => {
+        const book = { asks: [ask(90, 5)] };
+        expect(undercutListings({ own: [own[0]], book, newPrice: 132 })).toEqual([]);
+        expect(undercutListings({ own: [own[0]], book, newPrice: 0 })).toEqual([]);
+        expect(undercutListings({ own: [own[0]], book, newPrice: null })).toEqual([]);
+    });
+
+    test('match ids sent as text', () => {
+        expect(undercutListings({ own: [own[0]], book: { asks: [ask('1', 100)] }, newPrice: 99 })).toEqual([]);
+    });
+});
+
+test('own sell listings are the active ones of the item and level with units left', () => {
+    const rows = [
+        mine(1, 5, 10),
+        mine(2, 5, 10, { enhancementLevel: 3 }),
+        mine(3, 5, 10, { isSell: false }),
+        mine(4, 5, 10, { filledQuantity: 5 }),
+        mine(5, 5, 10, { itemHrid: '/items/milk' }),
+        buildCancelledListing({ id: 6, orderQuantity: 5 }),
+    ];
+    expect(ownSellListings(rows, CHEESE, 0).map(({ id }) => id)).toEqual([1]);
+    expect(ownSellListings(rows, CHEESE, 3).map(({ id }) => id)).toEqual([2]);
+    expect(ownSellListings(null, CHEESE)).toEqual([]);
+});
+
+test('a price is beside one’s own listing in a tie too', () => {
+    const own = [mine(1, 55, 132)];
+    expect(ownRowAt([ask(90, 132), ask(1, 132)], 132, own)).toBe(true);
+    expect(ownRowAt([ask(90, 131), ask(1, 132)], 131, own)).toBe(false);
+    expect(ownRowAt(null, 131, own)).toBe(false);
+});
+
+describe('a listing’s row', () => {
+    const row = (more) => readListingRow(buildCancelledListing({ orderQuantity: 55, ...more }));
+
+    test('of a cancel gives back what was not sold, in the bag or to collect', () => {
+        expect(row()).toEqual({ ended: true, units: 55, toCollect: 0 });
+        expect(row({ filledQuantity: 15 })).toEqual({ ended: true, units: 40, toCollect: 0 });
+        expect(row({ filledQuantity: 15, unclaimedItemCount: 40 })).toEqual({ ended: true, units: 40, toCollect: 40 });
+    });
+
+    test('of a sold out, an expired or a still active listing', () => {
+        const filled = { status: '/market_listing_status/filled', filledQuantity: 55, unclaimedCoinCount: 9 };
+        expect(row(filled)).toEqual({ ended: true, units: 0, toCollect: 0 });
+        expect(row({ status: '/market_listing_status/expired' })).toEqual({ ended: true, units: 0, toCollect: 0 });
+        expect(readListingRow(mine(1, 55, 9, { filledQuantity: 5 }))).toEqual({
+            ended: false,
+            units: 50,
+            toCollect: 0,
+        });
+    });
+});
+
+test('only canceled sell listings with items inside are to be collected', () => {
+    const rows = [
+        buildCancelledListing({ id: 1, orderQuantity: 5, unclaimedItemCount: 5, price: 7 }),
+        buildCancelledListing({ id: 2, orderQuantity: 5, unclaimedCoinCount: 5 }),
+        buildCancelledListing({ id: 3, isSell: false, unclaimedItemCount: 5 }),
+        mine(4, 5, 7, { unclaimedItemCount: 5 }),
+    ];
+    expect(uncollectedListings(rows, CHEESE)).toEqual([{ id: 1, items: 5, units: 5, price: 7 }]);
+});
+
+test('a book loses the rows of gone listings only', () => {
+    const book = { asks: [ask(1, 5), ask(2, 6)], bids: [] };
+    expect(withoutListings(book, (id) => id === 1).asks).toEqual([ask(2, 6)]);
+    expect(withoutListings(book, () => false)).toBe(book);
+    expect(withoutListings(null, () => true)).toBe(null);
+});
+
+describe('canceled units', () => {
+    const setUp = (bag) => {
+        const held = { bag };
+        const units = new CanceledUnits(() => held.bag);
+        const add = (id, count) =>
+            units.add({ id, itemHrid: CHEESE, level: 0, name: 'Cheese', units: count, price: 132 });
+        return { held, units, add };
+    };
+    const done = (id, orderQuantity) => buildCancelledListing({ id, orderQuantity });
+
+    test('go from sent, to on their way, to the bag', () => {
+        const { held, units, add } = setUp(60);
+        const entry = add(1, 55);
+        expect(units.lines()[0]).toContain('the game has not answered');
+        units.answer(entry, done(1, 55));
+        expect(units.ended('1')).toBe(true);
+        expect(units.lines()).toEqual(['55 from the old listing are canceled but not in your inventory yet.']);
+        held.bag = 115;
+        expect(units.lines({ named: true })).toEqual(['55 Cheese from the old listing are in your inventory.']);
+    });
+
+    test('of several listings are added up, and a sale takes them down to what is left', () => {
+        const { held, units, add } = setUp(0);
+        for (const [id, count] of [
+            [1, 5],
+            [2, 6],
+            [3, 7],
+        ]) {
+            const entry = add(id, count);
+            held.bag += count;
+            units.answer(entry, done(id, count));
+        }
+        expect(units.lines()).toEqual(['18 from the old listing are in your inventory.']);
+        held.bag = 6;
+        units.sold(CHEESE, 0, 6);
+        expect(units.lines()).toEqual(['6 from the old listing are in your inventory.']);
+        held.bag = 0;
+        expect(units.lines()).toEqual([]);
+        expect(units.size).toBe(0);
+    });
+
+    test('are not brought back by the same row sent again after a sale', () => {
+        const { held, units, add } = setUp(0);
+        const entry = add(1, 55);
+        held.bag = 55;
+        units.answer(entry, done(1, 55));
+        held.bag = 10;
+        units.sold(CHEESE, 0, 10);
+        units.answer(entry, done(1, 55));
+        expect(units.of(CHEESE, 0)[0].units).toBe(10);
+    });
+
+    test('still on their way are kept through a sale of the others', () => {
+        const { held, units, add } = setUp(60);
+        units.answer(add(1, 55), done(1, 55));
+        held.bag = 0;
+        units.sold(CHEESE, 0, 0);
+        expect(units.lines()[0]).toContain('not in your inventory yet');
+        held.bag = 55;
+        expect(units.lines()).toEqual(['55 from the old listing are in your inventory.']);
+    });
+
+    test('of a listing that vanished are what the bag gained', () => {
+        const { held, units, add } = setUp(60);
+        const entry = add(1, 55);
+        held.bag = 100;
+        units.vanished(entry);
+        expect(units.of(CHEESE, 0)[0].units).toBe(40);
+        const none = add(2, 9);
+        units.vanished(none);
+        expect(units.get(2)).toBeNull();
+    });
+});

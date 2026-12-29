@@ -228,6 +228,8 @@ export function createFloatingWidget({
     // real text in the real font, not a number guessed here that a different
     // font would silently break.
     const reservedLabels = Array.isArray(mainLabels) && mainLabels.length ? [...mainLabels] : null;
+    /** The span of a label set as passing, while it is the one shown */
+    let passingLabel = null;
     /**
      * Add one stacked label span to the main button.
      * @param {string} label - The text it carries
@@ -307,11 +309,23 @@ export function createFloatingWidget({
          * — and a label that was not declared is added to the reservation
          * rather than dropped, so a new state cannot make the button blank.
          *
+         * A label that names one passing thing (an amount, a price) would widen the button for good, one
+         * reservation after another. `passing` gives it a place of its own, which is gone with the next label.
+         *
          * @param {string} label - What the next press would do
+         * @param {{passing?: boolean}} [options]
          */
-        setMainLabel(label) {
+        setMainLabel(label, { passing = false } = {}) {
             if (!reservedLabels) {
                 main.textContent = label;
+                return;
+            }
+            if (passingLabel?.dataset.label !== label) {
+                passingLabel?.remove();
+                passingLabel = passing && !reservedLabels.includes(label) ? addMainLabel(label) : null;
+            }
+            if (passingLabel) {
+                for (const span of main.children) span.style.visibility = span === passingLabel ? 'visible' : 'hidden';
                 return;
             }
             if (!reservedLabels.includes(label)) {

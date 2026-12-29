@@ -31,6 +31,7 @@ import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { GAME } from '../../utils/selectors.js';
 import { tradableRangeFrom, clampToRange } from '../../utils/tradable-range.js';
+import { ownRowAt, ownSellListings } from './bulk-sell-relist.js';
 
 /**
  * Re-exported from `utils/tradable-range.js`, where the band lives now so the
@@ -136,6 +137,21 @@ function bestOrderIsOwn(modal, isSell) {
 function stepsOntoBid(form) {
     const lowest = form?.book?.asks?.[0]?.price;
     return lowest > 0 && nextPriceDown(lowest, form.level) <= (form.book.bids?.[0]?.price ?? 0);
+}
+
+/**
+ * Whether the player's own sell listing stands at the lowest offer, alone or beside other sellers. Bulk Sell's
+ * listings go in at that price, as its strip says.
+ * @param {{itemHrid: string, level: number, book: Object}|null} form - From `formBook`
+ * @returns {boolean}
+ */
+function besideOwn(form) {
+    const asks = form?.book?.asks;
+    return ownRowAt(
+        asks,
+        asks?.[0]?.price,
+        ownSellListings(dataManager.getMarketListings?.(), form?.itemHrid, form?.level)
+    );
 }
 
 /**
@@ -514,7 +530,8 @@ class AutoFillPrice {
             // Set to match, or the lowest offer is the player's own: the best sell price stays as-is
             const form = formBook(modal);
             const undercut = listingAutoFillStrategy('sell') === 'undercut';
-            if (sellStepsDown(form?.book, undercut) && !(modal.dataset.mwiBulkSell && stepsOntoBid(form))) {
+            const staysPut = modal.dataset.mwiBulkSell && (stepsOntoBid(form) || besideOwn(form));
+            if (sellStepsDown(form?.book, undercut) && !staysPut) {
                 controls.dec?.click();
             }
         }

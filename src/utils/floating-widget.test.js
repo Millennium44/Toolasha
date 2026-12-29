@@ -151,6 +151,27 @@ describe('a main button sized to the widest label it will ever carry', () => {
         expect(widget.main.children.length).toBe(LABELS.length + 1);
     });
 
+    test('a passing label takes no lasting place', () => {
+        const widget = createFloatingWidget({ id: 'reserved', mainLabels: LABELS });
+
+        widget.setMainLabel('Cancel old 55 @ 132,000', { passing: true });
+        widget.setMainLabel('Cancel old 40 @ 135,000', { passing: true });
+        expect(widget.main.children.length).toBe(LABELS.length + 1);
+        const shown = [...widget.main.children].filter((span) => span.style.visibility === 'visible');
+        expect(shown.map((span) => span.dataset.label)).toEqual(['Cancel old 40 @ 135,000']);
+
+        widget.setMainLabel('▶ Next');
+        expect([...widget.main.children].map((span) => span.dataset.label)).toEqual(LABELS);
+        expect(widget.main.querySelector('[data-label="▶ Next"]').style.visibility).toBe('visible');
+    });
+
+    test('a declared label set as passing keeps its place', () => {
+        const widget = createFloatingWidget({ id: 'reserved', mainLabels: LABELS });
+        widget.setMainLabel(LABELS[0], { passing: true });
+        widget.setMainLabel('▶ Next');
+        expect([...widget.main.children].map((span) => span.dataset.label)).toEqual(LABELS);
+    });
+
     test('an empty list is no reservation at all', () => {
         const widget = createFloatingWidget({ id: 'reserved', mainLabels: [] });
 
