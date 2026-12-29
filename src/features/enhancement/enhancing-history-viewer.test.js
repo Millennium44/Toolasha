@@ -39,6 +39,7 @@ vi.mock('../../utils/command-registry.js', () => ({
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
 
+const { formatDateTime } = await import('../../utils/formatters.js');
 const { enhancingHistoryViewer: viewer } = await import('./enhancing-history-viewer.js');
 
 let clock = Date.parse('2026-12-20T10:00:00Z');
@@ -151,7 +152,7 @@ describe('the window', () => {
     test('one line per item, last enhanced first, that folds open to every run', () => {
         addRun({ target: 2 });
         addRun({ item: '/items/gone_item', name: 'Old Cape' });
-        addRun({ target: 5 });
+        const last = addRun({ target: 5 });
         open();
         expect(itemNames()).toEqual(['Dragon Belt', 'Old Cape']);
         expect(q('.mwi-enhancing-history-overall').textContent).toBe(
@@ -160,7 +161,9 @@ describe('the window', () => {
         expect(all('.mwi-enhancing-history-run')).toHaveLength(0);
         itemRows()[0].click();
         expect(all('.mwi-enhancing-history-run')).toHaveLength(2);
-        expect(all('.mwi-enhancing-history-run')[0].textContent).toContain('+0 to +5 · reached +5');
+        // The time a run began, as All runs has it
+        const began = formatDateTime(new Date(last.startTime), { includeSeconds: false });
+        expect(all('.mwi-enhancing-history-run')[0].textContent).toContain(`+0 to +5 · reached +5 · ${began}`);
         expect(all('.mwi-enhancing-history-luck')[0].textContent).toMatch(/runs take longer$/);
     });
 

@@ -592,7 +592,7 @@ class EnhancingHistoryViewer {
             const facts = [
                 climb(run),
                 endedText(run),
-                formatDateTime(new Date(run.lastTime), { includeSeconds: false }),
+                formatDateTime(new Date(run.startTime), { includeSeconds: false }),
                 `${counted(run.totalAttempts, 'attempt')}${run.expected ? ` (${count(run.expected)} expected)` : ''}`,
                 timeReadable(run.duration),
                 ...(run.protections ? [counted(run.protections, 'protection')] : []),
