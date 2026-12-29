@@ -81,7 +81,7 @@ import {
     parseShorthandAmount,
     parseItemCount,
 } from '../../utils/number-parser.js';
-import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
+import { holdKey, collectHolds, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
@@ -913,18 +913,27 @@ class BulkSellAssistant {
     }
 
     /**
+     * Tells a caller that a hold may name a number: `{ key, units }` holds that many copies and leaves the rest to
+     * be sold. An assistant without this reads strings only and ignores anything else, so a caller gives objects
+     * only when this is `true`.
+     * @type {boolean}
+     */
+    holdsUnits = true;
+
+    /**
      * Register a claim on inventory, so those items are skipped by the sell
      * queue. The assistant never learns why — a caller supplies keys and takes
      * them away again when the claim ends.
      *
      *     const release = Toolasha.Market.bulkSellAssistant.addHoldProvider(
      *         'my-script',
-     *         () => ['/items/cheese', '/items/cheese_sword+3']
+     *         () => ['/items/cheese', { key: '/items/cheese_sword+3', units: 2 }]
      *     );
      *
      * @param {string} name - Identifies the caller, and reports its errors
-     * @param {Function} provide - Returns an iterable of hold keys, called
-     *   afresh each time a queue is built so it can change between runs
+     * @param {Function} provide - Returns an iterable of hold keys (the whole item) or `{ key, units }` (that
+     *   many copies, on top of what queued actions and reservations keep). Called afresh each time a queue is
+     *   built and again at a step's presses, so it can change during a run
      * @returns {Function} Removes the provider
      */
     addHoldProvider(name, provide) {
@@ -2855,7 +2864,7 @@ class BulkSellAssistant {
         const quantity = input ? parseInt(String(input.value).replace(/[^0-9-]/g, ''), 10) : NaN;
         if (!Number.isFinite(quantity)) return { why: 'the item menu quantity cannot be read' };
         // "All" sells the whole stack, so anything kept back at press time is a sale this must not make
-        if (this._keptNow() > 0) return { why: 'part of this stack is kept for queued actions or reservations' };
+        if (this._keptNow() > 0) return { why: `part of this stack is kept for ${this._keptFor()}` };
         if (quantity !== this.current.count) {
             // The menu is filled with "All", so a stack that grew (or shrank) since the queue was built shows
             // its live size. That is still the queued stack — taken as the count only when it is exactly what
@@ -2966,7 +2975,7 @@ class BulkSellAssistant {
             const raw = this._rawLiveCount();
             if (raw > 0 && this._keptNow() > 0) {
                 this._countKeptAsHeld(raw);
-                this._skip('held for queued actions or reservations', ours);
+                this._skip(`held for ${this._keptFor()}`, ours);
                 return false;
             }
             this._skip('no longer in inventory', ours);
@@ -3990,9 +3999,7 @@ class BulkSellAssistant {
         // Recorded per build rather than read at render time, so the strip
         // reports the run it is describing and not the setting as it stands now
         this.loadoutsChecked = loadoutsChecked();
-        const heldKeys = collectHeldKeys(providers, (name, error) =>
-            console.error(`[BulkSellAssistant] Hold provider "${name}" failed; its items are not held:`, error)
-        );
+        const holds = this._readHolds(providers);
         let held = 0;
         let enhanced = 0;
         let locked = 0;
@@ -4020,7 +4027,7 @@ class BulkSellAssistant {
             // a bug. Counted by quantity, not by stack — `characterItems`
             // entries are inventory stacks, and a player holding one stack of
             // 900 and one of 100 needs to read "1,000 held back", not "2".
-            if (heldKeys.has(key)) {
+            if (holds.whole.has(key)) {
                 held += item.count || 0;
                 for (const name of loadoutsByKey.get(key) || []) heldLoadouts.add(name);
                 return false;
@@ -4062,10 +4069,14 @@ class BulkSellAssistant {
                 favorite += item.count || 0;
                 return false;
             }
-            // What queued actions will consume and what the player reserved is kept back; only the amount
-            // above it is offered. Allocated across a key's stacks in order, so one claim is not taken twice
+            // What queued actions will consume, what the player reserved and the copies a caller holds are kept
+            // back, added up; only the amount above them is offered. Allocated across a key's stacks in order, so
+            // one claim is not taken twice
             if (!claimLeft.has(key))
-                claimLeft.set(key, unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs));
+                claimLeft.set(
+                    key,
+                    unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs) + (holds.units.get(key) || 0)
+                );
             const keep = Math.min(claimLeft.get(key), item.count || 0);
             claimLeft.set(key, claimLeft.get(key) - keep);
             if (keep > 0) {
@@ -4152,16 +4163,34 @@ class BulkSellAssistant {
      * run is walking the queue, and the old read never sees it. Read again right before the step
      * opens a sell form or presses Confirm, the way Lock and Favorite are.
      *
-     * @returns {boolean} True when a provider or a loadout now holds this stack
+     * A hold on a number of copies is not one: it shrinks the step's count (see `_keptNow`).
+     *
+     * @returns {boolean} True when a provider or a loadout now holds the whole of this item
      */
     _isCurrentHeld() {
         if (!this.current) return false;
         const providers = new Map(this.holdProviders);
         providers.set('loadouts', () => loadoutHoldKeys());
-        const held = collectHeldKeys(providers, (name, error) =>
+        return this._readHolds(providers).whole.has(holdKey(this.current.itemHrid, this.current.enhancementLevel));
+    }
+
+    /** `collectHolds`, saying which provider failed */
+    _readHolds(providers) {
+        return collectHolds(providers, (name, error) =>
             console.error(`[BulkSellAssistant] Hold provider "${name}" failed; its items are not held:`, error)
         );
-        return held.has(holdKey(this.current.itemHrid, this.current.enhancementLevel));
+    }
+
+    /** @returns {number} Copies of the current step's item that callers hold by number, read live */
+    _callerUnits() {
+        if (!this.current) return 0;
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        return this._readHolds(this.holdProviders).units.get(key) || 0;
+    }
+
+    /** What the strip says the current step's kept units are kept for */
+    _keptFor() {
+        return this._callerUnits() > 0 ? 'another claim' : 'queued actions or reservations';
     }
 
     /** Skip the current entry because a hold claimed it after the queue was built. */
@@ -4207,12 +4236,12 @@ class BulkSellAssistant {
 
     /**
      * Units of the current step's item kept back right now, read live at every press: a craft queued after
-     * the step opened, or a reservation made since, claims stock the step must not sell.
+     * the step opened, a reservation made since, or a caller's hold that grew claims stock the step must not sell.
      * @returns {number}
      */
     _keptNow() {
         if (!this.current) return 0;
-        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
+        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel) + this._callerUnits();
     }
 
     /**
@@ -4351,7 +4380,7 @@ class BulkSellAssistant {
         if (live <= 0) {
             if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
                 this._countKeptAsHeld(this._rawLiveCount());
-                this._skip('held for queued actions or reservations');
+                this._skip(`held for ${this._keptFor()}`);
                 return true;
             }
             this._skip('no longer in inventory');

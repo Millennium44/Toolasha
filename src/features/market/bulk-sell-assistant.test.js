@@ -526,6 +526,81 @@ describe('stock that queued actions or reservations need is not offered', () => 
     });
 });
 
+describe('a caller holding a number of copies', () => {
+    beforeEach(() => {
+        plans.queued = {};
+        plans.reserved = [];
+        game.items.length = 0;
+        bulkSell.selectedTabId = 'all';
+    });
+    afterEach(() => {
+        plans.queued = {};
+        navigations.length = 0;
+        bulkSell._stop('');
+    });
+    const hold = (name, ...entries) => bulkSell.holdProviders.set(name, () => entries);
+    const milk = (units) => ({ key: '/items/milk', units });
+
+    test('the rest of the stack is offered', async () => {
+        game.items.push(inventory('/items/milk', 611_000));
+        hold('caller', milk(1));
+        await bulkSell._start();
+        expect(bulkSell.queue[0].count).toBe(610_999);
+        expect(bulkSell.heldCount).toBe(1);
+        expect(bulkSell.heldKeys()).toEqual(['/items/milk']);
+        expect(bulkSell.holdsUnits).toBe(true);
+    });
+
+    test.each([
+        ['two stacks of one key', [3, 4], { a: [milk(5)] }, {}, [2], 5],
+        ['two providers add up', [10], { a: [milk(2)], b: [milk(3), milk(1)] }, {}, [4], 6],
+        ['plans and a hold do not share a unit', [10], { a: [milk(3)] }, { '/items/milk': 4 }, [3], 7],
+        ['a whole-item claim wins over a number', [10], { a: [milk(1)], b: ['/items/milk'] }, {}, [], 10],
+        ['a missing number is the whole item', [10], { a: [{ key: '/items/milk' }] }, {}, [], 10],
+        ['a negative number is the whole item', [10], { a: [milk(-1)] }, {}, [], 10],
+        ['a text number is the whole item', [10], { a: [milk('2')] }, {}, [], 10],
+        ['an endless number is the whole item', [10], { a: [milk(Infinity)] }, {}, [], 10],
+        ['zero holds nothing', [10], { a: [milk(0)] }, {}, [10], 0],
+        ['part of a unit keeps a whole one', [10], { a: [milk(0.5)] }, {}, [9], 1],
+        ['more held than there is', [10], { a: [milk(50)] }, {}, [], 10],
+        ['more held than there is, plans unlimited', [10], { a: [milk(Number.MAX_VALUE)] }, {}, [], 10],
+    ])('%s', async (_name, stacks, providers, queuedPlans, offered, held) => {
+        plans.queued = queuedPlans;
+        game.items.push(...stacks.map((count) => inventory('/items/milk', count)));
+        for (const [name, entries] of Object.entries(providers)) hold(name, ...entries);
+        await bulkSell._start();
+        expect(bulkSell.queue.map((entry) => entry.count)).toEqual(offered);
+        expect(bulkSell.heldCount).toBe(held);
+    });
+
+    test('an enhanced level is held at its own level only', async () => {
+        game.items.push(inventory('/items/sword', 3), inventory('/items/sword', 3, 7));
+        hold('caller', { key: '/items/sword+7', units: 2 });
+        await bulkSell._start();
+        const counts = Object.fromEntries(bulkSell.queue.map((entry) => [entry.enhancementLevel, entry.count]));
+        expect(counts).toEqual({ 0: 3, 7: 1 });
+    });
+
+    test('a hold that grows during a run shrinks the next step, then skips it', async () => {
+        game.items.push(inventory('/items/cheese', 500), inventory('/items/milk', 8));
+        let units = 1;
+        bulkSell.holdProviders.set('caller', () => [{ key: '/items/milk', units }]);
+        await bulkSell._start();
+        const at = bulkSell.queue.findIndex((entry) => entry.itemHrid === '/items/milk');
+        expect(bulkSell.queue[at].count).toBe(7);
+
+        units = 5;
+        bulkSell.index = at;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.current.count).toBe(3);
+
+        units = 8;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.statusNote).toBe('held for another claim');
+        expect(bulkSell.heldCount).toBe(8);
+    });
+});
+
 /**
  * A lock landing after the queue was already built.
  *
@@ -1903,6 +1978,24 @@ describe('confirming from the strip', () => {
             expect(gameClicks).toBe(1);
             expect(modal.querySelector('input').value).toBe('25');
             expect(bulkSell.current.count).toBe(25);
+        });
+
+        test('copies a caller holds stay out of the count as the bag changes, and as the hold grows', () => {
+            let units = 5;
+            bulkSell.holdProviders.set('caller', () => [{ key: '/items/cheese', units }]);
+            const modal = openModal({ qty: 18 });
+            setCheese(23);
+            runAtStep0();
+            setCheese(30);
+            pressMain();
+            expect(modal.querySelector('input').value).toBe('25');
+            expect(gameClicks).toBe(0);
+            units = 12;
+            pressMain();
+            expect(modal.querySelector('input').value).toBe('18');
+            expect(gameClicks).toBe(0);
+            pressMain();
+            expect(gameClicks).toBe(1);
         });
 
         test('shrinks after it grew: held again, for no more than there is', () => {
