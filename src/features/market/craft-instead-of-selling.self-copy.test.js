@@ -102,6 +102,17 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
     isIronCowCharacter: () => false,
     getIronCowValuationMode: () => 'market',
 }));
+// The board: a buy offer at the sale price, so every route here has real buyers
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        getPrice: (hrid, level = 0) => {
+            const price = game.prices[`${hrid}:${level}`];
+            return price > 0 ? { ask: price, bid: price } : null;
+        },
+        on: () => {},
+        off: () => {},
+    },
+}));
 vi.mock('./profit-calculator.js', () => ({
     default: {
         calculateProfit: async () => ({

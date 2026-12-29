@@ -42,6 +42,9 @@ vi.mock('../../core/config.js', () => ({
             return () => world.anySettingListeners.delete(cb);
         },
         onSettingsLoaded: () => () => {},
+        COLOR_TEXT_SECONDARY: '#888888',
+        COLOR_TOOLTIP_PROFIT: '#047857',
+        COLOR_TOOLTIP_INFO: '#2563eb',
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -50,6 +53,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => world.characterId,
         getSkills: () => [{ skillHrid: '/skills/crafting', level: 60 }],
         getInventory: () => world.inventory,
+        getItemDetails: (hrid) => world.gameData?.itemDetailMap?.[hrid],
         on: (event, cb) => {
             if (!world.dmListeners.has(event)) world.dmListeners.set(event, new Set());
             world.dmListeners.get(event).add(cb);
@@ -59,6 +63,11 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../api/marketplace.js', () => ({
     default: {
+        getPrice: (hrid, level = 0) => {
+            const ask = world.asks[`${hrid}:${level}`] ?? null;
+            const bid = world.bids[`${hrid}:${level}`] ?? null;
+            return ask === null && bid === null ? null : { ask, bid };
+        },
         on: (cb) => world.priceListeners.add(cb),
         off: (cb) => world.priceListeners.delete(cb),
     },
@@ -75,6 +84,7 @@ vi.mock('../market/estimated-listing-age.js', () => ({
 vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     sourceSupply: () => null,
     GOLD_RATE_SETTING: 'actionPanel_craftingPlanGoldPerHour',
+    SELLING_SETTING: 'itemTooltip_alchemyInsteadOfSelling',
     pricingSignature: () => world.mode,
     itemAlchemyActions: (hrid) => (world.alchemy[hrid] ? ['transmute'] : []),
     alchemySetupSignature: () => 'setup',
@@ -113,7 +123,12 @@ vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () 
 vi.mock('../../utils/market-data.js', () => {
     // The real modes: which book side each pricing mode takes for a buy and for a sale
     const getPricingMode = (context, side) =>
-        ({ conservative: { buy: 'ask', sell: 'bid' }, hybrid: { buy: 'ask', sell: 'ask' } })[world.mode][side];
+        ({
+            conservative: { buy: 'ask', sell: 'bid' },
+            hybrid: { buy: 'ask', sell: 'ask' },
+            optimistic: { buy: 'bid', sell: 'ask' },
+            patientBuy: { buy: 'bid', sell: 'bid' },
+        })[world.mode][side];
     return {
         getPricingMode,
         getItemPriceInfo: (hrid, { enhancementLevel = 0, side = 'sell' } = {}) => {
@@ -127,13 +142,17 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => Math.floor(price * 0.98),
     outputTaxRate: () => 0.02,
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isIronCowCharacter: () => world.ironCow,
+}));
 vi.mock('../../utils/background-work.js', () => ({
     yieldToEventLoop: () => new Promise((resolve) => setTimeout(resolve, 0)),
 }));
 
 const dots = (await import('./transmute-dots.js')).default;
-const { clearCraftSellCache } = await import('../market/craft-instead-of-selling.js');
+const { clearCraftSellCache, buyerBacking } = await import('../market/craft-instead-of-selling.js');
+const tooltipPrices = (await import('../market/tooltip-prices.js')).default;
 
 const ORE = '/items/ore';
 const SWORD = '/items/sword';
@@ -771,5 +790,207 @@ describe('the units a fractional craft is said to use', () => {
         await start(ore);
         expect(dotOf(ore).title).toMatch(text);
         expect(dotOf(ore).title).not.toContain('the 0 used');
+    });
+});
+
+describe('a sale at the asking price needs real buyers', () => {
+    const MUTATION = '/items/mutation_orb';
+    const EXCHANGE = '/items/exchange_orb';
+    const REFORGING = '/items/reforging_orb';
+    const RUNE = '/items/change_rune';
+    const GRAY = '#888888';
+    const action = (hrid) => `/actions/crafting/${hrid.slice('/items/'.length)}`;
+    const board = (key, ask, bid) => {
+        if (ask === null) delete world.asks[key];
+        else world.asks[key] = ask;
+        if (bid === null) delete world.bids[key];
+        else world.bids[key] = bid;
+    };
+    /** One rune a craft, each product with its own book: [hrid, name, ask, best buy offer] */
+    const products = (...list) => {
+        world.gameData.itemDetailMap = { [RUNE]: { name: 'Change Rune', isTradable: true } };
+        world.recipes = [];
+        world.profits = {};
+        world.asks = {};
+        world.bids = {};
+        board(`${RUNE}:0`, 1_000_000, 900_000);
+        for (const [hrid, name, ask, bid] of list) {
+            world.gameData.itemDetailMap[hrid] = { name, isTradable: true };
+            board(`${hrid}:0`, ask, bid);
+            world.recipes.push({
+                actionHrid: action(hrid),
+                itemHrid: hrid,
+                skill: { skillHrid: '/skills/crafting' },
+                action: { inputItems: [{ itemHrid: RUNE, count: 1 }] },
+            });
+            world.profits[action(hrid)] = profitOf(action(hrid), [line(RUNE, 1, 1_000_000)]);
+        }
+        world.inventory = [stack(RUNE, 1)];
+    };
+    const mutation = [MUTATION, 'Mutation Orb', 380_800_000, 5_260_000];
+    const exchange = [EXCHANGE, 'Exchange Orb', 332_400_000, 100_400_000];
+    const reforging = [REFORGING, 'Reforging Orb', 93_600_000, 70_250_000];
+
+    const hover = async () => {
+        world.settings.itemTooltip_alchemyInsteadOfSelling = true;
+        world.settings.itemTooltip_craftInsteadOfSelling = true;
+        const el = document.createElement('div');
+        el.innerHTML = '<div class="ItemTooltipText_itemTooltipText__a"></div>';
+        el.dataset.pricesProcessedItem = 'Change Rune';
+        document.body.appendChild(el);
+        const drawn = tooltipPrices.injectCraftInsteadOfSellingDisplay(el, RUNE, 'Change Rune');
+        await settle();
+        await drawn;
+        const lines = [...el.querySelectorAll('.mwi-craft-instead-lines > div')];
+        el.remove();
+        return lines.map((row) => ({ text: row.textContent, color: row.style.color, title: row.title }));
+    };
+
+    test('the three orbs: only the one buyers pay 75% of lights the dot', async () => {
+        products(mutation, exchange, reforging);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(colorOf(rune)).toBe(ORANGE);
+        expect(dotOf(rune).title).toMatch(/^Craft into Reforging Orb: /);
+        expect(dotOf(rune).title).not.toContain('Mutation');
+
+        const lines = await hover();
+        expect(lines.map((l) => l.text)).toEqual([
+            expect.stringMatching(/^• Craft Reforging Orb: \+[\d.]+M\/unit \(/),
+            expect.stringMatching(/^• Craft Mutation Orb: \+[\d.]+M\/unit at the asking price, buyers pay 5\.26M$/),
+            expect.stringMatching(/^• Craft Exchange Orb: \+[\d.]+M\/unit at the asking price, buyers pay 100\.40M$/),
+        ]);
+        expect(lines[0].color).not.toBe(GRAY);
+        expect(lines.slice(1).map((l) => l.color)).toEqual([GRAY, GRAY]);
+        expect(lines[1].title).toContain('under 70% of the asking price');
+    });
+
+    test('the Change Rune case: both routes unbacked, no dot, both still listed', async () => {
+        products(mutation, exchange);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(dotOf(rune)).toBeNull();
+        expect((await hover()).map((l) => l.color)).toEqual([GRAY, GRAY]);
+    });
+
+    test('unbacked lines take only what the backed ones leave of the three', async () => {
+        const spare = ['/items/spare', 'Spare Orb', 90_000_000, 80_000_000];
+        const third = ['/items/third', 'Third Orb', 80_000_000, 70_000_000];
+        products(mutation, exchange, reforging, spare, third);
+        expect((await hover()).map((l) => l.text.split(':')[0])).toEqual([
+            '• Craft Reforging Orb',
+            '• Craft Spare Orb',
+            '• Craft Third Orb',
+        ]);
+    });
+
+    test.each([
+        ['exactly 70%', 100_000_000, 70_000_000, true],
+        ['one coin under 70%', 100_000_000, 69_999_999, false],
+        ['no buy offer', 100_000_000, null, false],
+    ])('%s', async (_name, ask, bid, backed) => {
+        products([MUTATION, 'Mutation Orb', ask, bid]);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(Boolean(dotOf(rune))).toBe(backed);
+        const [row] = await hover();
+        expect(row.color === GRAY).toBe(!backed);
+        if (bid === null) expect(row.text).toMatch(/at the asking price, no buy offers$/);
+    });
+
+    test('no sell offer: no route when selling by listing, a backed one when selling into buy offers', async () => {
+        products([MUTATION, 'Mutation Orb', null, 80_000_000]);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(dotOf(rune)).toBeNull();
+        expect(await hover()).toEqual([]);
+        world.mode = 'conservative';
+        await priceUpdate();
+        expect(colorOf(rune)).toBe(ORANGE);
+    });
+
+    test.each([
+        ['conservative', true],
+        ['patientBuy', true],
+        ['hybrid', false],
+        ['optimistic', false],
+    ])('%s pricing on a wide book: dot %s', async (mode, lit) => {
+        world.mode = mode;
+        products(mutation);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(Boolean(dotOf(rune))).toBe(lit);
+        expect((await hover())[0].color === GRAY).toBe(!lit);
+    });
+
+    test('instant sell prices from the buy offer, so a wide book is backed', async () => {
+        world.mode = 'conservative';
+        products(mutation);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(colorOf(rune)).toBe(ORANGE);
+        const [row] = await hover();
+        expect(row.color).not.toBe(GRAY);
+        expect(row.text).not.toContain('buyers');
+    });
+
+    test('a buy offer that moves across the line moves the dot and the tooltip with it', async () => {
+        products([MUTATION, 'Mutation Orb', 100_000_000, 69_000_000]);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(dotOf(rune)).toBeNull();
+        expect((await hover())[0].color).toBe(GRAY);
+
+        board(`${MUTATION}:0`, 100_000_000, 71_000_000);
+        await priceUpdate();
+        expect(colorOf(rune)).toBe(ORANGE);
+        expect((await hover())[0].color).not.toBe(GRAY);
+
+        board(`${MUTATION}:0`, 100_000_000, 69_000_000);
+        await priceUpdate();
+        expect(dotOf(rune)).toBeNull();
+        expect((await hover())[0].color).toBe(GRAY);
+    });
+
+    test('Iron Cow: no dot and no line', async () => {
+        world.ironCow = true;
+        products(reforging);
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(dotOf(rune)).toBeNull();
+        expect(await hover()).toEqual([]);
+    });
+
+    test('+5 is judged by its own book, and an unbacked +0 does not hide a backed +5', async () => {
+        products([MUTATION, 'Mutation Orb', 380_800_000, 5_260_000]);
+        world.gameData.itemDetailMap[MUTATION].enhancementCosts = [{ itemHrid: RUNE, count: 1 }];
+        board(`${MUTATION}:5`, 100_000_000, 80_000_000);
+        world.enhance[`${MUTATION}:5`] = { cost: 200, seconds: 60, xp: 1, xpKnown: true };
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(buyerBacking(MUTATION, 0).backed).toBe(false);
+        expect(buyerBacking(MUTATION, 5).backed).toBe(true);
+        expect(dotOf(rune).title).toMatch(/^Craft into Mutation Orb, enhance to \+5: /);
+        expect((await hover()).map((l) => l.text.split(':')[0])).toEqual([
+            '• Craft Mutation Orb +5',
+            '• Craft Mutation Orb',
+        ]);
+    });
+
+    test('enhancing the held copy needs buyers at that level too', async () => {
+        board(`${SWORD}:5`, 5000, 100);
+        const sword = tile(SWORD);
+        await start(sword);
+        expect(dotOf(sword)).toBeNull();
+    });
+
+    test('an unbacked route never outranks alchemy or colors the dot', async () => {
+        products(mutation);
+        world.settings.inventory_transmuteDots = true;
+        world.alchemy[RUNE] = 10;
+        const rune = tile(RUNE);
+        await start(rune);
+        expect(colorsOf(rune)).toEqual([TEAL]);
+        expect(dotOf(rune).title).not.toContain('Craft');
     });
 });

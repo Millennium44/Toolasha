@@ -101,6 +101,7 @@ import {
     settleCraftRoutes,
     clearCraftSellCache,
     CRAFT_SELLING_SETTING,
+    MIN_BUYER_PERCENT,
 } from './craft-instead-of-selling.js';
 
 // Compiled regex patterns (created once, reused for performance)
@@ -257,7 +258,8 @@ function craftSellingTitle() {
     return (
         'Instead of selling: craft the item you hold into a product that uses it and sell that. The held units ' +
         'it uses are charged at what selling them brings after tax, every other input at your buy price, and the time at ' +
-        `your gold rate. Bonus drops are not counted. Estimated and custom prices are left out. ${goldRateSentence()}`
+        `your gold rate. Bonus drops are not counted. Estimated and custom prices are left out. Gray: the best buy ` +
+        `offer is under ${MIN_BUYER_PERCENT}% of the asking price, or there is none. ${goldRateSentence()}`
     );
 }
 
@@ -1949,6 +1951,13 @@ class TooltipPrices {
                 );
             }
             const hover = escapeAttribute(`${craftSellingTitle()}\n${parts.join(' · ')}`);
+            if (route.backed === false) {
+                // Gray and after the rest: the figure is at an asking price that buy offers come nowhere near
+                const buyers = route.buyersPay > 0 ? `buyers pay ${formatKMB(route.buyersPay, 2)}` : 'no buy offers';
+                html += `<div style="color: ${config.COLOR_TEXT_SECONDARY};" title="${hover}">`;
+                html += `• Craft ${product}: +${formatKMB(route.margin)}/unit at the asking price, ${buyers}</div>`;
+                continue;
+            }
             const bold = (text) =>
                 `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
             html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;

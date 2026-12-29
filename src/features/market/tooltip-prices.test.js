@@ -105,6 +105,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('./craft-instead-of-selling.js', () => ({
     CRAFT_SELLING_SETTING: 'itemTooltip_craftInsteadOfSelling',
+    MIN_BUYER_PERCENT: 70,
     liveCraftRoutes: () => ({ pending: craftState.pending, routes: craftState.routes }),
     settleCraftRoutes: async () => craftState.settled,
     clearCraftSellCache: () => {},
