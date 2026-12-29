@@ -783,7 +783,9 @@ class MarketAPI {
      * another price.
      * @param {string} itemHrid - Item HRID (e.g., "/items/cheese")
      * @param {number} enhancementLevel - Enhancement level (default: 0)
-     * @param {{quote?: boolean}} [options] - `quote` for the order on the board rather than a value
+     * @param {{quote?: boolean, standing?: boolean}} [options] - `quote` for the order on the board rather than a
+     *   value; `standing` for the order exactly as it stands, moved by nothing, with a buy offer under the tradable
+     *   range left out (the game refuses a sale there, so nobody can sell to it)
      * @returns {{ask: number|null, bid: number|null, askEstimated?: true, bidEstimated?: true}|null} Null if not
      *   found. A mark means the side is no order on the board: never buy, sell or undercut by it
      */
@@ -813,6 +815,10 @@ class MarketAPI {
             return bands ? bands.clampToBand(value, itemHrid, enhancementLevel, { foreign: this.liveSourced }) : value;
         };
         const bookOf = (rawAsk, rawBid) => {
+            if (options?.standing) {
+                const offered = normalizeMarketPriceValue(rawBid);
+                return { ask: rawAsk > 0 ? rawAsk : null, bid: offered !== null && offered <= rawBid ? rawBid : null };
+            }
             const book = { ask: normalizeMarketPriceValue(rawAsk), bid: normalizeMarketPriceValue(rawBid) };
             if (options?.quote || !bands?.areTradableRangesOff?.()) return book;
             return bands.holdToTrades(book.ask, book.bid, itemHrid, enhancementLevel, { foreign: this.liveSourced });

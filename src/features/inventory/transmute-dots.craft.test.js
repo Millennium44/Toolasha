@@ -873,7 +873,27 @@ describe('a sale at the asking price needs real buyers', () => {
         expect((await hover()).map((l) => l.color)).toEqual([GRAY, GRAY]);
     });
 
-    test('unbacked lines take only what the backed ones leave of the three', async () => {
+    test('three levels of one recipe: an unbacked +5 above them drops neither backed one', async () => {
+        products([MUTATION, 'Mutation Orb', 100_000_000, 90_000_000]);
+        world.gameData.itemDetailMap[MUTATION].enhancementCosts = [{ itemHrid: RUNE, count: 1 }];
+        board(`${MUTATION}:5`, 900_000_000, 5_000_000);
+        board(`${MUTATION}:7`, 200_000_000, 160_000_000);
+        for (const level of [5, 7]) world.enhance[`${MUTATION}:${level}`] = { cost: 200, seconds: 60, xp: 1 };
+        const rune = tile(RUNE);
+        await start(rune);
+        // Per hour the one-second craft wins the dot; the unbacked +5 is nowhere on it
+        expect(dotOf(rune).title).toMatch(/^Craft into Mutation Orb: /);
+        expect(dotOf(rune).title).not.toContain('+5');
+        const lines = await hover();
+        expect(lines.map((l) => l.text.split(':')[0])).toEqual([
+            '• Craft Mutation Orb +7',
+            '• Craft Mutation Orb',
+            '• Craft Mutation Orb +5',
+        ]);
+        expect(lines.map((l) => l.color === GRAY)).toEqual([false, false, true]);
+    });
+
+    test('unbacked lines take what the backed ones leave of the three, and the best one is always kept', async () => {
         const spare = ['/items/spare', 'Spare Orb', 90_000_000, 80_000_000];
         const third = ['/items/third', 'Third Orb', 80_000_000, 70_000_000];
         products(mutation, exchange, reforging, spare, third);
@@ -881,6 +901,7 @@ describe('a sale at the asking price needs real buyers', () => {
             '• Craft Reforging Orb',
             '• Craft Spare Orb',
             '• Craft Third Orb',
+            '• Craft Mutation Orb',
         ]);
     });
 
