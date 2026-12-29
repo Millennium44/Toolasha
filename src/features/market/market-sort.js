@@ -1209,7 +1209,12 @@ class MarketSort {
             if (better) best = judged;
         }
         if (!best) return { profit: null, detail: null };
-        const { figure, ...shown } = this._richerToBuyers(all, mode.metric, buyers) ?? best;
+        try {
+            best = this._richerToBuyers(all, mode.metric, buyers) ?? best;
+        } catch (error) {
+            console.error('[Market Sort] Comparing what buyers pay failed for', item.itemHrid, error);
+        }
+        const { figure, ...shown } = best;
         return {
             ...shown,
             picked: figure,
@@ -1294,7 +1299,18 @@ class MarketSort {
             }
         }
 
-        const selling = figure.plan ? { action: figure.action, partial: false, partialItems: [] } : figure;
+        // A plan that was dropped leaves the plain transmute, with all of its own fields
+        const selling = figure.plan
+            ? {
+                  ...figure,
+                  profitPerHour: figure.data.profitPerHour,
+                  plan: null,
+                  label: undefined,
+                  note: undefined,
+                  partial: false,
+                  partialItems: [],
+              }
+            : figure;
         return answer(selling, plain, resultBacking(plain.pick, buyers));
     }
 

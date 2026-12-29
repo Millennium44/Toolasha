@@ -24,6 +24,7 @@ const game = vi.hoisted(() => ({
     measured: new Map(),
     lookups: [],
     onLookup: null,
+    character: 'char-1',
     history: { lastFailureAt: 0, cooldown: 0 },
     inventory: {},
     untradable: new Set(),
@@ -62,7 +63,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => ({ itemDetailMap: {}, actionDetailMap: {} }),
         getItemDetails: (hrid) => ({ name: hrid.split('/').pop(), isTradable: !game.untradable.has(hrid) }),
         getCurrentCharacterGameMode: () => game.mode,
-        getCurrentCharacterId: () => 'char-1',
+        getCurrentCharacterId: () => game.character,
         getInventory: () =>
             Object.entries(game.inventory).map(([itemHrid, count]) => ({
                 itemHrid,
@@ -233,6 +234,7 @@ beforeEach(() => {
         measured: new Map(),
         lookups: [],
         onLookup: null,
+        character: 'char-1',
         history: { lastFailureAt: 0, cooldown: 0 },
         inventory: {},
         untradable: new Set(),
@@ -485,6 +487,38 @@ describe('hourly figures held to what the market trades', () => {
         expect(badge(container, 'book').title.startsWith('transmute —')).toBe(true);
     });
 
+    /** A transmute whose retransmute plan the market's volume leaves worse than selling, on a tile with a coinify */
+    function droppedPlan(bid) {
+        sells('book', 500_000, { bid });
+        game.answers[item('book')].coinify = result('book', 100_000, { out: 'coin', price: 1 });
+        game.asks[item('final')] = 7100;
+        game.plans[item('book')] = {
+            status: 'ok',
+            differs: true,
+            clockPerHour: 800_000,
+            extraHours: 0,
+            policy: [],
+            sells: [{ itemHrid: item('final'), unitsPerHour: 100, sellValue: 7000 }],
+        };
+        game.measured.set(item('final'), { itemHrid: item('final'), unitsPerDay: 24, known: true });
+    }
+
+    test('a dropped retransmute nobody buys still draws', async () => {
+        droppedPlan(null);
+        const container = await sort(['book'], 'alchemyRetransmutePerHour');
+        expect(badge(container, 'book').textContent).toBe('+100.0K');
+    });
+
+    test('a dropped retransmute people buy keeps the tile from a poorer uncovered action', async () => {
+        droppedPlan(450_000);
+        game.answers[item('book')].coinify = result('book', 100_000, { out: 'junk' });
+        game.asks[item('junk')] = 100_000;
+        game.bids[item('junk')] = 1000;
+        const container = await sort(['book'], 'alchemyRetransmutePerHour');
+        expect(badge(container, 'book').textContent).toBe('+500.0K');
+        expect(badge(container, 'book').style.color).not.toBe(GRAY);
+    });
+
     test('a decompose chain is capped on its end items and judged on their buyers', async () => {
         const chain = (hrid, netPerHour, out) => ({
             netPerHour,
@@ -598,6 +632,7 @@ describe('lookups follow the draw', () => {
         ['a price refresh or category change', () => marketSort.clearCaches()],
         ['a mode change', () => marketSort.handleModeChange('alchemyProfit')],
         ['a reset', () => marketSort.resetOrder()],
+        ['a character change', () => (game.character = 'char-2')],
         ['the sort turned off', () => marketSort.disable()],
         [
             'a filter',
