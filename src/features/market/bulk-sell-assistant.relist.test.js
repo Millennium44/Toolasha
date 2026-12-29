@@ -649,6 +649,19 @@ describe('an old listing that already leads at its price', () => {
         expect(world.sales).toEqual([expect.objectContaining({ price, amount: '115' })]);
     });
 
+    test('lets go of the price under a form left open too long, and says so first', async () => {
+        await open(LEADS);
+        await cancelOld(115);
+        sendBook([[133000, 9]]);
+        await wait(2000);
+        await wait(6 * 60 * 1000);
+        await press('main');
+        expect(world.sales).toEqual([]);
+        expect(detail()).toContain('the price just changed to 133,000');
+        await press('main');
+        expect(world.sales).toEqual([expect.objectContaining({ price: '133000', amount: '115' })]);
+    });
+
     test('takes no other listing down to the price it holds', async () => {
         game.listings = [mine(), mine({ id: 2, orderQuantity: 40, price: 150000 })];
         await open([

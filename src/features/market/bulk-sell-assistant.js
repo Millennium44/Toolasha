@@ -5195,9 +5195,10 @@ class BulkSellAssistant {
         const book = others(this._latestBook());
         // With no offer left there is none to follow, and a price from the buy side would sell on the spot
         if (!book?.asks?.length) return false;
-        // Only the offers move it: a setting changed meanwhile is for the next step
+        // Only the offers move it, or a held price running out: a setting changed meanwhile is for the next step
         const offers = (from) => (from?.asks || []).map((row) => row.price).join();
-        if (offers(book) === offers(others(this._book))) return false;
+        const lapsed = old.held && !this._joinedPrice(book);
+        if (!lapsed && offers(book) === offers(others(this._book))) return false;
         const listing = this._evaluateBook(book)?.listing;
         if (!listing || (listing.price === old.price && listing.blocked === old.blocked)) return false;
         // With price checks on, an offer far below the usual price is a bait and is not followed at all, whether or
