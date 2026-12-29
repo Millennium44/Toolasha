@@ -1223,7 +1223,10 @@ export default class CustomTabsUI {
 
         // A forced reprice rewrites the tiles' values; the section totals and the value-sorted order
         // are computed here, not by the native category pass, so they are redone through the guarded path
-        this._unregisterHandlers.push(...this._alchemyPicks.listen(), () => this._alchemyPicks.reset());
+        const redrawSorted = () => {
+            if (this._isActive && anyAlchemySorted(this._config?.tabs)) this._applyLayout();
+        };
+        this._unregisterHandlers.push(...this._alchemyPicks.listen(redrawSorted), () => this._alchemyPicks.reset());
 
         const unregisterReprice = inventoryBadgeManager.onRepriced(() => {
             if (this._isActive) this._applyLayout();
@@ -4267,6 +4270,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             e.dataTransfer.setData('application/x-toolasha-tile', payload);
             e.dataTransfer.effectAllowed = 'move';
             tile.classList.add('toolasha-ct-tile-dragging');
+            this._refusedReorder = false;
             this._tileDragData = { hrid, sourceTabId };
             this._dragSource = tile;
         });
@@ -4484,6 +4488,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {string} targetTabId
      */
     async _onTileDropOnTab(hrid, sourceTabId, targetTabId) {
+        this._refusedReorder = false; // Dropped somewhere that takes it: nothing to explain
         if (sourceTabId === targetTabId) return;
         let newConfig;
         if (!sourceTabId) {
@@ -4507,6 +4512,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {string} sourceTabId
      */
     async _onTileDropOnUnorganized(hrid, sourceTabId) {
+        this._refusedReorder = false;
         if (!sourceTabId) return;
         const newConfig = removeItem(this._config, sourceTabId, hrid);
         this._config = newConfig;

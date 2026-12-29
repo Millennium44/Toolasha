@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
     ev: null,
     stored: {},
     priced: 1,
+    priceListeners: new Set(),
     equipment: new Map(),
     drinks: [],
     rooms: new Map(),
@@ -95,8 +96,8 @@ vi.mock('../../../api/marketplace.js', () => ({
         get lastFetchTimestamp() {
             return state.priced;
         },
-        on: () => {},
-        off: () => {},
+        on: (listener) => state.priceListeners.add(listener),
+        off: (listener) => state.priceListeners.delete(listener),
     },
 }));
 vi.mock('../inventory-sort.js', () => ({ default: sort }));
@@ -138,8 +139,16 @@ vi.mock('../../alchemy/alchemy-catalyst-mark.js', async (importOriginal) => ({
 vi.mock('../../../utils/item-navigation.js', () => ({ navigateToAlchemyItem: () => ({ opened: false }) }));
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
-const { LINEBREAK_HRID, setTabAlchemySort, setTabTransmuteButton, findTab, reorderItem, sanitizeImportedConfig } =
-    await import('./custom-tabs-data.js');
+const {
+    LINEBREAK_HRID,
+    setTabAlchemySort,
+    setTabTransmuteButton,
+    findTab,
+    reorderItem,
+    addItem,
+    removeItem,
+    sanitizeImportedConfig,
+} = await import('./custom-tabs-data.js');
 const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
 const { default: walk } = await import('../../alchemy/transmute-queue-walk.js');
 
@@ -462,6 +471,63 @@ describe('a tab sorted by alchemy profit', () => {
         );
     });
 
+    test('a drag that passes over its own tab and lands on another tab moves the item, with no note', async () => {
+        await open([tab('a', ['/items/low', '/items/high']), tab('b', [])])._applyLayout();
+        const header = inv.querySelector('.toolasha-ct-section-header[data-tab-id="b"]');
+        const transfer = { values: {}, dropEffect: 'none' };
+        transfer.setData = (type, value) => (transfer.values[type] = value);
+        transfer.getData = (type) => transfer.values[type] ?? '';
+        const fire = (node, type) => {
+            const event = new Event(type, { cancelable: true });
+            Object.assign(event, { clientX: -1, dataTransfer: transfer });
+            node.dispatchEvent(event);
+        };
+        fire(tileOf('low'), 'dragstart');
+        fire(tileOf('high'), 'dragover');
+        fire(header, 'dragover');
+        fire(header, 'drop');
+        // Even a browser that reports 'none' here has had its drop taken
+        transfer.dropEffect = 'none';
+        fire(tileOf('low'), 'dragend');
+        expect(findTab(ui._config, 'b').tab.items).toEqual(['/items/low']);
+        expect(document.body.textContent).not.toContain('sorted by alchemy profit');
+    });
+
+    test('a price snapshot landing lays a sorted tab out, and nothing does once the feature is off', async () => {
+        ui = new CustomTabsUI();
+        await ui.initialize();
+        ui._isActive = true;
+        ui._config = { version: 1, selectedTabId: null, tabs: [tab('a', ['/items/low'])] };
+        const passes = vi.spyOn(ui, '_applyLayout').mockImplementation(async () => {});
+        const emit = (change) => [...state.priceListeners].forEach((listener) => listener(change));
+        emit({ full: false });
+        expect(passes).not.toHaveBeenCalled();
+        emit({ full: true });
+        expect(passes).toHaveBeenCalledTimes(1);
+        ui.cleanup();
+        passes.mockClear();
+        emit({ full: true });
+        expect(passes).not.toHaveBeenCalled();
+        ui = null;
+    });
+
+    test('an item looted into a ranked tab during a slow re-rank is placed, not the whole tab unsorted', async () => {
+        await open([tab('a', ['/items/low', '/items/high'])])._applyLayout();
+        let clock = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => clock);
+        const rank = calculator.calculateAllProfits;
+        const slow = vi.spyOn(calculator, 'calculateAllProfits').mockImplementation((hrid) => {
+            clock += 20;
+            return rank(hrid);
+        });
+        state.priceVersion += 1;
+        ui._config.tabs[0].items.push('/items/loss');
+        bag({}, ['/items/low', '/items/high', '/items/loss']);
+        await ui._applyLayout();
+        expect(shown('a')).toEqual(['high', 'low', 'loss']);
+        slow.mockRestore();
+    });
+
     test('a sorted tab with line breaks still takes a drag within it', async () => {
         await open([tab('a', ['/items/low', LINEBREAK_HRID, '/items/high'])])._applyLayout();
         expect(drag('high', 'low')).toBe(true);
@@ -511,20 +577,21 @@ describe('a tab sorted by alchemy profit', () => {
             clock += 5;
             return rank(hrid);
         });
-        await open([tab('a', ['/items/low', '/items/loss', '/items/high'])])._applyLayout();
+        const many = ['low', 'loss', 'high', 'worse', 'tie_a', 'tie_b'].map((name) => `/items/${name}`);
+        await open([tab('a', many)])._applyLayout();
         // Two items fill the slice: the tab keeps its own order until the third is in
         expect(state.calls).toBe(2);
-        expect(shown('a')).toEqual(['low', 'loss', 'high']);
+        expect(shown('a')).toEqual(many.map((hrid) => hrid.slice(7)));
         const passes = vi.spyOn(ui, '_applyLayout');
-        await vi.waitFor(() => expect(shown('a')).toEqual(['high', 'low', 'loss']));
+        await vi.waitFor(() => expect(shown('a').slice(0, 2)).toEqual(['high', 'tie_a']));
         expect(passes).toHaveBeenCalledTimes(1);
 
         // A price moves: the old ranking stays up until the new one is whole
         state.profits['/items/loss'] = { decompose: pays(5000) };
         state.priceVersion += 1;
         await ui._applyLayout({ ifUnchanged: true });
-        expect(shown('a')).toEqual(['high', 'low', 'loss']);
-        await vi.waitFor(() => expect(shown('a')).toEqual(['loss', 'high', 'low']));
+        expect(shown('a').slice(0, 2)).toEqual(['high', 'tie_a']);
+        await vi.waitFor(() => expect(shown('a')[0]).toBe('loss'));
         slow.mockRestore();
     });
 
@@ -649,6 +716,44 @@ describe('the saved field', () => {
             // And a third copy of the old order folded in later does not undo it
             expect(merge.mergeForPull(merged, base).tabs[0].items).toEqual(merged.tabs[0].items);
         }
+    });
+
+    test('the switching device taking the merged copy back gets the later list order', () => {
+        const base = record({ items: ['/items/x', '/items/y'], transmuteButton: true, updatedAt: 10 });
+        const reordered = reorderItem(base, 'a', 1, 0);
+        const switched = setTabAlchemySort(base, 'a', true);
+        const own = switched.tabs[0];
+        own.updatedAt = own.ownUpdatedAt = own.ownStampBase = own.itemOrderBase = reordered.tabs[0].updatedAt + 1000;
+        const merged = merge.mergeForPull(reordered, switched);
+        for (const again of [merge.mergeForPull(switched, merged), merge.mergeForPull(merged, switched)]) {
+            expect(again.tabs[0].items).toEqual(['/items/y', '/items/x']);
+            expect(again.tabs[0].alchemySort).toBe(true);
+        }
+    });
+
+    test.each([
+        ['removes and reorders first', 1000, 2000],
+        ['removes and reorders last', 2000, 1000],
+    ])('a switch never brings back or loses an item: one side %s, the other adds', (_name, removeAt, addAt) => {
+        vi.useFakeTimers();
+        const items = ['x', 'y', 'z', LINEBREAK_HRID, 'w'];
+        const base = record({ items: [...items], transmuteButton: true, updatedAt: 10 });
+        vi.setSystemTime(removeAt * 1000);
+        const removed = reorderItem(removeItem(base, 'a', 'y'), 'a', 3, 0);
+        vi.setSystemTime(addAt * 1000);
+        let added = addItem(base, 'a', 'v');
+        vi.setSystemTime(3000 * 1000);
+        added = setTabAlchemySort(added, 'a', true);
+        for (const merged of [merge.mergeForPull(removed, added), merge.mergeForPull(added, removed)]) {
+            // Which items survive is the merge's existing rule; the order is the later list edit's
+            const order =
+                removeAt > addAt
+                    ? ['w', 'x', 'z', LINEBREAK_HRID, 'y', 'v']
+                    : ['x', 'y', 'z', LINEBREAK_HRID, 'w', 'v'];
+            expect(merged.tabs[0].items).toEqual(order);
+            expect(merged.tabs[0].alchemySort).toBe(true);
+        }
+        vi.useRealTimers();
     });
 
     test('a later stamp by a build without the order date counts as before', () => {

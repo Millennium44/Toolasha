@@ -213,8 +213,8 @@ export function rankAlchemyActions(hrid, candidates, calculator) {
  */
 export function orderByAlchemyPick(steps, order, all, rankOf) {
     const byTab = [...steps].sort((a, b) => a.tabIndex - b.tabIndex);
-    // 'tab', and 'given', whose entries are already in the order to keep
-    if (order !== 'profit') return byTab;
+    // A 'given' walk's entries are already in the order to keep
+    if (order === 'tab' || order === 'given') return byTab;
     const ranks = new Map(all.map((step) => [step, rankOf(step)]));
     const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
     const known = rows.filter((row) => row.rank);

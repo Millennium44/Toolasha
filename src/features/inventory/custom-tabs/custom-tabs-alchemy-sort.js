@@ -25,6 +25,8 @@ import {
 const ALCHEMY_TYPE = '/action_types/alchemy';
 /** How long a layout pass, or one turn of the timer, spends ranking */
 export const SLICE_MS = 8;
+/** Unranked items a tab works out in one pass whatever is left of the slice */
+const FEW = 4;
 
 /**
  * Whether a tab asks for this order: the option, on a tab that still has its Queue alchemy button.
@@ -66,13 +68,19 @@ export default class AlchemySortPicks {
 
     /**
      * A setting may move a figure (pricing mode, sell tax, valuations), so every one dates the picks.
+     * @param {() => void} [onSnapshot] - New prices landed
      * @returns {Array<Function>} The unsubscribers
      */
-    listen() {
+    listen(onSnapshot) {
         const moved = () => {
             this._settingsEpoch += 1;
         };
-        return [config.onAnySettingChange?.(moved), config.onSettingsLoaded?.(moved)];
+        // A snapshot landing can bring figures that were missing; nothing else lays the tabs out for it
+        const onPrices = (change) => {
+            if (change?.full !== false) onSnapshot?.();
+        };
+        marketAPI.on?.(onPrices);
+        return [config.onAnySettingChange?.(moved), config.onSettingsLoaded?.(moved), () => marketAPI.off?.(onPrices)];
     }
 
     /**
@@ -210,10 +218,13 @@ export default class AlchemySortPicks {
             rows.push({ hrid, tile, tabIndex });
         });
         let waiting = false;
+        // A few newcomers to a ranked tab are worked out whatever is left of the slice: leaving one for later
+        // would show the whole tab unsorted meanwhile
+        const few = rows.filter(({ hrid }) => !this._picks.has(hrid)).length <= FEW;
         withSharedActionContexts(() => {
             for (const { hrid } of rows) {
                 if (this._picks.has(hrid)) continue;
-                if (this._left > 0) this._add(hrid, calculator);
+                if (this._left > 0 || few) this._add(hrid, calculator);
                 else {
                     this._fill.add(hrid);
                     waiting = true;
