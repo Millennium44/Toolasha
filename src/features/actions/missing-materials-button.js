@@ -1906,7 +1906,12 @@ function billTabMaterial(material) {
     const lineTitle = [describeLineTerms(terms), orders.length ? `Your buy orders: ${orderPrices(orders)}` : '']
         .filter(Boolean)
         .join('\n');
-    return { ...material, orderedUnits: units, lineTitle, ...(terms ? { unitPrice: terms.price } : {}) };
+    return {
+        ...material,
+        orderedUnits: units,
+        lineTitle,
+        ...(terms ? { unitPrice: terms.price, maxUnitPrice: terms.maxPrice } : {}),
+    };
 }
 
 /** Units of a tab's line that are short and on no buy order of the player's */

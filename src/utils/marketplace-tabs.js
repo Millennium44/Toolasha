@@ -236,6 +236,9 @@ export function missingCostSuffix(material) {
             marketQuote: true,
         });
         if (!(info?.price > 0)) return '';
+        // A line with only a maximum never costs more than that
+        const capped = material.maxUnitPrice > 0 && material.maxUnitPrice < info.price;
+        if (capped) return ` · ${formatKMB(material.maxUnitPrice * missing)}`;
         return ` · ${info.estimated ? '~' : ''}${formatKMB(info.price * missing)}`;
     } catch (error) {
         console.error('[MarketplaceTabs] Could not price a missing line:', error);
