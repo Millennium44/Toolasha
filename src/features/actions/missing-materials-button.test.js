@@ -416,6 +416,8 @@ describe('enhancement missing-material reservation handoff', () => {
         expect(document.querySelector('#mwi-missing-mats-button')).not.toBeNull();
 
         missingMaterials.cleanup();
+        // market-values follows its own setting for as long as the script is loaded, not this feature
+        delete state.settingListeners.market_priceChecks;
         expect(state.settingListeners).toEqual({});
     });
 
@@ -500,8 +502,12 @@ describe('enhancement missing-material reservation handoff', () => {
                 expect(ledger.claims.missingMats).toEqual({ '/items/protection_scroll|0': 1 });
             }
             expect(ledger.listeners.size).toBe(1);
-            expect(state.dataListeners.filter((listener) => listener.event !== 'character_switching')).toEqual(
+            const billEvents = ['character_switching', 'market_listings_updated'];
+            expect(state.dataListeners.filter((listener) => !billEvents.includes(listener.event))).toEqual(
                 ordinaryListeners
+            );
+            expect(state.dataListeners.filter((listener) => listener.event === 'market_listings_updated')).toHaveLength(
+                1
             );
             expect(state.dataListeners.filter((listener) => listener.event === 'character_switching')).toHaveLength(1);
         }
@@ -2562,8 +2568,12 @@ describe('Mirror owned inputs remain required while shopping', () => {
         expect(tabs()[0].getAttribute('data-missing-quantity')).toBe('0');
         expect(openBillOwner()).toBe('craft:other');
         expect(ledger.listeners.size).toBe(0);
-        expect(state.dataListeners.map((listener) => listener.event)).toEqual(['character_switching']);
+        expect(state.dataListeners.map((listener) => listener.event)).toEqual([
+            'market_listings_updated',
+            'character_switching',
+        ]);
         document.querySelector('[data-mwi-clear-all-tab]').click();
+        expect(state.dataListeners).toEqual([]);
         expect(ledger.claims['craft:other']).toEqual({ [MIRROR + '|0']: 1 });
     });
 
