@@ -239,10 +239,11 @@ const pick = (selector, value) => {
 const text = () => state.panel.panel.textContent;
 const flush = async () => {
     for (let i = 0; i < 4; i++) await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(1);
 };
 
 beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     resetSpriteSheetCache?.();
     document.body.innerHTML = '';
     state.rows = [
@@ -280,6 +281,7 @@ beforeEach(() => {
 
 afterEach(() => {
     board.disable();
+    vi.useRealTimers();
 });
 
 function openBoard() {
@@ -947,7 +949,7 @@ describe('cost limits', () => {
                 board.disable();
                 state.volume['/items/sword'] = { known: true, unitsPerDay: 1e12 };
                 await ladder(filters, { base: base(profitPerHour) });
-                await new Promise((resolve) => setTimeout(resolve, 600));
+                await vi.advanceTimersByTimeAsync(600);
             };
             // Better than the ticked level that fits, worse than the one that does not
             await measured({ maxCost: '100m' }, 5000);
@@ -1365,7 +1367,7 @@ describe('the keyboard on a Marketplace button', () => {
         const before = button();
         before.focus();
         land({ known: true, unitsPerDay: 40 });
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await vi.advanceTimersByTimeAsync(350);
         expect(button()).not.toBe(before);
         expect(document.activeElement).toBe(button());
     });
@@ -1593,7 +1595,7 @@ describe('rows past the ones whose volume is looked up', () => {
         openRow('gear_40');
         await flush();
         // Landed volumes are drawn together, a quarter of a second after the last time
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await vi.advanceTimersByTimeAsync(300);
         expect(state.volumeCalls.slice(80).sort()).toEqual(['/items/gear_40:0', '/items/gear_40:5']);
         expect(figure('gear_40', 'hour').textContent).toBe('5.2K*');
     });
@@ -1607,16 +1609,16 @@ describe('volumes landing one by one', () => {
         try {
             for (let i = 0; i < 60; i++) {
                 await board.requestVolume(`/items/late_${i}`, 5);
-                await new Promise((resolve) => setTimeout(resolve, 0));
+                await vi.advanceTimersByTimeAsync(1);
             }
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await vi.advanceTimersByTimeAsync(300);
             expect(drawn.mock.calls.length).toBeGreaterThan(0);
             expect(drawn.mock.calls.length).toBeLessThan(10);
             // One still waiting when the window goes is dropped with it
             drawn.mockClear();
             board.scheduleRedraw();
             board.disable();
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await vi.advanceTimersByTimeAsync(300);
             expect(drawn).not.toHaveBeenCalled();
         } finally {
             drawn.mockRestore();
@@ -1866,7 +1868,7 @@ describe('profit per hour held to what the market trades', () => {
         // None of the first 40 sells
         for (let i = 0; i < 40; i++) state.volume[`/items/gear_${i}`] = { unitsPerDay: 0, known: true };
         await opened();
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        await vi.advanceTimersByTimeAsync(700);
         expect(names()[0]).toBe('gear_40');
         expect(new Set(state.volumeCalls).size).toBe(state.volumeCalls.length);
         expect(state.volumeCalls).toContain('/items/gear_59:5');
