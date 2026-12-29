@@ -446,6 +446,48 @@ describe('the marketplace return tab', () => {
         expect(back()).toBeNull();
     });
 
+    test('returns to the same row when the rows grow taller after the window is back', async () => {
+        const watched = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(changed) {
+                    watched.push(changed);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        state.rows = [row('sword'), row('robe'), row('bow')];
+        await opened();
+        strip();
+        // happy-dom does no layout: rows of one height, one under the other, moved by the body's scroll
+        let height = 100;
+        const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (!this.hasAttribute('data-ce-row')) return { top: 0, bottom: 400, width: 400 };
+            const index = [...document.querySelectorAll('[data-ce-row]')].indexOf(this);
+            const top = index * height - body().scrollTop;
+            return { top, bottom: top + height, width: 400 };
+        });
+        body().scrollTop = 130;
+        market();
+        await vi.waitFor(() => expect(back()).not.toBeNull());
+        body().scrollTop = 0;
+        back().click();
+        expect(body().scrollTop).toBe(130);
+        // The saved size arrives and the narrower rows are taller: still 30px into the second row
+        height = 150;
+        watched.at(-1)();
+        expect(body().scrollTop).toBe(180);
+        // The player scrolls: it lets go
+        body().dispatchEvent(new Event('touchstart', { bubbles: true }));
+        body().scrollTop = 20;
+        watched.at(-1)();
+        expect(body().scrollTop).toBe(20);
+        boxes.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
     test('a pinned window folds, and the tab unfolds it', async () => {
         state.stored.craftEnhance_pinned_c1 = true;
         state.hidden = 0;

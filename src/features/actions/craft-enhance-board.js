@@ -123,6 +123,8 @@ const VIEWS = [
 const MAX_ROWS = 100;
 /** The least time between two redraws for progress or landed volumes, in ms */
 const REDRAW_MS = 250;
+/** How long nothing may be drawn before a held scroll place is let go */
+const HOLD_SETTLE_MS = 2000;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
 /** Why a closed row past them has no volume, and what that means for its hourly figure */
@@ -289,6 +291,8 @@ class CraftEnhanceBoard {
         this.showHidden = false;
         this.showFilters = false;
         this.redrawTimer = null;
+        /** The place being held after a return from the Marketplace, until the player touches the window */
+        this.hold = null;
         this.lastScheduled = -Infinity;
         /** Ticked levels and hidden items */
         this.prefs = createCraftEnhancePrefs({
@@ -402,6 +406,7 @@ class CraftEnhanceBoard {
         try {
             this.generation++;
             clearTimeout(this.redrawTimer);
+            this.hold?.end();
             unregisterCommand(COMMAND_NAME);
             unregisterCommand(DECOMPOSE_COMMAND_NAME);
             this.decompose.clear();
@@ -783,6 +788,8 @@ class CraftEnhanceBoard {
         const root = windowBody();
         root.append(this.drawTabs(), this.drawControls(), this.drawFilters(), this.drawStatus(), this.drawTable());
         body.appendChild(root);
+        // After the render has put its own scroll place back
+        if (this.hold) queueMicrotask(() => this.hold?.apply());
     }
 
     /** Start the ranking the first table is missing, or the one that replaces a stale one */
@@ -865,6 +872,7 @@ class CraftEnhanceBoard {
             const error = root.querySelector('[data-ce-cost-error]');
             if (error) error.textContent = this.costLimits().error;
         }
+        this.hold?.apply();
     }
 
     /** @returns {HTMLElement} What the window is doing, and how its table reads */
@@ -1762,6 +1770,7 @@ class CraftEnhanceBoard {
             descending: this.descending,
             opened: new Set(this.opened),
             scrollTop: this.body?.scrollTop ?? 0,
+            anchor: this.topRow(),
         };
         if (!navigateToMarketplace(row.itemHrid, level)) {
             showToast(`Couldn't open ${row.itemName} +${level} on the Marketplace`, { kind: 'warn' });
@@ -1779,7 +1788,8 @@ class CraftEnhanceBoard {
 
     /**
      * The return tab was pressed: the window as it was left.
-     * @param {{view: string, sort: string, descending: boolean, opened: Set<string>, scrollTop: number}} place
+     * @param {{view: string, sort: string, descending: boolean, opened: Set<string>, scrollTop: number,
+     *   anchor: {id: string, offset: number}|null}} place
      */
     returnFromMarketplace(place) {
         this.returnTab?.clear();
@@ -1792,6 +1802,79 @@ class CraftEnhanceBoard {
         this.panel?.expand();
         this.panel?.render();
         if (this.body) this.body.scrollTop = place.scrollTop;
+        this.holdPlace(place);
+    }
+
+    /**
+     * The row at the top of the view, and how far into it the view begins. A scroll distance alone is lost when rows
+     * change height or order.
+     * @returns {{id: string, offset: number}|null} Null at the very top, or with no row in view
+     */
+    topRow() {
+        if (!(this.body?.scrollTop > 0)) return null;
+        const top = this.body.getBoundingClientRect().top;
+        for (const row of this.body.querySelectorAll('[data-ce-row]')) {
+            const box = row.getBoundingClientRect();
+            if (box.bottom > top) return { id: row.getAttribute('data-ce-row'), offset: top - box.top };
+        }
+        return null;
+    }
+
+    /**
+     * Keep the left place on screen while the window settles: a reopened window draws at its opening width before its
+     * saved size is read (on a phone the rows then grow taller), and new prices can cost every row again. Lets go on
+     * the first touch, wheel or key in the window, or once nothing more is being drawn.
+     * @param {{scrollTop: number, anchor: {id: string, offset: number}|null}} place
+     */
+    holdPlace({ scrollTop, anchor }) {
+        this.hold?.end();
+        const body = this.body;
+        const shell = this.panel?.panel;
+        if (!body || !shell || !(scrollTop > 0)) return;
+        const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+        const busy = () =>
+            this.computing || this.decompose.computing || this.volumePending.size > 0 || this.redrawTimer !== null;
+        let settle = null;
+        let sizes = null;
+        let watched = null;
+        const anchoring = body.style.overflowAnchor;
+        const hold = {
+            apply: () => {
+                if (!body.isConnected) return hold.end();
+                const row =
+                    anchor &&
+                    [...body.querySelectorAll('[data-ce-row]')].find(
+                        (entry) => entry.getAttribute('data-ce-row') === anchor.id
+                    );
+                if (row) {
+                    body.scrollTop +=
+                        row.getBoundingClientRect().top - body.getBoundingClientRect().top + anchor.offset;
+                } else if (!anchor || !busy()) {
+                    body.scrollTop = scrollTop;
+                }
+                // A full redraw brings a new root to watch. Only then: each observe() reports once by itself
+                if (sizes && body.firstElementChild && body.firstElementChild !== watched) {
+                    sizes.disconnect();
+                    watched = body.firstElementChild;
+                    sizes.observe(watched);
+                }
+                clearTimeout(settle);
+                settle = setTimeout(() => (busy() ? hold.apply() : hold.end()), HOLD_SETTLE_MS);
+            },
+            end: () => {
+                clearTimeout(settle);
+                sizes?.disconnect();
+                for (const type of inputs) shell.removeEventListener(type, hold.end, true);
+                body.style.overflowAnchor = anchoring;
+                if (this.hold === hold) this.hold = null;
+            },
+        };
+        this.hold = hold;
+        // The browser's own anchoring would move the view a second time
+        body.style.overflowAnchor = 'none';
+        for (const type of inputs) shell.addEventListener(type, hold.end, { capture: true, passive: true });
+        if (typeof ResizeObserver === 'function') sizes = new ResizeObserver(() => this.hold?.apply());
+        hold.apply();
     }
 
     /**
