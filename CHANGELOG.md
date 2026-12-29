@@ -151,6 +151,10 @@ The left profit figure now assumes you list what you sell and buy with your own 
 
 View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
 
+### Loot log profit counts food, keys and teas
+
+Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
