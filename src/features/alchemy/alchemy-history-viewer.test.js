@@ -26,6 +26,10 @@ vi.mock('../../core/storage.js', () => ({
             const k = `${store}:${key}`;
             return mocks.store.has(k) ? mocks.store.get(k) : fallback;
         },
+        tryGet: async (key, store) => {
+            const k = `${store}:${key}`;
+            return mocks.store.has(k) ? { found: true, value: mocks.store.get(k) } : { found: false, value: null };
+        },
         set: async (key, value, store) => {
             mocks.store.set(`${store}:${key}`, value);
             return true;
@@ -295,7 +299,8 @@ describe('Alchemy History tab', () => {
         initializeAll();
         historyTab().click();
 
-        await vi.waitFor(() => expect(alchemyHistoryViewer.isOpen()).toBe(true));
+        await vi.waitFor(() => expect(alchemyHistoryViewer.activeType).toBe('transmute'));
+        expect(alchemyHistoryViewer.isOpen()).toBe(true);
         expect(title()).toBe('Transmute History');
     });
 });

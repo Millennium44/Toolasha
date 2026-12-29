@@ -21,6 +21,8 @@
 # (6 of 6 loads, and some then miss the login data), while the 11 MB one started in time on 6 of 6 (2026-12-24).
 # READABLE=1 builds the readable one, for stepping through code.
 set -euo pipefail
+# Give way to a game on this machine (yield-to-game.sh)
+if [ -f "$(dirname "$0")/yield-to-game.sh" ]; then . "$(dirname "$0")/yield-to-game.sh"; fi
 
 replace=''
 [ "${1:-}" != --replace ] || { replace=--force; shift; }
