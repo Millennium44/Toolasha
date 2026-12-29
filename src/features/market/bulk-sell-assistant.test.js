@@ -2017,12 +2017,27 @@ describe('confirming from the strip', () => {
             });
             afterEach(() => bulkSell.removeHoldProvider('caller'));
             const nativeButton = (modal) => bulkSell._findModalConfirmButton(modal);
+            const form = (more) => openModal({ qty: 18, price: 796000, ...more });
+            const enter = (modal, more) => {
+                const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+                Object.assign(event, more);
+                modal.querySelector('[class*="quantityInputs"] input').dispatchEvent(event);
+                return event;
+            };
+            /** The player's own typing, which the browser marks as trusted */
+            const type = (modal, qty) => {
+                const input = modal.querySelector('[class*="quantityInputs"] input');
+                input.value = String(qty);
+                const event = new Event('input', { bubbles: true });
+                Object.defineProperty(event, 'isTrusted', { get: () => true });
+                input.dispatchEvent(event);
+            };
 
             test.each([
                 ['the strip', () => pressMain()],
                 ['the game button', (modal) => nativeButton(modal).click()],
             ])('by %s: told what the form holds, before the game is pressed', (_route, press) => {
-                const modal = openModal({ qty: 18 });
+                const modal = form();
                 runAtStep0();
                 press(modal);
                 expect(gameClicks).toBe(1);
@@ -2031,7 +2046,7 @@ describe('confirming from the strip', () => {
                         itemHrid: '/items/cheese',
                         enhancementLevel: 0,
                         units: 18,
-                        price: null,
+                        price: 796000,
                         side: 'sellNow',
                         replaces: [],
                         gameClicks: 0,
@@ -2045,12 +2060,97 @@ describe('confirming from the strip', () => {
                 ['the game button', (modal) => nativeButton(modal).click()],
             ])('by %s: a caller that fails stops the post', (_route, press) => {
                 fail = true;
-                const modal = openModal({ qty: 18 });
+                const modal = form();
                 runAtStep0();
                 press(modal);
                 expect(gameClicks).toBe(0);
                 expect(bulkSell.confirmNote).toContain('could not be told');
                 expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test('Enter in the form is a press of the post button: announced, then marked as sent', () => {
+                const modal = form();
+                runAtStep0();
+                expect(enter(modal).defaultPrevented).toBe(false);
+                expect(told).toEqual([expect.objectContaining({ units: 18, price: 796000 })]);
+                expect(bulkSell._confirmSent()).toBe(true);
+            });
+
+            test('the Enter that commits a price written by script announces nothing', () => {
+                const modal = form();
+                runAtStep0();
+                enter(modal, { mwiPriceCommit: true });
+                expect(told).toEqual([]);
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test('Enter is refused as the button is', () => {
+                fail = true;
+                const modal = form();
+                runAtStep0();
+                expect(enter(modal).defaultPrevented).toBe(true);
+                expect(bulkSell.confirmNote).toContain('could not be told');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test.each([
+                ['shows it short', { price: '12.5M', pricePrewoken: false }],
+                ['shows none', { price: null }],
+            ])('a form that %s is not posted until the price is exact', (_name, more) => {
+                const modal = form(more);
+                runAtStep0();
+                nativeButton(modal).click();
+                enter(modal);
+                expect(gameClicks).toBe(0);
+                expect(told).toEqual([]);
+                expect(bulkSell.confirmNote).toBe('press the price, then Confirm');
+            });
+
+            test.each([
+                ['the game button', (modal) => nativeButton(modal).click()],
+                ['Enter', (modal) => enter(modal)],
+            ])('by %s: a quantity the step filled in that now takes held copies is not posted', (_route, press) => {
+                const modal = form();
+                runAtStep0();
+                // A pull brought more bought copies while the form stood open
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 10 }], { onPost: () => {} });
+                press(modal);
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('takes held copies');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test('a quantity the player typed may take held copies, and is not announced', () => {
+                const modal = form();
+                runAtStep0();
+                type(modal, 23);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([]);
+            });
+
+            test('a quantity other than the one typed is not let through', () => {
+                const modal = form();
+                runAtStep0();
+                type(modal, 20);
+                modal.querySelector('[class*="quantityInputs"] input').value = '23';
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+            });
+
+            test('a refusal shows the reason the caller gives', () => {
+                const reason = 'sell more than 5 at once, or press Skip: 5 copies are held';
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 5 }], {
+                    onPost: () => {
+                        throw Object.assign(new Error(reason), { holdReason: reason });
+                    },
+                });
+                form();
+                runAtStep0();
+                pressMain();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toBe(reason);
+                expect(statusText()).toContain(reason);
             });
 
             test('a listing is announced with the price its form holds', () => {
@@ -2061,15 +2161,16 @@ describe('confirming from the strip', () => {
                 expect(told).toEqual([expect.objectContaining({ price: 796000, side: 'list', units: 18 })]);
             });
 
-            test('a form taking held copies with it is not announced as a spare post', () => {
-                const modal = openModal({ qty: 23 });
+            test('a form filled with held copies, not by the player, is not posted', () => {
+                const modal = form({ qty: 23 });
                 runAtStep0();
                 nativeButton(modal).click();
                 expect(told).toEqual([]);
+                expect(gameClicks).toBe(0);
             });
 
             test('by the game button, with the item held whole since the step opened: nothing is posted', () => {
-                const modal = openModal({ qty: 18 });
+                const modal = form();
                 runAtStep0();
                 bulkSell.addHoldProvider('caller', () => ['/items/cheese']);
                 nativeButton(modal).click();
@@ -2085,7 +2186,7 @@ describe('confirming from the strip', () => {
                 ],
                 ['never shown by the game', () => vi.advanceTimersByTime(60_000)],
             ])('a post %s is taken back', (_name, answer) => {
-                const modal = openModal({ qty: 18 });
+                const modal = form();
                 runAtStep0();
                 waitOutHold();
                 confirmBtn().click();
@@ -2107,7 +2208,7 @@ describe('confirming from the strip', () => {
             });
 
             test('a press that did not go through is taken back', () => {
-                const modal = openModal({ qty: 18 });
+                const modal = form();
                 runAtStep0();
                 const press = nativeButton(modal);
                 waitOutHold();

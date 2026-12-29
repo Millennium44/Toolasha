@@ -635,6 +635,8 @@ class BulkSellAssistant {
          * the reason has to live in here.
          */
         this.holdProviders = new Map();
+        /** The sell form and the quantity the player last typed into it, or null */
+        this._typedQuantity = null;
         /** name -> the `onPost` of a provider that asked to be told of posts */
         this.postListeners = new Map();
         /** Takes back what was last announced; null when nothing can be */
@@ -955,8 +957,10 @@ class BulkSellAssistant {
      *   `{ itemHrid, enhancementLevel, units, price, side, replaces }` for a sell order about to be posted from the
      *   copies this caller does not hold: `price` is what the form holds (null when it cannot be read exactly),
      *   `side` is 'list' or 'sellNow', `replaces` the ids of canceled listings whose units may be among these. Only
-     *   for an item it holds by number. If it throws, nothing is posted. It may return a function, called when the
-     *   post is known not to have gone through. It is not called back for a post nothing is known about
+     *   for an item it holds by number. If it throws, nothing is posted; an error with a `holdReason` string is a
+     *   refusal, and that text is shown to the player. It may return a function, called when the post is known not
+     *   to have gone through. It is not called back for a post nothing is known about. A post is made only with the
+     *   exact price, and takes held copies only with a quantity the player typed
      * @returns {Function} Removes the provider
      */
     addHoldProvider(name, provide, { onPost } = {}) {
@@ -4240,8 +4244,8 @@ class BulkSellAssistant {
 
     /**
      * Tell the callers holding this item by number of the post about to be made. Nothing is posted of an item one
-     * holds whole. A form selling more than the callers leave free takes held copies with it, and is not announced
-     * as a post of spare ones.
+     * holds whole. A form selling more than the callers leave free takes held copies with it: it goes unannounced
+     * where the player typed that quantity, and is refused where the step or the game filled it.
      * @param {HTMLElement|null} modal - The open sell form
      * @returns {string|null} Why nothing may be posted
      */
@@ -4258,13 +4262,19 @@ class BulkSellAssistant {
         if (!listeners.length) return null;
         const units = this._modalQuantity(modal);
         if (units === null) return 'the modal quantity cannot be read';
-        if (units > this._rawLiveCount() - kept) return null;
+        if (units > this._rawLiveCount() - kept) {
+            const typed = this._typedQuantity;
+            if (typed?.modal === modal && typed.units === units) return null;
+            return 'this form takes held copies, so nothing was posted; press Confirm, or type the quantity';
+        }
         const shown = shownFormPrice(modal);
+        // A caller tells the order by its price, so a post it cannot be told of exactly is not made
+        if (!(shown > 0) || priceIsAbbreviated(modal)) return 'press the price, then Confirm';
         const post = {
             itemHrid: this.current.itemHrid,
             enhancementLevel: this.current.enhancementLevel || 0,
             units,
-            price: shown > 0 && !priceIsAbbreviated(modal) ? shown : null,
+            price: shown,
             side: this.decision?.insta ? 'sellNow' : 'list',
             replaces: this._canceledHere().map((entry) => entry.id),
         };
@@ -4283,8 +4293,9 @@ class BulkSellAssistant {
                 const undo = onPost({ ...post, replaces: [...post.replaces] });
                 if (typeof undo === 'function') taken.push([name, undo]);
             } catch (error) {
-                console.error(`[BulkSellAssistant] "${name}" could not be told of a post; not posting:`, error);
                 retract();
+                if (typeof error?.holdReason === 'string' && error.holdReason) return error.holdReason.slice(0, 200);
+                console.error(`[BulkSellAssistant] "${name}" could not be told of a post; not posting:`, error);
                 return 'a caller could not be told about this post, so nothing was posted';
             }
         }
@@ -6040,8 +6051,8 @@ class BulkSellAssistant {
     }
 
     /**
-     * Watch, without touching it, for the player's own click on the sell modal's confirm button. That click
-     * is this step's sale just as the strip's Confirm is, so the step counts as sent (Retry, the Confirm
+     * Watch, without touching it, for the player's own press of the sell modal's confirm button, by click or by
+     * Enter inside the form. That press is this step's sale just as the strip's Confirm is, so the step counts as sent (Retry, the Confirm
      * button and the status line all read that mark) and the server-refusal watch starts. The listener
      * only marks: it never prevents or stops the click, and the game's handler runs as ever. Live from the
      * modal being offered until it closes, the step moves on, or `_clearTransient` ends the run.
@@ -6053,14 +6064,12 @@ class BulkSellAssistant {
      */
     _watchNativeConfirm() {
         this._stopWatchingNativeConfirm();
-        const onClick = (event) => {
+        const formOf = (event) => event.target?.closest?.('[class*="Modal_modalContainer"]');
+        const submit = (event, modal, button) => {
             if (this.state !== 'awaiting_confirm' || !this.current || this.decision?.vendor) return;
             // Our own press marks the step before it clicks, and a second click changes nothing
             if (this._confirmSent()) return;
-            const modal = event.target?.closest?.('[class*="Modal_modalContainer"]');
-            if (!modal) return;
-            const pressed = event.target.closest('button');
-            if (!pressed || pressed !== this._findModalConfirmButton(modal) || isButtonDisabled(pressed)) return;
+            if (!button || button !== this._findModalConfirmButton(modal) || isButtonDisabled(button)) return;
             if (this._modalIdentityProblem(modal)) return;
             const quantity = this._modalQuantity(modal);
             if (quantity !== null && quantity <= 0) return;
@@ -6079,8 +6088,32 @@ class BulkSellAssistant {
             this._rearmCloseWatch();
             this._render();
         };
-        document.addEventListener('click', onClick, true);
-        this._nativeConfirmStop = () => document.removeEventListener('click', onClick, true);
+        const onClick = (event) => {
+            const modal = formOf(event);
+            if (modal) submit(event, modal, event.target.closest('button'));
+        };
+        // Enter inside the form submits it just as the button does. On a button it becomes that button's click,
+        // and the Enter that commits a price written by script is not the player's
+        const onKey = (event) => {
+            if (event.key !== 'Enter' || event.mwiPriceCommit || event.target?.closest?.('button')) return;
+            const modal = formOf(event);
+            if (modal) submit(event, modal, this._findModalConfirmButton(modal));
+        };
+        // Only the player's own typing is trusted: the quantities written by script are not
+        const onInput = (event) => {
+            const modal = event.isTrusted && formOf(event);
+            if (!modal || event.target !== marketplaceShortcuts.findQuantityInput(modal)) return;
+            this._typedQuantity = { modal, units: this._modalQuantity(modal) };
+        };
+        const listeners = [
+            ['click', onClick],
+            ['keydown', onKey],
+            ['input', onInput],
+        ];
+        for (const [type, listener] of listeners) document.addEventListener(type, listener, true);
+        this._nativeConfirmStop = () => {
+            for (const [type, listener] of listeners) document.removeEventListener(type, listener, true);
+        };
     }
 
     _stopWatchingNativeConfirm() {
