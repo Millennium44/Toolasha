@@ -75,6 +75,7 @@ import {
     gameNumberSeparators,
     parseGameNumber,
     parseShorthandAmount,
+    parseItemCount,
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
@@ -536,6 +537,18 @@ const PRESS_MAX_LAG_MS = 100;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
 
 /**
+ * A price as the strip says it: shortened only when the short form is the exact figure, so a step of one price is
+ * never rounded out of sight.
+ * @param {number} price
+ * @returns {string}
+ */
+function stripPrice(price) {
+    const whole = Math.round(price);
+    const short = formatKMB(whole);
+    return Math.round(parseItemCount(short, NaN)) === whole ? short : formatWithSeparator(whole);
+}
+
+/**
  * A fragment of the status line as a sentence: first letter up, a full stop on the end.
  * @param {string} text - A fragment such as a reason or a refusal
  * @returns {string} The sentence, or '' for an empty fragment
@@ -667,6 +680,8 @@ class BulkSellAssistant {
         this._clearNote = '';
         /** The choice the step's decision was made under */
         this._decidedFor = null;
+        /** The price the listing form holds, where it differs from the decision it was read for */
+        this._formPrice = null;
         this._decidedFor = null;
         this._unwatchChoices = null;
     }
@@ -1689,10 +1704,11 @@ class BulkSellAssistant {
         if (this.state === 'awaiting_confirm') {
             const d = this.decision;
             const verb = d?.vendor ? 'Vendor-sell' : d?.insta ? 'Insta-sell' : 'List';
-            const shown = d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0;
+            const listed = !d?.insta && !d?.vendor ? this._heldPrice() : null;
+            const shown = listed ?? (d?.insta && d.avgPrice ? d.avgPrice : d?.price || 0);
             const action = d?.blocked
                 ? `${name}: ${d.blocked}`
-                : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${d?.insta ? '~' : ''}${formatKMB(shown)}`;
+                : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${d?.insta ? '~' : ''}${stripPrice(shown)}`;
             // A warning the refusal already carries is not said twice
             const warning = d?.warning && !this.confirmNote.includes(d.warning) ? d.warning : '';
             const hint = this._confirmSent()
@@ -2846,7 +2862,30 @@ class BulkSellAssistant {
             if (this._listingPriceIsOurs(modal) && !this._formShowsPrice(modal)) {
                 this._writeListingPrice(modal);
             }
+            this._noteHeldPrice(modal);
         }, 300);
+    }
+
+    /**
+     * Keep the strip on the price the listing form really holds, where that is not one this step writes: the game's
+     * own fill, price auto-fill and the player can each leave another.
+     * @param {HTMLElement} modal - The open sell modal
+     */
+    _noteHeldPrice(modal) {
+        const decision = this.decision;
+        if (this.state !== 'awaiting_confirm' || !decision || decision.insta || decision.vendor) return;
+        if (this._listingPriceIsOurs(modal) || this._modalIdentityProblem(modal)) return;
+        const held = shownFormPrice(modal);
+        if (!(held > 0)) return;
+        const price = formShows(modal, decision.price) ? null : held;
+        if (price === this._heldPrice()) return;
+        this._formPrice = { decision, price };
+        this._render();
+    }
+
+    /** @returns {number|null} The form's own price for the decision in hand, when it is not the decided one */
+    _heldPrice() {
+        return this._formPrice && this._formPrice.decision === this.decision ? this._formPrice.price : null;
     }
 
     _stopHoldingListingPrice() {
@@ -4146,8 +4185,14 @@ class BulkSellAssistant {
         // so an unclamped ask overstates what waiting earns and can wrongly
         // choose listing. The bid stays raw on purpose — insta fills against
         // the real resting bid, wherever it happens to sit.
-        const askRaw = asks[0]?.price ?? null;
-        const askPrice = past?.price ?? clampToBand(askRaw, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
+        // What a listing's form is to hold: the lowest offer, stepped under it when the player's own listings are
+        // (never onto the best buy offer), and held to the tradable range. The rules, the vendor and the strip all go
+        // by this one figure
+        const followed = past ? past.price : (this._followedPrice(book) ?? asks[0]?.price ?? null);
+        let askPrice = past?.price ?? clampToBand(followed, this.current.itemHrid, this.current.enhancementLevel) ?? 0;
+        if (past && askPrice < past.beside?.price && askPrice <= (book.bids?.[0]?.price ?? 0)) {
+            askPrice = past.beside.price;
+        }
         const bidPrice = bids[0]?.price ?? 0;
         // A listing follows an ask however high, but what waiting is worth is judged at a price someone may pay:
         // one ask at a hundred times the price would make every stack look worth listing
@@ -4234,13 +4279,8 @@ class BulkSellAssistant {
         }
         const listWarning = past?.warning ?? usualWarning;
         let price = askPrice || bidPrice || 0;
-        let blocked = null;
         // While the ranges are off a listing decision is the exact price the form is to show
-        if (usual) {
-            if (!past) price = this._followedPrice(book) || price;
-            else if (price < past.beside?.price && price <= (book.bids?.[0]?.price ?? 0)) price = past.beside.price;
-            blocked = this._listingBlock(book, price);
-        }
+        let blocked = usual ? this._listingBlock(book, price) : null;
         // A chosen listing never goes in below what the vendor pays, whether or not the vendor can be sold to here
         if (choiceRoute === 'list' && !overridden && !blocked && price > 0) {
             const vendor = this._vendorPays();

@@ -13,6 +13,7 @@ import { styleGameButton } from '../../utils/game-look.js';
 import {
     followedSellPrice,
     listingPastLowAsk,
+    nextPriceDown,
     ordersAreOwn,
     sellStepsDown,
     usualPriceBounds,
@@ -124,6 +125,16 @@ function bestOrderIsOwn(modal, isSell) {
     const book = formBook(modal)?.book;
     const rows = (isSell ? book?.asks : book?.bids) || [];
     return ordersAreOwn(rows, rows[0]?.price, isSell);
+}
+
+/**
+ * Whether one price under the lowest offer is on or under the best buy offer, where a listing sells straight into it.
+ * Bulk Sell's listings stay at the lowest offer there, as its strip says.
+ * @param {{level: number, book: Object}} form - From `formBook`, with a sell offer
+ * @returns {boolean}
+ */
+function stepsOntoBid({ level, book }) {
+    return nextPriceDown(book.asks[0].price, level) <= (book.bids?.[0]?.price ?? 0);
 }
 
 /**
@@ -500,7 +511,9 @@ class AutoFillPrice {
             // If 'match', do nothing (use best buy price as-is)
         } else if (isSellOrder) {
             // Set to match, or the lowest offer is the player's own: the best sell price stays as-is
-            if (sellStepsDown(formBook(modal)?.book, listingAutoFillStrategy('sell') === 'undercut')) {
+            const form = formBook(modal);
+            const undercut = listingAutoFillStrategy('sell') === 'undercut';
+            if (sellStepsDown(form?.book, undercut) && !(modal.dataset.mwiBulkSell && stepsOntoBid(form))) {
                 controls.dec?.click();
             }
         }

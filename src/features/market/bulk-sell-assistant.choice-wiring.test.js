@@ -191,7 +191,6 @@ vi.mock('./marketplace-shortcuts.js', () => {
 
 const { default: bulkSell } = await import('./bulk-sell-assistant.js');
 const { default: sellChoices, mergeSellChoiceRecords, MAX_DELETIONS } = await import('./bulk-sell-choices.js');
-const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 
 world.current = () => bulkSell.current;
 world.onModal = (modal) => world.observers.get('BulkSellAssistant')?.(modal);

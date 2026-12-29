@@ -711,7 +711,7 @@ describe('the best order is your own listing', () => {
      * @param {Object} [options]
      * @param {number|null} [options.level] - The form's Enhancement Level field, null for none
      */
-    const openForm = (side, { level = null } = {}) => {
+    const openForm = (side, { level = null, mark = () => {} } = {}) => {
         const { modal, clicks } = orderModalWithPriceRow({
             header: side === 'sell' ? 'Sell Listing' : 'Buy Listing',
             price: '724',
@@ -728,6 +728,7 @@ describe('the best order is your own listing', () => {
                 <span class="MarketplacePanel_bestPrice__1qP2x">724</span></div>`
         );
 
+        mark(modal);
         autoFillPrice.handleOrderModal(modal);
         vi.advanceTimersByTime(200);
         return clicks;
@@ -864,6 +865,15 @@ describe('the best order is your own listing', () => {
         expect(autoFillPrice.isInitialized).toBe(false);
         expect(domObserverCalls.registered).toBe(registered);
         config.getSetting.mockReturnValue(true);
+    });
+
+    test.each([
+        ['does not step onto the best buy offer', 723, []],
+        ['with room above the best buy offer steps', 700, ['-']],
+    ])('a Bulk Sell listing %s', (_case, bid, pressed) => {
+        sendBook([{ asks: [row(1, 724)], bids: [row(2, bid)] }]);
+        const mark = (modal) => (modal.dataset.mwiBulkSell = '1');
+        expect(openForm('sell', { mark })).toEqual(pressed);
     });
 });
 

@@ -170,7 +170,8 @@ describe('Bulk Sell while the price ranges are off', () => {
                 []
             )
         ).decision;
-        expect(listed).toMatchObject({ insta: false, price: 3 });
+        // The offer of 3 is followed, not passed over: the strip names the form's price, one under it
+        expect(listed).toMatchObject({ insta: false, price: 2 });
         expect(listed.warning).toBeUndefined();
 
         settings.market_bulkSellMinListingValue = 1_000_000;
@@ -1041,7 +1042,9 @@ describe('Bulk Sell while the price ranges are off', () => {
                     expect(bulkSell.decision).not.toHaveProperty('blocked');
                     form.modal.querySelector('.MarketplacePanel_quantityInputs__1 input').value = '3';
                     await confirm();
-                    expect(form.price).toBe(nextPriceDown(asks[0][0]));
+                    // One price under would sit on the buy offer of a crossed book, so the form is not stepped there
+                    const crossed = bids[0]?.[0] >= nextPriceDown(asks[0][0]);
+                    expect(form.price).toBe(crossed ? asks[0][0] : nextPriceDown(asks[0][0]));
                     expect(form.sold).toEqual([[3, form.price]]);
                 });
             });
