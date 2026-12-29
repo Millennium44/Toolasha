@@ -248,6 +248,21 @@ describe('real buyers first', () => {
         expect(badge(container, 'stone').title).not.toContain('Buy offers');
     });
 
+    test('the same item in the retransmute sort, its volume known: the figure drops as well', async () => {
+        sells('planet', 36_400_000_000, { ask: 364_000_000_000, bid: null, perHour: 0.1 });
+        sells('stone', 200_000);
+        // 2.4 a day traded, a quarter of it takeable: 0.025 an hour of the 0.1 made
+        game.volumes[item('planet_out')] = 2.4;
+        game.volumes[item('planet')] = 1_000_000;
+
+        const container = await sort(['planet', 'stone'], 'alchemyRetransmutePerHour');
+
+        expect(order(container)).toEqual(['stone', 'planet']);
+        expect(badge(container, 'planet').textContent).toBe('+9.1B');
+        expect(badge(container, 'planet').style.color).toBe(GRAY);
+        expect(badge(container, 'planet').title).toContain('vol-capped');
+    });
+
     test('a thin buyer grays the tile and says what buyers pay', async () => {
         sells('thin', 900_000, { ask: 1000, bid: 100 });
         const container = await sort(['thin'], 'alchemyProfit');
@@ -257,12 +272,22 @@ describe('real buyers first', () => {
 
     test('backed, then unbacked, then loss, then no figure; ties keep the grid order; ascending keeps unbacked under', async () => {
         sells('loss', -500);
+        sells('unbacked_loss', -900, { bid: 1 });
         sells('unbacked_big', 9_000_000, { bid: 10 });
         sells('unbacked_small', 1_000_000, { bid: 10 });
         sells('backed_big', 500_000);
         sells('twin_a', 400_000);
         sells('twin_b', 400_000);
-        const names = ['none', 'loss', 'unbacked_small', 'twin_a', 'unbacked_big', 'twin_b', 'backed_big'];
+        const names = [
+            'none',
+            'unbacked_loss',
+            'loss',
+            'unbacked_small',
+            'twin_a',
+            'unbacked_big',
+            'twin_b',
+            'backed_big',
+        ];
 
         const container = await sort(names, 'alchemyProfit');
         expect(order(container)).toEqual([
@@ -272,6 +297,7 @@ describe('real buyers first', () => {
             'unbacked_big',
             'unbacked_small',
             'loss',
+            'unbacked_loss',
             'none',
         ]);
         expect(badge(container, 'loss').style.color).toBe('#F44336');
@@ -283,6 +309,7 @@ describe('real buyers first', () => {
             'twin_a',
             'twin_b',
             'backed_big',
+            'unbacked_loss',
             'unbacked_small',
             'unbacked_big',
             'none',
@@ -410,18 +437,6 @@ describe('hourly figures held to what the market trades', () => {
         container = await sort(['flood']);
         expect(badge(container, 'flood').textContent).toBe('+400.0K');
     });
-
-    test.each(['profitCalc_liquidityCap', 'profitCalc_liquidityShare', 'market_pooledHistory'])(
-        'a change to %s takes the badges off',
-        async (key) => {
-            sells('steady', 200_000);
-            marketSort.initialize();
-            const container = await sort(['steady']);
-            expect(badge(container, 'steady')).not.toBeNull();
-            game.listeners[key].forEach((callback) => callback());
-            expect(badge(container, 'steady')).toBeNull();
-        }
-    );
 
     test('a catalyst the market cannot supply gives way to going without', async () => {
         sells('book', 1_000_000, {

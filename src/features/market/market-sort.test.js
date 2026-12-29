@@ -1201,6 +1201,23 @@ describe('sort cost per tile', () => {
         expect(order(container)).toEqual(baseline);
     });
 
+    test('an hourly sort yields while it lists volumes and judges its tiles', async () => {
+        const container = buildGrid(names);
+        engine.settings.market_pooledHistory = true;
+        engine.answers = Object.fromEntries(
+            names.map((name, i) => [`/items/${name}`, { transmute: priced(i, i + 1) }])
+        );
+        marketSort.sortMode = 'alchemyProfitPerHour';
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 6));
+        await marketSort.sortByProfitability();
+        clock.mockRestore();
+
+        // Pricing, listing and judging each hand the frame back
+        expect(engine.yields).toBeGreaterThan(60);
+        expect(order(container)[0]).toBe('tile_59');
+    });
+
     test('a mode change during a yield abandons that sort without drawing or caching its figures', async () => {
         const container = buildGrid(names);
         engine.answers = Object.fromEntries(names.map((name, i) => [`/items/${name}`, { transmute: priced(i, i) }]));

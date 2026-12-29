@@ -162,6 +162,17 @@ describe('a gold rate set through the settings', () => {
         expect(badge()).toBe('+5.0M');
     });
 
+    test.each([
+        ['profitCalc_liquidityCap', () => config.setSetting('profitCalc_liquidityCap', false)],
+        ['profitCalc_liquidityShare', () => config.setSettingValue('profitCalc_liquidityShare', 50)],
+        ['market_pooledHistory', () => config.setSetting('market_pooledHistory', true)],
+    ])('a change to %s takes the drawn figures off', async (key, change) => {
+        await marketSort.sortByProfitability();
+        expect(badge()).not.toBeNull();
+        change();
+        expect(badge()).toBeNull();
+    });
+
     test('does nothing once the sort is off', async () => {
         const changed = vi.spyOn(marketSort, 'handleGoldRateChange');
         marketSort.disable();

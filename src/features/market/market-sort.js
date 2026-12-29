@@ -705,7 +705,7 @@ class MarketSort {
         if (judged) {
             // One read of the market's volumes for the whole sort, then one of the buy offers
             if (mode.metric !== 'profitPerAction') {
-                await this._loadVolumes(itemsWithProfit, mode, superseded);
+                await this._loadVolumes(itemsWithProfit, mode, superseded, breathe);
                 if (superseded()) {
                     // A first sort that drew nothing is not one to reverse on the next press
                     if (!wasSorted) this.hasSorted = false;
@@ -721,17 +721,17 @@ class MarketSort {
             }
         }
 
-        // Sort items: covered profits, then profits nobody would pay for, then losses, then no figure. Ascending
-        // puts the losses first and keeps the uncovered under the covered
+        // Sort items: covered profits, then profits nobody would pay for, then losses, then no figure. Ascending, as
+        // the Best Items column sort does it, only keeps the uncovered under the covered
         const descending = this.sortDirection === 'desc';
-        const places = descending ? [0, 1, 2] : [1, 2, 0];
+        const placeOf = descending ? tierOf : (row) => Number(row.backing?.backed === false);
         itemsWithProfit.sort((a, b) => {
             // Items without profit go to the end
             if (a.profit === null && b.profit === null) return 0;
             if (a.profit === null) return 1;
             if (b.profit === null) return -1;
 
-            const tier = judged ? places[tierOf(a)] - places[tierOf(b)] : 0;
+            const tier = judged ? placeOf(a) - placeOf(b) : 0;
             return tier || (descending ? b.profit - a.profit : a.profit - b.profit);
         });
 
@@ -995,10 +995,12 @@ class MarketSort {
      * @param {Array<Object>} items - The sort's tiles
      * @param {Object} mode - The sort mode
      * @param {() => boolean} superseded
+     * @param {() => Promise<boolean>} breathe - As the sort's own slices yield
      * @returns {Promise<void>}
      */
-    async _loadVolumes(items, mode, superseded) {
-        if (!liquidityCapEnabled()) return;
+    async _loadVolumes(items, mode, superseded, breathe) {
+        // Without the price history nothing has a volume to read
+        if (!liquidityCapEnabled() || config.getSetting('market_pooledHistory') !== true) return;
         const wanted = new Map();
         try {
             for (const item of items) {
@@ -1008,6 +1010,7 @@ class MarketSort {
                     const key = `${entry.itemHrid}:${level}`;
                     if (!wanted.has(key) && volumeUnknown(entry.itemHrid, level)) wanted.set(key, entry);
                 }
+                if (await breathe()) return;
             }
         } catch (error) {
             console.error('[Market Sort] Listing the volumes to read failed:', error);
