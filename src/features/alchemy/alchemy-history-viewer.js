@@ -14,13 +14,14 @@
 import storage from '../../core/storage.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { addStyles } from '../../utils/dom.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { runInBackground } from '../../utils/background-work.js';
 import dataManager from '../../core/data-manager.js';
 
 import { findAlchemyTablist, getAlchemyTabElements } from './alchemy-tabs.js';
+import { createHistoryTab, createHistoryWindow, scrollTablist } from './history-window.js';
 
 /** Switcher order, and the order panes sit in the window. */
 export const ALCHEMY_HISTORY_TYPES = ['transmute', 'coinify', 'decompose'];
@@ -232,41 +233,15 @@ class AlchemyHistoryViewer {
                 (alchemyStrip ? getAlchemyTabElements()[0] : null);
             if (!referenceTab || referenceTab.dataset.mwiAlchemyHistoryTab) return;
 
-            const tab = referenceTab.cloneNode(true);
-            tab.setAttribute('data-mwi-alchemy-history-tab', 'true');
-            tab.classList.remove('Mui-selected');
-            tab.setAttribute('aria-selected', 'false');
-            tab.setAttribute('tabindex', '-1');
-
-            // Set label
-            const badge = tab.querySelector('.TabsComponent_badge__1Du26');
-            if (badge) {
-                // Replace first text node (the label) while keeping badge span
-                const badgeSpan = badge.querySelector('.MuiBadge-badge');
-                badge.textContent = '';
-                badge.appendChild(document.createTextNode(TAB_LABEL));
-                if (badgeSpan) badge.appendChild(badgeSpan);
-            } else {
-                tab.textContent = TAB_LABEL;
-            }
-
-            tab.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                this.openModal();
+            const tab = createHistoryTab(referenceTab, {
+                attribute: 'data-mwi-alchemy-history-tab',
+                label: TAB_LABEL,
+                onClick: () => this.openModal(),
             });
 
             tablist.appendChild(tab);
             // The game's own tablist: what it had is kept so teardown can put it back
-            if (this.tablistStyled?.el !== tablist) {
-                this.tablistStyled = {
-                    el: tablist,
-                    overflowX: tablist.style.overflowX,
-                    flexWrap: tablist.style.flexWrap,
-                };
-            }
-            tablist.style.overflowX = 'auto';
-            tablist.style.flexWrap = 'nowrap';
+            this.tablistStyled = scrollTablist(tablist, this.tablistStyled);
             this.alchemyTab = tab;
         };
 
@@ -507,65 +482,11 @@ class AlchemyHistoryViewer {
         if (this.modal) return;
         addStyles(PHONE_CSS, STYLE_ID);
 
-        this.modal = document.createElement('div');
-        this.modal.className = 'mwi-alchemy-history-modal';
-        this.modal.style.cssText = `
-            position: fixed;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
-            background: rgba(0,0,0,0.8);
-            display: none;
-            justify-content: center;
-            align-items: center;
-            z-index: 10000;
-        `;
-
-        const content = document.createElement('div');
-        content.className = 'mwi-alchemy-history-content';
-        // Width bounds leave room for the 20px padding and an 8px gutter a side. A bare
-        // min-width: 500px beat max-width: 95vw on a phone, and the overlay's
-        // align-items: center hung the dialog off both edges (left edge -75px at 390px
-        // wide), where nothing can scroll to the clipped part. Desktop still gets 500px.
-        content.style.cssText = `
-            background: ${GAME_FRAME.background};
-            border: ${GAME_FRAME.border};
-            border-radius: ${GAME_FRAME.borderRadius};
-            padding: 20px;
-            width: fit-content;
-            min-width: min(500px, calc(100% - 56px));
-            max-width: min(95vw, calc(100% - 56px));
-            max-height: 90%;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            box-shadow: ${GAME_FRAME.boxShadow};
-        `;
-
-        // Header
-        const header = document.createElement('div');
-        header.style.cssText = `
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-            flex: 0 0 auto;
-        `;
-
-        const title = document.createElement('h2');
-        title.className = 'mwi-alchemy-history-title';
-        title.style.cssText = `margin: 0; color: ${GAME_COLORS.text};`;
-
-        const closeBtn = document.createElement('button');
-        closeBtn.textContent = '✕';
-        closeBtn.style.cssText = `
-            background: none; border: none; color: #fff;
-            font-size: 24px; cursor: pointer; padding: 0;
-            width: 30px; height: 30px;
-        `;
-        closeBtn.addEventListener('click', () => this.closeModal());
-
-        header.appendChild(title);
-        header.appendChild(closeBtn);
+        const { modal, content } = createHistoryWindow({
+            prefix: 'mwi-alchemy-history',
+            onClose: () => this.closeModal(),
+        });
+        this.modal = modal;
 
         // Type switcher — hidden while only one type is registered
         const switcher = document.createElement('div');
@@ -582,18 +503,11 @@ class AlchemyHistoryViewer {
         // The only part that scrolls, so the title and its close button stay where they are
         panes.style.cssText = 'flex: 1 1 auto; min-height: 0; overflow: auto;';
 
-        content.appendChild(header);
         content.appendChild(switcher);
         content.appendChild(status);
         content.appendChild(panes);
-        this.modal.appendChild(content);
         markToolashaSurface(this.modal, 'modal');
         document.body.appendChild(this.modal);
-
-        // Close on backdrop click
-        this.modal.addEventListener('click', (e) => {
-            if (e.target === this.modal) this.closeModal();
-        });
     }
 
     /**

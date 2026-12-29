@@ -21,7 +21,7 @@ import {
     joinTitles,
 } from './alchemy-cost-record.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
-import { GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { styleGameButton } from '../../utils/game-look.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import {
     buildAlchemyBackupEnvelope,
@@ -63,6 +63,20 @@ import {
     renderPromiseTotals,
 } from './alchemy-promise-view.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
+import {
+    appendItemIcon,
+    closeFilterPopup,
+    createDateFilterPopup,
+    createDateInput,
+    createInputItemFilterPopup,
+    createPopupBase,
+    createPopupButtonRow,
+    formatLocalDateValue,
+    getItemName,
+    getItemsSpriteUrl,
+    parseLocalDate,
+    renderHistoryPagination,
+} from './history-window.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
     PROFIT_PER_HOUR_HEADER_TITLE,
@@ -1258,101 +1272,7 @@ class CoinifyHistoryViewer {
      * Render pagination controls
      */
     renderPagination() {
-        const pagination = this.modal.querySelector('.mwi-coinify-history-pagination');
-        while (pagination.firstChild) pagination.removeChild(pagination.firstChild);
-
-        const leftSide = document.createElement('div');
-        leftSide.style.cssText = 'display: flex; gap: 8px; align-items: center; color: #aaa;';
-
-        const label = document.createElement('span');
-        label.textContent = 'Rows per page:';
-
-        const rowsInput = document.createElement('input');
-        rowsInput.type = 'number';
-        rowsInput.value = this.rowsPerPage;
-        rowsInput.min = '1';
-        rowsInput.disabled = this.showAll;
-        rowsInput.style.cssText = `
-            width: 60px; padding: 4px 8px;
-            border: 1px solid #555; border-radius: 4px;
-            background: ${this.showAll ? '#333' : '#1a1a1a'};
-            color: ${this.showAll ? '#666' : '#fff'};
-        `;
-        rowsInput.addEventListener('change', (e) => {
-            this.rowsPerPage = Math.max(1, parseInt(e.target.value) || 50);
-            this.currentPage = 1;
-            this.renderTable();
-        });
-
-        const showAllLabel = document.createElement('label');
-        showAllLabel.style.cssText = 'cursor: pointer; color: #aaa; display: flex; align-items: center; gap: 4px;';
-
-        const showAllCheckbox = document.createElement('input');
-        showAllCheckbox.type = 'checkbox';
-        showAllCheckbox.checked = this.showAll;
-        showAllCheckbox.style.cursor = 'pointer';
-        showAllCheckbox.addEventListener('change', (e) => {
-            this.showAll = e.target.checked;
-            rowsInput.disabled = this.showAll;
-            rowsInput.style.background = this.showAll ? '#333' : '#1a1a1a';
-            rowsInput.style.color = this.showAll ? '#666' : '#fff';
-            this.currentPage = 1;
-            this.renderTable();
-        });
-
-        showAllLabel.appendChild(showAllCheckbox);
-        showAllLabel.appendChild(document.createTextNode('Show All'));
-
-        leftSide.appendChild(label);
-        leftSide.appendChild(rowsInput);
-        leftSide.appendChild(showAllLabel);
-
-        const rightSide = document.createElement('div');
-        rightSide.style.cssText = 'display: flex; gap: 8px; align-items: center; color: #aaa;';
-
-        if (!this.showAll) {
-            const totalPages = this.getTotalPages();
-
-            const prevBtn = document.createElement('button');
-            prevBtn.textContent = '◀';
-            prevBtn.disabled = this.currentPage === 1;
-            styleGameButton(prevBtn, 'primary', true);
-            prevBtn.style.padding = '4px 12px';
-            if (this.currentPage === 1) Object.assign(prevBtn.style, { opacity: '0.5', cursor: 'default' });
-            prevBtn.addEventListener('click', () => {
-                if (this.currentPage > 1) {
-                    this.currentPage--;
-                    this.renderTable();
-                }
-            });
-
-            const pageInfo = document.createElement('span');
-            pageInfo.textContent = `Page ${this.currentPage} of ${totalPages || 1}`;
-
-            const nextBtn = document.createElement('button');
-            nextBtn.textContent = '▶';
-            nextBtn.disabled = this.currentPage >= totalPages;
-            styleGameButton(nextBtn, 'primary', true);
-            nextBtn.style.padding = '4px 12px';
-            if (this.currentPage >= totalPages) Object.assign(nextBtn.style, { opacity: '0.5', cursor: 'default' });
-            nextBtn.addEventListener('click', () => {
-                if (this.currentPage < totalPages) {
-                    this.currentPage++;
-                    this.renderTable();
-                }
-            });
-
-            rightSide.appendChild(prevBtn);
-            rightSide.appendChild(pageInfo);
-            rightSide.appendChild(nextBtn);
-        } else {
-            const info = document.createElement('span');
-            info.textContent = `Showing all ${this.filteredSessions.length} sessions`;
-            rightSide.appendChild(info);
-        }
-
-        pagination.appendChild(leftSide);
-        pagination.appendChild(rightSide);
+        renderHistoryPagination(this, this.modal.querySelector('.mwi-coinify-history-pagination'));
     }
 
     // ─── Filter Popups ───────────────────────────────────────────────────────
@@ -1411,17 +1331,7 @@ class CoinifyHistoryViewer {
      * Close and clean up the active filter popup
      */
     closeActiveFilterPopup() {
-        this.stopPopupFollow?.();
-        this.stopPopupFollow = null;
-        if (this.activeFilterPopup) {
-            this.activeFilterPopup.remove();
-            this.activeFilterPopup = null;
-        }
-        if (this.popupCloseHandler) {
-            document.removeEventListener('click', this.popupCloseHandler);
-            this.popupCloseHandler = null;
-        }
-        this.activeFilterButton = null;
+        closeFilterPopup(this);
     }
 
     /**
@@ -1429,65 +1339,7 @@ class CoinifyHistoryViewer {
      * @returns {HTMLElement}
      */
     createDateFilterPopup() {
-        const popup = this.createPopupBase('Filter by Date');
-
-        // Compute available range
-        if (!this.cachedDateRange) {
-            const timestamps = this.sessions.map((s) => s.startTime).filter(Boolean);
-            if (timestamps.length > 0) {
-                this.cachedDateRange = {
-                    minDate: new Date(Math.min(...timestamps)),
-                    maxDate: new Date(Math.max(...timestamps)),
-                };
-            } else {
-                this.cachedDateRange = { minDate: null, maxDate: null };
-            }
-        }
-
-        const { minDate, maxDate } = this.cachedDateRange;
-
-        if (minDate && maxDate) {
-            const rangeInfo = document.createElement('div');
-            rangeInfo.style.cssText = `
-                color: #aaa; font-size: ${HISTORY_TYPE_SCALE.note}; margin-bottom: 10px;
-                padding: 6px; background: #1a1a1a; border-radius: 3px;
-            `;
-            rangeInfo.textContent = `Available: ${formatDateTime(minDate, { includeTime: false })} - ${formatDateTime(maxDate, { includeTime: false })}`;
-            popup.appendChild(rangeInfo);
-        }
-
-        const fromInput = this.createDateInput(
-            'From:',
-            this.formatLocalDateValue(this.filters.dateFrom),
-            minDate,
-            maxDate
-        );
-        const toInput = this.createDateInput('To:', this.formatLocalDateValue(this.filters.dateTo), minDate, maxDate);
-
-        popup.appendChild(fromInput.label);
-        popup.appendChild(fromInput.input);
-        popup.appendChild(toInput.label);
-        popup.appendChild(toInput.input);
-
-        const btnRow = this.createPopupButtonRow(
-            () => {
-                this.filters.dateFrom = this.parseLocalDate(fromInput.input.value);
-                this.filters.dateTo = this.parseLocalDate(toInput.input.value);
-                this.applyFilters();
-                this.renderTable();
-                this.closeActiveFilterPopup();
-            },
-            () => {
-                this.filters.dateFrom = null;
-                this.filters.dateTo = null;
-                this.applyFilters();
-                this.renderTable();
-                this.closeActiveFilterPopup();
-            }
-        );
-        popup.appendChild(btnRow);
-
-        return popup;
+        return createDateFilterPopup(this);
     }
 
     /**
@@ -1495,89 +1347,7 @@ class CoinifyHistoryViewer {
      * @returns {HTMLElement}
      */
     createInputItemFilterPopup() {
-        const popup = this.createPopupBase('Filter by Input Item');
-        popup.style.minWidth = '220px';
-
-        // Gather unique input items from all sessions
-        const itemSet = new Map();
-        this.sessions.forEach((s) => {
-            if (!itemSet.has(s.inputItemHrid)) {
-                itemSet.set(s.inputItemHrid, this.getItemName(s.inputItemHrid));
-            }
-        });
-        const allItems = Array.from(itemSet.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-
-        // Track pending selection (local to this popup)
-        const pending = new Set(this.filters.selectedInputItems);
-
-        // Search box
-        const searchInput = document.createElement('input');
-        searchInput.type = 'text';
-        searchInput.placeholder = 'Search items...';
-        searchInput.style.cssText = `
-            width: 100%; padding: 6px; margin-bottom: 8px;
-            background: #1a1a1a; border: 1px solid #555;
-            border-radius: 3px; color: #fff; box-sizing: border-box;
-        `;
-
-        const listContainer = document.createElement('div');
-        listContainer.style.cssText = 'max-height: 200px; overflow-y: auto;';
-
-        const renderList = (filterText) => {
-            while (listContainer.firstChild) listContainer.removeChild(listContainer.firstChild);
-            const term = filterText.toLowerCase();
-            const visible = term ? allItems.filter(([, name]) => name.toLowerCase().includes(term)) : allItems;
-
-            visible.forEach(([hrid, name]) => {
-                const row = document.createElement('label');
-                row.style.cssText = `
-                    display: flex; align-items: center; gap: 8px;
-                    padding: 4px 2px; cursor: pointer; color: #ddd;
-                `;
-
-                const cb = document.createElement('input');
-                cb.type = 'checkbox';
-                cb.checked = pending.has(hrid);
-                cb.style.cursor = 'pointer';
-                cb.addEventListener('change', () => {
-                    if (cb.checked) pending.add(hrid);
-                    else pending.delete(hrid);
-                });
-
-                this.appendItemIcon(row, hrid, 16);
-
-                const nameSpan = document.createElement('span');
-                nameSpan.textContent = name;
-
-                row.appendChild(cb);
-                row.appendChild(nameSpan);
-                listContainer.appendChild(row);
-            });
-        };
-
-        searchInput.addEventListener('input', () => renderList(searchInput.value));
-        renderList('');
-
-        popup.appendChild(searchInput);
-        popup.appendChild(listContainer);
-
-        const btnRow = this.createPopupButtonRow(
-            () => {
-                this.filters.selectedInputItems = Array.from(pending);
-                this.applyFilters();
-                this.renderTable();
-                this.closeActiveFilterPopup();
-            },
-            () => {
-                this.filters.selectedInputItems = [];
-                this.applyFilters();
-                this.renderTable();
-                this.closeActiveFilterPopup();
-            }
-        );
-        popup.appendChild(btnRow);
-
-        return popup;
+        return createInputItemFilterPopup(this);
     }
 
     // ─── Popup Helpers ───────────────────────────────────────────────────────
@@ -1588,19 +1358,7 @@ class CoinifyHistoryViewer {
      * @returns {HTMLElement}
      */
     createPopupBase(titleText) {
-        const popup = document.createElement('div');
-        popup.style.cssText = `
-            background: ${GAME_FRAME.background}; border: ${GAME_FRAME.border};
-            border-radius: ${GAME_FRAME.borderRadius}; padding: 12px; min-width: 200px;
-            box-shadow: ${GAME_FRAME.boxShadow};
-        `;
-
-        const title = document.createElement('div');
-        title.textContent = titleText;
-        title.style.cssText = 'color: #fff; font-weight: bold; margin-bottom: 10px;';
-        popup.appendChild(title);
-
-        return popup;
+        return createPopupBase(titleText);
     }
 
     /**
@@ -1612,21 +1370,7 @@ class CoinifyHistoryViewer {
      * @returns {{ label: HTMLElement, input: HTMLInputElement }}
      */
     createDateInput(labelText, value, minDate, maxDate) {
-        const label = document.createElement('label');
-        label.textContent = labelText;
-        label.style.cssText = `display: block; color: #aaa; margin-bottom: 4px; font-size: ${HISTORY_TYPE_SCALE.note};`;
-
-        const input = document.createElement('input');
-        input.type = 'date';
-        input.value = value;
-        if (minDate) input.min = this.formatLocalDateValue(minDate);
-        if (maxDate) input.max = this.formatLocalDateValue(maxDate);
-        input.style.cssText = `
-            width: 100%; padding: 6px; background: #1a1a1a;
-            border: 1px solid #555; border-radius: 3px; color: #fff; margin-bottom: 10px;
-        `;
-
-        return { label, input };
+        return createDateInput(labelText, value, minDate, maxDate);
     }
 
     /**
@@ -1636,9 +1380,7 @@ class CoinifyHistoryViewer {
      * @returns {Date|null}
      */
     parseLocalDate(value) {
-        if (!value) return null;
-        const [y, m, d] = value.split('-').map(Number);
-        return new Date(y, m - 1, d);
+        return parseLocalDate(value);
     }
 
     /**
@@ -1647,9 +1389,7 @@ class CoinifyHistoryViewer {
      * @returns {string}
      */
     formatLocalDateValue(date) {
-        if (!date) return '';
-        const pad = (n) => String(n).padStart(2, '0');
-        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+        return formatLocalDateValue(date);
     }
 
     /**
@@ -1659,24 +1399,7 @@ class CoinifyHistoryViewer {
      * @returns {HTMLElement}
      */
     createPopupButtonRow(onApply, onClear) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display: flex; gap: 8px; margin-top: 10px;';
-
-        const applyBtn = document.createElement('button');
-        applyBtn.textContent = 'Apply';
-        styleGameButton(applyBtn, 'primary', true);
-        applyBtn.style.flex = '1';
-        applyBtn.addEventListener('click', onApply);
-
-        const clearBtn = document.createElement('button');
-        clearBtn.textContent = 'Clear';
-        styleGameButton(clearBtn, 'quiet', true);
-        clearBtn.style.flex = '1';
-        clearBtn.addEventListener('click', onClear);
-
-        row.appendChild(applyBtn);
-        row.appendChild(clearBtn);
-        return row;
+        return createPopupButtonRow(onApply, onClear);
     }
 
     // ─── Utilities ───────────────────────────────────────────────────────────
@@ -1688,18 +1411,7 @@ class CoinifyHistoryViewer {
      * @param {number} size
      */
     appendItemIcon(parent, itemHrid, size = 20) {
-        const spriteUrl = this.getItemsSpriteUrl();
-        if (!spriteUrl) return;
-
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('width', String(size));
-        svg.setAttribute('height', String(size));
-        svg.style.flexShrink = '0';
-
-        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        use.setAttribute('href', `${spriteUrl}#${itemHrid.split('/').pop()}`);
-        svg.appendChild(use);
-        parent.appendChild(svg);
+        appendItemIcon(this, parent, itemHrid, size);
     }
 
     /**
@@ -1707,14 +1419,7 @@ class CoinifyHistoryViewer {
      * @returns {string|null}
      */
     getItemsSpriteUrl() {
-        if (!this.itemsSpriteUrl) {
-            const el = document.querySelector('use[href*="items_sprite"]');
-            if (el) {
-                const href = el.getAttribute('href');
-                this.itemsSpriteUrl = href ? href.split('#')[0] : null;
-            }
-        }
-        return this.itemsSpriteUrl;
+        return getItemsSpriteUrl(this);
     }
 
     /**
@@ -1723,13 +1428,7 @@ class CoinifyHistoryViewer {
      * @returns {string}
      */
     getItemName(itemHrid) {
-        if (this.itemNameCache.has(itemHrid)) {
-            return this.itemNameCache.get(itemHrid);
-        }
-        const details = dataManager.getItemDetails(itemHrid);
-        const name = details?.name || itemHrid.split('/').pop().replace(/_/g, ' ');
-        this.itemNameCache.set(itemHrid, name);
-        return name;
+        return getItemName(this, itemHrid);
     }
 
     /**
