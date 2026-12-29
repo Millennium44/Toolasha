@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Path takes the faster route
+
+Between routes with the same shrouds and chests, Path now takes the one with fewer torches, then less fighting, and chests come before uncovering rooms when torches are short. The labyrinth's ⚙ menu has a new Path group: a route that uncovers more rooms (it can cost extra torches), which chests to go for, and whether they come before the way out.
+
+### The labyrinth exit is no longer an unknown room
+
+Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
