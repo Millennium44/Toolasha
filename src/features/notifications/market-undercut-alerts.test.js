@@ -121,6 +121,8 @@ vi.mock('../market/mooket/market-history-api.js', () => ({
 // A settable tradable band per `itemHrid:level`; absent = no band, pass-through
 const bands = vi.hoisted(() => ({ byKey: {} }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     clampToBand: (price, itemHrid, enhancementLevel = 0) => {
         const band = bands.byKey[`${itemHrid}:${enhancementLevel}`];
         if (typeof price !== 'number' || !band) return price ?? null;

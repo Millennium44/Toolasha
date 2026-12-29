@@ -19,6 +19,7 @@ import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { getUntradableCapeBaseCost } from '../../utils/untradable-cape-cost.js';
 import { calculateEnhancementPath } from './tooltip-enhancement.js';
 import { enhancementParamsFor } from './enhancement-params-source.js';
+import { absurdAsksHeld } from '../../utils/market-values.js';
 
 // The enhancement path is a full strategy sweep and its callers ask for it on every recalculation, so the
 // answer is kept. What the answer reads besides the item, level and params (which are in the entry key) is
@@ -77,7 +78,7 @@ export function getUntradableCapeValue(itemHrid, enhancementLevel = 0, { context
             _pathCache.clear();
             _epoch = epoch;
         }
-        const key = `${itemHrid}|${enhancementLevel}|${priceContext}|${JSON.stringify(params)}`;
+        const key = `${itemHrid}|${enhancementLevel}|${priceContext}|${JSON.stringify(params)}${absurdAsksHeld() ? '|held' : ''}`;
         const held = _pathCache.get(key);
         if (held) return { ...held };
 

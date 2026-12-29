@@ -15,6 +15,7 @@ import goldSourcesPanel, { BUTTON_ID as GOLD_SOURCES_BUTTON_ID } from './gold-so
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyCostInfo } from '../../utils/key-cost.js';
+import { withAbsurdAsksHeld } from '../../utils/market-values.js';
 import { describeChestValue, GUESS_MARK } from '../../utils/chest-value-minimum.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { removeExclusion } from './networth-exclusions.js';
@@ -1165,13 +1166,14 @@ class NetworthInventoryDisplay {
         const toggleId = `mwi-chest-${slug}-toggle`;
         const detailId = `mwi-chest-${slug}-detail`;
 
+        // Read as the total above this row is: net worth's prices, absurd asks held
         const evData = expectedValueCalculator.isInitialized
-            ? expectedValueCalculator.calculateExpectedValue(item.itemHrid)
+            ? withAbsurdAsksHeld(() => expectedValueCalculator.calculateExpectedValue(item.itemHrid))
             : null;
 
         // The same figure the row is valued at: real-priced contents only, marked as a minimum
-        const chest = describeChestValue(evData, () =>
-            expectedValueCalculator.calculateFirmContainerValue(item.itemHrid)
+        const chest = withAbsurdAsksHeld(() =>
+            describeChestValue(evData, () => expectedValueCalculator.calculateFirmContainerValue(item.itemHrid))
         );
         // A labyrinth scroll opens but holds no drops, and is counted at its own price: nothing to break down
         if (evData && !chest && !evData.drops.length) {
@@ -1186,7 +1188,7 @@ class NetworthInventoryDisplay {
             let keyEstimated = false;
             let keyMissing = false;
             if (chestKeyHrid) {
-                const keyInfo = getKeyCostInfo(chestKeyHrid);
+                const keyInfo = withAbsurdAsksHeld(() => getKeyCostInfo(chestKeyHrid));
                 keyMissing = keyInfo.unitCost === null;
                 keyPrice = keyInfo.unitCost ?? 0;
                 keyEstimated = keyInfo.estimated;

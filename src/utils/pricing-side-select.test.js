@@ -28,6 +28,8 @@ vi.mock('../core/config.js', () => ({
 }));
 
 vi.mock('./market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     nextPriceUp: (price) => price + 1,
     nextPriceDown: (price) => price - 1,
     clampToBand: (price) => price,

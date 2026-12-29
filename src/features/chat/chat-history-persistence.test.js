@@ -141,6 +141,7 @@ import chatHistoryPersistence, {
     rewireRestoredMessage,
     serializeMessage,
 } from './chat-history-persistence.js';
+import { ChatShortTimes } from './chat-short-times.js';
 
 /** Trade's own record: each public channel has one. */
 const TRADE_KEY = publicRecordKey('/chat_channel_types/trade');
@@ -638,6 +639,27 @@ describe('tab identity is a name, never a position', () => {
         await chatHistoryPersistence.flush();
 
         expect(Object.keys(db.settings[STORAGE_KEY].tabs)).toEqual(['tab2:name:Whispers']);
+    });
+
+    test("a stored line carries none of the chat column's short times or day lines", async () => {
+        const [container] = buildChat(['Local']);
+        const node = makeMessage('');
+        node.innerHTML = '<span class="ChatMessage_timestamp__c">[1/2 3:04:05 PM] </span>Spice: fast';
+        container.appendChild(node);
+        chatHistoryExtender.initialize();
+        await settle();
+
+        const times = new ChatShortTimes((list, change) => change());
+        times.observe(container.parentElement);
+        expect(node.outerHTML).toContain('data-toolasha-chat-day');
+        await evict(container, node);
+        await chatHistoryPersistence.flush();
+        times.stop();
+
+        const stored = JSON.stringify(db.settings);
+        expect(stored).toContain('Spice: fast');
+        expect(stored).not.toContain('data-toolasha');
+        expect(stored).not.toContain('title=');
     });
 
     test('a record written under an older key format is discarded, not restored into whichever tab is open', async () => {

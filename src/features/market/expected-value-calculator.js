@@ -33,6 +33,7 @@ import {
     isRefinedCape,
     isUntradableCape,
 } from '../../utils/untradable-cape.js';
+import { absurdAsksHeld } from '../../utils/market-values.js';
 
 const LABYRINTH_TOKEN_HRID = '/items/labyrinth_token';
 const LABYRINTH_ESSENCE_HRID = '/items/labyrinth_essence';
@@ -643,7 +644,8 @@ class ExpectedValueCalculator {
         // Cache the result for future lookups — but not when the cycle guard cut a
         // branch off this pass, because the figure is then an artefact of where the
         // recursion started rather than what the container is worth
-        if (!ctx.truncated && !gross && !hasRate && !ctx.firmOnly) {
+        // Nor under net worth's held asks: the cache is shared with tooltips
+        if (!ctx.truncated && !gross && !hasRate && !ctx.firmOnly && !absurdAsksHeld()) {
             // The value cache stays gated on a positive figure — a zero is indistinguishable
             // from "not costed yet" to the readers that check `has()`. The missing count is
             // not: a container whose drops are ALL unpriceable is worth 0 and has N missing,
@@ -1017,6 +1019,8 @@ class ExpectedValueCalculator {
             !context?.gross &&
             !context?.firmOnly &&
             !Number.isFinite(context?.saleTaxRate) &&
+            // The cache is priced for tooltips: net worth's held asks work a nested chest out again
+            !absurdAsksHeld() &&
             this.containerCache.has(itemHrid)
         ) {
             return {

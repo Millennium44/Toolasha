@@ -248,7 +248,9 @@ describe('compact rows on a phone', () => {
         const css = styleText();
 
         expect(css).toContain('@media (pointer: coarse) and (max-width: 600px)');
-        expect(css).toMatch(/\.mwi-queue-action-catalysts \{\s*order: 1;/);
+        // An alchemy row's catalyst is left to the footer: our count, and the game's "Use:" line where we drew one
+        expect(css).toMatch(/> \.mwi-queue-action-catalysts \{\s*display: none;/);
+        expect(css).toMatch(/:has\(> \.mwi-queue-action-catalysts\)[^{]*\+ div[^{]*\{\s*display: none;/);
         expect(css).toMatch(/\.mwi-queue-value-label \{\s*display: none;/);
         expect(css).toMatch(/Button_warning__"\]::after \{[^}]*inset: -6px;/);
         expect(css).toMatch(/\.mwi-queue-action-profit br \{\s*display: none;/);

@@ -87,6 +87,8 @@ const shortcuts = vi.hoisted(() => ({ insta: [], listing: [], calls: [] }));
 // A settable tradable band for the decision tests; null = no band, pass-through
 const band = vi.hoisted(() => ({ value: null }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     clampToBand: (price) => {
         if (typeof price !== 'number' || band.value === null) return price ?? null;
         return Math.min(Math.max(price, band.value.min), band.value.max);

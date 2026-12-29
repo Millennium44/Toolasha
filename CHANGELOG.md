@@ -6,6 +6,25 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Chat down the side
+
+A new "Chat: Show chat down the side" setting, off by default, moves the game's chat into a tall column so the page gets the full height.
+
+- "Chat column side" puts it left of the menu, between the page and the inventory, or right of the inventory.
+- Drag its edge to change the width. The page makes the room, and the inventory keeps its size.
+- Times in it are short, with a line where a new day starts. Hover a time for the full date.
+- Small windows and phones keep the game's own layout.
+
+### The loot log shows real profit, per hour and per day
+
+- Every run shows its profit per hour and per day, alchemy runs included, after food, drinks, dungeon keys, teas and materials. Hover to see each amount.
+- The left figure lists what you sell and buys with your own offers; the right one trades at once. A new setting shows only the one on your own price settings.
+- Teas and Artisan savings are estimates, and a run with something that can't be priced says so.
+
+### Enhancing history with your luck
+
+The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on.
+
 ### Craft & Enhance: clearer figures and quicker trips to the market
 
 - Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.
@@ -13,49 +32,20 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - A level never sells for more than a higher level is offered at.
 - The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
 
-### Chat down the left side
-
-A new "Chat: Show chat down the left side" setting, off by default, moves the game's chat into a tall column left of the menu, so the page gets the full height. Drag its edge to change the width. Small windows and phones keep the game's own layout.
-
 ### Queued actions show profit per hour
 
-Every queued row with a profit now shows its hourly rate too, as fights already did, and so does the total. The total rate only counts rows whose profit and time are both known.
+Every queued row with a profit now shows its hourly rate too, as fights already did, and so does the total when a row's profit and time are both known. The totals fit on two lines, with the notes on catalysts behind an ⓘ you can hover or tap.
 
-### Queue totals fit on two lines
+### Labyrinth Path takes the faster route
 
-The bottom of the queue window now puts time, profit and XP on one line, with catalysts on a smaller line below. The notes on how catalysts are counted moved behind an ⓘ you can hover or tap.
-
-### Enhancing history with your luck
-
-The Enhancing page has a History tab. It lists your past runs by item, which open to the single runs, or all runs in one table, with attempts against what was expected, how lucky each finished run was, protections and cost. It uses the Enhancement Tracker's saved runs, so the tracker has to be on. On a phone, the filter boxes of the alchemy histories no longer run off the screen.
-
-### Leave Task Crystals out of net worth
-
-The "Include task tokens in net worth" switch now covers Task Crystals too. Turned off, crystals show no value in your inventory and no longer sort to the top. Task badges still count what they cost to craft.
+- Between routes with the same shrouds and chests, it takes the one with fewer torches, then less fighting.
+- When torches would run out first, it goes for chests before new rooms and spends spare shrouds to save torches.
+- It knows the last room is the exit before it is uncovered.
+- The ⚙ menu has a Path group: uncover more rooms, which chests to go for, and whether they come before the way out.
 
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
-
-### Labyrinth Path takes the faster route
-
-Between routes with the same shrouds and chests, Path now takes the one with fewer torches, then less fighting, and chests come before uncovering rooms when torches are short. The labyrinth's ⚙ menu has a new Path group: a route that uncovers more rooms (it can cost extra torches), which chests to go for, and whether they come before the way out.
-
-### The labyrinth exit is no longer an unknown room
-
-Path now treats the last room as the exit even before it is uncovered, instead of counting it as a hidden room that might need a shroud. With beacons skipped, Next goes straight to it instead of returning to beacons for the rest of the floor.
-
-### Labyrinth Path spends spare shrouds when torches run short
-
-When your torches would run out before your shrouds, Path now shrouds rooms you could have cleared, so the torches last for more floors and chests. With enough torches, or with shrouds that could fail on that floor (from about floor 10, any but expert ones), it plans as before. It also works the route out faster.
-
-### Marketplace alchemy sorts put items people will buy first
-
-Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades. One it has not checked yet has a ? after it.
-
-### Loot log profit counts food, keys and teas
-
-Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
 
 ### Pick Auto, List or Now for each item in Bulk Sell
 
@@ -63,172 +53,97 @@ Bulk Sell now lets you pick Auto, List or Now for each item and enhancement leve
 
 ### Bulk Sell clears an undercut listing first
 
-When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. It offers the same when you already lead with nobody behind you at that price, so new units join your listing and use one slot. The sell form also follows a price that moves, and the strip says when your listing slots are full. If the count of an item changes while its form is open, Confirm shows the new count first.
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. It offers the same when you already lead with nobody behind you at that price, so new units join your listing and use one slot. The sell form also follows a price that moves, and shows a changed item count before you confirm.
 
-### Alchemy rankings put real buyers first
+### Next button for Missing Mats, and lists that know your orders
 
-If you sell by listing, Best Items, Alchemy Lookup, Queue alchemy, tabs sorted by alchemy profit and Alchemize now put profits real buyers would pay first. One that rests on an asking price nobody pays goes last, in gray, with what buyers pay, and is only picked for you when it still earns more sold straight to them. The Alchemy panel says the same beside its figure.
+- Next opens the next item you are still short of, with the amount filled in; you press Buy yourself.
+- What is already on order shows on the tab and is not filled in again.
+- A list can carry a price, a maximum and an order type for each item. Over the maximum it fills nothing and says why.
 
-### A note when a profit rests on an unusual price
+### New chest drops count only since they were added
 
-When an item an action sells is priced at least 25% above what it usually trades at, the tooltip says so and shows what the profit would be at usual prices. The figures themselves are unchanged, and there is no note when an output's recent trades are not known.
+Treasure Tracker no longer expects the Explorer's Compass from Purdora's Boxes you opened before it existed. It now notices when a patch adds a drop to a chest or changes a rate, and judges older boxes by the old numbers. When it can't tell how many you opened since, it says so and leaves the item out.
 
-### The action countdown shows whole seconds
+### Net worth ignores absurd sell offers, and can leave out Task Crystals
 
-The live countdown on the action bar now reads "7s / 8.5s" and shows tenths only in the last second. Every change of that text made the whole page redraw, up to ten times a second, so the game has more room to stay smooth while you skill.
+- While the game's price limits are off, a sell offer more than ten times what an item is worth no longer inflates your net worth: the item counts at its usual value, or at the best buy offer if that is higher.
+- The "Include task tokens in net worth" switch now covers Task Crystals too. Turned off, they show no value and no longer sort to the top.
 
-### Missing Mats tabs know your orders and your price
+### Alchemy profits put real buyers first
 
-Units you already have on order show on the tab and are no longer filled in a second time; a tab that is fully on order says so and names the price. A list can also carry a price, a maximum and an order type for each item: pressing the tab opens the right buy form filled in, and over the maximum it fills nothing and says why. You can always type your own price or amount, and you still post every order yourself.
-
-### Alchemize opens the best tab
-
-Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.
+- If you sell by listing, the alchemy rankings, sorts, Queue alchemy, Alchemize and the orange and teal dots now put profits real buyers would pay first.
+- A profit that rests on an asking price nobody pays goes last, in gray, with what buyers pay.
+- Decompose, Transmute and Retransmute lines in item tooltips also show what selling straight to buyers makes.
 
 ### Hourly profit follows what the market trades
 
-With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.
+With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. "Instead of buying" also stops at how fast the source item can really be bought. An item whose daily trades are not known yet says so.
 
-### Orange and teal dots need real buyers
+### Notes on profits that rest on odd prices or rare luck
 
-If you sell by listing, the orange and teal dots now need real buyers: buy offers must reach 70% of the asking price (for alchemy, of the outputs' value). The tooltip still lists the rest, in gray, with what buyers pay.
+- When an item an action sells is priced at least 25% above what it usually trades at, the tooltip says so and shows the profit at usual prices.
+- Crafts like Crushed Philosopher's Stone, which only make money when Artisan saves an expensive ingredient, now say what a craft loses without that save and how often it happens.
 
-### The loot log shows profit per hour and per day
+### Alchemize opens the best tab, and tabs sort by alchemy profit
 
-Every run now shows its profit per hour above Daily Output, and alchemy runs show profit for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing. The time and daily figures also no longer show another run's numbers after a new run starts. Daily Profit, now under Daily Output, is the same rate over a day; Daily Output is the loot before costs.
-
-### Sort a tab by alchemy profit
-
-A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
-
-### Tab edits no longer undo a reorder
-
-Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
-
-### Production income keeps the action before a quick reconnect
-
-An action that finished just before a quick reconnect is no longer left out of your production income.
-
-### See who is in a Metz export before you send it
-
-The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
-
-### Metz exports carry more of your character
-
-The export now includes total level, shrines, community buffs, enhancing drinks, all your combat talismans and the rest of your enhancing gear, so less has to be typed in by hand.
-
-### Dungeon income per day holds steady through a run
-
-Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now leave out the run in progress until it takes longer than your average clear. Failed runs still count. Party Loot shows the session's length beside its daily figure.
-
-### Level 100 gathering tiles count their own item
-
-Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show figures for the new item, where they showed the level 80 item they also give.
-
-### Combat Statistics cards keep their width
-
-Opening a cost or chest table no longer stretches a player's card. The chest tables fit it, on a phone too: figures from 10,000 up are shortened there, with the full number on hover.
-
-### A lighter dungeon run list
-
-With a long history and several teams shown, the Dungeon Tracker made the game stutter twice every wave, because it kept building the runs inside closed groups. It now builds a group's runs when you open it, and shows the same runs and figures as before.
-
-### Dungeon Tracker filters follow your run
-
-Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
-
-### Switch between your Combat Sim runs
-
-With two or more runs saved, the top of Results has a "Showing" list and ‹ › arrows to move between them. The "Other runs" rows under Comparison open too, and your baseline stays where it is.
-
-### The action bar slides at a third of the work in Firefox
-
-The bar at the top still slides the same way, but Firefox no longer redraws the whole page for every frame of it, so the rest of the game has more room to stay smooth. Other browsers, and players with reduced motion turned on, see no change.
-
-### Equipment Watch no longer pauses the game
-
-The Equipment Watch tile now works out its costs in small steps and shows the last finished figures meanwhile, usually for well under a second. Lists that cost many crafts at once also finish much sooner, with the same figures.
-
-### Best build tries your talismans and belts
-
-After its normal search, best build now also tries the talismans you have in other slots and other combinations, and belts you own or can buy within your budget. It keeps the change only if it wins a longer check. It never rerolls or buys a talisman, and a Quick search takes about a third longer.
-
-### Alchemy tooltips show what selling to buyers makes
-
-Next to the listed profit, the Decompose, Transmute and Retransmute lines in item tooltips now show what you would make selling straight to buyers, such as "4.0M to buyers". If nobody is buying some of the results, the line says so instead.
-
-### Instead of buying only promises what you can buy
-
-The "Instead of buying" line and the Alchemy Lookup's profit per hour now stop at how fast the source item can really be bought, and say so in the hover. A source that is rarely sold shows no profit per hour. The Lookup also no longer counts a returned item as free to use again when you chose to sell it.
+Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off. A custom tab with Queue alchemy can stand in order of each item's best profit per hour, turned on in the tab's editor.
 
 ### Queue alchemy looks after your catalysts
 
 - When no catalyst pays best and one is still in the slot, the walk offers Take catalyst out.
 - A step that uses up a catalyst another step needs goes after it, and says so. Where that cannot work, Queue it asks for a second press.
 
-### Next button for Missing Mats
+### Open loot opens a single chest in one press
 
-The Missing Mats and House rows get a Next button: each press opens the next item you are still short of, with the amount filled in, and you press Buy yourself. What is already on order is taken off, and items you have or have ordered are skipped.
+In a tab's Open loot button, a chest you have only one of opens straight away, the way a right click does. Stacks, and chests that sell for more unopened, still show the game's popup first.
 
-### Zone name and history filters fit on a phone
+### Alchemy history opens faster and sorts
 
-On a phone, the Combat Sim zone box in Firefox now takes its own line and shows the zone name, and Market History's column filters no longer run off the right of the screen. The "not equipped" warning no longer covers the action name, and Trial history keeps long skill names on one line.
+- It is usually loaded before you press it, and says when your browser's storage is slow.
+- Click any header in Totals by Input Item to sort. Each run shows when it ended and how long it ran.
+- Runs under 5 minutes now show their hourly profit, faded and marked "?", because a few lucky or unlucky tries can put it far off.
 
-### Order totals take one line on a phone
+### Dungeon figures that follow your run
 
-Your buy order, sell order and unclaimed coin totals now fit on one line under your gold on a phone, so the top bar is shorter there. They stack as before when something is in the way, such as the queued actions box.
+Starting a run in another dungeon, tier or team now switches the Dungeon Tracker's filters to it, and a new team says it has no finished runs yet. Combat Statistics' income and key cost per day no longer sag during a run: they leave the unfinished run out until it takes longer than your average clear.
 
-### Constellation Temple sims fight the right monsters
+### Combat Sim: switch between runs, and better best builds
 
-The Combat Sim sometimes gave a later Constellation Temple wave the easier monsters of an earlier one, which recorded runs never do, so its clears came out about 5% too fast. The Bestiary's kills per clear for this dungeon change with it; other dungeons are the same.
+- With two or more runs saved, Results has a "Showing" list and ‹ › arrows to move between them.
+- Best build now also tries talismans you have and belts you own or can buy within your budget.
+- Constellation Temple sims fight the right monsters. Clears came out about 5% too fast before.
 
-### A warning on crafts that only pay on average
+### Metz exports carry more, and say who is in them
 
-Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
-
-### Alchemy history opens right away
-
-The window says when your browser's storage is slow or could not be read, and is usually already loaded when you press it.
-
-### Alchemy history: sort totals, see when runs ended
-
-Click any header in Totals by Input Item to sort it. Each run now shows when it ended and how long it ran, unusual success counts are colored, and Clear History is set apart from the other buttons.
-
-### Loot log profit is fully patient or fully instant
-
-The left profit figure now assumes you list what you sell and buy with your own offers; the right one that you sell to buy offers and buy at the sell price. Hover for both and the figure on your own price settings, or show only that one with the new Loot log profit prices setting. Alchemy runs also show their total profit, like every other run.
-
-### Character cards show your belt and talismans
-
-View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
-
-### The Metz export sends more of your party
-
-Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party slot uses now come through to the Metz simulator. The Shykai export reads teammates' food and drinks from their profile too.
+The export now includes total level, shrines, community buffs, enhancing gear and drinks, your combat talismans, combat skill XP, and teammates' food, drinks and loadouts. Before you send it, the score panel and View Loadout list each party member, how old their saved loadout is and who will be left out.
 
 ### XP per hour and time to level on battle portraits
 
 A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
 
-### Refresh and Next stay in one spot
+### Character cards show your belt and talismans
 
-Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
+View Card now sends your belt and talismans to the card site: the ones you wear, the ones a saved loadout names, or another player's when their profile lists them.
 
-### Alchemy history shows Profit/h for short runs
+### A smoother game
 
-Runs under 5 minutes used to show a dash. They now show their hourly profit, faded and marked "?", because a few lucky or unlucky tries can put it far off.
+- The action countdown shows whole seconds until the last one, so the page redraws far less while you skill.
+- In Firefox, the sliding action bar takes about a third of the work it did.
+- Equipment Watch works out its costs in small steps instead of pausing the game.
+- The Dungeon Tracker builds a group's runs only when you open it.
 
-### Open loot opens a single chest in one press
+### Market buttons stay in one spot
 
-In a tab's Open loot button, a chest you have only one of opens straight away, the way a right click does. Stacks, and chests that sell for more unopened, still show the game's popup first.
+Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are the same size in the same place at the far left. On an item's page, your last buy and sell prices stack in two rows when the button row is full, instead of dropping to a line of their own.
 
-### New chest drops count only since they were added
+### Phone fixes and smaller fixes
 
-Treasure Tracker no longer expects the Explorer's Compass from Purdora's Boxes you opened before it existed. It now notices when a patch adds a drop to a chest or changes a rate, and judges older boxes by the old numbers. When it can't tell how many you opened since, it says so and leaves the item out.
-
-### Last buy and sell prices stay beside the market buttons
-
-On an item's Marketplace page, your last buy and sell prices now stack in two rows when the button row is too full for one, instead of dropping to a line of their own.
+- On a phone, your order totals take one line, queued alchemy rows take two, and the Combat Sim zone box and history filters fit the screen.
+- Level 100 gathering tiles count their own item.
+- Renaming or recoloring a custom tab on one device no longer undoes the item order from another.
+- Production income keeps an action that finished just before a quick reconnect.
+- Combat Statistics cards keep their width when you open a table.
 
 <!-- shipped in 3.109.0 -->
 

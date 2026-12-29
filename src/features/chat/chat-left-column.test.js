@@ -10,16 +10,27 @@ const game = vi.hoisted(() => ({
     saves: [],
     clears: [],
     holdGeometry: null,
+    side: 'left',
+    listeners: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => game.setting },
+    default: {
+        getSetting: () => game.setting,
+        getSettingValue: () => game.side,
+        onSettingChange: (key, callback) => (game.listeners[key] = callback),
+        offSettingChange: (key, callback) => {
+            if (game.listeners[key] === callback) delete game.listeners[key];
+        },
+        onSettingsLoaded: () => () => {},
+    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
-        onClass: (id, className, callback) => {
-            game.observers[className] = callback;
-            return () => delete game.observers[className];
+        onClass: (id, classNames, callback) => {
+            const names = [classNames].flat();
+            for (const name of names) game.observers[name] = callback;
+            return () => names.forEach((name) => delete game.observers[name]);
         },
         onReady: (id, callback) => {
             callback();
@@ -37,7 +48,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 }));
 
 const chatLeftColumn = (await import('./chat-left-column.js')).default;
-const { columnFits, columnWidth, LAYOUT_SCOPE } = await import('./chat-left-column.js');
+const { columnFits, columnWidth } = await import('./chat-left-column.js');
 
 const STYLE_ID = 'toolasha-chat-left-column';
 const WIDTH_VAR = '--toolasha-chat-left-width';
@@ -99,6 +110,7 @@ beforeEach(() => {
     game.saves = [];
     game.clears = [];
     game.holdGeometry = null;
+    game.side = 'left';
     windowWidth(2048);
     gamePage();
 });
@@ -125,34 +137,61 @@ describe('sizes', () => {
     });
 });
 
-/**
- * What a browser answers for the scope. happy-dom reads only the first step of a chain inside `:has()`,
- * so each chain is asked from the game panel instead.
- */
-function scopeMatches() {
-    const panel = document.querySelector(LAYOUT_SCOPE.slice(0, LAYOUT_SCOPE.indexOf(':has(')));
-    const chains = [...LAYOUT_SCOPE.matchAll(/:has\(((?:[^()]|\([^()]*\))*)\)/g)].map((match) => match[1]);
-    expect(chains).toHaveLength(3);
-    return Boolean(panel) && chains.every((chain) => panel.querySelector(`:scope ${chain}`));
-}
+/** MutationObserver callbacks are delivered before the next task */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const middlePanel = () => document.querySelector('[class*="GamePage_middlePanel"]');
+const collapse = (on) => middlePanel().classList.toggle('GamePage_chatCollapsed__3pV19', on);
 
-describe('the layout scope', () => {
-    test('matches the game panel with the chat open', () => {
-        expect(scopeMatches()).toBe(true);
-    });
+/** The game draws a new middle panel, collapsed or not, and the shared observer reports it */
+const redrawMiddle = () => {
+    const fresh = middlePanel().cloneNode(true);
+    fresh.querySelector('.toolasha-chat-left-handle')?.remove();
+    middlePanel().replaceWith(fresh);
+    game.observers.GamePage_middlePanel(fresh);
+    game.observers.GamePage_chatPanel(chatPanel());
+};
 
-    test('matches nothing while chat is collapsed', () => {
-        gamePage({ collapsed: true });
-        expect(scopeMatches()).toBe(false);
+const redrawCollapsed = () => {
+    collapse(true);
+    redrawMiddle();
+};
+
+describe('when the layout applies', () => {
+    test.each([
+        ['collapse', [() => collapse(true)], false],
+        ['collapse and expand', [() => collapse(true), () => collapse(false)], true],
+        ['a replaced panel, then collapsed', [redrawMiddle, () => collapse(true)], false],
+        ['a collapsed replacement', [redrawCollapsed], false],
+        [
+            'collapsed, disabled, then expanded',
+            [() => collapse(true), () => chatLeftColumn.disable(), () => collapse(false)],
+            false,
+        ],
+    ])('%s', async (name, steps, on) => {
+        await chatLeftColumn.initialize();
+        expect(rootHasClass()).toBe(true);
+        for (const step of steps) {
+            step();
+            await settle();
+        }
+        expect(rootHasClass()).toBe(on);
     });
 
     test.each(['GamePage_navPanel', 'GamePage_middlePanel', 'GamePage_mainPanel', 'GamePage_chatPanel'])(
-        'matches nothing when the game renames %s',
-        (name) => {
+        'a game that renames %s keeps its own layout',
+        async (name) => {
             gamePage({ renamed: name });
-            expect(scopeMatches()).toBe(false);
+            await chatLeftColumn.initialize();
+            expect(rootHasClass()).toBe(false);
         }
     );
+
+    test('no side of the stylesheet uses :has()', async () => {
+        await chatLeftColumn.initialize();
+        const css = document.getElementById(STYLE_ID).textContent;
+        for (const side of ['left', 'between', 'right']) expect(css).toContain(`toolasha-chat-side-${side}`);
+        expect(css).not.toContain(':has(');
+    });
 });
 
 describe('turning it on and off', () => {
@@ -330,5 +369,48 @@ describe('the newest message', () => {
         channel.scrollTop = 300;
         resize(1600);
         expect(channel.scrollTop).toBe(1000);
+    });
+});
+
+/** The player picks a side in the settings, which tells whoever is listening */
+const pickSide = (side) => {
+    game.side = side;
+    game.listeners.chat_columnSide?.(side);
+};
+const sideClasses = () =>
+    Array.from(document.documentElement.classList).filter((name) => name.startsWith('toolasha-chat-side-'));
+
+describe('the side', () => {
+    test.each([
+        ['left', 1],
+        ['between', -1],
+        ['right', -1],
+    ])('%s: the column widens away from its inner edge', async (side, direction) => {
+        game.side = side;
+        await chatLeftColumn.initialize();
+        expect(rootHasClass()).toBe(true);
+        expect(sideClasses()).toEqual([`toolasha-chat-side-${side}`]);
+
+        pointer(handle(), 'pointerdown', 500);
+        pointer(document, 'pointermove', 600);
+        pointer(document, 'pointerup', 600);
+        expect(widthVar()).toBe(`${352 + 100 * direction}px`);
+
+        key('ArrowRight');
+        expect(widthVar()).toBe(`${352 + 116 * direction}px`);
+    });
+
+    test('a side picked while on applies at once, and switching off leaves no mark or listener', async () => {
+        await chatLeftColumn.initialize();
+        pickSide('right');
+        expect(sideClasses()).toEqual(['toolasha-chat-side-right']);
+        key('ArrowLeft');
+        expect(widthVar()).toBe('368px');
+        pickSide('nonsense');
+        expect(sideClasses()).toEqual(['toolasha-chat-side-left']);
+
+        chatLeftColumn.disable();
+        expect(sideClasses()).toEqual([]);
+        expect(game.listeners.chat_columnSide).toBeUndefined();
     });
 });

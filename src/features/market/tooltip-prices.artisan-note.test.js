@@ -53,6 +53,8 @@ vi.mock('../../api/marketplace.js', () => ({
     default: { getPrice: (hrid) => mocks.books[hrid] ?? null, isLoaded: () => true, on: () => () => {} },
 }));
 vi.mock('../../utils/market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     reconcileBook: (ask, bid, hrid) => {
         const source = mocks.estimated.has(hrid) ? 'value' : 'book';

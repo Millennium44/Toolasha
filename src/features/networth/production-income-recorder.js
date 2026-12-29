@@ -47,6 +47,7 @@ import { calculateOfflineEconomics } from '../../utils/offline-economics-calcula
 import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { getItemPrice } from '../../utils/market-data.js';
+import { withAbsurdAsksHeld } from '../../utils/market-values.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { getDrinkConcentration, parseGourmetBonus } from '../../utils/tea-parser.js';
@@ -297,7 +298,7 @@ function num(value) {
  */
 function unitPrice(itemHrid, enhancementLevel = 0) {
     if (itemHrid === '/items/coin') return 1;
-    return getItemPrice(itemHrid, { enhancementLevel, context: 'networth' });
+    return withAbsurdAsksHeld(() => getItemPrice(itemHrid, { enhancementLevel, context: 'networth' }));
 }
 
 /**
@@ -823,11 +824,14 @@ class ProductionIncomeRecorder {
                 // A session is valued once and kept, so not before the chests it may hold have their values
                 await expectedValueCalculator()?.initialize?.();
                 if (this._currentCharId() !== charId) return;
-                const economics = calculateOfflineEconomics({
-                    offlineItems,
-                    currentTimestamp: data.currentTimestamp,
-                    lastOfflineTime: data.character?.lastOfflineTime,
-                });
+                // Kept in net worth's history for good, so read as the online rows are
+                const economics = withAbsurdAsksHeld(() =>
+                    calculateOfflineEconomics({
+                        offlineItems,
+                        currentTimestamp: data.currentTimestamp,
+                        lastOfflineTime: data.character?.lastOfflineTime,
+                    })
+                );
                 if (!Number.isFinite(economics?.profit) || economics.profit === 0) return;
                 // Until a read lands that nothing has dropped since: the rows in hand are then the saved ones
                 let generation;

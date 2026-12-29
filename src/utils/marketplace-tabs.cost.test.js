@@ -44,6 +44,8 @@ vi.mock('../core/data-manager.js', () => ({
     },
 }));
 vi.mock('./market-values.js', () => ({
+    absurdAsksHeld: () => false,
+    withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     nextPriceUp: (p) => p + 1,
     nextPriceDown: (p) => p - 1,

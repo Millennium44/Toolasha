@@ -65,6 +65,7 @@ import { getItemPriceInfo, getPricingMode } from './market-data.js';
 import { getIronCowValuationMode, ironCowBook } from './ironcow-valuation.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
 import { coinFormatter, timeReadable } from './formatters.js';
+import { absurdAsksHeld } from './market-values.js';
 
 /** The setting that says how a key is valued */
 export const KEY_PRICING_SETTING = 'profitCalc_keyPricingMode';
@@ -399,7 +400,7 @@ export function getKeyCostInfo(keyHrid) {
     // The tick is in the key for the same reason the side is: toggling it must miss
     const tick = isPatientTickOn('buy') ? 'tick' : '';
     // And the Iron Cow valuation, which reprices the recipe's materials without moving anything else here
-    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}|${getIronCowValuationMode()}`;
+    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}|${getIronCowValuationMode()}${absurdAsksHeld() ? '|held' : ''}`;
     const cached = craftCostCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) {
         return { unitCost: cached.unitCost, estimated: Boolean(cached.estimated) };

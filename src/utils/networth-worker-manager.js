@@ -18,6 +18,7 @@ import { getArtisanBonus } from './artisan-bonus.js';
 import { priceBase, priceGuarded, priceMaterial } from './enhancement-input-pricing.js';
 import { getCapeBaseValue, isRefinedCape, isUntradableCape } from './untradable-cape.js';
 import config from '../core/config.js';
+import { withAbsurdAsksHeld } from './market-values.js';
 
 // Worker pool instance
 let workerPool = null;
@@ -862,19 +863,14 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
             inputPrices.guardedPartial[hrid] = Boolean(guarded.partial);
         }
     };
-    resolveGuarded('/items/philosophers_mirror');
-    resolveGuarded('/items/mirror_of_protection');
+    withAbsurdAsksHeld(() => {
+        resolveGuarded('/items/philosophers_mirror');
+        resolveGuarded('/items/mirror_of_protection');
+    });
     // A big inventory is hundreds of distinct pieces; the resolving hands the browser a frame on a
     // clock, like the price-map flatten that feeds this batch
     let sliceStart = performance.now();
-    for (const item of items) {
-        if (!((item.enhancementLevel || 0) >= 1)) continue;
-        const itemDetails = gameData.itemDetailMap[item.itemHrid];
-        if (!itemDetails || item.itemHrid in inputPrices.base) continue;
-        if (performance.now() - sliceStart > 12) {
-            await yieldToBrowser();
-            sliceStart = performance.now();
-        }
+    const resolveInputs = (item, itemDetails) => {
         const base = priceBase(item.itemHrid, { context: 'networth' });
         inputPrices.base[item.itemHrid] = base.price;
         inputPrices.basePartial[item.itemHrid] = Boolean(base.partial);
@@ -910,6 +906,16 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
                 inputPrices.materialPartial[material.itemHrid] = Boolean(priced.partial);
             }
         }
+    };
+    for (const item of items) {
+        if (!((item.enhancementLevel || 0) >= 1)) continue;
+        const itemDetails = gameData.itemDetailMap[item.itemHrid];
+        if (!itemDetails || item.itemHrid in inputPrices.base) continue;
+        if (performance.now() - sliceStart > 12) {
+            await yieldToBrowser();
+            sliceStart = performance.now();
+        }
+        withAbsurdAsksHeld(() => resolveInputs(item, itemDetails));
     }
 
     const shared = {
