@@ -115,6 +115,7 @@ const fromLoadout = async (id) => parse(await handleViewCardFromSnapshot('L', id
 
 describe('own worn-build card', () => {
     test('every section lands where the viewer reads it', async () => {
+        game.characterData.characterTalismans = [...UNSLOTTED_TALISMANS, ...[...SLOTTED_TALISMANS].reverse()];
         const card = await worn();
         expect(card.general).toEqual(['Me', 'person_default', 'tshirt_default', '', '', '1']);
         expect(card.skills).toEqual(['', '', '', '80', '', '', '', '']);
@@ -247,9 +248,14 @@ describe('loadout card', () => {
     });
 
     test('a skilling loadout shows the skilling talismans it names', async () => {
+        // A chosen icon of the record's own type, so the type default cannot pass for it
+        game.characterData.characterTalismans = UNSLOTTED_TALISMANS.map((row) => ({
+            ...row,
+            iconHrid: row.id === 2837 ? '/talisman_icons/alchemy' : '',
+        }));
         game.snapshots = [loadout(1, '/action_types/milking', { talismanIdMap: { 1: 2837 } })];
         expect((await fromLoadout(1)).talismans).toEqual([
-            { icon: 'skilling', lines: [['milking_speed', 2]] },
+            { icon: 'alchemy', lines: [['milking_speed', 2]] },
             null,
             null,
         ]);
