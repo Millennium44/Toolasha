@@ -39,16 +39,17 @@ export function fiberFor(element) {
 }
 
 /**
- * The nearest React `onClick` prop at or above an element's fiber.
+ * The nearest React `onClick` prop (or another handler prop) at or above an element's fiber.
  * @param {Element} element - The element
  * @param {number} [maxHops=4] - How far up the fiber tree to look
+ * @param {string} [prop='onClick'] - The handler prop
  * @returns {Function|null}
  */
-export function reactClickHandlerFor(element, maxHops = 4) {
+export function reactClickHandlerFor(element, maxHops = 4, prop = 'onClick') {
     let fiber = fiberFor(element);
     for (let hops = 0; fiber && hops <= maxHops; hops++, fiber = fiber.return) {
-        const onClick = fiber.memoizedProps?.onClick;
-        if (typeof onClick === 'function') return onClick;
+        const handler = fiber.memoizedProps?.[prop];
+        if (typeof handler === 'function') return handler;
     }
     return null;
 }
@@ -65,12 +66,21 @@ export function reactClickHandlerFor(element, maxHops = 4) {
  *   element's own `onClick` (never an ancestor's) and never fall back to `element.click()`, so one call is
  *   at most one press. A handler that throws may already have sent its request, so it still reports
  *   'react'; 'none' means nothing at all was pressed.
+ * @param {boolean} [options.rightClick=false] - A right click: calls the element's own `onContextMenu`, with the
+ *   same rules as `ownHandlerOnly` (there is no DOM fallback).
  * @returns {'react'|'dom'|'none'} How the click was delivered
  */
-export function clickThroughReact(element, { reactFirst = false, ownHandlerOnly = false } = {}) {
+export function clickThroughReact(element, { reactFirst = false, ownHandlerOnly = false, rightClick = false } = {}) {
     if (!element) return 'none';
+    const ownOnly = ownHandlerOnly || rightClick;
+    const type = rightClick ? 'contextmenu' : 'click';
+    const button = rightClick ? 2 : 0;
     const viaReact = () => {
-        const handler = reactClickHandlerFor(element, ownHandlerOnly ? 0 : undefined);
+        const handler = reactClickHandlerFor(
+            element,
+            ownOnly ? 0 : undefined,
+            rightClick ? 'onContextMenu' : undefined
+        );
         if (!handler) return false;
         try {
             // Shaped like a real React SyntheticEvent as far as game handlers
@@ -84,21 +94,28 @@ export function clickThroughReact(element, { reactFirst = false, ownHandlerOnly 
             handler({
                 currentTarget: element,
                 target: element,
-                type: 'click',
-                button: 0,
+                type,
+                button,
                 detail: 1,
                 isTrusted: true,
                 preventDefault() {},
                 stopPropagation() {},
-                nativeEvent: { type: 'click', button: 0, detail: 1, isTrusted: true },
+                nativeEvent: {
+                    type,
+                    button,
+                    detail: 1,
+                    isTrusted: true,
+                    // The inventory tile's right-click handler acts on a mouse pointer or button 2
+                    ...(rightClick ? { pointerType: 'mouse' } : {}),
+                },
             });
             return true;
         } catch (error) {
             console.error('[ReactClick] React click handler threw:', error);
-            return ownHandlerOnly;
+            return ownOnly;
         }
     };
-    if (ownHandlerOnly) return viaReact() ? 'react' : 'none';
+    if (ownOnly) return viaReact() ? 'react' : 'none';
     if (reactFirst && viaReact()) return 'react';
     if (typeof element.click === 'function') {
         element.click();
