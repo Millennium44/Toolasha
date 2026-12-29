@@ -3696,16 +3696,18 @@ class BulkSellAssistant {
     _watchForRefusal() {
         this._stopWatchingRefusal();
         const stepKey = this._confirmedStep;
+        const retract = this._retractPost;
         this._refusalUnsub = onServerNotice((notice) => {
+            const refused = notice.level === 'error' && SALE_REFUSAL_KEYS.includes(notice.key);
+            // The form closes at the press, so a refusal can come after the step has moved off it
+            if (refused) retract?.();
             if (this.state !== 'awaiting_confirm' || this._confirmedStep !== stepKey || this._stepKey() !== stepKey) {
-                // The sale went through or the step moved on: nothing left to listen for
-                this._stopWatchingRefusal();
+                if (refused) this._stopWatchingRefusal();
                 return;
             }
-            if (notice.level !== 'error' || !SALE_REFUSAL_KEYS.includes(notice.key)) return;
+            if (!refused) return;
             this._stopWatchingRefusal();
             this._releaseSaleGuard();
-            this._retractPost?.();
             this._confirmedStep = null;
             this.confirmNote = `the game refused the sale (${notice.key.replace('errorNotification.', '')})`;
             this._render();
@@ -4237,14 +4239,17 @@ class BulkSellAssistant {
     }
 
     /**
-     * Tell the callers holding this item by number of the post about to be made. A form selling more than is free
-     * takes held copies with it, and is not announced as a post of spare ones.
+     * Tell the callers holding this item by number of the post about to be made. Nothing is posted of an item one
+     * holds whole. A form selling more than the callers leave free takes held copies with it, and is not announced
+     * as a post of spare ones.
      * @param {HTMLElement|null} modal - The open sell form
      * @returns {string|null} Why nothing may be posted
      */
     _announcePost(modal) {
         this._retractPost = null;
         if (!this.current || !modal) return null;
+        const kept = this._callerUnits();
+        if (kept === Number.MAX_SAFE_INTEGER) return 'all of this item is held now, so nothing was posted';
         const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
         const listeners = [...this.postListeners].filter(([name]) => {
             const provide = this.holdProviders.get(name);
@@ -4253,7 +4258,7 @@ class BulkSellAssistant {
         if (!listeners.length) return null;
         const units = this._modalQuantity(modal);
         if (units === null) return 'the modal quantity cannot be read';
-        if (units > this._liveCount()) return null;
+        if (units > this._rawLiveCount() - kept) return null;
         const shown = shownFormPrice(modal);
         const post = {
             itemHrid: this.current.itemHrid,
@@ -6133,7 +6138,8 @@ class BulkSellAssistant {
                 // its own.
                 this.state = 'awaiting_next';
                 this._mainAsked = true;
-                this._stopWatchingRefusal();
+                // A market post's refusal can still come: that watch runs out its own window
+                if (!market) this._stopWatchingRefusal();
                 if (market) this._noteRemainder(peak);
                 this._render();
             }
@@ -6221,6 +6227,8 @@ class BulkSellAssistant {
      * @param {number} peak - The stack's highest count seen while the form was open
      */
     _offerUnsold(peak) {
+        // The game never showed this sale, so what was told of it is taken back
+        this._retractPost?.();
         const live = this._liveCount();
         if (live <= 0) return;
         this.current.count = live;

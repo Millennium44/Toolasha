@@ -624,6 +624,15 @@ describe('an old listing that already leads at its price', () => {
         expect(world.sales).toEqual([expect.objectContaining({ route: 'list', price, amount: '115' })]);
     });
 
+    test('beside a caller’s held number, the post is told with the joined listing among its units', async () => {
+        const told = [];
+        bulkSell.addHoldProvider('caller', () => [{ key: CHEESE, units: 1 }], { onPost: (post) => told.push(post) });
+        await open(LEADS);
+        await repost([], true);
+        expect(world.sales).toEqual([expect.objectContaining({ price: '132000', amount: '114' })]);
+        expect(told).toEqual([expect.objectContaining({ units: 114, side: 'list', replaces: [1] })]);
+    });
+
     test.each([
         ['who matches', {}, OFFER],
         ['who undercuts, and would go under that seller', undercuts, '✔ Confirm'],

@@ -2068,6 +2068,36 @@ describe('confirming from the strip', () => {
                 expect(told).toEqual([]);
             });
 
+            test('by the game button, with the item held whole since the step opened: nothing is posted', () => {
+                const modal = openModal({ qty: 18 });
+                runAtStep0();
+                bulkSell.addHoldProvider('caller', () => ['/items/cheese']);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('held');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test.each([
+                [
+                    'refused by the game after its form closed',
+                    () => notices.handler({ level: 'error', key: 'errorNotification.itemIsLocked', variables: {} }),
+                ],
+                ['never shown by the game', () => vi.advanceTimersByTime(60_000)],
+            ])('a post %s is taken back', (_name, answer) => {
+                const modal = openModal({ qty: 18 });
+                runAtStep0();
+                waitOutHold();
+                confirmBtn().click();
+                vi.advanceTimersByTime(0);
+                expect(gameClicks).toBe(1);
+                modal.remove();
+                vi.advanceTimersByTime(400);
+                expect(undone).toBe(0);
+                answer();
+                expect(undone).toBe(1);
+            });
+
             test('a hold turning whole after the post leaves nothing to sell again', () => {
                 openModal({ qty: 18 });
                 runAtStep0();
