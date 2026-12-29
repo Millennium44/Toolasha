@@ -16,6 +16,7 @@ import { requestExpectedValue } from './alchemy-catalyst-mark.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { ALCHEMY_TAB_TYPES, getAlchemyTabElements } from './alchemy-tabs.js';
 import { selectAlchemyTab } from '../../utils/alchemy-navigation.js';
+import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { alchemyActionBlock, availableAlchemyActions, rankAlchemyActions } from '../../utils/transmute-queue-items.js';
@@ -25,6 +26,10 @@ export const SETTING = 'alchemy_openBestAction';
 /** How long expected values may take before the game's tab is left as it is */
 export const EXPECTED_VALUE_WAIT_MS = 1500;
 const POLL_MS = 100;
+/** Longest the panel may take to show the pressed item */
+export const PANEL_WAIT_MS = 600;
+/** A click in any of these while a press is pending is the player taking over */
+const PANEL_SELECTOR = '[class*="AlchemyPanel_"], [class*="SkillActionDetail_"], [class*="ItemSelector_"]';
 const MENU_SELECTOR = '[class*="Item_actionMenu"]';
 const TABS_SELECTOR = '[class*="AlchemyPanel_tabsComponentContainer"]';
 
@@ -38,7 +43,7 @@ function isGameMenuButton(target) {
     const menu = button?.closest(MENU_SELECTOR);
     if (!menu) return false;
     for (let node = button; node && node !== menu; node = node.parentElement) {
-        if (/(^|\s)mwi-/.test(node.getAttribute('class') || '')) return false;
+        if (/(^|\s)(mwi|toolasha)-/.test(node.getAttribute('class') || '')) return false;
     }
     return true;
 }
@@ -106,8 +111,8 @@ class AlchemyOpenBest {
 
     /** @private */
     _onClick(event) {
-        // A tab the player (or another part of Toolasha) picks wins over a pending press
-        if (event.target?.closest?.(`${TABS_SELECTOR} [role="tab"]`)) {
+        // A tab, slot or button the player (or another part of Toolasha) presses on the panel wins
+        if (event.target?.closest?.(PANEL_SELECTOR)) {
             this._cancel();
             return;
         }
@@ -130,6 +135,7 @@ class AlchemyOpenBest {
     /** @private */
     async _openBest(press, itemHrid, level) {
         try {
+            if (press !== this.press || !(await this._panelReady(press, itemHrid, level))) return;
             const strip = document.querySelector(TABS_SELECTOR);
             if (press !== this.press || !strip) return;
             const startTab = selectedTabIndex();
@@ -161,6 +167,35 @@ class AlchemyOpenBest {
         } catch (error) {
             console.error('[AlchemyOpenBest] Opening the best action failed:', error);
         }
+    }
+
+    /**
+     * Wait, briefly, for the tab strip and the pressed item in the slot: the game may draw either late.
+     * @private
+     */
+    _panelReady(press, itemHrid, level) {
+        const ready = () => Boolean(document.querySelector(TABS_SELECTOR)) && panelShows(itemHrid, level);
+        if (ready()) return true;
+        return new Promise((resolve) => {
+            let unwatch = null;
+            let timer = null;
+            const done = (result) => {
+                unwatch?.();
+                this.timers.cancelTimeout(timer);
+                this.wake = null;
+                resolve(result);
+            };
+            unwatch = createMutationWatcher(
+                document.body,
+                () => {
+                    if (press === this.press && ready()) done(true);
+                },
+                { childList: true, subtree: true, attributes: true, characterData: true },
+                'AlchemyOpenBest'
+            );
+            timer = this.timers.scheduleTimeout(() => done(false), PANEL_WAIT_MS);
+            this.wake = () => done(false);
+        });
     }
 
     /** @private */

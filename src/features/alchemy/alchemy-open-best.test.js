@@ -57,7 +57,7 @@ vi.mock('../market/expected-value-calculator.js', () => ({
 }));
 vi.mock('./alchemy-catalyst-mark.js', () => ({ requestExpectedValue: vi.fn(async () => {}) }));
 
-const { default: openBest, SETTING, EXPECTED_VALUE_WAIT_MS } = await import('./alchemy-open-best.js');
+const { default: openBest, SETTING, EXPECTED_VALUE_WAIT_MS, PANEL_WAIT_MS } = await import('./alchemy-open-best.js');
 const { openAlchemyOnItem } = await import('../../utils/alchemy-navigation.js');
 
 const figure = (perHour, extra = {}) => ({ profitPerHour: perHour, unpricedOutputs: [], ...extra });
@@ -336,6 +336,71 @@ describe('Alchemize opens the best action', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(settled).toHaveBeenCalledWith(false);
         wait.mockRestore();
+    });
+
+    /** The game's handler, drawing the panel its own way */
+    const gameDraws = (draw) =>
+        game.handleAlchemizeItem.mockImplementation((itemHash) => {
+            game.state.alchemyItemOverrideData = { itemHash };
+            draw(itemHash);
+            setTimeout(() => (game.state.alchemyItemOverrideData = null));
+        });
+
+    it('waits for a panel that mounts late', async () => {
+        gameDraws((hash) => setTimeout(() => drawPanel(hash), 200));
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it('waits for a slot filled late', async () => {
+        gameDraws((hash) => {
+            drawPanel(hash);
+            const use = document.querySelector('use');
+            const icon = use.getAttribute('href');
+            use.setAttribute('href', '#cheese');
+            setTimeout(() => use.setAttribute('href', icon), 200);
+        });
+        await press();
+        expect(clicks).toEqual([2]);
+    });
+
+    it.each([
+        ['the panel never comes', () => {}],
+        ['the panel comes too late', (hash) => setTimeout(() => drawPanel(hash), PANEL_WAIT_MS + 100)],
+    ])('gives up when %s', async (_name, draw) => {
+        gameDraws(draw);
+        await press();
+        expect(clicks).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+        [
+            'the player presses on the panel',
+            () => document.querySelector('.SkillActionDetail_alchemyComponent__b').click(),
+        ],
+        ['the feature is turned off', () => openBest.disable()],
+        ['the character switches', () => state.listeners.character_switching()],
+    ])('stops waiting for the slot when %s', async (_name, change) => {
+        let fill;
+        gameDraws((hash) => {
+            drawPanel(hash);
+            const use = document.querySelector('use');
+            const icon = use.getAttribute('href');
+            use.setAttribute('href', '#cheese');
+            fill = () => use.setAttribute('href', icon);
+        });
+        pressAlchemize(hashOf(HOLY_MILK));
+        await vi.advanceTimersByTimeAsync(100);
+        change();
+        fill();
+        await settle();
+        expect(clicks).toEqual([]);
+    });
+
+    it('does not catch a toolasha- button inside the item menu', async () => {
+        await press(HOLY_MILK, 0, { className: 'toolasha-alchemy-button' });
+        expect(clicks).toEqual([]);
     });
 
     it('does not catch a trip Toolasha makes itself', async () => {
