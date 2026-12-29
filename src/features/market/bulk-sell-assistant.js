@@ -742,6 +742,8 @@ class BulkSellAssistant {
         this._mainDid = null;
         /** The last thing it did, whatever dead moments came since */
         this._mainDidLast = '';
+        /** Whether the player's own press asked for the next thing the main button will do (see `_noteMain`) */
+        this._mainAsked = false;
         /** Until when no button of the strip takes a press: what stands under the finger may have changed */
         this._stripHeldUntil = 0;
         this._relistTimer = null;
@@ -1369,6 +1371,7 @@ class BulkSellAssistant {
             'font-weight:700; font-size:12px; padding:3px 7px; cursor:pointer; font-family:inherit;';
         skipBtn.addEventListener('click', () => {
             this._navigatedSinceClick = false;
+            this._mainAsked = true;
             this._noteKeptToTransmute();
             this._skip('skipped');
         });
@@ -1404,7 +1407,10 @@ class BulkSellAssistant {
         stopBtn.style.cssText =
             'visibility:hidden; border:0; border-radius:5px; background:rgba(244,67,54,0.25); color:#ff8a80; ' +
             'font-weight:700; font-size:12px; padding:3px 7px; cursor:pointer; font-family:inherit;';
-        stopBtn.addEventListener('click', () => this._stop('Stopped'));
+        stopBtn.addEventListener('click', () => {
+            this._mainAsked = true;
+            this._stop('Stopped');
+        });
 
         // Closing ends the run. The panel is the only thing showing what is
         // being sold and how far through it is, so leaving a run going behind a
@@ -1414,7 +1420,9 @@ class BulkSellAssistant {
         // progress one click away.
         widget.close.title = 'Close the panel. This also stops a run in progress.';
         widget.close.addEventListener('click', () => {
-            if (this.state !== 'idle' && this.state !== 'done') this._stop('Stopped');
+            if (this.state === 'idle' || this.state === 'done') return;
+            this._mainAsked = true;
+            this._stop('Stopped');
             this._togglePanel();
         });
 
@@ -2218,6 +2226,8 @@ class BulkSellAssistant {
      * one still being opened included. A sale already sent is left alone.
      */
     _applyChoice() {
+        // Its form comes up in place of the one the player was about to press on
+        this._mainAsked = false;
         const deciding =
             this.state === 'preparing' &&
             !this.advanceTimeout &&
@@ -3749,11 +3759,13 @@ class BulkSellAssistant {
         if (this.state === 'idle' || this.state === 'done') {
             if (this._building) return;
             this._navigatedSinceClick = false;
+            this._mainAsked = true;
             this._start();
         } else if (this.state === 'awaiting_next') {
             // Refuse while the late-sale watch runs (the disabled button already does; this covers a direct call)
             if (this._afterCloseWatch) return;
             this._navigatedSinceClick = false;
+            this._mainAsked = true;
             // A remainder left by a sale is this same step again, with its live count; anything else moves on
             if (!(this._sellAgain > 0)) this._advance();
             this.state = 'preparing';
@@ -3787,6 +3799,7 @@ class BulkSellAssistant {
         // This click's one game action is the navigation the restarted step makes, so a failure along the
         // way waits for the player's Next instead of opening another item's book
         this._navigatedSinceClick = true;
+        this._mainAsked = true;
         this.decision = null;
         this.state = 'preparing';
         const opSeq = this._opSeq;
@@ -4437,6 +4450,7 @@ class BulkSellAssistant {
                 return;
             }
             // The insta Sell button wasn't there (the bid moved, or went out of range): list instead
+            this._mainAsked = false;
             if (this._refuseForSlots()) return;
             // The decision as it stands now: the choice can have changed while the button was awaited
             const current = this.decision || result.decision;
@@ -4550,20 +4564,24 @@ class BulkSellAssistant {
     }
 
     /**
-     * Hold the main button whenever what it does has changed or it has come alive, so a double press is never taken
-     * for the next thing. Run by every draw, so it holds whichever way the step came to it.
+     * Hold the main button when what it does has changed without the player's press having asked for that (a new
+     * order book, a timer, a message, a fallback), or when the change is to or from a question about an older
+     * listing. What follows the player's own Next, Confirm or Stop is not held: a run is as fast as the presses.
+     * Run by every draw, so it holds whichever way the step came to it.
      */
     _noteMain() {
         const does = this._mainDoes();
         if (does === this._mainDid) return;
         const first = this._mainDid === null;
         this._mainDid = does;
-        if (does && !first) this._holdMain();
+        const asks = [does, this._mainDidLast].some((what) => /^(cancel|collect|price):/.test(what));
+        if (does && !first && (asks || !this._mainAsked)) this._holdMain();
         // A question about an older listing and its answer change what is on the strip, so no other button takes a
         // press then either: a second tap must never land on Stop
-        const asks = [does, this._mainDidLast].some((what) => /^(cancel|collect|price):/.test(what));
         if (asks && (does || this.state === 'preparing')) this._stripHeldUntil = Date.now() + RELIST_DEAD_MS;
-        if (does) this._mainDidLast = does;
+        if (!does) return;
+        this._mainDidLast = does;
+        this._mainAsked = false;
     }
 
     /** Hold the main button for a moment: what it does has just changed under the player's finger */
@@ -5774,6 +5792,7 @@ class BulkSellAssistant {
                 // its own Next press, so every server action has a click of
                 // its own.
                 this.state = 'awaiting_next';
+                this._mainAsked = true;
                 this._stopWatchingRefusal();
                 if (market) this._noteRemainder(peak);
                 this._render();
@@ -5835,6 +5854,8 @@ class BulkSellAssistant {
             if (answered || Date.now() >= until) {
                 if (!answered && sent) this._offerUnsold(peak);
                 else if (!answered) this._offerNotPosted();
+                // Nothing sold: Next comes by the wait running out, not by a sale the player made
+                this._mainAsked = answered;
                 clearInterval(this._afterCloseWatch);
                 this._afterCloseWatch = null;
                 // The watch gates the Next button; redraw so it arms again however the watch ended
@@ -5912,6 +5933,7 @@ class BulkSellAssistant {
         // unbroken run of such items can never walk the queue on its own.
         // Units of a canceled listing are left unposted by this: the strip stays on them until Next
         if (this._navigatedSinceClick || this._backLines().length > 0) {
+            if (this._navigatedSinceClick) this._mainAsked = false;
             this.state = 'awaiting_next';
             this._stopWatchingRefusal();
             this._render();
@@ -6004,6 +6026,7 @@ class BulkSellAssistant {
         this._releaseMain();
         this._mainDid = null;
         this._mainDidLast = '';
+        this._mainAsked = false;
         this._stripHeldUntil = 0;
         if (this.watcher) {
             this.watcher();

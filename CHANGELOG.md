@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Bulk Sell now lets you pick Auto, List or Now for each item and enhancement level, and remembers it. It also shows and weighs the price your listing will really post at, including the one-step undercut from your price settings.
 
+### Bulk Sell clears an undercut listing first
+
+When another seller is cheaper than your older listing of the same item, Bulk Sell offers to cancel it, one press for each, and then posts everything together. The sell form also follows a price that moves, and the strip says when your listing slots are full.
+
 ### Alchemize opens the best tab
 
 Alchemize on an item now opens the Alchemy tab that earns the most for it: Coinify, Decompose or Transmute. A setting turns it off.

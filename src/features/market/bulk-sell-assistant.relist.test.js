@@ -1242,6 +1242,22 @@ describe('units that came back', () => {
     });
 });
 
+/** The bag's cheese tile, whose click opens the item menu with its vendor sale */
+function vendorTile() {
+    const tile = document.createElement('div');
+    tile.className = 'Inventory_items__a';
+    tile.innerHTML =
+        '<div class="Item_itemContainer__a"><div class="Item_item__a"><svg><use href="/items.svg#cheese"></use></svg></div></div>';
+    tile.querySelector('.Item_item__a').addEventListener('click', () => {
+        if (document.querySelector('.Item_actionMenu__a')) return;
+        const menu = document.createElement('div');
+        menu.className = 'Item_actionMenu__a';
+        menu.innerHTML = '<div class="Item_name__a">60 Cheese</div><button>Sell For 30,000,000 Coins</button>';
+        document.body.appendChild(menu);
+    });
+    document.body.appendChild(tile);
+}
+
 describe('a press meant for what the button did before', () => {
     /** Until the main button stands for a sale, then a press on it at once */
     const pressAsItChanges = async () => {
@@ -1261,18 +1277,7 @@ describe('a press meant for what the button did before', () => {
     };
 
     test('does not sell to the vendor when the offer to cancel turns into that', async () => {
-        const tile = document.createElement('div');
-        tile.className = 'Inventory_items__a';
-        tile.innerHTML =
-            '<div class="Item_itemContainer__a"><div class="Item_item__a"><svg><use href="/items.svg#cheese"></use></svg></div></div>';
-        tile.querySelector('.Item_item__a').addEventListener('click', () => {
-            if (document.querySelector('.Item_actionMenu__a')) return;
-            const menu = document.createElement('div');
-            menu.className = 'Item_actionMenu__a';
-            menu.innerHTML = '<div class="Item_name__a">60 Cheese</div><button>Sell For 30,000,000 Coins</button>';
-            document.body.appendChild(menu);
-        });
-        document.body.appendChild(tile);
+        vendorTile();
         await open();
         expect(label()).toBe(OFFER);
         settings.market_bulkSellVendorCheck = true;
@@ -1296,21 +1301,187 @@ describe('a press meant for what the button did before', () => {
         expect(world.opened).toEqual(['list']);
     });
 
-    test('does not open the next item as the sale before it is dealt with', async () => {
-        game.items = [stack(CHEESE, 60), stack(MILK, 4)];
+    test('does not sell to the vendor when a new order book turns the offer to cancel into that', async () => {
+        vendorTile();
+        await open();
+        expect(label()).toBe(OFFER);
+        settings.market_bulkSellVendorCheck = true;
+        game.details[CHEESE].sellPrice = 500000;
+        sendBook(UNDERCUT);
+        await pressAsItChanges();
+        expect(game.sent).toEqual([]);
+    });
+
+    test('does not cancel a listing for a player pressing on to the sale', async () => {
+        part('main').click();
+        await wait(10);
+        sendBook(UNDERCUT);
+        await wait(50);
+        expect(label()).toBe(OFFER);
+        part('main').click();
+        await wait();
+        expect(game.sent).toEqual([]);
+        await press('main');
+        expect(game.sent).toEqual([['cancel', 1]]);
+    });
+
+    test('does not sell as Leave it brings the form up', async () => {
+        await open();
+        part('leave').click();
+        await pressAsItChanges();
+    });
+
+    test('does not sell as Check price brings the form up', async () => {
+        await open();
+        await cancelOld(115);
+        await wait(2000);
+        expect(label()).toBe('▶ Check price');
+        part('main').click();
+        await wait(10);
+        sendBook([[128000, 5]]);
+        await pressAsItChanges();
+    });
+
+    test('does not sell as another choice brings its form up, pressed before the first one opened or after', async () => {
         game.listings = [];
         await open([[129000, 5]]);
+        part('choice-now').click();
+        expect(bulkSell.state).toBe('preparing');
+        await pressAsItChanges();
+        expect(world.opened).toEqual(['list', 'now']);
+        await press('stop');
+
+        sellChoices.stop();
+        store.data.clear();
+        world.opened = [];
         part('main').click();
-        game.items = [stack(MILK, 4)];
-        const next = () => bulkSell.state === 'awaiting_next' && !bulkSell._afterCloseWatch;
-        for (let tick = 0; tick < 500 && !next(); tick++) await wait(10);
-        expect(next()).toBe(true);
-        bulkSell._onMainClick();
+        await wait(10);
+        part('choice-now').click();
+        await wait(10);
+        sendBook([[129000, 5]]);
+        await pressAsItChanges();
+    });
+
+    test('does not post the listing a sale turns into once its buy orders are gone', async () => {
+        settings.market_bulkSellMinListingValue = 1e12;
+        game.listings = [];
+        await open([[129000, 5]]);
+        expect(world.opened).toEqual(['now']);
+        sendBook([[129000, 5]], []);
+        part('main').click();
+        expect(bulkSell.state).toBe('preparing');
+        await pressAsItChanges();
+        expect(world.opened).toEqual(['now', 'list']);
+    });
+
+    test('does not pass an item over as it skips itself, or as its form is closed with nothing sold', async () => {
+        game.items = [stack(CHEESE, 60), stack(MILK, 4), stack(SWORD, 2)];
+        game.listings = [];
+        const refusedAsNext = async () => {
+            for (let tick = 0; tick < 1000 && !/Next/.test(label()); tick++) await wait(10);
+            await wait(50);
+            const { navigations } = world;
+            bulkSell._onMainClick();
+            await wait(20);
+            expect(world.navigations).toBe(navigations);
+            await wait();
+        };
+        part('main').click();
+        await refusedAsNext();
+        expect(headline()).toContain('no market data');
+        await open([[129000, 5]]);
+        form().remove();
+        await wait(250);
+        expect(part('main').disabled).toBe(true);
+        for (let tick = 0; tick < 1000 && bulkSell._afterCloseWatch; tick++) await wait(10);
+        await refusedAsNext();
+    });
+});
+
+describe('a plain run', () => {
+    /** Until the main button stands for this, then 50 ms more */
+    const appears = async (what) => {
+        // It says Confirm, dimmed, while the item is still being checked
+        const there = () => label().includes(what) && bulkSell.state !== 'preparing';
+        for (let tick = 0; tick < 1000 && !there(); tick++) await wait(10);
+        expect(there()).toBe(true);
         await wait(50);
-        expect(world.navigations).toBe(1);
-        await wait();
-        await press('main');
+        expect(part('main').disabled).toBe(false);
+    };
+    /** Confirm takes the press at once, and sells as soon as the game's form is filled in, which takes 200 ms */
+    const confirmSale = async () => {
+        await appears('Confirm');
+        const confirm = vi.spyOn(bulkSell, '_onConfirmClick');
+        part('main').click();
+        expect(confirm).toHaveBeenCalledTimes(1);
+        confirm.mockRestore();
+        await wait(200);
+        const before = world.sales.length;
+        part('main').click();
+        await wait(10);
+        expect(world.sales).toHaveLength(before + 1);
+    };
+
+    test.each([
+        ['list', 0],
+        ['now', 1e12],
+    ])('takes every press 50 ms after its button appears (%s)', async (route, minListingValue) => {
+        settings.market_bulkSellMinListingValue = minListingValue;
+        game.listings = [];
+        game.items = [stack(CHEESE, 60), stack(MILK, 4), stack(SWORD, 2)];
+        await appears('Bulk Sell');
+        part('main').click();
+        for (let sold = 1; sold <= 3; sold++) {
+            await wait(10);
+            expect(world.navigations).toBe(sold);
+            sendBook([[129000, 5]]);
+            await confirmSale();
+            expect(world.sales.map((sale) => sale.route)).toEqual(Array(sold).fill(route));
+            game.items = game.items.slice(1);
+            await appears('Next');
+            part('main').click();
+        }
+        await appears('Bulk Sell');
+    });
+
+    test('takes the press on a sale to the vendor as soon', async () => {
+        vendorTile();
+        game.listings = [];
+        settings.market_bulkSellVendorCheck = true;
+        game.details[CHEESE].sellPrice = 500000;
+        part('main').click();
+        await wait(10);
+        sendBook([[129000, 5]]);
+        await appears('Confirm');
+        expect(bulkSell.decision.vendor).toBe(true);
+        const confirm = vi.spyOn(bulkSell, '_onConfirmClick');
+        part('main').click();
+        expect(confirm).toHaveBeenCalledTimes(1);
+        confirm.mockRestore();
+    });
+
+    test('starts again as soon after Stop, and goes on as soon after Skip and Retry', async () => {
+        game.listings = [];
+        game.items = [stack(CHEESE, 60), stack(MILK, 4)];
+        await open([[129000, 5]]);
+        part('stop').click();
+        // Stop leaves the game's form to the player, who closes it
+        form().remove();
+        await appears('Bulk Sell');
+        part('main').click();
+        await wait(10);
         expect(world.navigations).toBe(2);
+        sendBook([[129000, 5]]);
+        await appears('Confirm');
+        part('retry').click();
+        await wait(700);
+        sendBook([[129000, 5]]);
+        await appears('Confirm');
+        part('skip').click();
+        await wait(700);
+        sendBook([[129000, 5]]);
+        await confirmSale();
+        expect(world.sales.map(({ itemHrid }) => itemHrid)).toEqual([MILK]);
     });
 });
 
