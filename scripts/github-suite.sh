@@ -25,7 +25,8 @@ _github_runs() { # everything GitHub has on the commit, as JSON
 
 _github_jobs() { _github_net gh api "repos/$GITHUB_SUITE_REPO/actions/runs/$1/jobs?per_page=100"; }
 
-_github_read() { node "$GITHUB_SUITE_DIR/github-runs.mjs" "$@"; }
+# With MSYS_NO_PATHCONV set, Git Bash hands node a /c/... path it cannot open
+_github_read() { env -u MSYS_NO_PATHCONV node "$GITHUB_SUITE_DIR/github-runs.mjs" "$@"; }
 
 # Prints the commit the temporary branch is at on origin, or nothing. Returns non-zero when origin cannot be asked.
 _github_branch_at() {
