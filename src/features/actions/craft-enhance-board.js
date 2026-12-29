@@ -146,9 +146,18 @@ const PRESS_SLOP = 8;
 
 /**
  * Presses that are not "outside" the window: other Toolasha windows, menus and popups (the Enhancing Calculator opened
- * from here among them), toasts, game tooltips and the button that opens this window
+ * from here among them), toasts, the game's tooltips, menus and dialogs (the item dictionary opened from here) and
+ * the button that opens this window
  */
-const NOT_OUTSIDE = `[data-toolasha-surface], #toolasha-toasts, .MuiTooltip-popper, .${OPEN_BUTTON_CLASS}`;
+const NOT_OUTSIDE = [
+    '[data-toolasha-surface]',
+    '#toolasha-toasts',
+    '.MuiTooltip-popper',
+    '.MuiPopover-root',
+    '.MuiModal-root',
+    '[class*="Modal_modalContainer"]',
+    `.${OPEN_BUTTON_CLASS}`,
+].join(', ');
 
 const ENHANCING_PANEL = '[class*="EnhancingPanel_enhancingPanel"]';
 

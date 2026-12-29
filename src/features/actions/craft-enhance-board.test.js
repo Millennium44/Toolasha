@@ -536,6 +536,8 @@ describe('a press outside the window', () => {
             (el) => (el.id = 'toolasha-toasts'),
             (el) => (el.className = 'MuiTooltip-popper'),
             (el) => (el.className = 'mwi-craft-enhance-open'),
+            (el) => (el.className = 'Modal_modalContainer__a1'),
+            (el) => (el.className = 'MuiPopover-root'),
         ]) {
             const el = game();
             make(el);
