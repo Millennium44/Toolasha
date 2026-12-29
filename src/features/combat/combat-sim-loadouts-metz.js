@@ -186,8 +186,8 @@ const gearKey = (row) => `${row.itemLocationHrid}|${row.itemHrid}|${row.enhancem
 
 /**
  * Whether a built loadout still is what the game has saved under its id: the same gear (rebuilt the way
- * the publisher builds it, from the saved pieces and what is worn and owned now), abilities at no lower
- * level, food and drinks. The built list can be a GM-stored copy older than the character data.
+ * the publisher builds it, from the saved pieces and what is worn and owned now), abilities in the same
+ * order at no lower level, food, drinks and triggers. The built list can be a GM-stored copy older than the character data.
  */
 function matchesSavedLoadout(loadout, saved, { items, abilities, itemDetailMap }) {
     const held = (items || []).filter((item) => item?.itemHrid && item.count !== 0);
@@ -212,6 +212,14 @@ function matchesSavedLoadout(loadout, saved, { items, abilities, itemDetailMap }
         (piece) => !TOOL_SLOT_PATTERN.test(piece.itemLocationHrid || '')
     );
     const learned = new Map((abilities || []).map((ability) => [ability?.abilityHrid, ability?.level]));
+    const savedAbilities = Object.entries(saved.abilityMap || {})
+        .filter(([, hrid]) => hrid)
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, hrid]) => hrid);
+    const sameTriggers = (rows, map, key) =>
+        (rows || []).every(
+            (row) => JSON.stringify(triggersFor(map || {}, row[key])) === JSON.stringify(loadout.triggerMap?.[row[key]])
+        );
     const sameConsumables = (built, hrids) =>
         sameList(
             (built || []).map((row) => row.itemHrid),
@@ -219,13 +227,14 @@ function matchesSavedLoadout(loadout, saved, { items, abilities, itemDetailMap }
         );
     return (
         sameList((loadout.equipment || []).map(gearKey), expected.map(gearKey)) &&
-        sameList(
-            (loadout.abilities || []).map((ability) => ability.abilityHrid),
-            Object.values(saved.abilityMap || {}).filter(Boolean)
-        ) &&
+        // In slot order: the order is the casting priority
+        JSON.stringify((loadout.abilities || []).map((ability) => ability.abilityHrid)) ===
+            JSON.stringify([...new Set(savedAbilities)]) &&
         (loadout.abilities || []).every((ability) => ability.level >= (learned.get(ability.abilityHrid) || 0)) &&
         sameConsumables(loadout.food, saved.foodItemHrids) &&
-        sameConsumables(loadout.drinks, saved.drinkItemHrids)
+        sameConsumables(loadout.drinks, saved.drinkItemHrids) &&
+        sameTriggers(loadout.abilities, saved.abilityCombatTriggersMap, 'abilityHrid') &&
+        sameTriggers([...loadout.food, ...loadout.drinks], saved.consumableCombatTriggersMap, 'itemHrid')
     );
 }
 

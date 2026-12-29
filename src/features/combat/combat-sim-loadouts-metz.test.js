@@ -612,4 +612,36 @@ describe('markGroupLoadout against what the publisher really builds', () => {
         expect(built[0].equipment).toEqual([piece('body', 'worn_body', 6), piece('two_hand', 'group_bow', 10)]);
         expect(marked.groupCombat).toBe(true);
     });
+
+    const two = {
+        id: '31',
+        equipment: [],
+        abilities: [
+            { abilityHrid: '/abilities/poke', level: 50 },
+            { abilityHrid: '/abilities/heal', level: 20 },
+        ],
+        food: [],
+        drinks: [],
+        triggerMap: { '/abilities/poke': [], '/abilities/heal': [HP_BELOW_60] },
+    };
+    const game = (abilityMap, healTrigger = HP_BELOW_60) => ({
+        characterLoadoutMap: {
+            31: {
+                wearableMap: {},
+                abilityMap,
+                abilityCombatTriggersMap: { '/abilities/poke': [], '/abilities/heal': [healTrigger] },
+            },
+        },
+        items: [],
+        abilities: [],
+        itemDetailMap: {},
+    });
+
+    test.each([
+        ['the same order', game({ 1: '/abilities/poke', 2: '', 3: '/abilities/heal' }), true],
+        ['abilities swapped since', game({ 1: '/abilities/heal', 3: '/abilities/poke' }), undefined],
+        ['a trigger changed since', game({ 1: '/abilities/poke', 3: '/abilities/heal' }, ENEMIES_2), undefined],
+    ])('a stored copy is marked only while it still fights the same: %s', (_label, current, mark) => {
+        expect(markGroupLoadout([two], 31, current)[0].groupCombat).toBe(mark);
+    });
 });
