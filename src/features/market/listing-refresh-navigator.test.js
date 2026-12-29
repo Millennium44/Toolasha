@@ -69,10 +69,57 @@ afterEach(() => {
 });
 
 describe('the Refresh button', () => {
-    test('is injected after Upgrade Capacity', () => {
+    test('is drawn first in the count row, appended so the game keeps its own children in place', () => {
         const btn = refreshButton();
-        expect(btn).toBeTruthy();
-        expect(btn.previousElementSibling.textContent).toBe('Upgrade Capacity');
+        expect(btn.id).toBe('mwi-listing-refresh-btn');
+        expect(btn.parentElement.lastElementChild).toBe(btn);
+        // happy-dom does no layout: pin the declarations that put it first at a fixed width
+        const css = document.getElementById('toolasha-listing-step-buttons').textContent;
+        expect(css).toMatch(/#mwi-listing-refresh-btn, #mwi-listing-next-btn \{[^}]*order: -1;[^}]*width: 6rem;/);
+    });
+
+    test('a second press before the listing opens is ignored, not queued', () => {
+        refreshButton().click();
+        refreshButton().click();
+
+        expect(mocks.navigate).toHaveBeenCalledTimes(1);
+        expect(refreshNavigator.getSessionProgress().index).toBe(0);
+    });
+
+    test('a redrawn count row (back on My Listings) takes presses again at once', () => {
+        refreshButton().click();
+        expect(refreshNavigator.isWaiting()).toBe(true);
+        drawMyListings([
+            { hrid: '/items/plank', id: 'a' },
+            { hrid: '/items/sword', level: 5, id: 'b' },
+        ]);
+        refreshButton().click();
+
+        expect(refreshNavigator.getSessionProgress().index).toBe(1);
+    });
+
+    test('takes presses again once the wait runs out', () => {
+        vi.useFakeTimers();
+        refreshButton().click();
+        expect(vi.getTimerCount()).toBe(1);
+        vi.advanceTimersByTime(4000);
+        refreshButton().click();
+
+        expect(mocks.navigate).toHaveBeenCalledTimes(2);
+        vi.useRealTimers();
+    });
+
+    test('cleanup leaves no button, stylesheet or timer', () => {
+        vi.useFakeTimers();
+        refreshButton().click();
+        expect(document.getElementById('toolasha-listing-step-buttons')).not.toBeNull();
+        refreshNavigator.cleanup();
+
+        expect(refreshButton()).toBeUndefined();
+        expect(document.getElementById('toolasha-listing-step-buttons')).toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.useRealTimers();
+        refreshNavigator.initialize();
     });
 
     test('does nothing until clicked', () => {
@@ -126,6 +173,10 @@ describe('the Refresh button', () => {
         refreshNavigator.advanceSession();
 
         // Session left sitting on the second listing; restarting wraps back to the first.
+        drawMyListings([
+            { hrid: '/items/plank', id: 'a' },
+            { hrid: '/items/sword', level: 5, id: 'b' },
+        ]);
         refreshButton().click();
         expect(refreshNavigator.getSessionProgress().index).toBe(0);
     });

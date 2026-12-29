@@ -8,6 +8,10 @@
  * button is redundant while a session is active — it's only hidden while the currently-open
  * item matches the session's current listing, and restored otherwise.
  *
+ * It is drawn first in the nav row, in the spot and width of My Listings' Refresh. While a press is
+ * still loading its listing the button keeps its place, disabled, so nothing slides under the
+ * pointer.
+ *
  * The button never advances by itself: one click moves exactly one listing, and the last one
  * ends the session and returns to the table.
  */
@@ -19,12 +23,25 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
 import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
-import listingRefreshNavigator from './listing-refresh-navigator.js';
+import listingRefreshNavigator, {
+    ensureListingButtonStyles,
+    LISTING_BTN_STYLE_ID,
+    NEXT_BTN_ID,
+} from './listing-refresh-navigator.js';
 import { fiberFor } from '../../utils/react-click.js';
+import { removeStyles } from '../../utils/dom.js';
 
 const CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 const BTN_CLASS = 'Button_button__1Fe9z Button_small__3fqC7';
-const NEXT_BTN_ID = 'mwi-listing-next-btn';
+
+/**
+ * @param {{itemHrid: string, enhancementLevel: number}|null} a
+ * @param {{itemHrid: string, enhancementLevel: number}|null} b
+ * @returns {boolean} Whether both name the same order book
+ */
+function sameBook(a, b) {
+    return Boolean(a && b) && a.itemHrid === b.itemHrid && a.enhancementLevel === b.enhancementLevel;
+}
 
 /**
  * Whether the game drew this button as its order-book Refresh. The label is translated, but Refresh is the only
@@ -79,6 +96,7 @@ class ListingNextNavigator {
 
     _watch() {
         const update = () => this._update();
+        listingRefreshNavigator.waitHooks = { openItem: () => this._getCurrentItem(), expired: update };
 
         if (!this.watcher) {
             this.watcher = createMutationWatcher(document.body, update, {
@@ -134,12 +152,16 @@ class ListingNextNavigator {
         }
 
         const currentItem = this._getCurrentItem();
-        const matches =
-            currentItem &&
-            currentItem.itemHrid === progress.current.itemHrid &&
-            currentItem.enhancementLevel === progress.current.enhancementLevel;
+        const matches = sameBook(currentItem, progress.current);
 
-        if (!matches) {
+        // The wait is over once the wanted book is open, or the player opened some other one.
+        // No readable item is the page still loading.
+        if (matches || (currentItem && !sameBook(currentItem, listingRefreshNavigator.waitingFrom()))) {
+            listingRefreshNavigator.endWait();
+        }
+        const waiting = listingRefreshNavigator.isWaiting();
+
+        if (!matches && !waiting) {
             this._restore();
             return;
         }
@@ -169,6 +191,7 @@ class ListingNextNavigator {
             btn.style.flexShrink = '0';
             btn.style.whiteSpace = 'nowrap';
             btn.addEventListener('click', () => this._handleClick());
+            ensureListingButtonStyles();
             // Lets the row wrap rather than squeeze the game's own buttons; see market-nav-row.js.
             allowNavRowToWrap();
             container.appendChild(btn);
@@ -176,12 +199,18 @@ class ListingNextNavigator {
         }
 
         const label = progress.isLast ? 'Back to My Listings' : `Next (${progress.index + 1}/${progress.total})`;
-        if (this.nextBtn.textContent !== label) this.nextBtn.textContent = label;
+        if (this.nextBtn.textContent !== label) {
+            this.nextBtn.textContent = label;
+            // The way back is longer than the shared width: two small lines within the button's height
+            this.nextBtn.toggleAttribute('data-mwi-two-line', progress.isLast);
+            this.nextBtn.style.whiteSpace = progress.isLast ? 'normal' : 'nowrap';
+        }
+        if (this.nextBtn.disabled !== waiting) this.nextBtn.disabled = waiting;
     }
 
     _handleClick() {
         const progress = listingRefreshNavigator.getSessionProgress();
-        if (!progress) return;
+        if (!progress || listingRefreshNavigator.isWaiting()) return;
 
         if (progress.isLast) {
             listingRefreshNavigator.endSession();
@@ -189,6 +218,8 @@ class ListingNextNavigator {
             navigateToMyListings();
         } else {
             listingRefreshNavigator.advanceSession();
+            // Drawn now rather than on the next DOM change, so a quick second press finds it waiting
+            this._update();
         }
     }
 
@@ -199,6 +230,8 @@ class ListingNextNavigator {
                 this.watcher = null;
             }
             this._restore();
+            listingRefreshNavigator.waitHooks = null;
+            removeStyles(LISTING_BTN_STYLE_ID);
         } catch (error) {
             console.error('[Listing Next Navigator] Disable failed part-way:', error);
         } finally {

@@ -212,10 +212,148 @@ describe('when the page is not the session’s current listing', () => {
     });
 
     test('an unknown sprite is not resolved into an item', () => {
+        refreshNavigator.endWait();
         drawOrderBook('not_a_real_item');
         nextNavigator._update();
 
         expect(nextButton()).toBeNull();
+    });
+});
+
+describe('one spot while stepping through', () => {
+    /** Swap the open item in place, keeping the nav row, as the game's re-render does */
+    function openItem(spriteId, level = 0) {
+        const badge = level ? `<div class="Item_enhancementLevel__x">+${level}</div>` : '';
+        document.querySelector('.MarketplacePanel_currentItem__3ercC').innerHTML =
+            `<svg><use href="/static/media/items_sprite.svg#${spriteId}"></use></svg>${badge}`;
+    }
+
+    /** Start a session over these listings with the first one's book already open */
+    function session(listings, withAllLevels = false) {
+        refreshNavigator.endSession();
+        refreshNavigator.session = {
+            items: listings.map(([itemHrid, enhancementLevel]) => ({ itemHrid, enhancementLevel, listingId: null })),
+            currentIndex: 0,
+        };
+        drawOrderBook(listings[0][0].split('/')[2], listings[0][1]);
+        const row = nativeRefresh().parentElement;
+        row.insertAdjacentHTML('afterbegin', '<button id="all">All Items</button>');
+        if (withAllLevels) nativeRefresh().insertAdjacentHTML('beforebegin', '<button>All Levels</button>');
+        nextNavigator._update();
+    }
+
+    const THREE = [
+        ['/items/plank', 0],
+        ['/items/sword', 5],
+        ['/items/plank', 3],
+    ];
+
+    afterEach(() => vi.useRealTimers());
+
+    test.each([false, true])('Next is drawn first and appended last (All Levels: %s)', (withAllLevels) => {
+        session(THREE, withAllLevels);
+
+        expect(nextButton().parentElement.lastElementChild).toBe(nextButton());
+        const css = document.getElementById('toolasha-listing-step-buttons').textContent;
+        expect(css).toMatch(/#mwi-listing-next-btn \{[^}]*order: -1;/);
+    });
+
+    test('keeps its place, disabled, while the next listing loads, and swallows a second press', () => {
+        session(THREE);
+        const button = nextButton();
+        button.click();
+
+        expect(nextButton()).toBe(button);
+        expect(button.disabled).toBe(true);
+        expect(nativeRefresh().style.display).toBe('none');
+
+        // Even a press that reaches the handler does nothing
+        nextNavigator._handleClick();
+        expect(mocks.navigate).toHaveBeenCalledTimes(1);
+        expect(refreshNavigator.getSessionProgress().index).toBe(1);
+
+        openItem('sword', 5);
+        nextNavigator._update();
+        expect(nextButton().disabled).toBe(false);
+        expect(nextButton().textContent).toBe('Next (2/3)');
+    });
+
+    test('is there at once after Refresh, before the item is readable', () => {
+        session(THREE);
+        refreshNavigator.session = { items: [{ itemHrid: '/items/sword', enhancementLevel: 5 }], currentIndex: 0 };
+        refreshNavigator._navigateToCurrent();
+        document.querySelector('.MarketplacePanel_currentItem__3ercC').remove();
+        nextNavigator._update();
+
+        expect(nextButton().disabled).toBe(true);
+    });
+
+    test('a row the game draws again mid-load gets the waiting button back', () => {
+        session(THREE);
+        nextButton().click();
+        document.body.innerHTML =
+            '<div class="MarketplacePanel_marketNavButtonContainer__q"><button id="native-refresh">Refresh</button></div>';
+        nextNavigator._update();
+
+        expect(nextButton().disabled).toBe(true);
+        expect(nativeRefresh().style.display).toBe('none');
+    });
+
+    test('restores the row when the wanted item never opens', () => {
+        vi.useFakeTimers();
+        session(THREE);
+        nextButton().click();
+        vi.advanceTimersByTime(3999);
+        expect(nextButton()).not.toBeNull();
+
+        vi.advanceTimersByTime(1);
+        expect(nextButton()).toBeNull();
+        expect(nativeRefresh().style.display).toBe('');
+    });
+
+    test('restores the row at once when the player opens another item mid-load', () => {
+        session(THREE);
+        nextButton().click();
+        openItem('plank', 7);
+        nextNavigator._update();
+
+        expect(nextButton()).toBeNull();
+        expect(nativeRefresh().style.display).toBe('');
+        expect(refreshNavigator.isWaiting()).toBe(false);
+    });
+
+    test('does not wait between a buy and a sell of the same book', () => {
+        session([
+            ['/items/plank', 0],
+            ['/items/plank', 0],
+        ]);
+        nextButton().click();
+
+        expect(refreshNavigator.isWaiting()).toBe(false);
+        expect(nextButton().disabled).toBe(false);
+        expect(nextButton().textContent).toBe('Back to My Listings');
+    });
+
+    test('the way back wraps in the same button, on one listing only too', () => {
+        session([['/items/plank', 0]]);
+
+        expect(nextButton().textContent).toBe('Back to My Listings');
+        expect(nextButton().hasAttribute('data-mwi-two-line')).toBe(true);
+        expect(nextButton().style.whiteSpace).toBe('normal');
+    });
+
+    test('cleanup mid-load leaves no button, stylesheet or timer', () => {
+        vi.useFakeTimers();
+        session(THREE);
+        nextButton().click();
+        expect(document.getElementById('toolasha-listing-step-buttons')).not.toBeNull();
+        nextNavigator.cleanup();
+        refreshNavigator.cleanup();
+
+        expect(nextButton()).toBeNull();
+        expect(nativeRefresh().style.display).toBe('');
+        expect(document.getElementById('toolasha-listing-step-buttons')).toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 
