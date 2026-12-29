@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Hourly profit follows what the market trades
 
-Hourly profit in item tooltips, Alchemy Lookup, the inventory dots and the Bulk Sell hint is now limited to what the market really trades, and says when it is held back. Copies you would have to buy count at the buy price, and an item whose daily trades are not known yet says so.
+With the Price history panel on, hourly profit in item tooltips, Alchemy Lookup, Best Items, the inventory dots and the Bulk Sell hint is limited to what the market really trades in a day, and says when it is held back. When the best catalyst cannot be bought fast enough, the next best one is used. An item whose daily trades are not known yet says so. With that panel off there are no trade counts, so nothing is limited.
 
 ### Dungeon Tracker filters follow your run
 
