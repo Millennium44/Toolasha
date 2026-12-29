@@ -776,7 +776,7 @@ describe('Bulk Sell while the price ranges are off', () => {
                 test('a bid arriving over the price before the press stops it', async () => {
                     const form = await start({ asks: [[400, 3]], bids: [[2, 100]] });
                     await settle();
-                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[900, 1]], [[450, 100]]);
+                    game.lastBooks.marketItemOrderBooks.orderBooks[0] = book([[400, 3]], [[450, 100]]);
                     await confirm();
                     expect(form.sold).toEqual([]);
                     expect(bulkSell.confirmNote).toContain('a buy offer of 450');

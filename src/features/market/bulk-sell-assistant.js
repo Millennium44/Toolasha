@@ -551,6 +551,8 @@ const SALE_ANSWER_WAIT_MS = 8000;
 const PRESS_MAX_LAG_MS = 100;
 /** How long after the main button's meaning changed a press on it still counts as one for what it said before */
 const RELIST_DEAD_MS = 600;
+/** How long after the price moved under an open form a press may still have been made on the old one */
+const REPRICE_READ_MS = 600;
 /** How long a cancel or a collect waits for the game's answer before the strip says there was none */
 const RELIST_ANSWER_WAIT_MS = 8000;
 /** How long units that came back are awaited in the bag, and how long of that a newer order book is */
@@ -734,6 +736,9 @@ class BulkSellAssistant {
         this._notPosted = false;
         /** The step, by `_opSeq`, that was told its canceled units are not in the bag yet */
         this._missingToldSeq = null;
+        /** When the market last moved this step's listing price, and whether a press was already held for it */
+        this._repricedAt = 0;
+        this._repriceHeld = false;
         /** Places in the queue left unsold because every listing slot was taken */
         this._slotless = new Set();
     }
@@ -2943,7 +2948,9 @@ class BulkSellAssistant {
             }
         }
         const newlyWarned = Boolean(next.decision.warning) && !this.decision.warning;
-        this.decision = next.decision;
+        // A form already written to at the market's new price stays held at it
+        const held = this.decision.exact && !next.insta && !next.decision.blocked;
+        this.decision = held ? { ...next.decision, exact: true } : next.decision;
         // A warning the press would act on without the strip ever having shown it: the caller applies the new
         // count, then says it and holds the sale for the next press
         return newlyWarned ? { warning: next.decision.warning, repriced } : { repriced };
@@ -3273,6 +3280,7 @@ class BulkSellAssistant {
         }
         if (!this._syncLiveCountForConfirm()) return;
         if (this._holdForCanceled()) return;
+        if (this._holdForMarket()) return;
         if (this._awaitExactPrice()) return;
         const target = this._confirmTarget();
         if (target.why) {
@@ -4225,6 +4233,7 @@ class BulkSellAssistant {
     }
 
     _onOrderBook(data) {
+        if (this.state === 'awaiting_confirm' && this._followMarket()) this._render();
         if ((this.state !== 'preparing' && this.state !== 'relisting') || !this.current) return;
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
         // and one arriving after a skip, while the next item waits to open, is the skipped item's
@@ -4804,8 +4813,7 @@ class BulkSellAssistant {
     }
 
     /**
-     * A Confirm for a step with units of a canceled listing: held once while some are not in the bag yet, and held
-     * where the market has moved since the price on the strip was decided.
+     * A Confirm for a step with units of a canceled listing: held once while some are not in the bag yet.
      * @returns {boolean} True when this press sells nothing
      */
     _holdForCanceled() {
@@ -4819,13 +4827,60 @@ class BulkSellAssistant {
             this._render();
             return true;
         }
+        return false;
+    }
+
+    /**
+     * Bring an open listing form to the price the present order book gives, through the same decision as the first
+     * one. Not a price the player typed, nor one taken from an offer they chose to follow, and never down to an offer
+     * far below the usual price. The player's own offers under the price shown are left out: another listing of theirs
+     * never lowers this one.
+     * @returns {boolean} Whether the decision changed
+     */
+    _followMarket() {
+        const old = this.decision;
+        if (this.state !== 'awaiting_confirm' || !this.current || !old || old.insta || old.vendor) return false;
+        if (this._confirmSent() || this._overridden()) return false;
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
-        if (!modal || this._playerPricedForms.has(modal) || this._overridden()) return false;
-        const present = this._evaluateBook(this._latestBook());
-        if (present && !present.insta && present.decision.price === this.decision.price) return false;
-        this._redecide();
-        // No choice was changed, so the headline does not say one is
-        this._changingChoice = false;
+        if (!modal || this._playerPricedForms.has(modal) || this._modalIdentityProblem(modal)) return false;
+        const lower = this._ownListings().filter((listing) => listing.price < old.price);
+        const mine = new Set(lower.map((listing) => String(listing.id)));
+        const others = (book) => withoutListings(book, (id) => mine.has(String(id)));
+        const book = others(this._latestBook());
+        // With no offer left there is none to follow, and a price from the buy side would sell on the spot
+        if (!book?.asks?.length) return false;
+        // Only the offers move it: a setting changed meanwhile is for the next step
+        const offers = (from) => (from?.asks || []).map((row) => row.price).join();
+        if (offers(book) === offers(others(this._book))) return false;
+        const listing = this._evaluateBook(book)?.listing;
+        if (!listing || (listing.price === old.price && listing.blocked === old.blocked)) return false;
+        // A bait that turns up under an open form is not followed, whether or not the player has such offers skipped
+        const usual = this._usualBounds(book);
+        if (usual?.usual && listing.price < usual.floor && listing.price < old.price) return false;
+        const { price: _price, warning: _warning, listFloor: _floor, blocked: _blocked, exact: _exact, ...kept } = old;
+        // Exact: the form is written to and held at this figure, and nothing else is posted
+        this.decision = { ...kept, ...listing, ...(listing.blocked ? {} : { exact: true }) };
+        this._book = book;
+        this._repricedAt = Date.now();
+        this.confirmNote = '';
+        this._writeListingPrice(modal);
+        return true;
+    }
+
+    /**
+     * Hold a press made on a price the market has moved from: always when the move is only seen now, and once a step
+     * when it came a moment before the press. A book that changes at every press does not hold every one.
+     * @returns {boolean} True when this press sells nothing
+     */
+    _holdForMarket() {
+        const seenNow = this._followMarket();
+        const justMoved = !this._repriceHeld && Date.now() - this._repricedAt < REPRICE_READ_MS;
+        if (!seenNow && !justMoved) return false;
+        this._repriceHeld = true;
+        if (!this.decision.blocked) {
+            const price = formatWithSeparator(this.decision.price);
+            this.confirmNote = `the lowest offer changed, so the price is now ${price}; press again to post at that`;
+        }
         this._render();
         return true;
     }
@@ -5650,6 +5705,8 @@ class BulkSellAssistant {
         this._relist = null;
         this._releaseMain();
         this._notPosted = false;
+        this._repricedAt = 0;
+        this._repriceHeld = false;
         this._changingChoice = false;
         // A form left open is the player's again
         for (const form of globalThis.document?.querySelectorAll('[data-mwi-bulk-sell]') ?? []) {
