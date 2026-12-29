@@ -60,6 +60,7 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     getPricingMode: vi.fn((context, side) => (side === 'buy' ? game.buy : 'ask')),
 }));
 vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
     describeKeyCost: vi.fn((hrid, { mode }) => ({ unitCost: game.keyCost[mode] ?? null })),
     resolveKeyPricing: () => ({ basis: 'market' }),
 }));
@@ -79,10 +80,13 @@ vi.mock('../combat-stats/combat-session-history.js', () => ({
         return { sessions, ok: true };
     }),
 }));
+vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
+vi.mock('../../core/websocket.js', () => ({ default: { on: vi.fn(), off: vi.fn(), onSocketEvent: vi.fn() } }));
 vi.mock('./loot-log-history.js', () => ({ default: { getHistoricalEntries: vi.fn(async () => []) } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
 
 const { LootLogStats } = await import('./loot-log-stats.js');
+const { default: dataManager } = await import('../../core/data-manager.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
 const { formatLargeNumber } = await import('../../utils/formatters.js');
 
@@ -423,11 +427,11 @@ describe('dungeon entry keys', () => {
         expect(hourly(row).title).not.toContain('Entry keys');
     });
 
-    test('a key with no price on a side marks that side', async () => {
-        game.keyCost = { ask: 3000 };
+    test('a key that can be neither bought nor crafted marks both sides', async () => {
+        game.keyCost = {};
         await draw(den(1));
         const profit = stats.takeRunningCosts(den(1), stats.calculateProfit(den(1)));
-        expect([profit.unpricedAsk, profit.unpricedBid]).toEqual([false, true]);
+        expect([profit.unpricedAsk, profit.unpricedBid]).toEqual([true, true]);
     });
 });
 
@@ -472,12 +476,15 @@ describe('teas and Artisan', () => {
         expect(row.textContent).toContain('Leaf×1,000');
     });
 
-    test('a tea change redraws the row', async () => {
+    test('a tea slotted while the panel is open redraws the row', async () => {
+        await stats.initialize();
         await stats.loadFights();
         const [row] = drawRows([forage()]);
         game.drinks = [{ itemHrid: '/items/tea_a' }];
-        stats.processLootLogElement(row, 0, 1);
+        const [, onDrinks] = dataManager.on.mock.calls.find(([event]) => event === 'consumables_updated');
+        onDrinks({});
         expect(hourly(row).title).toContain('Teas');
+        stats.cleanup();
     });
 });
 

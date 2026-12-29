@@ -24,6 +24,7 @@ vi.mock('../combat-stats/combat-session-history.js', () => ({
     loadSessionsWithStatus: async () => ({ sessions: [], ok: true }),
 }));
 vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
     describeKeyCost: () => null,
     resolveKeyPricing: () => ({ basis: 'market' }),
 }));

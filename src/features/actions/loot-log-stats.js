@@ -48,14 +48,15 @@ import {
     mergeEnhancingSummaries,
     computeProfitRate,
 } from './enhancing-loot-summary.js';
-import { enhancementCalculator, enhancementConfig } from '../../utils/bundle-bridge.js';
+import { enhancementCalculator, enhancementConfig, loadoutSnapshot } from '../../utils/bundle-bridge.js';
+import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 import { readAlchemyRun } from './loot-log-alchemy.js';
 import { resolveActionContext, withSharedActionContexts } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseArtisanBonus } from '../../utils/tea-parser.js';
 import { calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { dungeonEntryKey } from '../../utils/dungeon-key-forecast.js';
-import { describeKeyCost, resolveKeyPricing } from '../../utils/key-cost.js';
+import { describeKeyCost, resolveKeyPricing, KEY_PRICING_SETTING } from '../../utils/key-cost.js';
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
 import { loadSessionsWithStatus, sessionsRevision } from '../combat-stats/combat-session-history.js';
 import { matchFights, fightConsumption, entryKeysSpent } from './loot-log-running-costs.js';
@@ -609,7 +610,12 @@ class LootLogStats {
 
         // The enhancing summary prices inputs on the player's Buy side and the piece on their Sell side;
         // a drawn row is stamped by its entry alone, so a moved side (or the profit lines' choice) has to redraw it
-        for (const key of ['profitCalc_pricingMode', 'lootLogProfitPrices', ...PATIENT_TICK_SETTING_KEYS]) {
+        for (const key of [
+            'profitCalc_pricingMode',
+            'lootLogProfitPrices',
+            KEY_PRICING_SETTING,
+            ...PATIENT_TICK_SETTING_KEYS,
+        ]) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this.repriceStampedRows()));
         }
 
@@ -618,7 +624,38 @@ class LootLogStats {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this.redrawRows()));
         }
 
+        this.watchRunningCosts();
+
         this.initialized = true;
+    }
+
+    /**
+     * Redraw rows when what their running costs are worked out from changes: drinks, gear, talismans, which
+     * loadout a skill uses. A row whose figures did not move keeps its stamp, so open breakdowns stay open.
+     */
+    watchRunningCosts() {
+        const redraw = () => {
+            if (config.getSetting('lootLogStats')) this.processVisibleRows();
+        };
+        // Items move on every action: only gear and drinks change what a run is charged
+        const onItems = (data) => {
+            const items = dataManager.getInitClientData()?.itemDetailMap || {};
+            const changed = data?.endCharacterItems;
+            const matters = (row) => items[row.itemHrid]?.equipmentDetail || items[row.itemHrid]?.consumableDetail;
+            if (!changed || changed.some(matters)) redraw();
+        };
+        for (const [event, handler] of [
+            ['items_updated', onItems],
+            ['consumables_updated', redraw],
+            ['talismans_updated', redraw],
+            ['actions_updated', redraw],
+        ]) {
+            dataManager.on(event, handler);
+            this.unregisterHandlers.push(() => dataManager.off(event, handler));
+        }
+        const loadouts = loadoutSnapshot() || bundledLoadoutSnapshot;
+        loadouts.onUpdate?.(redraw);
+        this.unregisterHandlers.push(() => loadouts.offUpdate?.(redraw));
     }
 
     /**
@@ -2931,10 +2968,12 @@ class LootLogStats {
             Math.max(this.historicalBatchSize, this.historicalRendered)
         );
         const batch = historicalEntries.slice(0, targetCount);
-        for (const entry of batch) {
-            const el = this.renderHistoricalEntry(entry);
-            if (el) wrapper.appendChild(el);
-        }
+        withSharedActionContexts(() => {
+            for (const entry of batch) {
+                const el = this.renderHistoricalEntry(entry);
+                if (el) wrapper.appendChild(el);
+            }
+        });
         this.historicalRendered = batch.length;
 
         // "Show more" button if there is more to show — measured against what
@@ -2963,10 +3002,12 @@ class LootLogStats {
                     this.historicalRendered,
                     this.historicalRendered + this.historicalBatchSize
                 );
-                for (const entry of nextBatch) {
-                    const el = this.renderHistoricalEntry(entry);
-                    if (el) wrapper.insertBefore(el, showMoreBtn);
-                }
+                withSharedActionContexts(() => {
+                    for (const entry of nextBatch) {
+                        const el = this.renderHistoricalEntry(entry);
+                        if (el) wrapper.insertBefore(el, showMoreBtn);
+                    }
+                });
                 this.historicalRendered += nextBatch.length;
                 const remaining = historicalEntries.length - this.historicalRendered;
                 if (remaining <= 0) {
