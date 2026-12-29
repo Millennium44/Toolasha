@@ -1,13 +1,20 @@
 /**
  * Listing Refresh Navigator
  *
- * Adds a "Refresh" button next to "Upgrade Capacity" on the My Listings page that starts a
+ * Adds a "Refresh" button at the start of the My Listings count row that starts a
  * cycling session through all listings. From there, listing-next-navigator.js exposes a
  * "Next"/"Back to My Listings" button on each listing's order-book page, so the rest of the
  * cycle never needs to come back through this table — opening a listing already refreshes it.
  *
  * Every navigation in a session is driven by a user click: starting one opens the first listing,
- * and nothing advances on its own afterwards.
+ * and nothing advances on its own afterwards. After a press the session waits for that listing to
+ * open, and further presses are ignored (never queued) until it does, or the player goes elsewhere,
+ * or a few seconds pass.
+ *
+ * Refresh and Next share one spot and one width, so a player can step through every listing without
+ * moving the mouse; their look lives here (ensureListingButtonStyles). Both rows are the game's flex
+ * rows, so the first place is held with CSS `order` and the node is appended: React's own children
+ * and other features' inserts keep their DOM positions.
  *
  * Reads the row.dataset.itemHrid / listingId that listing-price-display.js stamps, and falls back to the
  * game's row keys for rows it did not (its own setting may be off).
@@ -18,10 +25,47 @@ import dataManager from '../../core/data-manager.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
+import { addStyles, removeStyles } from '../../utils/dom.js';
 
 const LISTING_COUNT_SEL = '[class*="MarketplacePanel_listingCount"]';
 const TABLE_SEL = '[class*="MarketplacePanel_myListingsTable"]';
 const BTN_CLASS = 'Button_button__1Fe9z Button_small__3fqC7';
+const REFRESH_BTN_ID = 'mwi-listing-refresh-btn';
+export const NEXT_BTN_ID = 'mwi-listing-next-btn';
+export const LISTING_BTN_STYLE_ID = 'toolasha-listing-step-buttons';
+
+/** How long a press may wait for its listing to open before the row goes back to normal */
+export const OPEN_WAIT_MS = 4000;
+
+/** How long Refresh ignores presses after "Back to My Listings", whose double-click lands on it */
+export const RETURN_GUARD_MS = 400;
+
+// Ids, to outrank the game's own button classes. The Next margin matches the side margin the game
+// gives My Listings and not the order book's nav row, so the two left edges line up.
+const LISTING_BTN_CSS = `
+    #${REFRESH_BTN_ID}, #${NEXT_BTN_ID} {
+        order: -1;
+        flex-shrink: 0;
+        width: 6rem;
+        min-width: 6rem;
+    }
+    #${NEXT_BTN_ID} {
+        margin-left: var(--spacing-xs, 0.25rem);
+    }
+    #${NEXT_BTN_ID}[data-mwi-two-line] {
+        font-size: 0.6875rem;
+        line-height: 1;
+    }
+    #${REFRESH_BTN_ID}:disabled, #${NEXT_BTN_ID}:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+`;
+
+/** Install the two buttons' shared stylesheet, once. */
+export function ensureListingButtonStyles() {
+    if (!document.getElementById(LISTING_BTN_STYLE_ID)) addStyles(LISTING_BTN_CSS, LISTING_BTN_STYLE_ID);
+}
 
 /**
  * Whether a batch of mutations added the listing count area, or something inside it.
@@ -46,6 +90,39 @@ class ListingRefreshNavigator {
         this.watcher = null;
         this.refreshBtn = null;
         this.session = null; // { items: [{itemHrid, enhancementLevel, listingId}], currentIndex }
+        this.wait = null; // { from: {itemHrid, enhancementLevel}|null, byRefresh, timer } while a press loads
+        /** Set by listing-next-navigator.js: { openItem(), expired() } */
+        this.waitHooks = null;
+        this.returnedAt = null; // when "Back to My Listings" was pressed
+    }
+
+    /**
+     * @returns {boolean} Whether the last press is still waiting for its listing to open
+     */
+    isWaiting() {
+        return this.wait !== null;
+    }
+
+    /**
+     * @returns {{itemHrid: string, enhancementLevel: number}|null} The item open when the waiting press was made
+     */
+    waitingFrom() {
+        return this.wait?.from ?? null;
+    }
+
+    endWait() {
+        if (!this.wait) return;
+        clearTimeout(this.wait.timer);
+        this.wait = null;
+    }
+
+    _beginWait(from, byRefresh) {
+        this.endWait();
+        const timer = setTimeout(() => {
+            this.wait = null;
+            this.waitHooks?.expired();
+        }, OPEN_WAIT_MS);
+        this.wait = { from, byRefresh, timer };
     }
 
     initialize() {
@@ -75,19 +152,20 @@ class ListingRefreshNavigator {
 
             const btn = document.createElement('button');
             btn.type = 'button';
+            btn.id = REFRESH_BTN_ID;
             btn.className = BTN_CLASS;
             btn.textContent = 'Refresh';
-            btn.addEventListener('click', () => this._startSession());
+            btn.addEventListener('click', () => {
+                // Only its own wait holds it back: pressing it during a Next press means the player
+                // came back to My Listings, which can stay mounted (so the row is not drawn again)
+                if (!this.wait?.byRefresh && !this._justReturned()) this._startSession();
+            });
 
-            const upgradeBtn = Array.from(countContainer.querySelectorAll('button')).find((b) =>
-                b.textContent.includes('Upgrade Capacity')
-            );
-
-            if (upgradeBtn) {
-                upgradeBtn.after(btn);
-            } else {
-                countContainer.appendChild(btn);
-            }
+            // A newly drawn count row means the player is back on My Listings, so nothing is loading
+            this.endWait();
+            ensureListingButtonStyles();
+            // Last in the DOM and first on screen (CSS order), out of React's way
+            countContainer.appendChild(btn);
 
             this.refreshBtn = btn;
         };
@@ -159,7 +237,7 @@ class ListingRefreshNavigator {
         }
 
         this.session = { items, currentIndex: startIndex };
-        this._navigateToCurrent();
+        this._navigateToCurrent(true);
     }
 
     /**
@@ -176,10 +254,16 @@ class ListingRefreshNavigator {
         return (row) => byId.get(String(idsByRow.get(row)));
     }
 
-    _navigateToCurrent() {
+    /** @param {boolean} [byRefresh] - Whether the Refresh button was pressed */
+    _navigateToCurrent(byRefresh = false) {
         const item = this.session?.items[this.session.currentIndex];
         if (!item?.itemHrid) return;
-        navigateToMarketplace(item.itemHrid, item.enhancementLevel);
+        const from = this.waitHooks?.openItem() ?? null;
+        if (navigateToMarketplace(item.itemHrid, item.enhancementLevel) === false) {
+            this.endWait();
+        } else {
+            this._beginWait(from, byRefresh);
+        }
     }
 
     /**
@@ -210,7 +294,21 @@ class ListingRefreshNavigator {
     }
 
     endSession() {
+        this.endWait();
         this.session = null;
+    }
+
+    /** End the session because the player pressed "Back to My Listings" */
+    returnToListings() {
+        this.endSession();
+        this.returnedAt = Date.now();
+    }
+
+    /** @returns {boolean} Whether this press is the second half of a double-click on the way back */
+    _justReturned() {
+        if (this.returnedAt === null) return false;
+        const since = Date.now() - this.returnedAt;
+        return since >= 0 && since < RETURN_GUARD_MS;
     }
 
     cleanup() {
@@ -223,7 +321,10 @@ class ListingRefreshNavigator {
                 this.refreshBtn.remove();
                 this.refreshBtn = null;
             }
+            this.endWait();
+            removeStyles(LISTING_BTN_STYLE_ID);
             this.session = null;
+            this.returnedAt = null;
             this.isInitialized = false;
         } catch (error) {
             console.error('[Listing Refresh Navigator] Disable failed part-way:', error);

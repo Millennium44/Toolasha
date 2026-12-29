@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Craft & Enhance: clearer figures and quicker trips to the market
+
+- Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.
+- Profit/h is for an hour of work; it is faded with a "*" when the market buys less in a day than you make in that hour, and a loss shows none.
+- A level never sells for more than a higher level is offered at.
+- The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
+
 ### A warning when a labyrinth run is short on torches
 
 When a run is using too many torches to reach your usual depth, a line on the labyrinth bar says where to stop clearing and what to set. It needs two recorded runs that went past your full automation floors first. A notification for it can be switched on in the settings.
@@ -183,12 +190,9 @@ Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party
 
 A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
 
-### Craft & Enhance: clearer figures and quicker trips to the market
+### Refresh and Next stay in one spot
 
-- Labyrinth gear is ranked too, and a C/B column says whether to craft the base item or buy it.
-- Profit/h is for an hour of work; it is faded with a "*" when the market buys less in a day than you make in that hour, and a loss shows none.
-- A level never sells for more than a higher level is offered at.
-- The market button is bigger and the marketplace gets a Return tab. A click outside closes the window unless you pin it, and the Enhancing page has a tab for it.
+Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
 
 <!-- shipped in 3.109.0 -->
 
