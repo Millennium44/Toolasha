@@ -556,27 +556,34 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
             : 1 - revealEpsilon * revealScore(idx) + timeCost(idx);
     };
 
-    const dijkstra = (sourceIndices, routeSet, bestCase) => {
-        const dist = new Array(tiles.length).fill(Infinity);
-        const prev = new Array(tiles.length).fill(-1);
-        const visited = new Array(tiles.length).fill(false);
-        for (const s of sourceIndices) dist[s] = 0;
+    // What `enterCost` says of every room with none on the route: the same for each of the many searches below
+    const plainCost = Float64Array.from(tiles, (_, i) => enterCost(i, new Set()) ?? Infinity);
+    /** `until` is the only room asked about, when there is one: the search ends once the way there is settled */
+    const dijkstra = (sourceIndices, routeSet, bestCase, until = -1) => {
+        const n = tiles.length;
+        const costs = plainCost.slice();
+        if (bestCase) for (const i of bestCase) costs[i] = enterCost(i, routeSet, bestCase) ?? Infinity;
+        for (const i of routeSet) if (tiles[i]) costs[i] = 0;
+        const dist = new Array(n).fill(Infinity);
+        const prev = new Array(n).fill(-1);
+        // Rooms not settled yet at their distance, settled ones at Infinity, so one scan finds the next room
+        const open = new Float64Array(n).fill(Infinity);
+        for (const i of sourceIndices) dist[i] = open[i] = 0;
         for (;;) {
             let u = -1;
             let best = Infinity;
-            for (let i = 0; i < tiles.length; i++) {
-                if (!visited[i] && dist[i] < best) {
-                    best = dist[i];
+            for (let i = 0; i < n; i++) {
+                if (open[i] < best) {
+                    best = open[i];
                     u = i;
                 }
             }
-            if (u < 0) break;
-            visited[u] = true;
+            if (u < 0 || u === until) break;
+            open[u] = Infinity;
             for (const v of neighbors(u)) {
-                const cost = enterCost(v, routeSet, bestCase);
-                if (cost === null) continue;
-                if (dist[u] + cost < dist[v]) {
-                    dist[v] = dist[u] + cost;
+                const sum = best + costs[v];
+                if (sum < dist[v]) {
+                    dist[v] = open[v] = sum;
                     prev[v] = u;
                 }
             }
@@ -772,14 +779,17 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     // Expected fight time of a route in `timeSteps`, whole numbers, so equal times compare equal
     const timeOf = (set) => routeTiles(set).reduce((sum, i) => sum + timeSteps(i), 0);
     // Cheapest route from the cleared region to the exit that passes through one
-    // room, or null if that room or the exit beyond it is unreachable. Without a
-    // best case the way to every room is the base search, already done.
+    // room, or null if that room or the exit beyond it is unreachable, or the way
+    // to the room alone takes more shrouds than the base route: no caller has a
+    // use for such a one. Without a best case the way to every room is the base
+    // search, already done.
     const routeThrough = (waypoint, bestCase) => {
-        const toWp = bestCase ? dijkstra(sources, new Set(), bestCase) : base;
+        const toWp = bestCase ? dijkstra(sources, new Set(), bestCase, waypoint) : base;
         if (!Number.isFinite(toWp.dist[waypoint])) return null;
         const set = new Set(tracePath(toWp.prev, waypoint, sourceSet));
+        if (shroudsOf(set, bestCase) > minShrouds) return null;
         const stop = new Set([...sourceSet, ...set]);
-        const toExit = dijkstra([...sources, ...set], set, bestCase);
+        const toExit = dijkstra([...sources, ...set], set, bestCase, targetIdx);
         if (!Number.isFinite(toExit.dist[targetIdx])) return null;
         for (const idx of tracePath(toExit.prev, targetIdx, stop)) set.add(idx);
         return set;
