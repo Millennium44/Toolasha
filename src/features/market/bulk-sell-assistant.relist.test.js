@@ -604,6 +604,16 @@ describe('several old listings', () => {
         setBag(100);
         await listings(canceled({ id: 2, orderQuantity: 40, price: 135000 }));
         await wait(1100);
+        // The book in hand is from before that cancel, so the next one is not offered on it
+        expect(label()).toBe('▶ Check price');
+        await wait();
+        await press('main');
+        sendBook([
+            [128000, 7, 3],
+            [129000, 20],
+            [132000, 55, 1],
+        ]);
+        await wait(100);
         expect(label()).toBe(OFFER);
         // Too soon after the button changed: a press meant for the first one
         part('main').click();
@@ -625,6 +635,83 @@ describe('several old listings', () => {
         expect(part('leave').textContent).toBe('Leave all 2');
         await press('leave');
         expect(headline()).toContain('List 60× Cheese');
+        expect(game.sent).toEqual([]);
+    });
+});
+
+describe('a listing of the player’s own that has gone from the market', () => {
+    const sold = (overrides) =>
+        mine({ status: '/market_listing_status/filled', filledQuantity: 55, unclaimedCoinCount: 1, ...overrides });
+    /** An own listing at 129,000 beside the one at 132,000, with nobody else in the book */
+    const alone = [
+        [129000, 55, 2],
+        [132000, 55, 1],
+    ];
+
+    test('is not another seller to cancel the next one for', async () => {
+        game.listings = [mine(), mine({ id: 2, price: 129000 })];
+        await press('main');
+        await listings(sold({ id: 2, price: 129000 }));
+        // Sent before the sale, and here only after it
+        sendBook(alone);
+        await wait();
+        expect(label()).not.toContain('Cancel old');
+        expect(headline()).toContain('List 60× Cheese @ 132.0K');
+        expect(game.sent).toEqual([]);
+    });
+
+    test('is known for gone after a reconnect that sent no message of it', async () => {
+        game.listings = [mine(), mine({ id: 2, price: 129000 })];
+        await open(alone);
+        expect(headline()).toContain('List 60× Cheese @ 129.0K');
+        game.listings = [mine()];
+        await press('retry');
+        sendBook(alone);
+        await wait();
+        expect(label()).not.toContain('Cancel old');
+        expect(game.sent).toEqual([]);
+    });
+
+    test('has the prices checked again before another cancel is offered', async () => {
+        game.listings = [mine(), mine({ id: 2, orderQuantity: 40, price: 135000 })];
+        await open([...UNDERCUT, [135000, 40, 2]]);
+        expect(label()).toBe('Cancel old 40 @ 135,000');
+        // Whoever bought all of it bought the cheaper ones first
+        await listings(sold({ orderQuantity: 55 }));
+        await wait();
+        expect(label()).toBe('▶ Check price');
+        await press('main');
+        expect(game.sent).toEqual([]);
+        sendBook([[135000, 40, 2]]);
+        await wait();
+        expect(headline()).toContain('List 60× Cheese @ 135.0K');
+    });
+
+    test.each([
+        ['is asked for under an open form', false, '▶ Check price'],
+        ['is there once the game sent it under an open form', true, '✔ Confirm'],
+    ])('leaves an old book, and a new one %s', async (_what, sent, then) => {
+        await open([[132000, 55, 1]]);
+        expect(headline()).toContain('List 60× Cheese');
+        await listings(mine({ filledQuantity: 15, unclaimedCoinCount: 1900000 }));
+        if (sent) sendBook([[132000, 40, 1]]);
+        await press('choice-now');
+        await wait();
+        expect(label()).toBe(then);
+    });
+
+    test('in part has them checked again too', async () => {
+        await open();
+        await listings(mine({ filledQuantity: 15, unclaimedCoinCount: 1900000 }));
+        await wait();
+        expect(label()).toBe('▶ Check price');
+        await press('main');
+        sendBook([
+            [129000, 5],
+            [132000, 40, 1],
+        ]);
+        await wait();
+        expect(label()).toBe('Cancel old 40 @ 132,000');
         expect(game.sent).toEqual([]);
     });
 });

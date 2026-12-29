@@ -724,7 +724,7 @@ class BulkSellAssistant {
         this._relist = null;
         /** Units of canceled listings not posted again yet. Not a step's: Skip, Stop and Retry leave it */
         this._canceled = new CanceledUnits((itemHrid, level) => this._bagCount(itemHrid, level));
-        /** Whether a listing was canceled since the order book in hand was sent */
+        /** Whether a listing of the step's item ended, or sold in part, since the order book in hand was sent */
         this._bookStale = false;
         /** When the order book of the step in hand came in */
         this._bookAt = 0;
@@ -4260,7 +4260,13 @@ class BulkSellAssistant {
     }
 
     _onOrderBook(data) {
-        if (this.state === 'awaiting_confirm' && this._followMarket()) this._render();
+        if (this.state === 'awaiting_confirm') {
+            if (data.marketItemOrderBooks?.itemHrid === this.current?.itemHrid) {
+                this._bookAt = Date.now();
+                this._bookStale = false;
+            }
+            if (this._followMarket()) this._render();
+        }
         if ((this.state !== 'preparing' && this.state !== 'relisting') || !this.current) return;
         // A book arriving while Retry waits to start the step over belongs to the attempt being discarded,
         // and one arriving after a skip, while the next item waits to open, is the skipped item's
@@ -4310,6 +4316,11 @@ class BulkSellAssistant {
         }
         this._decidedFor = this.current.choice ?? null;
         if (this._offerCollect(book, asked)) return;
+        if (this._bookStale) {
+            // Never a price, nor another cancel, from before a listing ended: the present book is one press away
+            this._enterRelist({ phase: 'price' }, book, asked);
+            return;
+        }
         const result = this._evaluateBook(book);
         if (!result) {
             if (asked) this._navigatedSinceClick = true;
@@ -4318,11 +4329,6 @@ class BulkSellAssistant {
         }
         // The vendor takes this step, or a buy offer does: nothing is listed, so no older listing is in the way
         if (!this._vendorPlan(result) && this._offerCancel(result, book, asked)) return;
-        if (this._bookStale) {
-            // Never the price from before the cancel: the present book is one press, and one request, away
-            this._enterRelist({ phase: 'price' }, book, asked);
-            return;
-        }
         // Kept so a stack that grows before the press, or a changed choice, can be walked down the same book again
         this._book = book;
         // Vendor pays more than the market path would: the item menu replaces the market form for this step
@@ -4387,9 +4393,15 @@ class BulkSellAssistant {
         );
     }
 
-    /** A book without the rows of listings that were canceled: they are nobody's offer any more */
+    /** A book without the rows of the player's listings that have ended: they are nobody's offer any more */
     _withoutCanceled(book) {
+        this._followListings();
         return withoutListings(book, (id) => this._canceled.ended(id));
+    }
+
+    /** Take in which of the player's listings are still on the market */
+    _followListings(rows = []) {
+        if (!dataManager.isCharacterSwitching) this._canceled.follow(dataManager.getMarketListings?.(), rows);
     }
 
     /** Units of canceled listings of the step's item that are not posted again, by what became of them */
@@ -4730,6 +4742,12 @@ class BulkSellAssistant {
         const rows = Array.isArray(data?.endMarketListings) ? data.endMarketListings : [];
         let asked = null;
         let offerTouched = false;
+        const ofStep = (row) =>
+            row.itemHrid === this.current?.itemHrid &&
+            (row.enhancementLevel || 0) === (this.current.enhancementLevel || 0);
+        // Whoever bought from one of them bought the cheaper offers first, so the book in hand is old
+        if (rows.some((row) => row?.isSell && ofStep(row) && this._canceled.shrank(row))) this._bookStale = true;
+        this._followListings(rows);
         for (const row of rows) {
             if (!row?.isSell) continue;
             const onStep = this.state === 'relisting' && this._relist.listing?.id === row.id;
@@ -4740,13 +4758,7 @@ class BulkSellAssistant {
             }
             const ended = entry ? this._canceled.answer(entry, row) : false;
             if (onStep && ended) asked = row;
-            else if (
-                this.state === 'relisting' &&
-                row.itemHrid === this.current.itemHrid &&
-                (row.enhancementLevel || 0) === (this.current.enhancementLevel || 0)
-            ) {
-                offerTouched = true;
-            }
+            else if (this.state === 'relisting' && ofStep(row)) offerTouched = true;
         }
         if (asked) this._awaitUnits();
         else if (offerTouched && this._relist.phase === 'cancel') this._decideAndOpen(this._latestBook());

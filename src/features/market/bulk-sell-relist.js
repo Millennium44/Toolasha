@@ -153,6 +153,8 @@ export class CanceledUnits {
         this._entries = new Map();
         /** Every listing seen to end, for rows a book still carries */
         this._ended = new Set();
+        /** Every sell listing on the market when last looked, with the units it offered */
+        this._live = new Map();
     }
 
     get size() {
@@ -171,6 +173,36 @@ export class CanceledUnits {
     clear() {
         this._entries.clear();
         this._ended.clear();
+        this._live.clear();
+    }
+
+    /**
+     * Keep up with the player's sell listings, of any item: one that sold out, expired or was canceled anywhere has
+     * ended, and its row in an older book is not another seller's.
+     * @param {Array<Object>} listings - Every listing the character has now
+     * @param {Array<Object>} [rows] - Rows the game just sent, some of which the list no longer has
+     */
+    follow(listings, rows = []) {
+        const live = new Map();
+        for (const row of [...rows, ...(listings || [])]) {
+            if (!row?.isSell) continue;
+            const id = String(row.id);
+            if (row.status === ACTIVE && openUnits(row) > 0) live.set(id, openUnits(row));
+            else {
+                live.delete(id);
+                this._ended.add(id);
+            }
+        }
+        // Gone with no row to say so, as after a reconnect
+        for (const id of this._live.keys()) if (!live.has(id)) this._ended.add(id);
+        for (const id of live.keys()) this._ended.delete(id);
+        this._live = live;
+    }
+
+    /** Whether a row says fewer units are on offer than when last looked: somebody bought, or it has ended */
+    shrank(row) {
+        const before = this._live.get(String(row?.id));
+        return before !== undefined && (row.status !== ACTIVE || openUnits(row) < before);
     }
 
     drop(id) {

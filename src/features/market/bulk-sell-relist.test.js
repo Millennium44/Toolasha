@@ -187,6 +187,47 @@ describe('canceled units', () => {
     });
 });
 
+describe('the player’s listings as they come and go', () => {
+    const gone = (units, ...ids) => ids.filter((id) => units.ended(id));
+
+    test('have ended when sold out, expired, canceled or missing, and not while on the market', () => {
+        const units = new CanceledUnits(() => 0);
+        const filled = { status: '/market_listing_status/filled', filledQuantity: 9, unclaimedCoinCount: 5 };
+        units.follow([mine(1, 9, 5), mine(2, 9, 5), mine(3, 9, 5), mine(4, 9, 5), mine(5, 9, 5)]);
+        expect(gone(units, 1, 2, 3, 4, 5)).toEqual([]);
+        units.follow(
+            [mine(1, 9, 5), mine(2, 9, 5, filled), mine(5, 9, 5, { filledQuantity: 9 })],
+            [buildCancelledListing({ id: 3, orderQuantity: 9, price: 5 })]
+        );
+        expect(gone(units, 1, 2, 3, 4, 5)).toEqual([2, 3, 4, 5]);
+    });
+
+    test('are back when a list that was empty for a moment has them again', () => {
+        const units = new CanceledUnits(() => 0);
+        units.follow([mine(1, 9, 5)]);
+        units.follow([]);
+        units.follow([mine(1, 9, 5)]);
+        expect(units.ended(1)).toBe(false);
+    });
+
+    test('leave a buy listing out', () => {
+        const units = new CanceledUnits(() => 0);
+        units.follow([mine(1, 9, 5, { isSell: false })]);
+        units.follow([]);
+        expect(units.ended(1)).toBe(false);
+    });
+
+    test('have sold when they offer less than when last seen', () => {
+        const units = new CanceledUnits(() => 0);
+        units.follow([mine(1, 9, 5, { filledQuantity: 2 })]);
+        expect(units.shrank(mine(1, 9, 5, { filledQuantity: 2, unclaimedCoinCount: 0 }))).toBe(false);
+        expect(units.shrank(mine(1, 9, 5, { filledQuantity: 3 }))).toBe(true);
+        expect(units.shrank(mine(7, 9, 5, { filledQuantity: 3 }))).toBe(false);
+        units.clear();
+        expect(units.shrank(mine(1, 9, 5, { filledQuantity: 3 }))).toBe(false);
+    });
+});
+
 describe('listing slots', () => {
     test('are taken by every listing held, whatever its kind, once each', () => {
         const rows = [mine(1, 5, 7), mine(2, 5, 7, { isSell: false }), buildCancelledListing({ id: 3 }), mine(1, 5, 7)];
