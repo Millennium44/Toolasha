@@ -933,6 +933,11 @@ class TreasureTracker {
         this.openingSource = source;
     }
 
+    /** A sync pull brought days the copy does not hold: read them again */
+    openingRecordPulled() {
+        if (this.isInitialized) this._loadOpeningDays();
+    }
+
     /**
      * Read this character's day rows and keep a copy that this tracker counts further openings into itself: the
      * recorder folds an opening only after an await, which would leave the popup one opening behind.
@@ -1043,6 +1048,8 @@ class TreasureTracker {
      */
     async _refreshFromPull() {
         if (!this.isInitialized) return;
+        // The pull that moved the ledger may have moved the day rows with it
+        this._loadOpeningDays();
         const owner = this._owner();
         const held = this.tally;
         const replaced = this._replaced;

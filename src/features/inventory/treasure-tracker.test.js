@@ -2746,6 +2746,40 @@ describe('a drop added after most of the boxes were opened', () => {
         expect(row.ratio).toBeCloseTo((6245 + 7) / (6245 + 13.5), 9);
     });
 
+    test('days a sync pull brought are read into the copy', async () => {
+        const held = rows();
+        treasureTracker.openingSource = recorder(held);
+        await treasureTracker._loadOpeningDays();
+        held.push({ d: '2026-12-25', openings: { [BOX]: { count: 100, gained: {} } } });
+
+        treasureTracker.isInitialized = true;
+        treasureTracker.openingRecordPulled();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(compassOf().items.find((i) => i.itemHrid === COMPASS).changed.since).toBe(775);
+    });
+
+    test('a changed table is noted and marked; a record that cannot be read is left alone', async () => {
+        const stored = () => storageMock.storeFor('settings').get('toolasha_local_chestDropRecord');
+        const rerate = (rate) =>
+            (dm.dropTables = { [BOX]: [{ itemHrid: '/items/coin', dropRate: rate, minCount: 1, maxCount: 1 }] });
+        storageMock.reset();
+        rerate(1);
+        await treasureTracker._checkDropTables();
+        expect(stored().changes).toEqual({});
+
+        storageMock.unavailable = true;
+        rerate(2);
+        await treasureTracker._checkDropTables();
+        expect(stored().chests[BOX]['/items/coin']).toBe(1);
+
+        storageMock.unavailable = false;
+        await treasureTracker._checkDropTables();
+        const coin = compassOf().items.find((i) => i.itemHrid === '/items/coin');
+        expect(coin.changed.changes).toMatchObject([{ before: 1 }]);
+    });
+
     test('before the rows are read it is left out of both sides', () => {
         expect(compassOf().ratio).toBe(1);
     });

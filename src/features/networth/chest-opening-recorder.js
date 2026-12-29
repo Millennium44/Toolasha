@@ -216,7 +216,9 @@ class ChestOpeningRecorder {
         // A load in flight reads the pulled rows itself
         if (charId !== this._charId || this._loading) return;
         const next = foldPulledDays(this._rows, rows, removed, mergeChestOpeningDays);
-        if (next) this._rows = next;
+        if (!next) return;
+        this._rows = next;
+        treasureTracker?.openingRecordPulled?.();
     }
 
     /** @returns {string|null} Whose record, or null before login */
