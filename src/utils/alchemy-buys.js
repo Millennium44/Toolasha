@@ -43,6 +43,18 @@ export function otherCatalysts(actionType, used) {
 }
 
 /**
+ * The catalysts to work a run out again with: the others, where the market's supply of the one assumed is what holds it
+ * back. Best Items, the item tooltip and the Alchemy Lookup keep whichever then earns most.
+ * @param {Object|null|undefined} limit - A cap's `limit`
+ * @param {string} actionType
+ * @param {string|null} used - The catalyst assumed, or null
+ * @returns {Array<string|null>} Empty where the catalyst does not bind
+ */
+export function catalystRetries(limit, actionType, used) {
+    return catalystBound(limit) ? otherCatalysts(actionType, used) : [];
+}
+
+/**
  * What an answer worked out from these buys has to be told of: how far the held stock of each reaches into a day of
  * its use, in tenths, so running an action does not move it at every attempt.
  * @param {Array<{itemHrid: string, enhancementLevel?: number, unitsPerHour: number, held: number}>} buys

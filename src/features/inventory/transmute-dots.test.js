@@ -18,6 +18,7 @@ const world = vi.hoisted(() => ({
     loadedListeners: new Set(),
     setup: 'gear-a',
     dmListeners: new Map(),
+    bounded: [],
     priceListeners: new Set(),
 }));
 
@@ -63,6 +64,18 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     itemAlchemyActions: (hrid) => world.actions[hrid] ?? ['transmute'],
     alchemySetupSignature: () => world.setup,
     pricingSignature: () => 'pricing',
+}));
+vi.mock('../market/alchemy-hour-bound.js', () => ({
+    measureItem: async (hrid) => {
+        world.measured?.push(hrid);
+        return true;
+    },
+    VOLUME_DWELL_MS: 250,
+    beatsSellingHourText: (hrid) => {
+        world.bounded.push(hrid);
+        return `bounded ${hrid}`;
+    },
+    boundCraftRouteHour: (_hrid, _route, gainPerHour) => ({ perHour: gainPerHour, label: '' }),
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) => {
@@ -112,6 +125,7 @@ beforeEach(() => {
     world.actionOf = {};
     world.actions = {};
     world.calls = 0;
+    world.bounded = [];
     world.providers.clear();
     world.anySettingListeners.clear();
     world.loadedListeners.clear();
@@ -137,6 +151,37 @@ describe('which tiles get a dot', () => {
         expect(dotOf(a)).not.toBeNull();
         expect(dotOf(a).title).toBe('Transmuting beats selling: +2K/hr over your gold rate');
         expect(dotOf(b)).toBeNull();
+    });
+
+    test('a hover resting on a dot looks that one item up and reads again; a passing one does not', async () => {
+        world.gains['/items/gem'] = '2K';
+        world.measured = [];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        dotOf(a).dispatchEvent(new Event('pointerenter'));
+        dotOf(a).dispatchEvent(new Event('pointerleave'));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(world.measured).toEqual([]);
+        dotOf(a).dispatchEvent(new Event('pointerenter'));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(world.measured).toEqual(['/items/gem']);
+        expect(world.bounded).toHaveLength(3);
+        world.measured = undefined;
+    });
+
+    test('drawing the inventory holds nothing to supply; only a hover does', () => {
+        world.gains['/items/gem'] = '2K';
+        const tiles = [tile('gem'), tile('gem'), tile('rock')];
+        grid(...tiles);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        tiles.forEach(provide);
+        expect(world.bounded).toEqual([]);
+        dotOf(tiles[0]).dispatchEvent(new Event('pointerenter'));
+        expect(world.bounded).toEqual(['/items/gem']);
+        expect(dotOf(tiles[0]).title).toBe('bounded /items/gem');
     });
 
     test('an enhanced copy is never dotted', () => {
