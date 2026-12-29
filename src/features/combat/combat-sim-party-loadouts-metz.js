@@ -20,8 +20,10 @@
  *
  * ## What is stored
  *
- * `{owners: {[capturingCharacterId]: {entries: {[memberCharacterId]: {capturedAt, loadout}}}}}` with the
- * loadout trimmed to the fields a sim reads. Only captures made in the party context, of a combat
+ * `{owners: {[capturingCharacterId]: {entries: {[memberCharacterId]: {capturedAt, loadout,
+ * slotLoadoutId?}}}}}` with the loadout trimmed to the fields a sim reads. `slotLoadoutId` is the loadout the
+ * member's party slot named when a capture landed; a different one later means they changed their selection.
+ * It is absent where that is not known (an entry saved by an earlier build, or re-read at startup). Only captures made in the party context, of a combat
  * loadout, whose rows name the same character the capture is filed under. A capture by one character
  * leaves the others' entries alone (two tabs, or a swap, must not empty each other's store); the
  * {@link MAX_PARTY_LOADOUT_OWNERS} most recent characters are kept. A party reply with no loadout
@@ -36,6 +38,7 @@
  * never syncs. That is intended: it is a per-device cache that a fresh View Loadout refills.
  */
 
+import dataManager from '../../core/data-manager.js';
 import {
     characterIdFromLoadout,
     getLoadouts,
@@ -148,10 +151,12 @@ function isLive(stored, now) {
  * Fold one capture into a store, in place.
  * @param {{owners: Object}|null} store - Entries by the character that captured them
  * @param {Object} entry - A `CapturedLoadout` from view-loadout.js
+ * @param {(memberId: string) => (number|string|null)} [slotOf] - The loadout the member's slot names now;
+ *   given only for a capture that is landing now
  * @returns {{owners: Object}|null} The store (a new one when there was none); null when there is
  *   none and the capture is not one this store keeps
  */
-function fold(store, entry) {
+function fold(store, entry, slotOf = null) {
     if (!entry || entry.context !== VIEW_LOADOUT_CONTEXT.Party) return store;
     const owner = idKey(entry.ownerCharacterId);
     const memberId = idKey(entry.characterId);
@@ -182,7 +187,9 @@ function fold(store, entry) {
     // Kept only when the rows themselves name this member. A reply whose rows carry no id was matched
     // to its request by name at best, and a loadout must never be filed under the wrong player.
     if (rowId !== memberId) return store;
-    bucket.entries[memberId] = { capturedAt, loadout: trimmed };
+    // The same capture read again keeps the slot it landed with
+    const slotLoadoutId = slotOf?.(memberId) || (previous?.capturedAt === capturedAt && previous.slotLoadoutId);
+    bucket.entries[memberId] = { capturedAt, loadout: trimmed, ...(slotLoadoutId && { slotLoadoutId }) };
     return next;
 }
 
@@ -191,14 +198,15 @@ function fold(store, entry) {
  * newest {@link MAX_PARTY_LOADOUTS} kept; nothing is written when the stored copy would not change.
  * @param {Array<Object>} entries - `CapturedLoadout`s from view-loadout.js
  * @param {number} [now=Date.now()]
+ * @param {Function} [slotOf] - See fold
  * @returns {boolean} Whether GM storage was written
  */
-export function recordPartyLoadouts(entries, now = Date.now()) {
+export function recordPartyLoadouts(entries, now = Date.now(), slotOf = null) {
     if (typeof GM_setValue === 'undefined') return false;
     // Re-read every time: another game tab may have written since
     const { raw, store: stored } = readStore();
     let store = stored;
-    for (const entry of Array.isArray(entries) ? entries : []) store = fold(store, entry);
+    for (const entry of Array.isArray(entries) ? entries : []) store = fold(store, entry, slotOf);
     if (!store) return false;
 
     const owners = Object.entries(store.owners)
@@ -230,7 +238,7 @@ export function recordPartyLoadouts(entries, now = Date.now()) {
  * @param {string|number|null} ownerCharacterId - The character being exported (whose party it is)
  * @param {string|number|null} memberCharacterId - The partymate
  * @param {number} [now=Date.now()]
- * @returns {{capturedAt: number, loadout: Object}|null} null when none was stored by that character for
+ * @returns {{capturedAt: number, loadout: Object, slotLoadoutId?: number|string}|null} null when none was stored by that character for
  *   that member, or it has expired
  */
 export function getPartyLoadout(ownerCharacterId, memberCharacterId, now = Date.now()) {
@@ -239,13 +247,21 @@ export function getPartyLoadout(ownerCharacterId, memberCharacterId, now = Date.
     if (!owner || !memberId) return null;
     const { store } = readStore();
     const stored = store?.owners[owner]?.entries[memberId];
-    return isLive(stored, now) ? { capturedAt: stored.capturedAt, loadout: stored.loadout } : null;
+    if (!isLive(stored, now)) return null;
+    const { capturedAt, loadout, slotLoadoutId } = stored;
+    return { capturedAt, loadout, ...(slotLoadoutId && { slotLoadoutId }) };
+}
+
+/** The loadout a partymate's slot names right now, or null when the slot map does not say. */
+function partySlotLoadoutId(memberId) {
+    const slots = Object.values(dataManager.characterData?.partyInfo?.partySlotMap || {});
+    return slots.find((slot) => idKey(slot?.characterID) === memberId)?.characterLoadoutID || null;
 }
 
 /** Game page only: copy each party View Loadout to GM storage as it is captured. */
 export function startMetzPartyLoadoutPublisher() {
     stopMetzPartyLoadoutPublisher();
-    unsubscribe = onLoadoutCaptured((entry) => recordPartyLoadouts([entry]));
+    unsubscribe = onLoadoutCaptured((entry) => recordPartyLoadouts([entry], Date.now(), partySlotLoadoutId));
     // Captures made before this started (settings still loading) count too; one write for all of them
     recordPartyLoadouts(getLoadouts().sort((a, b) => a.capturedAt - b.capturedAt));
 }

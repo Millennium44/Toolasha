@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### See who is in a Metz export before you send it
+
+The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
+
+### Metz exports carry more of your character
+
+The export now includes total level, shrines, community buffs, enhancing drinks, all your combat talismans and the rest of your enhancing gear, so less has to be typed in by hand.
+
+### Dungeon income per day holds steady through a run
+
+Combat Statistics counted the unfinished run's time against the chests you already had, so income and key cost per day sagged until the next chest. They now leave out the run in progress until it takes longer than your average clear. Failed runs still count. Party Loot shows the session's length beside its daily figure.
+
+### Level 100 gathering tiles count their own item
+
+Ethereal Radiant Fiber, Eternal Holy Cow and Ancient Arcane Tree tiles now show figures for the new item, where they showed the level 80 item they also give.
+
+### Combat Statistics cards keep their width
+
+Opening a cost or chest table no longer stretches a player's card. The chest tables fit it, on a phone too: figures from 10,000 up are shortened there, with the full number on hover.
+
+### A lighter dungeon run list
+
+With a long history and several teams shown, the Dungeon Tracker made the game stutter twice every wave, because it kept building the runs inside closed groups. It now builds a group's runs when you open it, and shows the same runs and figures as before.
+
 ### Dungeon Tracker filters follow your run
 
 Starting a run in another dungeon, tier or team now switches the tracker's three filters to it. Filters you pick by hand stay while you repeat the same dungeon with the same team, and a new team says it has no finished runs yet instead of showing another team's. Picking a filter between runs now updates the averages at the top as well.
@@ -54,6 +78,18 @@ Your buy order, sell order and unclaimed coin totals now fit on one line under y
 ### Constellation Temple sims fight the right monsters
 
 The Combat Sim sometimes gave a later Constellation Temple wave the easier monsters of an earlier one, which recorded runs never do, so its clears came out about 5% too fast. The Bestiary's kills per clear for this dungeon change with it; other dungeons are the same.
+
+### A warning on crafts that only pay on average
+
+Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
+
+### Sort a tab by alchemy profit
+
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor.
+
+### Tab edits no longer undo a reorder
+
+Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
 
 <!-- shipped in 3.109.0 -->
 

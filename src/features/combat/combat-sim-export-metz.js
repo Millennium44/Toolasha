@@ -2,6 +2,11 @@
  * Export adapters for the Metz combat simulator.
  * Metz accepts the existing combat export fields in a character array, plus optional
  * skilling and owned-inventory blocks used by its optimizer.
+ *
+ * Also sent, each only where the game has delivered it, under the names Metz's importer reads
+ * (`server/zoneImport.mjs` on the site): `totalLevel`; `skilling.enhancing` with `shrines` and
+ * `communityBuffs` as levels and `drinks` as item hrids; and `testServer.loginTalismans`, the
+ * character's own combat talismans.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -22,12 +27,47 @@ import {
 import { gmGetValue } from '../../utils/gm-traffic.js';
 import { getMetzLoadouts } from './combat-sim-loadouts-metz.js';
 import { getPartyLoadout } from './combat-sim-party-loadouts-metz.js';
+import { COMBAT_TALISMAN_TYPE } from '../../utils/talisman-bonuses.js';
 
 const ENHANCING_TOOL_LOCATION = '/item_locations/enhancing_tool';
 const ALCHEMY_TOOL_LOCATION = '/item_locations/alchemy_tool';
 const TOOL_LOCATION_PATTERN = /_tool$/;
 const INVENTORY_LOCATION = '/item_locations/inventory';
-const SPEED_GEAR_STATS = ['enhancingSpeed', 'skillingSpeed'];
+// The gear stats Metz's Enhancing tab reads that a piece can be picked for
+const SPEED_GEAR_STATS = [
+    'enhancingSpeed',
+    'skillingSpeed',
+    'enhancingSuccess',
+    'enhancingExperience',
+    'skillingExperience',
+    'drinkConcentration',
+];
+const ENHANCING_ACTION_TYPE = '/action_types/enhancing';
+const SKILLING_SHRINES = { tempo: '/guild_buffs/tempo_skilling', scholar: '/guild_buffs/scholar_skilling' };
+const COMMUNITY_BUFFS = {
+    enhancingSpeed: '/community_buff_types/enhancing_speed',
+    experience: '/community_buff_types/experience',
+};
+const TOTAL_LEVEL_SKILL = '/skills/total_level';
+const SKILL_HRIDS = [
+    'milking',
+    'foraging',
+    'woodcutting',
+    'cheesesmithing',
+    'crafting',
+    'tailoring',
+    'cooking',
+    'brewing',
+    'alchemy',
+    'enhancing',
+    'stamina',
+    'intelligence',
+    'attack',
+    'melee',
+    'defense',
+    'ranged',
+    'magic',
+].map((name) => `/skills/${name}`);
 const COMBAT_CHARM_HRID = /_(attack|defense|intelligence|stamina|magic|ranged|melee)_charm$/;
 
 function sameCharacterId(left, right) {
@@ -84,11 +124,116 @@ function extractSkillLevels(skills) {
     return { enhancingLevel, alchemyLevel };
 }
 
-function buildSkillingBlock({ skills, equipment, speedGear }) {
+/**
+ * The game's own total_level row, else the sum of every skill. A list missing a skill gives no total.
+ * @param {Array<Object>|undefined} skills - characterSkills-shaped array
+ * @returns {number|null}
+ */
+function buildTotalLevel(skills) {
+    const levels = new Map((skills || []).map((skill) => [skill?.skillHrid, Number(skill?.level)]));
+    if (levels.get(TOTAL_LEVEL_SKILL) > 0) return Math.floor(levels.get(TOTAL_LEVEL_SKILL));
+    if (!SKILL_HRIDS.every((hrid) => levels.get(hrid) > 0)) return null;
+    return SKILL_HRIDS.reduce((sum, hrid) => sum + Math.floor(levels.get(hrid)), 0);
+}
+
+/**
+ * Skilling shrine levels. An empty map is not a reading (as in the combat export), so it gives nothing; a
+ * map with rows and no row for a shrine says that shrine is at level 0. Both keys go together, since
+ * Metz reads a missing one as 0.
+ * @param {Object|null|undefined} buffMap - buffHrid to `{level}` (own data) or to a number (a profile)
+ * @returns {{tempo: number, scholar: number}|null}
+ */
+function buildSkillingShrines(buffMap) {
+    if (!buffMap || typeof buffMap !== 'object' || Object.keys(buffMap).length === 0) return null;
+    return Object.fromEntries(
+        Object.entries(SKILLING_SHRINES).map(([name, hrid]) => {
+            const entry = buffMap[hrid];
+            return [name, Math.max(0, Math.floor(Number(entry?.level ?? entry) || 0))];
+        })
+    );
+}
+
+/**
+ * The community buff levels, from your own character data. A buff not listed, or past its expiry, is not
+ * running. In a bridged snapshot an expired buff may have been renewed since, so nothing is said then.
+ * @param {Array<Object>|undefined} buffs - `communityBuffs`
+ * @param {boolean} live - Whether the list is this page's own, not the simulator page's snapshot
+ * @returns {{enhancingSpeed: number, experience: number}|null}
+ */
+function buildCommunityBuffs(buffs, live) {
+    if (!Array.isArray(buffs)) return null;
+    const levels = {};
+    for (const [name, hrid] of Object.entries(COMMUNITY_BUFFS)) {
+        const buff = buffs.find((entry) => entry?.hrid === hrid);
+        const expired = buff?.expireTime ? Date.parse(buff.expireTime) < Date.now() : false;
+        if (expired && !live) return null;
+        levels[name] = buff && !expired ? Number(buff.level) || 0 : 0;
+    }
+    return levels;
+}
+
+/**
+ * Your own `skilling.enhancing`: skilling shrines, community buffs and the Enhancing drink slots. Each
+ * part is left out when the game has not delivered it.
+ * @param {Object} characterObj
+ * @param {boolean} live - Read the fresher copies dataManager keeps beside `characterData`
+ * @returns {Object|null}
+ */
+function buildSelfEnhancing(characterObj, live) {
+    const shrineMap = (live ? dataManager.characterGuildBuffMap : null) ?? characterObj.characterGuildBuffMap;
+    const shrines = buildSkillingShrines(shrineMap);
+    const communityBuffs = buildCommunityBuffs(characterObj.communityBuffs, live);
+    const drinkSlots = live
+        ? dataManager.actionTypeDrinkSlotsMap?.get(ENHANCING_ACTION_TYPE)
+        : characterObj.actionTypeDrinkSlotsMap?.[ENHANCING_ACTION_TYPE];
+    const block = {
+        ...(shrines && { shrines }),
+        ...(communityBuffs && { communityBuffs }),
+        ...(Array.isArray(drinkSlots) && { drinks: drinkSlots.map((slot) => slot?.itemHrid).filter(Boolean) }),
+    };
+    return Object.keys(block).length > 0 ? block : null;
+}
+
+/**
+ * A teammate's `skilling.enhancing`: only the shrine levels their own profile carries.
+ * @param {Object} profile - A `profile_list` entry
+ * @returns {{shrines: {tempo: number, scholar: number}}|null}
+ */
+function buildTeammateEnhancing(profile) {
+    const own = profile.profile?.characterGuildBuffMap;
+    const shrines = buildSkillingShrines(own && Object.keys(own).length > 0 ? own : profile.profile?.guildBuffLevelMap);
+    return shrines ? { shrines } : null;
+}
+
+/**
+ * Every combat talisman you own, slotted or not, with the id Metz keys them by. Other types have no
+ * lines the combat simulator reads.
+ * @param {Array<Object>|undefined} talismans - `characterTalismans`
+ * @returns {Array<Object>}
+ */
+function ownedCombatTalismans(talismans) {
+    return (Array.isArray(talismans) ? talismans : [])
+        .filter((t) => t?.talismanTypeHrid === COMBAT_TALISMAN_TYPE && t.id != null && Array.isArray(t.modifiers))
+        .map((t) => ({
+            id: t.id,
+            talismanTypeHrid: t.talismanTypeHrid,
+            slotIndex: t.slotIndex,
+            modifiers: t.modifiers
+                .filter((m) => m && typeof m.hrid === 'string' && Number.isFinite(m.grade))
+                .map((m) => ({ hrid: m.hrid, grade: m.grade })),
+        }));
+}
+
+function buildSkillingBlock({ skills, equipment, speedGear, enhancing }) {
     const { equipment: strippedEquipment, enhancingTool, alchemyTool } = extractToolsFromEquipment(equipment);
     const { enhancingLevel, alchemyLevel } = extractSkillLevels(skills);
     const hasSkilling =
-        enhancingLevel != null || alchemyLevel != null || enhancingTool || alchemyTool || speedGear?.length > 0;
+        enhancingLevel != null ||
+        alchemyLevel != null ||
+        enhancingTool ||
+        alchemyTool ||
+        speedGear?.length > 0 ||
+        Boolean(enhancing);
 
     return {
         equipment: strippedEquipment,
@@ -99,6 +244,7 @@ function buildSkillingBlock({ skills, equipment, speedGear }) {
                   enhancingTool,
                   alchemyTool,
                   speedGear: speedGear || [],
+                  ...(enhancing && { enhancing }),
               }
             : null,
     };
@@ -110,7 +256,7 @@ function hasSpeedStat(equipmentDetail) {
 }
 
 /**
- * Enhancing/skilling speed items from worn gear plus (for self) the inventory, matching what Metz's
+ * Items with a stat the Enhancing tab reads, from worn gear plus (for self) the inventory, matching what Metz's
  * enhancement-cost formula reads. One row per item hrid, keeping the highest enhancement level seen:
  * the same item can be worn and also spare in the bag, and Metz wants it once. Distinct hrids (a
  * cape and its refined version) are never collapsed together.
@@ -226,24 +372,39 @@ function reconcileOwnedAbilities(character, equipped) {
 }
 
 /**
- * The block Metz's importer reads worn talismans from. It ignores `player.slottedTalismans`, reads this one on
- * any server despite its name, and keeps the talismans only when `player.equipment` holds a belt (its own import
- * code and a run of the site, 2026-12-28).
- * @param {Array<Object>|null|undefined} talismans - `slottedCombatTalismansForSim` rows
+ * The block Metz's importer reads talismans from. It ignores `player.slottedTalismans`, reads this one on
+ * any server despite its name, and keeps the worn talismans only when `player.equipment` holds a belt (its own
+ * import code and a run of the site, 2026-12-28). Without `profileTalismans` it takes the worn set from
+ * `loginTalismans`' slotted rows, so beside an owned list the worn one is always stated, empty or not.
+ * @param {Array<Object>|null|undefined} worn - `slottedCombatTalismansForSim` rows
+ * @param {Array<Object>} [owned] - Yourself only: see ownedCombatTalismans
  * @returns {{testServer: Object}|{}}
  */
-function metzTalismanBlock(talismans) {
-    return talismans?.length ? { testServer: { profileTalismans: { slottedTalismans: talismans } } } : {};
+function metzTalismanBlock(worn, owned = []) {
+    if (!worn?.length && !owned.length) return {};
+    return {
+        testServer: {
+            profileTalismans: { slottedTalismans: worn || [] },
+            ...(owned.length > 0 && { loginTalismans: { characterTalismans: owned } }),
+        },
+    };
 }
 
 function toMetzCharacter(name, source, extra = {}) {
-    const { hasMooPass, skills, speedGear, owned } = extra;
-    const { equipment, skilling } = buildSkillingBlock({ skills, equipment: source.player.equipment, speedGear });
+    const { hasMooPass, skills, speedGear, owned, enhancing, ownedTalismans } = extra;
+    const { equipment, skilling } = buildSkillingBlock({
+        skills,
+        equipment: source.player.equipment,
+        speedGear,
+        enhancing,
+    });
+    const totalLevel = buildTotalLevel(skills);
     const { slottedTalismans, ...playerWithoutTalismans } = source.player;
     const character = {
         name,
         player: { ...playerWithoutTalismans, equipment },
-        ...metzTalismanBlock(slottedTalismans),
+        ...metzTalismanBlock(slottedTalismans, ownedTalismans),
+        ...(totalLevel && { totalLevel }),
         abilities: dropBlankSlots(source.abilities, 'abilityHrid'),
         triggerMap: source.triggerMap,
         houseRooms: source.houseRooms,
@@ -298,6 +459,8 @@ function buildSelfMetzCharacter(characterObj, clientObj) {
         hasMooPass: resolveHasMooPass(mooPassExpireTime, mooPassBuffs),
         skills: characterObj.characterSkills,
         speedGear: buildSpeedGear(source.player?.equipment, inventoryItems, itemDetailMap),
+        enhancing: buildSelfEnhancing(characterObj, hasLiveData),
+        ownedTalismans: ownedCombatTalismans(characterObj.characterTalismans),
         owned: buildOwnedBlock({
             inventoryItems,
             itemDetailMap,
@@ -379,7 +542,8 @@ function chooseGearSource(name, profile, status, shared, now) {
  *   status: ReturnType<typeof sharedProfileStatus>,
  *   gearSource: 'loadout'|'profile', loadout: Object|null, loadoutCapturedAt: number|null,
  *   warning: {level: string, text: string}|null}>} `loadout` is the stored View Loadout when it is the
- *   one to export; `loadoutCapturedAt` is when one was stored, used or not
+ *   one to export; `loadoutCapturedAt` is when one was stored, used or not, and `loadoutSlotId` is what the
+ *   member's party slot named then
  */
 export function describePartyProfiles(characterObj, profileList, now = Date.now(), { sharedLoadouts = false } = {}) {
     const ownerId = characterObj?.character?.id;
@@ -409,6 +573,7 @@ export function describePartyProfiles(characterObj, profileList, now = Date.now(
             gearSource,
             loadout,
             loadoutCapturedAt: shared?.capturedAt ?? null,
+            loadoutSlotId: shared?.slotLoadoutId ?? null,
             warning,
         });
     }
@@ -503,6 +668,7 @@ export async function constructMetzTeamExport(
         team.push(
             toMetzCharacter(profile.characterName, constructPartyPlayer(worn.profile, clientObj, worn.battle), {
                 skills: profile.profile?.characterSkills,
+                enhancing: buildTeammateEnhancing(profile),
                 speedGear: buildSpeedGear(
                     Object.values(worn.profile.profile?.wearableItemMap || {}),
                     [],
@@ -525,6 +691,7 @@ export async function constructMetzCharacterExport(externalProfileId = null) {
         if (!profile) return null;
         return toMetzCharacter(profile.characterName, constructPartyPlayer(profile, clientObj, getBattleData()), {
             skills: profile.profile?.characterSkills,
+            enhancing: buildTeammateEnhancing(profile),
             speedGear: buildSpeedGear(
                 Object.values(profile.profile?.wearableItemMap || {}),
                 [],
@@ -537,7 +704,8 @@ export async function constructMetzCharacterExport(externalProfileId = null) {
 
 /**
  * Apply a saved combat loadout without overwriting tools learned from live equipment. `talismans` are the
- * loadout's own: the ones worn now never stay on, since they belong to the belt worn now.
+ * loadout's own: the ones worn now never stay on, since they belong to the belt worn now. The owned list is
+ * the character's, so it stays.
  */
 export function applyLoadoutOverrideToMetzCharacter(
     character,
@@ -547,7 +715,7 @@ export function applyLoadoutOverrideToMetzCharacter(
     const filledAbilities = dropBlankSlots(abilities, 'abilityHrid');
     const ownedEquipment = reconcileOwnedEquipment(character, strippedEquipment);
     const ownedAbilities = reconcileOwnedAbilities(character, filledAbilities);
-    const { owned: previousOwned, testServer: _wornTalismans, ...characterWithoutOwned } = character;
+    const { owned: previousOwned, testServer: previousTalismans, ...characterWithoutOwned } = character;
     const owned =
         ownedEquipment.length || ownedAbilities.length
             ? {
@@ -559,7 +727,7 @@ export function applyLoadoutOverrideToMetzCharacter(
     return {
         ...characterWithoutOwned,
         player: { ...character.player, equipment: strippedEquipment },
-        ...metzTalismanBlock(talismans),
+        ...metzTalismanBlock(talismans, previousTalismans?.loginTalismans?.characterTalismans),
         abilities: filledAbilities,
         triggerMap: triggerMap || {},
         food: { '/action_types/combat': dropBlankSlots(food, 'itemHrid') },

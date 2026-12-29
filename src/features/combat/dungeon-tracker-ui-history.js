@@ -1042,14 +1042,6 @@ class DungeonTrackerUIHistory {
             const displayStyle = isExpanded ? 'block' : 'none';
             const toggleIcon = isExpanded ? '▲' : '▼';
 
-            // How many of this group's runs "Show N more" has revealed so
-            // far — capped to the group's own size so a group that shrank
-            // (a delete) never tries to slice past its own end.
-            const visibleCount = Math.min(
-                this.visibleRunCounts.get(stateKey) ?? MAX_RENDERED_RUNS_PER_GROUP,
-                group.runs.length
-            );
-
             html += `
                 <div class="mwi-dt-group" style="
                     margin-bottom: 8px;
@@ -1079,45 +1071,35 @@ class DungeonTrackerUIHistory {
                         border-top: 1px solid #444;
                         padding-top: 6px;
                         margin-top: 4px;
-                    ">
-                        ${this.renderRunList(group.runs.slice(0, visibleCount), deltas, group.runs.length)}
-                        ${this.renderShowMoreControl(stateKey, visibleCount, group.runs.length)}
-                    </div>
+                    "></div>
                 </div>
             `;
         }
 
         runList.innerHTML = html;
 
-        // "Show N more": grows just the one group clicked and redraws with
-        // the same groups/deltas this call already has in scope — every run
-        // stays reachable (and its delete button with it), just not all
-        // rendered at once.
-        runList.querySelectorAll('.mwi-dt-show-more').forEach((btn) => {
-            btn.addEventListener('click', (event) => {
-                event.stopPropagation();
-                const label = this.decodeGroupKey(btn.dataset.groupKey);
-                const group = groups.find((g) => this.groupStateKey(g) === label);
-                if (!group) return;
-                const current = this.visibleRunCounts.get(label) ?? MAX_RENDERED_RUNS_PER_GROUP;
-                this.visibleRunCounts.set(label, Math.min(current + MAX_RENDERED_RUNS_PER_GROUP, group.runs.length));
-                this.renderGroupedRuns(runList, groups, deltas);
-            });
-        });
-
         // Attach toggle handlers
-        runList.querySelectorAll('.mwi-dt-group-header').forEach((header) => {
+        // Headers are in `groups` order. A closed group holds no rows; they are
+        // built from this call's groups and deltas when it is opened.
+        runList.querySelectorAll('.mwi-dt-group-header').forEach((header, index) => {
+            const group = groups[index];
+            // The key as of this draw: Group By may change before the redraw lands
+            const stateKey = this.groupStateKey(group);
+            const fill = () => this.fillGroupRuns(header.nextElementSibling, runList, stateKey, group, groups, deltas);
+            if (this.state.expandedGroups.has(stateKey)) fill();
             header.addEventListener('click', () => {
                 const groupLabel = this.decodeGroupKey(header.dataset.groupKey);
                 const runsDiv = header.nextElementSibling;
                 const toggle = header.querySelector('.mwi-dt-group-toggle');
 
                 if (runsDiv.style.display === 'none') {
+                    fill();
                     runsDiv.style.display = 'block';
                     toggle.textContent = '▲';
                     this.state.expandedGroups.add(groupLabel);
                 } else {
                     runsDiv.style.display = 'none';
+                    runsDiv.innerHTML = '';
                     toggle.textContent = '▼';
                     this.state.expandedGroups.delete(groupLabel);
                 }
@@ -1132,9 +1114,43 @@ class DungeonTrackerUIHistory {
                 openPlayerProfile(el.dataset.playerName, { logPrefix: 'DungeonHistory' });
             });
         });
+    }
+
+    /**
+     * Build one open group's rows and Show-more control, and wire their buttons.
+     * @param {HTMLElement} runsDiv - The group's `.mwi-dt-group-runs`
+     * @param {HTMLElement} runList - The groups container, redrawn by Show more
+     * @param {string} stateKey - The group's state key, from `groupStateKey`
+     * @param {Object} group - The group being filled
+     * @param {Array<Object>} groups - All groups of this draw
+     * @param {Map<string, Object>} [deltas] - Per-run deltas of this draw
+     */
+    fillGroupRuns(runsDiv, runList, stateKey, group, groups, deltas) {
+        // How many of this group's runs "Show N more" has revealed so far,
+        // capped to the group's own size so a group that shrank (a delete)
+        // never tries to slice past its own end.
+        const visibleCount = Math.min(
+            this.visibleRunCounts.get(stateKey) ?? MAX_RENDERED_RUNS_PER_GROUP,
+            group.runs.length
+        );
+        runsDiv.innerHTML =
+            this.renderRunList(group.runs.slice(0, visibleCount), deltas, group.runs.length) +
+            this.renderShowMoreControl(stateKey, visibleCount, group.runs.length);
+
+        // "Show N more": grows just this group and redraws with the same
+        // groups/deltas, so every run stays reachable (and its delete button
+        // with it), just not all rendered at once.
+        runsDiv.querySelectorAll('.mwi-dt-show-more').forEach((btn) => {
+            btn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                const current = this.visibleRunCounts.get(stateKey) ?? MAX_RENDERED_RUNS_PER_GROUP;
+                this.visibleRunCounts.set(stateKey, Math.min(current + MAX_RENDERED_RUNS_PER_GROUP, group.runs.length));
+                this.renderGroupedRuns(runList, groups, deltas);
+            });
+        });
 
         // Attach delete handlers
-        runList.querySelectorAll('.mwi-dt-delete-run').forEach((btn) => {
+        runsDiv.querySelectorAll('.mwi-dt-delete-run').forEach((btn) => {
             btn.addEventListener('click', async (e) => {
                 const row = e.target.closest('[data-run-timestamp]');
 
