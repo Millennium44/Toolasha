@@ -83,6 +83,14 @@ The Combat Sim sometimes gave a later Constellation Temple wave the easier monst
 
 Some crafts, like Crushed Philosopher's Stone, only make money because Artisan now and then saves an expensive ingredient. The craft tooltip now shows what a craft loses without that save and how often it happens.
 
+### Sort a tab by alchemy profit
+
+A custom tab with Queue alchemy can now stand in order of each item's best profit per hour, turned on in the tab's editor. Queueing from that tab follows the same order.
+
+### Tab edits no longer undo a reorder
+
+Renaming, recoloring or changing subtabs of a custom tab on one device no longer undoes the item order you arranged on another.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
