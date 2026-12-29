@@ -133,3 +133,25 @@ describe('dungeonLootDuration', () => {
         expect(rated(clock, 4000)).toBe(4000);
     });
 });
+
+describe('timings recorded from a five-player Constellation Temple group', () => {
+    // Each chest arrived on wave 1 of the next run: runs of 1,700, 1,686 and 1,599 s
+    const recorded = fight(
+        [0, 1, 1, 0],
+        [1643, 1, 50, 0],
+        [1700, 2, 1, 1],
+        [3383, 2, 50, 1],
+        [3386, 3, 1, 2],
+        [4943, 3, 50, 2],
+        [4985, 4, 1, 3]
+    );
+
+    test('rates each chest over whole runs and holds that through the next one', () => {
+        expect(rated(recorded, 4985)).toBe(4985);
+        expect(rated(recorded, 6503)).toBe(4985);
+    });
+
+    test('a run past the average eases the figure down', () => {
+        expect(rated(recorded, 6803)).toBeCloseTo(6803 - 4985 / 3, 0);
+    });
+});
