@@ -246,6 +246,34 @@ export function linesBacking(lines, buyers, inputUnits = 1) {
 }
 
 /**
+ * {@link linesBacking} for a result counted with retransmuting: judged on what the whole plan ends up selling.
+ * @param {Object} result - The plain calculator result the plan was worked from
+ * @param {Object} plan - `retransmuteClockPlan`'s answer for it
+ * @param {Array<{itemHrid: string, unitsPerHour: number}>|null} sells - `retransmutePlanSells(result, plan)`; without
+ *   it the plain result is judged
+ * @param {Object|null} buyers - From {@link saleBuyers}
+ * @returns {{backed: boolean, buyersPay: number|null}}
+ */
+export function planBacking(result, plan, sells, buyers) {
+    if (!buyers) return NO_RULE;
+    if (!sells) return resultBacking(result, buyers);
+    // The units are over the first attempts' hour and the extra attempts' time together
+    const actions = result.actionsPerHour / (1 + plan.extraHours);
+    const bulk = result.requirementCosts?.[0]?.count || 1;
+    const lines = resaleLines(sells, 1, (itemHrid) => {
+        const bonus = result.dropRevenues?.find(
+            (drop) => drop.itemHrid === itemHrid && (drop.isRare || drop.isEssence)
+        );
+        return {
+            isRare: bonus?.isRare,
+            // What the plan credits a copy with, a usual price where nobody lists it
+            credited: bonus ? bonus.price : (buyers.creditOf(itemHrid) ?? 0),
+        };
+    });
+    return linesBacking(lines, buyers, actions * bulk);
+}
+
+/**
  * How much less the sold lines bring at the best buy offers than their `value` (after tax) says.
  * @param {Array<Object>} lines - As {@link linesBacking} reads them
  * @param {Object|null} buyers - From {@link saleBuyers}

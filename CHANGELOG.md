@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Marketplace alchemy sorts put items people will buy first
+
+Profits that rest on a price nobody is paying now rank lower and show in gray, with what buyers would pay in the hover. With price history and volume capping on, the leading hourly figures are also limited to what the market trades. One it has not checked yet has a ? after it.
+
 ### Loot log profit counts food, keys and teas
 
 Profit now takes off the food and drinks a fight used, dungeon entry keys and skilling teas, and adds back what Artisan Tea saves. Hover it to see each amount; teas and Artisan are estimates from your current loadout, and a fight that was not recorded says so.
