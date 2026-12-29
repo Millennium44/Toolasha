@@ -174,13 +174,13 @@ describe('transmute', () => {
             'mwi-loot-log-day-value',
         ]);
         expect(hourly(row).textContent).toMatch(/^Hourly Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? \(at this rate\)$/);
-        expect(hourly(row).title).toContain('drinks are not taken off');
+        expect(hourly(row).title).toContain('After market tax and what was used.');
         expect(hourly(row).title).toContain('too short to be a rate');
         const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
             el.textContent.startsWith('Profit: ')
         );
         expect(total.textContent).toMatch(/^Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]?$/);
-        expect(total.title).toContain('drinks are not taken off');
+        expect(total.title).toContain('After market tax and what was used.');
         expect(total.title).toContain('One catalyst is counted per success');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Inputs consumed');
         expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Bash (after 2 returned)×35');
@@ -194,6 +194,18 @@ describe('transmute', () => {
     test('a run that only failed still shows its loss', () => {
         const row = drawNative(transmute({ actionCount: 1, drops: {}, secondaryItemHash: hash(CAT) }));
         expect(hourly(row).textContent).toContain(`-${(((1000 + 200) * 30) / 1000).toFixed(1)}K`);
+    });
+
+    test('a run that dropped nothing draws its loss under total value', () => {
+        const row = drawNative(transmute({ actionCount: 1, drops: {} }));
+        const value = row.querySelector('.mwi-loot-log-value');
+        expect(value.textContent).toContain('Total Value: —');
+        // One bash, one catalyst-free failure and the fee: patient buys at the bid, instant at the ask
+        const total = [...value.children].find((el) => el.textContent.startsWith('Profit: '));
+        expect(total.textContent).toBe(
+            `Profit: -${formatLargeNumber(900 + 200, 1)}/-${formatLargeNumber(1000 + 200, 1)}`
+        );
+        expect(total.title).toContain('After market tax and what was used.');
     });
 
     test('a catalyst that also drops is revenue and only the successes are spent', () => {
@@ -334,8 +346,8 @@ describe('the other runs', () => {
             el.textContent.startsWith('Profit: ')
         );
         expect(total.textContent).toBe(`Profit: ${(ask / 1000).toFixed(1)}K/${(bid / 1000).toFixed(1)}K`);
-        expect(total.title).not.toContain('drinks are not taken off');
-        expect(hourly(row).title).not.toContain('drinks are not taken off');
+        expect(total.title).not.toContain('After market tax and what was used');
+        expect(hourly(row).title).not.toContain('After market tax and what was used');
     });
 
     test('enhancing keeps its own line and gets no hourly one', () => {
@@ -589,10 +601,10 @@ describe('what each hover says', () => {
         expect(text).toMatch(/Profit: -?\d/);
     });
 
-    test('a combat run says what it does not take off', () => {
+    test('a combat run with no fight record says food is not counted', () => {
         game.actions['/actions/combat/fly'] = { hrid: '/actions/combat/fly' };
         const row = drawNative(transmute({ actionHrid: '/actions/combat/fly' }));
-        expect(hourly(row).title).toContain('Food, drinks and keys are not taken off');
+        expect(hourly(row).title).toContain('Food and drinks are not counted');
     });
 });
 

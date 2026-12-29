@@ -1132,6 +1132,39 @@ describe('saveSimulatorSnapshot', () => {
         expect(snapshot.partyInfo).toBe(partyInfo);
     });
 
+    test('keeps each slot loadout id when a fight names the party', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        const { default: webSocketHook } = await import('./websocket.js');
+        webSocketHook.saveCombatSimSnapshot.mockClear();
+        dataManager.currentCharacterId = 'char-snap';
+        dataManager.isCharacterSwitching = false;
+        dataManager.characterData = {
+            character: { id: 'char-snap' },
+            partyInfo: {
+                partySlotMap: {
+                    1: { characterID: 'char-mate', characterLoadoutID: 0 },
+                    2: { characterID: 'char-snap', characterLoadoutID: 31 },
+                },
+            },
+        };
+        dataManager.battlePartyRoster = {
+            members: [
+                { characterID: 'char-snap', characterName: 'Snap' },
+                { characterID: 'char-mate', characterName: 'Mate' },
+            ],
+            updatedAt: Date.now() + 1000,
+        };
+
+        dataManager.saveSimulatorSnapshot();
+
+        const [snapshot] = webSocketHook.saveCombatSimSnapshot.mock.calls[0];
+        expect(Object.values(snapshot.partyInfo.partySlotMap)).toEqual([
+            { characterID: 'char-snap', characterName: 'Snap', characterLoadoutID: 31 },
+            { characterID: 'char-mate', characterName: 'Mate' },
+        ]);
+        dataManager.battlePartyRoster = null;
+    });
+
     test('carries the running combat action as the party zone and tier', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         const { default: webSocketHook } = await import('./websocket.js');

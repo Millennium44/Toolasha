@@ -18,6 +18,17 @@ import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currenc
 import { showToast } from '../../utils/toast.js';
 import { utf8Length } from '../../utils/chat-fill.js';
 
+vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on: vi.fn(), off: vi.fn() } }));
+vi.mock('../combat-stats/combat-session-history.js', () => ({
+    sessionsRevision: () => 'c1:0',
+    loadSessionsWithStatus: async () => ({ sessions: [], ok: true }),
+}));
+vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
+    describeKeyCost: () => null,
+    resolveKeyPricing: () => ({ basis: 'market' }),
+}));
+vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({ default: { getLastRun: () => null } }));
 vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 
 vi.mock('../../core/config.js', () => ({

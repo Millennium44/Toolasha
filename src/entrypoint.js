@@ -2001,6 +2001,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'portraitXp',
+            name: 'Portrait XP',
+            category: 'Combat',
+            module: Combat.portraitXp,
+            async: false,
+            setting: 'portraitXp',
+            liveStop: true,
+        },
+        {
             key: 'combatUnitBadges',
             name: 'Combat Unit Badges',
             category: 'Combat',

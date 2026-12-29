@@ -59,7 +59,11 @@ vi.mock('../../utils/view-loadout.js', async (importOriginal) => ({
         return () => game.captureListeners.delete(listener);
     },
 }));
-vi.mock('../combat/combat-sim-loadouts-metz.js', () => ({ getMetzLoadouts: () => [] }));
+vi.mock('../combat/combat-sim-loadouts-metz.js', () => ({
+    getMetzLoadouts: () => [],
+    buildMetzLoadouts: () => [],
+    markGroupLoadout: (loadouts) => loadouts,
+}));
 vi.mock('../combat/combat-sim-party-loadouts-metz.js', () => ({
     getPartyLoadout: (owner, member) => game.held[member] || null,
 }));

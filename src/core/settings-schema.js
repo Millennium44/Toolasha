@@ -4002,6 +4002,13 @@ export const settingsGroups = {
                 default: false,
                 help: "Draws the run's DPS and total damage over each character in the battle panel, matched by name. Off by default because the portraits are already busy with health and mana",
             },
+            portraitXp: {
+                id: 'portraitXp',
+                label: 'Portrait XP: Show XP per hour and time to level on battle portraits',
+                type: 'checkbox',
+                default: false,
+                help: "The two combat skills gaining most this run, per hour and time to level, at the top of each player's portrait. A teammate's time needs their profile opened once. Off in the labyrinth and guild trials, and where Metz Combat Sim Helper already draws its box.",
+            },
             combatUnitBadges: {
                 id: 'combatUnitBadges',
                 label: 'Unit badges: Show each player’s DPS and share of the damage on their portrait',

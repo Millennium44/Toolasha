@@ -337,3 +337,13 @@ The one exception to "no code" above: `src/utils/upgrade-enhancement.js` and its
 decimal being the chance of one extra level, and a recipe that retains enhancement keeps the whole
 level. The rule was also checked against the game client's own recipe panel text. The code is
 Toolasha's own rewrite of that rule.
+
+## Metz Combat Sim Helper
+
+**Metz Combat Sim Helper** by metzlii, version 0.8.16, MIT (<https://greasyfork.org/en/scripts/596494>). The code is
+Toolasha's own; two ideas come from the script:
+
+- XP per hour and time to level on each battle portrait (`src/features/combat/portrait-xp.js`). Where that script's box
+  is already on the battle panel, Toolasha draws none.
+- The group combat loadout in the Metz export (`src/features/combat/combat-sim-export-metz.js`): a party member's View
+  Loadout sent as one saved loadout marked `groupCombat`, and your own marked by the loadout your party slot names.
