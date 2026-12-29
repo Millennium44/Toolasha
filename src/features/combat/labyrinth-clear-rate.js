@@ -7015,7 +7015,8 @@ class LabyrinthClearRate {
                 this._shroudStepPlan.drawnForSkip = skipOverride;
                 // Which of them only save a torch, and the torches the plan leaves over (`shroudKept`)
                 this._shroudStepPlan.saving = path.budget?.short ? path.saving : null;
-                this._shroudStepPlan.torchesOver = supplies.torch - (path.torchBill ?? path.torches);
+                const setAside = path.budget?.queuedElsewhere ?? 0;
+                this._shroudStepPlan.torchesOver = supplies.torch - setAside - (path.torchBill ?? path.torches);
                 this._shroudStepPlan.unknownIdx = new Set(
                     walkOrder.filter((idx) => tiles[idx]?.isUnknown && !tiles[idx].cleared)
                 );

@@ -1413,6 +1413,7 @@ function computeShortPath(tiles, cols, supplies, options) {
     const saving = bySaving.slice(0, shrouds - found.shrouds);
     const exitRoute = toExit ? wayOut(route) : new Set();
     const budget = { limited: true, short: true, reshaped: false, exitOutOfReach: !toExit, sparing: saving.length };
+    budget.queuedElsewhere = [...queued].filter((i) => !route.has(i)).length;
     // A room only guessed to be clearable may turn out to need a shroud: with too few left for them all, the chests must
     // not be taken before the way out
     const guessed = choices.filter((i) => (tiles[i].isUnknown || tiles[i].unjudged) && !saving.includes(i));
@@ -1497,7 +1498,8 @@ export function plannedShrouds(path, tiles) {
  *   { limited, reshaped, exitOutOfReach, exitTorches?, droppedChests, shroudsShort, wayOutFirst? }. `torchBill`, when
  *   set, is the torches still to spend (`torches` less the paid room). A plan for short torches has `shrouded` (read it
  *   through `plannedShrouds`), `saving`, those of them shrouded only to save a torch, and in `budget` also `short`;
- *   `sparing`, how many save a torch; `queueInTheWay`, when the exit is out of reach only for the torches the queued rooms
+ *   `sparing`, how many save a torch; `queuedElsewhere`, the torches set aside for queued rooms off the route, which are
+ *   not in `torches`; `queueInTheWay`, when the exit is out of reach only for the torches the queued rooms
  *   take; and with `chests: 'near'` `allChests`, the treasure rooms `'all'` would open.
  */
 export function computeLabyrinthPathWithin(tiles, cols, supplies, options = {}) {

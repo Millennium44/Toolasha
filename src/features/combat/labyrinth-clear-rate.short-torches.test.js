@@ -400,6 +400,25 @@ describe('a room revealed on the way', () => {
         expect(targets()).toEqual([7]);
     });
 
+    test('torches the queued rooms off the way take are not left over', async () => {
+        mount(
+            `S 10 U 20
+             5 X X U
+             X X X 30
+             X X X F`,
+            4,
+            2
+        );
+        labyrinthClearRate._pathData = '[{"x":1,"y":0},{"x":0,"y":1}]';
+        await labyrinthClearRate.runPathCalculation();
+        // The first room is being run. Three of the four torches are for the rest of the way, and one for the room queued
+        // below the entrance
+        expect(targets()).toEqual([2, 7]);
+        expect(labyrinthClearRate._shroudStepPlan.torchesOver).toBe(0);
+        reveal(2, 0, roomOf('50'));
+        expect(targets()).toEqual([2, 7]);
+    });
+
     test('one planned to save a torch is kept, however many torches are over', async () => {
         settings.map.set('labyrinthPathUnknownMode', 'clearable');
         mount(HIDDEN, 4, 2);
