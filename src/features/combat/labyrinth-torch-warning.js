@@ -15,7 +15,8 @@
  * - under the bar, where the map leaves a line free (a phone with the bar folded, a tall panel);
  * - bar folded: the empty end of its one row, from the last button in sight to the right edge, two lines at most;
  * - bar open: its last strip, which holds only the calculation's progress bar.
- * Opened by a tap, the text hangs from the bar over the map until it is tapped again.
+ * With no more than a sliver free in a folded row, it goes under the bar all the same, over the edge of what is there.
+ * It says as much as fits, down to the sign alone. Opened by a tap, the text hangs from the bar over the map until it is tapped again.
  *
  * ## Told once
  *
@@ -53,6 +54,8 @@ export const LINE_CLASS = 'mwi-labyrinth-torch-line';
 const ROOMS = '[class*="LabyrinthPanel_roomGrid"]';
 const LINE_PX = 15;
 const ONE_LINE = `padding:0 4px; line-height:${LINE_PX}px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
+/** The least of a folded row the sign alone can be read and tapped in */
+const MIN_SLOT_PX = 24;
 const OVER = '⚠ Torches are no longer short. Tap to close.';
 
 const SKILLS = [
@@ -125,6 +128,9 @@ function freeFrom(bar) {
         .map((button) => button.getBoundingClientRect().right - left);
     return Math.max(7, ...ends.map((end) => Math.ceil(end) + 6));
 }
+
+/** Whether a folded bar's row has a free end to put the line in */
+const hasSlot = (bar) => bar.getBoundingClientRect().width - 7 - freeFrom(bar) >= MIN_SLOT_PX;
 
 /** Whether a line fits between the bar and whatever comes next: the rooms, or the rest of the game's header */
 function isFreeUnder(bar) {
@@ -352,6 +358,7 @@ class LabyrinthTorchWarning {
      */
     _drawLine(bar, line, words) {
         const open = line.dataset.open === '1';
+        const folded = foldOf(bar)?.style.display === 'none';
         // The map may be about to follow a bar that has just changed: measure where it ends up
         if (!open) labyrinthClearRate._syncBoardLift?.();
         // The box keeps its size when its text shrinks under it, so no room is uncovered under a finger
@@ -363,9 +370,9 @@ class LabyrinthTorchWarning {
                 ? 'top:100%; left:0; right:0; padding:4px 6px; line-height:15px; white-space:pre-line; ' +
                   'overflow-wrap:anywhere; box-shadow:0 2px 8px rgba(0,0,0,0.45);' +
                   (size ? ` min-height:${Math.ceil(size.height)}px;` : '')
-                : isFreeUnder(bar)
+                : isFreeUnder(bar) || (folded && !hasSlot(bar))
                   ? `top:calc(100% + 1px); left:0; right:0; height:${LINE_PX}px; ${ONE_LINE}`
-                  : foldOf(bar)?.style.display === 'none'
+                  : folded
                     ? `top:0; bottom:0; right:7px; left:${freeFrom(bar)}px; padding:0 4px; max-height:28px; margin:auto 0; ` +
                       'height:fit-content; line-height:14px; overflow:hidden; display:-webkit-box; ' +
                       '-webkit-box-orient:vertical; -webkit-line-clamp:2;'
@@ -375,11 +382,13 @@ class LabyrinthTorchWarning {
         };
         const whole = words ? `${words.text}\n${words.how}` : OVER;
         line.title = whole;
-        if (open) set(whole);
-        else if (isMobileMode()) set(words.short);
-        else {
-            set(words.text);
-            if (line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight) set(words.short);
+        if (open) {
+            set(whole);
+            return;
+        }
+        for (const text of [...(isMobileMode() ? [] : [words.text]), words.short, '⚠ Torches', '⚠']) {
+            set(text);
+            if (line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight) return;
         }
     }
 

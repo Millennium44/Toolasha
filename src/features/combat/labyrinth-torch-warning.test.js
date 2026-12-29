@@ -357,6 +357,17 @@ describe('the line in the bar', () => {
             expect(line().style.left).toBe('101px');
         });
 
+        test('folded with only a sliver free: under the bar, and the buttons stay clear', async () => {
+            build({ folded: true, mapTop: 36 });
+            place(bar(), 118, 4, 350, 32);
+            await send(10, 40, 35);
+            // From 201px of its 232px, less the 7px at its end: just enough for the sign
+            expect(line().style.left).toBe('201px');
+            place(bar(), 118, 4, 349, 32);
+            await send(10, 40, 35);
+            expect(line().style.top).toBe('calc(100% + 1px)');
+        });
+
         test('open with the map close under it: the strip of the progress bar, down to the map', async () => {
             build({ folded: false, mapTop: 83 });
             await send(10, 40, 35);
@@ -384,12 +395,30 @@ describe('the line in the bar', () => {
         });
     });
 
-    test('says what to do alone when the bar is too narrow for all of it', async () => {
-        const wide = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
-        await send(10, 40, 35);
-        expect(line().textContent).toBe('⚠ Rush to 10 now, back to 3 next run');
-        expect(line().title).toContain('Clearing Floor 10');
+    test('says as much as fits where it is, on a phone too, and all of it on a tap', async () => {
+        let room = 0;
+        const wide = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function () {
+            return this.textContent.length;
+        });
+        const has = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => room);
+        for (const mobile of [false, true]) {
+            game.mobile = mobile;
+            for (const [fits, says] of [
+                [40, '⚠ Rush to 10 now, back to 3 next run'],
+                [12, '⚠ Torches'],
+                [2, '⚠'],
+            ]) {
+                room = fits;
+                await send(10, 40, 35);
+                expect(line().textContent).toBe(says);
+                expect(line().title).toContain('Clearing Floor 10');
+                line().click();
+                expect(line().textContent).toContain('Clearing Floor 10');
+                line().click();
+            }
+        }
         wide.mockRestore();
+        has.mockRestore();
     });
 
     test('is off with its setting, live, while the notification stays on', async () => {
