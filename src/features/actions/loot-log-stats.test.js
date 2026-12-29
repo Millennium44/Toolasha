@@ -94,6 +94,11 @@ const enhancing = vi.hoisted(() => ({
     protection: vi.fn(() => ({ price: 0 })),
     calculateEnhancement: null,
 }));
+vi.mock('../enhancement/untradable-cape-value.js', () => ({ getUntradableCapeValue: () => null }));
+vi.mock('../../utils/refined-item-cost.js', () => ({
+    priceInputWithRefinementFallback: () => ({ price: 0, basis: null, unpriced: true }),
+}));
+vi.mock('../../utils/untradable-cape.js', () => ({ isUntradableCape: () => false }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getEnhancementMaterialPrice: (...args) => enhancing.material(...args),
     getCheapestProtectionPrice: (...args) => enhancing.protection(...args),

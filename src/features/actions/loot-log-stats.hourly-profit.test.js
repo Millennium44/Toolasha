@@ -7,7 +7,7 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const game = vi.hoisted(() => ({ prices: {}, items: {}, actions: {}, ironCow: false, conservation: 0 }));
+const game = vi.hoisted(() => ({ prices: {}, items: {}, actions: {}, ironCow: false, conservation: 0, capes: {} }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -45,10 +45,14 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getItemPrices: vi.fn((hrid, level = 0) => game.prices[`${hrid}::${level}`] ?? null),
 }));
+// The assumed cape value itself is the enhancement tree's business; here each cape has a set figure or none
+vi.mock('../enhancement/untradable-cape-value.js', () => ({
+    getUntradableCapeValue: vi.fn((hrid) => (game.capes[hrid] ? { value: game.capes[hrid], partial: false } : null)),
+}));
 vi.mock('./loot-log-history.js', () => ({ default: { _load: async () => [] } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
 
-const { LootLogStats } = await import('./loot-log-stats.js');
+const { LootLogStats, buildLootLogSummaryText } = await import('./loot-log-stats.js');
 const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 const { readAlchemyRun } = await import('./loot-log-alchemy.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
@@ -79,6 +83,7 @@ beforeEach(() => {
     game.ironCow = false;
     game.conservation = 0;
     game.actions = {};
+    game.capes = {};
     game.items = {
         '/items/bash': item('Bash', {
             sellPrice: 1000,
@@ -354,6 +359,111 @@ describe('the other runs', () => {
         const ask = 17 * net(5000) + net(100) - (35 * 1000 + FEE);
         expect(writeText.mock.calls[0][0]).toContain(`Profit: ${(ask / 1000).toFixed(1)}K/`);
         expect(hourly(row).textContent).toContain(`Profit: ${((ask * 30) / 1e6).toFixed(1)}M/`);
+    });
+});
+
+describe('items nobody can sell', () => {
+    // The game leaves `isTradable` off untradable gear
+    const cape = (name, extra = {}) => ({ name, equipmentDetail: { type: '/equipment_types/back' }, ...extra });
+    beforeEach(() => {
+        game.items['/items/cape_refined'] = cape('Cape ★', {
+            itemLevel: 90,
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                unrefineDetail: { baseItemHrid: '/items/cape' },
+                transmuteDropTable: [
+                    { itemHrid: '/items/drain', minCount: 1, maxCount: 1 },
+                    { itemHrid: '/items/cape_refined', minCount: 1, maxCount: 1 },
+                ],
+            },
+        });
+        game.items['/items/cape'] = cape('Cape');
+        game.items['/items/relic'] = {
+            name: 'Relic',
+            alchemyDetail: { bulkMultiplier: 1, transmuteDropTable: [{ itemHrid: '/items/drain', minCount: 1 }] },
+        };
+        game.capes = { '/items/cape_refined': 500_000, '/items/cape': 400_000 };
+    });
+    const unrefine = () =>
+        transmute({
+            actionHrid: '/actions/alchemy/unrefine',
+            actionCount: 1,
+            primaryItemHash: hash('/items/cape_refined'),
+            secondaryItemHash: '',
+            drops: { '/items/cape::0': 1, '/items/drain::0': 2 },
+        });
+    const fee = (10 + 90) * 5;
+
+    test('an Unrefine counts both capes at the assumed value, untaxed, marked as an estimate', () => {
+        const [ask] = profitOf(unrefine());
+        expect(ask).toBe(400_000 + 2 * net(5000) - (500_000 + fee));
+        const row = drawNative(unrefine());
+        expect(hourly(row).textContent).toContain('Profit: ~');
+        expect(hourly(row).title).toContain('cannot be sold');
+        expect(row.querySelector('.mwi-loot-log-value > span').textContent).toContain('~');
+    });
+
+    test('a cape transmute costs the cape at the assumed value and does not count its return', () => {
+        const entry = transmute({
+            actionCount: 3,
+            primaryItemHash: hash('/items/cape_refined'),
+            secondaryItemHash: '',
+            drops: { '/items/cape_refined::0': 2, '/items/drain::0': 1 },
+        });
+        expect(profitOf(entry)[0]).toBe(net(5000) - (500_000 + 50 * 3));
+        expect(hourly(drawNative(entry)).title).toContain('cannot be sold');
+    });
+
+    test.each([
+        ['a returned cape', { '/items/cape': 0 }, unrefine],
+        ['a consumed cape', { '/items/cape_refined': 0 }, unrefine],
+        [
+            'an untradable input that is no cape',
+            {},
+            () => transmute({ primaryItemHash: hash('/items/relic'), secondaryItemHash: '' }),
+        ],
+    ])('%s with no assumed value reads as a dash naming it', (_n, capes, entry) => {
+        Object.assign(game.capes, capes);
+        const row = drawNative(entry());
+        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).title).toContain('no assumed value');
+    });
+});
+
+describe('what each hover says', () => {
+    test('Conservation alone: its own words, worn now, and none of the missing-price text', () => {
+        game.conservation = 0.05;
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toContain('Profit: ≥ ');
+        expect(hourly(row).title).toContain('worn now');
+        expect(hourly(row).title).not.toContain('no price');
+        expect(hourly(row).title).toContain('a run that ran out of them cost less');
+    });
+
+    test('Conservation with a missing price says both', () => {
+        game.conservation = 0.05;
+        game.prices['/items/bash::0'] = { ask: null, bid: null };
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toContain('Profit: ~');
+        expect(hourly(row).title).toContain('An input has no price');
+        expect(hourly(row).title).toContain('worn now');
+    });
+
+    test('the chat and copy text carry no Conservation mark', () => {
+        game.conservation = 0.05;
+        const entry = transmute();
+        const text = buildLootLogSummaryText(entry, {
+            itemInfo: (hrid) => stats.resolveItemPricing(hrid),
+            actionName: () => 'Transmute',
+            profit: stats.calculateProfit(entry),
+        });
+        expect(text).toMatch(/Profit: -?\d/);
+    });
+
+    test('a combat run says what it does not take off', () => {
+        game.actions['/actions/combat/fly'] = { hrid: '/actions/combat/fly' };
+        const row = drawNative(transmute({ actionHrid: '/actions/combat/fly' }));
+        expect(hourly(row).title).toContain('Food, drinks and keys are not taken off');
     });
 });
 

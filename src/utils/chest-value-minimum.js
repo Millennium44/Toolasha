@@ -45,6 +45,11 @@ export function describeChestValue(evData, firmValueOf) {
     return null;
 }
 
+const ASSUMED_TITLE =
+    'An item here cannot be sold, so it is counted at the value Toolasha assumes for it (the untradable cape value setting, plus refining and enhancing): an estimate.';
+const CONSERVED_TITLE =
+    'At least this: Conservation (on the talismans worn now) may have kept some catalysts, which are all counted as spent.';
+
 /**
  * The mark and tooltip for a figure built from chests and tokens.
  * @param {{minimum?: boolean, guess?: boolean, unpricedInput?: boolean, keyGuess?: boolean}} flags - `minimum`: a
@@ -54,7 +59,20 @@ export function describeChestValue(evData, firmValueOf) {
  *   so a profit built on it is an estimate (`~`)
  * @returns {{prefix: string, title: string}} `prefix` is '' when the figure is whole
  */
-export function valueMark({ minimum = false, guess = false, unpricedInput = false, keyGuess = false } = {}) {
+export function valueMark({
+    minimum = false,
+    guess = false,
+    unpricedInput = false,
+    keyGuess = false,
+    assumed = false,
+    conserved = false,
+} = {}) {
+    if (assumed || conserved) {
+        const base = valueMark({ minimum, guess, unpricedInput, keyGuess });
+        const title = [base.title, assumed && ASSUMED_TITLE, conserved && CONSERVED_TITLE].filter(Boolean).join(' ');
+        const floor = minimum || conserved ? MINIMUM_MARK : GUESS_MARK;
+        return { prefix: unpricedInput || keyGuess ? GUESS_MARK : floor, title };
+    }
     if (unpricedInput || keyGuess) {
         const parts = [];
         if (unpricedInput) parts.push(UNPRICED_INPUT_TITLE);
@@ -89,9 +107,9 @@ export function sideMinimums({ minimum = false, minimumAsk, minimumBid } = {}) {
  */
 export function markedPair(askText, bidText, flags = {}, separator = '/') {
     const sides = sideMinimums(flags);
-    const { guess } = flags;
-    const askMark = valueMark({ minimum: sides.ask, guess, unpricedInput: flags.unpricedAsk });
-    const bidMark = valueMark({ minimum: sides.bid, guess, unpricedInput: flags.unpricedBid });
+    const { guess, assumed, conserved } = flags;
+    const askMark = valueMark({ minimum: sides.ask, guess, assumed, conserved, unpricedInput: flags.unpricedAsk });
+    const bidMark = valueMark({ minimum: sides.bid, guess, assumed, conserved, unpricedInput: flags.unpricedBid });
     const bidPrefix = askMark.prefix === bidMark.prefix ? '' : bidMark.prefix;
     return {
         text: `${askMark.prefix}${askText}${separator}${bidPrefix}${bidText}`,
