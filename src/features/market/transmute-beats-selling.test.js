@@ -11,6 +11,7 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
 }));
 vi.mock('./alchemy-instead-of-buying.js', () => ({
     sourceSupply: () => null,
+    bookPrice: () => null,
     liveSellRoutes: () => ({ sellValue: 100, routes: world.routes }),
 }));
 

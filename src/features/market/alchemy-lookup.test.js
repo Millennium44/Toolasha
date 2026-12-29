@@ -492,9 +492,9 @@ describe('computeUseIt', () => {
                 supplyOf,
             })
         );
-        // Priced at the buy price, the seven held counted; Buy & sell counts none
+        // Priced at the buy price, the seven held counted by both figures
         expect(found.ownBasis).toBe('bought');
-        expect(asked).toEqual([7, 0]);
+        expect(asked).toEqual([7, 7]);
     });
 
     test('a loss is not scaled by supply', () => {

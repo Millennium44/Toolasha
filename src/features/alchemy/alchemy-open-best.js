@@ -129,12 +129,20 @@ class AlchemyOpenBest {
             this._cancel();
             return;
         }
-        if (!isGameMenuButton(event.target)) return;
+        if (!isGameMenuButton(event.target)) {
+            // An item set during this click is not the menu button's
+            this.unread = null;
+            return;
+        }
         this._cancel();
         const press = this.press;
         this.unread = press;
         // For a click something on the way stopped, which never leaves the page
-        this.timers.scheduleTimeout(() => this._readPress(press), 0);
+        this.timers.scheduleTimeout(() => {
+            this._readPress(press);
+            // Another button of the menu: it named no item, and nothing later may answer for it
+            if (this.unread === press) this.unread = null;
+        }, 0);
     }
 
     /** @private */

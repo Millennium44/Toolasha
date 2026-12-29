@@ -1149,7 +1149,7 @@ export const settingsGroups = {
                 label: 'Loot Log Statistics',
                 type: 'checkbox',
                 default: true,
-                help: 'Display total value, average time, and daily output in loot logs',
+                help: 'Display total value, average time, profit per hour and daily output in loot logs',
             },
             lootLogHistory: {
                 id: 'lootLogHistory',
@@ -2879,9 +2879,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Bounds profit/hr figures (alchemy Best Items, action bar, pinned actions, the all-zones combat ' +
-                    'table) by how fast outputs (in Alchemy, inputs too) trade, using pooled market history; capped figures ' +
-                    'are marked. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
+                    'Bounds profit/hr figures (alchemy Best Items and Lookup, item tooltips, action bar, pinned actions, ' +
+                    'all-zones combat) by how fast outputs (in Alchemy, inputs too) trade, from pooled market history; ' +
+                    'capped figures are marked. Needs Market price history data. Never on Iron Cow. Off shows ' +
                     'raw rates.',
             },
             profitCalc_liquidityShare: {

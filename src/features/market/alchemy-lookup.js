@@ -23,6 +23,7 @@
  * the actions bundle imports only this default export.
  */
 
+import { effectiveInventory } from '../../utils/inventory-reservations.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
@@ -50,6 +51,8 @@ import {
     bonusSourcesOf,
     sourceSupply,
 } from './alchemy-instead-of-buying.js';
+import { boundHeldHour, boundOnCatalysts, catalystNote } from './alchemy-hour-bound.js';
+import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 
 /** The what-if modes of one output, as the buttons offer them (an output with no choice yet is `auto`) */
 export const MODES = ['keep', 'sell', 'ignore', 'retransmute'];
@@ -219,6 +222,8 @@ function modePricing(modeOf, goldPerHour = 0) {
  * @param {(actionType: string, hrid: string) => Array<Object>} deps.candidatesOf
  * @param {(hrid: string) => string} deps.modeOf - Each output's what-if mode
  * @param {(hrid: string) => number} [deps.heldOf] - Copies held
+ * @param {(hrid: string, unitsPerHour: number, held: number) => Object|null} [deps.supplyOf] - {@link sourceSupply};
+ *   a row it holds back carries `supply`, and the rarely sold ones rank after the other routes that save
  * @param {number} deps.want
  * @param {number} [deps.goldPerHour=0]
  * @param {boolean} [deps.truncated=false] - The bonus sources were cut to the best few
@@ -337,10 +342,22 @@ export function computeGetIt(targetHrid, deps) {
             if (askOf(source.sourceHrid) === null) unpricedSources += 1;
             continue;
         }
-        rows.push(best);
+        // How fast the source can be had, as the tooltip marks it. Nothing to say where your copies cover the amount
+        const perHour = (alchemyRunBasis(best.result)?.actionsPerHour ?? 0) * best.inputPerRun;
+        const supply = best.held < best.inputUnits ? deps.supplyOf?.(best.sourceHrid, perHour, best.held) : null;
+        rows.push(supply ? { ...best, supply } : best);
     }
+    // A saving nobody would pay for comes after those with real buyers, a loss after both; within each, as on the
+    // tooltip, a rarely sold source comes after the others
     const tier = (row) => savingTier(row, buyCost !== null);
-    rows.sort((a, b) => tier(a) - tier(b) || netCost(a) - netCost(b) || a.sourceHrid.localeCompare(b.sourceHrid));
+    const rare = (row) => Number(Boolean(row.supply?.rare));
+    rows.sort(
+        (a, b) =>
+            tier(a) - tier(b) ||
+            rare(a) - rare(b) ||
+            netCost(a) - netCost(b) ||
+            a.sourceHrid.localeCompare(b.sourceHrid)
+    );
     return { targetAsk: targetAsk ?? null, want, buyCost, rows, unpricedSources, truncated: Boolean(deps.truncated) };
 }
 
@@ -359,14 +376,16 @@ function bestRun(candidates, evaluate) {
  * Each alchemy action on the item itself, two ways:
  * - `market`: buy the item at its buy price, sell every output after tax (no what-ifs);
  * - `choices`: a held copy at its bid after tax (what selling it pays; the buy price when none is held
- *   or it has no bid), every output by its what-if mode.
+ *   or it has no bid), every output by its what-if mode. An hour charges only the copies your stock gives it (held,
+ *   spread over a day) that way and the rest at the buy price, and is marked `buysCopies`.
  * Each way picks its own best setup. Per action and per hour of the clock, the time of retransmuting counted in the
  * hour; `belowGoldRate` when the choices figure earns less per hour than the gold rate. Retransmuting can beat selling
  * at the gold rate and still lower the hour where the action itself pays more, so the outputs on `auto` are all sold
  * when that earns more an hour.
  * Each figure says whether what it sells has real buyers (`backed`, `buyersPay`); actions without them come last.
- * With `supplyOf`, each figure carries `supply` when the item cannot be had as fast as an hour of the clock uses it: a
- * positive `netPerHour` is cut to that pace, and is null for a rarely sold one. That cut comes before the choice above.
+ * With `supplyOf`, each figure carries `supply` when the item cannot be had as fast as an hour of the clock uses it, or
+ * the market takes the outputs more slowly ({@link boundAlchemyHour}, as the item tooltip has it): a positive
+ * `netPerHour` is cut to that pace, and is null for a rarely sold one. That cut comes before the choice above.
  * @param {string} itemHrid
  * @param {Object} deps - As {@link computeGetIt}, with `actions` (the item's alchemy actions)
  * @param {(hrid: string, unitsPerHour: number, held: number) => Object|null} [deps.supplyOf] - {@link sourceSupply}
@@ -392,10 +411,8 @@ export function computeUseIt(itemHrid, deps) {
         const candidates = candidatesOf(actionType, itemHrid);
         const run = (inputPrice, extra) => (result) =>
             alchemyRunValue(result, details, { ...pricing, ...extra, actionType, inputPrice, goldPerHour });
-        const market =
-            itemAsk === null
-                ? null
-                : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
+        const marketRun = run(itemAsk, { isWanted: () => false, isIgnored: () => false });
+        const market = itemAsk === null ? null : bestRun(candidates, marketRun);
         // The returned copy of the item itself is a choice of its own: Keep (its input price) until pressed
         const selfOutput =
             typeof deps.selfModeOf === 'function'
@@ -412,38 +429,121 @@ export function computeUseIt(itemHrid, deps) {
                       });
                   }
                 : undefined;
-        // A positive hourly figure is only as fast as the item can be had: bought, or from `stock` held. The copies are
-        // those an hour of the clock uses, so time spent retransmuting (which uses none) needs fewer. Only a returned copy
-        // that is kept goes back in: one sold, ignored or retransmuted has to be replaced
-        const paced = (evaluation, stock) => {
-            const perHour = evaluation.netPerHour;
+        // A positive hourly figure is only as fast as the item can be had (bought, or from `stock` held) and as the
+        // market takes what it makes. The copies are those an hour of the clock uses, so time spent retransmuting (which
+        // uses none) needs fewer. Only a returned copy that is kept goes back in: one sold, ignored or retransmuted has
+        // to be replaced
+        const paced = (result, evaluation, stock, atHeld = false) => {
             const returned = evaluation.lines
                 .filter((line) => line.role === 'self' && line.kept !== false)
                 .reduce((sum, line) => sum + line.units, 0);
-            const used = evaluation.clockActionsPerHour * Math.max(0, evaluation.bulk - returned);
-            const supply = perHour > 0 ? (deps.supplyOf?.(itemHrid, used, stock) ?? null) : null;
-            if (!supply) return { netPerHour: perHour };
-            return { netPerHour: supply.rare ? null : perHour * supply.pace, supply };
+            const rate = evaluation.clockActionsPerHour;
+            const traded = deps.supplyOf ? tradedByChoices(result, evaluation, rate) : {};
+            const bound = boundHeldHour({
+                full: evaluation.netPerHour,
+                itemHrid,
+                used: rate * Math.max(0, evaluation.bulk - returned),
+                held: stock,
+                // What a copy bought costs over one of yours
+                premium: atHeld && itemAsk !== null ? itemAsk - itemSell : 0,
+                ...traded,
+                supplyOf: deps.supplyOf ?? null,
+            });
+            return {
+                netPerHour: bound.perHour,
+                ...(traded.sells ? { soldItems: traded.sells.map((sold) => sold.itemHrid) } : {}),
+                ...(bound.supply ? { supply: bound.supply } : {}),
+                ...(bound.buysCopies ? { buysCopies: true } : {}),
+            };
         };
-        const chosenBy = (modes) =>
-            bestRun(candidates, run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput }));
+        // What an hour of one setup sells, and has to buy besides the item itself, under the choices made. An output
+        // that is retransmuted sells what its copies end up as, and uses up what those attempts do
+        const tradedByChoices = (result, evaluation, rate) => {
+            const sells = new Map();
+            const sell = (hrid, units, coins) => {
+                const entry = sells.get(hrid) ?? { itemHrid: hrid, unitsPerHour: 0, revenuePerHour: 0 };
+                entry.unitsPerHour += units;
+                entry.revenuePerHour += coins;
+                sells.set(hrid, entry);
+            };
+            const extras = new Map();
+            for (const line of mergeLines(evaluation.lines, rate)) {
+                if (line.retransmuted) {
+                    const book = retransmuteBookValue(line.itemHrid, result, { goldRate: goldPerHour });
+                    for (const sold of book?.sells ?? []) {
+                        const units = line.qty * sold.unitsPerHour;
+                        sell(sold.itemHrid, units, units * (sold.sellValue ?? 0));
+                    }
+                    for (const extra of book?.extraCatalysts ?? []) {
+                        // One catalyst can be listed twice: the copy's own attempt and the later ones
+                        extras.set(extra.itemHrid, (extras.get(extra.itemHrid) ?? 0) + line.qty * extra.units);
+                    }
+                } else if (line.role === 'output' && !line.kept && !line.ignored) {
+                    sell(line.itemHrid, line.qty, line.value ?? 0);
+                }
+            }
+            // The first attempts' share of the clock hour; drinks run by the clock
+            const extraHours = rate > 0 ? evaluation.actionsPerHour / rate - 1 : 0;
+            const buys = buysFromProfitData(result, { extraHours }).filter((bought) => bought.itemHrid !== itemHrid);
+            for (const [hrid, units] of extras) {
+                const bought = buys.find((entry) => entry.itemHrid === hrid);
+                if (bought) bought.unitsPerHour += units;
+                else buys.push({ itemHrid: hrid, unitsPerHour: units, held: effectiveInventory(hrid, 0) });
+            }
+            // A returned copy the player sells is sold too. Read before merging: a run with no choice for it has no
+            // `kept` at all (it goes back in), which a merged line reads as false. A retransmuted one is counted above
+            for (const line of evaluation.lines) {
+                if (line.role !== 'self' || line.kept !== false || line.ignored || line.retransmuted) continue;
+                sell(line.itemHrid, line.units * rate, (line.value ?? 0) * rate);
+            }
+            return { sells: [...sells.values()], buys };
+        };
+        // Where the market cannot supply the catalyst, the run on another one (or none) that earns more is the one
+        const onCatalysts = (evaluate, pick, stock, atHeld) => {
+            if (!pick) return null;
+            const catalystOf = (one) => one.result.winningCatalystHrid || null;
+            const best = boundOnCatalysts({
+                actionType,
+                first: pick,
+                catalystOf,
+                on: (catalystHrid) =>
+                    bestRun(
+                        candidates.filter((r) => (r.winningCatalystHrid || null) === catalystHrid),
+                        evaluate
+                    ),
+                boundOf: (one) => {
+                    const figure = paced(one.result, one.evaluation, stock, atHeld);
+                    return { perHour: figure.netPerHour, supply: figure.supply ?? null, figure };
+                },
+            });
+            const catalyst = best.instead ? catalystNote(catalystOf(best.pick), best.instead) : null;
+            return {
+                ...best.pick,
+                figure: { ...best.bound.figure, ...(catalyst ? { catalystNote: catalyst } : {}) },
+            };
+        };
+        const atHeld = ownBasis === 'held';
+        const chosenBy = (modes) => {
+            const evaluate = run(ownPrice, { ...modePricing(modes, goldPerHour), selfOutput });
+            return onCatalysts(evaluate, bestRun(candidates, evaluate), held, atHeld);
+        };
         const backingOf = ({ evaluation }) => linesBacking(evaluation.lines, deps.buyers, evaluation.bulk);
         let choices = ownBasis === null ? null : chosenBy(modeOf);
         if (choices?.evaluation.lines.some((line) => line.retransmuted && modeOf(line.itemHrid) === 'auto')) {
             const sold = chosenBy((hrid) => (modeOf(hrid) === 'auto' ? 'sell' : modeOf(hrid)));
             // Compared as shown, after the supply cut: where the item runs short the hour has room to retransmute in.
             // A rarely sold item has no hourly figure to compare, so its outputs stay on what is worth more each
-            const soldPerHour = sold ? paced(sold.evaluation, held).netPerHour : null;
-            const againPerHour = paced(choices.evaluation, held).netPerHour;
+            const soldPerHour = sold ? sold.figure.netPerHour : null;
+            const againPerHour = choices.figure.netPerHour;
             if (soldPerHour !== null && againPerHour !== null && soldPerHour >= againPerHour) choices = sold;
         }
-        const shape = (pick, inputPrice, stock) =>
+        const shape = (pick, inputPrice) =>
             pick
                 ? {
                       result: pick.result,
                       inputPrice,
                       netPerAction: pick.evaluation.netPerAction,
-                      ...paced(pick.evaluation, stock),
+                      ...pick.figure,
                       ...backingOf(pick),
                       actionsPerHour: pick.evaluation.actionsPerHour,
                       successRate: pick.evaluation.successRate,
@@ -456,11 +556,12 @@ export function computeUseIt(itemHrid, deps) {
                       spend: spendBreakdown(pick.result, 1, inputPrice),
                   }
                 : null;
-        const mine = shape(choices, ownPrice, held);
+        const mine = shape(choices, ownPrice);
+        const bought = market ? onCatalysts(marketRun, market, held, false) : null;
         actions.push({
             actionType,
-            // Buying and selling: nothing held counts towards it
-            market: shape(market, itemAsk, 0),
+            // Every copy bought at the buy price; stock you hold still adds to what can be had, as on the tooltip
+            market: shape(bought, itemAsk),
             choices: mine,
             ownBasis,
             belowGoldRate: Boolean(
@@ -710,6 +811,7 @@ async function lookup(itemHrid, options = {}) {
         truncated: prepared.truncated,
         candidatesOf: sourceCandidates,
         want: options.want,
+        supplyOf: sourceSupply,
     });
     const useIt = computeUseIt(itemHrid, {
         ...base,

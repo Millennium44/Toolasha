@@ -233,7 +233,7 @@ vi.mock('../../core/data-manager.js', () => {
             getItemDetails: (hrid) => itemDetailMap[hrid] || null,
             getCurrentCharacterGameMode: () => settings.gameMode ?? 'standard',
             getActionDrinkSlots: () => [],
-            getInventory: () => [],
+            getInventory: () => settings.inventory ?? [],
             getEquipment: () => new Map(),
             get characterData() {
                 return characterState.data;
@@ -2294,6 +2294,17 @@ describe('instead of selling', () => {
         settings.insteadOfSelling = true;
         priceState.info = { '/items/cheese': { ask: 10, bid: 9 }, '/items/cheese_sword': { ask: 50, bid: 45 } };
         alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
+        // A day's stock of the swords, so no hour has to buy any (market-cap.test covers the copies that are bought)
+        settings.inventory = ['/items/cheese_sword', '/items/twin_sword'].map((itemHrid) => ({
+            itemHrid,
+            count: 1_000_000,
+            enhancementLevel: 0,
+            itemLocationHrid: '/item_locations/inventory',
+        }));
+    });
+
+    afterEach(() => {
+        settings.inventory = undefined;
     });
 
     test('a character the game says cannot trade sees no line', async () => {

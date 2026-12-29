@@ -471,6 +471,26 @@ describe('Alchemize opens the best action', () => {
         expect(state.profitCalls).toEqual([]);
     });
 
+    it.each([
+        ['long after', 500],
+        ['before any timer ran', null],
+    ])("does not take another part's trip for a menu button pressed %s", async (_name, wait) => {
+        const pressed = game.handleAlchemizeItem.getMockImplementation();
+        // View Marketplace, say: a game button of the item menu that names no item to alchemize
+        game.handleAlchemizeItem.mockImplementation(() => {});
+        pressAlchemize(hashOf(HOLY_MILK, 0));
+        if (wait) await vi.advanceTimersByTimeAsync(wait);
+        game.handleAlchemizeItem.mockImplementation(pressed);
+
+        const own = document.createElement('button');
+        own.addEventListener('click', () => game.handleAlchemizeItem(hashOf(HOLY_MILK, 0)));
+        document.body.appendChild(own);
+        own.click();
+        await settle();
+        own.remove();
+        expect(clicks).toEqual([]);
+    });
+
     it('does nothing when the setting is off', async () => {
         openBest.disable();
         state.settings[SETTING] = false;

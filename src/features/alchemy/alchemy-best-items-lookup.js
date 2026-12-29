@@ -26,9 +26,10 @@ import {
     saleBuyers,
     savingTier,
 } from '../../utils/alchemy-buyers.js';
-import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
+import { cachedItemVolume, liquidityCapEnabled, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
+import { otherCatalysts } from '../../utils/alchemy-buys.js';
 import { createTransmuteSection, loadOpenPref } from '../abilities/book-transmute-section.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 
@@ -69,7 +70,12 @@ function retransmuteFiguresTitle(figure) {
  * @returns {string} Empty when neither applies
  */
 function hourlyTitle(figure) {
-    return [figure?.supply?.detail, retransmuteFiguresTitle(figure)].filter(Boolean).join('\n');
+    const bought = figure?.buysCopies
+        ? 'Your own copies count for a day of running; the rest are charged at your buy price.'
+        : '';
+    return [figure?.supply?.detail, figure?.catalystNote, bought, retransmuteFiguresTitle(figure)]
+        .filter(Boolean)
+        .join('\n');
 }
 
 /**
@@ -131,8 +137,9 @@ function markUnsold(cell, line, buyers) {
 function bestRoute(rows) {
     const [first] = rows;
     if (!first || first.backed === false || !(first.netSaved > 0)) return first ?? null;
-    // A route on an estimated input, or with a cost left out, is never named over one costed in full
-    const guesses = (row) => (row.sourceEstimated ? 2 : 0) + (row.spendIncomplete?.length ? 1 : 0);
+    // A route on an estimated input, with a cost left out or on a rarely sold source is never named over a surer one
+    const guesses = (row) =>
+        (row.sourceEstimated ? 4 : 0) + (row.spendIncomplete?.length ? 2 : 0) + (row.supply?.rare ? 1 : 0);
     const sure = (row) => row.backed === false && guesses(row) <= guesses(first);
     return rows.reduce(
         (best, row) =>
@@ -784,10 +791,18 @@ export class AlchemyLookupPanel {
         const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
         // ...and one costed on an estimated price (no seller) never ranks above one on a real quote
         const guessed = (row) => (row.sourceEstimated ? 1 : 0);
-        // A saving nobody would pay for comes after those with real buyers
+        // A saving nobody would pay for comes after those with real buyers, a loss after both
         const tier = (row) => savingTier(row, priced);
+        // Within each, a rarely sold source comes after the others, as on the tooltip
+        const rare = (row) => Number(Boolean(row.supply?.rare));
         rows.sort(
-            (a, b) => guessed(a) - guessed(b) || short(a) - short(b) || tier(a) - tier(b) || rank(b) - rank(a) || 0
+            (a, b) =>
+                guessed(a) - guessed(b) ||
+                short(a) - short(b) ||
+                tier(a) - tier(b) ||
+                rare(a) - rare(b) ||
+                rank(b) - rank(a) ||
+                0
         );
         // The calculator shows the top transmute route, so the two name the same input
         const best = bestRoute(rows);
@@ -802,7 +817,7 @@ export class AlchemyLookupPanel {
      * @returns {Promise<void>}
      */
     async checkResale(token) {
-        const rows = this.result?.getIt?.rows || [];
+        const rows = this.visibleRows();
         const items = [];
         for (const row of rows) {
             for (const line of row.lines) {
@@ -817,8 +832,12 @@ export class AlchemyLookupPanel {
                 }
             }
         }
+        // What the hourly limit reads, so a volume measured here reaches the figures the lookup worked out
+        const unmeasured = this.supplyItems().filter((item) => cachedItemVolume(item.itemHrid, 0)?.known !== true);
+        const flagged = items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null);
         // Every volume already measured: this draw already flagged them, so no second draw of the page
-        if (items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null)) return;
+        if (flagged && !unmeasured.length) return;
+        items.push(...unmeasured);
         const owner = {};
         this.volumeOwner = owner;
         this.hooks.startProgress?.(owner);
@@ -831,7 +850,41 @@ export class AlchemyLookupPanel {
             if (this.volumeOwner === owner) this.volumeOwner = null;
         }
         if (token !== this.token || !this.root) return;
-        this.render();
+        // A limit can now be read: worked out again. Nothing newly measured never asks twice
+        if (unmeasured.some((item) => cachedItemVolume(item.itemHrid, 0)?.known === true)) this.schedule();
+        else if (!flagged) this.render();
+    }
+
+    /**
+     * The GET IT rows on screen.
+     * @returns {Array<Object>}
+     */
+    visibleRows() {
+        return this.shownRows?.result === this.result ? this.shownRows.rows : this.result?.getIt?.rows || [];
+    }
+
+    /**
+     * The items the hourly limit of the drawn figures reads a traded volume for.
+     * @returns {Array<{itemHrid: string, enhancementLevel: number}>}
+     */
+    supplyItems() {
+        if (!liquidityCapEnabled() || !this.result?.useIt) return [];
+        const hrids = new Set(this.visibleRows().map((row) => row.sourceHrid));
+        for (const action of this.result.useIt.actions || []) {
+            for (const figure of [action.market, action.choices]) {
+                if (!figure) continue;
+                hrids.add(this.result.itemHrid);
+                for (const line of figure.lines) if (line.role === 'output') hrids.add(line.itemHrid);
+                // What retransmuted outputs end up selling
+                for (const hrid of figure.soldItems ?? []) hrids.add(hrid);
+                hrids.add(figure.result?.catalystCost?.itemHrid);
+                for (const catalyst of otherCatalysts(action.actionType, null)) hrids.add(catalyst);
+                for (const tea of figure.result?.consumableCosts ?? []) hrids.add(tea?.itemHrid);
+            }
+        }
+        return [...hrids]
+            .filter((hrid) => hrid && hrid !== '/items/coin' && dataManager.getItemDetails(hrid)?.isTradable !== false)
+            .map((itemHrid) => ({ itemHrid, enhancementLevel: 0 }));
     }
 
     /**
@@ -1060,7 +1113,8 @@ export class AlchemyLookupPanel {
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
             `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})` +
-            (buyersText(best) ? `, at the asking price: ${buyersText(best)}` : '')
+            (buyersText(best) ? `, at the asking price: ${buyersText(best)}` : '') +
+            (best.supply ? ` — ${best.supply.label}` : '')
         );
     }
 
@@ -1261,6 +1315,12 @@ export class AlchemyLookupPanel {
                 badge.setAttribute('data-mwi-lookup-own', 'true');
                 sourceCell.appendChild(badge);
             }
+            if (row.supply) {
+                const mark = el('span', `margin-left: 6px; font-size: 0.68rem; color: #ffb74d;`, row.supply.label);
+                mark.setAttribute('data-mwi-lookup-supply', 'true');
+                mark.title = row.supply.detail;
+                sourceCell.appendChild(mark);
+            }
             const cells = [
                 [
                     row.fromCalculator ? `↓ ${index + 1}` : `${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`,
@@ -1325,6 +1385,8 @@ export class AlchemyLookupPanel {
                 table.insertBefore(detail, before);
             }
         };
+        // The rows the player can see: hidden worse options are looked up once their toggle is opened
+        this.shownRows = { result, rows: this.worseOpen ? getIt.rows : getIt.rows.filter((row) => !worse(row)) };
         const losers = [];
         const later = [];
         getIt.rows.forEach((row, index) => {
@@ -1369,6 +1431,7 @@ export class AlchemyLookupPanel {
             toggle.addEventListener('click', () => {
                 this.worseOpen = !this.worseOpen;
                 this.render();
+                if (this.worseOpen) this.checkResale(this.token);
             });
             table.appendChild(toggle);
             if (this.worseOpen) {

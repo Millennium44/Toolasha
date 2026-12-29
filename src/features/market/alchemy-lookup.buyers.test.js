@@ -119,6 +119,30 @@ describe('GET IT', () => {
         expect(getIt({ buyers: null }).rows[0].savedToBuyers).toBeNull();
     });
 
+    test('a rarely sold source keeps its own mark, and comes last within its buyers group', () => {
+        const rare = { rare: true, label: 'rarely sold' };
+        const order = (...scarce) =>
+            getIt({ supplyOf: (hrid) => (scarce.includes(hrid) ? rare : null) }).rows.map((row) => [
+                row.sourceHrid,
+                row.backed,
+                row.supply?.label ?? null,
+            ]);
+        // Real buyers go first even on a rarely sold source
+        expect(order(FAIR)).toEqual([
+            [FAIR, true, 'rarely sold'],
+            [CHEAP, false, null],
+        ]);
+        expect(order(CHEAP)).toEqual([
+            [FAIR, true, null],
+            [CHEAP, false, 'rarely sold'],
+        ]);
+        world.bids[DUST] = 80_000;
+        expect(order(CHEAP)).toEqual([
+            [FAIR, true, null],
+            [CHEAP, true, 'rarely sold'],
+        ]);
+    });
+
     test('a route that loses against buying does not climb over one that saves for having buyers', () => {
         world.asks[FAIR] = 90_000;
         expect(getIt().rows.map((row) => row.sourceHrid)).toEqual([CHEAP, FAIR]);
