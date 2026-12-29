@@ -183,6 +183,10 @@ Combat skill XP, teammates' food, drinks and MooPass, and the loadout your party
 
 A new "Portrait XP" setting, off by default, shows the two combat skills each player is gaining most in, with XP per hour and time to the next level. Open a teammate's profile once to see their times.
 
+### Refresh and Next stay in one spot
+
+Stepping through My Listings no longer moves the button around: Refresh, Next and Back to My Listings are now the same size in the same place at the far left, so you can go through every listing without moving the mouse.
+
 <!-- shipped in 3.109.0 -->
 
 ### Prices are the real offers, with price checks as a switch
