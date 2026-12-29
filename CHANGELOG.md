@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The loot log shows profit per hour
+
+Every run now shows its profit per hour in place of Daily Profit, and alchemy runs show one for the first time, after the items, coins and catalysts they used. A cape counts at its estimated value, and a run with something that can't be priced says so instead of guessing.
+
 ### See who is in a Metz export before you send it
 
 The score panel and the View Loadout window now list each party member with how old their saved loadout is, and say who was not viewed yet, has changed loadout since, or will be left out.
