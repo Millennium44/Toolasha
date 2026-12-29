@@ -542,6 +542,19 @@ describe('Alchemize wants real buyers', () => {
         expect(showToast).toHaveBeenCalledWith('Transmute is best only at the asking price: buyers pay 300/unit.');
     });
 
+    it('opens the action that earns sold to buyers where none with real buyers earns', async () => {
+        state.profits = {
+            coinify: figure(-5),
+            // Loses 7,200 sold to buyers
+            decompose: sells('decompose', 60_000, 300),
+            // Earns 10,240 sold to buyers
+            transmute: sells('transmute', 40_000, 690),
+        };
+        await press();
+        expect(clicks).toEqual([2]);
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
     it('leaves saying so to the panel when its profit is shown', async () => {
         state.settings.actionPanel_showProfitDetail = true;
         state.settings.alchemy_profitDisplay = true;

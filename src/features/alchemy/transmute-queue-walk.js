@@ -122,6 +122,9 @@ const UNSURE_TEXT = (step) =>
     `The queue has a new ${actionLabel(step.action)} row for ${step.name} that this walk cannot tell from another ` +
     "tab's, so it is not counted as queued and Queue it will not press again. Check the queue, then Skip.";
 const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
+
+/** Whose catalysts the Consumables panel's buy walk holds, so this walk can take back only its own */
+const BUY_OWNER = 'alchemy-queue';
 const WARN_COLOR = '#f5c542';
 /**
  * A protected item's Queue it is two presses, as in the alchemy action protection: the first arms, the second, at any
@@ -247,10 +250,11 @@ const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
  * @param {string} hrid - A base item
  * @param {Array<string>} candidates - The actions the walk may use for it
  * @param {Object|null} [buyers] - From `saleBuyers`, shared by a pass over many items
+ * @param {{action: string, backed: boolean}|null} [current] - The pick already shown, which small moves do not change
  * @returns {Object|null}
  */
-export function rankAlchemyActions(hrid, candidates, buyers = saleBuyers()) {
-    return rankPick(hrid, candidates, alchemyProfitCalculator, 0, buyers);
+export function rankAlchemyActions(hrid, candidates, buyers = saleBuyers(), current = null) {
+    return rankPick(hrid, candidates, alchemyProfitCalculator, 0, buyers, current);
 }
 
 /**
@@ -560,7 +564,7 @@ class TransmuteQueueWalk {
         if (!this.active) return;
         if (this.buy) {
             this._orderFrom(0);
-            this._replanBuy();
+            this._replanBuy({ mayLeave: true });
             return;
         }
         this._orderFrom(this.index + 1);
@@ -611,27 +615,48 @@ class TransmuteQueueWalk {
 
     /**
      * What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. When
-     * a step's best action changed, the list is another action's: a buy walk under way is for the old one, so the new
-     * list is offered again.
+     * a step's best action changed, the list is another action's: a buy walk under way is for the old one, so that is
+     * dropped and the new list is offered again. Moving on opens Alchemy, so what only prices changed waits for a press.
+     * @param {{byPrice?: boolean, mayLeave?: boolean}} [why] - `byPrice`: a price message. `mayLeave`: the player's own
+     *   press, or the walk just starting, so moving on is always right
      * @private
      */
-    _replanBuy() {
+    _replanBuy({ byPrice = false, mayLeave = false } = {}) {
         if (!this.buy) return;
         const picks = () => JSON.stringify(this.steps.map((step) => [step.hrid, step.action]).sort());
         const before = picks();
         const read = this._buyList();
         this._resafe();
         const next = this._planBuy();
-        if (!next) {
+        const moved = picks() !== before;
+        const { phase, changed: told } = this.buy;
+        const waits = byPrice || moved || !this.buy.items.length;
+        if (!next && (mayLeave || !waits)) {
+            if (moved) this._dropBuys();
             this._leaveBuy();
             return;
         }
-        const { phase, changed: told } = this.buy;
-        this.buy = { ...next, phase };
-        const changed = picks() !== before && this._buyList() !== read;
-        if (changed) this.buy.phase = 'offer';
+        this.buy = { ...(next ?? { items: [], leftOut: 0, free: null }), phase };
+        const changed = moved && this._buyList() !== read;
+        if (changed) {
+            this.buy.phase = 'offer';
+            this._dropBuys();
+        }
         this.buy.changed = changed || Boolean(told);
         this._render();
+    }
+
+    /**
+     * Take back what this walk handed the Consumables panel's buy walk, apart from the catalysts still wanted.
+     * @param {Array<string>} [wanted]
+     * @private
+     */
+    _dropBuys(wanted = []) {
+        try {
+            consumablesPanel()?.dropBuyWalk?.(BUY_OWNER, wanted);
+        } catch (error) {
+            console.error('[TransmuteQueueWalk] Dropping the catalyst buy walk failed:', error);
+        }
     }
 
     /** What the buy step lists, to tell one list from another. @private */
@@ -654,7 +679,7 @@ class TransmuteQueueWalk {
      */
     _pressBuy() {
         const read = this._buyList();
-        this._replanBuy();
+        this._replanBuy({ mayLeave: true });
         if (!this.buy) return;
         if (this._buyList() !== read) {
             this.buy.changed = true;
@@ -666,7 +691,7 @@ class TransmuteQueueWalk {
             .map(({ hrid, count }) => ({ itemHrid: hrid, count }));
         let started = false;
         try {
-            started = consumablesPanel()?.startBuyWalk?.(queue) === true;
+            started = consumablesPanel()?.startBuyWalk?.(queue, { owner: BUY_OWNER }) === true;
         } catch (error) {
             console.error('[TransmuteQueueWalk] Starting the catalyst buy walk failed:', error);
         }
@@ -696,11 +721,11 @@ class TransmuteQueueWalk {
         if (this.runId !== runId || !this.active) return;
         if (this.buy) {
             this._orderFrom(0);
-            this._replanBuy();
+            this._replanBuy({ mayLeave: true });
             return;
         }
         this._orderFrom(this.index + (this.pause ? 2 : 1));
-        this._refreshCatalyst();
+        this._refreshCatalyst({ follow: true });
     }
 
     /** @private */
@@ -719,8 +744,8 @@ class TransmuteQueueWalk {
         // A buy offer that comes or goes moves which action has real buyers, with no figure moving
         const onPrices = (change) => {
             if (!pricesMoved(change)) return;
-            if (this.buy) this._replanBuy();
-            else this._refreshCatalyst();
+            if (this.buy) this._replanBuy({ byPrice: true });
+            else this._refreshCatalyst({ byPrice: true });
         };
         marketAPI.on(onPrices);
         this.unsubscribers.push(() => marketAPI.off(onPrices));
@@ -788,7 +813,7 @@ class TransmuteQueueWalk {
             return;
         }
 
-        this._chooseCatalyst(step);
+        this._chooseAgain(step);
         if (this._alreadyQueued(step)) {
             this._skip(step, 'already queued');
             return;
@@ -811,6 +836,8 @@ class TransmuteQueueWalk {
     _openStep(step) {
         step.openedAt = Date.now();
         step.openCalledAt = step.openedAt;
+        step.openedAs = step.action;
+        step.away = false;
         navigateToAlchemyItem(step.hrid, step.action);
         selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
     }
@@ -838,7 +865,8 @@ class TransmuteQueueWalk {
 
     /** @private */
     _chooseCatalyst(step) {
-        const ranked = rankAlchemyActions(step.hrid, step.actions || ['transmute']);
+        const shown = Number.isFinite(step.perHour) ? { action: step.action, backed: step.backed } : null;
+        const ranked = rankAlchemyActions(step.hrid, step.actions || ['transmute'], undefined, shown);
         // No figures at all (prices not loaded): keep the old behavior, Transmute where the item has it
         step.action =
             ranked?.action || (step.actions?.includes('transmute') ? 'transmute' : step.actions?.[0]) || 'transmute';
@@ -846,6 +874,7 @@ class TransmuteQueueWalk {
         step.partial = ranked?.partial ?? false;
         step.bound = ranked?.bound ?? '';
         step.loses = ranked?.loses ?? false;
+        step.noneEarns = ranked?.noneEarns ?? false;
         step.backed = ranked?.backed ?? true;
         step.buyersPay = ranked?.buyersPay ?? null;
         let answer = null;
@@ -869,12 +898,30 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Work the current step's catalyst out again (a catalyst bought, the stack changed, essence and crate prices
-     * arrived) and redraw. A changed pick reopens the short window in which the walk puts the slot right, and drops
-     * an armed protection confirm, which was for the old setup; an unchanged one leaves both alone.
+     * Choose for a step the walk stands on. A buy walk still going is for the action it was started for, so where that
+     * changed it keeps only what the steps left still want.
+     * @param {Object} step
      * @private
      */
-    _refreshCatalyst() {
+    _chooseAgain(step) {
+        const before = step.action;
+        this._chooseCatalyst(step);
+        if (!before || step.action === before) return;
+        const left = this.steps.filter((other) => other.status === 'pending');
+        this._dropBuys(left.map((other) => other.catalyst?.best));
+    }
+
+    /**
+     * Work the current step's catalyst out again (a catalyst bought, the stack changed, essence and crate prices
+     * arrived) and redraw. A changed pick reopens the short window in which the walk puts the slot right, and drops
+     * an armed protection confirm, which was for the old setup; an unchanged one leaves both alone. What prices changed
+     * never opens Alchemy by itself: the player may be on the market. The step says so, and the next press or the
+     * player's return opens it (`_moved`).
+     * @param {{byPrice?: boolean, follow?: boolean}} [why] - `byPrice`: a price message. `follow`: the walk was only
+     *   waiting for its first figures, so another action is opened at once
+     * @private
+     */
+    _refreshCatalyst({ byPrice = false, follow = false } = {}) {
         const step = this.currentStep();
         if (!step || this.waiting) return;
         const snapshot = () =>
@@ -883,6 +930,7 @@ class TransmuteQueueWalk {
                 step.perHour,
                 step.partial,
                 step.loses,
+                step.noneEarns,
                 buyersText(step),
                 step.catalyst,
                 step.buyCount,
@@ -891,15 +939,17 @@ class TransmuteQueueWalk {
         const before = snapshot();
         const pickBefore = step.catalyst?.pick ?? null;
         const actionBefore = step.action;
-        this._chooseCatalyst(step);
+        this._chooseAgain(step);
         if (step.action !== actionBefore && this._alreadyQueued(step)) {
             this._dropStep(step, 'already queued');
             return;
         }
         step.needers = this._laterNeeders(step);
         if (snapshot() === before) return;
-        if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
-            step.openedAt = Date.now();
+        const actionChanged = step.action !== actionBefore;
+        if ((step.catalyst?.pick ?? null) !== pickBefore || actionChanged) {
+            if (follow) step.openedAs = step.action;
+            if (follow || (!byPrice && !actionChanged)) step.openedAt = Date.now();
             if (this.armed) {
                 this.armed = null;
                 this.message = '';
@@ -960,6 +1010,18 @@ class TransmuteQueueWalk {
     }
 
     /**
+     * Whether the step's best action changed since Alchemy was opened for it, and the panel does not show it.
+     * @param {Object} step
+     * @param {Object} setup - From readTransmuteSetup
+     * @returns {boolean}
+     * @private
+     */
+    _moved(step, setup) {
+        if (!step.openedAs || step.openedAs === step.action) return false;
+        return !(setup.panel && setup.itemHrid === step.hrid && setup.tab === step.action);
+    }
+
+    /**
      * One look at the panel. Inside the step's first seconds it puts the item, tab, ∞ and catalyst right; after that
      * it only reports what is off.
      * @param {Object} step
@@ -968,7 +1030,18 @@ class TransmuteQueueWalk {
     _tick(step) {
         if (this.currentStep() !== step) return;
         const setup = readTransmuteSetup();
-        const mayAssert = Date.now() - step.openedAt <= ASSERT_WINDOW_MS && !this.waiting;
+        const moved = this._moved(step, setup);
+        if (!moved) {
+            step.away = false;
+        } else if (!setup.panel) {
+            step.away = true;
+        } else if (step.away && !this.waiting) {
+            // Back on Alchemy, so the action that is best now can be opened
+            this.reopen();
+            this.timers.scheduleTimeout(() => this._tick(step), SETUP_TICK_MS);
+            return;
+        }
+        const mayAssert = !moved && Date.now() - step.openedAt <= ASSERT_WINDOW_MS && !this.waiting;
         if (mayAssert && !setup.panel && Date.now() - (step.openCalledAt ?? 0) >= REOPEN_EVERY_MS) {
             // The panel has gone (the player left Alchemy for another page): ask the game for it again
             step.openCalledAt = Date.now();
@@ -999,6 +1072,9 @@ class TransmuteQueueWalk {
      * @private
      */
     _problem(step, setup) {
+        if (this._moved(step, setup)) {
+            return `${actionLabel(step.action)} is the best action now. Press Queue it to open its tab.`;
+        }
         if (!setup.panel) {
             return Date.now() - (step.openedAt ?? 0) > ASSERT_WINDOW_MS ? DID_NOT_OPEN : 'Opening Alchemy…';
         }
@@ -1050,7 +1126,8 @@ class TransmuteQueueWalk {
         if (this.waiting) return false;
 
         const setup = readTransmuteSetup();
-        if (!setup.panel || setup.itemHrid !== step.hrid || (setup.tab !== null && setup.tab !== step.action)) {
+        const otherTab = setup.tab !== null && setup.tab !== step.action;
+        if (!setup.panel || setup.itemHrid !== step.hrid || otherTab || this._moved(step, setup)) {
             // Not showing this step (left for another page, or on another item or tab): open it again by the step's own
             // path and let the player press Queue it once it shows
             this.reopen();
@@ -1536,9 +1613,11 @@ class TransmuteQueueWalk {
             line(
                 buying
                     ? 'Buying: use the buy walk, then press Continue (the later steps pick the catalysts you hold).'
-                    : this.buy.changed
-                      ? 'Prices moved and changed this list. Check it, then press Buy catalysts.'
-                      : 'A row queued without its catalyst never uses one bought later.',
+                    : !this.buy.items.length
+                      ? 'Prices moved: no catalyst needs buying now. Press Continue.'
+                      : this.buy.changed
+                        ? 'Prices moved and changed this list. Check it, then press Buy catalysts.'
+                        : 'A row queued without its catalyst never uses one bought later.',
                 'status',
                 this.buy.changed && !buying ? WARN_COLOR : GAME_COLORS.textDim
             );
@@ -1671,7 +1750,7 @@ class TransmuteQueueWalk {
         const take = Boolean(step) && !fill && this._needsCatalystRemoval(step, setup);
         this.primary = take ? 'take' : fill ? 'put' : 'queue';
         queueButton.textContent = buyStep
-            ? this.buy.phase === 'buying'
+            ? this.buy.phase === 'buying' || !this.buy.items.length
                 ? 'Continue'
                 : 'Buy'
             : paused
@@ -1681,8 +1760,9 @@ class TransmuteQueueWalk {
                 : take
                   ? 'Take catalyst out'
                   : 'Queue it';
-        // When every action loses, Skip is the highlighted choice and Queue it the quiet one
-        const lose = Boolean(step?.loses);
+        // When every action loses, or none earns what anybody would pay, Skip is the highlighted choice and Queue it
+        // the quiet one
+        const lose = Boolean(step?.loses || step?.noneEarns);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
             restyle(queueButton, lose ? 'quiet' : 'primary');
             restyle(skipButton, lose ? 'primary' : 'quiet');

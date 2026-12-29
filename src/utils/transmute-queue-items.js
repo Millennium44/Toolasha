@@ -155,6 +155,9 @@ export function alchemyActionBlock(type, hrid, calculator) {
     return '';
 }
 
+/** A pick already made gives way only to an action that is better by more than this share of its own figure */
+const SWITCH_ABOVE = 0.02;
+
 /**
  * The best alchemy action for an item, ranked as the item tooltip's Profits section ranks its rows: the figures are
  * `calculateAllProfits` under the equipped setup (following the personal-use sell-tax switch), a partial figure (an
@@ -163,8 +166,9 @@ export function alchemyActionBlock(type, hrid, calculator) {
  *
  * An action whose outputs somebody would buy near their price (`alchemy-buyers.js`) goes before a richer one nobody
  * would, as long as it earns anything: Coinify needs no buyers, and losing on it is no answer. The richer one is still
- * the pick where it earns no less with everything sold straight to the best buy offers (`toBuyers`). With no action
- * that has real buyers the best figure is the pick. `backed` false says the pick's own figure stands on no buyers.
+ * the pick where it earns no less with everything sold straight to the best buy offers (`toBuyers`). Where no action
+ * with real buyers earns, the pick is the one that earns most sold that way, and with none earning so either the best
+ * figure (`noneEarns`). `backed` false says the pick's own figure stands on no buyers.
  *
  * `settled` says whether that pick holds whatever the missing prices turn out to be: the winner is complete or a
  * floor, and every other candidate is complete or a ceiling, and no higher than it, or no higher at what buyers pay.
@@ -174,10 +178,20 @@ export function alchemyActionBlock(type, hrid, calculator) {
  * @param {Object} calculator - The alchemy profit calculator of the caller's bundle
  * @param {number} [enhancementLevel=0] - The copy's enhancement level
  * @param {Object|null} [buyers] - From `saleBuyers`, for a caller ranking many items in one pass
+ * @param {{action: string, backed: boolean}|null} [current] - The pick a caller already shows: it stays through small
+ *   moves, unless it had real buyers and has lost them
  * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean,
- *   settled: boolean, backed: boolean, buyersPay: number|null, toBuyers: boolean}|null} Null when no candidate has a figure
+ *   settled: boolean, backed: boolean, buyersPay: number|null, toBuyers: boolean, noneEarns: boolean}|null} Null when
+ *   no candidate has a figure
  */
-export function rankAlchemyActions(hrid, candidates, calculator, enhancementLevel = 0, buyers = saleBuyers()) {
+export function rankAlchemyActions(
+    hrid,
+    candidates,
+    calculator,
+    enhancementLevel = 0,
+    buyers = saleBuyers(),
+    current = null
+) {
     let profits = null;
     try {
         profits = calculator?.calculateAllProfits?.(hrid, enhancementLevel, { honorExcludeSellTax: true }) || null;
@@ -218,20 +232,30 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
     const real = new Map(
         rows.map((row) => [
             row,
-            !earns || backingOf(row).backed
-                ? row.profit.profitPerHour
-                : (profitToBuyers(row.profit, buyers) ?? -Infinity),
+            backingOf(row).backed ? row.profit.profitPerHour : (profitToBuyers(row.profit, buyers) ?? -Infinity),
         ])
     );
     // A tea with no price leaves the figure a ceiling, which proves nothing
-    const ahead = earns
-        ? rows
-              .filter((row) => !backingOf(row).backed && !missingTea(row.profit) && real.get(row) >= real.get(covered))
-              .sort((a, b) => real.get(b) - real.get(a))[0]
-        : null;
-    const top = ahead ?? (earns ? covered : richest);
+    const ahead = rows
+        .filter((row) => !backingOf(row).backed && !missingTea(row.profit))
+        .filter((row) => (earns ? real.get(row) >= real.get(covered) : real.get(row) > 0))
+        .sort((a, b) => real.get(b) - real.get(a))[0];
+    const boundOf = ({ profit }) =>
+        !isPartial(profit) ? '' : isFloor(profit) ? '≥' : missingOutput(profit) ? '~' : '≤';
+    // Something earns with real buyers or sold straight to them, so that is what the actions are compared on
+    const sold = earns || Boolean(ahead);
+    const worth = (row) => (sold ? real.get(row) : row.profit.profitPerHour);
+    const best = ahead ?? (earns ? covered : richest);
+    const shown = rows.find((row) => row.type === current?.action);
+    const holds =
+        shown &&
+        !(current.backed && !backingOf(shown).backed) &&
+        boundOf(shown) === boundOf(best) &&
+        (worth(shown) > 0 || !(worth(best) > 0)) &&
+        worth(best) - worth(shown) <= Math.abs(worth(shown)) * SWITCH_ABOVE;
+    const top = holds ? shown : best;
     const partial = isPartial(top.profit);
-    const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
+    const bound = boundOf(top);
     // A loss is claimed only when every candidate has a complete figure and each is negative
     const loses = candidates.every(
         (type) => profits?.[type] && !isPartial(profits[type]) && profits[type].profitPerHour < 0
@@ -244,9 +268,22 @@ export function rankAlchemyActions(hrid, candidates, calculator, enhancementLeve
             const row = rows.find((entry) => entry.type === type);
             // Complete, or an unpriced tea alone (a ceiling)
             if (!row || missingOutput(row.profit)) return false;
-            return row.profit.profitPerHour <= perHour || (earns && real.get(row) <= real.get(top));
+            return row.profit.profitPerHour <= perHour || (sold && real.get(row) <= real.get(top));
         });
-    return { action: top.type, perHour, partial, bound, loses, settled, ...backingOf(top), toBuyers: Boolean(ahead) };
+    const { backed, buyersPay } = backingOf(top);
+    return {
+        action: top.type,
+        perHour,
+        partial,
+        bound,
+        loses,
+        settled,
+        backed,
+        buyersPay,
+        toBuyers: !backed && sold,
+        // A figure above 0 that lacks a tea's price leaves it open
+        noneEarns: !backed && rows.every((row) => !(real.get(row) > 0)),
+    };
 }
 
 /**

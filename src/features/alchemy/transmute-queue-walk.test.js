@@ -192,6 +192,7 @@ const { showToast } = await import('../../utils/toast.js');
 const { selectCatalyst } = await import('./transmute-queue-game.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
 const { navigateToAlchemyItem } = await import('../../utils/item-navigation.js');
+const { selectAlchemyTab } = await import('../../utils/alchemy-navigation.js');
 const { default: config } = await import('../../core/config.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
@@ -303,7 +304,7 @@ beforeEach(() => {
     state.book = {};
     state.settings = {};
     state.answers = {};
-    state.buyPanel = { startBuyWalk: vi.fn(() => true) };
+    state.buyPanel = { startBuyWalk: vi.fn(() => true), dropBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -2452,6 +2453,187 @@ describe('real buyers', () => {
             press('queue');
             expect(state.buyPanel.startBuyWalk.mock.calls[1][0][0].itemHrid).toBe(PRIME);
         });
+
+        test('the buy walk for the old action is taken back, and only when the action changed', () => {
+            press('queue');
+            const [, { owner }] = state.buyPanel.startBuyWalk.mock.calls[0];
+            // One catalyst bought: the list is shorter, for the same action
+            state.inventory = [stack(CHARM, 50), stack(DECOMP, 1)];
+            emitDm('items_updated', {});
+            expect(state.buyPanel.dropBuyWalk).not.toHaveBeenCalled();
+            flip();
+            marketMoved(`${CHARM}_transmute_out`);
+            expect(state.buyPanel.dropBuyWalk.mock.calls).toEqual([[owner, []]]);
+            expect(owner).toBeTruthy();
+        });
+
+        test('after Continue, a changed action takes back the catalysts no step wants any more', async () => {
+            press('queue');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(walk.currentStep().action).toBe('decompose');
+            flip();
+            marketMoved(`${CHARM}_transmute_out`);
+            expect(walk.currentStep().action).toBe('transmute');
+            expect(state.buyPanel.dropBuyWalk.mock.calls).toEqual([[expect.any(String), [PRIME]]]);
+        });
+
+        test('a later step whose action changed by the time it opens takes its old catalyst back too', async () => {
+            walk.reset();
+            state.inventory = [stack(CRYSTAL, 50), stack(CHARM, 50)];
+            state.profits[CRYSTAL] = { transmute: sells(CRYSTAL, 'transmute', 90_000, 900) };
+            await startWalk([CRYSTAL, CHARM]);
+            expect(steps()).toEqual([CRYSTAL, CHARM]);
+            press('queue');
+            press('queue');
+            flip();
+            marketMoved(`${CHARM}_transmute_out`);
+            expect(state.buyPanel.dropBuyWalk).not.toHaveBeenCalled();
+            press('skip');
+            expect(walk.currentStep().action).toBe('transmute');
+            expect(state.buyPanel.dropBuyWalk.mock.calls).toEqual([[expect.any(String), [PRIME]]]);
+        });
+
+        test('a price that leaves nothing to buy does not open Alchemy: Continue does', async () => {
+            press('queue');
+            navigateToAlchemyItem.mockClear();
+            state.asks = {};
+            marketMoved(DECOMP);
+            // Any later message finds the list as empty
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(walk.buy).not.toBeNull();
+            expect(queueLabel()).toBe('Continue');
+            expect(navigateToAlchemyItem).not.toHaveBeenCalled();
+            press('queue');
+            expect(walk.buy).toBeNull();
+            expect(navigateToAlchemyItem).toHaveBeenCalledWith(CHARM, 'decompose');
+        });
+
+        test('the same before anything was bought: the line says so', () => {
+            state.asks = {};
+            marketMoved(DECOMP);
+            expect(text()).toContain('no catalyst needs buying now');
+            expect(queueLabel()).toBe('Continue');
+            press('queue');
+            expect(walk.currentStep().action).toBe('decompose');
+            expect(state.buyPanel.startBuyWalk).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('a price that changes the best action of the step on screen', () => {
+        const OUT = `${CHARM}_transmute_out`;
+        const gamePage = () => document.querySelector('[class*="alchemyComponent"]');
+        const flip = () => {
+            state.book[OUT].bid = 900;
+            marketMoved(OUT);
+        };
+        beforeEach(async () => {
+            state.tabs = ['decompose'];
+            state.profits = {
+                [CHARM]: {
+                    decompose: sells(CHARM, 'decompose', 40, 900),
+                    transmute: sells(CHARM, 'transmute', 9000, null),
+                },
+            };
+            await startWalk([CHARM]);
+            expect(walk.currentStep().action).toBe('decompose');
+            navigateToAlchemyItem.mockClear();
+            selectAlchemyTab.mockClear();
+        });
+        const opened = () => navigateToAlchemyItem.mock.calls.length + selectAlchemyTab.mock.calls.length;
+
+        test.each([600, 9000])(
+            'never opens Alchemy while the player is elsewhere (%i ms in); their return does',
+            async (ms) => {
+                const page = gamePage();
+                await vi.advanceTimersByTimeAsync(ms);
+                page.remove();
+                navigateToAlchemyItem.mockClear();
+                flip();
+                await vi.advanceTimersByTimeAsync(9000);
+                expect(walk.currentStep().action).toBe('transmute');
+                expect(opened()).toBe(0);
+                expect(text()).toContain('Transmute is the best action now');
+                document.body.append(page);
+                await vi.advanceTimersByTimeAsync(600);
+                expect(navigateToAlchemyItem).toHaveBeenCalledWith(CHARM, 'transmute');
+                expect(selectAlchemyTab.mock.calls[0][0]).toBe('transmute');
+                expect(clickThroughReact).not.toHaveBeenCalled();
+            }
+        );
+
+        test('on the Alchemy page the open tab stays until the press, which only opens the other', async () => {
+            flip();
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(opened()).toBe(0);
+            expect(text()).toContain('Transmute is the best action now');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(navigateToAlchemyItem).toHaveBeenCalledWith(CHARM, 'transmute');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            state.tabs = ['transmute'];
+            await vi.advanceTimersByTimeAsync(600);
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('a tab the player opens by hand is taken as the step', async () => {
+            flip();
+            state.tabs = ['transmute'];
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).not.toContain('is the best action now');
+            expect(opened()).toBe(0);
+        });
+
+        test('an item message that finds the change first opens nothing either', async () => {
+            await vi.advanceTimersByTimeAsync(9000);
+            state.book[OUT].bid = 900;
+            state.inventory = [stack(CHARM, 49), stack(PRIME, 5)];
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(walk.currentStep().action).toBe('transmute');
+            expect(opened()).toBe(0);
+        });
+    });
+
+    test('small moves do not change the action; more than 2%, or its buyers gone, do', async () => {
+        const figure = (action, perHour, bid = 900) =>
+            (state.profits[CHARM] = { ...state.profits[CHARM], [action]: sells(CHARM, action, perHour, bid) });
+        state.profits = {};
+        figure('decompose', 1000);
+        figure('transmute', 990);
+        await startWalk([CHARM]);
+        const after = (...change) => {
+            figure(...change);
+            marketMoved(`${CHARM}_x`);
+            return walk.currentStep().action;
+        };
+        expect(after('transmute', 1020)).toBe('decompose');
+        expect(walk.currentStep().perHour).toBe(1000);
+        expect(after('transmute', 1021)).toBe('transmute');
+        expect(after('decompose', 1030)).toBe('transmute');
+        expect(after('transmute', 1021, null)).toBe('decompose');
+        // A loss is never kept over a profit
+        expect(after('transmute', 5)).toBe('decompose');
+        expect(after('decompose', -0.01)).toBe('transmute');
+    });
+
+    test('with no covered action earning, the one that earns sold straight to buyers', async () => {
+        state.profits = {
+            [CHARM]: {
+                coinify: profit('coinify', -5),
+                // Loses 7,200 sold to buyers
+                decompose: sells(CHARM, 'decompose', 60_000, 300),
+                // Earns 10,240 sold to buyers
+                transmute: sells(CHARM, 'transmute', 40_000, 690),
+            },
+        };
+        await startWalk([CHARM]);
+        expect(walk.currentStep().action).toBe('transmute');
+        expect(note().textContent).toBe('At the asking price (40.0K/hr), buyers pay 690/unit');
+        expect(walkPanel().querySelector('[data-role="queue"]').dataset.variant).toBe('primary');
     });
 
     test('losing where buyers are not needed is no answer: the best at the asking price, said so in gray', async () => {
@@ -2466,6 +2648,10 @@ describe('real buyers', () => {
         expect(walk.currentStep().action).toBe('transmute');
         expect(note().textContent).toBe('At the asking price (9.0K/hr), buyers pay 300/unit');
         expect(note().title).toContain('70%');
+        // As for a loss, and without claiming one
+        expect(walkPanel().querySelector('[data-role="skip"]').dataset.variant).toBe('primary');
+        expect(walkPanel().querySelector('[data-role="queue"]').dataset.variant).toBe('quiet');
+        expect(text()).not.toContain('All alchemy actions lose');
     });
 
     test('selling instantly: no rule', async () => {
