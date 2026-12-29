@@ -135,7 +135,7 @@ vi.mock('./marketplace-shortcuts.js', () => {
                 route: header === 'Sell Now' ? 'now' : 'list',
                 itemHrid,
                 enhancementLevel,
-                price: modal.querySelector('.MarketplacePanel_priceInputs__a input').value,
+                price: modal.querySelector('.MarketplacePanel_priceInputs__a input')?.value,
             });
             modal.remove();
         });
@@ -476,12 +476,27 @@ describe('where safety or the book stops a choice', () => {
         expect(headline()).toContain('less after tax than the vendor');
     });
 
-    test('a list refused by the game stays List, never a sale to the buy order', async () => {
-        world.price = 100;
-        await start();
+    /** Put the form's price control to sleep, as the game draws it: a display that a click turns into the field */
+    const asleep = (text, exact) => {
+        const row = document.querySelector('[class*="MarketplacePanel_priceInputs"]');
+        row.innerHTML = `<div class="MarketplacePanel_priceDisplay__a">${text}</div>`;
+        row.firstChild.addEventListener('click', () => {
+            if (exact !== null) row.innerHTML = `<input value="${exact}">`;
+        });
+    };
+
+    test.each([
+        ['a sleeping exact figure sells', '100', null, ['list']],
+        ['a shortened figure is woken and sells', '1.2M', 1_234_000, ['list']],
+        ['a shortened figure that wakes under the vendor does not', '1.2M', 1_100_000, []],
+        ['a shortened figure that never wakes does not', '1.2M', null, []],
+    ])('List reads the sleeping price control: %s', async (_case, text, exact, expected) => {
+        game.details[CHEESE].sellPrice = text === '100' ? 5 : 1_150_000;
+        await start([[1_300_000, 5]]);
         await choose('list');
-        expect(world.opened).toEqual(['list']);
-        expect(bulkSell.decision.insta).toBe(false);
+        asleep(text, exact);
+        await press('main');
+        expect(sold()).toEqual(expected);
     });
 
     test('List with no listing form to open (no slot free) skips, as today, and never sells to a buy order', async () => {

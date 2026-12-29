@@ -2335,7 +2335,10 @@ class BulkSellAssistant {
         if (route === 'list') {
             const vendor = this._vendorPays();
             if (!(vendor > 0)) return null;
-            if (!Number.isFinite(shown)) return 'the price in the form cannot be read';
+            // A shortened figure that would not wake may stand for less than it reads
+            if (!Number.isFinite(shown) || priceIsAbbreviated(modal)) {
+                return 'the price in the form cannot be read exactly; press the price, then Confirm';
+            }
             if (floorPriceAfterTax(shown, this._taxRate()) >= vendor) return null;
             return (
                 `List: ${formatWithSeparator(shown)} in the form pays less after tax than the vendor ` +
@@ -2878,7 +2881,9 @@ class BulkSellAssistant {
         if (this._priceWait) return true;
         if (this._priceWaited) return false;
         const modal = document.querySelector('[class*="Modal_modalContainer"]');
-        if (!modal || !this._listingPriceIsOurs(modal) || this._modalIdentityProblem(modal)) return false;
+        // A chosen listing is judged against the vendor price on what the form holds, so it needs the exact one too
+        const judged = modal && (this._listingPriceIsOurs(modal) || this.decision?.choiceRoute === 'list');
+        if (!judged || this._modalIdentityProblem(modal)) return false;
         wakeAbbreviatedPrice(modal);
         if (!priceIsAbbreviated(modal)) return false;
         const opSeq = this._opSeq;
