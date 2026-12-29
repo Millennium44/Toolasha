@@ -1,0 +1,392 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * Profit per hour on every loot log run, alchemy included, drawn through the real row path from entries in the
+ * shape `loot_log_updated` sends (input and catalyst named by hash, drops keyed `hrid::level`).
+ */
+
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const game = vi.hoisted(() => ({ prices: {}, items: {}, actions: {}, ironCow: false, conservation: 0 }));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        COLOR_GOLD: '#gold',
+        COLOR_PROFIT: '#profit',
+        COLOR_LOSS: '#loss',
+        COLOR_INFO: '#info',
+        getSetting: vi.fn((key) => key === 'lootLogStats' || key === 'lootLogEnhancingCost'),
+        getSettingValue: vi.fn((key, fallback) => fallback),
+        onSettingChange: vi.fn(() => () => {}),
+        offSettingChange: vi.fn(),
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        on: vi.fn(),
+        off: vi.fn(),
+        getItemDetails: vi.fn((hrid) => game.items[hrid] || null),
+        getActionDetails: vi.fn((hrid) => game.actions[hrid] || null),
+        getInitClientData: vi.fn(() => ({ actionDetailMap: {} })),
+        getCurrentCharacterId: vi.fn(() => 'c1'),
+        getCurrentCharacterGameMode: vi.fn(() => (game.ironCow ? 'ironcow' : 'standard')),
+    },
+}));
+vi.mock('../../utils/action-context.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    // The alchemy gear, carrying its belt's talisman share the way dataManager attaches it
+    resolveActionContext: vi.fn(() => {
+        const equipment = new Map();
+        attachTalismanBonuses(equipment, { noncombat: { conservation: game.conservation }, combat: {} });
+        return { equipment, drinks: [] };
+    }),
+}));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPrices: vi.fn((hrid, level = 0) => game.prices[`${hrid}::${level}`] ?? null),
+}));
+vi.mock('./loot-log-history.js', () => ({ default: { _load: async () => [] } }));
+vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
+
+const { LootLogStats } = await import('./loot-log-stats.js');
+const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
+const { readAlchemyRun } = await import('./loot-log-alchemy.js');
+const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+
+const hash = (hrid, level = 0) => `1000::/item_locations/inventory::${hrid}::${level}`;
+const item = (name, extra = {}) => ({ name, isTradable: true, ...extra });
+const CAT = '/items/catalyst_of_transmutation';
+const net = (price) => Math.floor(price * (1 - MARKET_TAX));
+
+/** A two-minute transmute: 37 attempts, 19 successes, 2 of them handing the input back */
+const transmute = (extra = {}) => ({
+    characterActionId: 1,
+    actionHrid: '/actions/alchemy/transmute',
+    difficultyTier: 0,
+    startTime: '2026-12-29T00:44:00.000Z',
+    endTime: '2026-12-29T00:46:00.000Z',
+    actionCount: 37,
+    primaryItemHash: hash('/items/bash'),
+    secondaryItemHash: hash(CAT),
+    partyId: 0,
+    drops: { '/items/alchemy_essence::0': 1, '/items/drain::0': 17, '/items/bash::0': 2 },
+    xpGains: {},
+    ...extra,
+});
+
+let stats;
+beforeEach(() => {
+    game.ironCow = false;
+    game.conservation = 0;
+    game.actions = {};
+    game.items = {
+        '/items/bash': item('Bash', {
+            sellPrice: 1000,
+            itemLevel: 40,
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                isCoinifiable: true,
+                transmuteDropTable: [
+                    { itemHrid: '/items/drain', dropRate: 0.8, minCount: 1, maxCount: 1 },
+                    { itemHrid: '/items/bash', dropRate: 0.2, minCount: 1, maxCount: 1 },
+                ],
+            },
+        }),
+        '/items/milk': item('Milk', {
+            itemLevel: 20,
+            alchemyDetail: {
+                bulkMultiplier: 2,
+                decomposeItems: [{ itemHrid: '/items/milking_essence', count: 10 }],
+                unrefineDetail: { baseItemHrid: '/items/base' },
+            },
+        }),
+        '/items/drain': item('Drain'),
+        '/items/base': item('Base'),
+        '/items/milking_essence': item('Milking Essence'),
+        '/items/alchemy_essence': item('Alchemy Essence'),
+        [CAT]: item('Catalyst Of Transmutation'),
+    };
+    game.prices = {
+        '/items/bash::0': { ask: 1000, bid: 900 },
+        '/items/drain::0': { ask: 5000, bid: 4000 },
+        '/items/alchemy_essence::0': { ask: 100, bid: 90 },
+        '/items/milk::0': { ask: 50, bid: 40 },
+        '/items/milking_essence::0': { ask: 30, bid: 20 },
+        '/items/base::0': { ask: 800, bid: 700 },
+        [`${CAT}::0`]: { ask: 200, bid: 150 },
+    };
+    stats = new LootLogStats();
+});
+afterEach(() => {
+    stats.timerRegistry.clearAll();
+    document.body.innerHTML = '';
+});
+
+/** A native loot log row: action, start time, duration */
+const drawNative = (entry) => {
+    const row = document.createElement('div');
+    row.className = 'LootLogPanel_actionLoot__32gl_';
+    row.innerHTML = '<div>Action</div><div>Start Time</div><div>Duration</div>';
+    document.body.appendChild(row);
+    stats.currentLootLogData = [entry];
+    stats.processLootLogElement(row, 0, 1);
+    return row;
+};
+const hourly = (row) => row.querySelector('.mwi-loot-log-hour-profit');
+const perHour = (ask, bid, seconds) => [(ask * 3600) / seconds, (bid * 3600) / seconds];
+const profitOf = (entry) => {
+    const profit = stats.calculateProfit(entry);
+    return [profit.askProfit, profit.bidProfit];
+};
+
+/** Coin fee of a transmute: max(50, sellPrice / 5) per attempt */
+const FEE = 200 * 37;
+
+describe('transmute', () => {
+    test('charges attempts less returns, one catalyst per success and the coin fee', () => {
+        // 35 copies used; 19 successes (17 drains, 2 returns); returns are not revenue
+        expect(profitOf(transmute())).toEqual([
+            17 * net(5000) + net(100) - (35 * 1000 + 19 * 200 + FEE),
+            17 * net(4000) + net(90) - (35 * 900 + 19 * 150 + FEE),
+        ]);
+    });
+
+    test('draws profit per hour above daily output in one block, as the only profit line', () => {
+        const row = drawNative(transmute());
+        const rates = row.querySelector('.mwi-loot-log-rates');
+        expect([...rates.children].map((el) => el.className)).toEqual([
+            'mwi-loot-log-hour-profit',
+            'mwi-loot-log-day-value',
+        ]);
+        expect(hourly(row).textContent).toMatch(/^Profit: -?[\d.]+[KM]?\/-?[\d.]+[KM]? per hour \(at this rate\)$/);
+        expect(hourly(row).title).toContain('Run total');
+        expect(hourly(row).title).toContain('too short to be a rate');
+        expect(row.querySelector('.mwi-loot-log-value').textContent).not.toContain('Profit');
+        expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Inputs consumed');
+        expect(row.querySelector('.mwi-loot-log-value').textContent).toContain('Bash (after 2 returned)×35');
+    });
+
+    test('ten minutes or more drops the "at this rate"', () => {
+        const row = drawNative(transmute({ endTime: '2026-12-29T00:54:00.000Z' }));
+        expect(hourly(row).textContent).toMatch(/per hour$/);
+    });
+
+    test('a run that only failed still shows its loss', () => {
+        const row = drawNative(transmute({ actionCount: 1, drops: {}, secondaryItemHash: hash(CAT) }));
+        expect(hourly(row).textContent).toContain(`-${(((1000 + 200) * 30) / 1000).toFixed(1)}K`);
+    });
+
+    test('a catalyst that also drops is revenue and only the successes are spent', () => {
+        game.items['/items/bash'].alchemyDetail.transmuteDropTable.push({ itemHrid: CAT, minCount: 1, maxCount: 1 });
+        const [ask] = profitOf(transmute({ drops: { [`${CAT}::0`]: 3 } }));
+        expect(ask).toBe(3 * net(200) - (37 * 1000 + 3 * 200 + FEE));
+    });
+
+    test('transmuting the catalyst itself counts its returns once', () => {
+        game.items[CAT] = item('Catalyst', {
+            sellPrice: 10,
+            alchemyDetail: { bulkMultiplier: 1, transmuteDropTable: [{ itemHrid: CAT, minCount: 1, maxCount: 1 }] },
+        });
+        const [ask] = profitOf(transmute({ actionCount: 10, primaryItemHash: hash(CAT), drops: { [`${CAT}::0`]: 4 } }));
+        expect(ask).toBe(-(6 * 200 + 4 * 200 + 50 * 10));
+    });
+
+    test('with no catalyst none is charged', () => {
+        const [ask] = profitOf(transmute({ secondaryItemHash: '' }));
+        expect(ask).toBe(17 * net(5000) + net(100) - (35 * 1000 + FEE));
+    });
+
+    test('a copy returned at another level is not the same item', () => {
+        game.prices['/items/bash::5'] = { ask: 9000, bid: 8000 };
+        const [ask] = profitOf(transmute({ primaryItemHash: hash('/items/bash', 5), secondaryItemHash: '' }));
+        expect(ask).toBe(17 * net(5000) + net(100) + 2 * net(1000) - (37 * 9000 + FEE));
+    });
+
+    test('a worn Conservation marks the profit as at least, and says why', () => {
+        game.conservation = 0.05;
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toContain('Profit: ≥ ');
+        expect(hourly(row).title).toContain('Conservation');
+    });
+
+    test('an Iron Cow pays no market tax', () => {
+        game.ironCow = true;
+        const [ask] = profitOf(transmute({ secondaryItemHash: '' }));
+        expect(ask).toBe(17 * 5000 + 100 - (35 * 1000 + FEE));
+    });
+});
+
+describe('the other alchemy actions', () => {
+    test('coinify: coins untaxed, no fee, a catalyst per coin payment', () => {
+        const entry = transmute({
+            actionHrid: '/actions/alchemy/coinify',
+            actionCount: 5,
+            drops: { '/items/coin::0': 20000 },
+        });
+        expect(profitOf(entry)).toEqual([20000 - (5 * 1000 + 4 * 200), 20000 - (5 * 900 + 4 * 150)]);
+    });
+
+    test('decompose: bulk multiplier, level-priced fee, successes from the output', () => {
+        const entry = transmute({
+            actionHrid: '/actions/alchemy/decompose',
+            actionCount: 25,
+            primaryItemHash: hash('/items/milk'),
+            drops: { '/items/milking_essence::0': 280 },
+        });
+        const fee = (10 + 20) * 5 * 2 * 25;
+        expect(profitOf(entry)[0]).toBe(280 * net(30) - (50 * 50 + 14 * 200 + fee));
+    });
+
+    test('unrefine: the input and the fee, no catalyst', () => {
+        const entry = transmute({
+            actionHrid: '/actions/alchemy/unrefine',
+            actionCount: 3,
+            primaryItemHash: hash('/items/milk'),
+            drops: { '/items/base::0': 6 },
+        });
+        expect(profitOf(entry)[0]).toBe(6 * net(800) - (6 * 50 + (10 + 20) * 5 * 2 * 3));
+    });
+});
+
+describe('what cannot be known', () => {
+    test.each([
+        ['no item named', { primaryItemHash: '' }, 'which item'],
+        ['an item the data does not describe', { primaryItemHash: hash('/items/gone') }, 'how much'],
+        ['no completed action', { actionCount: 0 }, 'No completed action'],
+    ])('%s reads as a dash that says why', (_name, extra, why) => {
+        const row = drawNative(transmute(extra));
+        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).title).toContain(why);
+    });
+
+    test('a catalyst on an enhanced item that only yields essence has unknown successes', () => {
+        game.items['/items/milk'].alchemyDetail.decomposeItems = [{ itemHrid: '/items/enhancing_essence', count: 1 }];
+        const row = drawNative(
+            transmute({ actionHrid: '/actions/alchemy/decompose', primaryItemHash: hash('/items/milk', 3) })
+        );
+        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).title).toContain('catalysts used are unknown');
+    });
+
+    test('a run with no duration has no rate', () => {
+        const row = drawNative(transmute({ endTime: '2026-12-29T00:44:00.000Z' }));
+        expect(hourly(row).textContent).toBe('Profit: —');
+        expect(hourly(row).title).toContain('no duration');
+    });
+
+    test('an unpriced input marks the profit, per side', () => {
+        game.prices['/items/bash::0'] = { ask: null, bid: 900 };
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toMatch(/^Profit: ~[^/]+\/[^~]+ per hour/);
+        expect(hourly(row).title).toContain('An input has no price');
+    });
+
+    test('an unpriced output makes the profit a minimum', () => {
+        delete game.prices['/items/drain::0'];
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toContain('Profit: ≥ ');
+    });
+});
+
+describe('the other runs', () => {
+    test.each([
+        ['crafting', '/actions/crafting/plank', [{ itemHrid: '/items/bash', count: 2 }]],
+        ['gathering', '/actions/milking/cow', undefined],
+    ])('%s: the hourly figure is a twenty-fourth of the old daily one', (_n, hrid, inputs) => {
+        game.actions[hrid] = { hrid, inputItems: inputs };
+        const entry = transmute({
+            actionHrid: hrid,
+            actionCount: 10,
+            primaryItemHash: '',
+            secondaryItemHash: '',
+            drops: { '/items/drain::0': 30 },
+        });
+        const [ask, bid] = profitOf(entry);
+        const [hourAsk, hourBid] = perHour(ask, bid, 120);
+        const row = drawNative(entry);
+        expect(hourAsk).toBeCloseTo((ask * 86400) / 120 / 24);
+        expect(hourly(row).textContent).toBe(
+            `Profit: ${(hourAsk / 1e6).toFixed(1)}M/${(hourBid / 1e6).toFixed(1)}M per hour (at this rate)`
+        );
+        // The run total keeps its own line under Total Value; only the hourly one says "per hour"
+        const total = [...row.querySelector('.mwi-loot-log-value').children].find((el) =>
+            el.textContent.startsWith('Profit: ')
+        );
+        expect(total.textContent).toBe(`Profit: ${(ask / 1000).toFixed(1)}K/${(bid / 1000).toFixed(1)}K`);
+        expect(hourly(row).title).not.toContain('Run total');
+    });
+
+    test('enhancing keeps its own line and gets no hourly one', () => {
+        const enhancing = vi.spyOn(stats, 'injectEnhancingSummary');
+        const row = drawNative(transmute({ actionHrid: '/actions/enhancing/enhance' }));
+        expect(enhancing).toHaveBeenCalledTimes(1);
+        expect(row.querySelector('.mwi-loot-log-rates')).toBeNull();
+    });
+
+    test('a historical entry draws the same lines', () => {
+        const el = stats.renderHistoricalEntry(transmute());
+        expect(hourly(el).textContent).toContain('per hour');
+        expect(el.querySelectorAll('.mwi-loot-log-hour-profit')).toHaveLength(1);
+    });
+
+    test('refreshed prices redraw the row once, and removing the stats leaves nothing', () => {
+        delete game.prices['/items/bash::0'];
+        const row = drawNative(transmute());
+        expect(hourly(row).textContent).toContain('~');
+        game.prices['/items/bash::0'] = { ask: 1000, bid: 900 };
+        expect(stats.missingPricesMoved()).toBe(true);
+        stats.repriceStampedRows();
+        expect(row.querySelectorAll('.mwi-loot-log-rates')).toHaveLength(1);
+        expect(hourly(row).textContent).not.toContain('~');
+        stats.removeStatsOverlays();
+        expect(row.querySelector('.mwi-loot-log-rates')).toBeNull();
+    });
+
+    test('the copy button writes the run total the hourly line is made from', async () => {
+        const writeText = vi.fn(async () => {});
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        const row = drawNative(transmute({ secondaryItemHash: '' }));
+
+        row.querySelector('.mwi-loot-log-copy').click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+
+        // 17 drains and an essence after tax, less 35 inputs and the fee
+        const ask = 17 * net(5000) + net(100) - (35 * 1000 + FEE);
+        expect(writeText.mock.calls[0][0]).toContain(`Profit: ${(ask / 1000).toFixed(1)}K/`);
+        expect(hourly(row).textContent).toContain(`Profit: ${((ask * 30) / 1e6).toFixed(1)}M/`);
+    });
+});
+
+describe('runs read from a real log, against what the Alchemy History counted for them', () => {
+    const rows = (hrids) => hrids.map((itemHrid) => ({ itemHrid, minCount: 1, maxCount: 1 }));
+    test.each([
+        [
+            'precision',
+            { actionCount: 52, drops: { essence: 3, berserk: 6, affinity: 8, precision: 10, taunt: 5, toughness: 4 } },
+            { used: 42, catalysts: 33 },
+        ],
+        ['watcher', { actionCount: 7, drops: { goggles: 1, glass: 2 } }, { used: 7, catalysts: 3 }],
+    ])('%s', (input, run, expected) => {
+        const table = rows(
+            ['berserk', 'affinity', 'precision', 'taunt', 'toughness', 'goggles', 'glass']
+                .filter((name) => name !== 'watcher')
+                .map((name) => `/items/${name}`)
+        );
+        const read = readAlchemyRun(
+            {
+                actionHrid: '/actions/alchemy/transmute',
+                actionCount: run.actionCount,
+                primaryItemHash: hash(`/items/${input}`),
+                secondaryItemHash: hash(CAT),
+                drops: Object.fromEntries(
+                    Object.entries(run.drops).map(([name, count]) => [
+                        name === 'essence' ? '/items/alchemy_essence::0' : `/items/${name}::0`,
+                        count,
+                    ])
+                ),
+            },
+            () => ({ alchemyDetail: { bulkMultiplier: 1, transmuteDropTable: table } })
+        );
+        expect(read).toMatchObject(expected);
+    });
+});

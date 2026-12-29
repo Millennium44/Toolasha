@@ -47,6 +47,9 @@ import {
 } from './enhancing-loot-summary.js';
 import { enhancementCalculator, enhancementConfig } from '../../utils/bundle-bridge.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
+import { readAlchemyRun } from './loot-log-alchemy.js';
+import { resolveActionContext } from '../../utils/action-context.js';
+import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
 
 /**
  * Why the protection figures on an enhancing run are not measurements.
@@ -57,6 +60,9 @@ import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.j
  * move with that assumption, and a player who protected from somewhere else
  * would see different numbers for the same run.
  */
+const ALCHEMY_PREFIX = '/actions/alchemy/';
+const CONSERVATION_NOTE =
+    'One catalyst is counted per success. Conservation may have kept some, so the profit may be higher.';
 const PROTECT_ASSUMED_NOTE =
     'Protect-from is not recorded in the loot log: both columns assume the cost-optimal ' +
     'protect-from for this item and target, and count protections from the parity of the drops. ' +
@@ -513,8 +519,7 @@ class LootLogStats {
     removeStatsOverlays() {
         document.querySelectorAll('.LootLogPanel_actionLoot__32gl_').forEach((row) => {
             row.querySelectorAll(
-                '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-day-value, ' +
-                    '.mwi-loot-log-day-profit, .mwi-loot-log-enhancing'
+                '.mwi-loot-log-value, .mwi-loot-log-avgtime, .mwi-loot-log-rates, .mwi-loot-log-enhancing'
             ).forEach((el) => el.remove());
             delete row.dataset.mwiLootLogStamp;
         });
@@ -564,8 +569,11 @@ class LootLogStats {
     processLootLogElement(lootElem, index, totalCount) {
         if (index == null || index < 0) return;
 
-        // Extract divs
-        const divs = lootElem.querySelectorAll('div');
+        // Extract divs. Our own are left out: the value block sits inside the second one, so counting it would
+        // make it the "third" on a redraw and the duration line would keep its old figures
+        const divs = [...lootElem.querySelectorAll('div')].filter(
+            (div) => !div.closest('.mwi-loot-log-value, .mwi-loot-log-rates, .mwi-loot-log-enhancing')
+        );
         if (divs.length < 3) return;
 
         const secondDiv = divs[1]; // Timestamps
@@ -1030,12 +1038,13 @@ class LootLogStats {
      *   decimal; applied to the regular inputs at its average, never to the upgrade item. A loot
      *   log entry does not say what the run consumed, so a caller that does not know leaves it 0
      * @returns {Object|null} { askCost, bidCost, inputs: [{hrid, name, count, askTotal, bidTotal}] },
-     *   or null when the action's inputs cannot be resolved (unknown action, alchemy)
+     *   or null when the action's inputs cannot be resolved (unknown action; alchemy goes through
+     *   {@link calculateAlchemyCost})
      */
     calculateInputCost(actionHrid, actionCount, { artisanBonus = 0 } = {}) {
         if (!actionHrid || !actionCount) return null;
 
-        // Alchemy consumes item-specific inputs not present in actionDetailMap
+        // Alchemy consumes item-specific inputs not present in actionDetailMap: see calculateAlchemyCost
         if (actionHrid.startsWith('/actions/alchemy/')) return null;
 
         const actionDetails = dataManager.getActionDetails(actionHrid);
@@ -1084,6 +1093,67 @@ class LootLogStats {
     }
 
     /**
+     * The cost of an alchemy run, from what its entry names: see {@link readAlchemyRun}. Drinks are left out,
+     * as they are for every other action here.
+     * @param {Object} logData - Log entry
+     * @returns {Object} As {@link calculateInputCost}, plus `returnedKey`/`returned` (copies of the input that
+     *   came back, already taken off the input, so not revenue) and `conservation`; or `{unknown}` with why
+     */
+    calculateAlchemyCost(logData) {
+        const run = readAlchemyRun(logData, (hrid) => dataManager.getItemDetails(hrid));
+        if (run.unknown) return run;
+
+        let askCost = 0;
+        let bidCost = 0;
+        let unpricedAsk = false;
+        let unpricedBid = false;
+        const inputs = [];
+        const add = (hrid, level, count, name) => {
+            let askPerItem = 1;
+            let bidPerItem = 1;
+            if (hrid !== '/items/coin') {
+                const prices = getItemPrices(hrid, level);
+                askPerItem = prices?.ask > 0 ? prices.ask : 0;
+                bidPerItem = prices?.bid > 0 ? prices.bid : 0;
+                if (count > 0) {
+                    unpricedAsk = unpricedAsk || !askPerItem;
+                    unpricedBid = unpricedBid || !bidPerItem;
+                    // Remembered, so the row is drawn again once the price turns up
+                    this.missingDropSides(hrid, level, prices);
+                }
+            }
+            askCost += askPerItem * count;
+            bidCost += bidPerItem * count;
+            inputs.push({ hrid, name, count, askTotal: askPerItem * count, bidTotal: bidPerItem * count });
+        };
+        const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
+
+        const level = run.level > 0 ? ` +${run.level}` : '';
+        const back = run.returned > 0 ? ` (after ${numberFormatter(run.returned)} returned)` : '';
+        add(run.inputHrid, run.level, run.used, `${nameOf(run.inputHrid)}${level}${back}`);
+        if (run.catalystHrid) add(run.catalystHrid, 0, run.catalysts, nameOf(run.catalystHrid));
+        if (run.coinFee > 0) add('/items/coin', 0, run.coinFee, 'Coins');
+
+        let conservation = false;
+        if (run.catalysts > 0) {
+            // The gear the alchemy calculator reads: the game keeps no record of what a past run wore
+            const equipment = resolveActionContext('/action_types/alchemy').equipment ?? dataManager.getEquipment();
+            conservation = talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation) > 0;
+        }
+
+        return {
+            askCost,
+            bidCost,
+            inputs,
+            unpricedAsk,
+            unpricedBid,
+            returnedKey: run.returnedKey,
+            returned: run.returned,
+            conservation,
+        };
+    }
+
+    /**
      * Calculate profit for a logged action run: drop revenue after market tax
      * minus the cost of consumed inputs.
      * @param {Object} logData - Log entry ({actionHrid, actionCount, drops})
@@ -1099,8 +1169,10 @@ class LootLogStats {
     calculateProfit(logData, options = {}) {
         if (!logData?.drops) return null;
 
-        const inputCost = this.calculateInputCost(logData.actionHrid, logData.actionCount, options);
-        if (!inputCost) return null;
+        const inputCost = logData.actionHrid?.startsWith(ALCHEMY_PREFIX)
+            ? this.calculateAlchemyCost(logData)
+            : this.calculateInputCost(logData.actionHrid, logData.actionCount, options);
+        if (!inputCost || inputCost.unknown) return null;
 
         // Revenue after the marketplace tax (coins are untaxed face value; an Iron Cow
         // character never pays this tax at all — it has no market access to pay it on)
@@ -1113,7 +1185,9 @@ class LootLogStats {
         // The game pays qty * floor(price * 0.96): a stack of one market price is taxed unit by unit
         const netOfTax = (total, count) =>
             taxRate > 0 && count > 0 ? count * floorPriceAfterTax(total / count, taxRate) : total;
-        for (const [hrid, count] of Object.entries(logData.drops)) {
+        for (const [hrid, dropped] of Object.entries(logData.drops)) {
+            const count = hrid === inputCost.returnedKey ? dropped - inputCost.returned : dropped;
+            if (!(count > 0)) continue;
             const baseHrid = hrid.replace(/::\d+$/, '');
             if (baseHrid === '/items/coin') {
                 askRevenue += count;
@@ -1148,7 +1222,11 @@ class LootLogStats {
             minimumBid = minimumBid || priced.minimumBid;
         }
 
+        // Charged one catalyst per success, so a worn Conservation makes each side a floor
+        if (inputCost.conservation) minimumAsk = minimumBid = true;
+
         return {
+            conservation: Boolean(inputCost.conservation),
             askProfit: askRevenue - inputCost.askCost,
             bidProfit: bidRevenue - inputCost.bidCost,
             // The two halves of each profit, for a caller that prices revenue and inputs on different sides
@@ -1443,7 +1521,8 @@ class LootLogStats {
             this.shareLootLogToChat(logData, profit, chatButton);
         });
         wrapper.appendChild(chatButton);
-        if (profit) {
+        // Alchemy rows have no run-total line: theirs is in the hover of the hourly line
+        if (profit && !logData.actionHrid?.startsWith(ALCHEMY_PREFIX)) {
             const profitLine = document.createElement('div');
             profitLine.style.cssText = `text-align: right; font-weight: bold; color: ${this.getProfitColor(profit.askProfit, profit.bidProfit)};`;
             const profitMark = profitPair(profit.askProfit, profit.bidProfit, profit);
@@ -2147,18 +2226,14 @@ class LootLogStats {
     }
 
     /**
-     * Inject average time and daily output into third div
+     * Inject average time, profit per hour and daily output into third div
      * @param {HTMLElement} thirdDiv - Third div element
      * @param {Object} logData - Log data object
      */
     injectTimeAndDailyOutput(thirdDiv, logData) {
         // Remove existing spans
-        const oldAvgTime = thirdDiv.querySelector('.mwi-loot-log-avgtime');
-        if (oldAvgTime) oldAvgTime.remove();
-        const oldDayValue = thirdDiv.querySelector('.mwi-loot-log-day-value');
-        if (oldDayValue) oldDayValue.remove();
-        const oldDayProfit = thirdDiv.querySelector('.mwi-loot-log-day-profit');
-        if (oldDayProfit) oldDayProfit.remove();
+        thirdDiv.querySelector('.mwi-loot-log-avgtime')?.remove();
+        thirdDiv.querySelector('.mwi-loot-log-rates')?.remove();
 
         if (!logData) return;
 
@@ -2181,15 +2256,21 @@ class LootLogStats {
         avgTimeSpan.style.fontWeight = 'bold';
         thirdDiv.appendChild(avgTimeSpan);
 
+        // One floated block, so the profit line always sits above the output line
+        const rates = document.createElement('div');
+        rates.className = 'mwi-loot-log-rates';
+        rates.style.cssText = 'float: right; margin-left: 8px; max-width: 100%; text-align: right; font-weight: bold;';
+        rates.appendChild(this.buildHourlyProfit(logData, duration));
+
         // Calculate total value for daily output
         const total = this.calculateTotalValue(logData.drops);
         const { askTotal, bidTotal, minimum } = total;
         const dayValueAsk = this.calculateDailyOutput(askTotal, duration);
         const dayValueBid = this.calculateDailyOutput(bidTotal, duration);
 
-        // Create daily output span
-        const dayValueSpan = document.createElement('span');
-        dayValueSpan.className = 'mwi-loot-log-day-value';
+        // Create daily output line
+        const dayValueLine = document.createElement('div');
+        dayValueLine.className = 'mwi-loot-log-day-value';
 
         const rateIsMeaningful = this.isDailyRateMeaningful(duration);
         // Below the threshold the figure is what this short run would come to if it kept up,
@@ -2201,38 +2282,57 @@ class LootLogStats {
 
         // A run with no duration has no rate, flagged or not
         if (!(duration > 0) || (dayValueAsk === 0 && dayValueBid === 0 && !minimum)) {
-            dayValueSpan.textContent = 'Daily Output: —';
+            dayValueLine.textContent = 'Daily Output: —';
         } else {
             const dayMark = markedPair(formatLargeNumber(dayValueAsk, 1), formatLargeNumber(dayValueBid, 1), total);
-            dayValueSpan.textContent = `Daily Output: ${dayMark.text}` + rateSuffix;
+            dayValueLine.textContent = `Daily Output: ${dayMark.text}` + rateSuffix;
             const dayTitle = [dayMark.title, rateTitle].filter(Boolean).join(' ');
-            if (dayTitle) dayValueSpan.title = dayTitle;
+            if (dayTitle) dayValueLine.title = dayTitle;
         }
 
-        dayValueSpan.style.float = 'right';
-        dayValueSpan.style.color = config.COLOR_GOLD;
-        dayValueSpan.style.fontWeight = 'bold';
-        dayValueSpan.style.marginLeft = '8px';
-        thirdDiv.appendChild(dayValueSpan);
+        dayValueLine.style.color = config.COLOR_GOLD;
+        rates.appendChild(dayValueLine);
+        thirdDiv.appendChild(rates);
+    }
 
-        // Daily profit (after tax and input costs), extrapolated to 24h
-        // Appended after dayValueSpan so the float places it to its left
+    /**
+     * The profit per hour line of one run (after tax and what it used), or why there is none.
+     * @param {Object} logData - Log entry
+     * @param {number} duration - How long the run took, in seconds
+     * @returns {HTMLElement}
+     */
+    buildHourlyProfit(logData, duration) {
+        const line = document.createElement('div');
+        line.className = 'mwi-loot-log-hour-profit';
+        const isAlchemy = Boolean(logData.actionHrid?.startsWith(ALCHEMY_PREFIX));
         const profit = this.calculateProfit(logData);
-        if (profit && duration > 0) {
-            const dayProfitSpan = document.createElement('span');
-            dayProfitSpan.className = 'mwi-loot-log-day-profit';
-            const dayProfitAsk = (profit.askProfit * 86400) / duration;
-            const dayProfitBid = (profit.bidProfit * 86400) / duration;
-            const dayProfitMark = profitPair(dayProfitAsk, dayProfitBid, profit);
-            dayProfitSpan.textContent = `Daily Profit: ${dayProfitMark.text}` + rateSuffix;
-            const dayProfitTitle = [dayProfitMark.title, rateTitle].filter(Boolean).join(' ');
-            if (dayProfitTitle) dayProfitSpan.title = dayProfitTitle;
-            dayProfitSpan.style.float = 'right';
-            dayProfitSpan.style.color = this.getProfitColor(dayProfitAsk, dayProfitBid);
-            dayProfitSpan.style.fontWeight = 'bold';
-            dayProfitSpan.style.marginLeft = '8px';
-            thirdDiv.appendChild(dayProfitSpan);
+
+        if (!profit || !(duration > 0)) {
+            line.textContent = 'Profit: —';
+            line.title =
+                duration > 0
+                    ? (isAlchemy && this.calculateAlchemyCost(logData).unknown) || 'What this action used is not known.'
+                    : 'This run has no duration, so no rate.';
+            return line;
         }
+
+        const ask = (profit.askProfit * 3600) / duration;
+        const bid = (profit.bidProfit * 3600) / duration;
+        const mark = profitPair(ask, bid, profit);
+        const short = !this.isDailyRateMeaningful(duration);
+        line.textContent = `Profit: ${mark.text} per hour` + (short ? ' (at this rate)' : '');
+
+        const notes = [mark.title];
+        if (short) notes.push(`Extrapolated from ${Math.round(duration)}s of activity — too short to be a rate.`);
+        if (isAlchemy) {
+            const run = profitPair(profit.askProfit, profit.bidProfit, profit);
+            notes.push(`Run total ${run.text}, after market tax and what was used; drinks are not taken off.`);
+            if (profit.conservation) notes.push(CONSERVATION_NOTE);
+        }
+        const title = notes.filter(Boolean).join(' ');
+        if (title) line.title = title;
+        line.style.color = this.getProfitColor(ask, bid);
+        return line;
     }
 
     /**
@@ -2619,11 +2719,7 @@ class LootLogStats {
         const avgTimeSpans = document.querySelectorAll('.mwi-loot-log-avgtime');
         avgTimeSpans.forEach((span) => span.remove());
 
-        const dayValueSpans = document.querySelectorAll('.mwi-loot-log-day-value');
-        dayValueSpans.forEach((span) => span.remove());
-
-        const dayProfitSpans = document.querySelectorAll('.mwi-loot-log-day-profit');
-        dayProfitSpans.forEach((span) => span.remove());
+        document.querySelectorAll('.mwi-loot-log-rates').forEach((el) => el.remove());
 
         // Remove historical entries section, and void any render still reading storage
         this.historyRenderGen += 1;

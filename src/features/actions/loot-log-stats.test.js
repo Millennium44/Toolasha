@@ -1541,7 +1541,7 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
         const third = document.createElement('div');
         stats.injectTimeAndDailyOutput(third, log);
         expect(third.querySelector('.mwi-loot-log-day-value').textContent).toContain('Daily Output: ≥ 0/0');
-        expect(third.querySelector('.mwi-loot-log-day-profit').textContent).toContain('Daily Profit: ≥ 0/0');
+        expect(third.querySelector('.mwi-loot-log-hour-profit').textContent).toContain('Profit: ≥ 0/0 per hour');
 
         const details = stats.buildItemBreakdown(log.drops);
         expect(details.textContent).toContain('≥ 0/0');
