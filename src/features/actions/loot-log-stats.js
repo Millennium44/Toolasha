@@ -41,7 +41,7 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
 import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
 import { describeChestValue, markedPair, sideMinimums, valueMark } from '../../utils/chest-value-minimum.js';
-import { lootEntryIdentity } from './loot-log-analytics.js';
+import { getEntryDurationMs, lootEntryIdentity } from './loot-log-analytics.js';
 import {
     reconstructEnhancingRun,
     computeEnhancingSummary,
@@ -790,7 +790,7 @@ class LootLogStats {
      * keys, and for a skilling run the teas and Artisan of today's loadout for that skill (the game keeps no
      * record of what a past run had slotted).
      * @param {Object} logData - Log entry
-     * @returns {{fight: Object|null, keys: {hrid: string, count: number}|null,
+     * @returns {{fight: Object|null, keys: {hrid: string, count: number, ask: number, bid: number}|null,
      *   teas: Array<{hrid: string, count: number}>, artisanBonus: number}}
      */
     runningUsage(logData) {
@@ -806,12 +806,19 @@ class LootLogStats {
             if (!record && this._fights?.characterId !== characterId) usage.fight.loading = true;
             const keyHrid = dungeonEntryKey(actionHrid, details);
             const spent = keyHrid ? entryKeysSpent(logData.drops, keyHrid) : 0;
-            if (spent > 0) usage.keys = { hrid: keyHrid, count: spent };
+            if (spent > 0) {
+                // The key is bought or crafted as the key pricing setting says, on each side. Its price is part of
+                // the usage because a crafted key's moves with the tea and gear it would be crafted with
+                const { basis } = resolveKeyPricing();
+                const unit = (mode) => describeKeyCost(keyHrid, { mode, basis })?.unitCost;
+                usage.keys = { hrid: keyHrid, count: spent, ask: unit('ask'), bid: unit('bid') };
+            }
             return usage;
         }
 
         const actionType = actionHrid.startsWith(ALCHEMY_PREFIX) ? '/action_types/alchemy' : details?.type;
-        const seconds = (new Date(logData.endTime) - new Date(logData.startTime)) / 1000;
+        // Time spent queued or paused drinks no tea
+        const seconds = getEntryDurationMs(logData) / 1000;
         if (!TEA_ACTION_TYPES.has(actionType) || !(seconds > 0)) return usage;
         try {
             const context = resolveActionContext(actionType);
@@ -873,12 +880,7 @@ class LootLogStats {
         for (const tea of usage.teas) addBought('teas', tea, true);
 
         if (usage.keys) {
-            const { hrid, count } = usage.keys;
-            // The key is bought or crafted as the key pricing setting says, on each side
-            const { basis } = resolveKeyPricing();
-            const unit = (mode) => describeKeyCost(hrid, { mode, basis })?.unitCost;
-            const ask = unit('ask');
-            const bid = unit('bid');
+            const { hrid, count, ask, bid } = usage.keys;
             if (!(ask > 0) || !(bid > 0)) this.missingDropSides(hrid, 0, getItemPrices(hrid, 0));
             add('keys', hrid, count, ask, bid, false);
         }

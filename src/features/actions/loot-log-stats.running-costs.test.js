@@ -447,6 +447,20 @@ describe('dungeon entry keys', () => {
         const profit = stats.takeRunningCosts(den(1), stats.calculateProfit(den(1)));
         expect([profit.unpricedAsk, profit.unpricedBid]).toEqual([true, true]);
     });
+
+    test('a crafted key that costs more after a gear or tea change redraws a finished run', async () => {
+        await stats.initialize();
+        await stats.loadFights();
+        const [row] = drawRows([den(1)]);
+        expect(hourly(row).title).toContain(`Entry keys (1 per chest): ${short(2500)} patient`);
+        game.keyCost = { ask: 6000, bid: 5000 };
+        const [, onDrinks] = dataManager.on.mock.calls.find(([event]) => event === 'consumables_updated');
+        onDrinks({});
+        expect(hourly(row).title).toContain(
+            `Entry keys (1 per chest): ${short(5000)} patient, ${short(6000)} instant.`
+        );
+        stats.cleanup();
+    });
 });
 
 describe('teas and Artisan', () => {
@@ -469,6 +483,14 @@ describe('teas and Artisan', () => {
         game.drinks = [{ itemHrid: '/items/tea_a' }, { itemHrid: '/items/tea_b' }, { itemHrid: TEA }];
         row = await draw(forage());
         expect(shown(forage())).toEqual(less(forage(), 12 * (200 + 300 + 500), 12 * (300 + 400 + 600)));
+    });
+
+    test('time spent paused or queued drinks no tea', async () => {
+        game.drinks = [{ itemHrid: '/items/tea_a' }];
+        const paused = { ...forage(), totalActiveMillis: 10 * 60 * 1000 };
+        const row = await draw(paused);
+        expect(shown(paused)).toEqual(less(paused, 2 * 200, 2 * 300));
+        expect(row.textContent).toContain('~Tea A×2');
     });
 
     test('drink concentration drinks them faster', async () => {
