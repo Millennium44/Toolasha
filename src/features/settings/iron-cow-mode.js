@@ -87,6 +87,7 @@ export const IRON_COW_SETTINGS = new Set([
     'actionQueue_showValue',
     'actionQueue_valueMode',
     'alchemy_profitDisplay',
+    'alchemy_openBestAction',
     'itemTooltip_profit',
     'itemTooltip_detailedProfit',
     'itemTooltip_multiActionProfit',

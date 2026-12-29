@@ -792,6 +792,14 @@ export const settingsGroups = {
                 default: true,
                 help: "Adds a Game / Profit/hr / XP/hr toggle to the Alchemize Item picker, remembered per tab. Game by default, so the picker's order never changes until a tab is switched to Profit/hr or XP/hr.",
             },
+            alchemy_openBestAction: {
+                id: 'alchemy_openBestAction',
+                needsPrices: true,
+                label: 'Alchemy panel: Open Alchemize on the best action',
+                type: 'checkbox',
+                default: true,
+                help: "After Alchemize in an item's menu, opens the Coinify, Decompose or Transmute tab with the most profit/hr at the best catalyst (the panel uses the slotted one). The game's tab stays if a missing price leaves that unsure, or a +N item has an action with no figure. Nothing is queued.",
+            },
             alchemy_transmuteHistory: {
                 id: 'alchemy_transmuteHistory',
                 needsPrices: true,
@@ -2871,9 +2879,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Bounds profit/hr figures (alchemy Best Items, action bar, pinned actions, the all-zones combat ' +
-                    'table) by how fast outputs (in Alchemy, inputs too) trade, using pooled market history; capped figures ' +
-                    'are marked. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
+                    'Bounds profit/hr figures (alchemy Best Items and Lookup, item tooltips, action bar, pinned actions, ' +
+                    'all-zones combat) by how fast outputs (in Alchemy, inputs too) trade, from pooled market history; ' +
+                    'capped figures are marked. Needs Market price history data. Never on Iron Cow. Off shows ' +
                     'raw rates.',
             },
             profitCalc_liquidityShare: {

@@ -20,6 +20,8 @@ const fakes = vi.hoisted(() => ({
     keptByList: new Set(),
     /** What the market can supply of an item used, as `sourceSupply` answers; null supplies it */
     supply: null,
+    /** The same for a GET IT source, by hrid */
+    sourceSupply: {},
     choices: {},
     inventoryListeners: [],
     reservationListeners: [],
@@ -128,10 +130,13 @@ vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
     liquidityCapEnabled: () => true,
+    capProfitRateCached: ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
     hasMeasuredVolume: () => false,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
     sellsFromProfitData: () => [],
-    prefetchLiquidity: async () => {},
+    prefetchLiquidity: async (items) => {
+        fakes.asked?.push(...items.map((item) => item.itemHrid));
+    },
     capProfitRate: async ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
     liquidityMarkerHtml: () => '',
     cachedItemVolume: (hrid) => fakes.volumes[hrid] ?? null,
@@ -175,7 +180,12 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                 return {
                     status: 'ok',
                     itemHrid: hrid,
-                    getIt: real.computeGetIt(hrid, { ...deps, sources, want: opts.want }),
+                    getIt: real.computeGetIt(hrid, {
+                        ...deps,
+                        sources,
+                        want: opts.want,
+                        supplyOf: (source) => fakes.sourceSupply[source] ?? null,
+                    }),
                     useIt: real.computeUseIt(hrid, {
                         ...deps,
                         actions: fakes.actions[hrid] ?? [],
@@ -289,6 +299,7 @@ beforeEach(() => {
     fakes.actions = { [TARGET]: ['transmute'] };
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.supply = null;
+    fakes.sourceSupply = {};
     fakes.volumes = {};
     fakes.lookups = [];
     fakes.gate = null;
@@ -360,6 +371,21 @@ describe('the Lookup tab', () => {
         expect(qa('[data-mwi-lookup-source]')[0].textContent).toContain('≤');
         expect(q('[data-mwi-lookup-use="transmute"]')).not.toBeNull();
         expect(fakes.lookups.at(-1)).toEqual({ hrid: TARGET, want: 20 });
+    });
+
+    test('a rarely sold source is marked and is not the Best one while another route saves', async () => {
+        fakes.sourceSupply = { [BOOK]: { pace: 0.01, rare: true, label: 'rarely sold', detail: 'few trade' } };
+        openLookup();
+        await pick('Provoke');
+        const rows = qa('[data-mwi-lookup-source]');
+        expect(rows.map((row) => row.getAttribute('data-mwi-lookup-source'))).toEqual([
+            `transmute|${BOOK_B}`,
+            `transmute|${BOOK}`,
+        ]);
+        const mark = rows[1].querySelector('[data-mwi-lookup-supply]');
+        expect(mark.textContent).toBe('rarely sold');
+        expect(mark.title).toBe('few trade');
+        expect(q('[data-mwi-lookup-verdict]').textContent).not.toContain('Elusiveness');
     });
 
     describe('the tidied GET IT table', () => {
@@ -449,6 +475,19 @@ describe('the Lookup tab', () => {
             toggle().click();
             expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
             expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('picking an item asks no volume for a folded-away source until its toggle is opened', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            fakes.asked = [];
+            openLookup();
+            await pick('Provoke');
+            expect(fakes.asked).toContain(BOOK);
+            expect(fakes.asked).not.toContain(BOOK_B);
+            q('[data-mwi-lookup-worse-toggle]').click();
+            await settle();
+            expect(fakes.asked).toContain(BOOK_B);
+            fakes.asked = undefined;
         });
 
         test('with an unpriced side output, "buy it" is not declared and that row is not folded as worse', async () => {
@@ -1137,6 +1176,33 @@ describe('a long GET IT list', () => {
         expect(host.style.minHeight).toBe('900px');
         await tick();
         expect(host.style.minHeight).toBe('');
+    });
+
+    test('volumes are asked for the rows on screen; worse options once their toggle is opened', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const all = rows(23).map((row, i) => ({
+            ...row,
+            sourceHrid: `/items/source_${i}`,
+            netSaved: i < 3 ? 1000 - i : -1 - i,
+            savingPerUnit: i < 3 ? 1 : -1,
+        }));
+        panel.result = { itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows: all } };
+        panel.result.useIt = { actions: [] };
+        panel.getItEl.replaceChildren();
+        panel.drawGetIt(panel.result);
+        const sources = async () => {
+            fakes.asked = [];
+            await panel.checkResale(panel.token);
+            return fakes.asked.filter((hrid) => hrid.startsWith('/items/source_')).length;
+        };
+        expect(await sources()).toBe(3);
+        panel.worseOpen = true;
+        panel.drawGetIt(panel.result);
+        expect(await sources()).toBe(23);
+        panel.worseOpen = false;
+        fakes.asked = undefined;
     });
 
     test('a newer draw stops the slices of the one it replaced', async () => {

@@ -68,6 +68,10 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
 }));
 vi.mock('../../utils/server-notices.js', () => ({ SALE_REFUSAL_KEYS: [], onServerNotice: () => () => {} }));
 vi.mock('../inventory/watchlist.js', () => ({ watchlistEntries: () => [] }));
+vi.mock('./alchemy-hour-bound.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    measureItem: async (hrid) => world.measure?.(hrid) ?? false,
+}));
 vi.mock('./transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) =>
         world.gains[hrid]
@@ -201,6 +205,22 @@ describe('Skip on a hinted step', () => {
         expect(bulkSell.statusDetail).toContain('Kept for alchemy: cheese, egg');
         expect(bulkSell.statusDetail).not.toContain('milk');
         expect(detail().textContent).toContain('Kept for alchemy: cheese, egg');
+    });
+
+    test('the strip is drawn again once the hinted item has a measured volume', async () => {
+        world.gains['/items/cheese'] = '1.2M';
+        const asked = [];
+        world.measure = (hrid) => {
+            asked.push(hrid);
+            if (asked.length > 1) return false;
+            world.gains['/items/cheese'] = '40K';
+            return true;
+        };
+        parkAt([step('cheese')]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(asked[0]).toBe('/items/cheese');
+        expect(detail().textContent).toContain('+40K/hr');
+        world.measure = undefined;
     });
 
     test('a skip with the setting off is not listed', () => {

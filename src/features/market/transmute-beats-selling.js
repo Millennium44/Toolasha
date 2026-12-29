@@ -70,11 +70,14 @@ export function heldCopiesGainText(gainPerUnit, held) {
 
 /**
  * The line the dot's hover and the Bulk Sell strip both say.
- * @param {number} gainPerHour
+ * @param {number|null} gainPerHour - Null gives no hourly figure (rarely sold, or none once bought copies are paid)
  * @param {string} [actionType='transmute']
+ * @param {string} [held] - What holds the figure back
  * @returns {string}
  */
-export function alchemyBeatsSellingText(gainPerHour, actionType = 'transmute') {
+export function alchemyBeatsSellingText(gainPerHour, actionType = 'transmute', held = '') {
     const verb = VERB[actionType] || VERB.transmute;
-    return `${verb} beats selling: +${formatKMB(gainPerHour)}/hr over your gold rate`;
+    const mark = held ? ` (${held})` : '';
+    if (gainPerHour === null) return `${verb} beats selling${mark}`;
+    return `${verb} beats selling: +${formatKMB(gainPerHour)}/hr over your gold rate${mark}`;
 }

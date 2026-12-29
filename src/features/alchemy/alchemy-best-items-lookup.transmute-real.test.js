@@ -118,6 +118,7 @@ vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
     liquidityCapEnabled: () => true,
+    capProfitRateCached: ({ goldPerHour }) => ({ goldPerHour, capped: false, limit: null }),
     hasMeasuredVolume: () => false,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
     sellsFromProfitData: () => [],
