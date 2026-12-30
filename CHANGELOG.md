@@ -16,6 +16,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 On a touch screen, the loadout grid, the run queue and the Results comparison have buttons and ticks large enough to press, and long run names wrap instead of losing the zone.
 
+### Labyrinth runs keep the supplies used on the first floor
+
+Reloading the page before finishing floor 1 made the run forget how many torches, shrouds and beacons it started with, so its record showed too few used. The start is now saved at once.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
