@@ -195,7 +195,7 @@ describe('queue dots', () => {
         expect(hovers()).toEqual(expected);
     });
 
-    test.each(['actions_updated', 'loadouts'])('follows %s and leaves nothing behind when turned off', (event) => {
+    test.each(['actions_updated', 'talismans_updated', 'loadouts'])('follows %s and leaves nothing behind when turned off', (event) => {
         queueDots.initialize();
         vi.runAllTimers();
         world.actions = [craft({})];

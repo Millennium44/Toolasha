@@ -35,6 +35,7 @@ const EVENTS = [
     'action_completed',
     'items_updated',
     'consumables_updated',
+    'talismans_updated',
     'character_initialized',
     'character_switched',
 ];
