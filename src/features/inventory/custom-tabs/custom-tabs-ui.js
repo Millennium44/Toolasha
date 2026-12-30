@@ -867,6 +867,18 @@ export const PANEL_CSS = `
     flex: 1;
     margin-bottom: 0;
 }
+.toolasha-ct-fill {
+    display: block;
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid ${GAME_COLORS.border};
+    border-radius: 4px;
+    background: #111;
+    color: ${GAME_COLORS.text};
+    font-size: 13px;
+}
+.toolasha-ct-fill-note { font-size: 12px; color: ${GAME_COLORS.textDim}; margin: 4px 0 8px; }
 .toolasha-ct-cat-filter {
     padding: 4px 6px;
     border: 1px solid ${GAME_COLORS.border};
@@ -5176,15 +5188,24 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             option(rule.id, `By mark: ${rule.glyph ? `${rule.glyph} ` : ''}${rule.label}`);
         }
         if (isRuleTab(tab) && !supplied.some((rule) => rule.id === tab.rule)) {
-            option(tab.rule, `By mark: ${tab.rule} (no marks yet)`);
+            // Its label comes with the marks, so until then the id is read as words
+            const words = tab.rule.replace(/-+/g, ' ').trim();
+            option(tab.rule, `By mark: ${words.charAt(0).toUpperCase()}${words.slice(1)} (no marks yet)`);
         }
         select.value = tab.rule || '';
 
         const note = document.createElement('div');
         note.className = 'toolasha-ct-fill-note';
-        note.style.cssText = 'font-size:11px;color:#888;';
         const refused = 'A tab with loadouts cannot fill by mark.';
-        note.textContent = bound() ? refused : '';
+        const showNote = () => {
+            if (isRuleTab(tabNow())) {
+                note.textContent =
+                    'Items with this mark fill the tab by themselves. Your own picks are kept: choose Items I pick to get them back.';
+            } else {
+                note.textContent = bound() ? refused : '';
+            }
+        };
+        showNote();
 
         select.addEventListener('change', () => {
             this._config = setTabRule(this._config, tabId, select.value || null);
@@ -5196,6 +5217,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }
             this._save();
             showPicks();
+            showNote();
             this._applyLayout();
         });
         modal.querySelector('.toolasha-ct-fill-row').append(label, select, note);

@@ -249,6 +249,7 @@ describe('an open tab editor whose tab changed under it', () => {
 describe('the Fill control of the editor', () => {
     const fill = () => document.querySelector('.toolasha-ct-fill');
     const picks = () => document.querySelector('.toolasha-ct-editor-picks').style.display;
+    const note = () => document.querySelector('.toolasha-ct-fill-note').textContent;
     const choose = (value) => {
         fill().value = value;
         fill().dispatchEvent(new Event('change'));
@@ -275,17 +276,21 @@ describe('the Fill control of the editor', () => {
         choose('craft');
         expect(ui._config.tabs[0].rule).toBe('craft');
         expect(picks()).toBe('none');
+        expect(note()).not.toBe('');
         choose('');
         expect(ui._config.tabs[0].rule).toBeUndefined();
         expect(ui._config.tabs[0].items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
         expect(picks()).toBe('');
+        expect(note()).toBe('');
     });
 
     test('keeps a rule that is not supplied now selected', async () => {
         await start();
-        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {}, rule: 'flips' }] };
+        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {}, rule: 'craft-enhance' }] };
         ui._openEditor('gear');
-        expect(fill().value).toBe('flips');
+        expect(fill().value).toBe('craft-enhance');
+        expect(fill().selectedOptions[0].textContent).toBe('By mark: Craft enhance (no marks yet)');
         expect(picks()).toBe('none');
+        expect(note()).not.toBe('');
     });
 });
