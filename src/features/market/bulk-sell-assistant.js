@@ -99,8 +99,7 @@ import {
 import { getGameObject } from '../../utils/item-navigation.js';
 import { showToast } from '../../utils/toast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
-import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
-import { parseItemHash } from '../../utils/item-hash.js';
+import { calculateQueuedMaterialsForAction, unlimitedRowInputs } from '../../utils/material-calculator.js';
 import {
     reservedElsewhere,
     ensureReservationsLoaded,
@@ -412,42 +411,6 @@ export function favoritesHeld() {
  * sell, so it is the one claim a bulk sell must not hold back.
  */
 const SELL_QUEUE_OWNER = 'sellQueue';
-
-/**
- * Inputs (keyed like the queue tally: `hrid`, or `hrid@level` for an enhanced upgrade input) of every queued
- * unlimited row. The shared queue tally skips an unlimited row because its need has no end, so a bulk sell
- * holds the whole stack of each of its inputs instead: it will keep consuming whatever is there. Local to the
- * bulk sell on purpose; other readers of the tally are unchanged.
- * @returns {Set<string>}
- */
-function unlimitedRowInputs() {
-    const keys = new Set();
-    try {
-        for (const action of dataManager.getCurrentActions?.() || []) {
-            if (!action || action.isDone || action.hasMaxCount) continue;
-            const details = dataManager.getActionDetails?.(action.actionHrid);
-            for (const input of details?.inputItems || []) if (input?.itemHrid) keys.add(input.itemHrid);
-            if (details?.upgradeItemHrid) keys.add(details.upgradeItemHrid);
-            // Alchemy and enhancing name what they spend by stack hash, not in inputItems: the item (at its
-            // level), the catalyst or protection, and for enhancing the item's own enhancementCosts
-            for (const hash of [action.primaryItemHash, action.secondaryItemHash]) {
-                const { itemHrid, level } = parseItemHash(hash);
-                if (itemHrid) keys.add(level > 0 ? `${itemHrid}@${level}` : itemHrid);
-            }
-            const enhancing =
-                details?.type === '/action_types/enhancing' ||
-                String(action.actionHrid).startsWith('/actions/enhancing/');
-            if (enhancing) {
-                const { itemHrid } = parseItemHash(action.primaryItemHash);
-                const costs = itemHrid ? dataManager.getItemDetails?.(itemHrid)?.enhancementCosts : null;
-                for (const cost of Array.isArray(costs) ? costs : []) if (cost?.itemHrid) keys.add(cost.itemHrid);
-            }
-        }
-    } catch (error) {
-        console.error('[BulkSellAssistant] Reading unlimited queue rows failed:', error);
-    }
-    return keys;
-}
 
 /**
  * Units of one item at one level that queued actions will consume or the player has reserved, and so must

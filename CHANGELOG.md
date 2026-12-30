@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dots on items your queue will use
+
+A new setting, off by default, puts a pink dot on the left of every inventory item your action queue will use: materials, the item being enhanced or alchemized, catalysts, protections and dungeon entry keys. Hover it to see how much the queue needs and how much you hold.
+
 ### Refresh a list of order books with Next
 
 Another script on the page can now hand over a list of items, and you step through their order books with the Next button, one per press, ending with Done. Your own Refresh on My Listings keeps its place.

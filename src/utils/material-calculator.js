@@ -9,7 +9,7 @@ import { getEnhancingParams } from './enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from './enhancement-calculator.js';
 import { resolveActionContext, resolveLoadoutContext, loadoutDrinks } from './action-context.js';
 import { runningAction } from './combat-actions.js';
-import { parseItemHash } from './item-hash.js';
+import { parseItemHash, upgradeStackLevel } from './item-hash.js';
 import { mirrorRunSteps } from './mirror-route.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
 import {
@@ -195,6 +195,44 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
     }
 
     return queuedMaterials;
+}
+
+/**
+ * Inputs (keyed like the queue tally: `hrid`, or `hrid@level` for an enhanced upgrade input) of every queued
+ * unlimited row. The shared queue tally skips an unlimited row because its need has no end, so a bulk sell
+ * holds the whole stack of each of its inputs instead: it will keep consuming whatever is there.
+ * @param {{upgradeStackOnly?: boolean}} [options] - A craft that upgrades an enhanced copy also claims the +0
+ *   upgrade item here, the careful side for a sale; `upgradeStackOnly` leaves it out and names the copy alone
+ * @returns {Set<string>}
+ */
+export function unlimitedRowInputs({ upgradeStackOnly = false } = {}) {
+    const keys = new Set();
+    try {
+        for (const action of dataManager.getCurrentActions?.() || []) {
+            if (!action || action.isDone || action.hasMaxCount) continue;
+            const details = dataManager.getActionDetails?.(action.actionHrid);
+            for (const input of details?.inputItems || []) if (input?.itemHrid) keys.add(input.itemHrid);
+            const upgrade = details?.upgradeItemHrid;
+            if (upgrade && !(upgradeStackOnly && upgradeStackLevel(upgrade, action) > 0)) keys.add(upgrade);
+            // Alchemy and enhancing name what they spend by stack hash, not in inputItems: the item (at its
+            // level), the catalyst or protection, and for enhancing the item's own enhancementCosts
+            for (const hash of [action.primaryItemHash, action.secondaryItemHash]) {
+                const { itemHrid, level } = parseItemHash(hash);
+                if (itemHrid) keys.add(level > 0 ? `${itemHrid}@${level}` : itemHrid);
+            }
+            const enhancing =
+                details?.type === '/action_types/enhancing' ||
+                String(action.actionHrid).startsWith('/actions/enhancing/');
+            if (enhancing) {
+                const { itemHrid } = parseItemHash(action.primaryItemHash);
+                const costs = itemHrid ? dataManager.getItemDetails?.(itemHrid)?.enhancementCosts : null;
+                for (const cost of Array.isArray(costs) ? costs : []) if (cost?.itemHrid) keys.add(cost.itemHrid);
+            }
+        }
+    } catch (error) {
+        console.error('[Material Calculator] Reading unlimited queue rows failed:', error);
+    }
+    return keys;
 }
 
 /**

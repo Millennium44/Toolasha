@@ -89,7 +89,10 @@ vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getAllSnapshots: () => [], whenReady: async () => true },
 }));
-vi.mock('../../utils/material-calculator.js', () => ({ calculateQueuedMaterialsForAction: () => new Map() }));
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateQueuedMaterialsForAction: () => new Map(),
+}));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     reservationsReadable: () => true,
