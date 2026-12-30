@@ -2682,7 +2682,7 @@ function plannedCraftsOf(acquisition) {
 function craftFirstText(materials, limit = Infinity) {
     const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
     const steps = materials.find((line) => line.craftSteps)?.craftSteps || [];
-    if (!steps.length) return 'Everything to craft first is made. ';
+    if (!steps.length) return 'Nothing left to craft first. ';
     const named = steps.slice(0, limit).map((step) => `${formatWithSeparator(step.count)} × ${nameOf(step.itemHrid)}`);
     const rest = steps.length - named.length;
     const more = rest > 0 ? `, and ${rest} more` : '';
