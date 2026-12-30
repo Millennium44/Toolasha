@@ -1868,6 +1868,8 @@ export function setTabRule(config, tabId, ruleId) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (!result) return c;
+    // A date kept from elsewhere (an older build's import) can be ahead of this device's: the change goes past it
+    const heldRuleAt = result.tab.ruleAt;
     if (ruleId) {
         const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
         if (bound || !isRuleId(ruleId)) return c;
@@ -1878,7 +1880,7 @@ export function setTabRule(config, tabId, ruleId) {
     }
     stampTab(c, tabId, serverNow(), { keepOrder: true });
     // Kept by a clear too, so a copy that still holds the rule is known to be behind (`ruleWinner`)
-    result.tab.ruleAt = result.tab.updatedAt;
+    result.tab.ruleAt = stampAfter([heldRuleAt], result.tab.updatedAt);
     return c;
 }
 

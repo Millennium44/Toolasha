@@ -261,8 +261,9 @@ describe('the 1 ms and what else the merge dates', () => {
         selectedTabId: null,
         tabs: [{ id: 't', name: 'T', items: [X, Y], children: [], open: true, updatedAt, ...extra }],
     });
-    const set = at(2000, { rule: 'flip', ruleAt: 2000 });
-    const older = at(3000);
+    const dates = (base) => ({ ownUpdatedAt: 1500, ownStampBase: base, itemOrderAt: 1600, itemOrderBase: base });
+    const set = at(2000, { rule: 'flip', ruleAt: 2000, ...dates(2000) });
+    const older = at(3000, dates(3000));
 
     test.each([
         ['a removed tab', () => ({ ...at(2000), tabs: [], removed: { t: 3002 } }), (m) => m.tabs, []],
@@ -274,7 +275,7 @@ describe('the 1 ms and what else the merge dates', () => {
         ],
     ])('%s dated after both copies still wins', (_name, other, read, expected) => {
         const bumped = fold()(set, older);
-        expect(bumped.tabs[0].updatedAt).toBe(3001);
+        expect(bumped.tabs[0]).toMatchObject({ updatedAt: 3001, ownUpdatedAt: 1500, itemOrderAt: 1600 });
         expect(read(fold()(bumped, other()))).toEqual(expected);
         expect(read(fold()(other(), bumped))).toEqual(expected);
     });
@@ -297,4 +298,11 @@ describe('the 1 ms and what else the merge dates', () => {
             for (const copy of copies) expect(fold()(merged, copy)).toEqual(merged);
         }
     });
+});
+
+test('a change to the rule is dated past a rule date ahead of this device', () => {
+    const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'T');
+    base.config.tabs[0].ruleAt = 9e15;
+    const set = data.setTabRule(base.config, base.tabId, 'flip');
+    expect(set.tabs[0].ruleAt).toBe(9e15 + 1);
 });
