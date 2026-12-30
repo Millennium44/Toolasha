@@ -253,3 +253,48 @@ describe('the rule beside a build that does not know it', () => {
         }
     });
 });
+
+describe('the 1 ms and what else the merge dates', () => {
+    const fold = () => mergeForKey('settings', 'c1_inventoryTabs_config').merge;
+    const at = (updatedAt, extra = {}) => ({
+        version: 1,
+        selectedTabId: null,
+        tabs: [{ id: 't', name: 'T', items: [X, Y], children: [], open: true, updatedAt, ...extra }],
+    });
+    const set = at(2000, { rule: 'flip', ruleAt: 2000 });
+    const older = at(3000);
+
+    test.each([
+        ['a removed tab', () => ({ ...at(2000), tabs: [], removed: { t: 3002 } }), (m) => m.tabs, []],
+        [
+            'a removed item',
+            () => ({ ...at(3002, { items: [X] }), removedItems: { t: { [Y]: 3002 } } }),
+            (m) => m.tabs[0].items,
+            [X],
+        ],
+    ])('%s dated after both copies still wins', (_name, other, read, expected) => {
+        const bumped = fold()(set, older);
+        expect(bumped.tabs[0].updatedAt).toBe(3001);
+        expect(read(fold()(bumped, other()))).toEqual(expected);
+        expect(read(fold()(other(), bumped))).toEqual(expected);
+    });
+
+    test('three copies agree on the rule and the items in every order, and folding one in again settles', () => {
+        const copies = [set, at(3000), at(4000, { name: 'Later' })];
+        const orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for (const [a, b, c] of orders) {
+            const merged = fold()(fold()(copies[a], copies[b]), copies[c]);
+            expect(merged.tabs[0]).toMatchObject({ rule: 'flip', ruleAt: 2000, name: 'Later', items: [X, Y] });
+            // The date is past every copy lacking the rule; which order met them moves it by a millisecond at most
+            expect([4001, 4002]).toContain(merged.tabs[0].updatedAt);
+            for (const copy of copies) expect(fold()(merged, copy)).toEqual(merged);
+        }
+    });
+});
