@@ -403,6 +403,24 @@ describe('across readings', () => {
         expect(world.store.get(key('2026-12-10'))).toEqual({ ...record, d: '2026-12-10' });
     });
 
+    test('a switch that moved more items than are kept says so, also once the prices are dropped', async () => {
+        const many = (price, side) =>
+            valued({
+                bagged: Array.from({ length: 25 }, (_, i) => bag(`/items/thing_${i}`, i + 1, price)),
+                settings: { networth_pricingMode: side },
+            });
+        await read(NOON, many(100, 'ask'));
+        await read(NOON + HOUR, many(150, 'bid'));
+        const seen = async () => (await repricedInWindow({ from: NOON, to: NOON + HOUR, now: NOON + HOUR })).prices[0];
+        expect(dayOf()).toMatchObject({ moved: 0, top: [], unlisted: 5 });
+        const kept = await seen();
+        expect(kept).toMatchObject({ whole: false });
+        expect(kept.items).toHaveLength(20);
+        expect(kept.items[0]).toMatchObject({ hrid: '/items/thing_24', steps: [{ oldPrice: 100, newPrice: 150 }] });
+        for (const field of ['times', 'paths', 'unlisted']) delete dayOf()[field];
+        expect(await seen()).toMatchObject({ whole: false, items: [] });
+    });
+
     test('a day another build added readings to keeps no prices after each reading', async () => {
         for (const [i, price] of [100, 110, 120].entries()) {
             await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
@@ -620,7 +638,7 @@ describe('a split is called exact only when nothing went unseen', () => {
         expect(await splitOf(series)).toMatchObject({ settingChange: 0, own: -1000, rest: 0 });
     });
 
-    // Readings are [hours from noon on the 29th, units, price, coins], trades [hours, units, price], sold below 0
+    // Readings are [hours from noon on the 29th, units, price, coins, pricing side], trades [hours, units, price], sold below 0
     test.each([
         [
             'bought on the 28th, jumped on the 29th',
@@ -680,6 +698,31 @@ describe('a split is called exact only when nothing went unseen', () => {
             0,
         ],
         [
+            'bought, then the pricing side switched, with no move that day',
+            [
+                [-48, 0, 50, 5000],
+                [-24, 10, 50, 4500],
+                [0, 10, 100, 4500, 'bid'],
+            ],
+            [[-25, 10, 50]],
+            100,
+            500,
+            0,
+        ],
+        [
+            'bought, then the pricing side switched, and a rise after it',
+            [
+                [-48, 0, 50, 5000],
+                [-24, 10, 50, 4500],
+                [-1, 10, 100, 4500, 'bid'],
+                [0, 10, 110, 4500, 'bid'],
+            ],
+            [[-25, 10, 50]],
+            110,
+            600,
+            0,
+        ],
+        [
             'fell, then bought 10 at 120',
             [
                 [-24, 100, 200, 5000],
@@ -693,8 +736,9 @@ describe('a split is called exact only when nothing went unseen', () => {
         ],
     ])('the gold attribution of the same change: %s', async (_name, readings, trades, today, overlap, rest) => {
         const series = [];
-        for (const [hours, units, price, earnedCoins] of readings) {
-            const data = valued({ bagged: units > 0 ? [bag(BOOTS, units, price)] : [], earnedCoins });
+        for (const [hours, units, price, earnedCoins, side = 'ask'] of readings) {
+            const settings = { networth_pricingMode: side };
+            const data = valued({ bagged: units > 0 ? [bag(BOOTS, units, price)] : [], earnedCoins, settings });
             await read(NOON + hours * HOUR, data);
             series.push({ t: NOON + hours * HOUR, total: data.totalNetworth });
         }

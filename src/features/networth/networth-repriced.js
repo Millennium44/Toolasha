@@ -65,6 +65,9 @@ const STEPS_AT = 9;
 /** In place of a reading's index: the price an item came back at after none was held, which is no move */
 const HELD_AGAIN = -1;
 
+/** Items a day record keeps the prices of besides its movers, where a change of our own moved them */
+const TOP_OWN = 20;
+
 /** Movers a day record keeps, each way */
 export const TOP_EACH_WAY = 20;
 
@@ -397,9 +400,10 @@ function addChanges(day, before, reading) {
         };
         if (reason) {
             day.own += amount;
-            if (day.times && day.items[itemKey]) {
-                const [, first, , , , , , steps] = day.items[itemKey];
-                addStep(steps, steps.at(-1) ?? first);
+            if (day.times) {
+                // No mover of the day by this: it has a change of 0, and no old price until the market moves it
+                const entry = (day.items[itemKey] ??= [0, null, null, units, null, null, 0, []]);
+                addStep(entry[7], entry[7].at(-1) ?? entry[1]);
             }
             if (!day.why.includes(reason)) day.why.push(reason);
         } else if (priceIn(was) > 0 !== priceIn(now) > 0 || floorOf(was) !== floorOf(now)) {
@@ -408,6 +412,7 @@ function addChanges(day, before, reading) {
             entry[2] = newPrice;
         } else {
             const entry = (day.items[itemKey] ??= [0, oldPrice]);
+            entry[1] ??= oldPrice;
             const quote = reading.quotes.get(itemKey);
             const restsOnAsk = near(priceIn(now), quote?.ask) ? 1 : 0;
             entry.splice(2, 5, newPrice, units, quote?.ask ?? null, quote?.bid ?? null, restsOnAsk);
@@ -450,6 +455,7 @@ function carryAbsent(day, before, reading) {
  * @returns {Object} `{v, cid, d, from, fromTotal, through, throughTotal, reads, sum, up, down, moved, own, why, apart, top,
  *   gone, stepped, loose}`: the readings it runs between and their totals, `sum` every item's change, `top` the largest as `[hrid, level, change, old price, new price, units, ask, bid,
  *   rests on the ask, steps]`, `times` the readings the steps count, in seconds after `from`,
+ *   `paths` the steps of items not in `top`, as `[hrid, level, steps]`, `unlisted` how many more of those there were,
  *   `gone` the largest whose price appeared or vanished as `[hrid, level, amount, price before, price after]`
  */
 export function dayRecordOf(day) {
@@ -466,6 +472,20 @@ export function dayRecordOf(day) {
     const ups = items.filter((row) => row[2] > 0);
     const downs = items.filter((row) => row[2] < 0);
     const total = (rows) => rows.reduce((sum, row) => sum + row[2], 0);
+    const top = [...ups.slice(0, TOP_EACH_WAY), ...downs.slice(0, TOP_EACH_WAY)].sort(biggestFirst);
+
+    // Items the list of movers leaves out though their price was not the same all day: a change of our own moved them,
+    // or the market did and back again
+    const inTop = new Set(top.map(([hrid, level]) => `${hrid}|${level}`));
+    const swing = ([, firstPrice, , units, , , , steps]) =>
+        Math.abs(steps.at(-1) - (steps[0] === HELD_AGAIN ? steps[1] : firstPrice)) * units;
+    const others = Object.entries(day.items)
+        .map(([key, entry]) => ({ ...splitKey(key), entry }))
+        .filter(({ hrid, level, entry }) => {
+            const isLeftOut = hrid.startsWith('/items/') && !inTop.has(`${hrid}|${level}`);
+            return isLeftOut && entry[7]?.length > 0 && (entry[0] === 0 || day.why.length > 0);
+        })
+        .sort((a, b) => swing(b.entry) - swing(a.entry));
     return {
         v: 1,
         cid: day.cid,
@@ -482,9 +502,15 @@ export function dayRecordOf(day) {
         own: day.own,
         why: day.why,
         apart: total(gone),
-        top: [...ups.slice(0, TOP_EACH_WAY), ...downs.slice(0, TOP_EACH_WAY)].sort(biggestFirst),
+        top,
         gone: gone.slice(0, TOP_APART),
-        ...(day.times ? { times: day.times } : {}),
+        ...(day.times
+            ? {
+                  times: day.times,
+                  paths: others.slice(0, TOP_OWN).map(({ hrid, level, entry }) => [hrid, level, entry[7]]),
+                  unlisted: Math.max(0, others.length - TOP_OWN),
+              }
+            : {}),
         // What the markers of the stretch held when it was read, and whether some move of it went unseen
         stepped: day.stepped,
         absent: day.absent,
@@ -573,7 +599,7 @@ async function pruneDays(characterId, now) {
             detailed
                 .filter((key) => values[key]?.times && Array.isArray(values[key].top))
                 .map((key) => {
-                    const { times: _times, ...record } = values[key];
+                    const { times: _times, paths: _paths, unlisted: _unlisted, ...record } = values[key];
                     return [key, { ...record, top: record.top.map((row) => row.slice(0, STEPS_AT)) }];
                 })
         )
@@ -650,21 +676,17 @@ function withSoundPrices(mover) {
  * @param {string} firstDay - Day id
  * @returns {Array<Object>} `{from, through, whole, items: [{hrid, level, steps: [{from, through, oldPrice, newPrice}]}]}`,
  *   oldest first. A step lies between two readings, or, where only the day's two prices are kept, spans the record.
- *   `whole` is whether every item whose price moved is in the list
+ *   `whole` is whether every item whose price moved, for whatever reason, is among them
  */
 function pricesSince(byDay, firstDay) {
     return [...byDay.values()]
         .filter((record) => record.d >= firstDay)
-        .map(({ from, through, times, moved, top }) => ({
-            from,
-            through,
-            whole: moved <= top.length,
-            items: top.map((row) => {
-                const [hrid, level, , oldPrice, newPrice] = row;
-                const path = row[STEPS_AT];
-                // Not kept that long, or from a build that did not keep it
+        .map(({ from, through, times, moved, why, top, paths = [], unlisted }) => {
+            const hasOwn = why?.length > 0;
+            const itemOf = (hrid, level, oldPrice, newPrice, path) => {
+                // Not kept that long, or from a build that did not keep it. The two prices leave out our own changes
                 if (!Array.isArray(path) || !Array.isArray(times)) {
-                    return { hrid, level, steps: [{ from, through, oldPrice, newPrice }] };
+                    return hasOwn ? null : { hrid, level, steps: [{ from, through, oldPrice, newPrice }] };
                 }
                 const steps = [];
                 const readAt = (index) => (index < 0 ? from : from + times[index] * 1000);
@@ -679,8 +701,13 @@ function pricesSince(byDay, firstDay) {
                     });
                 }
                 return { hrid, level, steps };
-            }),
-        }));
+            };
+            const items = [
+                ...top.map((row) => itemOf(row[0], row[1], row[3], row[4], row[STEPS_AT])),
+                ...paths.map(([hrid, level, path]) => itemOf(hrid, level, null, null, path)),
+            ].filter(Boolean);
+            return { from, through, whole: moved <= top.length && (hasOwn ? unlisted === 0 : !unlisted), items };
+        });
 }
 
 /**
