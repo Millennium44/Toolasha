@@ -58,23 +58,32 @@ export const hiddenSimMethods = {
         this._lateEntries ??= new Map();
         for (const fight of fights) {
             if (fight.kind !== 'combat') continue;
-            const id = `${fight.scope}|${fight.coord}`;
-            if (fight.newEntries > 0) {
+            const room = `${fight.scope}|${fight.coord}`;
+            const key = `${room}|${fight.entryCount}`;
+            // Several at once were fought while nobody looked, and nothing says in what gear
+            if (fight.newEntries === 1 && !fight.judged) {
                 const inputs = this._hiddenInputs(fight.subjectHrid, fight.roomLevel);
-                const held = this._lateEntries.get(id);
-                // Several at once were fought while nobody looked, and nothing says in what gear
-                if (fight.judged || fight.newEntries > 1) {
-                    this._lateEntries.delete(id);
-                } else if (held?.inputs === inputs && held.rulesKey === fight.rulesKey) {
-                    held.entries += 1;
-                    held.begun = false;
-                    held.entryCount = fight.entryCount;
-                } else {
-                    hold(this._lateEntries, id, { ...fight, inputs, entries: 1, won: 0 });
-                }
+                this._lateEntries.set(key, { ...fight, room, inputs, begun: false, won: 0 });
             }
-            const held = this._lateEntries.get(id);
+            const held = this._lateEntries.get(key);
             if (held && fight.newClear) held.won = 1;
+        }
+        while (this._lateEntries.size > MAX_HELD) {
+            const [oldest] = this._lateEntries.values();
+            this._dropLate((held) => held.room === oldest.room && held.inputs === oldest.inputs);
+        }
+    },
+
+    /**
+     * Give up on entries that wait for a sim: the record leaves them unjudged, and their fights are noted as such.
+     * The room log knows a fight by its room and what it was fought in, so entries that share both go together.
+     * @param {function(Object): boolean} [which] - Which of them; all by default
+     */
+    _dropLate(which = () => true) {
+        for (const [key, held] of [...(this._lateEntries ?? [])]) {
+            if (!which(held)) continue;
+            this._lateEntries.delete(key);
+            if (held.begun) labyrinthRoomLogs.settlePrediction(held.room, held.inputs, null);
         }
     },
 
@@ -105,15 +114,21 @@ export const hiddenSimMethods = {
     async noteFightBegan() {
         const spot = this._pathSpot(0);
         const coord = spot && `${spot.x},${spot.y}`;
-        const held = this._lateEntries?.get(`${this._outcomesSeen?.[coord]?.scope}|${coord}`);
+        const seen = this._outcomesSeen?.[coord];
+        const held = this._lateEntries?.get(`${seen?.scope}|${coord}|${seen?.entryCount}`);
         if (!held || held.begun || !isOn()) return;
-        held.begun = true;
         const inputs = this._hiddenInputs(held.subjectHrid, held.roomLevel);
-        // An earlier try of the same room was fought in the gear before
-        if (held.inputs !== inputs) Object.assign(held, { inputs, entries: 1 });
+        Object.assign(held, { inputs, begun: true });
         const done = this.peekCombatClear(held.subjectHrid, held.roomLevel);
         if (done) await this._judgeLate(inputs, done.clearChance);
+        else if ((this._hiddenTries?.get(inputs) || 0) >= MAX_TRIES) this._giveUp(inputs);
         else this.runHiddenSims();
+    },
+
+    /** No sim of this will run any more */
+    _giveUp(inputs) {
+        hold(this._hiddenTries, inputs, MAX_TRIES);
+        this._dropLate((held) => held.begun && held.inputs === inputs);
     },
 
     /**
@@ -127,14 +142,18 @@ export const hiddenSimMethods = {
         const seen = this._outcomesSeen?.[room.slice(cut + 1)];
         if (seen?.scope !== room.slice(0, cut) || seen.entryCount !== entries) return null;
         if (typeof seen.judged !== 'boolean') return null;
-        return seen.judged || (this._lateEntries?.has(room) ? null : false);
+        return seen.judged || (this._lateEntries?.has(`${room}|${entries}`) ? null : false);
     },
 
-    /** Drop the waiting entries and any pending retry; a sim under way finishes into the cache and judges nothing */
-    dropHiddenSims() {
+    /**
+     * Drop the waiting entries and any pending retry; a sim under way finishes into the cache and judges nothing.
+     * @param {{left?: boolean}} [options] - `left` when the character has: the recorded fights are no longer theirs
+     */
+    dropHiddenSims({ left = false } = {}) {
         clearTimeout(this._hiddenTimer);
         this._hiddenTimer = null;
-        this._lateEntries?.clear();
+        if (left) this._lateEntries?.clear();
+        else this._dropLate();
         this._hiddenTries?.clear();
     },
 
@@ -193,7 +212,7 @@ export const hiddenSimMethods = {
                 if (result?.cancelled) {
                     if (this._simStops !== stops) {
                         // The player pressed Stop: not started again for this room
-                        hold(this._hiddenTries, room.inputs, MAX_TRIES);
+                        this._giveUp(room.inputs);
                         return;
                     }
                     // Another simulator starting ends every sim under way: no word on this one, and no try used
@@ -203,6 +222,7 @@ export const hiddenSimMethods = {
                 }
                 if (!result || result.failed) {
                     if (tries < MAX_TRIES) return again();
+                    this._giveUp(room.inputs);
                     continue;
                 }
                 hold(this._hiddenTries, room.inputs, MAX_TRIES);
@@ -223,15 +243,22 @@ export const hiddenSimMethods = {
      */
     async _judgeLate(inputs, predicted) {
         let totals = this._outcomes;
-        for (const [id, held] of [...(this._lateEntries ?? [])]) {
+        const rooms = new Map();
+        for (const [key, held] of [...(this._lateEntries ?? [])]) {
             // Not begun: the game may still put other gear on for it
             if (held.inputs !== inputs || !held.begun) continue;
-            this._lateEntries.delete(id);
-            const judged = judgeLateEntries(totals, this._outcomesSeen, held, predicted, simBuild());
-            if (!judged) continue;
-            totals = judged.totals;
-            this._outcomesSeen = judged.seen;
-            labyrinthRoomLogs.settlePrediction(id, inputs, predicted);
+            this._lateEntries.delete(key);
+            rooms.set(held.room, [...(rooms.get(held.room) ?? []), held]);
+        }
+        for (const [room, tries] of rooms) {
+            const won = tries.some((held) => held.won) ? 1 : 0;
+            const late = { ...tries[tries.length - 1], entries: tries.length, won };
+            const judged = judgeLateEntries(totals, this._outcomesSeen, late, predicted, simBuild());
+            if (judged) {
+                totals = judged.totals;
+                this._outcomesSeen = judged.seen;
+            }
+            labyrinthRoomLogs.settlePrediction(room, inputs, judged ? predicted : null);
         }
         if (totals === this._outcomes) return;
         this._outcomes = stampOutcomeUpdates(this._outcomes, totals);

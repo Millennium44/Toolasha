@@ -862,29 +862,35 @@ export function noteAttempt(attempt) {
 
 /**
  * Write in the odds of fights whose sim was still running when they were filed, and that the outcome record judged
- * them by those. Odds a fight already has stay.
+ * them by those; or that it never will. Odds a fight already has stay, and so does the note that it was judged.
  * @param {string[]} ids - What `noteAttempt` returned
- * @param {number} predicted - The clear chance, from a sim of what they were fought with
+ * @param {number|null} predicted - The clear chance, from a sim of what they were fought with; null when none came
  */
 export function settlePredictions(ids, predicted) {
-    if (!(predicted >= 0 && predicted <= 1)) return;
+    if (predicted !== null && !(predicted >= 0 && predicted <= 1)) return;
     const wanted = new Set(ids);
     if (!attempts.some((one) => wanted.has(one.recordId))) return;
-    attempts = attempts.map((one) =>
-        wanted.has(one.recordId) ? { ...one, predicted: one.predicted ?? predicted, recordJudged: true } : one
-    );
+    const settle = (one) =>
+        predicted === null
+            ? { ...one, recordJudged: one.recordJudged ?? false }
+            : { ...one, predicted: one.predicted ?? predicted, recordJudged: true };
+    attempts = attempts.map((one) => (wanted.has(one.recordId) ? settle(one) : one));
     persist();
 }
 
 /**
- * Write in odds worked out after the fights, onto those that still have none of either kind.
+ * Write in odds worked out after the fights, onto those that still have none of either kind. Such a fight was picked
+ * because the outcome record had surely not judged it, which is noted with them: what the record judges in that room
+ * from then on would leave it unsure again.
  * @param {Array<{ids: string[], odds: {chance: number, trials: number, by: string|null, at: number}}>} fills
  */
 export function fillLater(fills) {
     const odds = new Map(fills.flatMap((fill) => fill.ids.map((id) => [id, fill.odds])));
     const lacking = (one) => odds.has(one.recordId) && !one.predictedLater && !Number.isFinite(one.predicted);
     if (!attempts.some(lacking)) return;
-    attempts = attempts.map((one) => (lacking(one) ? { ...one, predictedLater: odds.get(one.recordId) } : one));
+    attempts = attempts.map((one) =>
+        lacking(one) ? { ...one, predictedLater: odds.get(one.recordId), recordJudged: one.recordJudged ?? false } : one
+    );
     persist();
 }
 

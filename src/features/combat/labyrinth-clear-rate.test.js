@@ -12587,8 +12587,8 @@ describe('rooms simmed while the map is hidden', () => {
                 ],
                 [
                     'the second try over too soon to be kept: its odds go to no other',
-                    'fight lose gear fight loseAtOnce file done wait done',
-                    [[null, undefined]],
+                    'fight lose gear fight loseAtOnce file done oldGearOdds wait done',
+                    [[0.75, true]],
                 ],
                 [
                     'odds known for both, each its own',
@@ -12603,6 +12603,18 @@ describe('rooms simmed while the map is hidden', () => {
                     'off fight gear good lose file',
                     [[null, false]],
                 ],
+                ['its sim stopped', 'fight lose file wait stop', [[null, false]]],
+                ['its sim stopped while it goes on', 'fight wait stop lose file', [[null, false]]],
+                ['its sim given up', `fight lose file failing ${'wait done '.repeat(3)}wait`, [[null, false]]],
+                [
+                    'a second try after that',
+                    `fight lose file failing ${'wait done '.repeat(3)}fight lose file`,
+                    [
+                        [null, false],
+                        [null, false],
+                    ],
+                ],
+                ['the setting switched off while it waits', 'fight lose file wait off done', [[null, false]]],
                 ['odds that came between the entry and the fight', 'off count good begin lose file', [[0.9, false]]],
                 ['odds gone between the entry and the fight', 'off good count gear begin lose file', [[null, true]]],
             ])('%s', async (_what, script, expected) => {

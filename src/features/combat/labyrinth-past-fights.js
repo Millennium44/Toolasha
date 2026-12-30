@@ -13,7 +13,7 @@ import { simBuild } from '../../utils/script-version.js';
 import { buildGameDataPayload } from '../combat-sim/combat-sim-adapter.js';
 import { runLabyrinthSimulation } from '../combat-sim/combat-sim-runner.js';
 import labFightRecorder from './labyrinth-fight-recorder.js';
-import { indexFights, isChance, laterOdds, recordAgrees, withLaterOdds } from './labyrinth-later-odds.js';
+import { indexFights, isChance, laterOdds, sureFights, withLaterOdds } from './labyrinth-later-odds.js';
 import { totalsUnderRules } from './labyrinth-outcome-log.js';
 import { replayBuildKey } from './labyrinth-replay-inputs.js';
 import { countingRules } from './labyrinth-rules.js';
@@ -76,8 +76,12 @@ export const pastFightMethods = {
      */
     pastFights() {
         const groups = this._pastFightGroups();
+        const now = this.labyrinthRules();
+        const current = totalsUnderRules(this._outcomes, countingRules(now));
         let left = 0;
-        for (const room of this._fightIndex(this.labyrinthRules()).values()) left += room.lacking - room.later.length;
+        for (const [key, room] of this._fightIndex(now)) {
+            left += room.lacking - sureFights(room, current[key]).later.length;
+        }
         const open = groups.reduce((sum, group) => sum + group.fights.length, 0);
         return { open, sims: groups.length, leftOut: left - open, run: this._pastRun ?? null };
     },
@@ -88,8 +92,8 @@ export const pastFightMethods = {
         const current = totalsUnderRules(this._outcomes, countingRules(now));
         const groups = new Map();
         for (const [key, room] of this._fightIndex(now)) {
-            if (!room.open.length || !recordAgrees(room, current[key])) continue;
-            for (const fight of room.open) {
+            if (!room.open.length) continue;
+            for (const fight of sureFights(room, current[key]).open) {
                 const { monsterHrid, roomLevel, replayInputs: inputs } = fight;
                 const id = `${key}|${buildKeyOf(inputs)}`;
                 if (!groups.has(id)) groups.set(id, { inputs, monsterHrid, roomLevel, fights: [] });

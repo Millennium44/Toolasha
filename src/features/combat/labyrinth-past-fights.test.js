@@ -164,6 +164,19 @@ describe('odds worked out later, after two copies meet', () => {
             {},
             none,
         ],
+        ...[4, 5].map((judged) => [
+            `one fight says nothing, and the record judged ${judged - 4 ? 'it' : 'others'}: it alone is left out`,
+            filled(0.9, 1).map((one) => (one.recordId === 'f4' ? { ...one, recordJudged: undefined } : one)),
+            [],
+            {
+                record: {
+                    fullKitJudged: judged,
+                    fullKitJudgedClears: judged - 2,
+                    fullKitExpected: judged / 2,
+                },
+            },
+            { later: 5, judged: judged + 5, expected: judged / 2 + 4.5 },
+        ]),
         [
             'fights from before that was noted, where the record judged none',
             filled(0.9, 1)
@@ -350,6 +363,25 @@ describe('simming past fights', () => {
             expect(await run()).toBe('done');
             expect(filledIds()).toHaveLength(6);
         }
+    });
+
+    test.each([
+        ['a new fight judged as it was entered', { predicted: 0.3, recordJudged: true }, 1, 7],
+        ['a new one that says nothing, beside a judged one', { predicted: null, recordJudged: undefined }, 1, 7],
+    ])('older fights given odds keep them after %s', async (_name, over, judged, total) => {
+        const older = pool((n) => ({ recordJudged: undefined, replayInputs: build(n < 7 ? 100 : 101) })).slice(4);
+        const holds = (attempts, extra) => {
+            const one = bucket({ attempts, clears: attempts, fullKitVariance: 0, ...extra });
+            host._outcomes = { [KEY]: { ...one, byRules: { [ruleKey]: one } } };
+        };
+        holds(6, { fullKitJudged: 0, fullKitJudgedClears: 0, fullKitExpected: 0 });
+        await load(older);
+        expect(await run()).toBe('done');
+
+        await load([...recorder.recordedAttempts(), fight(10, over)]);
+        holds(8, { fullKitJudged: judged, fullKitJudgedClears: judged, fullKitExpected: 0.3 });
+        const held = judgedThen(host.withLaterOdds({ [KEY]: host._outcomes[KEY] }, now)[KEY]);
+        expect([held.judged, +held.expected.toFixed(6)]).toEqual([total, 5.7]);
     });
 
     test('it gives up after five Stops in a row, and waits while the lab sims for the player', async () => {

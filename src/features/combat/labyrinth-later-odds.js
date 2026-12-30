@@ -77,23 +77,30 @@ export function indexFights(fights, now, clearedAt = 0) {
 }
 
 /**
- * Whether the record surely judged none of a room's fights without odds.
+ * A room's fights that the record surely did not judge, so that odds of theirs count them once.
  *
  * The record and the recorded fights do not always agree: gear put on or a level gained between entering and the
  * first blow left some fights judged in the one and without odds in the other, and a sim done in that time the other
- * way round. Counts cannot tell those apart, since one of each cancels out, so every fight has to say for itself that
- * its entry was not judged. Fights from before that was noted say nothing, and are sure only in a room where the record
- * judged none at all.
+ * way round. Counts cannot tell those apart, since one of each cancels out, so each fight has to say for itself that
+ * its entry was not judged (`recordJudged` false). Fights from before that was noted say nothing. They are sure while
+ * the record has judged none at all in their room, and are noted as such when they get their odds then; once it has
+ * judged one they are left out, each by itself, since any of them may be that one.
  *
- * @param {{lacking: number, unmatched: number}} room - From {@link indexFights}
+ * @param {{lacking: number, unmatched: number, later: Array<Object>, open: Array<Object>}} room - From
+ *   {@link indexFights}
  * @param {Object|undefined} bucket - The room's record under the current rules, from its beginning
- * @returns {boolean}
+ * @returns {{later: Array<Object>, open: Array<Object>}}
  */
-export function recordAgrees(room, bucket) {
-    if (!bucket) return false;
+export function sureFights(room, bucket) {
+    const none = { later: [], open: [] };
+    if (!bucket) return none;
     const { judged } = judgedThen(bucket);
-    if (judged > 0 && room.unmatched > 0) return false;
-    return (Number(bucket.attempts) || 0) - judged >= room.lacking;
+    const noted = judged > 0;
+    const sure = noted ? room.lacking - room.unmatched : room.lacking;
+    // The record holds fewer unjudged attempts than there are such fights: it has not counted them all
+    if ((Number(bucket.attempts) || 0) - judged < sure) return none;
+    const pick = (fights) => (noted ? fights.filter((fight) => fight.recordJudged === false) : fights);
+    return { later: pick(room.later), open: pick(room.open) };
 }
 
 /**
@@ -110,8 +117,9 @@ export function withLaterOdds(totals, rooms, { whole = totals, since = 0 } = {})
     const out = { ...totals };
     for (const [key, room] of rooms) {
         const bucket = totals?.[key];
-        if (!bucket || !room.later.length || !recordAgrees(room, whole?.[key])) continue;
-        const fights = since > 0 ? room.later.filter((fight) => Number(fight.battleStartedAt) > since) : room.later;
+        if (!bucket || !room.later.length) continue;
+        const { later } = sureFights(room, whole?.[key]);
+        const fights = since > 0 ? later.filter((fight) => Number(fight.battleStartedAt) > since) : later;
         const won = fights.filter((fight) => fight.cleared).length;
         const held = judgedThen(bucket);
         const spare = (Number(bucket.attempts) || 0) - held.judged;

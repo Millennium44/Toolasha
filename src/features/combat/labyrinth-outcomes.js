@@ -459,7 +459,7 @@ export const outcomeMethods = {
         this._outcomesClearedAt = 0;
         this._baselineClearedAt = 0;
         this._outcomesLoaded = false;
-        this.dropHiddenSims?.();
+        this.dropHiddenSims?.({ left: true });
         // Another character's run of past sims: it ends by itself, and is not this one's to show
         this._pastRun = null;
         // The record's own generation covers what it holds; this one covers the

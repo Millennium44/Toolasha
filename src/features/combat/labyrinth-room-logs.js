@@ -1458,10 +1458,11 @@ class LabyrinthRoomLogs {
 
     /**
      * Odds for a room's fights whose sim finished after they began, or ended. The clear-rate half has judged them in
-     * its own record; here they go to the fights begun on what that sim ran on, and to no other.
+     * its own record; here they go to the fights begun on what that sim ran on, and to no other. Without odds they are
+     * noted as never judged there.
      * @param {string} room - `${run}|${floor}|${x},${y}`, as a session's own key begins
      * @param {string} inputs - What the sim ran on
-     * @param {number} predicted - The clear chance
+     * @param {number|null} predicted - The clear chance; null when no sim will judge them any more
      */
     settlePrediction(room, inputs, predicted) {
         const sessionKey = `${room}|combat`;
@@ -1479,11 +1480,12 @@ class LabyrinthRoomLogs {
         }
         const fight = this.fight;
         const going = fight?.session.sessionKey === sessionKey && fight.inputs === inputs;
+        const judged = predicted !== null;
         if (going && fight.recordJudged === null) {
-            fight.recordJudged = true;
-            fight.predicted ??= predicted;
+            fight.recordJudged = judged;
+            if (judged) fight.predicted ??= predicted;
         }
-        if (!going && !settled.length) return;
+        if (!judged || (!going && !settled.length)) return;
         const session = [this.activeSession, ...this.sessions].find((one) => one?.sessionKey === sessionKey);
         if (!session || Number.isFinite(session.predicted)) return;
         const forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
