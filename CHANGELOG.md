@@ -72,6 +72,10 @@ Zones like Fly let in one player, but the sim ran your whole party there. It now
 
 The Combat Score and Abilities & Triggers cards no longer jump to a corner when you switch profile tabs. The score sits on the left and the abilities under the profile, and "Profile panel: Card placement" can put one on each side or both on the left. A long card scrolls instead of running off the screen.
 
+### Back button in the marketplace
+
+A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
