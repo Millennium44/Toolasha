@@ -458,6 +458,7 @@ export const outcomeMethods = {
         this._outcomesClearedAt = 0;
         this._baselineClearedAt = 0;
         this._outcomesLoaded = false;
+        this.dropHiddenSims?.();
         // The record's own generation covers what it holds; this one covers the
         // singleton's copy of it. A fold that started before the switch resumes
         // holding the departing character's rooms and, without this, adds them
@@ -579,6 +580,7 @@ export const outcomeMethods = {
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
         this._outcomesSeen = folded.seen;
+        this.noteLateEntries?.(folded.fights);
 
         if (!folded.changed && !folded.seenChanged) return;
         await this.saveOutcomes();
@@ -797,6 +799,7 @@ export const outcomeMethods = {
 
     /** Throw the fight record away and start counting again */
     async resetOutcomes() {
+        this.dropHiddenSims?.();
         this._outcomes = {};
         // `_outcomesSeen` stays: it is what stops the next update counting this floor's earlier entries again
         this._baseline = null;
@@ -819,6 +822,8 @@ export const outcomeMethods = {
      */
     async markOutcomeBaseline() {
         await this.loadOutcomes();
+        // An entry from before the mark judged after it would leave the period with more judged than fought
+        this.dropHiddenSims?.();
         this._baseline = { at: Date.now(), totals: structuredClone(this._outcomes) };
         await this.saveOutcomes();
         return this._baseline;

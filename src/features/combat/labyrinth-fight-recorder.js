@@ -731,15 +731,16 @@ function persist() {
  *   fight was recorded (0..1), or absent when no sim had run for the room
  * @param {Object} [attempt.rules] - `rulesStamp()` taken as the fight opened. Absent on a fight recorded before
  *   stamps existed, or while no game data was loaded; its time then says which rules it was under
+ * @returns {string|null} The fight's own id, or null when it was not kept
  */
 export function noteAttempt(attempt) {
-    if (!attempt || !attempt.monsterHrid) return;
+    if (!attempt || !attempt.monsterHrid) return null;
 
     const seconds = Number(attempt.seconds) || 0;
     const monsterMaxHp = Number(attempt.monsterMaxHp) || 0;
     const playerMaxHp = Number(attempt.playerMaxHp) || 0;
-    if (seconds < MIN_FIGHT_SECONDS || monsterMaxHp <= 0 || playerMaxHp <= 0) return;
-    if (attempt.outcome === 'unknown') return;
+    if (seconds < MIN_FIGHT_SECONDS || monsterMaxHp <= 0 || playerMaxHp <= 0) return null;
+    if (attempt.outcome === 'unknown') return null;
 
     const grossDealt = Number(attempt.monsterDamage);
     const grossTaken = Number(attempt.playerDamageTaken);
@@ -764,8 +765,9 @@ export function noteAttempt(attempt) {
         return Number.isFinite(n) ? n : null;
     };
 
+    const recordId = newRecordId();
     attempts.push({
-        recordId: newRecordId(),
+        recordId,
         monsterHrid: String(attempt.monsterHrid),
         monsterName: attempt.monsterName ? String(attempt.monsterName) : null,
         roomLevel: Math.max(0, Math.floor(Number(attempt.roomLevel) || 0)),
@@ -831,6 +833,21 @@ export function noteAttempt(attempt) {
     });
 
     if (attempts.length > MAX_ATTEMPTS) attempts = attempts.slice(attempts.length - MAX_ATTEMPTS);
+    persist();
+    return recordId;
+}
+
+/**
+ * Write in the odds of fights whose sim was still running when they were filed. Only onto fights that have none.
+ * @param {string[]} ids - What `noteAttempt` returned
+ * @param {number} predicted - The clear chance, from a sim of what they were fought with
+ */
+export function settlePredictions(ids, predicted) {
+    if (!(predicted >= 0 && predicted <= 1)) return;
+    const wanted = new Set(ids);
+    const lacking = (one) => wanted.has(one.recordId) && (one.predicted === null || one.predicted === undefined);
+    if (!attempts.some(lacking)) return;
+    attempts = attempts.map((one) => (lacking(one) ? { ...one, predicted } : one));
     persist();
 }
 
@@ -1083,6 +1100,7 @@ export default {
     load,
     forget,
     noteAttempt,
+    settlePredictions,
     recordedAttempts,
     recordingStatus,
     clearRecording,

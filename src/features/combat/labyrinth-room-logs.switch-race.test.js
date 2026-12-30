@@ -112,6 +112,7 @@ vi.mock('./labyrinth-fight-recorder.js', () => ({
         },
         forget: () => {},
         noteAttempt: () => {},
+        settlePredictions: () => {},
         recordedAttempts: () => [],
         recordingStatus: () => ({ recording: false }),
         downloadRecording: () => false,

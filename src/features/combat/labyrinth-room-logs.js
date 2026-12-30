@@ -319,6 +319,8 @@ class LabyrinthRoomLogs {
         );
         this.activeSession = null;
         this.labContext = null; // { runKey, roomKey, room }
+        /** Session key -> ids of its filed fights that had no odds, for `settlePrediction` */
+        this.withoutOdds = new Map();
         this.roomData = null;
         this.progressHandler = null;
         this.labyrinthHandler = null;
@@ -711,6 +713,7 @@ class LabyrinthRoomLogs {
         // reads the arriving character's log rather than persisting this one's
         // under their key.
         this.sessions = [];
+        this.withoutOdds.clear();
         this.record.reset();
         labFightRecorder.forget();
         this.activeSession = null;
@@ -1407,6 +1410,28 @@ class LabyrinthRoomLogs {
         if (isNewFight) this.renderIfOpen();
     }
 
+    /**
+     * Odds for a room's latest fights whose sim finished after they began, or ended. The clear-rate half has checked
+     * that it ran on what they were fought with, and judged them in its own record.
+     * @param {string} room - `${run}|${floor}|${x},${y}`, as a session's own key begins
+     * @param {number} predicted - The clear chance
+     * @param {number} entries - How many of the room's latest entries it speaks for
+     */
+    settlePrediction(room, predicted, entries) {
+        const sessionKey = `${room}|combat`;
+        // The latest entry's fight takes the session's odds when it is filed
+        const filed = entries - (this.fight?.session.sessionKey === sessionKey ? 1 : 0);
+        const ids = this.withoutOdds.get(sessionKey) || [];
+        if (filed > 0) labFightRecorder.settlePredictions(ids.slice(-filed), predicted);
+        this.withoutOdds.delete(sessionKey);
+        const session = [this.activeSession, ...this.sessions].find((one) => one?.sessionKey === sessionKey);
+        if (!session || Number.isFinite(session.predicted)) return;
+        session.forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
+        session.predicted = predicted;
+        this.persist();
+        this.renderIfOpen();
+    }
+
     /** The game rules now loaded, for stamping a fight and for reading the recorded ones */
     rulesNow() {
         return labyrinthRulesNow(dataManager.getInitClientData?.());
@@ -1579,7 +1604,7 @@ class LabyrinthRoomLogs {
         // outcome; the recorder keeps the damage exchange that says whether a loss
         // was a timeout or a death, tagged with the gear it was fought in so a
         // gear change starts a fresh pool.
-        labFightRecorder.noteAttempt({
+        const recordId = labFightRecorder.noteAttempt({
             monsterHrid: fight.monsterHrid,
             monsterName: this.prettyMonsterName(fight.monsterHrid),
             roomLevel: session.roomLevel,
@@ -1622,6 +1647,9 @@ class LabyrinthRoomLogs {
             // later from a newer engine's cache.
             predicted: session.predicted ?? null,
         });
+        if (recordId && !Number.isFinite(session.predicted)) {
+            this.withoutOdds.set(session.sessionKey, [...(this.withoutOdds.get(session.sessionKey) || []), recordId]);
+        }
 
         this.persist();
         this.renderIfOpen({ fightRecord: true });
@@ -4101,7 +4129,8 @@ class LabyrinthRoomLogs {
             note.title =
                 "A fight is judged by the chance the sim gave it at the time, never by today's. These had none: the " +
                 "room's tile had not been calculated by then, or only by an older sim model. A monster room is usually " +
-                'only calculated while the Labyrinth map is on screen.';
+                'only calculated while the Labyrinth map is on screen, unless "Calculate rooms while the map is hidden" ' +
+                'is on in the settings.';
             card.appendChild(note);
         }
 

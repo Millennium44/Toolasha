@@ -114,6 +114,7 @@ import {
     entrySupplyCounts,
     labCapacity,
 } from './labyrinth-supplies.js';
+import { hiddenSimMethods } from './labyrinth-hidden-sims.js';
 import { outcomeMethods } from './labyrinth-outcomes.js';
 import { leftOutTotal } from './labyrinth-rules.js';
 import {
@@ -423,6 +424,11 @@ class LabyrinthClearRate {
                 this.settleStepHold();
             }),
             config.onSettingChange('labyrinthAutoPath', () => this.settleStepHold()),
+            config.onSettingChange('labyrinthSimHiddenRooms', (value) => {
+                this.watchFightBegins();
+                if (value) this.scheduleAutoTileCalc();
+                else this.dropHiddenSims();
+            }),
             // Editable from the Settings page too: dots follow the setting, no replan
             config.onSettingChange('labyrinthBeaconDots', () => {
                 this.syncBeaconDots();
@@ -650,6 +656,7 @@ class LabyrinthClearRate {
         for (const event of BUFF_INPUT_EVENTS) dataManager.on(event, this._buffInputsHandler);
         // A loadout room borrows worn items, and the equipment-buffs message can land before the items one
         this._wornSignature = this._wornGearSignature();
+        this.watchFightBegins();
         this._wornGearHandler = (data) => this._onWornItemsMaybeChanged(data);
         dataManager.on('items_updated', this._wornGearHandler);
         // A level reached by skilling arrives only on `action_completed` (it
@@ -931,6 +938,7 @@ class LabyrinthClearRate {
 
             if (this._buffInputsHandler) {
                 for (const event of BUFF_INPUT_EVENTS) dataManager.off(event, this._buffInputsHandler);
+                this.watchFightBegins(false);
                 dataManager.off('items_updated', this._wornGearHandler);
                 this._wornGearHandler = null;
                 this._buffInputsHandler = null;
@@ -1056,6 +1064,7 @@ class LabyrinthClearRate {
             this.endSimEpoch();
             this.simQueue = [];
             this.simRunning = false;
+            this._hiddenRunning = false;
             // Left true, its own re-entrancy guard refuses every later press of
             // the Calculate button — the button silently does nothing until a
             // page reload.
@@ -1098,8 +1107,18 @@ class LabyrinthClearRate {
      * @returns {Object|null} roomData entry, or null when not in a run
      */
     currentRoom() {
-        const rows = this.roomData;
-        if (!Array.isArray(rows)) return null;
+        return this._pathRoom(0);
+    }
+
+    /** The room at one place of the queued route; see `currentRoom` */
+    _pathRoom(place) {
+        const spot = this._pathSpot(place);
+        return (spot && this.roomData?.[spot.y]?.[spot.x]) || null;
+    }
+
+    /** The square at one place of the queued route: { x, y }, or null */
+    _pathSpot(place) {
+        if (!Array.isArray(this.roomData)) return null;
         let path = this._pathData;
         if (typeof path === 'string' && path) {
             try {
@@ -1108,12 +1127,19 @@ class LabyrinthClearRate {
                 return null;
             }
         }
-        if (!Array.isArray(path) || !path.length) return null;
+        if (!Array.isArray(path) || path.length <= place) return null;
         // pathData is the queued route, not the trail behind you: [0] is the
         // room being run and the rest are what you lined up after it
-        const head = path[0];
-        if (!head || !Number.isInteger(head.x) || !Number.isInteger(head.y)) return null;
-        return rows[head.y]?.[head.x] || null;
+        const head = path[place];
+        return head && Number.isInteger(head.x) && Number.isInteger(head.y) ? head : null;
+    }
+
+    /**
+     * The room queued after the one being run.
+     * @returns {Object|null} roomData entry, or null when nothing is queued
+     */
+    queuedRoom() {
+        return this._pathRoom(1);
     }
 
     /**
@@ -6008,6 +6034,8 @@ class LabyrinthClearRate {
         if (!cols || cells.length !== flatRooms.length) {
             if (!auto) this.setTileStatus('Grid not found');
             settledIdle();
+            // The map is not on screen: its pass has nothing to draw on, and the odds are still worth having
+            if (auto) this.runHiddenSims();
             return;
         }
 
@@ -9544,7 +9572,7 @@ class LabyrinthClearRate {
 // Method groups that live in their own modules, mixed onto the prototype here.
 // Order is immaterial — no name is defined twice — and this runs before the
 // singleton below is constructed, so every instance sees the full surface.
-Object.assign(LabyrinthClearRate.prototype, outcomeMethods, simCacheMethods, recommendationMethods);
+Object.assign(LabyrinthClearRate.prototype, outcomeMethods, simCacheMethods, recommendationMethods, hiddenSimMethods);
 
 const labyrinthClearRate = new LabyrinthClearRate();
 export default labyrinthClearRate;

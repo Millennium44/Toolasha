@@ -45,7 +45,8 @@ const settings = vi.hoisted(() => ({ map: new Map() }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: vi.fn(() => true),
+        // Everything on but the one that is off by default and simulates on its own
+        getSetting: vi.fn((key) => key !== 'labyrinthSimHiddenRooms'),
         setSetting: vi.fn(),
         // Records each watcher so a test can fire a setting change; returns its unsubscribe
         onSettingChange: vi.fn((key, cb) => {
@@ -8526,7 +8527,9 @@ describe('the live clear chance and the room-tile calculator start on their own 
         webSocketHook.on.mockClear();
         webSocketHook.off.mockClear();
         domObserver.onClass.mockClear();
-        configMock.getSetting.mockImplementation((key) => (key in toggles ? toggles[key] : true));
+        configMock.getSetting.mockImplementation((key) =>
+            key in toggles ? toggles[key] : key !== 'labyrinthSimHiddenRooms'
+        );
     });
 
     afterEach(() => {
@@ -8646,7 +8649,9 @@ describe('each half comes down when its own setting is switched off', () => {
         webSocketHook.off.mockClear();
         domObserver.onClass.mockClear();
         domObserver.onClass.mockImplementation(() => () => {});
-        configMock.getSetting.mockImplementation((key) => (key in toggles ? toggles[key] : true));
+        configMock.getSetting.mockImplementation((key) =>
+            key in toggles ? toggles[key] : key !== 'labyrinthSimHiddenRooms'
+        );
         labyrinthClearRate.initialize();
     });
 
@@ -12295,5 +12300,202 @@ describe('the outcome record across a game patch', () => {
         const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot();
         expect(summary.attempts).toBe(0);
         expect(leftOut.older).toBe(40);
+    });
+});
+
+const { default: webSocketMock } = await import('../../core/websocket.js');
+
+describe('rooms simmed while the map is hidden', () => {
+    const IMP = '/monsters/imp';
+    const KEY = `${IMP}@90`;
+    /** The state one scenario runs on */
+    let game;
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+    const update = async () => {
+        labyrinthClearRate.onLabyrinthUpdated({
+            labyrinth: {
+                startedAt: '2026-12-29T10:00:00Z',
+                isActive: true,
+                currentFloor: 2,
+                pathData: [{ x: game.at, y: 0 }],
+                roomData: [
+                    [
+                        game.won
+                            ? { isCleared: true, entryCount: 0 }
+                            : { monsterHrid: IMP, recommendedLevel: 90, entryCount: game.entries },
+                        { roomType: '/labyrinth_room_types/treasure' },
+                    ],
+                ],
+            },
+        });
+        await settle();
+    };
+    const steps = {
+        enter: async () => {
+            await steps.count();
+            await steps.battle();
+        },
+        // The server counts the entry, puts the room's gear on, and starts the fight about three seconds later
+        count: () => {
+            game.entries += 1;
+            return update();
+        },
+        battle: () => labyrinthClearRate.noteFightBegan(),
+        oldGearOdds: () => (game.result = { clearChance: 0.5 }),
+        swap: () => {
+            game.build = 'other';
+            game.result = { clearChance: 0.75 };
+            worn.map = new Map([['/item_locations/head', { itemHrid: '/items/x' }]]);
+            labyrinthClearRate._onWornItemsMaybeChanged({
+                endCharacterItems: [{ itemLocationHrid: '/item_locations/head' }],
+            });
+        },
+        win: () => {
+            game.won = true;
+            game.at = 1;
+            return update();
+        },
+        // The auto pass's own delay, and one retry
+        wait: () => vi.advanceTimersByTimeAsync(3500),
+        done: async () => {
+            game.release?.();
+            await settle();
+        },
+        gear: () => (game.build = 'other'),
+        off: () => {
+            game.on = false;
+            for (const { key, cb } of [...settingWatchers]) if (key === 'labyrinthSimHiddenRooms') cb(false);
+        },
+        busy: () => (labyrinthClearRate.recommendRunning = true),
+        idle: () => (labyrinthClearRate.recommendRunning = false),
+        mark: () => labyrinthClearRate.markOutcomeBaseline(),
+        reset: () => labyrinthClearRate.resetOutcomes(),
+        stopped: () => (game.result = { failed: true, cancelled: true }),
+        failing: () => (game.result = { failed: true }),
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        game = { on: true, entries: 0, won: false, at: 0, build: 'mine', release: null, result: { clearChance: 0.75 } };
+        db.map.clear();
+        labyrinthClearRate.forgetOutcomes();
+        labyrinthClearRate.roomData = null;
+        configMock.getSetting.mockImplementation((key) => key !== 'labyrinthSimHiddenRooms' || game.on);
+        dataManagerMock.getInitClientData.mockReturnValue(afterPatchData());
+        vi.spyOn(labyrinthClearRate, '_snapshotContentFingerprint').mockImplementation(() => game.build);
+        const odds = new Map();
+        const now = () => labyrinthClearRate._hiddenInputs(IMP, 90);
+        for (const reader of ['peekCombatClear', 'getCachedCombatResult']) {
+            vi.spyOn(labyrinthClearRate, reader).mockImplementation(() => odds.get(now()) ?? null);
+        }
+        vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async () => {
+            const inputs = now();
+            if (odds.has(inputs)) return odds.get(inputs);
+            await new Promise((resolve) => (game.release = resolve));
+            if (!game.result.failed && now() === inputs) odds.set(inputs, game.result);
+            return game.result;
+        });
+        labyrinthClearRate.watchHalfSettings();
+    });
+    afterEach(() => {
+        worn.map = new Map();
+        labyrinthClearRate._wornSignature = undefined;
+        labyrinthClearRate.endSimEpoch();
+        labyrinthClearRate._hiddenRunning = false;
+        labyrinthClearRate.recommendRunning = false;
+        labyrinthClearRate._settingUnsubs?.forEach((off) => off());
+        labyrinthClearRate._settingUnsubs = null;
+        labyrinthClearRate.forgetOutcomes();
+        labyrinthClearRate.roomData = null;
+        labyrinthClearRate._pathData = null;
+        labyrinthClearRate.currentFloor = 0;
+        clearTimeout(labyrinthClearRate.autoTileTimer);
+        labyrinthClearRate.autoTileTimer = null;
+        configMock.getSetting.mockImplementation((key) => key !== 'labyrinthSimHiddenRooms');
+        dataManagerMock.getInitClientData.mockReturnValue(null);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    test.each([
+        // [what, steps, sims, entries, clears, judged, judged clears]
+        ['done before the fight ends', 'enter wait done win', 1, 1, 1, 1, 1],
+        ['done after it was won and left', 'enter wait win done', 1, 1, 1, 1, 1],
+        ['won before the sim could start', 'busy enter win wait idle wait done', 1, 1, 1, 1, 1],
+        ['two tries on one sim', 'enter wait enter done', 1, 2, 0, 2, 0],
+        ['a later try is judged as it is counted', 'enter wait done enter win', 1, 2, 1, 2, 1],
+        ['gear changed while the sim ran on what the fight had', 'enter wait gear done win', 2, 1, 1, 1, 1],
+        ['a sim on other gear than the fight had', 'busy enter gear wait idle wait done win', 1, 1, 1, 0, 0],
+        ['gear put on for the room before its fight', 'count swap wait done battle win', 1, 1, 1, 1, 1],
+        ['and its sim still running as the fight begins', 'count swap wait battle done win', 1, 1, 1, 1, 1],
+        [
+            'odds of the gear worn before the swap',
+            'count oldGearOdds wait done swap wait done battle win',
+            2,
+            1,
+            1,
+            1,
+            1,
+        ],
+        ['a fight that was not seen to begin', 'count wait done win', 1, 1, 1, 0, 0],
+        ['a mark set in between', 'enter wait mark done win', 1, 1, 1, 0, 0],
+        ['a Reset in between', 'enter wait reset done', 1, 0, 0, 0, 0],
+        ['Stop pressed, and not begun again', 'enter stopped wait done wait win wait', 1, 1, 1, 0, 0],
+        ['a sim that cannot run is given up', 'enter failing wait done wait done wait done wait', 3, 1, 0, 0, 0],
+        ['switched off meanwhile', 'enter wait off done win', 1, 1, 1, 0, 0],
+        ['off', 'off enter wait win wait', 0, 1, 1, 0, 0],
+    ])('%s', async (_what, script, sims, attempts, clears, judged, judgedClears) => {
+        await update();
+        for (const step of script.split(' ')) await steps[step]();
+        const started = labyrinthClearRate.computeCombatClear.mock.calls.length;
+        expect(started).toBe(sims);
+        const bucket = labyrinthClearRate._outcomes[KEY] ?? {};
+        const read = (one) => [
+            one?.attempts ?? 0,
+            one?.clears ?? 0,
+            one?.fullKitJudged ?? 0,
+            one?.fullKitJudgedClears ?? 0,
+            one?.fullKitExpected ?? 0,
+        ];
+        const expected = [attempts, clears, judged, judgedClears, judged * 0.75];
+        expect(read(bucket)).toEqual(expected);
+        expect(read(Object.values(bucket.byRules ?? {})[0])).toEqual(expected);
+        // What a reload would read
+        const saved = db.map.get('settings:labyrinthFightOutcomes_me');
+        expect(read(saved.totals[KEY])).toEqual(expected);
+    });
+
+    test.each([
+        ['no loadout', 0, false, IMP],
+        ['a loadout with a saved copy', 7, true, IMP],
+        ['a loadout with none, which goes on only as the room is entered', 7, false, undefined],
+    ])('the queued room is simmed ahead, or not, with %s', (_what, loadout, saved, want) => {
+        const room = { monsterHrid: IMP, recommendedLevel: 90 };
+        labyrinthClearRate.roomData = [[{ isCleared: true }, room]];
+        labyrinthClearRate._pathData = [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+        ];
+        vi.spyOn(labyrinthClearRate, 'getLabyrinthLoadoutId').mockReturnValue(loadout);
+        vi.spyOn(labyrinthClearRate, '_fallbackWornPart').mockReturnValue(loadout && saved ? '' : ':worn=x');
+        expect(labyrinthClearRate._nextHiddenRoom()?.monsterHrid).toBe(want);
+    });
+
+    test('a battle message is what tells it that the fight began, heard only while the setting is on', () => {
+        vi.spyOn(labyrinthClearRate, 'inLabyrinthFight').mockReturnValue(true);
+        const began = vi.spyOn(labyrinthClearRate, 'noteFightBegan').mockResolvedValue();
+        webSocketMock.on.mockClear();
+        webSocketMock.off.mockClear();
+        const flip = (on) => {
+            game.on = on;
+            for (const { key, cb } of [...settingWatchers]) if (key === 'labyrinthSimHiddenRooms') cb(on);
+        };
+        flip(true);
+        const [[type, handler]] = webSocketMock.on.mock.calls;
+        expect(type).toBe('new_battle');
+        handler({});
+        expect(began).toHaveBeenCalledTimes(1);
+        flip(false);
+        expect(webSocketMock.off).toHaveBeenCalledWith('new_battle', handler);
     });
 });

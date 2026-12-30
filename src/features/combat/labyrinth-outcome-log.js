@@ -258,7 +258,8 @@ export function rotateCohortForFingerprint(bucket, version = FINGERPRINT_VERSION
  * @param {Function} [options.predictedFor] - (subjectHrid, roomLevel, kind) => rate or null
  * @param {Object|null} [options.rules] - `countingRules()`, or null while the game's rules cannot be told
  * @param {string|null} [options.simVersion] - `simBuild()`, stamped beside the prediction as `predictedBy`
- * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean}} New state
+ * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean, fights: Array<Object>}} New state.
+ *   `fights` is what was counted, one entry per room
  */
 export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
     const { scope = '', predictedFor, shroudOnly = false, rules = null, simVersion = null } = options;
@@ -267,6 +268,7 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
     // a floor drops the previous floor's squares instead of accumulating a map
     // of every room of the whole run
     const nextSeen = {};
+    const fights = [];
     // What this grid adds happened since the last one was read, so it belongs to these rules only if that one was
     // read under them too: the entries of a run that spans a patch, read after it, may be from either side
     const sameRules = !!rules && Object.values(seen || {})[0]?.rules === rules.sighting;
@@ -355,11 +357,76 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
                 { subjectHrid, kind, roomLevel },
                 { newEntries, newClear, predicted, entryJudged, simVersion }
             );
-        nextTotals[key] = countUnderRules(nextTotals[key], count, countedEntry ? rules.keyFor(subjectHrid) : null);
+        const rulesKey = countedEntry ? rules.keyFor(subjectHrid) : null;
+        nextTotals[key] = countUnderRules(nextTotals[key], count, rulesKey);
+        fights.push({
+            scope,
+            coord: room.coord,
+            key,
+            subjectHrid,
+            kind,
+            roomLevel,
+            entryCount: next.entryCount,
+            newEntries,
+            newClear,
+            judged: next.judged === true,
+            rulesKey,
+        });
         changed = true;
     }
 
-    return { totals: nextTotals, seen: nextSeen, changed, seenChanged };
+    return { totals: nextTotals, seen: nextSeen, changed, seenChanged, fights };
+}
+
+/**
+ * Judge entries already counted, by a prediction whose sim finished after they were.
+ *
+ * All or nothing: when the record no longer holds that many unjudged entries (a Reset, a copy taken in from another
+ * device), none of it is judged, since a fight left out is mild and one judged twice is not.
+ *
+ * @param {Object} totals - The record
+ * @param {Object} seen - The last sighting of each square
+ * @param {{key: string, scope: string, coord: string, subjectHrid: string, entryCount: number, entries: number,
+ *   won: number, rulesKey: string|null}} late - The entries, and whether the last of them has already cleared
+ * @param {number} predicted - The chance they were fought at
+ * @param {string|null} simVersion - `simBuild()`
+ * @returns {{totals: Object, seen: Object}|null} New state, or null when nothing could be judged
+ */
+export function judgeLateEntries(totals, seen, late, predicted, simVersion) {
+    const { key, entries, won, rulesKey } = late;
+    const p = rateOrNaN(predicted);
+    const fits = (held) => {
+        if (!held) return false;
+        const { judged, clears } = judgedThen(held);
+        return (Number(held.attempts) || 0) - judged >= entries && (Number(held.clears) || 0) - clears >= won;
+    };
+    const held = totals?.[key];
+    if (!Number.isFinite(p) || !fits(held) || (rulesKey && !fits(held.byRules?.[rulesKey]))) return null;
+
+    const judge = (one) => {
+        const bucket = rotateCohortForFingerprint(one);
+        const next = {
+            ...bucket,
+            predicted: p,
+            fullKitJudged: (Number(bucket.fullKitJudged) || 0) + entries,
+            fullKitJudgedClears: (Number(bucket.fullKitJudgedClears) || 0) + won,
+            fullKitExpected: (Number(bucket.fullKitExpected) || 0) + p * entries,
+            fullKitVariance: (Number(bucket.fullKitVariance) || 0) + p * (1 - p) * entries,
+        };
+        if (simVersion) next.predictedBy = simVersion;
+        else delete next.predictedBy;
+        return next;
+    };
+    // The clear of the entry still being fought comes in a later update, and goes by this note
+    const square = seen?.[late.coord];
+    const same =
+        square?.scope === late.scope &&
+        square.subjectHrid === late.subjectHrid &&
+        square.entryCount === late.entryCount;
+    return {
+        totals: { ...totals, [key]: countUnderRules(held, judge, rulesKey) },
+        seen: same ? { ...seen, [late.coord]: { ...square, judged: true } } : seen,
+    };
 }
 
 /**

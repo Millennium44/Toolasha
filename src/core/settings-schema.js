@@ -3979,6 +3979,14 @@ export const settingsGroups = {
                 help: 'Automatically calculates clear chances for newly revealed labyrinth tiles without clicking Calc Tiles',
                 requires: 'labyrinthClearRate',
             },
+            labyrinthSimHiddenRooms: {
+                id: 'labyrinthSimHiddenRooms',
+                label: 'Labyrinth: Calculate rooms while the map is hidden',
+                type: 'checkbox',
+                default: false,
+                help: 'With another page open, auto-calc skips rooms. This calculates the monster room you are fighting and the next one queued, so the Accuracy tab can judge those fights. Costs one simulation per new room and setup, and changes nothing else',
+                requires: 'labyrinthAutoCalcTiles',
+            },
             labyrinthAutoPath: {
                 id: 'labyrinthAutoPath',
                 label: 'Labyrinth: Auto-path after a beacon',
