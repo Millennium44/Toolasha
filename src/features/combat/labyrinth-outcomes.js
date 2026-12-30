@@ -240,14 +240,18 @@ function notedWithBuckets(kept, chosen, other, seen) {
         };
         const note = { ...square };
 
+        // A judgement their note gives the shares alone is copied with that said, never as the bucket's too
+        const sharesOnly = !!theirs.bucketUnjudged && holds(sides[1]);
         if (square.judged !== true && theirs.judged === true) {
-            if (holds(sides[1])) {
+            if (holds(sides[1]) && !theirs.bucketUnjudged) {
                 note.judged = true;
-            } else if (square.judged === false && sharesFrom(sides[1]).length) {
+            } else if (sharesOnly || (square.judged === false && sharesFrom(sides[1]).length)) {
                 // For the share that holds the judgement; the bucket goes on as this copy had it
                 note.judged = true;
                 note.bucketUnjudged = true;
             }
+        } else if (note.judged === true && sharesOnly && !holds(sides[0])) {
+            note.bucketUnjudged = true;
         }
         if (note.bucketUnjudged && sides.some((side) => bucketJudged(side.note) === true && holds(side))) {
             delete note.bucketUnjudged;

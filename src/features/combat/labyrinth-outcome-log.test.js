@@ -1746,7 +1746,7 @@ describe('merging a copy that had not judged an entry yet', () => {
     const won = [1, 1, 1, 1];
 
     // [what, this device's copy, the incoming copy, the note kept, the bucket and its rules share after the clear]
-    test.each([
+    const cases = [
         ['judged here, the unjudged copy pulled', judged, unjudged, true, won, won],
         ['unjudged here, the judged copy pulled', unjudged, judged, true, won, won],
         // The phone's clear, its copy stamped before this device's judgement of the same entry
@@ -1778,7 +1778,9 @@ describe('merging a copy that had not judged an entry yet', () => {
         ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
         ['no note on the incoming copy, its bucket judged', unjudged, absent(judged), undefined],
         ['no note on this copy, the judged one kept', absent(unjudged), judged, true, won, won],
-    ])('%s', (_what, stored, incoming, note, main, share) => {
+    ];
+
+    test.each(cases)('%s', (_what, stored, incoming, note, main, share) => {
         const merged = mergeOutcomeDocuments(stored, incoming);
 
         expect(merged.seen['0,0']?.judged).toBe(note);
@@ -1787,6 +1789,12 @@ describe('merging a copy that had not judged an entry yet', () => {
         const after = cleared(merged, 10000).totals[MIMIC];
         expect(figures(after)).toEqual(main);
         expect(figures(after.byRules.r1)).toEqual(share);
+    });
+
+    test('a share-only judgement keeps its qualifier when merged again', () => {
+        const again = mergeOutcomeDocuments(mergeOutcomeDocuments(judged, heavier), heavier);
+
+        expect(figures(cleared(again, 10000).totals[MIMIC])).toEqual([2, 1, 1, 0]);
     });
 
     test('a late judgement leaves a fight unjudged when the clear it never saw was brought in', () => {
@@ -1817,6 +1825,40 @@ describe('merging a copy that had not judged an entry yet', () => {
     // The phone takes over mid-fight: it counts the entry itself, under no rules, and wins
     const phone = cleared(fold({ totals: {}, seen: {} }, { entryCount: 1 }, 5000), 6000);
     const pulled = () => mergeOutcomeDocuments(judged, phone);
+
+    // A copy merged back into the result changes nothing: neither the counts, nor a note on an entry both know
+    test.each([...cases, ['the phone took over mid-fight', judged, phone]])(
+        'merging again is stable: %s',
+        (_what, stored, incoming) => {
+            const merged = mergeOutcomeDocuments(stored, incoming);
+            const entry = (doc) => doc.seen['0,0'];
+            const notes = (square) => [
+                square?.judged === true,
+                !!square?.bucketUnjudged,
+                !!square?.isCleared,
+                !!square?.bucketCleared,
+            ];
+
+            for (const side of [stored, incoming]) {
+                const same = ['scope', 'subjectHrid', 'entryCount'].every(
+                    (field) => entry(side)?.[field] === entry(merged)?.[field]
+                );
+                for (const [a, b] of [
+                    [merged, side],
+                    [side, merged],
+                ]) {
+                    const again = mergeOutcomeDocuments(a, b);
+                    expect(again.totals).toEqual(merged.totals);
+                    // The seen-set of the second argument is taken whole: another try or run replaces the square
+                    if (!same && a === merged) continue;
+                    const expected = notes(entry(merged));
+                    // Judged is never withdrawn, so a copy that says so restores it on a square already cleared
+                    if (b === side && entry(merged)?.isCleared && entry(side)?.judged) expected[0] = true;
+                    expect(notes(entry(again))).toEqual(expected);
+                }
+            }
+        }
+    );
 
     test.each([
         ['reads the next floor with the page open', () => mergeOutcomeDocuments(pulled(), judged)],
