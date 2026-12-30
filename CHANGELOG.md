@@ -26,6 +26,10 @@ When some of an item is kept for queued actions or reservations, the Bulk Sell s
 
 A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
 
+### "Last: Buy | Sell" always matches the open item
+
+The line with your own last prices could keep showing the item you looked at before. It now follows the item on screen, or goes away until that item's prices arrive.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
