@@ -447,10 +447,13 @@ class EnhancingHistoryViewer {
         } else {
             const { level, baseLevel, valueN, value0, netN, net0 } = profit;
             const at = (saved) => (this.filters.savedPrices ? `, ${formatDateTime(new Date(saved.at))}` : '');
+            const sells = this.filters.savedPrices ? 'sold for' : 'sells for';
+            // Without a tax the two are one figure
+            const less = (value, net) => (net === undefined || net === value ? '' : `, ${coins(net)}${afterTax()}`);
             const part = (name, value, net, saved) =>
                 value === null
                     ? `${name}: no known price to sell it at${at(saved)}.`
-                    : `${name}: sells for ${coins(value)}${net === undefined ? '' : `, ${coins(net)}${afterTax()}`}${at(saved)}`;
+                    : `${name}: ${sells} ${coins(value)}${less(value, net)}${at(saved)}`;
             lines.push(part(`The +${level}`, valueN, netN, run.saved?.end));
             lines.push(part(`The +${baseLevel} it started from`, value0, net0, run.saved?.start));
         }
