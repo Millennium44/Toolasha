@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Refresh a list of order books with Next
+
+Another script on the page can now hand over a list of items, and you step through their order books with the Next button, one per press, ending with Done. Your own Refresh on My Listings keeps its place.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
