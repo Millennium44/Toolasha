@@ -1163,7 +1163,7 @@ class LabyrinthRoomLogs {
             // The odds of this fight, not of the room: a later try may be fought in other gear
             inputs: this.fightInputs(session),
             predicted: null,
-            recordJudged: this.recordJudged(session),
+            recordJudged: this.recordJudged(session, start.message),
             monsterMaxHp: start.monsterMaxHp,
             // Absolute health at the fight's start, so the recorder can measure
             // the damage each side dealt — you carry health between rooms, so
@@ -1269,6 +1269,7 @@ class LabyrinthRoomLogs {
         const attrState = newAttributionState();
         this.seedAttribution(attrState, data);
         this.openFight(session, {
+            message: data,
             battleId: data?.battleId,
             caughtStart: true,
             playerMaxHp: playerHealth.maxHp,
@@ -1432,13 +1433,18 @@ class LabyrinthRoomLogs {
     /**
      * Whether the outcome record judged the entry a fight now beginning belongs to; null when that is not known.
      * @param {Object} session
+     * @param {Object} [message] - The `new_battle` that began it; none for a fight joined while it goes on
      * @returns {boolean|null}
      */
-    recordJudged(session) {
-        const { runKey, roomKey, room } = this.labContext || {};
+    recordJudged(session, message = null) {
+        const { runKey, roomKey } = this.labContext || {};
         if (runKey !== session.runKey || roomKey !== session.roomKey) return null;
-        const entries = Math.floor(Number(room?.entryCount) || 0);
-        return this.simSource?.entryJudged?.(`${runKey}|${roomKey}`, entries) ?? null;
+        try {
+            return this.simSource?.fightBegan?.(message) ?? null;
+        } catch (error) {
+            console.error('[LabyrinthRoomLogs] Asking whether a fight was judged failed:', error);
+            return null;
+        }
     }
 
     /**

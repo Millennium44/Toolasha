@@ -8572,7 +8572,10 @@ describe('the live clear chance and the room-tile calculator start on their own 
         labyrinthClearRate.initialize();
 
         expect(registered()).toEqual(expect.arrayContaining(['labyrinth_updated', 'setting_updated']));
-        for (const event of LIVE_EVENTS) expect(registered()).not.toContain(event);
+        // The record hears of fights beginning by itself
+        const own = registered().filter((event) => LIVE_EVENTS.includes(event));
+        expect(own).toEqual(['new_battle']);
+        expect(labyrinthClearRate.newBattleHandler).toBeFalsy();
         expect(domObserver.onClass).toHaveBeenCalled();
         expect(labyrinthClearRate.isRunning()).toBe(true);
     });
@@ -8608,7 +8611,7 @@ describe('the live clear chance and the room-tile calculator start on their own 
         labyrinthClearRate.initialize();
         labyrinthClearRate.initialize();
         for (const event of LIVE_EVENTS) {
-            expect(registered().filter((e) => e === event)).toHaveLength(1);
+            expect(registered().filter((e) => e === event)).toHaveLength(event === 'new_battle' ? 2 : 1);
         }
         expect(registered().filter((e) => e === 'labyrinth_updated')).toHaveLength(1);
     });
@@ -8705,7 +8708,9 @@ describe('each half comes down when its own setting is switched off', () => {
         expect(labyrinthClearRate.isRunning()).toBe(false);
         labyrinthClearRate.initialize();
         expect(registered()).toContain('labyrinth_updated');
-        for (const event of LIVE_EVENTS) expect(registered().filter((e) => e === event)).toHaveLength(1);
+        for (const event of LIVE_EVENTS) {
+            expect(registered().filter((e) => e === event)).toHaveLength(event === 'new_battle' ? 2 : 1);
+        }
         expect(settingWatchers.filter((w) => w.key === 'labyrinthClearRate')).toHaveLength(1);
     });
 
@@ -12318,10 +12323,10 @@ describe('rooms simmed while the map is hidden', () => {
         const message = {
             labyrinth: {
                 startedAt: '2026-12-29T10:00:00Z',
-                isActive: true,
+                isActive: !game.ended,
                 currentFloor: 2,
-                pathData: [{ x: game.at, y: 0 }],
-                roomData: [
+                pathData: game.ended ? [] : [{ x: game.at, y: 0 }],
+                roomData: !game.ended && [
                     [
                         game.won
                             ? { isCleared: true, entryCount: 0 }
@@ -12331,6 +12336,7 @@ describe('rooms simmed while the map is hidden', () => {
                 ],
             },
         };
+        message.labyrinth.roomData ||= [];
         labyrinthClearRate.onLabyrinthUpdated(message);
         labyrinthRoomLogs.onLabyrinthUpdated(message);
         await settle();
@@ -12345,7 +12351,10 @@ describe('rooms simmed while the map is hidden', () => {
             game.entries += 1;
             return update();
         },
-        battle: () => labyrinthClearRate.noteFightBegan(),
+        battle: async (message = {}) => {
+            labyrinthClearRate.fightBegan(message);
+            await settle();
+        },
         oldGearOdds: () => (game.result = { clearChance: 0.5 }),
         swap: () => {
             game.build = 'other';
@@ -12358,6 +12367,14 @@ describe('rooms simmed while the map is hidden', () => {
         win: () => {
             game.won = true;
             game.at = 1;
+            return update();
+        },
+        leave: () => {
+            game.at = 1;
+            return update();
+        },
+        end: () => {
+            game.ended = true;
             return update();
         },
         // The auto pass's own delay, and one retry
@@ -12395,28 +12412,28 @@ describe('rooms simmed while the map is hidden', () => {
             await steps.begin();
         },
         begin: async () => {
-            const start = () =>
-                labyrinthRoomLogs.onNewBattle({
-                    players: [{ combatDetails: { maxHitpoints: 500, currentHitpoints: 500 } }],
-                    monsters: [{ combatDetails: { maxHitpoints: 900, currentHitpoints: 900 } }],
-                });
+            const message = {
+                players: [{ combatDetails: { maxHitpoints: 500, currentHitpoints: 500 } }],
+                monsters: [{ hrid: IMP, combatDetails: { maxHitpoints: 900, currentHitpoints: 900, combatLevel: 90 } }],
+            };
             // Two listeners of one message, in either order
-            if (!game.logFirst) await steps.battle();
-            start();
-            if (game.logFirst) await steps.battle();
+            if (!game.logFirst) await steps.battle(message);
+            labyrinthRoomLogs.onNewBattle(message);
+            if (game.logFirst) await steps.battle(message);
         },
-        lose: async (seconds = 10) => {
+        lose: async (seconds = 10, end = 0) => {
             const unit = (cHP, mHP) => ({ 0: { cHP, mHP, atkCounter: 1, dmgCounter: 1 } });
             for (let second = 1; second <= seconds; second++) {
                 await vi.advanceTimersByTimeAsync(1000);
                 labyrinthRoomLogs.onBattleUpdated({
-                    pMap: unit(second < seconds ? 400 : 0, 500),
+                    pMap: unit(second < seconds ? 400 : end, 500),
                     mMap: unit(700, 900),
                 });
             }
         },
         loseAtOnce: () => steps.lose(1),
         file: () => labyrinthRoomLogs.resolveFight('stale'),
+        goOn: () => steps.lose(3, 400),
         good: () => game.odds.set(game.inputs(), { clearChance: 0.9 }),
         bad: () => game.odds.set(game.inputs(), { clearChance: 0.2 }),
         failing: () => (game.result = { failed: true }),
@@ -12615,13 +12632,86 @@ describe('rooms simmed while the map is hidden', () => {
                     ],
                 ],
                 ['the setting switched off while it waits', 'fight lose file wait off done', [[null, false]]],
-                ['odds that came between the entry and the fight', 'off count good begin lose file', [[0.9, false]]],
-                ['odds gone between the entry and the fight', 'off good count gear begin lose file', [[null, true]]],
+                ['odds that came between the entry and the fight', 'off count good begin lose file', [[0.9, true]]],
+                ['odds gone between the entry and the fight', 'off good count gear begin lose file', [[null, false]]],
             ])('%s', async (_what, script, expected) => {
                 await update();
                 for (const step of script.split(' ')) await steps[step]();
                 const kept = labFightRecorder.recordedAttempts();
                 expect(kept.map((fight) => [fight.predicted, fight.recordJudged])).toEqual(expected);
+            });
+
+            test.each([
+                // [what, steps, [odds, judged by the record] of each fight, the record: entries, judged, expected]
+                ['one gear throughout', 'good count begin lose file', [[0.9, true]], [1, 1, 0.9]],
+                [
+                    'gear put on for the room, its odds known',
+                    'good count gear bad begin lose',
+                    [[0.2, true]],
+                    [1, 1, 0.2],
+                ],
+                ['gear put on for the room, its odds not', 'good count gear begin lose', [[null, false]], [1, 0, 0]],
+                ['won in it', 'good count gear bad begin lose file win', [[0.2, true]], [1, 1, 0.2]],
+                [
+                    'each try in its own gear',
+                    'good count begin lose count gear bad begin lose',
+                    [
+                        [0.9, true],
+                        [0.2, true],
+                    ],
+                    [2, 2, 1.1],
+                ],
+                ['the fight told of before its entry', 'good begin count lose', [[0.9, true]], [1, 1, 0.9]],
+                [
+                    'the same for a second try in other gear',
+                    'good begin count lose gear bad begin count lose',
+                    [
+                        [0.9, true],
+                        [0.2, true],
+                    ],
+                    [2, 2, 1.1],
+                ],
+                [
+                    'its entry told of only seconds after it began, and so for the next',
+                    'good begin goOn count lose gear bad begin goOn count lose leave',
+                    [
+                        [0.9, true],
+                        [0.2, true],
+                    ],
+                    [2, 2, 1.1],
+                ],
+                [
+                    'a fight whose entry was counted before a reload, then one of its own',
+                    'good begin lose count gear bad begin lose',
+                    [
+                        [0.9, undefined],
+                        [0.2, true],
+                    ],
+                    [1, 1, 0.2],
+                ],
+                ['left without a fight', 'good count leave', [], [1, 1, 0.9]],
+                ['left without a fight, the gear already put on', 'good count gear bad leave', [], [1, 1, 0.9]],
+                ['the run ended before the fight', 'good count end', [], [1, 1, 0.9]],
+                ['entered again without a fight', 'good count count begin lose', [[0.9, true]], [2, 2, 1.8]],
+                ['won in a fight not seen', 'good count win', [], [1, 1, 0.9]],
+                ['won in a fight not seen, in other gear', 'good count gear bad win', [], [1, 0, 0]],
+                ['left without a fight, and no odds', 'count leave', [], [1, 0, 0]],
+                ['a mark set before the fight', 'good count mark begin lose', [[0.9, false]], [1, 0, 0]],
+            ])('the record judges by what the fight began in: %s', async (_what, script, expected, record) => {
+                await steps.off();
+                await update();
+                for (const step of script.split(' ')) await steps[step]();
+                steps.file();
+                const kept = labFightRecorder.recordedAttempts();
+                expect(kept.map((fight) => [fight.predicted, fight.recordJudged])).toEqual(expected);
+                for (const totals of [
+                    labyrinthClearRate._outcomes,
+                    db.map.get('settings:labyrinthFightOutcomes_me').totals,
+                ]) {
+                    const bucket = totals[KEY];
+                    const read = [bucket.attempts, bucket.fullKitJudged ?? 0, bucket.fullKitExpected ?? 0];
+                    expect(read.map((value) => +value.toFixed(6))).toEqual(record);
+                }
             });
         }
     );
@@ -12642,21 +12732,19 @@ describe('rooms simmed while the map is hidden', () => {
         expect(labyrinthClearRate._nextHiddenRoom()?.monsterHrid).toBe(want);
     });
 
-    test('a battle message is what tells it that the fight began, heard only while the setting is on', () => {
+    test('a battle message is what tells it that the fight began, heard with the setting off too', () => {
         vi.spyOn(labyrinthClearRate, 'inLabyrinthFight').mockReturnValue(true);
-        const began = vi.spyOn(labyrinthClearRate, 'noteFightBegan').mockResolvedValue();
+        const began = vi.spyOn(labyrinthClearRate, 'fightBegan').mockReturnValue(null);
+        game.on = false;
         webSocketMock.on.mockClear();
         webSocketMock.off.mockClear();
-        const flip = (on) => {
-            game.on = on;
-            for (const { key, cb } of [...settingWatchers]) if (key === 'labyrinthSimHiddenRooms') cb(on);
-        };
-        flip(true);
+        labyrinthClearRate.watchFightBegins();
         const [[type, handler]] = webSocketMock.on.mock.calls;
         expect(type).toBe('new_battle');
-        handler({});
-        expect(began).toHaveBeenCalledTimes(1);
-        flip(false);
+        const message = {};
+        handler(message);
+        expect(began).toHaveBeenCalledWith(message);
+        labyrinthClearRate.watchFightBegins(false);
         expect(webSocketMock.off).toHaveBeenCalledWith('new_battle', handler);
     });
 });

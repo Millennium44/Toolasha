@@ -258,11 +258,13 @@ export function rotateCohortForFingerprint(bucket, version = FINGERPRINT_VERSION
  * @param {Function} [options.predictedFor] - (subjectHrid, roomLevel, kind) => rate or null
  * @param {Object|null} [options.rules] - `countingRules()`, or null while the game's rules cannot be told
  * @param {string|null} [options.simVersion] - `simBuild()`, stamped beside the prediction as `predictedBy`
+ * @param {boolean} [options.hold] - Count a single new entry of a fight without judging it, for `judgeLateEntries`
+ *   once the fight has begun: the game may put other gear on in between
  * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean, fights: Array<Object>}} New state.
- *   `fights` is what was counted, one entry per room
+ *   `fights` is what was counted, one entry per room; `held` ones carry the odds they were entered at as `odds`
  */
 export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
-    const { scope = '', predictedFor, shroudOnly = false, rules = null, simVersion = null } = options;
+    const { scope = '', predictedFor, shroudOnly = false, rules = null, simVersion = null, hold = false } = options;
     const nextTotals = { ...totals };
     // Rebuilt from this grid rather than merged into the old one, so descending
     // a floor drops the previous floor's squares instead of accumulating a map
@@ -348,7 +350,10 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         if (newEntries === 0 && newClear === 0) continue;
 
         const key = outcomeKey(subjectHrid, roomLevel);
-        const predicted = predictedFor ? rateOrNaN(predictedFor(subjectHrid, roomLevel, kind)) : NaN;
+        const odds = predictedFor ? rateOrNaN(predictedFor(subjectHrid, roomLevel, kind)) : NaN;
+        // Several at once were fought while nobody looked: there is no fight to wait for
+        const held = hold && kind === 'combat' && newEntries === 1;
+        const predicted = held ? NaN : odds;
         if (newEntries > 0) next.judged = Number.isFinite(predicted);
         const entryJudged = next.judged;
         const count = (bucket) =>
@@ -369,8 +374,9 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
             entryCount: next.entryCount,
             newEntries,
             newClear,
-            judged: next.judged === true,
             rulesKey,
+            held,
+            odds: Number.isFinite(odds) ? odds : null,
         });
         changed = true;
     }

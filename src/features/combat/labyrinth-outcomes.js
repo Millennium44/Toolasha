@@ -580,12 +580,14 @@ export const outcomeMethods = {
             predictedFor: (hrid, level, kind) => this.predictedClearChance(hrid, level, kind),
             // The sims behind it are this build's: the cache takes back no result of another one
             simVersion: simBuild(),
+            // An entry is judged when its fight begins, by the odds of the gear it is then fought in
+            hold: typeof this.holdEntries === 'function',
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
         this._outcomesSeen = folded.seen;
-        this.noteLateEntries?.(folded.fights);
+        const settled = this.holdEntries?.(folded.fights) ?? false;
 
-        if (!folded.changed && !folded.seenChanged) return;
+        if (!folded.changed && !folded.seenChanged && !settled) return;
         await this.saveOutcomes();
     },
 
