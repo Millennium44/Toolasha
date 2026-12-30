@@ -12,6 +12,7 @@ import { createChunkedHistory, registerCharacterScopedPrefix, timeChunkId } from
 import { onSyncPullApplied, registerSyncMerge, registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import { initExclusions } from './networth-exclusions.js';
 import networthMovers, { buildRows, exclusionsOf, MOVERS_PREFIX } from './networth-movers.js';
+import { recordRepriced } from './networth-repriced.js';
 import {
     diffSignatures,
     buildMarker,
@@ -858,6 +859,10 @@ class NetworthHistory {
         // The item map of this reading, from the breakdown just calculated. Local to this device, written
         // after the history point is on its way, and never throws
         networthMovers.record({ characterId: this.characterId, snapshot, data });
+
+        // How far prices alone moved the total since the reading before, folded into today. Its own records, local to
+        // this device; not awaited, and never throws
+        recordRepriced({ characterId: this.characterId, snapshot, data, history: this.history });
 
         // The seal scroll repair was waiting for the device's first reading under the widening: this one
         if (this._sealRepairWaiting) {

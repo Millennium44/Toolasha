@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
     exclusionsStatus: 'loaded', // what exclusionsStatus() answers
     characterGuildBuffMap: null,
     loadoutSnapshots: [],
+    bench: {}, // fields of the simulator's enhancing bench
     artisan: 0.1, // the player's Artisan bonus for any action type
 }));
 
@@ -115,7 +116,9 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
             : null;
     },
 }));
-vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => ({ bench: 'simulator' }) }));
+vi.mock('../../utils/enhancement-config.js', () => ({
+    getEnhancingParams: () => ({ bench: 'simulator', ...mocks.bench }),
+}));
 vi.mock('../tasks/task-profit-calculator.js', () => ({
     calculateTaskTokenValue: () => mocks.taskTokenValue,
 }));
@@ -258,6 +261,7 @@ const {
     explainTokenValue,
     GUILD_RATE_UNKNOWN_NOTE,
 } = await import('./networth-calculator.js');
+const { holdingsOf } = await import('./networth-repriced.js');
 const { _resetMarketValues, adoptStoredRangeState } = await import('../../utils/market-values.js');
 
 beforeEach(() => {
@@ -289,6 +293,7 @@ beforeEach(() => {
     mocks.characterGuildBuffMap = null;
     mocks.loadoutSnapshots = [];
     mocks.artisan = 0.1;
+    mocks.bench = {};
     workerBatch.mockReset();
     _resetMarketValues();
 });
@@ -1673,6 +1678,95 @@ describe('a tradable item nothing prices', () => {
             [true, false],
         ]);
         expect(result.partial.count).toBe(1);
+    });
+
+    // The history's total holds what is excluded; a price move in it has to be on some row
+    test.each([
+        ['nothing', []],
+        ['single things', [`item:${HELM}`, 'houseRoom:/house_rooms/dojo', 'ability:/abilities/smite']],
+        ['a category and the shrines', ['category:/item_categories/other', 'guildShrine:/guild_buffs/force']],
+        ['sections', ['equipped', 'listings', 'houses', 'abilities', 'guildShrines'].map((id) => `assetType:${id}`)],
+    ])('the rows and the coins make up the whole total with %s excluded', async (_what, excluded) => {
+        for (const id of excluded) mocks.excluded.add(id);
+        mocks.itemPrices[HELM] = { ask: 7000, bid: 6000 };
+        mocks.initData.guildBuffDetailMap = {
+            '/guild_buffs/force': {
+                levelCosts: { 1: { creditCosts: [{ itemHrid: '/items/guild_credit_1', count: 2 }] } },
+            },
+        };
+        mocks.characterGuildBuffMap = { '/guild_buffs/force': { level: 1 } };
+        mocks.combinedData = {
+            characterItems: [
+                inInventory('/items/cheese', 5),
+                inInventory('/items/coin', 1234),
+                { itemHrid: HELM, itemLocationHrid: '/item_locations/head', count: 1, enhancementLevel: 0 },
+            ],
+            myMarketListings: [
+                buildPlacedListing({ orderQuantity: 3, unclaimedCoinCount: 40 }),
+                buildFilledBuyUncollected({ itemHrid: '/items/cheese' }),
+            ],
+            characterHouseRoomMap: { '/house_rooms/dojo': { level: 2 }, '/house_rooms/gym': { level: 1 } },
+            characterAbilities: [
+                { abilityHrid: '/abilities/smite', level: 3 },
+                { abilityHrid: '/abilities/heal', level: 2 },
+            ],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: mocks.initData.itemDetailMap,
+        };
+
+        const result = await calculateNetworth();
+        const { rows, coins } = holdingsOf(result);
+
+        const total = result.totalNetworth + result.excluded.total;
+        expect(total).toBeGreaterThan(9000);
+        expect(Object.values(rows).reduce((sum, row) => sum + row[1], coins)).toBeCloseTo(total, 0);
+    });
+
+    test('the stamps move with what a cost is worked out from, and with nothing else', async () => {
+        const stamps = async (change) => {
+            change();
+            return (await sweep({ items: [inInventory('/items/cheese', 1)] })).valuationFacts.stamps;
+        };
+        const start = await stamps(() => (mocks.bench = { enhancingLevel: 100, toolBonus: 5, speedBonus: 10 }));
+        expect(await stamps(() => (mocks.bench = { ...mocks.bench, speedBonus: 40, experienceBonus: 9 }))).toEqual(
+            start
+        );
+        const { artisan, ...rest } = await stamps(() => (mocks.artisan = 0.2));
+        expect(artisan).not.toBe(start.artisan);
+        expect({ artisan: start.artisan, ...rest }).toEqual(start);
+        expect((await stamps(() => (mocks.bench = { ...mocks.bench, toolBonus: 6 }))).bench).not.toBe(start.bench);
+        const cowbells = await stamps(() => (mocks.settings.expectedValue_includeCowbells = true));
+        expect(cowbells.chests).not.toBe(start.chests);
+    });
+
+    test('a row carries its offers, and a listing its items apart from the coins and the fee', async () => {
+        const result = await sweep({
+            items: [inInventory('/items/cheese', 5), inInventory(RELIC, 1)],
+            listings: [
+                buildPlacedListing({ orderQuantity: 3, unclaimedCoinCount: 40 }),
+                buildPlacedListing({
+                    id: 900220,
+                    status: '/market_listing_status/cancelled',
+                    orderQuantity: 3,
+                    unclaimedItemCount: 2,
+                }),
+                buildFilledBuyUncollected({ itemHrid: '/items/cheese' }),
+            ],
+        });
+
+        const quoteOf = (hrid) => result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === hrid).quote;
+        expect(quoteOf('/items/cheese')).toEqual({ ask: 100, bid: 90 });
+        expect(quoteOf(RELIC)?.ask ?? null).toBeNull();
+        expect(result.currentAssets.listings.breakdown.map((l) => l.goods)).toEqual(
+            expect.arrayContaining([
+                { count: 3, gross: 300, net: expect.any(Number), handedBack: false },
+                { count: 2, gross: 200, net: 200, handedBack: true },
+                { count: 1, gross: 100, net: 100, handedBack: true },
+            ])
+        );
+        const placed = result.currentAssets.listings.breakdown.find((l) => l.goods.count === 3);
+        expect(placed.goods.net).toBe(placed.value - 40);
+        expect(placed.goods.net).toBeLessThan(300);
     });
 
     test('a listing with no units left to value is no floor', async () => {

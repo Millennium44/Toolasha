@@ -114,6 +114,9 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  * - `networthHistory` `networthMovers`: the per-item value maps behind the
  *   chart's "what moved" view, and their index. Large, and only useful beside
  *   the readings this device took (`features/networth/networth-movers.js`).
+ * - `networthHistory` `networthMoversRepriced`: what price changes did to net worth each day, and the last
+ *   reading they are measured from. Each device measures between its own readings, so two devices' records of
+ *   one day overlap and cannot be merged (`features/networth/networth-repriced.js`).
  * - `combatExport` `spawnCensus`: the feature is gone, but older builds (and a
  *   rollback) leave this record in IndexedDB. `combatExport` syncs whole, so
  *   dropping the entry would start pushing a stale per-device tally to the Gist
@@ -145,7 +148,10 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // index networthMoversIndex_<id>): up to ~1 MB a character, rebuilt by playing, and meant for one device
     // `networthMarkerRepair_<id>`: that this device ran the one-time seal scroll marker repair over its own item maps
     // (networth-history.js); another device's copy would stop this one checking maps only it holds.
-    networthHistory: ['networthMovers', 'networthMarkerState', 'networthMarkerRepair'],
+    // `networthMoversRepriced_<id>_<day>` and `networthMoversRepricedState_<id>` (networth-repriced.js) begin with
+    // `networthMovers` on purpose: a build from before them already keeps that prefix on the device, so going back to
+    // one does not start uploading them. Listed by name too, so dropping the maps would not start it either
+    networthHistory: ['networthMovers', 'networthMoversRepriced', 'networthMarkerState', 'networthMarkerRepair'],
     // `mooketDepth`: the order-book levels this device last saw per item (features/market/mooket/market-price-store.js).
     // One device's look at a book, rebuilt by browsing it, and kept out of the synced `mooketPrices` entries so
     // their shape is the one every build reads.

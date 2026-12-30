@@ -1,0 +1,665 @@
+/**
+ * What price changes did to net worth each day.
+ *
+ * Worst failures pinned: the net worth history losing or changing a point because this record failed, a stretch
+ * counted twice when two tabs take readings, and a change of ours (a setting, a version, a custom price) read as the
+ * market moving.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({ characterId: 'me', version: '1.0.0', store: new Map(), failUpdates: false }));
+
+const storageMock = vi.hoisted(() => {
+    const copy = (value) => (value === undefined ? undefined : structuredClone(value));
+    const has = (key) => world.store.has(key);
+    return {
+        get: async (key, store, fallback) => (has(key) ? copy(world.store.get(key)) : fallback),
+        tryGet: async (key) => ({ found: has(key), value: has(key) ? copy(world.store.get(key)) : null }),
+        getMany: async (keys) => new Map(keys.map((key) => [key, copy(world.store.get(key)) ?? null])),
+        tryGetMany: async (keys) =>
+            new Map(keys.map((key) => [key, { found: has(key), value: copy(world.store.get(key)) ?? null }])),
+        set: async (key, value) => {
+            world.store.set(key, copy(value));
+            return true;
+        },
+        updateMany: async (store, keys, mutate) => {
+            await null;
+            if (world.failUpdates) throw new Error('quota');
+            const entries = mutate(Object.fromEntries(keys.map((key) => [key, copy(world.store.get(key))])));
+            for (const [key, value] of Object.entries(entries || {})) world.store.set(key, copy(value));
+            return { values: {}, written: Object.keys(entries || {}) };
+        },
+        delete: async (key) => world.store.delete(key),
+        getAllKeys: async () => [...world.store.keys()],
+        tryGetAllKeys: async () => [...world.store.keys()],
+        putAll: async () => 0,
+        isQuotaExceeded: () => false,
+    };
+});
+
+vi.mock('../../core/storage.js', () => ({ default: storageMock }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId: () => world.characterId } }));
+vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => true } }));
+vi.mock('../../utils/script-version.js', () => ({ scriptVersion: () => world.version }));
+
+const { default: networthHistory, seriesStore } = await import('./networth-history.js');
+const { default: networthMovers } = await import('./networth-movers.js');
+const { recordRepriced, repricedInWindow, REPRICED_PREFIX, REPRICED_STATE_PREFIX, RETENTION_DAYS } =
+    await import('./networth-repriced.js');
+
+const BOOTS = '/items/pathbreaker_boots_refined';
+const MILK = '/items/milk';
+const TOKEN = '/items/labyrinth_token';
+const LAB = 'networth_includeLabyrinthTokens';
+const SETTINGS = { networth_pricingMode: 'ask', [LAB]: true, 'rule:networth_includeLabyrinthTokens': 2 };
+const { stripExcludedKeys } = await import('../../utils/full-backup.js');
+const HOUR = 3_600_000;
+const NOON = new Date(2026, 11, 29, 12).getTime();
+
+/** A held stack priced at `price` each; `offer` is the order book, by default an ask at that price */
+const bag = (itemHrid, count, price, { level = 0, offer = { ask: price, bid: null }, ...rest } = {}) => ({
+    itemHrid,
+    enhancementLevel: level,
+    count,
+    value: count * price,
+    quote: offer,
+    ...rest,
+});
+
+/** An open sell listing of `count`, valued after the 4% fee, with coins waiting in it */
+const selling = (itemHrid, count, price, { level = 0, coins = 0 } = {}) => ({
+    itemHrid,
+    enhancementLevel: level,
+    isSell: true,
+    count,
+    value: count * price * 0.96 + coins,
+    goods: { count, gross: count * price, net: count * price * 0.96, handedBack: false },
+    quote: { ask: price, bid: null },
+});
+
+/** A calculation, in the calculator's shape */
+function valued({
+    bagged = [],
+    worn = [],
+    listed = [],
+    houses = [],
+    abilities = [],
+    shrines = [],
+    settings = {},
+    out = {},
+    ...more
+}) {
+    const left = { items: [], houses: [], abilities: [], guildShrines: [], ...out };
+    const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
+    const parts = {
+        inventory: { value: sum(bagged, 'value'), breakdown: bagged },
+        equipped: { value: sum(worn, 'value'), breakdown: worn },
+        listings: { value: sum(listed, 'value'), breakdown: listed },
+    };
+    const fixed = {
+        houses: { totalCost: sum(houses, 'cost'), breakdown: houses },
+        abilities: { totalCost: sum(abilities, 'cost'), breakdown: abilities },
+        abilityBooks: { totalCost: 0, breakdown: [] },
+        guildShrines: { totalCost: sum(shrines, 'cost'), breakdown: shrines, known: true },
+    };
+    return {
+        totalNetworth:
+            sum(Object.values(parts), 'value') + sum(Object.values(fixed), 'totalCost') + (more.earnedCoins || 0),
+        coins: more.earnedCoins || 0,
+        excluded: { total: sum(left.items, 'value') + sum(left.houses, 'cost'), items: [] },
+        excludedRows: left,
+        currentAssets: parts,
+        fixedAssets: fixed,
+        valuation: { ...SETTINGS, ...settings },
+        valuationFacts: {
+            stamps: {
+                customPrices: '[]',
+                bench: '{}',
+                capeBench: '{}',
+                artisan: '[0]',
+                chests: 'true',
+                ...more.stamps,
+            },
+        },
+        containersPending: more.containersPending === true,
+    };
+}
+
+const read = (t, data, characterId = 'me', history = []) =>
+    recordRepriced({ characterId, snapshot: { t, total: data.totalNetworth + data.excluded.total }, data, history });
+/** A point whose marker put a figure on one change */
+const marked = (t, id, from, to, step) => ({
+    t,
+    total: 0,
+    marker: { changes: [{ id, from, to, step, stepCounted: step }], step, stepCounted: step, unseparated: [] },
+});
+const dayOf = (d = '2026-12-29', characterId = 'me') => world.store.get(`${REPRICED_PREFIX}_${characterId}_${d}`);
+const points = (...rows) => rows.map(([t, total]) => ({ t, total }));
+
+beforeEach(() => {
+    Object.assign(world, { characterId: 'me', version: '1.0.0', failUpdates: false });
+    world.store.clear();
+});
+
+describe('one stretch between two readings', () => {
+    // [what, before, after, what the day's record says]
+    test.each([
+        [
+            'a stack of three, and a +10 beside a +0 of the same item',
+            { bagged: [bag(BOOTS, 3, 100), bag(BOOTS, 1, 342_000, { level: 10 })] },
+            {
+                bagged: [
+                    bag(BOOTS, 3, 90),
+                    bag(BOOTS, 1, 590_000, { level: 10, offer: { ask: 590_000, bid: 295_000 } }),
+                ],
+            },
+            {
+                sum: 247_970,
+                top: [
+                    [BOOTS, 10, 248_000, 342_000, 590_000, 1, 590_000, 295_000, 1],
+                    [BOOTS, 0, -30, 100, 90, 3, 90, null, 1],
+                ],
+            },
+        ],
+        [
+            'one item in the bag, worn and on sale: one line, the listed ones after the fee and without its coins',
+            { bagged: [bag(BOOTS, 2, 1000)], worn: [bag(BOOTS, 1, 1000)], listed: [selling(BOOTS, 5, 1000)] },
+            {
+                bagged: [bag(BOOTS, 2, 1100)],
+                worn: [bag(BOOTS, 1, 1100)],
+                listed: [selling(BOOTS, 4, 1100, { coins: 960 })],
+            },
+            { sum: 684, top: [[BOOTS, 0, 684, 1000, 1100, 7, 1100, null, 1]] },
+        ],
+        [
+            'units bought in the same hour as the price moved: only those held at both',
+            { bagged: [bag(MILK, 10, 100)] },
+            { bagged: [bag(MILK, 1000, 110)] },
+            { sum: 100 },
+        ],
+        [
+            'units moved without the price moving',
+            { bagged: [bag(MILK, 10, 100)] },
+            { bagged: [bag(MILK, 3, 100), bag(BOOTS, 1, 500)] },
+            { sum: 0, moved: 0, top: [] },
+        ],
+        [
+            'a price that vanished, and one that appeared',
+            { bagged: [bag(MILK, 10, 100), bag(BOOTS, 2, 0)] },
+            { bagged: [bag(MILK, 10, 0), bag(BOOTS, 2, 700)] },
+            {
+                sum: 0,
+                apart: 400,
+                gone: [
+                    [BOOTS, 0, 1400, 0, 700],
+                    [MILK, 0, -1000, 100, 0],
+                ],
+            },
+        ],
+        [
+            'a bill that was a floor and now is whole',
+            { bagged: [bag(BOOTS, 1, 400, { partial: true, offer: null })] },
+            { bagged: [bag(BOOTS, 1, 900, { offer: null })] },
+            { sum: 0, apart: 500 },
+        ],
+        [
+            'a house, an ability that read more books and a shrine; a level bought is not a price',
+            {
+                houses: [
+                    { hrid: '/house_rooms/dojo', level: 4, cost: 1000 },
+                    { hrid: '/house_rooms/gym', level: 2, cost: 500 },
+                ],
+                abilities: [{ hrid: '/abilities/smite', books: 10, cost: 1000 }],
+                shrines: [{ hrid: '/guild_buffs/force', level: 3, cost: 800, tokens: 0, unpriced: [] }],
+            },
+            {
+                houses: [
+                    { hrid: '/house_rooms/dojo', level: 4, cost: 900 },
+                    { hrid: '/house_rooms/gym', level: 3, cost: 5000 },
+                ],
+                abilities: [{ hrid: '/abilities/smite', books: 20, cost: 2400 }],
+                shrines: [{ hrid: '/guild_buffs/force', level: 3, cost: 850, tokens: 0, unpriced: [] }],
+            },
+            { sum: 150, moved: 3 },
+        ],
+        [
+            'the pricing side changed: nothing in the stretch is the market',
+            { bagged: [bag(MILK, 10, 100)] },
+            { bagged: [bag(MILK, 10, 80)], settings: { networth_pricingMode: 'bid' } },
+            { sum: 0, own: -200, why: ['settings'], apart: 0 },
+        ],
+        [
+            'an include switch turned off: its rows are the marker step, the rest is still the market',
+            { bagged: [bag(TOKEN, 10, 100), bag(MILK, 10, 100)] },
+            { bagged: [bag(TOKEN, 10, 0), bag(MILK, 10, 105)], settings: { [LAB]: false } },
+            { sum: 50, own: 0, apart: 0, stepped: -1000 },
+            [LAB, true, false, -1000],
+        ],
+        [
+            'a release that values more under a switch: the rows it adds are the marker step',
+            {
+                bagged: [bag('/items/seal_of_damage', 5, 100, { offer: null }), bag(MILK, 10, 100)],
+                settings: { 'rule:networth_includeLabyrinthTokens': 1 },
+            },
+            { bagged: [bag('/items/seal_of_damage', 5, 40, { offer: null }), bag(MILK, 10, 105)] },
+            { sum: 50, stepped: -300 },
+            ['rule:networth_includeLabyrinthTokens', 1, 2, -300],
+        ],
+        [
+            'new custom prices: an offer is still the market, a worked-out value is not',
+            { bagged: [bag(MILK, 10, 100), bag(BOOTS, 1, 500, { offer: null })] },
+            {
+                bagged: [bag(MILK, 10, 105), bag(BOOTS, 1, 900, { offer: null })],
+                stamps: { customPrices: '[["x",1]]' },
+            },
+            { sum: 50, own: 400, why: ['custom prices'] },
+        ],
+        [
+            'new enhancing stats: only an enhanced item valued at its cost',
+            { bagged: [bag(BOOTS, 1, 500, { level: 8, offer: null }), bag(BOOTS, 1, 70, { offer: null })] },
+            {
+                bagged: [bag(BOOTS, 1, 400, { level: 8, offer: null }), bag(BOOTS, 1, 90, { offer: null })],
+                stamps: { bench: '{"level":2}' },
+            },
+            { sum: 20, own: -100, why: ['enhancing stats'] },
+        ],
+        [
+            'a whole stack listed in the hour its price moved: the price before the fee, at what a listing counts',
+            { bagged: [bag(BOOTS, 5, 1000)] },
+            { listed: [selling(BOOTS, 5, 1500)] },
+            { sum: 2400, loose: false },
+        ],
+        [
+            'a listing taken back in the hour its price moved',
+            { listed: [selling(BOOTS, 5, 1000)] },
+            { bagged: [bag(BOOTS, 5, 1500)] },
+            { sum: 2500, loose: false },
+        ],
+        [
+            'what the player excluded, which the history total holds: an item and a house',
+            { out: { items: [bag(BOOTS, 1, 300)], houses: [{ hrid: '/house_rooms/dojo', level: 4, cost: 1000 }] } },
+            { out: { items: [bag(BOOTS, 1, 400)], houses: [{ hrid: '/house_rooms/dojo', level: 4, cost: 900 }] } },
+            { sum: 0, up: 100, down: -100, loose: false },
+        ],
+        [
+            'another Artisan bonus: an offer is still the market, a crafting cost is not',
+            { bagged: [bag(MILK, 10, 100), bag('/items/task_badge', 5, 1000, { offer: null })] },
+            {
+                bagged: [bag(MILK, 10, 105), bag('/items/task_badge', 5, 888, { offer: null })],
+                stamps: { artisan: '[0.112]' },
+            },
+            { sum: 50, own: -560, why: ['Artisan bonus'] },
+        ],
+    ])('%s', async (_what, before, after, expected, mark) => {
+        await read(NOON, valued(before));
+        await read(NOON + HOUR, valued(after), 'me', mark ? [marked(NOON + HOUR, ...mark)] : []);
+
+        expect(dayOf()).toMatchObject({ from: NOON, through: NOON + HOUR, reads: 1, own: 0, apart: 0, ...expected });
+    });
+});
+
+describe('across readings', () => {
+    test('a day keeps adding up, with the first old price and the newest new one', async () => {
+        for (const [i, price] of [100, 130, 90, 95].entries()) {
+            await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
+        }
+        expect(dayOf()).toMatchObject({ sum: -50, reads: 3, top: [[MILK, 0, -50, 100, 95, 10, 95, null, 1]] });
+    });
+
+    test('an update of the script keeps offers as the market and the rest apart', async () => {
+        await read(NOON, valued({ bagged: [bag(MILK, 10, 100), bag(BOOTS, 1, 500, { offer: null })] }));
+        world.version = '1.1.0';
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 105), bag(BOOTS, 1, 900, { offer: null })] }));
+        expect(dayOf()).toMatchObject({ sum: 50, own: 400, why: ['version'] });
+    });
+
+    test('the first reading ever makes no day, and local midnight starts a new one with the stretch across it', async () => {
+        const late = new Date(2026, 11, 28, 23, 30).getTime();
+        await read(late, valued({ bagged: [bag(MILK, 10, 100)] }));
+        expect([...world.store.keys()]).toEqual([`${REPRICED_STATE_PREFIX}_me`]);
+
+        await read(late + HOUR, valued({ bagged: [bag(MILK, 10, 120)] }));
+        await read(late + 2 * HOUR, valued({ bagged: [bag(MILK, 10, 121)] }));
+
+        expect(dayOf('2026-12-28')).toBeUndefined();
+        expect(dayOf()).toMatchObject({ from: late, sum: 210, reads: 2 });
+    });
+
+    test('a reading that could not price the chests is left out, and the next one spans it', async () => {
+        await read(NOON, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 0)], containersPending: true }));
+        await read(NOON + 2 * HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+        expect(dayOf()).toMatchObject({ from: NOON, reads: 1, sum: 100, apart: 0 });
+    });
+
+    test('two tabs taking readings share one chain, so no stretch counts twice', async () => {
+        const at = (price) => valued({ bagged: [bag(MILK, 10, price)] });
+        await read(NOON, at(100));
+        // The second tab's reading is asked for first and lands last
+        await Promise.all([read(NOON + HOUR + 5, at(110)), read(NOON + HOUR, at(110))]);
+        await read(NOON + 2 * HOUR, at(120));
+        expect(dayOf().sum).toBe(200);
+    });
+
+    test('a state lost during the day leaves the fuller record of it', async () => {
+        for (const [i, price] of [100, 110, 120].entries()) {
+            await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
+        }
+        world.store.delete(`${REPRICED_STATE_PREFIX}_me`);
+        await read(NOON + 3 * HOUR, valued({ bagged: [bag(MILK, 10, 120)] }));
+        await read(NOON + 4 * HOUR, valued({ bagged: [bag(MILK, 10, 125)] }));
+        expect(dayOf()).toMatchObject({ through: NOON + 2 * HOUR, sum: 200 });
+    });
+
+    test('a stored state that cannot be read starts again instead of failing every hour', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const milk = { [`${MILK}|0`]: null };
+        world.store.set(`${REPRICED_STATE_PREFIX}_me`, { v: 1, cid: 'me', t: NOON, settings: SETTINGS, rows: milk });
+        world.store.get(`${REPRICED_STATE_PREFIX}_me`).day = { d: '2026-12-29', items: null };
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await read(NOON + 2 * HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+        expect(dayOf()).toMatchObject({ from: NOON + HOUR, sum: 100 });
+        warn.mockRestore();
+    });
+
+    test('a character switch while a reading is being stored keeps the two apart', async () => {
+        await read(NOON, valued({ bagged: [bag(MILK, 10, 100)] }));
+        const storing = read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+        world.characterId = 'alt';
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 900)] }), 'alt');
+        await storing;
+        // A reading left over from the character before is not this one's
+        expect(await read(NOON + 2 * HOUR, valued({ bagged: [] }), 'me')).toBe(false);
+
+        expect(dayOf()).toMatchObject({ cid: 'me', sum: 100 });
+        expect(dayOf('2026-12-29', 'alt')).toBeUndefined();
+        expect(world.store.get(`${REPRICED_STATE_PREFIX}_alt`)).toMatchObject({ cid: 'alt', t: NOON + HOUR });
+    });
+
+    test('days past the window go when a new day starts, and nobody else’s', async () => {
+        const old = `${REPRICED_PREFIX}_me_2026-08-01`;
+        const kept = [`${REPRICED_PREFIX}_alt_2026-08-01`, 'networthSeries_me_2026-08', 'networthMovers_me_1'];
+        for (const key of [old, ...kept, `${REPRICED_PREFIX}_me_2026-12-28`]) world.store.set(key, { v: 1 });
+        await read(NOON, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+        expect(RETENTION_DAYS).toBeLessThan(120);
+        expect(world.store.has(old)).toBe(false);
+        for (const key of kept) expect(world.store.has(key), key).toBe(true);
+    });
+
+    test('a restored backup does not count again the days it was made before', async () => {
+        const at = (price) => valued({ bagged: [bag(MILK, 10, price)] });
+        const DAY = 24 * HOUR;
+        await read(NOON - 3 * DAY, at(100));
+        await read(NOON - 3 * DAY + HOUR, at(100));
+        const backup = stripExcludedKeys('networthHistory', structuredClone(Object.fromEntries(world.store)));
+        await read(NOON - 2 * DAY, at(110));
+        await read(NOON - DAY, at(120));
+        // A restore writes the keys it holds and leaves the others
+        for (const [key, value] of Object.entries(backup)) world.store.set(key, value);
+        await read(NOON, at(130));
+
+        const { totals } = await repricedInWindow({ from: NOON - 2 * DAY, to: NOON });
+        expect(totals.repriced).toBe(300);
+    });
+
+    test('a record that begins before the one ahead of it ends is left out', async () => {
+        const at = (price) => valued({ bagged: [bag(MILK, 10, price)] });
+        const DAY = 24 * HOUR;
+        for (const [i, price] of [100, 110, 120, 130].entries()) await read(NOON - (3 - i) * DAY, at(price));
+        const today = `${REPRICED_PREFIX}_me_2026-12-29`;
+        world.store.set(today, { ...world.store.get(today), from: NOON - 3 * DAY, sum: 300 });
+
+        const series = points([NOON - DAY, 1200], [NOON, 1300]);
+        const { days, totals } = await repricedInWindow({ from: NOON - HOUR, to: NOON, series });
+        expect(days).toEqual([{ day: '2026-12-29', state: 'missing' }]);
+        expect(totals).toMatchObject({ repriced: 0, missingDays: ['2026-12-29'], split: null });
+    });
+
+    test('a clock far ahead for one reading empties nothing, and one a day ahead does not hide the real day', async () => {
+        const at = (price) => valued({ bagged: [bag(MILK, 10, price)] });
+        const DAY = 24 * HOUR;
+        for (let i = 5; i >= 0; i -= 1) await read(NOON - i * DAY, at(100 + 5 - i));
+        const before = [...world.store.keys()];
+        await read(NOON + 200 * DAY, at(105));
+        await read(NOON + 200 * DAY + HOUR, at(105));
+        expect([...world.store.keys()]).toEqual(expect.arrayContaining(before));
+
+        await read(NOON + HOUR, at(105));
+        await read(NOON + DAY, at(105));
+        for (let i = 2; i <= 23; i += 1) await read(NOON + i * HOUR, at(i < 12 ? 105 : 150));
+        expect(dayOf('2026-12-30')).toMatchObject({ through: NOON + 23 * HOUR, sum: 450 });
+    });
+
+    test('a full day and a full state stay small', async () => {
+        const many = (price) =>
+            valued({
+                bagged: Array.from({ length: 700 }, (_, i) =>
+                    bag(`/items/pathbreaker_boots_refined_${i}`, 1234, 100_000_000 + i + price * (i % 2 ? 1e6 : -1e6), {
+                        level: 10,
+                    })
+                ),
+            });
+        await read(NOON, many(1));
+        await read(NOON + HOUR, many(2));
+        const bytes = (key) => JSON.stringify(world.store.get(key)).length;
+        expect(dayOf().top).toHaveLength(40);
+        expect(dayOf().moved).toBe(700);
+        expect(bytes(`${REPRICED_PREFIX}_me_2026-12-29`)).toBeLessThan(5_000);
+        expect(bytes(`${REPRICED_STATE_PREFIX}_me`)).toBeLessThan(150_000);
+    });
+});
+
+describe('beside the net worth history', () => {
+    const take = async (t, data) => {
+        vi.setSystemTime(t);
+        networthHistory.networthFeature = { currentData: data };
+        await networthHistory.takeSnapshot();
+        await vi.advanceTimersByTimeAsync(0);
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        seriesStore.forget();
+        networthHistory.history = [];
+        networthHistory.detailHistory = [];
+        networthHistory.characterId = 'me';
+    });
+
+    afterEach(() => {
+        networthHistory.disable();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    test('a reading of the history feeds the day, and the window splits its change exactly', async () => {
+        await take(NOON - 24 * HOUR, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await take(NOON, valued({ bagged: [bag(MILK, 10, 150), bag(BOOTS, 1, 70)], earnedCoins: 30 }));
+
+        const day = new Date(2026, 11, 29).getTime();
+        const result = await repricedInWindow({ from: day, to: NOON, series: networthHistory.getHistory() });
+
+        expect(result).toMatchObject({ state: 'ok', characterId: 'me' });
+        const split = { net: 600, repriced: 500, settingChange: 0, own: 0, apart: 0, rest: 100, exact: true };
+        expect(result.days).toMatchObject([{ day: '2026-12-29', state: 'recorded', coversDays: 1, split }]);
+        expect(result.totals).toMatchObject({ repriced: 500, missingDays: [], split });
+    });
+
+    // [what, the settings changed, the token's value after, the marker has the reading before, split]
+    test.each([
+        [
+            'the pricing side',
+            { networth_pricingMode: 'bid' },
+            90,
+            true,
+            { own: -100 + 50, settingChange: 0, repriced: 0 },
+        ],
+        ['an include switch', { [LAB]: false }, 0, true, { own: 0, settingChange: -1000, repriced: 50 }],
+        [
+            'one the marker could not measure',
+            { [LAB]: false },
+            0,
+            false,
+            { own: -1000, settingChange: 0, repriced: 50 },
+        ],
+    ])(
+        '%s changed: every part counted once, and the rest is what was earned',
+        async (_what, settings, token, measured, parts) => {
+            await networthMovers.load('me');
+            await take(NOON - 24 * HOUR, valued({ bagged: [bag(TOKEN, 10, 100), bag(MILK, 10, 100)] }));
+            if (!measured) networthMovers.last = null;
+            await take(
+                NOON,
+                valued({ bagged: [bag(TOKEN, 10, token), bag(MILK, 10, 105)], settings, earnedCoins: 30 })
+            );
+
+            const day = new Date(2026, 11, 29).getTime();
+            const { totals } = await repricedInWindow({ from: day, to: NOON, series: networthHistory.getHistory() });
+            expect(totals.split).toEqual({
+                net: token * 10 - 1000 + 50 + 30,
+                apart: 0,
+                rest: 30,
+                exact: true,
+                ...parts,
+            });
+        }
+    );
+
+    test('a night with nothing moving still splits exactly, though the history drops its middle points', async () => {
+        const evening = new Date(2026, 11, 28, 21).getTime();
+        for (let i = 0; i < 8; i += 1) await take(evening + i * HOUR, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await take(evening + 8 * HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+
+        const day = new Date(2026, 11, 29).getTime();
+        const series = networthHistory.getHistory();
+        expect(series).toHaveLength(3);
+        const { days } = await repricedInWindow({ from: day, to: evening + 8 * HOUR, series });
+        expect(days[0].split).toMatchObject({ net: 100, repriced: 100, rest: 0, exact: true });
+    });
+
+    test('a failed write of it leaves the point in the history', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        world.failUpdates = true;
+        await take(NOON, valued({ bagged: [bag(MILK, 10, 100)] }));
+        expect(networthHistory.history).toMatchObject([{ t: NOON, total: 1000 }]);
+        expect(dayOf()).toBeUndefined();
+    });
+});
+
+describe('a split is called exact only when nothing went unseen', () => {
+    const DAY = 24 * HOUR;
+    const shrine = (cost) =>
+        valued({
+            bagged: [bag(MILK, 1, 100)],
+            shrines: cost ? [{ hrid: '/guild_buffs/force', level: 3, cost, tokens: 0, unpriced: [] }] : [],
+        });
+    const token = (price, on) => valued({ bagged: [bag(TOKEN, 10, price)], settings: { [LAB]: on } });
+    const splitOf = async (series) =>
+        (await repricedInWindow({ from: new Date(2026, 11, 29).getTime(), to: NOON + HOUR, series })).totals.split;
+
+    test('shrines missing from one reading are compared when they are back', async () => {
+        await read(NOON - DAY, shrine(1000));
+        await read(NOON, shrine(0));
+        const gone = points([NOON - DAY, 1100], [NOON, 100]);
+        expect(await splitOf(gone)).toMatchObject({ repriced: 0, rest: -1000, exact: false });
+        await read(NOON + HOUR, shrine(1200));
+        const back = [...gone, { t: NOON + HOUR, total: 1300 }];
+        expect(await splitOf(back)).toMatchObject({ net: 200, repriced: 200, rest: 0, exact: true });
+    });
+
+    test('a total holding what no row does', async () => {
+        const hidden = (value) => ({
+            ...valued({ bagged: [bag(MILK, 1, 100)] }),
+            excluded: { total: value, items: [] },
+        });
+        await read(NOON - DAY, hidden(1000));
+        await read(NOON, hidden(1300));
+        expect(await splitOf(points([NOON - DAY, 1100], [NOON, 1400]))).toMatchObject({ rest: 300, exact: false });
+    });
+
+    test('a switch marked on a reading this record passed over: its rows are named, not earned', async () => {
+        const marker = {
+            changes: [{ id: LAB, from: true, to: false }],
+            step: null,
+            stepCounted: null,
+            unseparated: [LAB],
+        };
+        const series = [
+            { t: NOON - DAY, total: 1000 },
+            { t: NOON, total: 0, marker },
+            { t: NOON + HOUR, total: 0 },
+        ];
+        await read(NOON - DAY, token(100, true));
+        await read(NOON, { ...token(0, false), containersPending: true }, 'me', series.slice(0, 2));
+        await read(NOON + HOUR, token(0, false), 'me', series);
+        expect(await splitOf(series)).toMatchObject({ settingChange: 0, own: -1000, rest: 0 });
+    });
+
+    test('a marker that did not reach the saved history', async () => {
+        const series = [
+            { t: NOON - DAY, total: 1000 },
+            { ...marked(NOON, LAB, true, false, -1000), total: 0 },
+        ];
+        await read(NOON - DAY, token(100, true));
+        await read(NOON, token(0, false), 'me', series);
+        expect(await splitOf(series)).toMatchObject({ settingChange: -1000, rest: 0, exact: true });
+        const { marker: _lost, ...unmarked } = series[1];
+        expect(await splitOf([series[0], unmarked])).toMatchObject({ settingChange: 0, rest: -1000, exact: false });
+    });
+});
+
+describe('a window of days', () => {
+    const at = (month, date, hour = 12) => new Date(2026, month - 1, date, hour).getTime();
+    const window = (series) => repricedInWindow({ from: at(12, 25, 0), to: at(12, 29, 23), series });
+
+    test('says which days have no record, which were covered later, and what the odd ask is', async () => {
+        const boots = (price, bid) =>
+            valued({ bagged: [bag(BOOTS, 1, price, { level: 10, offer: { ask: price, bid } })] });
+        await read(at(12, 26), boots(300, 290));
+        await read(at(12, 26, 18), boots(342, 290));
+        // Closed for two days on this device; another one took the reading of the 27th
+        await read(at(12, 29), boots(590, 295));
+
+        const series = points([at(12, 25), 1000], [at(12, 26, 18), 1042], [at(12, 27), 1100], [at(12, 29), 1400]);
+        const { days, totals } = await window(series);
+
+        expect(days.map((day) => day.state)).toEqual([
+            'missing',
+            'recorded',
+            'in-a-later-day',
+            'no-reading',
+            'recorded',
+        ]);
+        expect(days[4]).toMatchObject({ coversDays: 3, repriced: 248 });
+        expect(days[4].movers).toEqual([
+            {
+                hrid: BOOTS,
+                level: 10,
+                kind: 'item',
+                change: 248,
+                oldPrice: 342,
+                newPrice: 590,
+                units: 1,
+                ask: 590,
+                bid: 295,
+                restsOnAsk: true,
+                oddAsk: true,
+            },
+        ]);
+        expect(days[1].movers[0].oddAsk).toBe(false);
+        // The change of the 29th alone runs from the other device's reading: this record covers more than that
+        expect(days[4].split.exact).toBe(false);
+        // The history starts on the 25th, so it is measured from there, and the record from the 26th on
+        expect(totals).toMatchObject({ repriced: 290, missingDays: [] });
+        expect(totals.movers).toMatchObject([{ change: 290, oldPrice: 300, newPrice: 590 }]);
+        expect(totals.split).toMatchObject({ net: 400, rest: 110, exact: false });
+    });
+
+    test('a character switch while reading answers nothing', async () => {
+        await read(at(12, 28), valued({ bagged: [bag(MILK, 10, 100)] }));
+        const reading = window([]);
+        world.characterId = 'alt';
+        expect(await reading).toMatchObject({ state: 'stale', days: [], totals: null });
+    });
+});
