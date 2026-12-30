@@ -14,15 +14,22 @@ import { NAV_ROW_WRAP_STYLE_ID, OUR_NAV_ROW_ITEMS } from '../../utils/market-nav
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
     backToListings: vi.fn(),
-    itemDetailMap: { '/items/plank': {}, '/items/sword': {} },
+    itemDetailMap: {
+        '/items/plank': { name: 'Plank' },
+        '/items/sword': { name: 'Sword' },
+        '/items/badge': { name: 'Badge' },
+    },
 }));
 
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getInitClientData: () => ({ itemDetailMap: mocks.itemDetailMap }) },
+    default: {
+        getInitClientData: () => ({ itemDetailMap: mocks.itemDetailMap }),
+        getItemDetails: (itemHrid) => mocks.itemDetailMap[itemHrid] || null,
+    },
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
-    navigateToMarketplace: mocks.navigate,
+    navigateToMarketplace: Object.assign(mocks.navigate, { canOpen: (hrid) => hrid !== '/items/badge' }),
     navigateToMyListings: mocks.backToListings,
 }));
 
@@ -397,6 +404,131 @@ describe('_update() page search', () => {
         nextNavigator._update();
 
         expect(nextButton()).not.toBeNull();
+    });
+});
+
+describe('a list another script hands over', () => {
+    const GIVEN = {
+        items: [
+            { itemHrid: '/items/sword', enhancementLevel: 3 },
+            { itemHrid: '/items/sword' },
+            { itemHrid: '/items/plank' },
+        ],
+    };
+
+    afterEach(() => vi.useRealTimers());
+
+    test('opens one book per press, needs no redraw for a book already open, and ends with Done', () => {
+        vi.useFakeTimers();
+        refreshNavigator.endSession();
+        // Already open, at another level than the one given: no DOM change will follow
+        drawOrderBook('sword', 5);
+
+        expect(refreshNavigator.startGiven(GIVEN)).toEqual({ started: true });
+        expect(mocks.navigate.mock.calls).toEqual([['/items/sword', 3]]);
+        expect(refreshNavigator.isWaiting()).toBe(false);
+        expect(nextButton().textContent).toBe('Next (1/2)');
+
+        vi.advanceTimersByTime(60_000);
+        nextNavigator._update();
+        expect(mocks.navigate).toHaveBeenCalledTimes(1);
+
+        nextButton().click();
+        expect(mocks.navigate.mock.calls).toEqual([
+            ['/items/sword', 3],
+            ['/items/plank', 0],
+        ]);
+        drawOrderBook('plank');
+        nextNavigator._update();
+        expect(nextButton().textContent).toBe('Done');
+        expect(nextButton().hasAttribute('data-mwi-two-line')).toBe(false);
+
+        const native = nativeRefresh();
+        nextButton().click();
+        nextNavigator._update();
+
+        expect(mocks.navigate).toHaveBeenCalledTimes(2);
+        expect(mocks.backToListings).not.toHaveBeenCalled();
+        expect(refreshNavigator.givenWalk()).toBeNull();
+        expect(nextButton()).toBeNull();
+        expect(native.style.display).toBe('');
+    });
+
+    test('leaves a paused own session to be resumed at its place by Refresh', () => {
+        const rows = document.body.innerHTML;
+        // The own session is on the plank, and the player leaves it
+        refreshNavigator.endWait();
+
+        const items = [{ itemHrid: '/items/plank', enhancementLevel: 3 }];
+        expect(refreshNavigator.startGiven({ items }).started).toBe(true);
+        refreshNavigator.endWait();
+        drawOrderBook('plank');
+        nextNavigator._update();
+        nextButton().click();
+        // The open book is the own session's too: Done must not put its Next under the pointer
+        nextNavigator._update();
+        expect(nextButton()).toBeNull();
+
+        document.body.innerHTML = rows;
+        refreshNavigator._watch();
+        refreshNavigator.refreshBtn.click();
+
+        // Resumes after the plank
+        expect(refreshNavigator.getSessionProgress()).toMatchObject({ index: 1, total: 2 });
+        expect(mocks.navigate).toHaveBeenLastCalledWith('/items/sword', 5);
+    });
+
+    test.each([
+        ['not a list', { items: 'sword' }, /No items/],
+        ['an empty list', { items: [] }, /No items/],
+        ['nothing at all', null, /No items/],
+        ['more than 50', { items: Array(51).fill({ itemHrid: '/items/sword' }) }, /At most 50/],
+        [
+            'nothing valid',
+            {
+                items: [
+                    null,
+                    { itemHrid: '/items/nope' },
+                    { itemHrid: '/items/badge' },
+                    { itemHrid: '/items/sword', enhancementLevel: 21 },
+                    { itemHrid: '/items/plank', enhancementLevel: 1.5 },
+                ],
+            },
+            /Badge \(not tradable\), Sword \(bad enhancement level\), Plank \(bad/,
+        ],
+    ])('refuses %s', (_name, params, message) => {
+        refreshNavigator.endSession();
+        const result = refreshNavigator.startGiven(params);
+
+        expect(result.started).toBe(false);
+        expect(result.message).toMatch(message);
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(refreshNavigator.givenWalk()).toBeNull();
+    });
+
+    test('refuses while the own session is in progress, and when the first item cannot be opened', () => {
+        const items = [{ itemHrid: '/items/sword' }];
+        // Its first listing is still loading
+        expect(refreshNavigator.startGiven({ items }).message).toMatch(/in progress/);
+        // Its Next button is on screen
+        drawOrderBook('plank');
+        nextNavigator._update();
+        expect(refreshNavigator.startGiven({ items }).message).toMatch(/in progress/);
+        expect(mocks.navigate).not.toHaveBeenCalled();
+
+        // Wandered off: allowed to try, and a failed open leaves no walk
+        drawOrderBook('sword', 2);
+        nextNavigator._update();
+        mocks.navigate.mockReturnValueOnce(false);
+        expect(refreshNavigator.startGiven({ items }).started).toBe(false);
+        expect(refreshNavigator.givenWalk()).toBeNull();
+        expect(refreshNavigator.getSessionProgress()).toMatchObject({ index: 0, total: 2 });
+
+        // Switching off, or a character switch, ends a running given walk
+        expect(refreshNavigator.startGiven({ items }).started).toBe(true);
+        refreshNavigator.cleanup();
+        expect(refreshNavigator.givenWalk()).toBeNull();
+        expect(refreshNavigator.startGiven({ items }).message).toMatch(/turned off or not ready/);
     });
 });
 
