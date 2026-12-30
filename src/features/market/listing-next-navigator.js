@@ -13,7 +13,8 @@
  * pointer.
  *
  * The button never advances by itself: one click moves exactly one listing, and the last one
- * ends the session and returns to the table.
+ * ends the session and returns to the table. A walk over items another script handed over ends
+ * with "Done" instead, which stays on the page.
  */
 
 import config from '../../core/config.js';
@@ -91,7 +92,12 @@ class ListingNextNavigator {
 
     _watch() {
         const update = () => this._update();
-        listingRefreshNavigator.waitHooks = { openItem: () => this._getCurrentItem(), expired: update };
+        listingRefreshNavigator.waitHooks = {
+            openItem: () => this._getCurrentItem(),
+            offered: () => this._offered(),
+            redraw: update,
+            expired: update,
+        };
 
         if (!this.watcher) {
             this.watcher = createMutationWatcher(document.body, update, {
@@ -125,6 +131,14 @@ class ListingNextNavigator {
         return { itemHrid, enhancementLevel };
     }
 
+    /** @returns {boolean} Whether the open page is the one the walk's button belongs on, and is showing */
+    _offered() {
+        const progress = listingRefreshNavigator.getSessionProgress();
+        const container = document.querySelector(CONTAINER_SEL);
+        if (!progress || !container || container.checkVisibility?.() === false) return false;
+        return sameBook(this._getCurrentItem(), progress.current);
+    }
+
     _restore() {
         if (this.nativeRefreshBtn) {
             this.nativeRefreshBtn.style.display = '';
@@ -147,7 +161,10 @@ class ListingNextNavigator {
         }
 
         const currentItem = this._getCurrentItem();
-        const matches = sameBook(currentItem, progress.current);
+        // A given entry is for the item, whichever level the page shows
+        const matches = progress.given
+            ? currentItem?.itemHrid === progress.current.itemHrid
+            : sameBook(currentItem, progress.current);
 
         // The wait is over once the wanted book is open, or the player opened some other one.
         // No readable item is the page still loading.
@@ -193,12 +210,14 @@ class ListingNextNavigator {
             this.nextBtn = btn;
         }
 
-        const label = progress.isLast ? 'Back to My Listings' : `Next (${progress.index + 1}/${progress.total})`;
+        const wayBack = progress.isLast && !progress.given;
+        let label = `Next (${progress.index + 1}/${progress.total})`;
+        if (progress.isLast) label = progress.given ? 'Done' : 'Back to My Listings';
         if (this.nextBtn.textContent !== label) {
             this.nextBtn.textContent = label;
             // The way back is longer than the shared width: two small lines within the button's height
-            this.nextBtn.toggleAttribute('data-mwi-two-line', progress.isLast);
-            this.nextBtn.style.whiteSpace = progress.isLast ? 'normal' : 'nowrap';
+            this.nextBtn.toggleAttribute('data-mwi-two-line', wayBack);
+            this.nextBtn.style.whiteSpace = wayBack ? 'normal' : 'nowrap';
         }
         if (this.nextBtn.disabled !== waiting) this.nextBtn.disabled = waiting;
     }
@@ -207,7 +226,10 @@ class ListingNextNavigator {
         const progress = listingRefreshNavigator.getSessionProgress();
         if (!progress || listingRefreshNavigator.isWaiting()) return;
 
-        if (progress.isLast) {
+        if (progress.isLast && progress.given) {
+            listingRefreshNavigator.endGiven();
+            this._restore();
+        } else if (progress.isLast) {
             listingRefreshNavigator.returnToListings();
             this._restore();
             navigateToMyListings();
