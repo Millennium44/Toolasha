@@ -9782,10 +9782,21 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
         };
         const before = { items: game.itemDetailMap, inventory: game.inventory };
         dm.getActionDetails = (hrid) => actions[hrid] || null;
+        // What an enhancing run reads of the character
+        const reads = {
+            getCommunityBuffLevel: () => 0,
+            getAchievementBuffRatioBoost: () => 0,
+            getAchievementBuffFlatBoost: () => 0,
+            getPersonalBuffFlatBoost: () => 0,
+            getHouseRoomLevel: () => 0,
+            getHouseRooms: () => new Map(),
+            getActionDrinkSlots: () => [],
+        };
+        Object.assign(dm, reads);
         game.itemDetailMap = Object.fromEntries(
             ['shard', 'spear', 'ingot', 'ore'].map((name) => [`/items/${name}`, { name, isTradable: true }])
         );
-        const purchase = (baseCrafts) => ({
+        const purchase = ({ kept, ...baseCrafts }) => ({
             itemHrid: '/items/refined_spear',
             enhancementLevel: 7,
             routeMaterials: [
@@ -9801,6 +9812,7 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
                     startLevel: 0,
                     targetLevel: 0,
                     baseCrafts,
+                    ...kept,
                 },
             },
         });
@@ -9817,8 +9829,22 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
             const made2 = { ...made1, '/items/ingot': '/actions/ingot' };
             game.inventory = [{ itemHrid: '/items/ingot', count: 10, itemLocationHrid: '/item_locations/inventory' }];
             expect(list(made2, made2)).toEqual({ '/items/shard': 40, '/items/ore': 20 });
+            // The same with a base that keeps its level, held at that level: each pick takes one copy
+            const enhancementMaterials = [{ itemHrid: '/items/ore', count: 5 }];
+            const made3 = { ...made1, kept: { kind: 'fresh-enhance', targetLevel: 7, enhancementMaterials } };
+            const spear = {
+                itemHrid: '/items/spear',
+                enhancementLevel: 7,
+                itemLocationHrid: '/item_locations/inventory',
+            };
+            game.inventory = [{ ...spear, count: 1 }];
+            expect(list(made3)).toEqual({ '/items/shard': 20 });
+            expect(list(made3, made3)).toEqual({ '/items/shard': 40, '/items/ingot': 10, '/items/ore': 5 });
+            game.inventory = [{ ...spear, count: 2 }];
+            expect(list(made3, made3)).toEqual({ '/items/shard': 40 });
         } finally {
             spy.mockRestore();
+            for (const read of Object.keys(reads)) delete dm[read];
             delete dm.getActionDetails;
             game.itemDetailMap = before.items;
             game.inventory = before.inventory;

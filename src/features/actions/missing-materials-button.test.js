@@ -1146,7 +1146,11 @@ describe('the marketplace clear-all control', () => {
     test.each([
         ['is not made yet', { craftSteps: [{ itemHrid: '/items/sword', count: 1 }] }, 'craft'],
         ['is made', { craftSteps: [], heldLevel: 0 }, 'enhance'],
-        ['is at its level', { craftSteps: [], heldLevel: 7 }, 'use'],
+        [
+            'is at its level',
+            { craftSteps: [], heldLevel: 7, enhancedCopies: [{ enhancementLevel: 7, count: 1 }] },
+            'use',
+        ],
     ])('Return, with a base to craft and enhance that %s', async (_label, line, step) => {
         const { container } = buildMarketplaceDom();
         const game = { handleEnhanceItem: vi.fn(), handleGoToAction: vi.fn() };
@@ -1163,6 +1167,8 @@ describe('the marketplace clear-all control', () => {
                 itemHrid: '/items/sword',
                 itemName: 'Sword',
                 isTradeable: false,
+                required: 1,
+                missing: line.craftSteps.length,
                 isUpgradeItem: true,
                 crafted: true,
                 ...line,
@@ -1179,6 +1185,8 @@ describe('the marketplace clear-all control', () => {
         });
         const returnTab = [...container.querySelectorAll('button')].find((tab) => tab.textContent.includes('Return'));
         expect(returnTab.textContent.includes('Enhance')).toBe(step === 'enhance');
+        // The bill keeps the copy at the level it is held at
+        expect(ledger.claims.missingMats).toMatchObject({ [`/items/sword|${line.heldLevel || 0}`]: 1 });
         returnTab.click();
         expect(game.handleGoToAction.mock.calls).toEqual(
             { craft: [['/actions/sword']], enhance: [], use: [['/actions/refine']] }[step]

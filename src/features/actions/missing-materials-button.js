@@ -1619,13 +1619,21 @@ async function handleMissingMaterialsClick(
 async function claimOpenBill(materials) {
     return reserve(
         RESERVATION_OWNER,
-        (materials || []).map((material) => ({
-            itemHrid: material.itemHrid,
-            // What a still-open credited order has delivered is this bill's stock too, though `required` is
-            // netted by the order and `have` already has those units taken off
-            count: material.required + (material.openFilled || 0),
-            enhancementLevel: material.enhancementLevel || 0,
-        })),
+        (materials || []).flatMap((material) => {
+            const { itemHrid, enhancedCopies = [] } = material;
+            const enhanced = enhancedCopies.reduce((sum, copies) => sum + copies.count, 0);
+            return [
+                // A crafted base's copies, each at the level it is held at
+                ...enhancedCopies.map((copies) => ({ itemHrid, ...copies })),
+                {
+                    itemHrid,
+                    // What a still-open credited order has delivered is this bill's stock too, though `required` is
+                    // netted by the order and `have` already has those units taken off
+                    count: material.required + (material.openFilled || 0) - enhanced,
+                    enhancementLevel: material.enhancementLevel || 0,
+                },
+            ];
+        }),
         // The craft the bill is for, and those made first for it: their own plans must not read this as
         // another plan's claim
         {

@@ -907,7 +907,14 @@ function craftedBaseLines(buys) {
             buy,
             lines.filter((line) => isBought(line) && line.required > 0).map((line) => toLine(line, line.required))
         );
-        for (const line of lines) if (line.crafted) add(taken, line, line.required - line.missing);
+        for (const line of lines.filter((row) => row.crafted)) {
+            let units = line.required - line.missing;
+            for (const { enhancementLevel, count: copies } of line.enhancedCopies || []) {
+                add(taken, { ...line, enhancementLevel }, copies);
+                units -= copies;
+            }
+            add(taken, line, units);
+        }
     }
     return result;
 }

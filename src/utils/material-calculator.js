@@ -761,13 +761,18 @@ function countMaterials(
         // Last, so held copies go to the lines that buy the same item first and only what is left counts here.
         // Which copies were crafted is not known, and a guess changes the total while the list is being bought
         const baseHrid = baseCrafts ? actionDetails.upgradeItemHrid : null;
-        // A base being enhanced for this craft is still the base
+        // A base being enhanced for this craft is still the base. The highest copies first, as for the enhancing left,
+        // and one a craft: what else is made from this item takes +0 copies
         const stock = { have: 0, queued: 0, available: 0 };
-        let heldLevel = 0;
-        for (let level = 0; baseHrid && level <= topLevel; level++) {
+        const enhancedCopies = [];
+        for (let level = topLevel; baseHrid && level >= 0; level--) {
             const line = stockLine(baseHrid, level);
-            for (const key of Object.keys(stock)) stock[key] += line?.[key] || 0;
-            if (line?.available > 0) heldLevel = level;
+            const free = line?.available || 0;
+            const count = level > 0 ? Math.min(free, numActions - stock.available) : free;
+            stock.have += line?.have || 0;
+            stock.queued += line?.queued || 0;
+            stock.available += count;
+            if (level > 0 && count > 0) enhancedCopies.push({ enhancementLevel: level, count });
         }
         const spareOf = (itemHrid) => (itemHrid === baseHrid ? stock.available : stockLine(itemHrid)?.available || 0);
         const plan = expandListCrafts(crafts, roots, spareOf);
@@ -793,7 +798,9 @@ function countMaterials(
                 craftSteps: steps,
                 ...(isBase
                     ? {
-                          heldLevel,
+                          heldLevel: enhancedCopies[0]?.enhancementLevel || 0,
+                          // Which of the units taken are not +0 copies: each level is its own stock to claim
+                          ...(enhancedCopies.length ? { enhancedCopies } : {}),
                           requiresEnhancement: enhancesBase,
                           acquisition: {
                               kind: acquisition.kind,
