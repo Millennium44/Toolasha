@@ -22,6 +22,10 @@ Another script on the page can now hand over a list of items, and you step throu
 
 When some of an item is kept for queued actions or reservations, the Bulk Sell strip now says how many it leaves out and why, instead of just offering a smaller number.
 
+### Equipment Watch says when a craft also needs enhancing
+
+A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
