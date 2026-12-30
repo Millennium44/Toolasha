@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Custom inventory tabs that fill themselves
+
+A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
