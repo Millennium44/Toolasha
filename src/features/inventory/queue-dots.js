@@ -4,6 +4,7 @@
  *
  * Counted rows come from `calculateQueuedMaterialsForAction` and rows without a max count from
  * `unlimitedRowInputs`; the alchemy coin fee and the entry key are added here, since neither of those reads them.
+ * A key gets no figure: one is spent per chest, and a run pays a varying number of chests.
  * The queue is read once per change; a tile costs one lookup. An enhanced copy is its own stock, so a +5 row dots
  * the +5 tile only.
  */
@@ -14,6 +15,7 @@ import inventoryBadgeManager from './inventory-badge-manager.js';
 import { calculateQueuedMaterialsForAction, unlimitedRowInputs } from '../../utils/material-calculator.js';
 import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { parseItemHash } from '../../utils/item-hash.js';
+import { entryKeyFor } from '../../utils/key-ledger.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 
@@ -35,15 +37,28 @@ const EVENTS = [
     'character_switched',
 ];
 
-/** {need: Map, endless: Set, held: Map}, all keyed `hrid` or `hrid@level`; null until a tile asks after a change */
+/** {need: Map, atMost: Set, keys: Set, endless: Set, held: Map}, all keyed `hrid` or `hrid@level`; null until a tile asks after a change */
 let stock = null;
 let sweepTimer = null;
 let unsubscribers = [];
 
-/** What the queue will use and what the bag holds, read now */
+/** What the queue will use and what the bag holds, read now; a failed read is logged once and marks nothing */
+function readStockSafely() {
+    try {
+        return readStock();
+    } catch (error) {
+        console.error('[QueueDots] Reading the queue failed:', error);
+        return { need: new Map(), atMost: new Set(), keys: new Set(), endless: new Set(), held: new Map() };
+    }
+}
+
 function readStock() {
     const need = new Map(calculateQueuedMaterialsForAction(null));
     const endless = unlimitedRowInputs({ upgradeStackOnly: true });
+    /** Stacks whose counted figure is a ceiling: a catalyst or protection is not spent every action */
+    const atMost = new Set();
+    /** Entry keys: one goes per chest, so a run's count is not known ahead */
+    const keys = new Set();
 
     for (const action of dataManager.getCurrentActions?.() || []) {
         if (!action || action.isDone) continue;
@@ -54,14 +69,23 @@ function readStock() {
             if (left === Infinity) endless.add(hrid);
             else need.set(hrid, (need.get(hrid) || 0) + perAction * left);
         };
-        const type = String(action.actionHrid).startsWith('/actions/alchemy/')
-            ? getAlchemyTypeFromActionHrid(action.actionHrid)
-            : null;
-        if (type) {
-            const { itemHrid } = parseItemHash(action.primaryItemHash);
-            add(COIN_HRID, itemHrid ? getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), type) : 0);
+        const { itemHrid } = parseItemHash(action.primaryItemHash);
+        const alchemy = String(action.actionHrid).startsWith('/actions/alchemy/');
+        const enhancing = String(action.actionHrid).startsWith('/actions/enhancing/');
+        if (alchemy || enhancing) {
+            const spare = parseItemHash(action.secondaryItemHash);
+            if (spare.itemHrid) atMost.add(stockKey(spare.itemHrid, spare.level));
         }
-        add(dataManager.getActionDetails?.(action.actionHrid)?.combatZoneInfo?.dungeonInfo?.keyItemHrid, 1);
+        // An enhance stops at its target, so its materials are a ceiling too
+        if (enhancing) {
+            for (const cost of dataManager.getItemDetails?.(itemHrid)?.enhancementCosts || [])
+                atMost.add(cost.itemHrid);
+        }
+        const type = alchemy ? getAlchemyTypeFromActionHrid(action.actionHrid) : null;
+        if (type && itemHrid) add(COIN_HRID, getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), type));
+        const dungeon = dataManager.getActionDetails?.(action.actionHrid)?.combatZoneInfo?.dungeonInfo;
+        const key = dungeon && (dungeon.keyItemHrid || entryKeyFor(action.actionHrid));
+        if (key) keys.add(key);
     }
 
     const held = new Map();
@@ -70,7 +94,7 @@ function readStock() {
         const key = stockKey(item.itemHrid, Number(item.enhancementLevel) || 0);
         held.set(key, (held.get(key) || 0) + (Number(item.count) || 0));
     }
-    return { need, endless, held };
+    return { need, atMost, keys, endless, held };
 }
 
 function stockKey(hrid, level) {
@@ -81,11 +105,12 @@ function stockKey(hrid, level) {
 function lineFor(key) {
     if (stock.endless.has(key)) return 'Your queue uses this until it runs out.';
     const need = Math.ceil(stock.need.get(key) || 0);
-    if (!(need > 0)) return null;
+    if (!(need > 0)) return stock.keys.has(key) ? "Your queue's dungeon runs use this." : null;
     const held = stock.held.get(key) || 0;
+    const figure = `${stock.atMost.has(key) ? 'up to ' : ''}${formatWithSeparator(need)}`;
     return need > held
-        ? `Your queue needs ${formatWithSeparator(need)}, you hold ${formatWithSeparator(held)}.`
-        : `Your queue uses ${formatWithSeparator(need)} of the ${formatWithSeparator(held)} you hold.`;
+        ? `Your queue needs ${figure}, you hold ${formatWithSeparator(held)}.`
+        : `Your queue uses ${figure} of the ${formatWithSeparator(held)} you hold.`;
 }
 
 function createDot() {
@@ -112,7 +137,7 @@ function markTile(tile) {
     const hrid = itemHridFromIcon(tile, dataManager.getInitClientData?.()?.itemDetailMap);
     let line = null;
     if (hrid) {
-        stock ??= readStock();
+        stock ??= readStockSafely();
         const shown = tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent || '';
         line = lineFor(stockKey(hrid, Number(shown.replace(/\D/g, '')) || 0));
     }

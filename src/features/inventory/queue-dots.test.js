@@ -150,15 +150,34 @@ describe('queue dots', () => {
             ],
             {
                 gem: 'Your queue uses 5 of the 20 you hold.',
-                catalyst: 'Your queue uses 5 of the 9 you hold.',
+                catalyst: 'Your queue uses up to 5 of the 9 you hold.',
                 coin: 'Your queue uses 1,000 of the 5,000 you hold.',
             },
         ],
         [
             'a dungeon row',
             [{ actionHrid: '/actions/combat/den', ...counted(3), currentCount: 1 }],
-            { den_key: 'Your queue uses 2 of the 7 you hold.' },
+            { den_key: "Your queue's dungeon runs use this." },
         ],
+        [
+            'a counted +5 enhance',
+            [
+                {
+                    actionHrid: '/actions/enhancing/enhance',
+                    ...counted(10),
+                    currentCount: 0,
+                    primaryItemHash: '1::/item_locations/inventory::/items/sword::5',
+                    secondaryItemHash: '1::/item_locations/inventory::/items/mirror::0',
+                },
+            ],
+            {
+                'sword+5': 'Your queue uses 1 of the 1 you hold.',
+                shard: 'Your queue needs up to 20, you hold 4.',
+                mirror: 'Your queue uses up to 10 of the 50 you hold.',
+            },
+        ],
+        ['a done row without a count', [craft({ isDone: true })], {}],
+        ['a plain combat row', [{ actionHrid: '/actions/combat/fly', currentCount: 0 }], {}],
     ])('%s', (_name, actions, expected) => {
         world.actions = actions;
         queueDots.initialize();
