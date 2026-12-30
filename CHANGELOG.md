@@ -22,6 +22,10 @@ A custom tab can now fill by mark instead of by hand: when a companion script on
 
 Playing the labyrinth with sync on two devices or tabs is now much less likely to count a won room as a loss, or to lose or double a win, in the accuracy record. Update every device you play on: an older version syncing with a new one can keep changing the same record until it is updated.
 
+### Stop counting your open buy orders
+
+Press "On order" on a missing materials tab to buy that item's full amount anyway. A new setting, "Missing materials: count my open buy orders", turns the counting off for all of those tabs.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
