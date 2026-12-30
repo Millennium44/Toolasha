@@ -16,6 +16,9 @@
  * rows, so the first place is held with CSS `order` and the node is appended: React's own children
  * and other features' inserts keep their DOM positions.
  *
+ * Another script on the page can hand over its own list of items (startGiven). That walk is kept apart from the
+ * player's own session: it never resumes from it or moves its place, and hides it until Refresh is pressed again.
+ *
  * Reads the row.dataset.itemHrid / listingId that listing-price-display.js stamps, and falls back to the
  * game's row keys for rows it did not (its own setting may be off).
  */
@@ -39,6 +42,10 @@ export const OPEN_WAIT_MS = 4000;
 
 /** How long Refresh ignores presses after "Back to My Listings", whose double-click lands on it */
 export const RETURN_GUARD_MS = 400;
+
+/** The most entries startGiven takes at once */
+export const MAX_GIVEN_ITEMS = 50;
+const MAX_ENHANCEMENT_LEVEL = 20;
 
 // Ids, to outrank the game's own button classes. The Next margin matches the side margin the game
 // gives My Listings and not the order book's nav row, so the two left edges line up.
@@ -90,8 +97,12 @@ class ListingRefreshNavigator {
         this.watcher = null;
         this.refreshBtn = null;
         this.session = null; // { items: [{itemHrid, enhancementLevel, listingId}], currentIndex }
+        /** A list another script handed over: { items: [{itemHrid, enhancementLevel}], currentIndex } */
+        this.given = null;
+        /** A given walk has replaced the player's own session on screen; only Refresh brings it back */
+        this.ownHidden = false;
         this.wait = null; // { from: {itemHrid, enhancementLevel}|null, byRefresh, timer } while a press loads
-        /** Set by listing-next-navigator.js: { openItem(), expired() } */
+        /** Set by listing-next-navigator.js: { openItem(), offered(), redraw(), expired() } */
         this.waitHooks = null;
         this.returnedAt = null; // when "Back to My Listings" was pressed
     }
@@ -237,7 +248,109 @@ class ListingRefreshNavigator {
         }
 
         this.session = { items, currentIndex: startIndex };
+        this.given = null;
+        this.ownHidden = false;
         this._navigateToCurrent(true);
+    }
+
+    /**
+     * Walk a list of items another script on the page hands over, one order book per press. Only the first is
+     * opened here. One entry per item is kept, since one open fetches every enhancement level.
+     * @param {{items: Array<{itemHrid: string, enhancementLevel?: number}>}} params - At most MAX_GIVEN_ITEMS
+     * @returns {{started: boolean, message?: string}} `message` says why it did not start, or what was left out
+     */
+    startGiven(params) {
+        const items = params?.items;
+        const refuse = (message) => ({ started: false, message });
+        // Without the Next navigator nothing could ever offer the second item
+        if (!config.getSetting('market_listingRefreshNavigator') || !this.isInitialized || !this.waitHooks) {
+            return refuse('The Refresh/Next buttons for cycling listings are turned off or not ready.');
+        }
+        if (!Array.isArray(items) || items.length === 0) return refuse('No items were given.');
+        if (items.length > MAX_GIVEN_ITEMS) return refuse(`At most ${MAX_GIVEN_ITEMS} items can be given at once.`);
+        if (this.given && this.wait) return refuse('The last order book is still loading.');
+        if (!this.given && this._ownInProgress()) {
+            return refuse(
+                'Your own listing refresh is in progress. Finish it, or go back to My Listings, and try again.'
+            );
+        }
+
+        const { kept, leftOut } = this._checkGiven(items);
+        const omitted = leftOut.length ? `Left out: ${leftOut.join(', ')}.` : '';
+        if (kept.length === 0) return refuse(`None of these items can be opened. ${omitted}`);
+
+        const previous = this.given;
+        this.given = { items: kept, currentIndex: 0 };
+        let opened = false;
+        try {
+            opened = this._navigateToCurrent();
+        } catch (error) {
+            console.error('[Listing Refresh Navigator] Opening a given item failed:', error);
+        }
+        if (!opened) {
+            this.given = previous;
+            return refuse('The Marketplace could not be opened.');
+        }
+        this.ownHidden = true;
+        // The item may already be open, and then no DOM change would draw Next
+        this.waitHooks.redraw();
+        return omitted ? { started: true, message: omitted } : { started: true };
+    }
+
+    /**
+     * @param {Array<*>} entries - What startGiven was handed
+     * @returns {{kept: Array<{itemHrid: string, enhancementLevel: number}>, leftOut: string[]}} `leftOut` says
+     *   which item and why
+     */
+    _checkGiven(entries) {
+        const kept = [];
+        const leftOut = [];
+        for (const entry of entries) {
+            const itemHrid = entry?.itemHrid;
+            const details = typeof itemHrid === 'string' ? dataManager.getItemDetails(itemHrid) : null;
+            const level = entry?.enhancementLevel ?? 0;
+            const name = details?.name || String(itemHrid ?? 'an entry with no item');
+            if (!details) leftOut.push(`${name} (unknown item)`);
+            else if (!navigateToMarketplace.canOpen(itemHrid)) leftOut.push(`${name} (not tradable)`);
+            else if (!Number.isInteger(level) || level < 0 || level > MAX_ENHANCEMENT_LEVEL) {
+                leftOut.push(`${name} (bad enhancement level)`);
+            } else if (!kept.some((item) => item.itemHrid === itemHrid)) {
+                kept.push({ itemHrid, enhancementLevel: level });
+            }
+        }
+        return { kept, leftOut };
+    }
+
+    /**
+     * An own session stays in memory after the player wanders off, to be resumed, so its existence says nothing. It
+     * is in progress only while a press is loading or its Next button is on offer; leaving that page ends both.
+     * @returns {boolean}
+     */
+    _ownInProgress() {
+        if (!this.session || this.ownHidden) return false;
+        return this.isWaiting() || this.waitHooks.offered();
+    }
+
+    /**
+     * @returns {{running: boolean, index: number, total: number,
+     *   items: Array<{itemHrid: string, enhancementLevel: number}>}|null} A copy; null when there is no given walk
+     */
+    givenWalk() {
+        if (!this.given) return null;
+        const { items, currentIndex } = this.given;
+        return { running: true, index: currentIndex, total: items.length, items: items.map((item) => ({ ...item })) };
+    }
+
+    /** End a given walk; the player's own session keeps its place */
+    endGiven() {
+        this.endWait();
+        this.given = null;
+    }
+
+    /** The walk the Next button steps through */
+    _activeWalk() {
+        if (this.given) return this.given;
+        return this.ownHidden ? null : this.session;
     }
 
     /**
@@ -254,30 +367,38 @@ class ListingRefreshNavigator {
         return (row) => byId.get(String(idsByRow.get(row)));
     }
 
-    /** @param {boolean} [byRefresh] - Whether the Refresh button was pressed */
+    /**
+     * @param {boolean} [byRefresh] - Whether the Refresh button was pressed
+     * @returns {boolean} Whether the game was asked to open the current item
+     */
     _navigateToCurrent(byRefresh = false) {
-        const item = this.session?.items[this.session.currentIndex];
-        if (!item?.itemHrid) return;
+        const walk = this._activeWalk();
+        const item = walk?.items[walk.currentIndex];
+        if (!item?.itemHrid) return false;
         const from = this.waitHooks?.openItem() ?? null;
         if (navigateToMarketplace(item.itemHrid, item.enhancementLevel) === false) {
             this.endWait();
-        } else {
-            this._beginWait(from, byRefresh);
+            return false;
         }
+        this._beginWait(from, byRefresh);
+        return true;
     }
 
     /**
-     * @returns {{current: {itemHrid: string, enhancementLevel: number, listingId: string|null},
-     *   index: number, total: number, isLast: boolean}|null} Null when no session is active.
+     * @returns {{current: {itemHrid: string, enhancementLevel: number, listingId?: string|null},
+     *   index: number, total: number, isLast: boolean, given?: true}|null} Null when no walk is active; `given`
+     *   is there only for a list another script handed over.
      */
     getSessionProgress() {
-        if (!this.session) return null;
-        const { items, currentIndex } = this.session;
+        const walk = this._activeWalk();
+        if (!walk) return null;
+        const { items, currentIndex } = walk;
         return {
             current: items[currentIndex],
             index: currentIndex,
             total: items.length,
             isLast: currentIndex >= items.length - 1,
+            ...(walk === this.given && { given: true }),
         };
     }
 
@@ -287,8 +408,9 @@ class ListingRefreshNavigator {
      * @returns {boolean} True when advanced; false when there is no session or already at the end.
      */
     advanceSession() {
-        if (!this.session || this.session.currentIndex >= this.session.items.length - 1) return false;
-        this.session.currentIndex += 1;
+        const walk = this._activeWalk();
+        if (!walk || walk.currentIndex >= walk.items.length - 1) return false;
+        walk.currentIndex += 1;
         this._navigateToCurrent();
         return true;
     }
@@ -324,6 +446,8 @@ class ListingRefreshNavigator {
             this.endWait();
             removeStyles(LISTING_BTN_STYLE_ID);
             this.session = null;
+            this.given = null;
+            this.ownHidden = false;
             this.returnedAt = null;
             this.isInitialized = false;
         } catch (error) {
