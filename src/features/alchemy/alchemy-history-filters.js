@@ -48,12 +48,15 @@ export function filterAlchemyHistorySessions(sessions, filters, getItemName) {
  * @param {string} options.sortDirection - asc or desc
  * @param {Function} options.getItemName - Displayed item name lookup
  * @param {Map} options.profitCache - Already computed per-session profit records
- * @param {(session: Object) => number|null} [options.getProfitPerHour] - Profit/h for the derived _profitPerHour column
+ * @param {(session: Object) => number|null} [options.getProfitPerHour] - Profit/h for the _profitPerHour and
+ *   _profitPerDay columns
+ * @param {(session: Object) => Object} [options.getProfit] - Profit record of a session, where the id alone is not
+ *   unique; defaults to `profitCache` by id
  * @returns {Array<Object>} A new, stably ordered array
  */
 export function sortAlchemyHistorySessions(
     sessions,
-    { sortColumn, sortDirection, getItemName, profitCache, getProfitPerHour }
+    { sortColumn, sortDirection, getItemName, profitCache, getProfitPerHour, getProfit }
 ) {
     return [...sessions].sort((a, b) => {
         let aVal = a[sortColumn] ?? 0;
@@ -62,9 +65,10 @@ export function sortAlchemyHistorySessions(
             aVal = getItemName(String(aVal));
             bVal = getItemName(String(bVal));
         } else if (sortColumn === '_profit') {
-            aVal = profitCache.get(a.id)?.profit ?? 0;
-            bVal = profitCache.get(b.id)?.profit ?? 0;
-        } else if (sortColumn === '_profitPerHour') {
+            aVal = (getProfit ? getProfit(a) : profitCache.get(a.id))?.profit ?? 0;
+            bVal = (getProfit ? getProfit(b) : profitCache.get(b.id))?.profit ?? 0;
+        } else if (sortColumn === '_profitPerHour' || sortColumn === '_profitPerDay') {
+            // Profit/d is Profit/h times 24, so both order by the hourly figure
             // A session with no per-hour figure ("—") sorts after every real one in both directions
             aVal = getProfitPerHour?.(a) ?? null;
             bVal = getProfitPerHour?.(b) ?? null;

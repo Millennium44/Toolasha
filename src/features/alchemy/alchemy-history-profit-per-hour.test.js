@@ -77,6 +77,7 @@ const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js')
 const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
 const { formatKMB } = await import('../../utils/formatters.js');
+const { sessionProfitPerHour } = await import('./alchemy-session-hours.js');
 
 const VIEWERS = [
     ['transmute', transmuteHistoryViewer],
@@ -121,6 +122,11 @@ function draw(viewer, sessions) {
 
 function perHourCells(kind) {
     const rows = document.querySelectorAll(`.mwi-${kind}-history-table-container tbody tr`);
+    return Array.from(rows).map((row) => row.cells[row.cells.length - 3]);
+}
+
+function perDayCells(kind) {
+    const rows = document.querySelectorAll(`.mwi-${kind}-history-table-container tbody tr`);
     return Array.from(rows).map((row) => row.cells[row.cells.length - 2]);
 }
 
@@ -128,7 +134,7 @@ function totalsLastCells(kind) {
     const rows = document.querySelectorAll(`.mwi-${kind}-history-totals-container tbody tr`);
     return Array.from(rows).map((row) => ({
         label: row.cells[0].textContent,
-        cell: row.cells[row.cells.length - 1],
+        cell: row.cells[row.cells.length - 2],
     }));
 }
 
@@ -189,6 +195,22 @@ describe.each(VIEWERS)('%s history: Profit/h on a session row', (kind, viewer) =
         expect(cell.textContent).toBe(formatKMB(viewer.computeSessionProfit(s).profit / hours, 1) + '?');
         expect(cell.title).toContain('only 1m of activity');
         expect(cell.style.opacity).toBe('0.6');
+    });
+
+    test.each([
+        ['a measured hour', {}],
+        ['a short run', { lastActivityTime: START + 60 * 1000 }],
+        ['no hours', { lastActivityTime: START }],
+    ])('Profit/d is Profit/h × 24 with the same marks and dash: %s', (_name, overrides) => {
+        if (overrides.lastActivityTime === START) mocks.timing = null;
+        draw(viewer, [session(overrides)]);
+        const [hour] = perHourCells(kind);
+        const [day] = perDayCells(kind);
+        const hourly = sessionProfitPerHour(viewer.sessions[0], viewer.profitCache.get('s1'), mocks.timing);
+        expect(day.textContent).toBe(
+            hourly.perHour === null ? '—' : formatKMB(hourly.perHour * 24, 1) + hour.textContent.match(/[^\dKMB.]*$/)[0]
+        );
+        expect([day.title, day.style.opacity]).toEqual([hour.title, hour.style.opacity]);
     });
 
     test('one action with no readable action time has no hours, so a dash', () => {
@@ -389,14 +411,22 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         expect(rows[0]).toContain('"10"');
     });
 
-    test('end time and duration are appended after Profit/h; existing columns keep their places', () => {
+    test('Profit/d sits after Profit/h, then end time and duration', () => {
         const s = session({ hours: 2 });
         draw(viewer, [s]);
         const [header, row] = captureCsv().split('\n');
         const headers = header.split('","').map((h) => h.replace(/"/g, ''));
-        expect(headers.slice(-5)).toEqual(['Profit', 'Data Note', 'Profit/h', 'Session End', 'Duration (min)']);
+        expect(headers.slice(-6)).toEqual([
+            'Profit',
+            'Data Note',
+            'Profit/h',
+            'Profit/d',
+            'Session End',
+            'Duration (min)',
+        ]);
         const cells = row.slice(1, -1).split('","');
-        expect(cells.at(-3)).toBe(String(Math.round(viewer.computeSessionProfit(s).profit / 2)));
+        expect(cells.at(-4)).toBe(String(Math.round(viewer.computeSessionProfit(s).profit / 2)));
+        expect(cells.at(-3)).toBe(String(Math.round(viewer.computeSessionProfit(s).profit * 12)));
         expect(cells.at(-2)).toBe(formatDateTime(new Date(s.lastActivityTime)));
         expect(cells.at(-1)).toBe(((s.lastActivityTime - s.startTime) / 60000).toFixed(1));
     });
@@ -410,10 +440,10 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
 
     test('a dash is an empty cell; a short run and an estimate say so in the Data Note', () => {
         draw(viewer, [session({ id: 'none', lastActivityTime: undefined, totalAttempts: 0 })]);
-        expect(captureCsv().split('\n')[1].split('","').at(-3)).toBe('');
+        expect(captureCsv().split('\n')[1].split('","').at(-4)).toBe('');
         draw(viewer, [session({ id: 'short', lastActivityTime: START + 1000 })]);
         const short = captureCsv().split('\n')[1];
-        expect(Number(short.split('","').at(-3))).not.toBe(0);
+        expect(Number(short.split('","').at(-4))).not.toBe(0);
         expect(short).toContain('under 5 minutes');
         draw(viewer, [session({ lastActivityTime: undefined, totalAttempts: 3600 })]);
         expect(captureCsv().split('\n')[1]).toContain('hours estimated');

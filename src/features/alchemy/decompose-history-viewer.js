@@ -87,6 +87,9 @@ import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
     PROFIT_PER_HOUR_HEADER_TITLE,
     PROFIT_PER_HOUR_LEGEND,
+    PROFIT_PER_DAY_HEADER_TITLE,
+    asProfitPerDay,
+    createProfitPerDayCell,
     createProfitPerHourCell,
     CSV_TIME_HEADERS,
     csvProfitPerHour,
@@ -153,6 +156,7 @@ const DECOMPOSE_TOTALS_COLUMNS = [
             'Above this, decomposing paid for itself; below it, it did not.',
     },
     { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
+    { label: 'Profit/d', title: PROFIT_PER_DAY_HEADER_TITLE },
 ];
 
 /** Footnote markers under the decompose totals table. @type {Array<string>} */
@@ -676,6 +680,7 @@ class DecomposeHistoryViewer {
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
             { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
+            { key: '_profitPerDay', label: 'Profit/d', filterable: false, title: PROFIT_PER_DAY_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -777,13 +782,7 @@ class DecomposeHistoryViewer {
                     background: ${index % 2 === 0 ? '#2a2a2a' : '#252525'};
                 `;
 
-                // Session Start
-                const dateCell = document.createElement('td');
-                dateCell.textContent = formatDateTime(new Date(session.startTime));
-                appendPreFixMarker(dateCell, session, 'decompose');
-                dateCell.style.padding = '6px 10px';
-                appendSessionSpan(dateCell, session, decomposeHistoryTracker.activeSession);
-                row.appendChild(dateCell);
+                row.appendChild(this.createStartCell(session));
 
                 // Input Item
                 const { cell: inputCell, line: inputLine } = createItemCell();
@@ -866,46 +865,9 @@ class DecomposeHistoryViewer {
                 row.appendChild(pcCell);
 
                 // Profit
-                const profitCell = document.createElement('td');
                 const profitDetail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-                // An unpriced input makes the figure incomplete, not zero-cost,
-                // and an unpriced output is the same gap on the other side —
-                // each has its own mark so the two are never confused with a
-                // real loss or a real zero
-                profitCell.textContent =
-                    formatKMB(profitDetail.profit, 1) +
-                    (profitDetail.inputUnpriced ? '*' : '') +
-                    (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
-                    (profitDetail.catalystUnpriced ? '†' : '') +
-                    (profitDetail.catalystUnrecorded ? '‡' : '') +
-                    (profitDetail.revenueUnpriced ? '¶' : '') +
-                    (profitDetail.revenueShopValued ? '§' : '');
-                profitCell.style.cssText = `
-                    padding: 6px 10px;
-                    font-weight: bold;
-                    color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
-                `;
-                profitCell.title =
-                    `Output value: ${formatKMB(profitDetail.revenue, 1)}` +
-                    `${profitDetail.revenueUnpriced ? ' (¶ unpriced — incomplete, not zero)' : ''}` +
-                    `${profitDetail.revenueShopValued ? ' (§ includes a shop-derived value — see the result line below)' : ''}\n` +
-                    `${formatInputCostLine(profitDetail)}\n` +
-                    `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}\n` +
-                    `Alchemy coins: −${formatKMB(profitDetail.coinCost, 1)}`;
-                row.appendChild(profitCell);
-
-                row.appendChild(
-                    createProfitPerHourCell(
-                        session,
-                        profitDetail,
-                        this.getTiming(session.inputItemHrid),
-                        {
-                            profit: config.COLOR_PROFIT,
-                            loss: config.COLOR_LOSS,
-                        },
-                        { shopMark: '§' }
-                    )
-                );
+                row.appendChild(this.createProfitCell(session, profitDetail));
+                row.append(...this.createRateCells(session, profitDetail));
 
                 // Delete
                 const deleteCell = document.createElement('td');
@@ -1006,6 +968,70 @@ class DecomposeHistoryViewer {
             line.appendChild(text);
             list.appendChild(line);
         });
+    }
+
+    /**
+     * The Session Start cell of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @returns {HTMLTableCellElement}
+     */
+    createStartCell(session) {
+        const cell = document.createElement('td');
+        cell.textContent = formatDateTime(new Date(session.startTime));
+        appendPreFixMarker(cell, session, 'decompose');
+        cell.style.padding = '6px 10px';
+        appendSessionSpan(cell, session, decomposeHistoryTracker.activeSession);
+        return cell;
+    }
+
+    /**
+     * The Profit cell of a session row, also drawn by the All tab.
+     * @param {Object} _session
+     * @param {Object} profitDetail - A `computeSessionProfit` result
+     * @returns {HTMLTableCellElement}
+     */
+    createProfitCell(_session, profitDetail) {
+        const profitCell = document.createElement('td');
+        // An unpriced input makes the figure incomplete, not zero-cost,
+        // and an unpriced output is the same gap on the other side —
+        // each has its own mark so the two are never confused with a
+        // real loss or a real zero
+        profitCell.textContent =
+            formatKMB(profitDetail.profit, 1) +
+            (profitDetail.inputUnpriced ? '*' : '') +
+            (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
+            (profitDetail.catalystUnpriced ? '†' : '') +
+            (profitDetail.catalystUnrecorded ? '‡' : '') +
+            (profitDetail.revenueUnpriced ? '¶' : '') +
+            (profitDetail.revenueShopValued ? '§' : '');
+        profitCell.style.cssText = `
+            padding: 6px 10px;
+            font-weight: bold;
+            color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
+        `;
+        profitCell.title =
+            `Output value: ${formatKMB(profitDetail.revenue, 1)}` +
+            `${profitDetail.revenueUnpriced ? ' (¶ unpriced — incomplete, not zero)' : ''}` +
+            `${profitDetail.revenueShopValued ? ' (§ includes a shop-derived value — see the result line below)' : ''}\n` +
+            `${formatInputCostLine(profitDetail)}\n` +
+            `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}\n` +
+            `Alchemy coins: −${formatKMB(profitDetail.coinCost, 1)}`;
+        return profitCell;
+    }
+
+    /**
+     * The Profit/h and Profit/d cells of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {Array<HTMLTableCellElement>}
+     */
+    createRateCells(session, detail) {
+        const timing = this.getTiming(session.inputItemHrid);
+        const colors = { profit: config.COLOR_PROFIT, loss: config.COLOR_LOSS };
+        return [
+            createProfitPerHourCell(session, detail, timing, colors, { shopMark: '§' }),
+            createProfitPerDayCell(session, detail, timing, colors, { shopMark: '§' }),
+        ];
     }
 
     // ─── Totals by Input Item ───────────────────────────────────────────────
@@ -1229,7 +1255,7 @@ class DecomposeHistoryViewer {
      * @param {number} index
      * @returns {HTMLTableRowElement}
      */
-    buildTotalsRow(group, index) {
+    buildTotalsRow(group, index, hoursMap = this.hoursMap) {
         const row = document.createElement('tr');
         row.style.cssText = totalsRowStyle(index, { pooled: group.pooled });
 
@@ -1358,10 +1384,12 @@ class DecomposeHistoryViewer {
         );
 
         const hours = group.pooled
-            ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
-            : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+            ? sumHours(group.memberHrids.map((hrid) => hoursMap?.get(hrid)))
+            : sumHours([hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours, { shopMark: '§' });
         row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(createTotalsCell(perDay.text, { title: perDay.title, sort: perDay.value }));
 
         return row;
     }
@@ -1514,6 +1542,8 @@ class DecomposeHistoryViewer {
             { shopMark: '§' }
         );
         row.appendChild(createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(createTotalsCell(perDay.text, { bold: true, title: perDay.title }));
 
         return row;
     }
@@ -1951,6 +1981,7 @@ class DecomposeHistoryViewer {
             'Profit',
             'Data Note',
             'Profit/h',
+            'Profit/d',
             ...CSV_TIME_HEADERS,
         ];
         this.timing = new Map();
@@ -2000,6 +2031,7 @@ class DecomposeHistoryViewer {
                 Math.round(detail.profit),
                 [this.buildDataNote(detail, session), perHour.note, times.note].filter(Boolean).join('; '),
                 perHour.value,
+                perHour.dayValue,
                 ...times.values,
             ]
                 .map(escape)
