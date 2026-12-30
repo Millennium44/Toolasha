@@ -1,6 +1,12 @@
 /** @vitest-environment happy-dom */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { SIM_PHONE_CSS, SIM_PHONE_STYLE_ID, SIM_UPGRADE_PHONE_CSS, ensureSimPhoneStyles } from './sim-phone-layout.js';
+import {
+    SIM_PHONE_CSS,
+    SIM_PHONE_STYLE_ID,
+    SIM_TOUCH_STYLE_ID,
+    SIM_UPGRADE_PHONE_CSS,
+    ensureSimPhoneStyles,
+} from './sim-phone-layout.js';
 
 describe('sim phone layout', () => {
     it('keeps phone loot item names on a full-width line rather than shrinking them behind numeric columns', () => {
@@ -42,6 +48,7 @@ describe('sim phone layout', () => {
         ensureSimPhoneStyles();
         ensureSimPhoneStyles();
         expect(document.querySelectorAll(`#${SIM_PHONE_STYLE_ID}`)).toHaveLength(1);
+        expect(document.querySelectorAll(`#${SIM_TOUCH_STYLE_ID}`)).toHaveLength(1);
     });
 
     it('lays the lab crate row on one grid line, labels beside their selects, at phone width only', () => {

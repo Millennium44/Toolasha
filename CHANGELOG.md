@@ -10,6 +10,20 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.
 
+### Small fixes on the craft panel, Bulk Sell and the gold panel
+
+- Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
+- On a wide screen, a Bulk Sell warning wraps instead of cutting off how many are held back.
+- "Where the gold came from" comes back when you switch characters and back, and closes when you turn it off.
+
+### Bigger Combat Sim buttons on phones
+
+On a touch screen, the loadout grid, the run queue and the Results comparison have buttons and ticks large enough to press, and long run names wrap instead of losing the zone.
+
+### Labyrinth runs keep the supplies used on the first floor
+
+Reloading the page before finishing floor 1 made the run forget how many torches, shrouds and beacons it started with, so its record showed too few used. The start is now saved at once.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.

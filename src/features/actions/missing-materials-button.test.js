@@ -127,7 +127,8 @@ vi.mock('./enhancement-display.js', () => ({
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ calculateEnhancementPath: () => null }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => ({}) }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
-vi.mock('../../utils/game-lookups.js', () => ({
+vi.mock('../../utils/game-lookups.js', async (importOriginal) => ({
+    getIconHref: (await importOriginal()).getIconHref,
     getShopCoinOnlyCost: () => 0,
     getActionHridFromName: () => null,
     getActionHridFromFiber: () => null,
@@ -2989,5 +2990,76 @@ describe('the enhancing coin total follows where the button sends the bill', () 
         state.testerShop = true;
         state.testerCosts = {};
         expect(missingMaterials.bundleBuyPriceOf(lines)).toBeUndefined();
+    });
+});
+
+describe('a pick in the upgrade slot', () => {
+    const XLINK = 'http://www.w3.org/1999/xlink';
+    const sprite = (name) => `/static/media/items_sprite.abc.svg#${name}`;
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+    const levels = () => state.calcCalls.map((args) => args[3].upgradeItemLevel);
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        state.settingsEnabled = true;
+        state.calcCalls = [];
+        state.actionMaterials = [];
+        state.panelActionHrid = '/actions/cheesesmithing/verdant_helmet';
+        state.actionDetailMap = {
+            [state.panelActionHrid]: {
+                type: '/action_types/cheesesmithing',
+                upgradeItemHrid: '/items/cheese_helmet',
+                inputItems: [{ itemHrid: '/items/verdant_cheese', count: 1 }],
+            },
+        };
+        document.body.innerHTML =
+            '<div class="SkillActionDetail_skillActionDetail__x"><input class="w-count" value="1">' +
+            '<div class="SkillActionDetail_upgradeItemSelectorInput__x"></div></div>';
+    });
+
+    afterEach(() => {
+        missingMaterials.cleanup();
+        document.body.innerHTML = '';
+        delete state.panelActionHrid;
+        delete state.actionDetailMap;
+        vi.useRealTimers();
+    });
+
+    test('redraws the button for what the slot now shows, until the feature is disabled', async () => {
+        const panel = document.querySelector('[class*="SkillActionDetail_skillActionDetail"]');
+        const slot = panel.querySelector('[class*="upgradeItemSelectorInput"]');
+        missingMaterials.initialize();
+
+        slot.innerHTML = `<svg><use href="${sprite('cheese_helmet')}"></use></svg>`;
+        await settle();
+        slot.insertAdjacentHTML('beforeend', '<div class="Item_enhancementLevel__x">+2</div>');
+        await settle();
+        slot.querySelector('[class*="Item_enhancementLevel"]').firstChild.data = '+3';
+        await settle();
+        // Another item, carried by xlink:href alone, is not the recipe's upgrade item
+        const use = slot.querySelector('use');
+        use.removeAttribute('href');
+        use.setAttributeNS(XLINK, 'xlink:href', sprite('cheese_hat'));
+        await settle();
+        use.setAttributeNS(XLINK, 'xlink:href', sprite('cheese_helmet'));
+        await settle();
+        slot.innerHTML = '';
+        await settle();
+        expect(levels()).toEqual([0, 2, 3, 0, 3, null]);
+
+        // The shown slot is unchanged, so nothing is redrawn (the button's own insertion included)
+        panel.appendChild(document.createElement('span'));
+        await settle();
+        expect(levels()).toHaveLength(6);
+
+        missingMaterials.cleanup();
+        slot.innerHTML = `<svg><use href="${sprite('cheese_helmet')}"></use></svg>`;
+        await settle();
+        expect(levels()).toHaveLength(6);
+
+        missingMaterials.initialize();
+        slot.innerHTML = '';
+        await settle();
+        expect(levels().slice(6)).toEqual([null]);
     });
 });
