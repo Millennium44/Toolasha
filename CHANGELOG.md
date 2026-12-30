@@ -62,6 +62,10 @@ The Alchemy row shows transmute, decompose and coinify separately, and now count
 
 Coins are no longer counted twice in the change by asset, and a row that ran against the change no longer shows a share of it. Chest luck shows what came out and what the boxes and keys were worth.
 
+### Labyrinth accuracy can judge more of your fights
+
+"Sim past fights" in the Accuracy tab works out the odds of recorded fights that had none, from the gear saved with each. A new setting, off by default, also calculates the room you are in while the map is hidden, at the cost of a simulation per room. A fight is now judged by the gear worn as it begins.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
