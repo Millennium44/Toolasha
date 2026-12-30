@@ -82,6 +82,9 @@ export function labyrinthRunStamp(startedAt) {
     return Number.isFinite(ms) ? String(ms) : text;
 }
 
+/** What names a labyrinth run in the combat loot recorder's rows, followed by its stamp. Never reads as a date */
+export const LABYRINTH_RUN_PREFIX = 'labyrinth|';
+
 /**
  * The crates in force: the open run's own while one is open, else the ones picked for the next run.
  *

@@ -65,6 +65,7 @@ export const WINDOWS = [
 /** One color per source, warm for income and cold for costs */
 const SOURCE_COLORS = {
     combat: '#ef4444',
+    labyrinth: '#0ea5e9',
     gathering: '#22c55e',
     production: '#3b82f6',
     tasks: '#f472b6',
@@ -95,7 +96,8 @@ function itemLabel(key) {
 
 /**
  * The mark a priced row carries when some item in it had no price and was counted at nothing: "≥" on an income row
- * (at least that much), "~" on a cost row (that cost is understated, so a net built on it is too good).
+ * (at least that much), "~" on a cost row (that cost is understated, so a net built on it is too good) and on a row
+ * that holds both.
  * @param {Object} attribution - From `attributeGoldSources`
  * @param {string} key - A source key
  * @returns {string} '≥', '~' or ''
@@ -146,14 +148,21 @@ export function unpricedSourceLines(attribution) {
         const minimum = attribution?.minimumSourceItems?.[key] || [];
         if (minimum.length > 0) {
             lines.push(
-                `${SOURCE_META[key].label}: ${plural(minimum.length, 'box', 'boxes')} counted at a value net worth ` +
-                    `holds only as a minimum (${minimum.map(itemLabel).join(', ')}), so this row is at least that much`
+                `${SOURCE_META[key].label}: ${plural(minimum.length, 'item')} counted at a value net worth holds only ` +
+                    `as a minimum (${minimum.map(itemLabel).join(', ')}), so this row is ` +
+                    (PRICED_SOURCE_KINDS[key] === 'income' ? 'at least that much' : 'only an estimate')
             );
         }
         const items = attribution?.unpricedSourceItems?.[key] || [];
         if (items.length === 0) continue;
         const names = items.map(itemLabel).join(', ');
         const label = SOURCE_META[key].label;
+        if (PRICED_SOURCE_KINDS[key] === 'both') {
+            lines.push(
+                `${label}: ${plural(items.length, 'item')} had no price and counted as nothing (${names}), so this row is only an estimate`
+            );
+            continue;
+        }
         lines.push(
             PRICED_SOURCE_KINDS[key] === 'income'
                 ? `${label}: ${plural(items.length, 'item')} had no price and counted as nothing (${names}), so this row is at least that much`
@@ -350,6 +359,31 @@ export function chestSidesText(attribution) {
 }
 
 /**
+ * What the labyrinth row does not have, in one sentence each.
+ * @param {Object|null} basis - `attribution.labyrinthBasis`
+ * @returns {string} The sentences, or '' when every run has its supplies
+ */
+export function labyrinthCoverageText(basis) {
+    const parts = [];
+    if (basis?.noSupplies > 0) {
+        parts.push(
+            `${plural(basis.noSupplies, 'run')} with no record of supplies used (a run still going has none until it ` +
+                'ends), so what they cost is not taken off.'
+        );
+    }
+    if (basis?.partSupplies > 0) {
+        parts.push(`${plural(basis.partSupplies, 'run')} with only part of the supplies recorded, so they cost more.`);
+    }
+    if (basis?.ambiguousEntries > 0) {
+        parts.push(
+            `${plural(basis.ambiguousEntries, 'loot log record')} lay across a different run and ` +
+                `${basis.ambiguousEntries === 1 ? 'was' : 'were'} set aside rather than counted twice.`
+        );
+    }
+    return parts.join(' ');
+}
+
+/**
  * The Alchemy row by action: what each kind made, which add up to the row.
  * @param {Object|null} attribution - From `attributeGoldSources`
  * @returns {Array<{kind: string, label: string, value: number}>} The kinds that moved anything, biggest first
@@ -441,6 +475,8 @@ export function formatAttributionAsText(attribution) {
         );
         const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
         if (chestSides) lines.push(`    ${chestSides}`);
+        const labyrinthNote = key === 'labyrinth' ? labyrinthCoverageText(attribution?.labyrinthBasis) : '';
+        if (labyrinthNote) lines.push(`    ${labyrinthNote}`);
         for (const line of key === 'alchemy' ? alchemyKindLines(attribution) : []) {
             lines.push(`    ${line.label}: ${line.value > 0 ? '+' : ''}${networthFormatter(Math.round(line.value))}`);
         }
@@ -465,7 +501,7 @@ export function formatAttributionAsText(attribution) {
     const unpricedLines = unpricedSourceLines(attribution);
     if (unpricedLines.length > 0) {
         lines.push('');
-        lines.push('Not fully priced (≥ at least, ~ understated cost):');
+        lines.push('Not fully priced (≥ at least, ~ estimate or understated cost):');
         for (const line of unpricedLines) lines.push(`  ${line}`);
     }
     lines.push('');
@@ -697,7 +733,9 @@ export function buildBars(attribution) {
                     ? `\n${short.trim()} ${
                           PRICED_SOURCE_KINDS[key] === 'income'
                               ? 'At least this much: some items in this row had no price, or only a minimum'
-                              : 'Some items in this row had no price and counted as free'
+                              : PRICED_SOURCE_KINDS[key] === 'both'
+                                ? 'Some items in this row had no price, or only a minimum'
+                                : 'Some items in this row had no price and counted as free'
                       }.`
                     : '');
             track.appendChild(segment);
@@ -860,6 +898,8 @@ export function buildTotalsTable(attribution) {
         );
         const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
         if (chestSides) addSubLine('chest-sides', chestSides, meta.note);
+        const labyrinthNote = key === 'labyrinth' ? labyrinthCoverageText(attribution?.labyrinthBasis) : '';
+        if (labyrinthNote) addSubLine('labyrinth-note', labyrinthNote, meta.note);
         if (key === 'alchemy') {
             for (const line of alchemyKindLines(attribution)) addSubRow(`alchemy-${line.kind}`, line.label, line.value);
         }

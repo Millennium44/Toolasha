@@ -81,6 +81,12 @@
  * runs, each carrying its own estimate of what it consumed. A run counts the
  * most either saw, never their sum — see {@link combatConsumablesByDay}.
  *
+ * ## A labyrinth run is read the same way
+ *
+ * Its rewards are a running total too, read live from `labyrinth_updated`, by the loot log and by the labyrinth run
+ * ledger, and a run counts the most any of them saw — see {@link labyrinthByDay}. The boxes among them are booked at
+ * what net worth carries an unopened one at, so the chest row's share of them is only the luck of the opening.
+ *
  * ## Days are local
  *
  * A day here means the day the user experienced, midnight to midnight in
@@ -110,6 +116,7 @@ import { ownPlayer } from '../../utils/combat-players.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { ALCHEMY_BONUS_DROPS, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { parseItemHash } from '../../utils/item-hash.js';
+import { LABYRINTH_RUN_PREFIX, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * How many archived combat runs the history keeps, when the caller does not
@@ -124,11 +131,12 @@ export const GATHERING_ACTION_TYPES = ['/action_types/foraging', '/action_types/
 
 /**
  * The rows whose figure counts items at their price, and so go short (or, for a cost, too low) when an item has none:
- * the income rows read "≥" and the cost rows "~". Chests, enhancement, production and the marketplace carry their own
+ * the income rows read "≥" and the cost rows "~", and so does a row that holds both. Chests, enhancement, production and the marketplace carry their own
  * counters, which this does not repeat, and so do the alchemy runs: here alchemy is its side drops only.
  */
 export const PRICED_SOURCE_KINDS = {
     combat: 'income',
+    labyrinth: 'both',
     gathering: 'income',
     tasks: 'income',
     alchemy: 'income',
@@ -140,6 +148,7 @@ export const PRICED_SOURCE_KINDS = {
 /** The attributed sources, in the order the panel stacks and lists them */
 export const SOURCE_KEYS = [
     'combat',
+    'labyrinth',
     'gathering',
     'production',
     'tasks',
@@ -169,6 +178,18 @@ export const SOURCE_META = {
             'archived runs fill in what the feed did not see. Each run counts the most any one of them saw, never ' +
             'two added together, and time spent offline is left to the offline row. The live record is ' +
             'forward-only — it starts the day it was installed.',
+    },
+    labyrinth: {
+        label: 'Labyrinth',
+        measured: true,
+        source: 'Labyrinth runs recorded live, with the loot log and the labyrinth run ledger',
+        note:
+            'The boxes, tokens, runes and other rewards of your labyrinth runs, less the torches, shrouds, beacons and ' +
+            'crates they used. Everything counts at the value net worth gives it: a box at what it holds unopened (what ' +
+            'comes out of it beyond that is in the chest row), a token not at all while net worth leaves tokens out. ' +
+            'Supplies are taken off when a run starts and what is left of them comes back when it ends; a run still ' +
+            'going has none taken off yet. Spending tokens in the shop is a swap and is not counted. Each run counts ' +
+            'the most any one record saw, and time spent offline is left to the offline row.',
     },
     gathering: {
         label: 'Gathering',
@@ -1921,6 +1942,184 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
     return { byDay, cededByDay, coveredDays, watchedDays, liveSince, ambiguousEntries };
 }
 
+/** What a labyrinth run is entered with, and takes from the bag at its start */
+const LABYRINTH_SUPPLIES = ['torch', 'shroud', 'beacon'];
+
+/**
+ * The labyrinth runs the ledger holds, one per run: a run filed under two spellings of its start is one run, and the
+ * copy that saw more spent stands.
+ * @param {Array<Object>} ledger - The labyrinth run ledger's ring
+ * @returns {Map<number, Object>} Start in epoch ms → the run
+ */
+function ledgerRunsByStart(ledger) {
+    const byStart = new Map();
+    const spent = (run) => LABYRINTH_SUPPLIES.reduce((sum, kind) => sum + num(run?.spent?.[kind]), 0);
+    for (const run of Array.isArray(ledger) ? ledger : []) {
+        const start = num(run?.startedMs) || Number(labyrinthRunStamp(run?.key));
+        if (!Number.isFinite(start) || start <= 0) continue;
+        const held = byStart.get(start);
+        if (!held || spent(run) > spent(held)) byStart.set(start, run);
+    }
+    return byStart;
+}
+
+/**
+ * What a ledger run took from the bag at its start and what of it came back.
+ * @param {Object} run - A labyrinth run ledger record
+ * @returns {{locked: Object<string, number>, returned: Object<string, number>, whole: boolean}|null} Drop maps, and
+ *   whether that is all of it (false when the run was joined part-way, its end was not seen, or its crates are not
+ *   recorded); null when the run says nothing of its supplies
+ */
+function labyrinthSupplies(run) {
+    const locked = {};
+    const returned = {};
+    let known = false;
+    let whole = run?.startTrusted === true && run?.endedByInference !== true;
+    for (const kind of LABYRINTH_SUPPLIES) {
+        const itemHrid = run?.itemHrids?.[kind];
+        const spent = num(run?.spent?.[kind]);
+        const left = num(run?.left?.[kind]);
+        if (!itemHrid) {
+            // An empty slot has nothing to spend; an amount with no item named is a cost nothing can price
+            if (spent > 0) whole = false;
+            continue;
+        }
+        known = true;
+        if (spent + left > 0) locked[itemHrid] = (locked[itemHrid] || 0) + spent + left;
+        if (left > 0) returned[itemHrid] = (returned[itemHrid] || 0) + left;
+    }
+    if (run?.crates && typeof run.crates === 'object') {
+        for (const itemHrid of Object.values(run.crates)) {
+            if (typeof itemHrid !== 'string' || !itemHrid) continue;
+            known = true;
+            locked[itemHrid] = (locked[itemHrid] || 0) + 1;
+        }
+    } else whole = false;
+    return known ? { locked, returned, whole } : null;
+}
+
+/**
+ * What the labyrinth brought on each day, less the supplies its runs used, each reward once.
+ *
+ * ## The rewards
+ *
+ * Three records read the same running total of a run: the live readings (`combat-loot-recorder.js`), the run ledger's
+ * last sighting of it, and a loot log entry. They are gathered under the run and costed by {@link combatRunDayValues},
+ * the way combat's are, so a run is worth the most any one of them saw.
+ *
+ * A loot log entry does not share its run's start: it opens at the run's first explore action, which has been seen from
+ * seconds to most of a day after the run was entered. Exploring stopped and queued again in the same run keeps that
+ * opening time and the total so far, so entries that open together are one run and later ones are other runs. So its run is the latest known one that had started by then and was not
+ * seen to end before it. An entry that lies across the start of another known run is set aside, and an entry with no
+ * known run is a run of its own. Entries of unknown runs that overlap are one run: nobody is in two at once.
+ *
+ * ## The supplies
+ *
+ * Only the ledger has them. They leave the bag when the run starts and what was not used comes back when it ends, so
+ * they are booked at those two moments. One that falls in offline time is already in the Welcome Back summary and is
+ * left to the offline row, and so is the return of a run whose end nobody saw because it came while offline.
+ *
+ * @param {Object} input
+ * @param {Array<Object>} [input.liveDays] - Combat loot recorder rows
+ * @param {Array<Object>} [input.ledger] - The labyrinth run ledger
+ * @param {Array<Object>} [input.entries] - Loot log entries, of any action
+ * @param {Array<Array<number>>} [input.offline] - Offline windows
+ * @param {Function} input.value - `(drops, from, to) => number`, what a set of items is worth; the span is the time
+ *   they came in, for naming what could not be priced
+ * @returns {{byDay: Map<string, number>, since: number|null, runs: Array<{from: number, to: number,
+ *   supplies: 'whole'|'part'|'none'}>, ambiguousEntries: number}} Per-day net, where the records start, the runs with
+ *   what is known of their supplies, and the entries set aside
+ */
+export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offline = [], value = () => 0 } = {}) {
+    const byDay = new Map();
+    const add = (day, amount) => {
+        if (Number.isFinite(amount) && amount !== 0) byDay.set(day, (byDay.get(day) || 0) + amount);
+    };
+
+    const runs = new Map();
+    const runAt = (start) => {
+        if (!runs.has(start)) runs.set(start, { start, readings: [], lastSeen: null, ended: null, record: null });
+        return runs.get(start);
+    };
+    for (const row of liveDays || []) {
+        for (const [key, held] of Object.entries(row?.runs || {})) {
+            if (!key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
+            const start = Number(key.slice(LABYRINTH_RUN_PREFIX.length));
+            if (!Number.isFinite(start)) continue;
+            const run = runAt(start);
+            for (const reading of (held?.stretches || []).flatMap((stretch) => [stretch?.first, stretch?.last])) {
+                if (!Number.isFinite(reading?.t)) continue;
+                run.readings.push({ t: reading.t, value: value(reading.loot, start, reading.t), kind: 'live' });
+                run.lastSeen = Math.max(run.lastSeen ?? reading.t, reading.t);
+            }
+        }
+    }
+    for (const [start, record] of ledgerRunsByStart(ledger)) {
+        const run = runAt(start);
+        run.record = record;
+        const endedAt = Math.max(num(record.endedAt), start);
+        if (record.endedByInference !== true) run.ended = endedAt;
+        // Runs from before the ledger kept the rewards have no `loot`, which is no reading and not a run of nothing
+        if (record.loot && typeof record.loot === 'object') {
+            run.readings.push({ t: endedAt, value: value(record.loot, start, endedAt), kind: 'archive' });
+        }
+    }
+
+    const known = [...runs.values()].sort((a, b) => a.start - b.start);
+    const loose = [];
+    let ambiguousEntries = 0;
+    for (const entry of entries || []) {
+        if (!String(entry?.actionHrid || '').startsWith('/actions/labyrinth/')) continue;
+        const from = Date.parse(entry.startTime);
+        if (!Number.isFinite(from)) continue;
+        const ended = Date.parse(entry.endTime);
+        const to = Number.isFinite(ended) && ended > from ? ended : from;
+        if (known.some(({ start }) => start > from + SAME_RUN_SLACK_MS && start < to - SAME_RUN_SLACK_MS)) {
+            ambiguousEntries += 1;
+            continue;
+        }
+        const reading = { t: to, value: value(entry.drops, from, to), kind: 'log' };
+        const home = known.findLast(({ start }) => start <= from + SAME_RUN_SLACK_MS);
+        if (home && (home.ended === null || home.ended > from)) home.readings.push(reading);
+        else loose.push({ start: from, end: to, reading });
+    }
+
+    const all = [...known];
+    for (const { start, end, reading } of loose.sort((a, b) => a.start - b.start)) {
+        const last = all.at(-1);
+        if (last?.loose && (start < last.end || start === last.start)) {
+            last.readings.push(reading);
+            last.end = Math.max(last.end, end);
+        } else all.push({ start, end, readings: [reading], record: null, loose: true });
+    }
+
+    let since = null;
+    const seen = [];
+    for (const run of all) {
+        for (const [day, part] of combatRunDayValues(run.start, run.readings, offline).days) add(day, part.value);
+        if (since === null || run.start < since) since = run.start;
+
+        const supplies = run.record ? labyrinthSupplies(run.record) : null;
+        const to = Math.max(run.start, num(run.record?.endedAt), ...run.readings.map(({ t }) => t));
+        seen.push({ from: run.start, to, supplies: supplies ? (supplies.whole ? 'whole' : 'part') : 'none' });
+        if (!supplies) continue;
+
+        const wasOffline = (t) => offline.some(([start, end]) => t >= start && t <= end);
+        if (!wasOffline(run.start)) {
+            add(localDayId(run.start), -value(supplies.locked, run.start, run.start));
+        }
+        const endedAt = Math.max(num(run.record.endedAt), run.start);
+        const next = known.find(({ start }) => start > run.start)?.start ?? Infinity;
+        const endedUnseenOffline =
+            run.record.endedByInference === true &&
+            offline.some(([start, end]) => end > (run.lastSeen ?? endedAt) && start < next);
+        if (!wasOffline(endedAt) && !endedUnseenOffline) {
+            add(localDayId(endedAt), value(supplies.returned, endedAt, endedAt));
+        }
+    }
+    return { byDay, since, runs: seen, ambiguousEntries };
+}
+
 /**
  * What gathering gained on each day, from the loot log and the live record,
  * each drop once.
@@ -2148,7 +2347,9 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Array<Object>} [input.enhancementSessions] - Stored enhancement sessions
  * @param {Array<Object>} [input.tradeFills] - Trade ledger fill records
  * @param {Array<Object>} [input.combatSessions] - Archived combat runs
- * @param {Array<Object>} [input.combatLootDays] - Combat loot recorder rows `{d, runs, offline}`
+ * @param {Array<Object>} [input.combatLootDays] - Combat loot recorder rows `{d, runs, offline}`, labyrinth runs among
+ *   them
+ * @param {Array<Object>} [input.labyrinthRuns] - The labyrinth run ledger
  * @param {Array<Object>} [input.itemFlowDays] - Item flow recorder rows
  *   `{d, gathering, keys, drinks, combatConsumables}`
  * @param {Array<Object>} [input.taskCompletions] - Claimed task records `{completedAt, coins, tokens, items}`
@@ -2163,6 +2364,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   gains (drops, rewards, chest contents) the market cannot price
  * @param {Function} [input.carriedAt] - `(itemHrid) => {value, partial}|null`, what net worth carries an opened
  *   chest and its key at, and whether that is a minimum
+ * @param {Function} [input.leftOut] - `(itemHrid) => boolean`, whether a net worth setting leaves the item out, so
+ *   that gaining or using one moves nothing
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
  * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
  * @param {Function} [input.alchemyOutputsOf] - `(itemHrid, kind) => Array<string>|null`, what one alchemy input's own
@@ -2186,6 +2389,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
  *   minimumSourceItems: Object<string, Array<string>>,
+ *   labyrinthBasis: {runs: number, noSupplies: number, partSupplies: number, ambiguousEntries: number},
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
  *     sessionCap: number, capReached: boolean, liveSince: number|null, lastLootLog: number|null,
@@ -2205,6 +2409,7 @@ export function attributeGoldSources(input) {
         tradeFills = [],
         combatSessions = [],
         combatLootDays = [],
+        labyrinthRuns = [],
         itemFlowDays = [],
         taskCompletions = [],
         taskRerolls = [],
@@ -2227,6 +2432,7 @@ export function attributeGoldSources(input) {
         // What net worth carries an opened chest and its key at: `(itemHrid) => {value, partial}|null`.
         // Defaults to the gain pricer, every price of it whole
         carriedAt = null,
+        leftOut = () => false,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
@@ -2409,7 +2615,7 @@ export function attributeGoldSources(input) {
         let value = 0;
         for (const [key, count] of Object.entries(drops || {})) {
             const { itemHrid, enhancementLevel } = splitDropKey(key);
-            if (!itemHrid || !(num(count) > 0)) continue;
+            if (!itemHrid || !(num(count) > 0) || leftOut(itemHrid)) continue;
             const carried = itemHrid === COIN_HRID || enhancementLevel > 0 ? null : chestCarriedAt(itemHrid);
             if (carried) value += carried.value * num(count);
             else value += dropUnitValue(dropPrice, itemHrid, enhancementLevel) * num(count);
@@ -2419,6 +2625,16 @@ export function attributeGoldSources(input) {
         }
         return value;
     };
+    const labyrinth = labyrinthByDay({
+        liveDays: combatLootDays,
+        ledger: labyrinthRuns,
+        entries: lootEntries,
+        offline: offlineWindows,
+        value: (drops, start, end) => heldValue('labyrinth', drops, spanInWindow(start, end)),
+    });
+    for (const [day, value] of labyrinth.byDay) add(day, 'labyrinth', value);
+    const labyrinthRunsSeen = labyrinth.runs.filter((run) => spanInWindow(run.from, run.to));
+
     for (const row of chestDays || []) {
         if (!row?.d) continue;
         const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
@@ -2583,7 +2799,8 @@ export function attributeGoldSources(input) {
     // The live combat feed: the running loot total read at the start and end of each watched stretch
     for (const row of combatLootDays || []) {
         if (!row?.d || !inWindow.has(row.d)) continue;
-        for (const held of Object.values(row.runs || {})) {
+        for (const [key, held] of Object.entries(row.runs || {})) {
+            if (key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
             for (const stretch of held?.stretches || []) {
                 noteDrops('combat', stretch?.first?.loot);
                 noteDrops('combat', stretch?.last?.loot);
@@ -2771,6 +2988,7 @@ export function attributeGoldSources(input) {
                 ),
                 combatLoot.liveSince
             ),
+            labyrinth: labyrinth.since,
             gathering: earlierOf(
                 earliest(lootEntries, (entry) =>
                     GATHERING_ACTION_TYPES.includes(actionType(entry?.actionHrid)) ? Date.parse(entry?.startTime) : NaN
@@ -2815,6 +3033,13 @@ export function attributeGoldSources(input) {
         minimumSourceItems: Object.fromEntries(
             Object.entries(minimumSourceItems).map(([key, items]) => [key, [...items].sort()])
         ),
+        // The runs behind the labyrinth row, and how many of them say what they used
+        labyrinthBasis: {
+            runs: labyrinthRunsSeen.length,
+            noSupplies: labyrinthRunsSeen.filter(({ supplies }) => supplies === 'none').length,
+            partSupplies: labyrinthRunsSeen.filter(({ supplies }) => supplies === 'part').length,
+            ambiguousEntries: labyrinth.ambiguousEntries,
+        },
         // What actually fed the combat row, so the panel can say so rather than
         // calling a fallback and a gap alike "Measured"
         combatBasis: {

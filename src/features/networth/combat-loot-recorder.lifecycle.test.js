@@ -1,5 +1,6 @@
 /** A recorder stopped during storage loading must not persist a late observation. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { buildLabyrinthUpdated } from '../../__fixtures__/wire/labyrinth.js';
 
 const state = vi.hoisted(() => ({
     characterId: 42,
@@ -120,6 +121,50 @@ describe('combat-loot startup ownership', () => {
         expect(state.writes[0].rows[0].offline).toEqual([
             [Date.parse('2026-08-20T00:00:00.000Z'), Date.parse('2026-08-20T08:00:00.000Z')],
         ]);
+    });
+});
+
+describe('labyrinth runs', () => {
+    const RUN = `labyrinth|${Date.parse('2026-11-02T00:09:55.006Z')}`;
+    const start = async (login = null) => {
+        state.characterData = login;
+        const starting = recorder.initialize();
+        state.reads[0].resolve([]);
+        await starting;
+    };
+
+    test('the running total is recorded under the run, whichever way its start is spelled', async () => {
+        await start();
+        const send = state.socketHandlers.get('labyrinth_updated');
+        await send(buildLabyrinthUpdated('entry', { characterID: 42 }), {});
+        vi.setSystemTime(new Date('2026-08-20T09:01:00.000Z'));
+        await send(buildLabyrinthUpdated('roomClearReveal', { characterID: 42 }), {});
+        // The message that ends the run has an empty total, and is no reading
+        await send(buildLabyrinthUpdated('exit', { characterID: 42 }), {});
+        const { runs } = state.writes.at(-1).rows[0];
+        expect(Object.keys(runs)).toEqual([RUN]);
+        expect(runs[RUN].stretches).toHaveLength(1);
+        expect(runs[RUN].stretches[0].first.loot).toEqual({});
+        expect(runs[RUN].stretches[0].last.loot).toEqual({ '/items/labyrinth_token': 1 });
+    });
+
+    test.each([
+        ['another character’s run', { characterID: 7 }],
+        ['a run no longer going', { characterID: 42, isActive: undefined }],
+        ['a total that cannot be read', { characterID: 42, lootedItemsData: '{' }],
+        ['a run with no start', { characterID: 42, startedAt: null }],
+    ])('%s is not recorded', async (_name, over) => {
+        await start();
+        await state.socketHandlers.get('labyrinth_updated')(buildLabyrinthUpdated('roomClearReveal', over), {});
+        expect(state.writes).toEqual([]);
+    });
+
+    test('a run still going at login is read there, beside the offline window', async () => {
+        const { labyrinth } = buildLabyrinthUpdated('roomClearReveal', { characterID: 42 });
+        await start({ ...summary(), labyrinth });
+        const [row] = state.writes.at(-1).rows;
+        expect(row.offline).toHaveLength(1);
+        expect(row.runs[RUN].stretches[0].last.loot).toEqual({ '/items/labyrinth_token': 1 });
     });
 });
 

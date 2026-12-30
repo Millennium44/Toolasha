@@ -2240,6 +2240,175 @@ describe('the Alchemy row by action', () => {
     });
 });
 
+describe('the Labyrinth row', () => {
+    const start = dayStart('2026-08-20') + 3 * 3600_000;
+    const at = (hour) => start + hour * 3600_000;
+    const iso = (t) => new Date(t).toISOString();
+    const BOX = '/items/purdoras_box_combat';
+    const TOKEN = '/items/labyrinth_token';
+    const TORCH = '/items/expert_torch';
+    const TEA = '/items/expert_tea_crate';
+    const worth = { [BOX]: 1000, [TOKEN]: 10, [TORCH]: 5, [TEA]: 100 };
+    const boxes = (count) => ({ [BOX]: count });
+
+    /** Live readings of one run, `[t, loot]`, each its own stretch */
+    const live = (begun, ...readings) =>
+        readings.map(([t, loot]) => ({
+            d: localDayId(t),
+            runs: { [`labyrinth|${begun}`]: { stretches: [{ first: { t, loot }, last: { t, loot } }] } },
+        }));
+    const away = (from, to) => ({ d: localDayId(to), runs: {}, offline: [[from, to]] });
+    /** A finished run: 100 torches and a tea crate taken, 10 torches back, so 550 spent */
+    const run = (over = {}) => ({
+        key: iso(start),
+        startTrusted: true,
+        endedAt: at(6),
+        spent: { torch: 90, shroud: 0, beacon: 0 },
+        left: { torch: 10, shroud: 0, beacon: 0 },
+        itemHrids: { torch: TORCH, shroud: null, beacon: null },
+        crates: { tea: TEA, coffee: '', food: '' },
+        loot: boxes(4),
+        ...over,
+    });
+    const entry = (from, to, drops) => ({
+        actionHrid: '/actions/labyrinth/explore',
+        startTime: iso(from),
+        endTime: iso(to),
+        drops: Object.fromEntries(Object.entries(drops).map(([hrid, count]) => [`${hrid}::0`, count])),
+    });
+    const attribute = ({ days = [], runs = [], log = [], ...over } = {}) =>
+        attributeGoldSources({
+            from: D19,
+            to: dayEndOf('2026-08-20'),
+            price,
+            combatLootDays: days,
+            labyrinthRuns: runs,
+            lootEntries: log,
+            carriedAt: (hrid) => (hrid in worth ? { value: worth[hrid], partial: false } : null),
+            ...over,
+        });
+    const dayEndOf = (day) => dayStart(day) + 24 * 3600_000 - 1;
+
+    test.each([
+        [
+            'three records of one run',
+            { days: live(start, [at(5), boxes(3)]), runs: [run()], log: [entry(at(1), at(6), boxes(4))] },
+            4000 - 550,
+        ],
+        [
+            'two log entries inside one run: the larger',
+            { runs: [run({ loot: undefined })], log: [entry(at(1), at(2), boxes(2)), entry(at(3), at(5), boxes(5))] },
+            5000 - 550,
+        ],
+        [
+            'an entry after the known run ended is another run',
+            { runs: [run()], log: [entry(at(7), at(9), boxes(2))] },
+            4000 - 550 + 2000,
+        ],
+        [
+            'an entry across the start of a known run is set aside',
+            { runs: [run()], log: [entry(at(-1), at(6), boxes(9))] },
+            4000 - 550,
+        ],
+        [
+            'an unknown run stopped and queued again, two entries that open together: the larger',
+            { log: [entry(at(1), at(2), boxes(2)), entry(at(1), at(5), boxes(5))] },
+            5000,
+        ],
+        [
+            'two overlapping entries of an unknown run: the larger',
+            { log: [entry(at(1), at(3), boxes(2)), entry(at(2), at(5), boxes(3))] },
+            3000,
+        ],
+        [
+            'one run filed under both spellings of its start',
+            {
+                runs: [
+                    run(),
+                    run({ key: iso(start).replace('Z', '000001Z'), spent: { torch: 40 }, left: { torch: 60 } }),
+                ],
+            },
+            4000 - 550,
+        ],
+        ['a run still going, none of its supplies yet', { days: live(start, [at(1), {}], [at(2), boxes(2)]) }, 2000],
+        [
+            'what came while offline is the offline row’s',
+            { days: [...live(start, [at(2), boxes(1)], [at(6), boxes(5)]), away(at(2), at(6))] },
+            1000,
+        ],
+        [
+            'ended unseen while offline: what came back is the offline row’s too',
+            {
+                days: [...live(start, [at(2), boxes(1)]), away(at(2.1), at(8))],
+                runs: [
+                    run({
+                        endedAt: at(2),
+                        endedByInference: true,
+                        loot: boxes(1),
+                        spent: { torch: 40 },
+                        left: { torch: 60 },
+                    }),
+                ],
+            },
+            1000 - 600,
+        ],
+        [
+            'ended unseen, never offline: the unspent supplies count as back',
+            { runs: [run({ endedByInference: true })] },
+            4000 - 550,
+        ],
+        [
+            'entered while offline: its supplies are the offline row’s',
+            { days: [...live(start, [at(1), boxes(3)]), away(at(-1), at(1))], runs: [run()] },
+            1000 + 50,
+        ],
+        [
+            'a token net worth leaves out',
+            { runs: [run({ loot: { [TOKEN]: 700 } })], leftOut: (hrid) => hrid === TOKEN },
+            -550,
+        ],
+        ['a token net worth counts', { runs: [run({ loot: { [TOKEN]: 700 } })] }, 7000 - 550],
+        ['nothing recorded', {}, 0],
+    ])('%s', (_name, input, expected) => {
+        const result = attribute(input);
+        expect(result.totals.sources.labyrinth).toBeCloseTo(expected, 6);
+        expect(result.totals.sources.combat).toBe(0);
+        expect(result.unpricedSourceItems.labyrinth).toEqual([]);
+    });
+
+    test('a run across midnight pays each day what it brought there, supplies at its start and end', () => {
+        const midnight = dayStart('2026-08-20');
+        const begun = midnight - 2 * 3600_000;
+        const result = attribute({
+            days: live(begun, [midnight - 1, boxes(1)], [midnight, boxes(1)]),
+            runs: [run({ key: iso(begun), endedAt: midnight + 3600_000 })],
+        });
+        const perDay = result.days.map((row) => Math.round(row.sources.labyrinth));
+        expect(perDay).toEqual([1000 - 500 - 100, 3000 + 50]);
+    });
+
+    test('opening the boxes it brought adds only the luck: what is held in the end is what came out', () => {
+        const { sources, chests } = attribute({
+            runs: [run()],
+            chestDays: [{ d: '2026-08-20', openings: { [BOX]: { count: 4, gained: { '/items/cheese': 30 } } } }],
+        }).totals;
+        expect(chests).toEqual({ loot: 3000, worth: 4000 });
+        expect(sources).toMatchObject({ labyrinth: 4000 - 550, chests: 3000 - 4000 });
+    });
+
+    test('an unpriced reward is named, and runs short of supplies are counted', () => {
+        const { unpricedSourceItems, labyrinthBasis } = attribute({
+            days: live(at(8), [at(9), boxes(1)]),
+            runs: [
+                run({ loot: { ...boxes(1), '/items/purity_rune': 1 } }),
+                run({ key: iso(at(7)), endedAt: at(7.5), crates: undefined }),
+            ],
+        });
+        expect(unpricedSourceItems.labyrinth).toEqual(['/items/purity_rune']);
+        expect(labyrinthBasis).toEqual({ runs: 3, noSupplies: 1, partSupplies: 1, ambiguousEntries: 0 });
+    });
+});
+
 describe('residual decomposition by asset category', () => {
     // `inventory` holds the coins as well, the way the tracker stores it
     const open = { t: D19, total: 900, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
@@ -2790,6 +2959,7 @@ describe('items a priced row counted at nothing are named, per row', () => {
         });
         expect(result.unpricedSourceItems).toEqual({
             alchemy: [],
+            labyrinth: [],
             combat: [],
             gathering: [],
             tasks: [],

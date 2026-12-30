@@ -713,6 +713,28 @@ describe('the Alchemy row by action', () => {
     });
 });
 
+describe('the Labyrinth row', () => {
+    test('says under the row, and in the copied text, what its supplies are short of', () => {
+        const short = attribution({
+            unpricedSourceItems: { labyrinth: ['/items/purity_rune'] },
+            labyrinthBasis: { runs: 3, noSupplies: 2, partSupplies: 1, ambiguousEntries: 1 },
+        });
+        const table = buildTotalsTable(short);
+        // Rewards and supplies are in one figure, so an unpriced one is no bound in either direction
+        expect(table.querySelector('.mwi-gold-sources-row-labyrinth').textContent).toContain('~ ');
+        for (const text of [
+            table.querySelector('.mwi-gold-sources-row-labyrinth-note').textContent,
+            formatAttributionAsText(short),
+        ]) {
+            expect(text).toContain('2 runs with no record of supplies');
+            expect(text).toContain('1 run with only part');
+            expect(text).toContain('1 loot log record lay');
+        }
+        const whole = attribution({ labyrinthBasis: { runs: 3, noSupplies: 0, partSupplies: 0, ambiguousEntries: 0 } });
+        expect(buildTotalsTable(whole).querySelector('.mwi-gold-sources-row-labyrinth-note')).toBeNull();
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());
