@@ -1741,36 +1741,43 @@ describe('merging a copy that had not judged an entry yet', () => {
         return { ...doc, seen: { '0,0': rest } };
     };
 
-    // [what, this device's copy, the incoming copy, the note kept, judged and judged clears after the clear]
+    const cleared = (doc, now) => fold(doc, { entryCount: 1, isCleared: true }, now);
+    const clearedHere = cleared(judged, 8000);
+    const heavierCleared = bucket(clearedHere, { attempts: 2 });
+    /** [attempts, clears, judged, judged clears] */
+    const figures = (count) => [count.attempts, count.clears, count.fullKitJudged ?? 0, count.fullKitJudgedClears ?? 0];
+    const won = [1, 1, 1, 1];
+
+    // [what, this device's copy, the incoming copy, the note kept, the bucket and its rules share after the clear]
     test.each([
-        ['judged here, the unjudged copy pulled', judged, unjudged, true, [1, 1]],
-        ['unjudged here, the judged copy pulled', unjudged, judged, true, [1, 1]],
-        ['a heavier unjudged bucket beside the judged note', heavier, judged, false, [1, 0]],
-        ['a heavier unjudged bucket under the unjudged note', judged, heavier, false, [1, 0]],
+        ['judged here, the unjudged copy pulled', judged, unjudged, true, won, won],
+        ['unjudged here, the judged copy pulled', unjudged, judged, true, won, won],
+        ['cleared here, the unjudged copy pulled', clearedHere, unjudged, true, won, won],
+        ['cleared here with a heavier bucket', heavierCleared, unjudged, true, [2, 1, 1, 1], won],
+        ['unjudged here, the cleared copy pulled', unjudged, clearedHere, true, won, won],
+        ['a heavier unjudged bucket beside the judged note', heavier, judged, false, [2, 1, 1, 0], [1, 1, 1, 0]],
+        ['a heavier unjudged bucket under the unjudged note', judged, heavier, false, [2, 1, 1, 0], [1, 1, 1, 0]],
         [
             'a reset the judged bucket did not outlive',
             bucket(unjudged, { updatedAt: 9000 }),
             { ...judged, clearedAt: 5000 },
             false,
-            [0, 0],
         ],
-        ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, [1, 1]],
+        ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, won, won],
         ['another try of the square', judged, square(unjudged, { entryCount: 2 }), false],
         ['the same square in another run', judged, square(unjudged, { scope: 'run2|1' }), false],
         ['another subject on the square', judged, square(unjudged, { subjectHrid: '/monsters/imp' }), false],
         ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
         ['no note on the incoming copy, its bucket judged', unjudged, absent(judged), undefined],
-        ['no note on this copy, the judged one kept', absent(unjudged), judged, true, [1, 1]],
-    ])('%s', (_what, stored, incoming, note, after) => {
+        ['no note on this copy, the judged one kept', absent(unjudged), judged, true, won, won],
+    ])('%s', (_what, stored, incoming, note, main, share) => {
         const merged = mergeOutcomeDocuments(stored, incoming);
 
         expect(merged.seen['0,0']?.judged).toBe(note);
-        if (!after) return;
-        const won = fold(merged, { entryCount: 1, isCleared: true }, 10000).totals[MIMIC];
-        for (const count of [won, won.byRules.r1]) {
-            expect(count.clears).toBeLessThanOrEqual(count.attempts);
-            expect(count.fullKitJudgedClears ?? 0).toBeLessThanOrEqual(count.fullKitJudged ?? 0);
-        }
-        expect([won.fullKitJudged ?? 0, won.fullKitJudgedClears ?? 0]).toEqual(after);
+        if (!main) return;
+        // The floor as a reloaded page reads it, the room cleared
+        const after = cleared(merged, 10000).totals[MIMIC];
+        expect(figures(after)).toEqual(main);
+        expect(figures(after.byRules.r1)).toEqual(share);
     });
 });

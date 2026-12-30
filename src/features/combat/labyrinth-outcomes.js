@@ -65,7 +65,7 @@ export const DISCARD_LEGACY = { migrate: 'discard' };
  * from another. A tab that recorded fights before its read landed keeps them
  * only when its bucket is the larger; the alternative, summing, would double
  * every fight both sides already share. The seen-set is one tab's working
- * state and memory's copy wins, except that an entry's `judged` note goes with the bucket kept (`judgedWithBuckets`). The baseline is the user's mark, and the newer
+ * state and memory's copy wins, except that an entry's `judged` and `isCleared` notes go with the bucket kept (`notedWithBuckets`). The baseline is the user's mark, and the newer
  * mark wins whichever side holds it: a save after a sync pull must not put this
  * tab's older mark back over a peer's. Forgetting the mark stamps
  * `baselineClearedAt`, unioned as a max, so a fold cannot restore a mark the
@@ -127,7 +127,7 @@ export function mergeOutcomeDocuments(stored, memory) {
     }
 
     const fromMine = !!(mine.seen && Object.keys(mine.seen).length);
-    const seen = judgedWithBuckets(
+    const seen = notedWithBuckets(
         kept,
         fromMine ? mine : stored,
         fromMine ? stored : mine,
@@ -154,7 +154,7 @@ export function mergeOutcomeDocuments(stored, memory) {
     return document;
 }
 
-/** What tells two copies of a bucket apart when one has judged an entry the other has not */
+/** What tells two copies of a bucket apart when one has judged or cleared an entry the other has not */
 const COPY_FIELDS = [
     'attempts',
     'clears',
@@ -166,12 +166,13 @@ const COPY_FIELDS = [
 ];
 
 /**
- * The seen-set of one copy, with each entry's `judged` note matching the bucket the merge kept.
+ * The seen-set of one copy, with each entry's `judged` and `isCleared` notes matching the bucket the merge kept.
  *
  * An entry is counted unjudged and judged when its fight begins, so two copies can know the same entry (square, run,
- * floor, subject and entry count) and disagree. The note then follows the bucket: a clear going by a `judged` note
+ * floor, subject and entry count) and disagree. `judged` then follows the bucket: a clear going by a `judged` note
  * whose fight the bucket does not hold would be a judged clear without a judged fight, and the reverse a win judged as
- * a loss. An entry only one copy knows, or one of another run or try, is left as it is.
+ * a loss. A clear the kept bucket already holds is noted too, or the next floor update would count it again. An entry
+ * only one copy knows, or one of another run or try, is left as it is.
  *
  * @param {Object} kept - The merged buckets
  * @param {Object} chosen - The document the seen-set is taken from
@@ -179,7 +180,7 @@ const COPY_FIELDS = [
  * @param {Object} seen - `chosen`'s seen-set
  * @returns {Object} `seen` itself when nothing changes
  */
-function judgedWithBuckets(kept, chosen, other, seen) {
+function notedWithBuckets(kept, chosen, other, seen) {
     let out = seen;
     for (const [coord, square] of Object.entries(seen)) {
         const theirs = other.seen?.[coord];
@@ -188,17 +189,23 @@ function judgedWithBuckets(kept, chosen, other, seen) {
             theirs.scope === square.scope &&
             theirs.subjectHrid === square.subjectHrid &&
             theirs.entryCount === square.entryCount;
-        if (!sameEntry || (square.judged === true) === (theirs.judged === true)) continue;
-        // A copy that did not note it says nothing against a note
-        if (square.judged === true && theirs.judged !== false) continue;
+        if (!sameEntry) continue;
 
         const key = outcomeKey(square.subjectHrid, square.roomLevel);
-        const holder = square.judged === true ? chosen : other;
-        const held = holder.totals?.[key];
-        const holds = !!held && !!kept[key] && COPY_FIELDS.every((field) => kept[key][field] === held[field]);
-        // Not held: a note that said judged is withdrawn, and one that did not stays as it was
-        if (holds === (square.judged === true)) continue;
-        out = { ...out, [coord]: { ...square, judged: holds } };
+        const holds = (document) => {
+            const held = document.totals?.[key];
+            return !!held && !!kept[key] && COPY_FIELDS.every((field) => kept[key][field] === held[field]);
+        };
+        const notes = {};
+        // Never the other way round: a square is not un-cleared
+        if (theirs.isCleared && !square.isCleared && holds(other)) notes.isCleared = true;
+        // A copy that did not note `judged` says nothing against one that did
+        if (square.judged === true && theirs.judged === false) {
+            if (!holds(chosen)) notes.judged = false;
+        } else if (square.judged !== true && theirs.judged === true && holds(other)) {
+            notes.judged = true;
+        }
+        if (Object.keys(notes).length) out = { ...out, [coord]: { ...square, ...notes } };
     }
     return out;
 }
