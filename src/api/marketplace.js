@@ -7,6 +7,7 @@ import connectionState from '../core/connection-state.js';
 import storage from '../core/storage.js';
 import { gameOrigin, liveGameOrigin, isTestServer } from '../utils/game-server.js';
 import networkAlert from '../features/market/network-alert.js';
+import { learnUsualPrices, usualPriceIn } from './usual-prices.js';
 
 /**
  * The band module, late-bound off the Utils bundle. Core loads before Utils,
@@ -44,6 +45,13 @@ const RANGES_ON_TRUST_MS = 24 * 60 * 60 * 1000;
  * and it stands until an item is opened. At time 0, so any book and any stored record overrules it.
  */
 const RANGES_ASSUMED_OFF = Object.freeze({ off: true, at: 0 });
+
+/**
+ * What each item usually costs, one record per server, learned from the hourly market files (`usual-prices.js`): the
+ * figure net worth counts a fake sell offer at. Under the `Toolasha_marketAPI_` prefix so sync leaves it device-local:
+ * every device learns the same from the same files.
+ */
+const USUAL_PRICES_KEY = 'Toolasha_marketAPI_usualPrices';
 
 /**
  * Whether a state of the ranges can still be taken at its word. "Off" always can: without a record that is what is
@@ -148,6 +156,10 @@ class MarketAPI {
         /** The band module this has been joined to, and the range state read from storage for it */
         this._joinedBands = null;
         this._storedRangeState = null;
+
+        /** What items usually cost (see USUAL_PRICES_KEY); null while there is none, or none was read yet */
+        this._usualPrices = null;
+        this._usualPricesRead = false;
 
         /** The fetch currently running, shared by every concurrent caller */
         this._inFlightFetch = null;
@@ -370,8 +382,100 @@ class MarketAPI {
     }
 
     /**
-     * Hand the band module what it cannot import: the market file's trades, the stored state of the price ranges
-     * and somewhere to report a change of it. The module loads later than this one, so this runs on first use.
+     * @returns {string} The key of this page's server's usual prices in storage
+     * @private
+     */
+    _usualPricesKey() {
+        return `${USUAL_PRICES_KEY}_${isTestServer() ? 'test' : 'live'}`;
+    }
+
+    /**
+     * Read what items usually cost, once a page and ahead of the first snapshot, so the first net worth already has
+     * it. A read that failed is tried again with the next fetch; until then net worth holds an offer to the average
+     * paid and the game's value.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _loadUsualPrices() {
+        if (this._usualPricesRead) return;
+        try {
+            const read = await storage.tryGet?.(this._usualPricesKey(), 'settings');
+            if (!read) return;
+            this._usualPricesRead = true;
+            if (read.found) this._adoptUsualPrices(read.value);
+        } catch (error) {
+            this.logError('Reading the usual prices failed', error);
+        }
+    }
+
+    /**
+     * Learn what items usually cost from the snapshot held. Worked out from the stored record, in one step with
+     * writing it, so several tabs learn from a file once. Only from this page's own market.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _learnUsualPrices() {
+        const bands = marketValues();
+        const { marketData, lastFetchTimestamp: at } = this;
+        if (!bands || !marketData || this.liveSourced || !(at > 0) || this._usualPrices?.at >= at) return;
+        bands.refreshMarketValues?.();
+        const knownOf = (itemHrid, level, entry) => ({
+            paid: entry.v >= MIN_TRADES_FOR_AVERAGE ? entry.p : null,
+            value: bands.marketValueFor?.(itemHrid, level) ?? null,
+        });
+        let learned = null;
+        try {
+            await storage.update?.(
+                this._usualPricesKey(),
+                (current) => {
+                    learned = learnUsualPrices(current, marketData, at, knownOf);
+                    return learned === current ? undefined : learned;
+                },
+                'settings'
+            );
+        } catch (error) {
+            this.logError('Saving the usual prices failed', error);
+        }
+        if (learned) this._adoptUsualPrices(learned);
+    }
+
+    /**
+     * Take a record of usual prices, and tell every reader of the prices it can move: net worth keeps costs worked
+     * out from them.
+     * @param {Object} record - See `learnUsualPrices`
+     * @private
+     */
+    _adoptUsualPrices(record) {
+        const before = this._usualPrices;
+        if (!record?.items || before?.at >= record.at) return;
+        this._usualPrices = record;
+        // Nothing is priced yet
+        if (!this.marketData) return;
+        const bands = marketValues();
+        const moved = new Set();
+        for (const [itemHrid, levels] of Object.entries(record.items)) {
+            for (const level of Object.keys(levels)) {
+                const was = usualPriceIn(before, itemHrid, level);
+                const now = usualPriceIn(record, itemHrid, level);
+                if (now === null || now === was) continue;
+                const key = `${itemHrid}:${level}`;
+                const entry = this.marketData[itemHrid]?.[level];
+                const value = bands?.marketValueFor?.(itemHrid, level);
+                const highest = Math.max(entry?.a || 0, entry?.p || 0, this.pricePatchs[key]?.a || 0, value || 0);
+                const lowest = Math.min(entry?.p || Infinity, value || Infinity, now, was ?? now);
+                // Only an offer or an estimate 10 times above what is known is counted at it (`holdAbsurdAsk`)
+                if (was === null || highest > 10 * lowest) moved.add(key);
+            }
+        }
+        if (moved.size === 0) return;
+        this._recordChange({ keys: moved });
+        this.scheduleNotify({ keys: moved });
+    }
+
+    /**
+     * Hand the band module what it cannot import: the market file's trades, what items usually cost, the stored state
+     * of the price ranges and somewhere to report a change of it. The module loads later than this one, so this runs
+     * on first use.
      * @param {Object|null} bands - The band module
      * @returns {boolean} True when this call joined it
      * @private
@@ -379,7 +483,12 @@ class MarketAPI {
     _joinBands(bands) {
         if (!bands || bands === this._joinedBands) return false;
         this._joinedBands = bands;
-        bands.setTradedAverageSource?.((hrid, level) => this.getTradedAverage(hrid, level));
+        bands.setTradedAverageSource?.(
+            (hrid, level) => this.getTradedAverage(hrid, level),
+            (hrid, level) => usualPriceIn(this._usualPrices, hrid, level)
+        );
+        // A snapshot that landed before the module did
+        this._learnUsualPrices();
         const stored = this._storedRangeState;
         if (stored) bands.adoptStoredRangeState?.(stored.off, stored.at);
         const seen = bands.observedRangeState?.();
@@ -457,6 +566,7 @@ class MarketAPI {
     async _fetchInner(forceFetch = false, options = {}) {
         await this._resolveSource();
         await this._loadRangeState();
+        await this._loadUsualPrices();
         // Check cache first (unless force fetch)
         if (!forceFetch) {
             const cached = await this.getCachedData();
@@ -1134,6 +1244,7 @@ class MarketAPI {
         // this at once and clears the timer.
         this._addPendingChange({ full: true });
         this._armNotify();
+        this._learnUsualPrices();
         return true;
     }
 

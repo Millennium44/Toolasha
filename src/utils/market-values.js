@@ -527,6 +527,8 @@ function vendorPriceOf(itemHrid) {
 
 /** Answers what an item last really traded at; see {@link setTradedAverageSource} */
 let tradedAverageOf = null;
+/** Answers what an item usually costs, remembered from many market files; set beside it */
+let usualPriceOf = null;
 
 /**
  * Give this module the market file's trades. Set by the market API, which loads before this module and
@@ -538,9 +540,12 @@ let tradedAverageOf = null;
  * clamped.
  * @param {((itemHrid: string, enhancementLevel: number) => number|null)|null} source - The average price paid in
  *   a recent file, or null when too little traded to say
+ * @param {((itemHrid: string, enhancementLevel: number) => number|null)|null} [usual] - What the item usually costs,
+ *   or null when too few files said so. Net worth's reads only ({@link holdAbsurdAsk})
  */
-export function setTradedAverageSource(source) {
+export function setTradedAverageSource(source, usual = null) {
     tradedAverageOf = typeof source === 'function' ? source : null;
+    usualPriceOf = typeof usual === 'function' ? usual : null;
 }
 
 /**
@@ -555,15 +560,30 @@ function tradedAverage(itemHrid, enhancementLevel) {
 }
 
 /**
- * What is known of an item's worth beside its order book: the average paid and the game's value, those there are.
+ * An average paid or a game's value as net worth reads it: one more than {@link ABSURD_ASK_FACTOR} times above what the
+ * item usually costs was lifted by trades at a silly price, and counts as that price. Every other reader gets the
+ * figure as it is, and so does net worth where no usual price is remembered.
+ * @param {number|null} figure - The figure, or null
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {number|null}
+ */
+function believable(figure, itemHrid, enhancementLevel) {
+    const usual = figure !== null && absurdAsksHeld() ? usualPriceOf?.(itemHrid, enhancementLevel) : null;
+    return usual > 0 && figure > usual * ABSURD_ASK_FACTOR ? usual : figure;
+}
+
+/**
+ * What is known of an item's worth beside its order book: the average paid and the game's value, those there are
+ * (inside net worth, each as {@link believable} has it).
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @returns {number[]}
  */
 function knownWorth(itemHrid, enhancementLevel) {
-    return [tradedAverage(itemHrid, enhancementLevel), marketValueFor(itemHrid, enhancementLevel)].filter(
-        (price) => price !== null
-    );
+    return [tradedAverage(itemHrid, enhancementLevel), marketValueFor(itemHrid, enhancementLevel)]
+        .filter((price) => price !== null)
+        .map((price) => believable(price, itemHrid, enhancementLevel));
 }
 
 /**
@@ -647,10 +667,15 @@ export function absurdAsksHeld() {
 
 /**
  * An ask as net worth counts it while the game's ranges are off, whether or not the player has price checks on: one
- * more than {@link ABSURD_ASK_FACTOR} times above the larger of the average paid and the game's value counts as that
- * larger figure. With only one of the two known it is measured against that one; with neither it stays as quoted.
- * A held ask never goes below a standing buy offer, which is money somebody is paying: with a bid above the known
- * worth, the bid is the figure the ask is measured against and held to. Another server's ask is never touched.
+ * more than {@link ABSURD_ASK_FACTOR} times above what the item usually costs counts as that price.
+ *
+ * What it usually costs is remembered from the market files (`api/usual-prices.js`), since trades at a silly price lift
+ * both the average paid and the game's value. An ask that far above those two is held as well, but not below the
+ * remembered price: a few sales to a lowball bid say little about a dear item. Until a price is remembered the two are
+ * all there is: the larger of them, the one there is, or with neither the ask stays as quoted. A held ask never goes
+ * below a standing buy offer, which is money somebody is paying: with a bid above that price, the bid is what the ask
+ * is measured against and held to.
+ * Another server's ask is never touched.
  * @param {number|null} ask - Best ask, or null
  * @param {string} itemHrid - Item HRID
  * @param {number} [enhancementLevel=0] - Enhancement level
@@ -659,10 +684,15 @@ export function absurdAsksHeld() {
  */
 export function holdAbsurdAsk(ask, itemHrid, enhancementLevel = 0, options = {}) {
     if (rangesOff !== true || options?.foreign || !(ask > 0)) return ask;
+    const bid = options?.bid > 0 ? options.bid : 0;
+    const absurd = (worth) => ask > worth * ABSURD_ASK_FACTOR;
+    const remembered = usualPriceOf?.(itemHrid, enhancementLevel) || 0;
+    const usual = Math.max(remembered, bid);
+    if (remembered > 0 && absurd(usual)) return usual;
     const known = knownWorth(itemHrid, enhancementLevel);
     if (known.length === 0) return ask;
-    const worth = Math.max(...known, options?.bid > 0 ? options.bid : 0);
-    return ask > worth * ABSURD_ASK_FACTOR ? worth : ask;
+    const worth = Math.max(...known, bid);
+    return absurd(worth) ? Math.min(ask, Math.max(worth, usual)) : ask;
 }
 
 /** What a player about to sell is told, by what does not add up; see {@link usualPriceBounds} */
@@ -1025,7 +1055,12 @@ function reconcileWithoutRange(rawAsk, rawBid, itemHrid, enhancementLevel, optio
     const quoted = (x) => (typeof x === 'number' && x > 0 ? x : null);
     const held = holdToTrades(quoted(rawAsk), quoted(rawBid), itemHrid, enhancementLevel);
     const { ask, bid } = held;
-    const estimate = tradedAverage(itemHrid, enhancementLevel) ?? marketValueFor(itemHrid, enhancementLevel);
+    // Trades at a silly price outlive the offer, so net worth reads what they leave as it reads the offer
+    const estimate = believable(
+        tradedAverage(itemHrid, enhancementLevel) ?? marketValueFor(itemHrid, enhancementLevel),
+        itemHrid,
+        enhancementLevel
+    );
     const estimated = estimate === null ? null : 'value';
     return {
         // Nobody sells below a standing bid or buys above a standing ask, so an estimate stops at the quote
@@ -1090,6 +1125,7 @@ if (typeof dataManager?.on === 'function') {
 /** Reset the cache and refresh throttle. Tests only. */
 export function _resetMarketValues() {
     tradedAverageOf = null;
+    usualPriceOf = null;
     cache = { version: null, values: null };
     valuesEpoch += 1;
     bandCache = new Map();

@@ -2,7 +2,8 @@
  * Net worth ignores a sell offer more than 10 times above both what an item trades for and the game's value,
  * with price checks off and the game's ranges off. The real market API, value map and resolver are used, so the
  * price goes the way it does in game. The first case is the live server on 2026-12-29: Cotton listed at ask
- * 100,000,000 with bid 21 and an average paid of 52.
+ * 100,000,000 with bid 21 and an average paid of 52. Trades at silly prices lift both figures, so what an item usually
+ * costs is remembered from the market files: the second half replays the files of 2026-12-30.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -14,6 +15,9 @@ const game = vi.hoisted(() => ({
     version: 0,
     itemDetailMap: {},
     actionDetailMap: {},
+    houseRoomDetailMap: {},
+    houseRooms: {},
+    stored: new Map(),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -32,6 +36,10 @@ vi.mock('../../core/storage.js', () => ({
         set: async () => {},
         setJSON: async () => {},
         getJSON: async (key, store, fallback) => fallback,
+        update: async (key, mutate) => {
+            const next = mutate(game.stored.get(key));
+            if (next !== undefined) game.stored.set(key, next);
+        },
         isRestorePending: () => false,
     },
 }));
@@ -47,7 +55,7 @@ vi.mock('../../core/data-manager.js', () => {
     const initData = () => ({
         itemDetailMap: game.itemDetailMap,
         actionDetailMap: game.actionDetailMap,
-        houseRoomDetailMap: {},
+        houseRoomDetailMap: game.houseRoomDetailMap,
     });
     return {
         default: {
@@ -57,6 +65,7 @@ vi.mock('../../core/data-manager.js', () => {
             getCombinedData: () => ({
                 characterItems: game.characterItems,
                 myMarketListings: game.listings,
+                characterHouseRoomMap: game.houseRooms,
                 itemDetailMap: game.itemDetailMap,
             }),
             getItemDetails: (hrid) => game.itemDetailMap[hrid] ?? null,
@@ -103,6 +112,19 @@ function market(marketData, values = {}) {
 
 const rangesOff = (off) => marketValues.adoptStoredRangeState(off, Date.now());
 
+/** An hourly file as the client installs it, with what it teaches learned */
+async function file(iso, marketData, values = {}) {
+    vi.setSystemTime(new Date(iso));
+    game.values = values;
+    game.version += 1;
+    marketValues.refreshMarketValues(Date.now() + 3600_000 * game.version);
+    marketAPI._joinBands(marketValues);
+    marketAPI.marketData = marketData;
+    marketAPI.lastFetchTimestamp = Date.now();
+    marketAPI.priceVersion += 1;
+    await marketAPI._learnUsualPrices();
+}
+
 const cottonMarket = (a) => market({ [COTTON]: { 0: { a, b: 21, p: 52, v: 5_700_000 } } }, { [COTTON]: { 0: 26 } });
 
 beforeEach(() => {
@@ -111,6 +133,12 @@ beforeEach(() => {
     game.settings = {};
     game.characterItems = [{ itemHrid: COTTON, count: 10_000, itemLocationHrid: '/item_locations/inventory' }];
     game.listings = [];
+    game.houseRooms = {};
+    game.stored.clear();
+    marketAPI.marketData = null;
+    marketAPI._usualPrices = null;
+    marketAPI._joinedBands = null;
+    marketAPI.pricePatchs = {};
     game.itemDetailMap = {
         [COTTON]: {
             name: 'Cotton',
@@ -131,6 +159,7 @@ beforeEach(() => {
     window.Toolasha = { Utils: { marketValues } };
     marketAPI.liveSourced = false;
     networthCache.clear();
+    marketValues._resetMarketValues();
     rangesOff(true);
 });
 
@@ -218,5 +247,125 @@ describe('net worth and absurd sell offers', () => {
         expect(own).toBeGreaterThan(1000);
         expect(own).toBeLessThan(100_000);
         expect(networthCache.get(SWORD, 1)).toBe(7e9);
+    });
+});
+
+describe('what an item usually costs, remembered from the market files', () => {
+    const CAKE = '/items/blueberry_cake';
+    const YOGURT = '/items/orange_yogurt';
+    const FAKE = 900_000_000_000;
+    const hour = (i) => new Date(Date.parse('2026-12-29T00:06:00Z') + i * 3600_000).toISOString();
+    const entry = ([a, b, p = 0, v = 0]) => ({ a: a ?? -1, b: b ?? -1, p, v });
+    const heldAsk = (hrid = SWORD, level = 0) =>
+        marketValues.withAbsurdAsksHeld(
+            () => getItemPrice(hrid, { mode: 'ask', enhancementLevel: level, marketQuote: true }) ?? null
+        );
+
+    test('the hours of the Blueberry Cake and Orange Yogurt offers: the house stays what it was', async () => {
+        game.itemDetailMap[CAKE] = { name: 'Blueberry Cake', isTradable: true };
+        game.itemDetailMap[YOGURT] = { name: 'Orange Yogurt', isTradable: true };
+        game.houseRoomDetailMap = {
+            '/house_rooms/kitchen': {
+                name: 'Kitchen',
+                upgradeCostsMap: {
+                    1: [
+                        { itemHrid: CAKE, count: 750 },
+                        { itemHrid: YOGURT, count: 1500 },
+                    ],
+                },
+            },
+        };
+        game.houseRooms = { '/house_rooms/kitchen': { houseRoomHrid: '/house_rooms/kitchen', level: 1 } };
+        game.characterItems = [];
+        // The file's hour, the cake's ask, bid, average and trades, the yogurt's
+        const files = [
+            ...[10, 11, 12, 13, 14, 15].map((h) => [`29T${h}`, [1295, 700, 1200, 900], [1490, 1100, 1300, 900]]),
+            ['29T19', [null, 704, 50_750, 40], [1490, 1100, 1300, 900]],
+            ['30T00', [900, 712, 900, 500], [1490, 1100, 1300, 900]],
+            ['30T01', [896, 712, 900, 500], [1490, 1100, 1300, 900]],
+            ['30T02', [1250, 712, 990, 500], [1490, 1100, 1300, 900]],
+            ['30T03', [1240, 712, 990, 500], [1490, 1100, 1300, 900]],
+            ['30T04', [null, 712, 1249, 9719], [1490, 1100, 1300, 900]],
+            ['30T05', [null, 712], [1490, 1100, 1300, 900]],
+            ['30T06', [FAKE, 712], [1490, 1100, 1300, 900]],
+            ['30T07', [FAKE, 712, 1_706_359, 258], [1490, 1100, 1300, 900]],
+            ['30T08', [2880, 712, 2880, 250], [null, 988, 7_568_926, 206]],
+            ['30T09', [2880, 712, 2011, 417], [1490, 1100, 1300, 900]],
+        ];
+        for (const [at, cake, yogurt] of files) {
+            await file(
+                `2026-12-${at}:06:00Z`,
+                { [CAKE]: { 0: entry(cake) }, [YOGURT]: { 0: entry(yogurt) } },
+                { [CAKE]: { 0: 1204 }, [YOGURT]: { 0: 1300 } }
+            );
+            networthCache.clear();
+            const house = (await calculateNetworth()).fixedAssets.houses.totalCost;
+            expect(house, at).toBeGreaterThan(2_000_000);
+            expect(house, at).toBeLessThan(5_000_000);
+        }
+    });
+
+    // The files before (a count and one entry), the entry then read, the game's value, what the ask reads as
+    const NORMAL = [1000, 700, 950, 90];
+    test.each([
+        ['both figures lifted, the offer far above them', [8, NORMAL], [FAKE, 700, 1.7e6, 258], 15.1e6, 1000],
+        ['both lifted, the offer within 10 times of them', [8, NORMAL], [15.1e6, 700, 1.7e6, 258], 15.1e6, 1100],
+        ['no offer, the average lifted', [8, NORMAL], [null, 700, 7.5e6, 206], 976, 1000],
+        ['nobody bids', [8, NORMAL], [FAKE, null, 1.7e6, 258], null, 1000],
+        ['a real buyer far above it', [8, NORMAL], [FAKE, 40_000, 1.7e6, 258], null, 40_000],
+        ['a rise under 10 times is not held', [8, NORMAL], [9000, 700, 950, 90], 950, 9000],
+        ['a dear +10 with lowball sales', [8, [5e7, 4e7, 5e7, 9], 10], [5.5e7, 4e6, 4e6, 9], 4e6, 5e7],
+        ['too few files yet: the two figures', [5, NORMAL], [FAKE, 700, 1100, 258], 900, 1100],
+        ['a fake offer from the first file on', [8, [FAKE, 700, 950, 90]], [FAKE, 700, 950, 90], 900, 950],
+        [
+            'price checks on: their tighter rule, from the usual price',
+            [8, NORMAL],
+            [FAKE, 700, 1.7e6, 258],
+            15.1e6,
+            1808,
+            true,
+        ],
+    ])('%s', async (_name, [count, usual, level = 0], now, value, expected, checks = false) => {
+        // The game's value before is near the price; an item without one has none
+        const values = (figure) => (figure ? { [SWORD]: { [level]: figure } } : {});
+        for (let i = 0; i < count; i += 1) {
+            await file(hour(i), { [SWORD]: { [level]: entry(usual) } }, values(value && usual[2]));
+        }
+        game.settings.market_priceChecks = checks;
+        await file(hour(count), { [SWORD]: { [level]: entry(now) } }, values(value));
+        expect(heldAsk(SWORD, level)).toBe(expected);
+    });
+
+    test('a lasting rise is followed, a fake that stands for days is not', async () => {
+        const run = async (from, hours, item) => {
+            for (let i = from; i < from + hours; i += 1) await file(hour(i), { [SWORD]: { 0: entry(item) } });
+        };
+        await run(0, 8, NORMAL);
+        await run(8, 48, [FAKE, 700, 950, 90]);
+        expect(heldAsk()).toBe(1000);
+        await run(56, 7, [20_000, 18_000, 19_000, 90]);
+        expect(heldAsk()).toBe(20_000);
+        await run(63, 40, [20_000, 18_000, 19_000, 90]);
+        await file(hour(103), { [SWORD]: { 0: entry([FAKE, 700, 950, 90]) } });
+        expect(heldAsk()).toBe(20_000);
+    });
+
+    test('a file teaches once, whichever tab reads it, and live prices on the test server teach nothing', async () => {
+        for (let i = 0; i < 3; i += 1) await file(hour(1), { [SWORD]: { 0: entry(NORMAL) } });
+        marketAPI._usualPrices = null;
+        await file(hour(1), { [SWORD]: { 0: entry(NORMAL) } });
+        marketAPI.liveSourced = true;
+        await file(hour(2), { [SWORD]: { 0: entry(NORMAL) } });
+        const records = [...game.stored.values()].filter((record) => record.items);
+        expect(records.map((record) => record.items[SWORD][0])).toEqual([[1000, 1]]);
+    });
+
+    test('costs kept from before a new usual price are worked out again', async () => {
+        for (let i = 0; i < 5; i += 1) await file(hour(i), { [SWORD]: { 0: entry(NORMAL) } });
+        const { priceVersion } = marketAPI;
+        // The sixth file is the one that settles it; the helper itself counts one
+        await file(hour(5), { [SWORD]: { 0: entry(NORMAL) } });
+        expect(marketAPI.priceVersion).toBe(priceVersion + 2);
+        expect(marketAPI.changesSince(priceVersion + 1).keys).toContain(`${SWORD}:0`);
     });
 });
