@@ -560,30 +560,51 @@ function tradedAverage(itemHrid, enhancementLevel) {
 }
 
 /**
+ * A figure held to what the item usually costs: one more than {@link ABSURD_ASK_FACTOR} times above it counts as it, or
+ * as the standing buy offer where that is higher. The one rule for an ask and for the game's value.
+ *
+ * An offer to buy is money somebody has put down, so it speaks for a figure near it, a silly one too. All that can do is
+ * let a figure stand that is there already, up to 10 times the offer: the answer is never above the figure.
+ * @param {number} figure - The figure
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @param {number|null} [bid] - Best buy offer
+ * @returns {number} The figure itself where no usual price is remembered
+ */
+function heldToUsual(figure, itemHrid, enhancementLevel, bid = null) {
+    const usual = usualPriceOf?.(itemHrid, enhancementLevel);
+    if (!(usual > 0)) return figure;
+    const worth = Math.max(usual, bid > 0 ? bid : 0);
+    return figure > worth * ABSURD_ASK_FACTOR ? worth : figure;
+}
+
+/**
  * An average paid or a game's value as net worth reads it: one more than {@link ABSURD_ASK_FACTOR} times above what the
  * item usually costs was lifted by trades at a silly price, and counts as that price. Every other reader gets the
  * figure as it is, and so does net worth where no usual price is remembered.
  * @param {number|null} figure - The figure, or null
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
+ * @param {number|null} [bid] - Best buy offer, where the figure is the answer and not what an offer is checked against
  * @returns {number|null}
  */
-function believable(figure, itemHrid, enhancementLevel) {
-    const usual = figure !== null && absurdAsksHeld() ? usualPriceOf?.(itemHrid, enhancementLevel) : null;
-    return usual > 0 && figure > usual * ABSURD_ASK_FACTOR ? usual : figure;
+function believable(figure, itemHrid, enhancementLevel, bid = null) {
+    return figure !== null && absurdAsksHeld() ? heldToUsual(figure, itemHrid, enhancementLevel, bid) : figure;
 }
 
 /**
  * The game's value of an item as net worth counts it: {@link marketValueFor}, with one that trades at a silly price
- * lifted read as what the item usually costs while the game's ranges are off. Inside `withAbsurdAsksHeld` only.
+ * lifted read as what the item usually costs, or as a higher standing buy offer, while the game's ranges are off
+ * ({@link heldToUsual}). Inside `withAbsurdAsksHeld` only.
  * @param {string} itemHrid - Item HRID
  * @param {number} [enhancementLevel=0] - Enhancement level
- * @param {{foreign?: boolean}} [options] - As {@link marketValueFor} takes them
+ * @param {{foreign?: boolean, bid?: number|null}} [options] - `foreign` as {@link marketValueFor} takes it; `bid` is the
+ *   best buy offer
  * @returns {number|null}
  */
 export function believableValueFor(itemHrid, enhancementLevel = 0, options = {}) {
     const value = marketValueFor(itemHrid, enhancementLevel, options);
-    return rangesOff === true ? believable(value, itemHrid, enhancementLevel) : value;
+    return rangesOff === true ? believable(value, itemHrid, enhancementLevel, options?.bid) : value;
 }
 
 /**
@@ -701,7 +722,8 @@ export function holdAbsurdAsk(ask, itemHrid, enhancementLevel = 0, options = {})
     const absurd = (worth) => ask > worth * ABSURD_ASK_FACTOR;
     const remembered = usualPriceOf?.(itemHrid, enhancementLevel) || 0;
     const usual = Math.max(remembered, bid);
-    if (remembered > 0 && absurd(usual)) return usual;
+    const held = heldToUsual(ask, itemHrid, enhancementLevel, bid);
+    if (held !== ask) return held;
     const known = knownWorth(itemHrid, enhancementLevel);
     if (known.length === 0) return ask;
     const worth = Math.max(...known, bid);

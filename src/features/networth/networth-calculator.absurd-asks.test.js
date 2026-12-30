@@ -408,6 +408,27 @@ describe('what an item usually costs, remembered from the market files', () => {
         expect(await calculateItemValue({ itemHrid: SWORD, enhancementLevel: LEVEL, count: 1 })).toBe(1000);
     });
 
+    // The usual price is 1,000: the game's value, the best buy offer, and what the value counts as
+    test.each([
+        ['a real rise a buyer backs', 20_000, 18_000, 20_000],
+        ['a buyer far below it', 7.5e6, 18_000, 18_000],
+        ['a silly buy offer beside a normal value', 950, 1e9, 950],
+        ['no buyer, only a lifted average', 50_000, null, 1000, 9000],
+    ])('the game’s own value: %s', async (_name, value, bid, expected, paid) => {
+        const BAG = '/items/bag_of_10_cowbells';
+        const everywhere = (item) => ({ [SWORD]: { 0: entry(item), 13: entry(item) }, [BAG]: { 0: entry(item) } });
+        for (let i = 0; i < 8; i += 1) await file(hour(i), everywhere(NORMAL));
+        const values = { [SWORD]: { 0: value, 13: value }, [BAG]: { 0: value } };
+        await file(hour(8), everywhere([null, bid, paid, paid && 90]), values);
+        game.settings.networth_valueSource = 'officialValue';
+        game.settings.networth_includeCowbells = true;
+        game.settings.networth_highEnhancementUseCost = true;
+        const enhanced = await calculateItemValue({ itemHrid: SWORD, enhancementLevel: 13, count: 1 });
+        expect([networthUnitValue(SWORD), networthUnitValue('/items/cowbell') * 10, enhanced]).toEqual(
+            Array(3).fill(expected)
+        );
+    });
+
     test('a file teaches once, whichever tab reads it, and live prices on the test server teach nothing', async () => {
         for (let i = 0; i < 3; i += 1) await file(hour(1), { [SWORD]: { 0: entry(NORMAL) } });
         marketAPI._usualPrices = null;
