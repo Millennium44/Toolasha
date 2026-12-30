@@ -10,8 +10,15 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import dataManager from '../../core/data-manager.js';
 
 const settingsOff = vi.hoisted(() => new Set());
+const settingListeners = vi.hoisted(() => ({}));
 vi.mock('../../core/config.js', () => ({
-    default: { Z_FLOATING_PANEL: 1100, getSetting: (id) => !settingsOff.has(id), getSettingValue: () => null },
+    default: {
+        Z_FLOATING_PANEL: 1100,
+        getSetting: (id) => !settingsOff.has(id),
+        getSettingValue: () => null,
+        onSettingChange: (id, callback) => (settingListeners[id] ||= []).push(callback),
+        offSettingChange: () => {},
+    },
 }));
 
 const collectGoldSourceInputs = vi.fn(async () => ({}));
@@ -35,6 +42,7 @@ vi.mock('./networth-history.js', () => ({
     default: {
         isReady: () => history.ready,
         hasReading: () => history.reading,
+        disable: () => {},
         onceUpdated: (listener) => {
             history.listeners.add(listener);
             return () => history.listeners.delete(listener);
@@ -79,7 +87,7 @@ const {
     sourceShortMark,
     MODAL_ID,
 } = await import('./gold-sources-panel.js');
-const { restoreGeometry } = await import('../../utils/panel-geometry.js');
+const { restoreGeometry, saveOpenState } = await import('../../utils/panel-geometry.js');
 const { changeParts } = await import('./gold-sources.js');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 
@@ -1363,5 +1371,36 @@ describe('a trade ledger read only in part', () => {
         const text = formatAttributionAsText({ tradesUnread: 'The fills recorded on 2026-01-01 (UTC)' });
         expect(text).toContain('2026-01-01');
         expect(formatAttributionAsText({})).not.toContain('could not be read');
+    });
+});
+
+describe('what is remembered when the panel is torn down', () => {
+    afterEach(() => settingsOff.clear());
+
+    test('the feature teardown on a character switch is not the player closing the panel', async () => {
+        const { default: networthFeature } = await import('./index.js');
+        await goldSourcesPanel.openModal();
+        saveOpenState.mockClear();
+        // The switch clears the settings cache before the teardown, so nothing reads as on
+        settingsOff.add('networth').add('networth_goldSources');
+
+        networthFeature.disable();
+
+        expect(goldSourcesPanel.isOpen()).toBe(false);
+        expect(saveOpenState).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['networth', false],
+        ['networth_goldSources', true],
+    ])('turning %s off leaves it recorded closed (already hidden: %s)', async (key, hidden) => {
+        await goldSourcesPanel.openModal();
+        if (hidden) goldSourcesPanel.closeModal({ remember: false });
+        saveOpenState.mockClear();
+
+        for (const callback of settingListeners[key] || []) callback(false);
+
+        expect(goldSourcesPanel.isOpen()).toBe(false);
+        expect(saveOpenState).toHaveBeenLastCalledWith('goldSources', false);
     });
 });

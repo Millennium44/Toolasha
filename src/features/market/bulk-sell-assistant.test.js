@@ -5018,6 +5018,23 @@ describe('the status bar and its Retry button', () => {
             expect(status.style.whiteSpace).toBe('nowrap');
         });
 
+        test('a warning headline wraps on a wide screen, through a resize, until the warning is gone', async () => {
+            const status = part('status');
+            await reachConfirm();
+            part('main').click(); // no sell modal open: refused
+            expect(status.style.whiteSpace).toBe('normal');
+            expect(status.style.textOverflow).toBe('');
+
+            window.innerWidth = 400;
+            window.dispatchEvent(new Event('resize'));
+            window.innerWidth = 1280;
+            window.dispatchEvent(new Event('resize'));
+            expect(status.style.whiteSpace).toBe('normal');
+
+            part('stop').click();
+            expect(status.style.whiteSpace).toBe('nowrap');
+        });
+
         test('removing the panel takes the resize listener with it', () => {
             const status = part('status');
             bulkSell._removePanel();
