@@ -158,8 +158,8 @@ describe('one stretch between two readings', () => {
             {
                 sum: 247_970,
                 top: [
-                    [BOOTS, 10, 248_000, 342_000, 590_000, 1, 590_000, 295_000, 1],
-                    [BOOTS, 0, -30, 100, 90, 3, 90, null, 1],
+                    [BOOTS, 10, 248_000, 342_000, 590_000, 1, 590_000, 295_000, 1, 248_000],
+                    [BOOTS, 0, -30, 100, 90, 3, 90, null, 1, -10],
                 ],
             },
         ],
@@ -171,7 +171,7 @@ describe('one stretch between two readings', () => {
                 worn: [bag(BOOTS, 1, 1100)],
                 listed: [selling(BOOTS, 4, 1100, { coins: 960 })],
             },
-            { sum: 684, top: [[BOOTS, 0, 684, 1000, 1100, 7, 1100, null, 1]] },
+            { sum: 684, top: [[BOOTS, 0, 684, 1000, 1100, 7, 1100, null, 1, 100]] },
         ],
         [
             'units bought in the same hour as the price moved: only those held at both',
@@ -305,7 +305,7 @@ describe('across readings', () => {
         for (const [i, price] of [100, 130, 90, 95].entries()) {
             await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
         }
-        expect(dayOf()).toMatchObject({ sum: -50, reads: 3, top: [[MILK, 0, -50, 100, 95, 10, 95, null, 1]] });
+        expect(dayOf()).toMatchObject({ sum: -50, reads: 3, top: [[MILK, 0, -50, 100, 95, 10, 95, null, 1, -5]] });
     });
 
     test('an update of the script keeps offers as the market and the rest apart', async () => {
@@ -597,31 +597,97 @@ describe('a split is called exact only when nothing went unseen', () => {
         expect(await splitOf(series)).toMatchObject({ settingChange: 0, own: -1000, rest: 0 });
     });
 
-    test('the gold attribution measures the same change, and takes a buy that then rose out of one of the two', async () => {
-        const boots = (units, price, coins) => valued({ bagged: [bag(BOOTS, units, price)], earnedCoins: coins });
-        const readings = [
-            [NOON - DAY, boots(1, 300, 1000)],
-            [NOON, boots(3, 300, 400)],
-            [NOON + HOUR, boots(3, 500, 400)],
-        ];
-        for (const [t, data] of readings) await read(t, data);
-        const series = readings.map(([t, data]) => ({ t, total: data.totalNetworth }));
-        const window = { from: new Date(2026, 11, 29).getTime(), to: NOON + 2 * HOUR, series };
-        const { totals } = attributeGoldSources({
-            ...window,
-            price: () => 500,
-            tradeFills: [{ t: NOON - 60_000, side: 'buy', itemHrid: BOOTS, quantity: 2, price: 300, coins: 600 }],
-            repriced: await repricedInWindow(window),
-        });
-        expect(totals.parts).toMatchObject({
-            net: 600,
-            earned: 400,
-            moved: 600,
-            overlap: 400,
-            notExplained: 0,
-            exact: true,
-        });
-        expect(totals.movers).toMatchObject([{ hrid: BOOTS, change: 600, oldPrice: 300, newPrice: 500 }]);
+    // Readings are [hours from noon on the 29th, units, price, coins], trades [hours, units, price], sold below 0
+    test.each([
+        [
+            'bought on the 28th, jumped on the 29th',
+            [
+                [-48, 0, 100, 5000],
+                [-24, 10, 100, 4000],
+                [0, 10, 200, 4000],
+            ],
+            [[-25, 10, 100]],
+            200,
+            1000,
+            0,
+            false,
+        ],
+        [
+            'held 100, jumped, then bought 10 at 150',
+            [
+                [-24, 100, 100, 5000],
+                [0, 100, 200, 5000],
+                [1, 110, 200, 3500],
+            ],
+            [[0.5, 10, 150]],
+            200,
+            0,
+            0,
+            true,
+        ],
+        [
+            'bought and sold within the hour, then the rest jumped',
+            [
+                [-24, 100, 100, 5000],
+                [0, 100, 100, 5248],
+                [1, 100, 200, 5248],
+            ],
+            [
+                [-0.8, 10, 100],
+                [-0.6, -10, 130],
+            ],
+            200,
+            0,
+            0,
+            false,
+        ],
+        [
+            'fell, then bought 10 at 120',
+            [
+                [-24, 100, 200, 5000],
+                [0, 100, 100, 5000],
+                [1, 110, 100, 3800],
+            ],
+            [[0.5, 10, 120]],
+            100,
+            0,
+            0,
+            true,
+        ],
+    ])('the gold attribution of the same change: %s', async (_name, readings, trades, today, overlap, rest, unsure) => {
+        const series = [];
+        for (const [hours, units, price, earnedCoins] of readings) {
+            const data = valued({ bagged: units > 0 ? [bag(BOOTS, units, price)] : [], earnedCoins });
+            await read(NOON + hours * HOUR, data);
+            series.push({ t: NOON + hours * HOUR, total: data.totalNetworth });
+        }
+        const tradeFills = trades.map(([hours, units, price]) => ({
+            t: NOON + hours * HOUR,
+            side: units > 0 ? 'buy' : 'sell',
+            itemHrid: BOOTS,
+            quantity: Math.abs(units),
+            price,
+            coins: Math.abs(units) * price * (units > 0 ? 1 : 0.96),
+        }));
+        const attribute = async (from, to) => {
+            const window = {
+                from: new Date(2026, 11, from).getTime(),
+                to: new Date(2026, 11, to, 23).getTime(),
+                series,
+            };
+            const repriced = await repricedInWindow({ ...window, now: NOON + 2 * HOUR });
+            return attributeGoldSources({ ...window, price: () => today, tradeFills, repriced });
+        };
+        const { totals, days } = await attribute(28, 29);
+        expect(totals.parts).toMatchObject({ overlap, notExplained: rest, unsure, exact: true });
+        // Looked at alone, each day says what its line in the longer window says, and they add up to it
+        for (const [i, day] of [28, 29].entries()) {
+            expect((await attribute(day, day)).days[0].parts).toEqual(days[i].parts);
+        }
+        for (const key of ['earned', 'moved', 'overlap', 'notExplained']) {
+            expect(days.reduce((sum, { parts }) => sum + (parts?.[key] ?? 0), 0)).toBe(totals.parts[key]);
+        }
+        expect(days.every(({ parts }) => (parts?.notExplained ?? 0) === 0)).toBe(true);
     });
 
     test('a marker that did not reach the saved history', async () => {
@@ -683,6 +749,73 @@ describe('a window of days', () => {
         expect(totals.movers).toMatchObject([{ change: 290, oldPrice: 300, newPrice: 590 }]);
         expect(totals.split).toMatchObject({ net: 400, rest: 110, exact: false });
     });
+
+    // Readings are [units, price, pricing side], the first on the 28th
+    test.each([
+        [
+            'most sold before a fall',
+            [
+                [10, 100],
+                [10, 200],
+                [1, 200],
+                [1, 50],
+            ],
+            850,
+            null,
+            -50,
+        ],
+        [
+            'a switch of the pricing side between two rises',
+            [
+                [10, 100],
+                [10, 110],
+                [10, 50, 'bid'],
+                [10, 55, 'bid'],
+            ],
+            150,
+            null,
+            15,
+        ],
+        [
+            'two rises',
+            [
+                [3, 100],
+                [3, 110],
+                [3, 130],
+            ],
+            90,
+            [100, 130],
+            30,
+        ],
+        [
+            'a rise recorded by a build without the move per unit',
+            [
+                [3, 100],
+                [3, 110],
+            ],
+            30,
+            [100, 110],
+            10,
+            true,
+        ],
+    ])(
+        'a mover has no two prices where they contradict it: %s',
+        async (_name, readings, change, prices, perUnit, old) => {
+            for (const [i, [units, price, side = 'ask']] of readings.entries()) {
+                const offer = { ask: side === 'ask' ? price : 110, bid: side === 'bid' ? price : 50 };
+                const settings = { networth_pricingMode: side };
+                await read(
+                    i === 0 ? at(12, 28) : at(12, 29, 8 + i),
+                    valued({ bagged: [bag(BOOTS, units, price, { offer })], settings })
+                );
+            }
+            if (old) for (const row of dayOf().top) row.pop();
+            const { days, totals, moves } = await window([]);
+            const [oldPrice, newPrice] = prices || [null, null];
+            for (const { movers } of [days[4], totals]) expect(movers).toMatchObject([{ change, oldPrice, newPrice }]);
+            expect(moves.at(-1).items).toMatchObject([{ hrid: BOOTS, change, perUnit }]);
+        }
+    );
 
     test('a character switch while reading answers nothing', async () => {
         await read(at(12, 28), valued({ bagged: [bag(MILK, 10, 100)] }));

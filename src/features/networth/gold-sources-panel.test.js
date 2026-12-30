@@ -288,7 +288,7 @@ describe('the parts at the top', () => {
         restsOnAsk: false,
     };
     /** A window whose price moves were recorded */
-    const recorded = (over = {}, split = {}) => {
+    const recorded = (over = {}, split = {}, own = {}) => {
         const parts = changeParts({
             net: 289_000_000,
             earned: 113_000_000,
@@ -299,7 +299,8 @@ describe('the parts at the top', () => {
                 apart: 0,
                 split: { net: 289_000_000, exact: true, ...split },
             },
-            overlapOf: () => 8_000_000,
+            overlap: 8_000_000,
+            ...own,
         });
         return attribution({
             totals: {
@@ -324,7 +325,7 @@ describe('the parts at the top', () => {
         expect(body.querySelector('.mwi-gold-sources-parts-net').textContent).toContain('+289.00M');
         expect(part(body, 'earned')).toContain('+113.00M');
         expect(part(body, 'moved')).toContain('+172.00M');
-        // 289 - 113 - 172 - 2 - 1 + 8 counted twice
+        // 289 - 113 - 172 - 2 - 1 + 8 that Earned holds of price changes after a buy
         expect(part(body, 'rest')).toContain('+9.00M');
         const copied = formatAttributionAsText(window);
         for (const text of [body.querySelector('.mwi-gold-sources-parts-others').textContent, copied]) {
@@ -358,17 +359,26 @@ describe('the parts at the top', () => {
 
     test.each([
         ['no day recorded', attribution(), 'not recorded for these days'],
-        ['some days recorded', recorded({ unrecordedDays: ['2026-08-19'] }), 'not recorded for 08-19'],
-        ['a part of a day not seen', recorded({}, { exact: false }), 'Some price moves could not be recorded'],
+        ['some days recorded', recorded({ unrecordedDays: ['2026-08-19'] }), 'Prices moved: ~ +172.00M'],
+        ['a part of a day not seen', recorded({}, { exact: false }), 'Prices moved: ~ +172.00M'],
+        ['a buy on the day of the move', recorded({}, {}, { unsure: true }), 'Earned: ~ +113.00M'],
     ])('%s is said, and never shown as 0', (_name, window, said) => {
         const body = buildPanelBody(window);
-        for (const text of [
-            body.querySelector('.mwi-gold-sources-parts').textContent,
-            formatAttributionAsText(window),
-        ]) {
-            expect(text).toContain(said);
-        }
+        expect(formatAttributionAsText(window)).toContain(said);
+        const [label, figure] = said.split(': ');
+        const text = body.querySelector('.mwi-gold-sources-parts').textContent;
+        expect(text).toContain(figure ? label + figure : said);
         expect(part(body, 'moved')).not.toMatch(/moved\+?0/);
+    });
+
+    test('a move whose two prices contradict it is listed without them', () => {
+        const window = recorded({ movers: [{ ...HOUSE, oldPrice: null, newPrice: null }] });
+        const body = buildPanelBody(window);
+        expect(body.querySelector('.mwi-gold-sources-mover').tagName).toBe('DIV');
+        for (const text of [body.textContent, formatAttributionAsText(window)]) {
+            expect(text).toContain('-9.00M');
+            expect(text).not.toMatch(/→|tap for/);
+        }
     });
 
     test('the panel asks for the same window and history, and drops an answer to an older question', async () => {
@@ -1099,7 +1109,7 @@ describe('formatAttributionAsText', () => {
         expect(text).toContain('Where the gold came from — 2026-08-19 to 2026-08-20');
         expect(text).toContain('2026-08-19: +7.00M');
         expect(text).toContain('2026-08-20: no data');
-        expect(text).toContain('explained +6.38M, unexplained +620.00K');
+        expect(text).toContain('explained +6.38M, not explained +620.00K');
         expect(text).toContain('Market movement');
         expect(text).toContain('Combat drops: +5.00M');
         expect(text).toContain('Consumables: -300.00K');

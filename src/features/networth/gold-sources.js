@@ -1235,61 +1235,125 @@ export function marketplaceByDay(fills, marketTax, value = () => null) {
     return byDay;
 }
 
+/** Readings are an hour apart, and a move needs two of them: units held for less were in no recorded move */
+const READING_GAP_MS = 3600_000;
+
 /**
- * The coins that stand both in the marketplace row and in what prices did.
- *
- * The marketplace row values a buy at today's price, so when an item bought in the window went up afterwards, the rise
- * is in that row; held through later readings, the same units rose in the price record too. Per item, the overlap is
- * the smallest of what its trades come to in the row, the units bought times how far one unit's price moved from the
- * day of the first buy on, and the whole of that recorded move. It is 0 without a buy, and where the three do not run
- * the same way.
- *
- * No other row can be compared like this: a trade keeps its own price, a drop does not say what it was worth when it
- * fell. Production, offline progress and what enhancing spent keep the price of their moment and overlap nothing.
- * @param {Array<Object>} fills - Trade ledger fill records, any order
- * @param {Array<Object>} repricedDays - `days` of `repricedInWindow`
- * @param {Set<string>} days - The day ids to compare over
- * @param {Function} value - `(itemHrid, enhancementLevel) => number|null`, as the marketplace row uses
- * @returns {number} Coins, with the sign of the move
+ * A move as far as today's price bears it out: the smaller of the two, 0 where they run opposite ways.
+ * @param {number} move - What the records say one unit's price did
+ * @param {number} gap - Today's price less the one before the first of those moves
+ * @returns {number}
  */
-export function tradeOverlap(fills, repricedDays, days, value) {
-    const trades = new Map();
-    for (const fill of Array.isArray(fills) ? fills : []) {
-        const quantity = num(fill?.quantity);
-        if (!fill?.itemHrid || !(quantity > 0)) continue;
-        const day = localDayId(fill.t);
-        if (!days.has(day)) continue;
-        const level = num(fill.enhancementLevel);
-        const unit = value(fill.itemHrid, level);
-        if (!Number.isFinite(unit)) continue;
-        const key = `${fill.itemHrid}|${level}`;
-        const held = trades.get(key) || { row: 0, bought: 0, since: null };
-        if (fill.side === 'buy') {
-            held.row += unit * quantity - num(fill.coins);
-            held.bought += quantity;
-            if (held.since === null || day < held.since) held.since = day;
-        } else if (fill.side === 'sell') held.row += (num(fill.price) - unit) * quantity;
-        trades.set(key, held);
+const borneOut = (move, gap) =>
+    Math.sign(move) === Math.sign(gap) ? Math.sign(move) * Math.min(Math.abs(move), Math.abs(gap)) : 0;
+
+/**
+ * What later price changes of bought items put into the marketplace row, by the day of the trade.
+ *
+ * The marketplace row values a buy at today's price, so whatever the price did between the buy and now is in that row,
+ * though no trade earned it. A buy is corrected by the recorded moves from then until now, whatever window is looked
+ * at, so the days of a window add up to it. Where the units were sold again the sale is valued at today's price too,
+ * and its own day takes back what the price did after it: the two together come to the moves between them. A sale takes
+ * the latest units bought before it. Sales of anything not bought are left as they are.
+ *
+ * Too little rather than too much, since what it takes out by mistake is trading profit:
+ * - only a record that starts after the buy counts, and only one that ends before a sale or starts after it. In one
+ *   that runs across either, nobody knows on which side the price moved: it is left out, and the day is `unsure`;
+ * - over the units still held, a record corrects no more than the coins it recorded for the item;
+ * - and a trade by no more than today's price is away from the price before the first of those moves.
+ *
+ * No other row can be corrected like this: a drop does not say what it was worth when it fell. Production, offline
+ * progress and what enhancing spent keep the price of their moment.
+ * @param {Array<Object>} fills - Trade ledger fill records, any order, from before the window too
+ * @param {Array<Object>} moves - `moves` of `repricedInWindow`
+ * @param {Function} value - `(itemHrid, enhancementLevel) => number|null`, as the marketplace row uses
+ * @returns {Map<string, {coins: number, unsure: boolean}>} Day id → coins, with the sign of the move
+ */
+export function tradeCorrections(fills, moves, value) {
+    const movesOf = new Map();
+    for (const { from, through, items } of moves || []) {
+        for (const { hrid, level, ...move } of items) {
+            const key = `${hrid}|${level}`;
+            if (!movesOf.has(key)) movesOf.set(key, []);
+            movesOf.get(key).push({ from, through, ...move });
+        }
+    }
+    const tradesOf = new Map();
+    for (const fill of (movesOf.size > 0 && Array.isArray(fills) && fills) || []) {
+        const key = `${fill?.itemHrid}|${num(fill?.enhancementLevel)}`;
+        if (!movesOf.has(key) || !(num(fill.quantity) > 0)) continue;
+        if (!tradesOf.has(key)) tradesOf.set(key, []);
+        tradesOf.get(key).push(fill);
     }
 
-    let overlap = 0;
-    for (const [key, { row, bought, since }] of trades) {
-        if (bought === 0) continue;
-        let perUnit = 0;
-        let recorded = 0;
-        for (const { day, movers = [] } of repricedDays || []) {
-            if (!days.has(day) || day < since) continue;
-            for (const mover of movers) {
-                if (`${mover.hrid}|${mover.level}` !== key) continue;
-                perUnit += mover.newPrice - mover.oldPrice;
-                recorded += mover.change;
-            }
+    const byDay = new Map();
+    const add = (t, coins, unsure) => {
+        const day = localDayId(t);
+        const held = byDay.get(day) || { coins: 0, unsure: false };
+        byDay.set(day, { coins: held.coins + coins, unsure: held.unsure || unsure });
+    };
+    for (const [key, trades] of tradesOf) {
+        const today = value(trades[0].itemHrid, num(trades[0].enhancementLevel));
+        if (!Number.isFinite(today)) continue;
+        const lots = lotsOf(trades);
+        const records = movesOf.get(key).map((record) => {
+            const { from, through, change, perUnit } = record;
+            const open = lots
+                .filter(({ bought, sold }) => from >= bought && (sold === null || through <= sold))
+                .reduce((sum, { quantity }) => sum + quantity, 0);
+            const agrees = Number.isFinite(perUnit) && perUnit * change > 0;
+            const most = open > 0 ? Math.abs(change) / open : Infinity;
+            return { ...record, move: agrees ? Math.sign(change) * Math.min(Math.abs(perUnit), most) : 0 };
+        });
+        const isAcross = ({ from, through }, t) => t !== null && from < t && t < through;
+        const movedSince = (t, notAcross = null) => {
+            const later = records.filter((record) => record.from >= t && !isAcross(record, notAcross));
+            if (later.length === 0) return 0;
+            return borneOut(
+                later.reduce((sum, { move }) => sum + move, 0),
+                today - later[0].oldPrice
+            );
+        };
+        for (const { bought, sold, quantity } of lots) {
+            const wasRead = sold === null || sold - bought >= READING_GAP_MS;
+            const unsure = (...times) =>
+                wasRead &&
+                records.some(
+                    (record) =>
+                        times.some((t) => isAcross(record, t)) ||
+                        // How far one unit moved is not known
+                        (record.perUnit === null && record.from >= times[0])
+                );
+            add(bought, quantity * movedSince(bought, sold), unsure(bought, sold));
+            if (sold !== null) add(sold, -quantity * movedSince(sold), unsure(sold));
         }
-        const amounts = [row, bought * perUnit, recorded];
-        if (amounts.every((amount) => amount > 0)) overlap += Math.min(...amounts);
-        else if (amounts.every((amount) => amount < 0)) overlap += Math.max(...amounts);
     }
-    return Math.round(overlap);
+    for (const entry of byDay.values()) entry.coins = Math.round(entry.coins) || 0;
+    return byDay;
+}
+
+/**
+ * The bought units of one item, each with its sale.
+ * @param {Array<Object>} trades - Its fills, any order
+ * @returns {Array<{bought: number, sold: number|null, quantity: number}>}
+ */
+function lotsOf(trades) {
+    const lots = [];
+    const held = [];
+    for (const { t, side, quantity } of [...trades].sort((x, y) => x.t - y.t)) {
+        let left = num(quantity);
+        if (side === 'buy') held.push({ bought: t, quantity: left });
+        while (side === 'sell' && left > 0 && held.length > 0) {
+            const lot = held.at(-1);
+            const taken = Math.min(left, lot.quantity);
+            lots.push({ bought: lot.bought, sold: t, quantity: taken });
+            left -= taken;
+            lot.quantity -= taken;
+            if (!(lot.quantity > 0)) held.pop();
+        }
+    }
+    for (const lot of held) lots.push({ ...lot, sold: null });
+    return lots;
 }
 
 /**
@@ -1303,14 +1367,15 @@ export function tradeOverlap(fills, repricedDays, days, value) {
  * @param {number} measured.settingChange - The step of the net worth settings
  * @param {Object|null} [measured.repriced] - One day, or the totals, of `repricedInWindow`; used only when its split is
  *   of this same change
- * @param {Function} [measured.overlapOf] - `() => number`, see {@link tradeOverlap}; asked only when it is used
- * @returns {{net: number, earned: number, moved: number|null, overlap: number, settingChange: number, own: number,
- *   apart: number, notExplained: number, exact: boolean}}
+ * @param {number} [measured.overlap] - What `earned` holds of price changes after a buy, see {@link tradeCorrections}.
+ *   It is in there whether or not a record covers this stretch, because the price may have moved after it
+ * @param {boolean} [measured.unsure] - Whether more of that may be in `earned` than `overlap` says
+ * @returns {{net: number, earned: number, moved: number|null, overlap: number, unsure: boolean, settingChange: number,
+ *   own: number, apart: number, notExplained: number, exact: boolean}}
  */
-export function changeParts({ net, earned, settingChange, repriced = null, overlapOf = () => 0 }) {
+export function changeParts({ net, earned, settingChange, repriced = null, overlap = 0, unsure = false }) {
     const recorded = repriced?.split && Math.abs(repriced.split.net - net) < 1 ? repriced : null;
     const moved = recorded ? recorded.repriced : null;
-    const overlap = recorded ? overlapOf() : 0;
     const own = recorded?.own || 0;
     const apart = recorded?.apart || 0;
     return {
@@ -1318,6 +1383,7 @@ export function changeParts({ net, earned, settingChange, repriced = null, overl
         earned,
         moved,
         overlap,
+        unsure,
         settingChange,
         own,
         apart,
@@ -2174,7 +2240,8 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
 
     const runs = new Map();
     const runAt = (start) => {
-        if (!runs.has(start)) runs.set(start, { start, readings: [], lastSeen: null, ended: null, record: null });
+        if (!runs.has(start))
+            runs.set(start, { start, readings: [], lastSeen: null, ended: null, inferred: null, record: null });
         return runs.get(start);
     };
     for (const row of liveDays || []) {
@@ -2195,7 +2262,7 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
         run.record = record;
         const endedAt = Math.max(num(record.endedAt), start);
         if (record.endedByInference !== true) run.ended = endedAt;
-        else run.lastSeen ??= endedAt;
+        else run.inferred = endedAt;
         // Runs from before the ledger kept the rewards have no `loot`, which is no reading and not a run of nothing
         if (record.loot && typeof record.loot === 'object') {
             run.readings.push({ t: endedAt, value: value(record.loot, start, endedAt), kind: 'archive' });
@@ -2203,7 +2270,14 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
     }
 
     const known = [...runs.values()].sort((a, b) => a.start - b.start);
-    for (const run of known) run.until = run.ended ?? run.lastSeen ?? run.start;
+    const maxKnown = (a, b) => (a === null || b === null ? (a ?? b) : Math.max(a, b));
+    for (const [index, run] of known.entries()) {
+        // An end nobody saw is filed at the ledger's last sighting of the run, or, after a lost connection, at its first
+        // of the next one, which says nothing about when this one was last seen
+        const wasSeen = run.inferred !== null && run.inferred < (known[index + 1]?.start ?? Infinity);
+        if (wasSeen || run.lastSeen === null) run.lastSeen = maxKnown(run.lastSeen, run.inferred);
+        run.until = run.ended ?? maxKnown(run.lastSeen, run.inferred) ?? run.start;
+    }
     const holds = (run, t) => (run.ended === null ? t <= run.until : t < run.until);
     const loose = [];
     let ambiguousEntries = 0;
@@ -3064,7 +3138,14 @@ export function attributeGoldSources(input) {
 
     // What prices did, from the record made beside the history: see networth-repriced.js
     const repricedDays = repriced?.days || [];
-    const overlapOver = (over) => () => tradeOverlap(tradeFills, repricedDays, new Set(over), dropPrice);
+    const corrections = tradeCorrections(tradeFills, repriced?.moves, dropPrice);
+    const correctionOver = (over) => {
+        const entries = over.map((day) => corrections.get(day)).filter(Boolean);
+        return {
+            overlap: entries.reduce((sum, { coins }) => sum + coins, 0),
+            unsure: entries.some(({ unsure }) => unsure),
+        };
+    };
 
     const rows = [];
     const totalsSources = emptyTally();
@@ -3103,7 +3184,7 @@ export function attributeGoldSources(input) {
                       earned: explained,
                       settingChange,
                       repriced: repricedDays.find((entry) => entry.day === day),
-                      overlapOf: overlapOver([day]),
+                      ...correctionOver([day]),
                   });
 
         rows.push({
@@ -3128,7 +3209,7 @@ export function attributeGoldSources(input) {
                   earned: totalExplained,
                   settingChange: windowSettingChange,
                   repriced: repriced?.totals,
-                  overlapOf: overlapOver(days.slice(firstCovered, lastCovered + 1)),
+                  ...correctionOver(days.slice(firstCovered, lastCovered + 1)),
               });
     const pricesRecorded = Number.isFinite(totalsParts?.moved);
 

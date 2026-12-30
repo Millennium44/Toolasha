@@ -17,7 +17,7 @@ import {
     categoryBreakdown,
     categoryDelta,
     marketMovement,
-    tradeOverlap,
+    tradeCorrections,
     taskCompletionValue,
     chestOpeningDayValue,
     dayEnd,
@@ -2241,12 +2241,11 @@ describe('the Alchemy row by action', () => {
     });
 });
 
-describe('coins that are in both the marketplace row and the price record', () => {
+describe('what a later price change of bought items puts into the marketplace row', () => {
     const BOOTS = '/items/boots';
-    const day = localDayId(D20);
-    const nextDay = localDayId(D20 + 24 * 3600_000);
-    const window = new Set([day, nextDay]);
-    /** Boots +10 stood at 342 and now stand at 590 */
+    const HOUR = 3600_000;
+    const DAY = 24 * HOUR;
+    /** Boots +10 stand at 590 now */
     const value = (hrid, level) => (hrid === BOOTS && level === 10 ? 590 : 50);
     const buy = (price, quantity = 1, over = {}) => ({
         t: D20,
@@ -2258,34 +2257,56 @@ describe('coins that are in both the marketplace row and the price record', () =
         coins: price * quantity,
         ...over,
     });
-    const sell = (price, quantity = 1, over = {}) => ({ ...buy(price, quantity), side: 'sell', ...over });
-    const jump = (units, over = {}) => ({
-        day,
-        movers: [{ hrid: BOOTS, level: 10, oldPrice: 342, newPrice: 590, change: 248 * units, ...over }],
-    });
+    const sell = (price, quantity, t) => ({ ...buy(price, quantity), side: 'sell', t });
+    /** The record of the day `after` days on, from its first hour: `units` went from one price to another */
+    const move = (after, units, [oldPrice, newPrice], over = {}) => {
+        const from = dayStart(localDayId(D20)) + after * DAY;
+        const perUnit = newPrice - oldPrice;
+        return {
+            from,
+            through: from + 23 * HOUR,
+            items: [{ hrid: BOOTS, level: 10, oldPrice, perUnit, change: perUnit * units, ...over }],
+        };
+    };
+    const jump = (after, units = 1, over = {}) => move(after, units, [342, 590], over);
 
+    // Coins by days after the buy, and which of those days are marked
     test.each([
-        ['bought before the jump: the whole move', [buy(342)], [jump(1)], 248],
-        ['bought after the jump: nothing', [buy(590)], [jump(1)], 0],
-        ['bought and sold inside the window: the gap between the two', [buy(342), sell(590)], [jump(1)], 248],
-        ['old stock sold: nothing', [sell(590)], [jump(1)], 0],
-        ['three bought cheaply beside two held: the move of the three', [buy(300, 3)], [jump(5)], 744],
-        ['part of a buy came after the jump', [buy(342), buy(590)], [jump(2)], 248],
-        ['the same item at another level', [buy(342, 1, { enhancementLevel: 9 })], [jump(1)], 0],
-        ['the jump was the day before the buy', [buy(342, 1, { t: D20 + 24 * 3600_000 })], [jump(1)], 0],
-        ['the rise is in the record only: a buy above today’s price', [buy(700)], [jump(1)], 0],
-        ['no price recorded', [buy(342)], [], 0],
+        ['bought, and the price jumped the day after', [buy(342)], [jump(1)], { 0: 248 }, []],
+        ['on the day of the jump: not corrected, but marked', [buy(342)], [jump(0)], { 0: 0 }, [0]],
+        ['after the jump', [buy(590)], [jump(-1)], { 0: 0 }, []],
+        ['another level of it', [buy(342, 1, { enhancementLevel: 9 })], [jump(1)], {}, []],
+        ['nothing recorded', [buy(342)], undefined, {}, []],
+        ['old stock sold is left alone', [sell(590, 1, D20)], [jump(1)], {}, []],
+        ['three bought for more than they were worth', [buy(700, 3)], [jump(1, 5)], { 0: 744 }, []],
+        ['three bought, one still held at the move', [buy(342, 3)], [jump(1, 1)], { 0: 248 }, []],
         [
-            'a fall over two days, larger in the row than in the record',
-            [buy(900)],
-            [
-                jump(1, { oldPrice: 850, newPrice: 700, change: -150 }),
-                { ...jump(1, { oldPrice: 700, newPrice: 590, change: -110 }), day: nextDay },
-            ],
-            -260,
+            'sold before the jump: the sale’s day gives it back',
+            [buy(342), sell(342, 1, D20 + DAY)],
+            [jump(2)],
+            { 0: 248, 1: -248 },
+            [],
         ],
-    ])('%s', (_name, fills, repricedDays, expected) => {
-        expect(tradeOverlap(fills, repricedDays, window, value)).toBe(expected);
+        ['sold after the jump', [buy(342), sell(590, 1, D20 + 2 * DAY)], [jump(1)], { 0: 248, 2: 0 }, []],
+        ['sold on the day of the jump: marked', [buy(342), sell(590, 1, D20 + DAY)], [jump(1)], { 0: 0, 1: 0 }, [0, 1]],
+        [
+            'sold again within the hour on such a day: in no move',
+            [buy(342), sell(400, 1, D20 + HOUR / 2)],
+            [jump(0)],
+            { 0: 0 },
+            [],
+        ],
+        ['two of three sold before it', [buy(342, 3), sell(342, 2, D20 + DAY)], [jump(2)], { 0: 744, 1: -496 }, []],
+        ['a rise that was gone again, the fall not recorded', [buy(590)], [move(1, 1, [590, 800])], { 0: 0 }, []],
+        ['a fall over two days', [buy(900)], [move(1, 1, [850, 700]), move(2, 1, [700, 590])], { 0: -260 }, []],
+        ['how far one unit moved is not known', [buy(342)], [jump(1, 1, { perUnit: null })], { 0: 0 }, [0]],
+    ])('%s', (_name, fills, moves, coins, marked) => {
+        const byDay = tradeCorrections(fills, moves, value);
+        const dayOf = (after) => localDayId(D20 + Number(after) * DAY);
+        expect(Object.fromEntries([...byDay].map(([day, entry]) => [day, entry.coins]))).toEqual(
+            Object.fromEntries(Object.entries(coins).map(([after, amount]) => [dayOf(after), amount]))
+        );
+        expect([...byDay].filter(([, entry]) => entry.unsure).map(([day]) => day)).toEqual(marked.map(dayOf));
     });
 
     test('the parts add up to the change, and a record of another change is not used', () => {
@@ -2294,12 +2315,13 @@ describe('coins that are in both the marketplace row and the price record', () =
             { t: D20 + 3600_000, total: 1300 },
         ];
         const record = (net) => ({
-            days: [{ ...jump(1), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
+            days: [{ day: localDayId(D20), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
+            moves: [jump(1)],
             totals: {
                 repriced: 248,
                 own: 5,
                 apart: 2,
-                movers: jump(1).movers,
+                movers: jump(1).items,
                 ownWhy: ['version'],
                 missingDays: [],
                 split: { net, exact: true },
@@ -2323,7 +2345,9 @@ describe('coins that are in both the marketplace row and the price record', () =
         expect(totals.residual).toBe(totals.parts.notExplained);
 
         const other = attribute(299 - 1000).totals;
-        expect(other.parts).toMatchObject({ moved: null, own: 0, overlap: 0, notExplained: 52 });
+        expect(other.parts).toMatchObject({ moved: null, own: 0, overlap: 248 });
+        // What the price did after the buy is in the marketplace row, recorded in this window or not
+        expect(other.parts.notExplained).toBe(300);
         expect(other.movers).toEqual([]);
     });
 });
@@ -2473,6 +2497,23 @@ describe('the Labyrinth row', () => {
                 log: [entry(at(8), at(12), boxes(4)), entry(at(14), at(20), boxes(2))],
             },
             9000 - 550,
+        ],
+        [
+            'the ledger saw it for longer than the live record did: a log entry in between is that run',
+            {
+                days: live(start, [at(2), boxes(1)]),
+                runs: [run({ endedAt: at(6), endedByInference: true })],
+                log: [entry(at(3), at(6), boxes(4))],
+            },
+            4000 - 550,
+        ],
+        [
+            'the ledger saw it after the offline stretch: its supplies came back later',
+            {
+                days: [...live(start, [at(2), boxes(4)]), away(at(2.1), at(4))],
+                runs: [run({ endedAt: at(6), endedByInference: true })],
+            },
+            4000 - 550,
         ],
         [
             'an entry that opened while the run was seen, and outlasts it, is that run',

@@ -95,7 +95,7 @@ const PART_LABELS = {
     repriced: 'Prices moved',
     own: 'Repriced by your own changes',
     apart: 'Prices appeared or vanished',
-    overlap: 'Counted twice (bought, then moved)',
+    overlap: 'Price changes after a buy',
     residual: 'Not explained',
 };
 
@@ -108,8 +108,8 @@ const PART_NOTES = {
         'with it what your things are valued at. Nobody earned it and the market did not move.',
     apart: 'Items that had a price at only one of two readings, or an incomplete one. It is not a price change.',
     overlap:
-        'Items you bought are counted at today’s price in the Marketplace row, and their later price change is in Prices ' +
-        'moved as well. This takes it out once.',
+        'The Marketplace row counts what you bought at today’s price, so what the price did since is in it. This takes ' +
+        'the recorded part of that out again: no trade earned it, and while you hold the item it is in Prices moved.',
 };
 
 /**
@@ -196,6 +196,27 @@ export function netShortMark(attribution) {
 }
 
 /**
+ * The mark on what the rows add up to and on what is left of the change: also "~" where an item was bought or sold on a
+ * day its price moved, and nobody knows which came first.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @param {Object|null} parts - Of the window or of one of its days
+ * @returns {string} '~ ' or ''
+ */
+function earnedMark(attribution, parts) {
+    return parts?.unsure ? '~ ' : netShortMark(attribution);
+}
+
+/**
+ * The mark on what prices did: "~" where the record does not cover all of the change.
+ * @param {Object|null} parts - Of the window or of one of its days
+ * @param {Array<string>} [unrecordedDays] - The days without a record
+ * @returns {string} '~ ' or ''
+ */
+function movedMark(parts, unrecordedDays = []) {
+    return Number.isFinite(parts?.moved) && (!parts.exact || unrecordedDays.length > 0) ? '~ ' : '';
+}
+
+/**
  * What each short row left out, as lines for the panel's warning and the copied text.
  * @param {Object} attribution - From `attributeGoldSources`
  * @returns {Array<string>} One line per row with unpriced items, in table order
@@ -268,6 +289,10 @@ const RESIDUAL_NOTE =
     '(gifts, guild contributions, trades with the game’s shops). It is shown as it falls out, never spread over ' +
     'the other rows.';
 
+const UNSURE_NOTE =
+    '“~”: an item was traded on a day its price moved. Which came first is not known, so part of that price change may ' +
+    'be in here.';
+
 /** What each reason for a price change of our own is called on screen */
 const OWN_REASONS = {
     settings: 'net worth settings',
@@ -311,7 +336,17 @@ function moverHint({ restsOnAsk, oddAsk, bid }) {
     return oddAsk ? `a seller’s price, no buyer near (best offer ${networthFormatter(Math.round(bid))})` : '';
 }
 
-const eachText = ({ oldPrice, newPrice }) => `${networthFormatter(oldPrice)} → ${networthFormatter(newPrice)} each`;
+/** The old and new price of a move, '' where the two do not explain it */
+const eachText = ({ oldPrice, newPrice }) =>
+    Number.isFinite(oldPrice) && Number.isFinite(newPrice)
+        ? `${networthFormatter(oldPrice)} → ${networthFormatter(newPrice)} each`
+        : '';
+
+/** How much of the change was earned, '' where a share says nothing */
+const shareText = (totals) => {
+    const share = shareOfChange(totals.parts.earned, totals);
+    return share === null ? '' : `Earned is ${Math.round(share)}% of the change.`;
+};
 
 /**
  * The parts of the change that nobody earned and the market did not do, in one line; '' when there are none.
@@ -324,7 +359,7 @@ export function otherPartsText({ parts, ownWhy = [] }) {
         ['a setting switched on or off', parts.settingChange],
         [`changed by ${why || 'your settings'}`, parts.own],
         ['prices that appeared or vanished', parts.apart],
-        ['bought items whose price then moved, which are in both Earned and Prices moved', -parts.overlap],
+        ['price changes after a buy, which Earned counts too', -parts.overlap],
     ]
         .filter(([, value]) => Math.round(value) !== 0)
         .map(([label, value]) => `${signed(value)} ${label}`)
@@ -346,17 +381,17 @@ export function partsCaveats({ parts, unrecordedDays = [] }, days = []) {
     if (unrecordedDays.length > 0) {
         // Whichever list is the shorter one
         lines.push(
-            (recorded.length > 0 && recorded.length < unrecordedDays.length
-                ? `Price moves are recorded for ${recorded.join(', ')} only`
-                : `Price moves are not recorded for ${unrecordedDays.map(shortDay).join(', ')}`) +
-                '; the rest of them are in “Not explained”.'
+            recorded.length > 0 && recorded.length < unrecordedDays.length
+                ? `Price moves are recorded for ${recorded.join(', ')} only; those of the other days are in “Not explained”.`
+                : `Price moves are not recorded for ${unrecordedDays.map(shortDay).join(', ')}; those of ` +
+                      `${unrecordedDays.length === 1 ? 'that day' : 'these days'} are in “Not explained”.`
         );
     } else if (!parts.exact) {
         lines.push('Some price moves could not be recorded; they are in “Not explained”.');
     }
     lines.push(
-        'Earned counts most items at today’s price, so a later price change of what you gained can be in both ' +
-            'Earned and Prices moved. For items you bought it is taken out.'
+        'Earned counts most items at today’s price, also on past days. What the price did after a buy is taken out for ' +
+            'the most part; what it did after a sale or a drop is not.'
     );
     return lines;
 }
@@ -387,10 +422,22 @@ export function buildParts(attribution) {
     // Three across, or all under each other where the panel is narrower than 440px
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0;';
-    const mark = netShortMark(attribution);
+    const mark = earnedMark(attribution, parts);
     const cells = [
-        ['earned', 'Earned', parts.earned, mark, 'What the source rows of the table below add up to.'],
-        ['moved', 'Prices moved', parts.moved, '', 'What price changes alone did to the things you kept holding.'],
+        [
+            'earned',
+            'Earned',
+            parts.earned,
+            mark,
+            `What the source rows of the table below add up to.${parts.unsure ? ` ${UNSURE_NOTE}` : ''}`,
+        ],
+        [
+            'moved',
+            'Prices moved',
+            parts.moved,
+            movedMark(parts, totals.unrecordedDays),
+            'What price changes alone did to the things you kept holding.',
+        ],
         ['rest', 'Not explained', parts.notExplained, mark, RESIDUAL_NOTE],
     ];
     for (const [key, label, value, short, title] of cells) {
@@ -413,17 +460,16 @@ export function buildParts(attribution) {
     block.appendChild(row);
 
     const small = 'font-size: 10px; color: #9ca3af; margin-top: 2px;';
-    const share = shareOfChange(parts.earned, totals);
-    if (share !== null) {
-        line('mwi-gold-sources-parts-share', `Earned is ${Math.round(share)}% of the change.`, small);
-    }
+    const share = shareText(totals);
+    if (share) line('mwi-gold-sources-parts-share', share, small);
     const others = otherPartsText(totals);
     if (others) line('mwi-gold-sources-parts-others', `Also: ${others}`, small);
     for (const text of partsCaveats(totals, attribution.days)) line('mwi-gold-sources-parts-caveat', text, small);
 
     const movers = (totals.movers || []).slice(0, TOP_MOVERS);
     if (movers.length > 0) {
-        line('mwi-gold-sources-movers-title', 'Biggest price moves (tap for the price):', 'margin-top: 8px;');
+        const hint = movers.some(eachText) ? ' (tap for the price)' : '';
+        line('mwi-gold-sources-movers-title', `Biggest price moves${hint}:`, 'margin-top: 8px;');
     }
     for (const mover of movers) block.appendChild(buildMover(mover));
     return block;
@@ -432,16 +478,14 @@ export function buildParts(attribution) {
 /**
  * One price move: icon, name and amount, what is known of the price under it, and the old and new price on a press.
  * @param {Object} mover - From `totals.movers`
- * @returns {HTMLElement} A button
+ * @returns {HTMLElement} A button, or a plain line where there are no two prices to show
  */
 function buildMover(mover) {
-    const button = document.createElement('button');
-    button.type = 'button';
+    const prices = eachText(mover);
+    const button = document.createElement(prices ? 'button' : 'div');
     button.className = 'mwi-gold-sources-mover';
-    button.title = eachText(mover);
-    button.setAttribute('aria-expanded', 'false');
     button.style.cssText = `display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 3px 0; border: none;
-        background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;`;
+        background: none; color: inherit; font: inherit; text-align: left;`;
 
     const sheet = { item: 'items', ability: 'abilities' }[mover.kind];
     if (sheet) {
@@ -465,13 +509,19 @@ function buildMover(mover) {
     };
     const hint = moverHint(mover);
     if (hint) under('mwi-gold-sources-mover-hint', hint);
-    const price = under('mwi-gold-sources-mover-price', eachText(mover));
-    price.style.display = 'none';
-    button.addEventListener('click', () => {
-        const open = price.style.display === 'none';
-        price.style.display = open ? 'block' : 'none';
-        button.setAttribute('aria-expanded', String(open));
-    });
+    if (prices) {
+        button.type = 'button';
+        button.title = prices;
+        button.style.cursor = 'pointer';
+        button.setAttribute('aria-expanded', 'false');
+        const price = under('mwi-gold-sources-mover-price', prices);
+        price.style.display = 'none';
+        button.addEventListener('click', () => {
+            const open = price.style.display === 'none';
+            price.style.display = open ? 'block' : 'none';
+            button.setAttribute('aria-expanded', String(open));
+        });
+    }
 
     const amount = goldCell(mover.change);
     amount.style.flex = '0 0 auto';
@@ -488,21 +538,24 @@ function partsAsText(attribution) {
     const totals = attribution?.totals;
     const parts = totals?.parts;
     if (!parts) return [];
-    const mark = netShortMark(attribution);
+    const mark = earnedMark(attribution, parts);
+    const moved = parts.moved === null ? 'not recorded' : movedMark(parts, totals.unrecordedDays) + signed(parts.moved);
     const lines = [
         `Net worth ${signed(parts.net)}`,
         `  Earned: ${mark}${signed(parts.earned)}`,
-        `  Prices moved: ${parts.moved === null ? 'not recorded' : signed(parts.moved)}`,
+        `  Prices moved: ${moved}`,
         `  Not explained: ${mark}${signed(parts.notExplained)}`,
     ];
+    const share = shareText(totals);
+    if (share) lines.push(`  ${share}`);
     const others = otherPartsText(totals);
     if (others) lines.push(`  Also: ${others}`);
     lines.push(...partsCaveats(totals, attribution.days).map((text) => `  ${text}`));
     const movers = (totals.movers || []).slice(0, TOP_MOVERS);
     if (movers.length > 0) lines.push('Biggest price moves:');
     for (const mover of movers) {
-        const hint = moverHint(mover);
-        lines.push(`  ${moverName(mover)}: ${signed(mover.change)} (${eachText(mover)}${hint ? `; ${hint}` : ''})`);
+        const known = [eachText(mover), moverHint(mover)].filter(Boolean).join('; ');
+        lines.push(`  ${moverName(mover)}: ${signed(mover.change)}${known ? ` (${known})` : ''}`);
     }
     lines.push('');
     return lines;
@@ -778,13 +831,15 @@ export function formatAttributionAsText(attribution) {
         lines.push('By day:');
         for (const row of rows) {
             const figure = (value) => (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
-            const mark = netShortMark(attribution);
+            const mark = earnedMark(attribution, row.parts);
             const parts = [`explained ${mark}${figure(row.explained || 0)}`];
             if (row.settingChange) parts.push(`setting change ${figure(row.settingChange)}`);
             for (const [key, value] of extraParts(row.parts)) {
-                parts.push(`${PART_LABELS[key].toLowerCase()} ${figure(value)}`);
+                const short = key === 'repriced' ? movedMark(row.parts) : '';
+                parts.push(`${PART_LABELS[key].toLowerCase()} ${short}${figure(value)}`);
             }
-            if (Number.isFinite(row.residual)) parts.push(`unexplained ${mark}${figure(row.residual)}`);
+            if (Number.isFinite(row.residual))
+                parts.push(`${PART_LABELS.residual.toLowerCase()} ${mark}${figure(row.residual)}`);
             const value = Number.isFinite(row.delta) ? figure(row.delta) : 'no data';
             lines.push(`  ${row.day}: ${value} (${parts.join(', ')})`);
         }
@@ -817,14 +872,18 @@ export function formatAttributionAsText(attribution) {
     if (settingStep !== 0) {
         lines.push(`  Setting change: ${settingStep > 0 ? '+' : ''}${networthFormatter(Math.round(settingStep))}`);
     }
-    for (const [key, value] of extraParts(attribution?.totals?.parts)) {
-        lines.push(`  ${PART_LABELS[key]}: ${signed(value)}`);
+    const measured = attribution?.totals?.parts;
+    for (const [key, value] of extraParts(measured)) {
+        const short = key === 'repriced' ? movedMark(measured, attribution.totals.unrecordedDays) : '';
+        lines.push(`  ${PART_LABELS[key]}: ${short}${signed(value)}`);
     }
     const residual = attribution?.totals?.residual;
     lines.push(
         `  ${PART_LABELS.residual} (residual): ${
             Number.isFinite(residual)
-                ? netShortMark(attribution) + (residual > 0 ? '+' : '') + networthFormatter(Math.round(residual))
+                ? earnedMark(attribution, measured) +
+                  (residual > 0 ? '+' : '') +
+                  networthFormatter(Math.round(residual))
                 : '—'
         }`
     );
@@ -1259,17 +1318,23 @@ export function buildTotalsTable(attribution) {
         );
     }
 
-    for (const [key, value] of extraParts(attribution?.totals?.parts)) {
-        addRow(key, PART_LABELS[key], value, PART_NOTES[key], key === 'repriced' ? 'Measured' : 'Not income');
+    const parts = attribution?.totals?.parts;
+    for (const [key, value] of extraParts(parts)) {
+        const isMoved = key === 'repriced';
+        const short = isMoved ? movedMark(parts, attribution.totals.unrecordedDays) : '';
+        addRow(key, PART_LABELS[key], value, PART_NOTES[key], isMoved ? 'Measured' : 'Not income', false, short);
     }
 
-    const netMark = netShortMark(attribution);
+    const netMark = earnedMark(attribution, parts);
     addRow(
         'residual',
         `${PART_LABELS.residual} (residual)`,
         residual,
         RESIDUAL_NOTE +
-            (netMark ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.' : ''),
+            (netShortMark(attribution)
+                ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.'
+                : '') +
+            (parts?.unsure ? ` ${UNSURE_NOTE}` : ''),
         'Not attributed',
         true,
         netMark
