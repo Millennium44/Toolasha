@@ -128,6 +128,21 @@ export function plannedCrafts(plan) {
 }
 
 /**
+ * What a priced crafting plan buys, coins aside: one line per item.
+ * @param {Object|null} plan - A node from the crafting planner
+ * @returns {Array<{itemHrid: string, enhancementLevel: number, count: number}>}
+ */
+export function plannedPurchases(plan) {
+    const counts = new Map();
+    (function walk(node) {
+        if (!node || node.itemHrid === '/items/coin') return;
+        if (node.strategy === 'craft') for (const child of node.children || []) walk(child);
+        else counts.set(node.itemHrid, (counts.get(node.itemHrid) || 0) + node.quantity);
+    })(plan);
+    return [...counts].map(([itemHrid, count]) => ({ itemHrid, enhancementLevel: 0, count }));
+}
+
+/**
  * Watch's book-side quote, shared with comparisons. Estimates are not ticked.
  * @param {Object|null} prices - Existing market snapshot
  * @param {Object} context - itemHrid, level, transaction and side

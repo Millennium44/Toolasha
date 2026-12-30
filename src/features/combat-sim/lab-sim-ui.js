@@ -45,6 +45,7 @@ import { createPerformanceStrip } from './sim-performance-strip.js';
 import { LabRunForecast } from './lab-run-forecast.js';
 import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { addStyles } from '../../utils/dom.js';
+import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
 import {
     nextMultipleLevel,
     abilityLevelBoxHints,
@@ -858,6 +859,22 @@ function formatElapsed(seconds) {
 }
 
 /**
+ * What a route-priced pick's list holds now. A plan may be opened again after its lower-tier item was crafted: the
+ * materials that went into it are not bought a second time.
+ * @param {Object} buy - From `upgradeRowPurchase`, with `routeMaterials`
+ * @returns {Array<Object>} Lines to buy
+ */
+function routeLinesNow(buy) {
+    const upgradeBaseAcquisition = buy.routeCraft?.upgradeBaseAcquisition;
+    if (!upgradeBaseAcquisition?.baseCrafts) return buy.routeMaterials;
+    const lines = calculateMaterialRequirements(buy.routeCraft.actionHrid, 1, false, { upgradeBaseAcquisition });
+    if (!lines.length) return buy.routeMaterials;
+    return lines
+        .filter((line) => !line.crafted && line.required > 0)
+        .map((line) => ({ itemHrid: line.itemHrid, count: line.required, name: line.itemName }));
+}
+
+/**
  * The purchases a budget plan comes to, deduplicated.
  *
  * Two picks can name the same item at the same enhancement — a plan covering
@@ -899,7 +916,7 @@ export function planPurchases(picks) {
         // A pick priced by a Craft or Mirror route buys that route's inputs, not the item: each line is
         // a purchase, and two picks needing the same input need both counts
         if (buy.routeMaterials) {
-            for (const line of buy.routeMaterials) {
+            for (const line of routeLinesNow(buy)) {
                 const level = line.enhancementLevel || 0;
                 const lineKey = `route:${line.itemHrid}+${level}`;
                 const same = items.find((item) => item.routeKey === lineKey);

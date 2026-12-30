@@ -8,7 +8,12 @@
 import config from '../../core/config.js';
 import { ADVISOR_ROUTES, compareAdvisorAcquisition, pickAlternative } from './upgrade-route-comparison.js';
 import { craftAcquisitionRoutes, lowerCopyRoutes } from '../../utils/acquisition-craft.js';
-import { acquisitionBookPrice, plannedCrafts, selectAcquisitionRoute } from '../../utils/acquisition-route.js';
+import {
+    acquisitionBookPrice,
+    plannedCrafts,
+    plannedPurchases,
+    selectAcquisitionRoute,
+} from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
@@ -5266,13 +5271,16 @@ const OTHER_COPY_REASON = 'The Enhance button would not open that copy of yours.
 /** Why a craft from a base made fresh for it is not used */
 const FRESH_BASE_REASON = 'It builds a fresh base first, which the shopping cannot follow yet.';
 
+/** Why a craft whose level need is not known is not used */
+const NOT_STARTABLE_REASON = 'The craft is not known to be startable.';
+
 /**
  * Why a cheaper alternative was passed over for one its shopping can follow.
  * @param {Object} route - An `ambiguous` or `unshoppable` alternative
  * @returns {string}
  */
 function passedOverReason(route) {
-    if (route.unshoppable) return FRESH_BASE_REASON;
+    if (route.unshoppable && !route.ambiguous) return route.baseCrafts ? NOT_STARTABLE_REASON : FRESH_BASE_REASON;
     return route.baseAcquisition === 'owned' ? OTHER_COPY_REASON : HELD_COPY_REASON;
 }
 
@@ -5621,7 +5629,7 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
         eligibility: route.eligibility,
     });
     const named = [...craftOver, ...lowerOver].filter((route) => route.eligibility?.status !== 'blocked');
-    const fresh = named.find((route) => route.unshoppable);
+    const fresh = named.find((route) => route.baseAcquisition === 'craft');
     return {
         lower: lower && {
             byHand: byHand(lower),
@@ -5848,6 +5856,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                 bought: plan?.strategy === 'buy',
                 // Otherwise how it is made, for a list that buys what the plan does
                 crafts: complete(plan) ? plannedCrafts(plan) : null,
+                bill: complete(plan) ? plannedPurchases(plan) : [],
             };
         }
         const price = hrid === '/items/coin' ? 1 : buy(hrid, 0);
@@ -5902,13 +5911,30 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
 }
 
 /**
+ * A bill with one line per item and level: a material both the recipe and its crafted base use is one purchase.
+ * @param {Array<Object>|undefined} lines - Bill lines
+ * @returns {Array<Object>}
+ */
+function mergedBill(lines) {
+    const merged = new Map();
+    for (const line of lines || []) {
+        const key = `${line.itemHrid}|${line.enhancementLevel || 0}`;
+        const held = merged.get(key);
+        if (held) held.count += line.count;
+        else merged.set(key, { ...line });
+    }
+    return [...merged.values()];
+}
+
+/**
  * What the row's shopping actions would do on each shared route, and why a route cannot be shopped.
  *
  * Buy opens the target's own listing, which is what an ordinary row's Market button already does. Craft
  * opens the craft's missing materials, which only matches the cost when the recipe is known to start,
  * every input is bought as it stands (no intermediate crafted), and the base is either none or bought at
  * its level with no usable copy of that level held (the missing-materials count would take a held copy as
- * the base the cost bought), or a held bag copy already at the recipe's level (the count takes it as the base,
+ * the base the cost bought), or crafted for an enhanced target with no +0 held (the count buys what its plan
+ * does), or a held bag copy already at the recipe's level (the count takes it as the base,
  * as the route does; one needing an enhance first is refused). A Mirror build buys its listed fresh copies and the mirrors; the held copies
  * it uses stay owned.
  *
@@ -5927,8 +5953,10 @@ function sharedRouteShopping(compared, context) {
     const craft = (compared.routes || []).find((route) => route.id === 'craft');
     if (craft) {
         const { recipe, target, copies } = context;
+        // A base crafted for an enhanced target, whose plan the missing-materials count can follow
+        const madeFresh = craft.baseAcquisition === 'craft' && Boolean(craft.landing && craft.baseCrafts);
         const baseHeld =
-            craft.baseAcquisition === 'buy' &&
+            (craft.baseAcquisition === 'buy' || madeFresh) &&
             copies.some(
                 (copy) =>
                     copy.itemHrid === recipe?.upgradeItemHrid &&
@@ -5953,11 +5981,11 @@ function sharedRouteShopping(compared, context) {
             else if (ownedCopy.level > needsLevel)
                 ownedReason = 'It spends a held base above the level the recipe asks for.';
         }
-        if (craft.eligibility?.status !== 'available') followReason.craft = 'The craft is not known to be startable.';
+        if (craft.eligibility?.status !== 'available') followReason.craft = NOT_STARTABLE_REASON;
         else if (!craft.inputsBought) followReason.craft = CRAFTED_INPUT_REASON;
-        else if (craft.baseAcquisition === 'craft') followReason.craft = FRESH_BASE_REASON;
+        else if (craft.baseAcquisition === 'craft' && !madeFresh) followReason.craft = FRESH_BASE_REASON;
         else if (ownedReason) followReason.craft = ownedReason;
-        else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy' && !ownedCopy)
+        else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy' && !ownedCopy && !madeFresh)
             followReason.craft = 'It prepares a base the shopping cannot follow yet.';
         else if (baseHeld) followReason.craft = HELD_COPY_REASON;
         else if (!recipe?.actionHrid) followReason.craft = 'The recipe is not known.';
@@ -5980,18 +6008,19 @@ function sharedRouteShopping(compared, context) {
                           },
                       }
                     : {}),
-                ...(craft.baseAcquisition === 'buy'
+                ...(craft.baseAcquisition === 'buy' || madeFresh
                     ? {
                           upgradeBaseAcquisition: {
-                              kind: 'buy',
+                              kind: craft.baseAcquisition,
                               itemHrid: recipe.upgradeItemHrid,
                               startLevel: craft.upgradeBaseLevel || 0,
                               targetLevel: craft.upgradeBaseLevel || 0,
+                              ...(madeFresh ? { baseCrafts: craft.baseCrafts } : {}),
                           },
                       }
                     : {}),
                 // Whole units to buy for one target, for a list that cannot ask the action panel
-                bill: (craft.materialBill || []).map((line) => ({
+                bill: mergedBill(craft.materialBill).map((line) => ({
                     itemHrid: line.itemHrid,
                     enhancementLevel: line.enhancementLevel || 0,
                     count: Math.max(1, Math.ceil(line.count - 1e-9)),

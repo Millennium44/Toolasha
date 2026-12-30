@@ -1286,10 +1286,11 @@ describe('routes that start from another copy', () => {
         const asked = (lines) =>
             Object.fromEntries(lines.filter((line) => !line.crafted).map((line) => [line.itemHrid, line.missing]));
 
-        // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M. The last
-        // figure is what crafting the base comes to for one spear, 30M unless a row says otherwise
+        // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M: the
+        // fresh route itself where the two are one figure. Then what crafting the base comes to for one spear, 30M
+        // unless a row says otherwise, and why a cheaper fresh route is not counted
         test.each([
-            ['is cheaper than the bought one', () => {}, 120, 'craft', 150],
+            ['is cheaper than the bought one', () => {}, 120, 'craft', 120],
             ['costs the same: the bought one stands', () => ingots(6 * M), null, 'craft', 150],
             ['is dearer', () => ingots(9 * M), null, 'craft', 150],
             ['has an input with no price', () => delete game.prices[INGOT + ':0'], null, 'craft', 150],
@@ -1305,13 +1306,13 @@ describe('routes that start from another copy', () => {
                 'buy',
                 200,
             ],
-            ['has Artisan taken off its own materials', artisan, 115, 'craft', 148, 27],
+            ['has Artisan taken off its own materials', artisan, 115, 'craft', 115, 27],
             [
                 'shares a craft that makes two',
                 () => (game.actions['/actions/refine'].outputItems[0].count = 2),
                 95,
                 'craft',
-                110,
+                95,
                 15,
             ],
             [
@@ -1319,10 +1320,19 @@ describe('routes that start from another copy', () => {
                 () => (game.actions['/actions/plain'].outputItems[0].count = 2),
                 105,
                 'craft',
-                150,
+                105,
                 15,
             ],
-            ['beats a held one that sells well', () => own(BASE, 0), 120, 'craft', 138],
+            ['beats a held one that sells well', () => own(BASE, 0), 120, 'craft', 138, 30, 'A held copy'],
+            [
+                'has a level need nobody knows',
+                () => delete game.actions['/actions/plain'].levelRequirement,
+                120,
+                'craft',
+                150,
+                30,
+                'not known to be startable',
+            ],
             [
                 'loses to a held one that sells low',
                 () => own(BASE, 0) && (game.prices[BASE + ':0'].bid = 25 * M),
@@ -1336,10 +1346,14 @@ describe('routes that start from another copy', () => {
                 180,
                 'buy',
                 200,
+                30,
+                // Those copies are priced crafted as well, which no button follows, whatever the base is
+                'craft one of its materials first',
             ],
-        ])('one that %s', (_label, setup, fresh, route, counted, base = 30) => {
+        ])('one that %s', (_label, setup, fresh, route, counted, base = 30, reason = '') => {
             setup();
-            const { freshCraft } = rows(watch());
+            const { craft: craftRow, freshCraft = craftRow?.label.startsWith('Craft both') ? craftRow : undefined } =
+                rows(watch());
             expect(watch().route).toBe(route);
             expect(watch().realCost / M).toBeCloseTo(counted, 6);
             const { cost, detail } = (() => {
@@ -1348,9 +1362,32 @@ describe('routes that start from another copy', () => {
             })();
             expect(cost).toBeCloseTo(watch().realCost, 0);
             const passed = detail.sharedRoute.passed?.find((other) => other.craftBase?.crafted);
-            if (fresh === null) {
-                expect(freshCraft).toBeUndefined();
+            if (fresh === null || fresh === counted) {
+                expect(rows(watch()).freshCraft).toBeUndefined();
                 expect(passed).toBeUndefined();
+                expect(Boolean(watch().start?.crafted)).toBe(fresh !== null);
+                if (fresh === null) return;
+                // Counted, so both buttons must buy what the figure is made of: the Cost less its enhancing
+                const { applied, craftBase, pieces, shop } = detail.sharedRoute;
+                expect({ applied, crafted: craftBase.crafted }).toEqual({ applied: true, crafted: true });
+                expect(pieces.base / M).toBeCloseTo(base, 6);
+                const list = (upgradeBaseAcquisition) =>
+                    asked(calculateMaterialRequirements(shop.actionHrid, 1, false, { upgradeBaseAcquisition }));
+                const wanted = list(watch().upgradeBaseAcquisition);
+                expect(list(JSON.parse(JSON.stringify(shop.upgradeBaseAcquisition)))).toEqual(wanted);
+                const worth = Object.entries(wanted).reduce(
+                    (sum, [hrid, n]) => sum + n * game.prices[hrid + ':0'].ask,
+                    0
+                );
+                // A craft that makes two is bought for whole and counted by the copy
+                const whole = ['refine', 'plain'].every(
+                    (id) => game.actions[`/actions/${id}`].outputItems[0].count === 1
+                );
+                if (!whole) expect(worth).toBe(50 * M);
+                else {
+                    expect(worth).toBeCloseTo(watch().cost - watch().start.landing.finish, 0);
+                    expect(Object.fromEntries(shop.bill.map((line) => [line.itemHrid, line.count]))).toEqual(wanted);
+                }
                 return;
             }
             expect(freshCraft).toMatchObject({ label: 'Craft both from +0, enhance', chosen: false });
@@ -1358,7 +1395,7 @@ describe('routes that start from another copy', () => {
             // The card and the tables name one figure, and neither counts it
             expect(passed.real).toBeCloseTo(freshCraft.real, 0);
             expect(passed.pieces.base / M).toBeCloseTo(base, 6);
-            expect(passed.reason).toContain('builds a fresh base first');
+            expect(passed.reason).toContain(reason);
             expect(watch().passedOver).toMatchObject({ route: 'craft', crafted: true, real: freshCraft.real });
             expect(card().querySelector('[data-passed-over]').textContent).toContain(
                 'craft both from +0 and enhance it'
@@ -1367,16 +1404,17 @@ describe('routes that start from another copy', () => {
 
         test('a held base with no sale price keeps the craft row, with the crafted base beside it', () => {
             delete game.prices[BASE + ':0'];
-            own(BASE, 5);
+            own(BASE, 0);
             expect(rows(watch())).toMatchObject({
-                craft: { label: 'Craft from your +5, enhance', real: null },
+                craft: { label: 'Craft from your +0, enhance', real: null },
                 freshCraft: { label: 'Craft both from +0, enhance', real: 120 * M },
             });
             setRoutePin(TARGET, 7, 'craft');
-            expect(watch().upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 5 });
+            expect(watch().upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 0 });
         });
 
-        test('the counted price stays the bought base, and the button buys that base', async () => {
+        test('a bought base that is cheaper stays the counted price, and the button buys that base', async () => {
+            ingots(9 * M);
             expect(watch().cost).toBe(150 * M);
             const [action, count, options] = await clickBill();
             expect(options.upgradeBaseAcquisition).toMatchObject({ kind: 'buy', itemHrid: BASE, startLevel: 0 });

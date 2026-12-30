@@ -81,14 +81,15 @@ export function lowerCopyRoutes(context, services) {
  * A recipe that keeps only part of the base's level makes an enhanced target too: from a base bought or held
  * at some level, plus the enhance from wherever the craft lands. Those routes carry `landing`. The plain +0
  * base competes with the enhanced ones there, bought or held. So does a +0 crafted fresh for it (`freshBase`),
- * which is `unshoppable`: its materials are priced, but no shopping list buys them. It comes last, so a tie keeps
- * the bought base, and it is left out when it cannot be made or priced. Enhancing it before the craft is not weighed.
+ * whose bill is what its own plan buys. It is `unshoppable` when that craft is not known to be possible, or a +0
+ * is held, which the shopping would use instead (`ambiguous` too then). It comes last, so a tie keeps the bought
+ * base, and it is left out when it cannot be made or priced. Enhancing it before the craft is not weighed.
  * @param {Object} context - target {itemHrid, level}, recipe, copies and sellIds. A copy marked `kept` is
  *   never spent on an enhanced target; `canBuyBase` false (no market) buys no base. A bought base at a
  *   level already held is `ambiguous`, and the cheapest one that is not comes beside it
  * @param {Object} services - buy, material, enhance, combineEligibility callbacks, and optionally `listed`: what
  *   the base of an enhanced target is really for sale at, and `freshBase`: {cost, eligibility} of crafting one
- *   base from its own recipe, with the plan's `crafts`, null when that recipe cannot be used
+ *   base from its own recipe, with the plan's `crafts` and `bill`, null when that recipe cannot be used
  * @returns {Array<Object>} All priced or explicitly unknown craft alternatives
  */
 export function craftAcquisitionRoutes(context, services) {
@@ -168,13 +169,16 @@ export function craftAcquisitionRoutes(context, services) {
         const fresh = services.freshBase?.(baseHrid);
         const landed = Number.isFinite(fresh?.cost) ? upgradeLandingCosts(0, target.level, finishCost) : null;
         if (landed) {
+            const startable = services.combineEligibility([available, fresh.eligibility || { status: 'unknown' }]);
             bases.push({
-                unshoppable: true,
+                // Beside a held +0 the shopping would use that one, which is a route of its own
+                unshoppable: !fresh.crafts || startable.status !== 'available' || held(0),
+                ambiguous: held(0),
                 gross: fresh.cost + landed.finish * outputCount,
                 consumed: [],
                 baseLevel: 0,
-                bill: [{ itemHrid: baseHrid, enhancementLevel: 0, count: 1 / outputCount }],
-                eligibility: services.combineEligibility([available, fresh.eligibility || { status: 'unknown' }]),
+                bill: (fresh.bill || []).map((line) => ({ ...line, count: line.count / outputCount })),
+                eligibility: startable,
                 acquisition: 'craft',
                 crafts: fresh.crafts,
                 landing: { ...landed, basePrice: fresh.cost / outputCount },

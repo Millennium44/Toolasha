@@ -9766,6 +9766,57 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
         }
     });
 
+    test('a base the route crafts is not shopped for twice when the plan is opened again', async () => {
+        const { default: combatSimUI } = await import('./combat-sim-ui.js');
+        const dm = (await import('../../core/data-manager.js')).default;
+        const made = (hrid, inputItems, upgradeItemHrid = '') => ({
+            type: '/action_types/cheesesmithing',
+            inputItems,
+            upgradeItemHrid,
+            outputItems: [{ itemHrid: hrid, count: 1 }],
+        });
+        const actions = {
+            '/actions/refine': made('/items/refined_spear', [{ itemHrid: '/items/shard', count: 20 }], '/items/spear'),
+            '/actions/spear': made('/items/spear', [{ itemHrid: '/items/ingot', count: 10 }]),
+        };
+        const before = { items: game.itemDetailMap, inventory: game.inventory };
+        dm.getActionDetails = (hrid) => actions[hrid] || null;
+        game.itemDetailMap = Object.fromEntries(
+            ['shard', 'spear', 'ingot'].map((name) => [`/items/${name}`, { name, isTradable: true }])
+        );
+        const spy = vi.spyOn(combatSimUI, 'upgradeRowPurchase').mockReturnValue({
+            itemHrid: '/items/refined_spear',
+            enhancementLevel: 7,
+            routeMaterials: [
+                { itemHrid: '/items/shard', count: 20, name: 'shard' },
+                { itemHrid: '/items/ingot', count: 10, name: 'ingot' },
+            ],
+            routeCraft: {
+                actionHrid: '/actions/refine',
+                upgradeItemLevel: 0,
+                upgradeBaseAcquisition: {
+                    kind: 'craft',
+                    itemHrid: '/items/spear',
+                    startLevel: 0,
+                    targetLevel: 0,
+                    baseCrafts: { '/items/spear': '/actions/spear' },
+                },
+            },
+        });
+        const list = () => Object.fromEntries(planPurchases([{}]).map((item) => [item.itemHrid, item.count]));
+        try {
+            game.inventory = [];
+            expect(list()).toEqual({ '/items/shard': 20, '/items/ingot': 10 });
+            game.inventory = [{ itemHrid: '/items/spear', count: 1, itemLocationHrid: '/item_locations/inventory' }];
+            expect(list()).toEqual({ '/items/shard': 20 });
+        } finally {
+            spy.mockRestore();
+            delete dm.getActionDetails;
+            game.itemDetailMap = before.items;
+            game.inventory = before.inventory;
+        }
+    });
+
     test('a refine-priced pick buys its refinement materials, not the ★ item, a refined cape included', async () => {
         const { default: combatSimUI } = await import('./combat-sim-ui.js');
         const shard = { itemHrid: '/items/shard', count: 20, name: 'Shard' };
