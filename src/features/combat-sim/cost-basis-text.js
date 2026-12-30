@@ -398,7 +398,8 @@ export function refineQuoteSentence(buy, named = false) {
  * @returns {string} Plain text without a full stop, e.g. "from Chrono Gloves +9, 30% +7, else enhance from +6"
  */
 function craftBaseText(base) {
-    return `from ${base.owned ? 'your ' : ''}${base.name} +${base.level}, ${base.odds}`;
+    const made = base.crafted ? ' you craft first' : '';
+    return `from ${base.owned ? 'your ' : ''}${base.name} +${base.level}${made}, ${base.odds}`;
 }
 
 /** Route ids as the row names them */
@@ -429,7 +430,7 @@ function piecesText(stamp) {
     const start = stamp.craftBase || stamp.lowerCopy;
     const copy = stamp.craftBase ? `${start.name} +${start.level}` : `+${start.level}`;
     const listed = [];
-    if (pieces.base > 0) listed.push(`the ${copy} for ${money(pieces.base)}`);
+    if (pieces.base > 0) listed.push(`${start.crafted ? 'crafting ' : ''}the ${copy} for ${money(pieces.base)}`);
     if (pieces.inputs > 0) listed.push(`${money(pieces.inputs)} of other materials`);
     if (pieces.finish > 0) listed.push(`about ${money(pieces.finish)} of enhancing`);
     if (pieces.forgone > 0) listed.push(`${money(pieces.forgone)} for not selling your ${copy}`);

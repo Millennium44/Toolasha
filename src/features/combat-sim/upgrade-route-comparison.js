@@ -11,18 +11,18 @@ export const ADVISOR_ROUTES = ['buy', 'craft', 'mirror', 'enhance'];
 
 /**
  * One alternative of a route: the cheapest its shopping can be counted for, else the cheapest.
- * @param {Array<Object>} options - Priced alternatives, some marked `ambiguous`
- * @returns {{pick: Object|null, over: Array<Object>}} `over` holds the ambiguous ones that would have been cheaper
+ * @param {Array<Object>} options - Priced alternatives, some marked `ambiguous` or `unshoppable`
+ * @returns {{pick: Object|null, over: Array<Object>}} `over` holds the marked ones that would have been cheaper
  */
 export function pickAlternative(options) {
-    const clear = chooseCraftAcquisition(options.filter((option) => !option.ambiguous));
-    const pick = Number.isFinite(clear?.real) ? clear : chooseCraftAcquisition(options);
+    const marked = (option) => Boolean(option.ambiguous || option.unshoppable);
+    const clear = chooseCraftAcquisition(options.filter((option) => !marked(option)));
+    // An unshoppable one is the pick only when there is no other, even one whose real cost is not known
+    const shoppable = options.filter((option) => !option.unshoppable);
+    const pick = Number.isFinite(clear?.real) ? clear : chooseCraftAcquisition(shoppable.length ? shoppable : options);
     const over = options.filter(
         (option) =>
-            option !== pick &&
-            option.ambiguous &&
-            Number.isFinite(option.real) &&
-            option.real < (pick?.real ?? Infinity)
+            option !== pick && marked(option) && Number.isFinite(option.real) && option.real < (pick?.real ?? Infinity)
     );
     return { pick, over };
 }
@@ -54,7 +54,7 @@ export function compareAdvisorAcquisition(context, services) {
         real: chosen?.real ?? null,
         preference,
         routes: rows,
-        // Cheaper alternatives whose shopping a held copy makes ambiguous: named to the player, never chosen
+        // Cheaper alternatives whose shopping is ambiguous or not supported: named to the player, never chosen
         passedOver: [...craftOver, ...lowerOver],
         notes: [
             ...(context.notes || []),

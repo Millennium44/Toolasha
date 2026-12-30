@@ -366,7 +366,7 @@ describe('Gemini Gloves +7', () => {
         expect(detail.sharedRoute).toBeUndefined();
     });
 
-    test('a base that is itself crafted: only listed levels count, no crafted +0 base is invented', () => {
+    test('without the crafting planner only listed levels count: no crafted +0 base is invented', () => {
         delete state.books[`${CHRONO}:0`];
         state.finish = bench(STRONG);
         const { craft } = both(target(7));

@@ -235,8 +235,15 @@ vi.mock('../../utils/enhancement-input-pricing.js', async (importOriginal) => {
     };
 });
 
-const { equipmentSavingsPanel, watchTarget, watchedTargets, setRoutePin, setNoSell, resetEquipmentSavings } =
-    await import('./equipment-savings-row.js');
+const {
+    costFigureTitle,
+    equipmentSavingsPanel,
+    watchTarget,
+    watchedTargets,
+    setRoutePin,
+    setNoSell,
+    resetEquipmentSavings,
+} = await import('./equipment-savings-row.js');
 
 beforeEach(() => {
     game.skills = [];
@@ -1245,6 +1252,140 @@ describe('routes that start from another copy', () => {
                 upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 10, targetLevel: 10 },
             },
         ]);
+    });
+
+    test.each([
+        ['bought at +0', () => (game.prices[BASE + ':0'] = { ask: 60 * M, bid: 50 * M }), 'Craft from +0, enhance'],
+        ['held at +2', () => own(BASE, 2), 'Craft from your +2, enhance'],
+        ['landing on the target', () => (game.prices[BASE + ':10'] = { ask: 60 * M, bid: 50 * M }), 'Craft from +10'],
+    ])('the craft label says when it also enhances: a base %s', (_label, setup, label) => {
+        setup();
+        game.prices[BASE + ':2'] = { ask: 0, bid: 10 * M };
+        expect(watch().routes.find((row) => row.id === 'craft').label).toBe(label);
+        const plan = `Plain Spear +${label.match(/\d+/)[0]}${label.includes('enhance') ? ' and enhance it' : ''}.`;
+        expect(costFigureTitle(watch())).toContain(plan);
+    });
+
+    describe('a base crafted for the craft', () => {
+        const INGOT = '/items/ingot';
+        beforeEach(() => {
+            game.details[INGOT] = { name: 'Ingot', isTradable: true };
+            game.actions['/actions/plain'] = {
+                hrid: '/actions/plain',
+                name: 'Plain spear',
+                type: '/action_types/crafting',
+                levelRequirement: { skillHrid: '/skills/crafting', level: 50 },
+                inputItems: [{ itemHrid: INGOT, count: 10 }],
+                outputItems: [{ itemHrid: BASE, count: 1 }],
+            };
+            // To +7: 20M of shards, the base, and 70M of enhancing from +0
+            game.prices[BASE + ':0'] = { ask: 60 * M, bid: 50 * M };
+            game.prices[INGOT + ':0'] = { ask: 3 * M, bid: 3 * M };
+        });
+        const ingots = (ask) => (game.prices[INGOT + ':0'] = { ask, bid: ask });
+
+        // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M
+        test.each([
+            ['is cheaper than the bought one', () => {}, 120, 'craft', 150],
+            ['costs the same: the bought one stands', () => ingots(6 * M), null, 'craft', 150],
+            ['is dearer', () => ingots(9 * M), null, 'craft', 150],
+            ['has an input with no price', () => delete game.prices[INGOT + ':0'], null, 'craft', 150],
+            ['needs a skill level the player lacks', () => (game.skills[1].level = 40), null, 'craft', 150],
+            ['has Artisan taken off its own materials', artisan, 115, 'craft', 148],
+            [
+                'shares a craft that makes two',
+                () => (game.actions['/actions/refine'].outputItems[0].count = 2),
+                95,
+                'craft',
+                110,
+            ],
+            [
+                'comes two to a craft',
+                () => (game.actions['/actions/plain'].outputItems[0].count = 2),
+                105,
+                'craft',
+                150,
+            ],
+            ['beats a held one that sells well', () => own(BASE, 0), 120, 'craft', 138],
+            [
+                'loses to a held one that sells low',
+                () => own(BASE, 0) && (game.prices[BASE + ':0'].bid = 25 * M),
+                null,
+                'craft',
+                114,
+            ],
+            [
+                'is one of the materials too, as in the charm recipes',
+                () => game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 2 }),
+                180,
+                'buy',
+                200,
+            ],
+        ])('one that %s', (_label, setup, fresh, route, counted) => {
+            setup();
+            const { freshCraft } = rows(watch());
+            expect(watch().route).toBe(route);
+            expect(watch().realCost / M).toBeCloseTo(counted, 6);
+            const { cost, detail } = (() => {
+                const c = { ...candidate(), upgradeLevel: 7 };
+                return { cost: calculateUpgradeCost(c, data()), detail: explainUpgradeCost(c, data()) };
+            })();
+            expect(cost).toBeCloseTo(watch().realCost, 0);
+            const passed = detail.sharedRoute.passed?.find((other) => other.craftBase?.crafted);
+            if (fresh === null) {
+                expect(freshCraft).toBeUndefined();
+                expect(passed).toBeUndefined();
+                return;
+            }
+            expect(freshCraft).toMatchObject({ label: 'Craft both from +0, enhance', chosen: false });
+            expect(freshCraft.real / M).toBeCloseTo(fresh, 6);
+            // The card and the tables name one figure, and neither counts it
+            expect(passed.real).toBeCloseTo(freshCraft.real, 0);
+            expect(passed.reason).toContain('builds a fresh base first');
+            expect(watch().passedOver).toMatchObject({ route: 'craft', crafted: true, real: freshCraft.real });
+            expect(card().querySelector('[data-passed-over]').textContent).toContain(
+                'craft both from +0 and enhance it'
+            );
+        });
+
+        test('a held base with no sale price keeps the craft row, with the crafted base beside it', () => {
+            delete game.prices[BASE + ':0'];
+            own(BASE, 5);
+            expect(rows(watch())).toMatchObject({
+                craft: { label: 'Craft from your +5, enhance', real: null },
+                freshCraft: { label: 'Craft both from +0, enhance', real: 120 * M },
+            });
+            setRoutePin(TARGET, 7, 'craft');
+            expect(watch().upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 5 });
+        });
+
+        test('the counted price stays the bought base, and the button buys that base', async () => {
+            expect(watch().cost).toBe(150 * M);
+            const [action, count, options] = await clickBill();
+            expect(options.upgradeBaseAcquisition).toMatchObject({ kind: 'buy', itemHrid: BASE, startLevel: 0 });
+            const bought = calculateMaterialRequirements(action, count, false, options).reduce(
+                (sum, line) => sum + line.missing * game.prices[line.itemHrid + ':0'].ask,
+                0
+            );
+            expect(bought + watch().start.landing.finish).toBe(watch().cost);
+        });
+
+        test('the only priced route: counted by hand, with no button that would buy the base', () => {
+            delete game.prices[BASE + ':0'];
+            delete game.prices[TARGET + ':7'];
+            expect(watch()).toMatchObject({ route: 'craft', cost: 120 * M, start: { crafted: true } });
+            expect(costFigureTitle(watch())).toBe(
+                '120.0M to craft the Plain Spear +0 first, then craft it from that and enhance it. ' +
+                    'Enhancing is an average: your own run can cost more or less.'
+            );
+            const shown = card();
+            expect(shown.textContent).toContain('Craft both from +0, enhance');
+            expect(shown.textContent).toContain('craft it first: 30,000,000');
+            expect(shown.querySelector('[data-craft-base]').textContent).toContain('craft the Plain Spear +0 first');
+            expect([...shown.querySelectorAll('button')].some((el) => el.textContent.includes('Missing Mats'))).toBe(
+                false
+            );
+        });
     });
 
     test('Auto buys a lower copy and enhances it, says it is an average, and opens that level', () => {

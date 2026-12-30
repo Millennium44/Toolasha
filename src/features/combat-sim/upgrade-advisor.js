@@ -5263,6 +5263,19 @@ const HELD_COPY_REASON = 'A held copy at that level makes its shopping ambiguous
 /** Why a held copy is not the one enhanced */
 const OTHER_COPY_REASON = 'The Enhance button would not open that copy of yours.';
 
+/** Why a craft from a base made fresh for it is not used */
+const FRESH_BASE_REASON = 'It builds a fresh base first, which the shopping cannot follow yet.';
+
+/**
+ * Why a cheaper alternative was passed over for one its shopping can follow.
+ * @param {Object} route - An `ambiguous` or `unshoppable` alternative
+ * @returns {string}
+ */
+function passedOverReason(route) {
+    if (route.unshoppable) return FRESH_BASE_REASON;
+    return route.baseAcquisition === 'owned' ? OTHER_COPY_REASON : HELD_COPY_REASON;
+}
+
 /** Why a craft counted with one of its materials crafted too is not used: the row can only shop for a craft bought whole */
 const CRAFTED_INPUT_REASON =
     'You would have to craft it by hand, and craft one of its materials first; the Market button cannot do that.';
@@ -5310,6 +5323,7 @@ function withSharedRoute(detail, comparison, gameData) {
                       name: nameOf(comparison.baseHrid),
                       level: candidateRoute.upgradeBaseLevel,
                       owned: candidateRoute.baseAcquisition === 'owned',
+                      ...(candidateRoute.baseAcquisition === 'craft' ? { crafted: true } : {}),
                       odds: upgradeLandingText(candidateRoute.landing),
                       finish: candidateRoute.landing.finish,
                   },
@@ -5383,11 +5397,10 @@ function withSharedRoute(detail, comparison, gameData) {
         .map((candidateRoute) => ({
             route: candidateRoute.id,
             real: candidateRoute.real,
-            reason: candidateRoute.ambiguous
-                ? candidateRoute.baseAcquisition === 'owned'
-                    ? OTHER_COPY_REASON
-                    : HELD_COPY_REASON
-                : comparison.followReason?.[candidateRoute.id] || 'Its shopping is not supported here yet.',
+            reason:
+                candidateRoute.ambiguous || candidateRoute.unshoppable
+                    ? passedOverReason(candidateRoute)
+                    : comparison.followReason?.[candidateRoute.id] || 'Its shopping is not supported here yet.',
             ...baseOf(candidateRoute),
             ...piecesOf(candidateRoute),
         }));
@@ -5561,12 +5574,14 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  * @param {{itemHrid: string, level: number, worn: Array<{itemHrid: string, enhancementLevel?: number}>,
  *   keep: boolean}} target - The target, the worn pieces it replaces and whether they are kept
  * @param {Object} gameData - `{itemDetailMap, actionDetailMap}`
- * @returns {{lower: Object|null, craft: Object|null, passedOver: Array<{route: string, owned: boolean, level: number,
- *   gross: number, real: number, reason: string}>}} Each route null when it does not apply or cannot be priced. `passedOver` holds the cheaper
- *   alternatives not chosen because the player's own copies make them unclear to shop for or open
+ * @returns {{lower: Object|null, craft: Object|null, freshCraft: Object|null, passedOver: Array<{route: string,
+ *   owned: boolean, level: number, gross: number, real: number, enhances: boolean, reason: string}>}} Each route null
+ *   when it does not apply or cannot be priced. `freshCraft` is a craft from a base crafted too, when that is cheaper
+ *   than `craft`: always by hand. `passedOver` holds the cheaper alternatives not chosen because the player's own
+ *   copies make them unclear to shop for or open
  */
 export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, gameData) {
-    const none = { lower: null, craft: null, passedOver: [] };
+    const none = { lower: null, craft: null, freshCraft: null, passedOver: [] };
     if (!(level > 0)) return none;
     const candidate = {
         type: 'equipment',
@@ -5592,7 +5607,20 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
     const { follow, followReason } = sharedRouteShopping({ routes: [lower, craft].filter(Boolean) }, context);
     const byHand = (route) =>
         follow[route.id] ? null : followReason[route.id] || 'Its shopping is not supported here yet.';
-    const heldReason = (route) => (route.baseAcquisition === 'owned' ? OTHER_COPY_REASON : HELD_COPY_REASON);
+    const craftQuote = (route, reason) => ({
+        byHand: reason,
+        gross: route.gross,
+        landing: route.landing,
+        baseHrid: context.recipe.upgradeItemHrid,
+        baseLevel: route.upgradeBaseLevel,
+        owned: route.baseAcquisition === 'owned',
+        // The base is crafted too, so nothing sells or holds it
+        crafted: route.baseAcquisition === 'craft',
+        copy: spent(route),
+        eligibility: route.eligibility,
+    });
+    const named = [...craftOver, ...lowerOver].filter((route) => route.eligibility?.status !== 'blocked');
+    const fresh = named.find((route) => route.unshoppable);
     return {
         lower: lower && {
             byHand: byHand(lower),
@@ -5602,25 +5630,18 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
             owned: lower.baseAcquisition === 'owned',
             copy: spent(lower),
         },
-        craft: craft && {
-            byHand: byHand(craft),
-            gross: craft.gross,
-            landing: craft.landing,
-            baseHrid: context.recipe.upgradeItemHrid,
-            baseLevel: craft.upgradeBaseLevel,
-            owned: craft.baseAcquisition === 'owned',
-            copy: spent(craft),
-            eligibility: craft.eligibility,
-        },
-        passedOver: [...craftOver, ...lowerOver]
-            .filter((route) => route.eligibility?.status !== 'blocked')
+        craft: craft && craftQuote(craft, byHand(craft)),
+        freshCraft: fresh ? craftQuote(fresh, passedOverReason(fresh)) : null,
+        passedOver: named
+            .filter((route) => route !== fresh)
             .map((route) => ({
                 route: route.id === 'craft' ? 'craft' : 'lower',
                 owned: route.baseAcquisition === 'owned',
                 level: route.id === 'craft' ? route.upgradeBaseLevel : route.fromLevel,
                 gross: route.gross,
                 real: route.real,
-                reason: heldReason(route),
+                enhances: route.landing?.finish > 0,
+                reason: passedOverReason(route),
             })),
     };
 }
@@ -5767,7 +5788,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         copies,
         sellIds: copies.filter((copy) => copy.taken).map((copy) => copy.id),
         eligibility: action ? actionStartEligibility(action) : { status: 'unknown' },
-        // No market: only a base already held can be crafted from
+        // No market: only a base already held, or crafted, can be crafted from
         canBuyBase: !isIronCowCharacter(),
         preference: config.getSettingValue('equipmentWatch_routePreference', 'auto'),
         notes: itemHrid.endsWith('_refined')
@@ -5782,7 +5803,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         Number.isFinite(node.totalCost) &&
         !(node.strategy === 'buy' && node.itemHrid !== '/items/coin' && !(node.buyPrice > 0)) &&
         (node.children || []).every(complete);
-    const material = (hrid, count) => {
+    const material = (hrid, count, { craftIt = false } = {}) => {
         if (planner) {
             const plan = planner(
                 hrid,
@@ -5793,7 +5814,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                 0,
                 undefined,
                 false,
-                false,
+                craftIt,
                 0,
                 false,
                 false,
@@ -5833,6 +5854,12 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         buy,
         listed,
         material,
+        // Crafted even where buying it is cheaper: that purchase is weighed on its own. The planner buys what the
+        // player cannot make, and without it there is no recipe to price: no fresh base then
+        freshBase: (hrid) => {
+            const made = planner ? material(hrid, 1, { craftIt: true }) : null;
+            return made && !made.bought ? made : null;
+        },
         combineEligibility: combineCraftEligibility,
         enhance: (hrid, from, to) => calculateDirectEnhancementCost(hrid, from, to, gameData),
         // Whether the row's Enhance button would open this very copy: it picks one itself, and never a worn one
@@ -5925,8 +5952,7 @@ function sharedRouteShopping(compared, context) {
         }
         if (craft.eligibility?.status !== 'available') followReason.craft = 'The craft is not known to be startable.';
         else if (!craft.inputsBought) followReason.craft = CRAFTED_INPUT_REASON;
-        else if (craft.baseAcquisition === 'craft')
-            followReason.craft = 'It builds a fresh base first, which the shopping cannot follow yet.';
+        else if (craft.baseAcquisition === 'craft') followReason.craft = FRESH_BASE_REASON;
         else if (ownedReason) followReason.craft = ownedReason;
         else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy' && !ownedCopy)
             followReason.craft = 'It prepares a base the shopping cannot follow yet.';

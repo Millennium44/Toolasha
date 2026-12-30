@@ -669,6 +669,12 @@ const ROUTE_LABELS = {
 };
 
 /**
+ * The table's extra row for a craft from a base crafted too. Not a route of its own: it is shown beside a dearer
+ * `craft` a button can follow, and is never pinned or counted, so it is in neither list above.
+ */
+const FRESH_CRAFT_ROW = 'freshCraft';
+
+/**
  * Fold a stored `route` that says enhance or ladder into `mode`, which owns ladder-ness.
  *
  * An earlier, never-released build wrote ladder pins to `route`. Ladder and direct live in `mode`
@@ -2537,10 +2543,11 @@ function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } =
  * @param {number} level - Enhancement level wanted
  * @param {Object|null} worn - What the slot holds, with `alsoDisplaced`
  * @param {boolean} keep - Whether the worn piece is kept
- * @returns {{lower: Object|null, craft: Object|null, passedOver: Array<Object>}} From its `lowerStartRoutes`
+ * @returns {{lower: Object|null, craft: Object|null, freshCraft: Object|null, passedOver: Array<Object>}} From its
+ *   `lowerStartRoutes`
  */
 function lowerStartsOf(itemHrid, level, worn, keep) {
-    const none = { lower: null, craft: null, passedOver: [] };
+    const none = { lower: null, craft: null, freshCraft: null, passedOver: [] };
     const quote = level > 0 ? upgradeAdvisorModule()?.lowerStartRoutes : null;
     if (!quote) return none;
     return oncePerPass(`starts:${itemHrid}:${level}:${keep}`, () =>
@@ -2660,21 +2667,25 @@ function costOf(
         addStart('lower', start.lower, {
             label: `${start.lower.owned ? 'Your' : 'Buy'} +${start.lower.fromLevel}, enhance`,
         });
-    const addLandingCraft = () =>
+    const craftLabel = ({ crafted, owned, baseLevel, landing }) =>
+        `Craft ${crafted ? 'both ' : ''}from ${owned ? 'your ' : ''}+${baseLevel}${landing.finish > 0 ? ', enhance' : ''}`;
+    const addLandingCraft = () => {
         addStart('craft', start.craft, {
-            label: `Craft from ${start.craft.owned ? 'your ' : ''}+${start.craft.baseLevel}`,
+            label: craftLabel(start.craft),
             recipe: recipeFor(itemHrid),
             eligibility: start.craft.eligibility,
             alternatives: [],
             upgradeBaseLevel: start.craft.baseLevel,
             upgradeBaseAcquisition: {
-                kind: start.craft.owned ? 'owned' : 'buy',
+                kind: start.craft.crafted ? 'craft' : start.craft.owned ? 'owned' : 'buy',
                 itemHrid: start.craft.baseHrid,
                 startLevel: start.craft.baseLevel,
                 targetLevel: start.craft.baseLevel,
                 ...(start.craft.owned ? { sourceLocation: start.craft.copy?.location || BAG_LOCATION } : {}),
             },
         });
+        if (start.freshCraft) addStart(FRESH_CRAFT_ROW, start.freshCraft, { label: craftLabel(start.freshCraft) });
+    };
 
     let eligible;
     if (base.enhancing) {
@@ -2807,23 +2818,30 @@ function costOf(
             : `${ROUTE_LABELS[pin]} is pinned but doesn't apply to this item, so Auto is used.`;
     }
 
-    const routes = rows.map(({ id, label, cash, real, priced, estimated, eligibility, alternatives }) => ({
-        id,
-        label,
-        cash,
-        real,
-        priced,
-        estimated: Boolean(estimated),
-        eligibility,
-        alternatives,
-        chosen: chosen?.id === id,
-    }));
+    const routes = rows.map(
+        ({ id, label, cash, real, priced, estimated, eligibility, alternatives, start: from, byHand }) => ({
+            id,
+            label,
+            cash,
+            real,
+            priced,
+            estimated: Boolean(estimated),
+            eligibility,
+            alternatives,
+            chosen: chosen?.id === id,
+            // What it has the player do, and why no button can follow it, on a route from another copy
+            plan: from ? startPlan(from) : null,
+            byHand: byHand || null,
+        })
+    );
     // Cheaper than what was counted, but not something a button here or in the upgrade tables can follow
     const unfollowed = rows
         .filter((row) => row !== chosen && row.byHand && row.real !== null && row.eligibility?.status !== 'blocked')
         .map((row) => ({
-            route: row.id,
+            route: row.id === FRESH_CRAFT_ROW ? 'craft' : row.id,
             owned: row.start.owned,
+            crafted: Boolean(row.start.crafted),
+            enhances: row.start.landing?.finish > 0,
             level: row.start.fromLevel ?? row.start.baseLevel,
             real: row.real,
             reason: row.byHand,
@@ -3662,6 +3680,21 @@ function progressBar(fraction) {
 }
 
 /**
+ * What a route from another copy has the player do, naming the base of a craft.
+ * @param {Object} start - The route's quote, from `lowerStartRoutes`
+ * @returns {string} A phrase to follow "to"
+ */
+function startPlan(start) {
+    if (!start.landing)
+        return start.owned ? `enhance your +${start.fromLevel}` : `buy a +${start.fromLevel} and enhance it`;
+    const base = `${nameOf(start.baseHrid)} +${start.baseLevel}`;
+    const craft = start.crafted
+        ? `craft the ${base} first, then craft it from that`
+        : `craft it from ${start.owned ? 'your' : 'a bought'} ${base}`;
+    return craft + (start.landing.finish > 0 ? ' and enhance it' : '');
+}
+
+/**
  * What the cost figure on a card is made of, said the way the card is counting it.
  *
  * The trade-in clause is only true while the old piece is being sold (Keep old gear turns it off, and
@@ -3691,13 +3724,8 @@ export function costFigureTitle(target) {
         : target.worn?.name;
     const sale = sells ? `your ${wornNames} for ${formatKMB(target.worn.bid)}` : '';
     if (target.start) {
-        const from = target.start;
-        const plan =
-            target.route === 'lower'
-                ? `${from.owned ? 'enhance your' : 'buy a'} +${from.fromLevel}${from.owned ? '' : ' and enhance it'}`
-                : `craft it from ${from.owned ? 'your' : 'a bought'} ${nameOf(from.baseHrid)} +${from.baseLevel}`;
         return (
-            `${formatKMB(target.cost)} to ${plan}${sale ? `, after selling ${sale}` : ''}.` +
+            `${formatKMB(target.cost)} to ${startPlan(target.start)}${sale ? `, after selling ${sale}` : ''}.` +
             (countsAverage(target) ? ` ${AVERAGE_NOTE}` : '')
         );
     }
@@ -3894,7 +3922,9 @@ function targetCard(target) {
         else if (target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.route === 'craft' || (target.route === null && target.crafted)) {
         card.appendChild(recipeLines(target));
-        if (target.recipe?.actionHrid)
+        // Missing Mats would buy the base this price crafts, so the card says what to do instead
+        if (target.start?.crafted) card.appendChild(craftBaseNote(target));
+        else if (target.recipe?.actionHrid)
             card.appendChild(
                 missingMatsButton(target.recipe.actionHrid, target.upgradeBaseLevel || 0, target.upgradeBaseAcquisition)
             );
@@ -3927,12 +3957,13 @@ function targetCard(target) {
     }
 
     if (target.passedOver) {
-        const { route, owned, level, real, reason } = target.passedOver;
-        const what = route === 'craft' ? 'craft from' : owned ? 'enhance' : 'buy';
+        const { route, owned, crafted, enhances, level, real, reason } = target.passedOver;
+        const what = route === 'craft' ? `craft ${crafted ? 'both ' : ''}from` : owned ? 'enhance' : 'buy';
+        const then = enhances || (route !== 'craft' && !owned) ? ' and enhance it' : '';
         const note = document.createElement('div');
         note.textContent =
-            `Cheaper by hand: ${what} ${owned ? 'your' : 'a'} +${level}` +
-            `${route !== 'craft' && !owned ? ' and enhance it' : ''} (real cost ${formatKMB(Math.max(0, real))}).`;
+            `Cheaper by hand: ${what} ${crafted ? '' : owned ? 'your ' : 'a '}+${level}${then}` +
+            ` (real cost ${formatKMB(Math.max(0, real))}).`;
         note.title = `Not counted: ${reason}`;
         note.dataset.passedOver = 'true';
         Object.assign(note.style, { color: ROW_COLORS.accent, fontSize: '10px', whiteSpace: 'normal' });
@@ -4057,6 +4088,20 @@ function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisit
         }
     });
     return button;
+}
+
+/**
+ * What stands in for the shopping button on a craft whose base is crafted too.
+ * @param {Object} target - A costed target
+ * @returns {HTMLElement}
+ */
+function craftBaseNote(target) {
+    const note = document.createElement('div');
+    note.textContent = `By hand: craft the ${nameOf(target.start.baseHrid)} +0 first. No button buys its materials yet.`;
+    note.title = target.start.byHand || '';
+    note.dataset.craftBase = target.start.baseHrid;
+    Object.assign(note.style, { color: ROW_COLORS.accent, fontSize: '10px', whiteSpace: 'normal' });
+    return note;
 }
 
 /**
@@ -4223,10 +4268,14 @@ function routeTable(target) {
     for (const route of target.routes) {
         const color = route.chosen ? ROW_COLORS.gold : route.priced ? ROW_COLORS.neutral : ROW_COLORS.bad;
         // Display clamps at zero; the comparison does not. An estimated price is marked with a tilde
+        const name = cell(`${route.chosen ? '▸ ' : ''}${route.label}`, { color, bold: route.chosen, right: false });
+        const plan = route.plan ? `${route.plan[0].toUpperCase()}${route.plan.slice(1)}.` : '';
+        const byHand = route.byHand ? ` ${route.chosen ? 'By hand' : 'Not counted'}: ${route.byHand}` : '';
+        if (plan) name.title = plan + byHand;
         const figure = (value) =>
             value === null ? 'no price' : `${route.estimated ? '~' : ''}${formatKMB(Math.max(0, value))}`;
         table.append(
-            cell(`${route.chosen ? '▸ ' : ''}${route.label}`, { color, bold: route.chosen, right: false }),
+            name,
             cell(figure(route.cash), { color, bold: route.chosen }),
             cell(figure(route.real), { color, bold: route.chosen })
         );
@@ -4452,19 +4501,21 @@ function recipeLines(target) {
               : held !== null;
         const baseName = `${nameOf(recipe.upgradeItemHrid)}${needsLevel > 0 ? ` +${needsLevel}` : ''}`;
         const status =
-            acquisition?.kind === 'owned-enhance'
-                ? `enhance owned +${acquisition.startLevel} to +${acquisition.targetLevel}; enhancement inputs included`
-                : acquisition?.kind === 'fresh-enhance'
-                  ? `buy +0 and enhance to +${acquisition.targetLevel}; enhancement inputs included`
-                  : owned
-                    ? 'you have one'
-                    : held === null && onlyListed(recipe.upgradeItemHrid)
-                      ? 'yours is listed on the market, counted in'
-                      : needsLevel > 0 && target.upgradeBaseLevel === needsLevel
-                        ? `buy a +${needsLevel} base, counted in`
-                        : needsLevel > 0 && held !== null
-                          ? `enhance yours (+${held}) up, counted in`
-                          : 'not owned, counted in';
+            acquisition?.kind === 'craft'
+                ? `craft it first: ${formatWithSeparator(Math.round(target.start.landing.basePrice))}`
+                : acquisition?.kind === 'owned-enhance'
+                  ? `enhance owned +${acquisition.startLevel} to +${acquisition.targetLevel}; enhancement inputs included`
+                  : acquisition?.kind === 'fresh-enhance'
+                    ? `buy +0 and enhance to +${acquisition.targetLevel}; enhancement inputs included`
+                    : owned
+                      ? 'you have one'
+                      : held === null && onlyListed(recipe.upgradeItemHrid)
+                        ? 'yours is listed on the market, counted in'
+                        : needsLevel > 0 && target.upgradeBaseLevel === needsLevel
+                          ? `buy a +${needsLevel} base, counted in`
+                          : needsLevel > 0 && held !== null
+                            ? `enhance yours (+${held}) up, counted in`
+                            : 'not owned, counted in';
         wrap.appendChild(priceLine(`Upgrades ${baseName}`, status, owned ? ROW_COLORS.good : ROW_COLORS.accent));
         if (target.start) for (const line of startLines(target)) wrap.appendChild(line);
     }
