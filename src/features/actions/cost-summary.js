@@ -16,7 +16,7 @@ import {
     onDetailPanel,
     resolveDetailPanel,
 } from '../../utils/action-panel-helper.js';
-import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
+import { upgradeLevelForPanel, watchUpgradeSlot } from '../../utils/upgrade-slot.js';
 import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
 import { underPanelPick, watchPanelLoadout } from './panel-loadout-context.js';
@@ -38,7 +38,7 @@ const PRODUCTION_TYPES = [
 
 let domObserverUnregister = null;
 let processedPanels = new WeakSet();
-const pickWatches = new Map(); // panel -> stops watching its Loadout pick
+const pickWatches = new Map(); // panel -> stops watching its Loadout pick and upgrade slot
 let unsubscribeRefresh = null;
 let unsubscribeSetup = null;
 
@@ -121,13 +121,16 @@ function processActionPanel(panel) {
         release();
         pickWatches.delete(known);
     }
-    pickWatches.set(
-        panel,
-        watchPanelLoadout(panel, () => {
-            const input = findActionInput(panel);
-            if (input) updatePanel(panel, input.value);
-        })
-    );
+    const redraw = () => {
+        const input = findActionInput(panel);
+        if (input) updatePanel(panel, input.value);
+    };
+    const releasePick = watchPanelLoadout(panel, redraw);
+    const releaseSlot = watchUpgradeSlot(panel, redraw);
+    pickWatches.set(panel, () => {
+        releasePick();
+        releaseSlot();
+    });
     performInitialUpdate(inputField, (value) => updatePanel(panel, value));
 }
 
