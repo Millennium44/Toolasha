@@ -451,6 +451,17 @@ export function countingRules(now) {
 }
 
 /**
+ * What `countingRules().keyFor` was for a fight when it was fought, which is the share of the record it was counted in.
+ * @param {Object} fight - A recorded attempt
+ * @returns {string|null} Null when nothing says: a stamp put on later is on a fight no share was kept for
+ */
+export function countedUnder(fight) {
+    const stamp = fight?.rules;
+    if (!stamp?.era || stamp.inferred) return null;
+    return `${stamp.era}|${stamp.gameVersion ?? ''}|${stamp.room ?? ''}`;
+}
+
+/**
  * Whether a count last touched at this moment holds nothing from after the patch.
  * @param {number} at - Milliseconds since the epoch; 0 for a count from before counts were given a clock, which
  *   every build that has run on the patched live server gives them

@@ -416,21 +416,38 @@ function readStored(value) {
  * `mergeAttempts`, which is the only place that knows the marker saying whether
  * expansion is even interpretable. Expanding again here would undo a refusal.
  *
- * The rules stamp is no part of a fight's identity, so a copy with it and one without stay one fight; whichever
- * copy wins, the stamp is kept.
+ * What is written onto a fight after it was filed (the rules stamp, odds whose sim ran late, odds worked out
+ * afterwards) is no part of its identity, so a copy with it and one without stay one fight; whichever copy wins, what
+ * only the other one has is kept. Of two odds worked out afterwards the earlier stands, so both orders agree.
  */
 const unionAttempts = (base, fresh) => {
     const merged = mergeById(attemptIdentity, oldestFirst)(base, fresh).slice(-MAX_ATTEMPTS);
-    const stamped = new Map();
+    const known = new Map();
     for (const list of [base, fresh]) {
         for (const entry of Array.isArray(list) ? list : []) {
-            if (entry?.rules) stamped.set(attemptIdentity(entry), entry.rules);
+            if (!entry?.rules && !entry?.predictedLater && !Number.isFinite(entry?.predicted)) continue;
+            const id = attemptIdentity(entry);
+            const held = known.get(id) || {};
+            const { rules, predicted, predictedLater: later } = entry;
+            if (rules) held.rules = rules;
+            if (Number.isFinite(predicted)) held.predicted = predicted;
+            const other = held.predictedLater;
+            const earlier = later && other && (later.at - other.at || later.chance - other.chance) < 0;
+            if (later && (!other || earlier)) held.predictedLater = later;
+            known.set(id, held);
         }
     }
-    if (!stamped.size) return merged;
+    if (!known.size) return merged;
     return merged.map((entry) => {
-        const rules = entry?.rules ? null : stamped.get(attemptIdentity(entry));
-        return rules ? { ...entry, rules } : entry;
+        const held = known.get(attemptIdentity(entry));
+        if (!held) return entry;
+        const added = {};
+        if (held.rules && !entry.rules) added.rules = held.rules;
+        if (held.predicted !== undefined && !Number.isFinite(entry.predicted)) added.predicted = held.predicted;
+        if (held.predictedLater && entry.predictedLater !== held.predictedLater) {
+            added.predictedLater = held.predictedLater;
+        }
+        return Object.keys(added).length ? { ...entry, ...added } : entry;
     });
 };
 
@@ -852,6 +869,26 @@ export function settlePredictions(ids, predicted) {
 }
 
 /**
+ * Write in odds worked out after the fights, onto those that still have none of either kind.
+ * @param {Array<{ids: string[], odds: {chance: number, trials: number, by: string|null, at: number}}>} fills
+ */
+export function fillLater(fills) {
+    const odds = new Map(fills.flatMap((fill) => fill.ids.map((id) => [id, fill.odds])));
+    const lacking = (one) => odds.has(one.recordId) && !one.predictedLater && !Number.isFinite(one.predicted);
+    if (!attempts.some(lacking)) return;
+    attempts = attempts.map((one) => (lacking(one) ? { ...one, predictedLater: odds.get(one.recordId) } : one));
+    persist();
+}
+
+/**
+ * The pool itself, for readers that go through all of it often. Not to be changed.
+ * @returns {Array<Object>}
+ */
+export function pooled() {
+    return attempts;
+}
+
+/**
  * The accumulated fights, optionally only those fought on one build.
  *
  * The fingerprint carries its version, so filtering by a current-version value
@@ -1101,6 +1138,8 @@ export default {
     forget,
     noteAttempt,
     settlePredictions,
+    fillLater,
+    pooled,
     recordedAttempts,
     recordingStatus,
     clearRecording,

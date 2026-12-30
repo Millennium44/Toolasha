@@ -32,6 +32,7 @@ import {
     onlyShroudSpent,
     judgedThen,
 } from './labyrinth-outcome-log.js';
+import labFightRecorder from './labyrinth-fight-recorder.js';
 import { labyrinthRulesNow, countingRules, countedBeforePatch, leftOutText, rulesServer } from './labyrinth-rules.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
@@ -459,6 +460,8 @@ export const outcomeMethods = {
         this._baselineClearedAt = 0;
         this._outcomesLoaded = false;
         this.dropHiddenSims?.();
+        // Another character's run of past sims: it ends by itself, and is not this one's to show
+        this._pastRun = null;
         // The record's own generation covers what it holds; this one covers the
         // singleton's copy of it. A fold that started before the switch resumes
         // holding the departing character's rooms and, without this, adds them
@@ -598,9 +601,10 @@ export const outcomeMethods = {
 
     /**
      * What was actually observed for a monster at a level under the current game rules, if anything.
-     * @returns {{attempts: number, clears: number, then: {judged: number, clears: number, expected: number, variance: number},
+     * @returns {{attempts: number, clears: number, then: {judged: number, clears: number, expected: number, variance: number, later: number},
      *   leftOut: {older: number, earlierVersion: number, unknown: number, text: string}}|null}
-     *   `then` covers the attempts with a prediction from when they were fought, which is what they are judged by.
+     *   `then` covers the attempts with a prediction from when they were fought, which is what they are judged by, and
+     *   `later` of them with one worked out since from the gear they were fought in.
      *   `leftOut` counts the fights not included
      */
     observedOutcome(monsterHrid, roomLevel) {
@@ -609,9 +613,10 @@ export const outcomeMethods = {
         if (!bucket) return null;
         const now = this.labyrinthRules();
         const rules = countingRules(now);
-        const current = totalsUnderRules({ [key]: bucket }, rules);
+        const counted = totalsUnderRules({ [key]: bucket }, rules);
+        const current = this.withLaterOdds?.(counted, now) ?? counted;
         const left = entriesLeftOut({ [key]: bucket }, current, rules, (at) => countedBeforePatch(at, now.server));
-        const then = judgedThen(current[key]);
+        const then = { ...judgedThen(current[key]), later: current[key]?.later ?? 0 };
         return { attempts: 0, clears: 0, ...current[key], then, leftOut: { ...left, text: leftOutText(left, now) } };
     },
 
@@ -697,7 +702,20 @@ export const outcomeMethods = {
             const marked = leftOutOf(this._baseline.totals);
             for (const reason of Object.keys(left)) left[reason] = Math.max(0, left[reason] - marked[reason]);
         }
-        const totals = earlier ? totalsBesides(all, current) : current;
+        let totals = current;
+        if (earlier) {
+            totals = totalsBesides(all, current);
+        } else if (this.withLaterOdds) {
+            await labFightRecorder.load();
+            if ((this._outcomeGeneration || 0) !== generation) return this.accuracySnapshot({ since, earlier });
+            totals = this.withLaterOdds(
+                current,
+                now,
+                since && this._baseline
+                    ? { whole: totalsUnderRules(this._outcomes, rules), since: this._baseline.at }
+                    : undefined
+            );
+        }
 
         // Every room in the record is scored against the sim — thousands of
         // them — and on a live record that was over a second of one frame.
@@ -858,7 +876,8 @@ export const outcomeMethods = {
                       `${summary.expected.toFixed(1)} clears and you got ${summary.judgedClears}.`) +
                 `\n"likelihood" is how often the sim's own rate would produce a record this lopsided — a small number ` +
                 'means the sim is being contradicted. "predicted", "observedPct" and the verdict cover only the attempts ' +
-                'that had a prediction when they were fought ("judged"); "now" is today\'s odds. Calculate a "not judged" ' +
+                'that had a prediction when they were fought ("judged"), and "later" of them had it worked out since from ' +
+                'the gear saved with the fight; "now" is today\'s odds. Calculate a "not judged" ' +
                 "room's tile before entering it and the next fights will be judged." +
                 (leftOut.text ? `\n${leftOut.text}.` : '')
         );
@@ -869,6 +888,7 @@ export const outcomeMethods = {
                 level: row.level,
                 observed: `${row.clears}/${row.attempts}`,
                 judged: `${row.cohort.clears}/${row.cohort.judged}`,
+                later: row.later || '',
                 predicted: row.predicted === null ? 'not judged' : pct(row.predicted),
                 now: pct(row.now),
                 observedPct: pct(row.observed),

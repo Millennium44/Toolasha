@@ -1041,6 +1041,8 @@ export function accuracyRows(totals, { predictedFor, interval, orderOf } = {}) {
             // version headline. Rotation is idempotent, so a bucket the fold
             // already rotated passes straight through.
             cohort,
+            // How many of the judged ones were simmed afterwards, from the build saved with the fight
+            later: Math.max(0, Number(bucket.later) || 0),
             // How many judged fights the fingerprint migration set aside for
             // this room — reported so a thinned cohort is explained rather than
             // looking like history that vanished
@@ -1297,6 +1299,7 @@ export function accuracySummary(rows, interval) {
         attempts,
         clears: total((row) => row.clears),
         judged,
+        later: total((row) => row.later),
         judgedClears,
         unjudged: Math.max(0, attempts - judged),
         expected,
@@ -1532,6 +1535,7 @@ export function accuracyBySubject(rows, interval, orderOf) {
                 levels: 0,
                 attempts: 0,
                 clears: 0,
+                later: 0,
                 ...emptyPool(),
                 lowestLevel: row.level,
                 highestLevel: row.level,
@@ -1543,6 +1547,7 @@ export function accuracyBySubject(rows, interval, orderOf) {
         group.levels += 1;
         group.attempts += row.attempts;
         group.clears += row.clears;
+        group.later += row.later || 0;
         group.lowestLevel = Math.min(group.lowestLevel, row.level);
         group.highestLevel = Math.max(group.highestLevel, row.level);
 
@@ -1692,6 +1697,11 @@ export function accuracyReport(
                 (summary.sd ? `, ${summary.sigma.toFixed(1)} sd on a spread of ${summary.sd.toFixed(1)})` : ')')
         );
     }
+    if (summary.later > 0) {
+        out.push(
+            `${summary.later} of them had no odds at the time: worked out later from the gear saved with the fight`
+        );
+    }
     if (summary.unjudged > 0) {
         out.push(
             `${summary.unjudged} not judged: no prediction from the current sim model was on record when they were fought`
@@ -1712,7 +1722,7 @@ export function accuracyReport(
     out.push('Verdicts here and in the next table allow for how many each table has.');
     out.push(`No verdict is given in any table on fewer than ${MIN_CALIBRATION_FIGHTS} judged attempts.`);
     out.push(
-        'subject\tkind\tlevels\tattempts\tclears\tjudged\tjudged clears\texpected\toff by\tsim\tactual\t95% band\tverdict'
+        'subject\tkind\tlevels\tattempts\tclears\tjudged\tjudged clears\texpected\toff by\tsim\tactual\t95% band\tverdict\tworked out later'
     );
     for (const group of bySubject) {
         out.push(
@@ -1730,6 +1740,7 @@ export function accuracyReport(
                 pct(group.observed),
                 group.judged > 0 ? `${pct(group.low)}-${pct(group.high)}` : '—',
                 group.verdict,
+                group.later || 0,
             ].join('\t')
         );
     }
@@ -1766,7 +1777,7 @@ export function accuracyReport(
     out.push(
         'subject\tlevel\tattempts\tclears\tjudged\tjudged clears\tsim\tactual\tsim raw\tactual raw\t95% band\t' +
             'verdict\tlikelihood\tsim now\tlast known sim version\t' +
-            'sim secs/clear\treal secs/clear\tsecs in a winning visit'
+            'sim secs/clear\treal secs/clear\tsecs in a winning visit\tworked out later'
     );
     for (const row of rows) {
         out.push(
@@ -1790,6 +1801,7 @@ export function accuracyReport(
                 row.timing ? row.timing.predicted.toFixed(0) : '—',
                 row.timing ? row.timing.actual.toFixed(0) : '—',
                 row.timing?.perFinishedVisit ? row.timing.perFinishedVisit.toFixed(0) : '—',
+                row.later || 0,
             ].join('\t')
         );
     }

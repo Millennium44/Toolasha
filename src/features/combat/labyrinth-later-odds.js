@@ -1,0 +1,143 @@
+/**
+ * Labyrinth odds worked out after the fight
+ *
+ * A recorded fight keeps the build it was fought in, so one that had no odds at the time can still be simmed. Its odds
+ * are kept on the fight itself as `predictedLater: { chance, trials, by, at }`, apart from `predicted`, which stays
+ * what the sim said at the time.
+ *
+ * Nothing is ever added to the running record. That record merges a room at a time, taking one copy whole, while
+ * fights merge one by one, so a sum and the mark saying it was added could part ways and the same fight be added again.
+ * Here the sums are worked out from the fights at every reading, so a fight counts once however often it was filled,
+ * merged, dropped by an older build or restored.
+ *
+ * Pure: fights and the record in, a copy out.
+ */
+
+import { judgedThen, outcomeKey, rotateCohortForFingerprint } from './labyrinth-outcome-log.js';
+import { CLEAN_START_HP_FRACTION } from './labyrinth-replay-check.js';
+import { copyReplayInputs } from './labyrinth-replay-inputs.js';
+import { countedUnder, countingRules, poolRulesReader } from './labyrinth-rules.js';
+
+/** Whether a stored value is a clear chance */
+export const isChance = (value) => typeof value === 'number' && value >= 0 && value <= 1;
+
+/** The odds worked out for a fight afterwards, or null. Read only for a fight without odds of its own time */
+export function laterOdds(fight) {
+    const later = fight?.predictedLater;
+    if (!isChance(later?.chance) || !(later.trials > 0)) return null;
+    return later;
+}
+
+/** Saved builds already checked, by the object they are: the fights of one build share it */
+const usable = new WeakMap();
+
+/** Whether a fight without odds was seen whole, from full health, with everything its sim needs saved */
+function canBeSimmed(fight) {
+    const { recordId, replayInputs, playerMaxHp, playerHpStart, roomLevel, outcome } = fight;
+    if (!recordId || !fight.complete || !['clear', 'death', 'timeout'].includes(outcome) || !(roomLevel > 0))
+        return false;
+    if (!(playerHpStart >= playerMaxHp * CLEAN_START_HP_FRACTION)) return false;
+    if (!replayInputs || typeof replayInputs !== 'object') return false;
+    if (!usable.has(replayInputs)) usable.set(replayInputs, copyReplayInputs(replayInputs) !== null);
+    return usable.get(replayInputs);
+}
+
+/**
+ * The fights the record counts under the current game rules, by room and level. A fight that only reads as current,
+ * from before its stamp was kept or from another release with the same numbers, is in no share of the record that is
+ * read, so it has nothing to be judged in.
+ * @param {Array<Object>} fights - The whole pool
+ * @param {Object} now - `labyrinthRulesNow()`
+ * @returns {Map<string, {judged: number, lacking: number, later: Array<Object>, open: Array<Object>}>} `judged` had
+ *   odds at the time and `lacking` had none; of those, `later` have been simmed since and `open` can be
+ */
+export function indexFights(fights, now) {
+    const rulesOf = poolRulesReader(fights, now);
+    const keyFor = countingRules(now)?.keyFor;
+    const rooms = new Map();
+    if (!keyFor) return rooms;
+    for (const fight of fights) {
+        if (!fight?.monsterHrid || countedUnder(fight) !== keyFor(fight.monsterHrid)) continue;
+        const key = outcomeKey(fight.monsterHrid, fight.roomLevel);
+        if (!rooms.has(key)) rooms.set(key, { judged: 0, lacking: 0, later: [], open: [] });
+        const room = rooms.get(key);
+        if (isChance(fight.predicted)) {
+            room.judged += 1;
+            continue;
+        }
+        room.lacking += 1;
+        // The gear's own numbers are no part of the record's key
+        if (rulesOf(fight) !== 'current') continue;
+        if (laterOdds(fight)) room.later.push(fight);
+        else if (canBeSimmed(fight)) room.open.push(fight);
+    }
+    return rooms;
+}
+
+/**
+ * Whether the record surely judged none of a room's fights without odds.
+ *
+ * The record and the recorded fights do not always agree: a level gained between entering and the first blow left
+ * some fights judged in the one and without odds in the other. Only when the record judged no more than the pool has
+ * odds for, and holds an unjudged attempt for every fight without, can none of them count twice.
+ *
+ * @param {{judged: number, lacking: number}} room - From {@link indexFights}
+ * @param {Object|undefined} bucket - The room's record under the current rules, from its beginning
+ * @returns {boolean}
+ */
+export function recordAgrees(room, bucket) {
+    if (!bucket) return false;
+    const { judged } = judgedThen(bucket);
+    return judged <= room.judged && (Number(bucket.attempts) || 0) - judged >= room.lacking;
+}
+
+/**
+ * The record with the later odds counted in, for reading only: the buckets it changes are copies.
+ *
+ * @param {Object} totals - The record under the current rules, or its part since a mark
+ * @param {Map} rooms - From {@link indexFights}
+ * @param {Object} [options]
+ * @param {Object} [options.whole] - The same record from its beginning, when `totals` is a part
+ * @param {number} [options.since] - Only fights that began after this moment
+ * @returns {Object} Buckets of the usual shape; `later` says how many of a bucket's judged attempts are these
+ */
+export function withLaterOdds(totals, rooms, { whole = totals, since = 0 } = {}) {
+    const out = { ...totals };
+    for (const [key, room] of rooms) {
+        const bucket = totals?.[key];
+        if (!bucket || !room.later.length || !recordAgrees(room, whole?.[key])) continue;
+        const fights = since > 0 ? room.later.filter((fight) => Number(fight.battleStartedAt) > since) : room.later;
+        const won = fights.filter((fight) => fight.cleared).length;
+        const held = judgedThen(bucket);
+        const spare = (Number(bucket.attempts) || 0) - held.judged;
+        const spareWins = (Number(bucket.clears) || 0) - held.clears;
+        // The part since a mark may hold fewer than began after it. Leaving out some of them would mean choosing
+        // which, by how they ended
+        if (!fights.length || won > spareWins || fights.length - won > spare - spareWins) continue;
+
+        let expected = 0;
+        let variance = 0;
+        /** How many fights one sim speaks for: its own error is shared by all of them */
+        const sims = new Map();
+        for (const fight of fights) {
+            const { chance, trials, at } = fight.predictedLater;
+            expected += chance;
+            variance += chance * (1 - chance);
+            const sim = `${at}|${chance}|${trials}`;
+            sims.set(sim, { chance, trials, count: (sims.get(sim)?.count || 0) + 1 });
+        }
+        for (const { chance, trials, count } of sims.values())
+            variance += (count ** 2 * chance * (1 - chance)) / trials;
+
+        out[key] = {
+            ...rotateCohortForFingerprint(bucket),
+            fullKitJudged: held.judged + fights.length,
+            fullKitJudgedClears: held.clears + won,
+            fullKitExpected: held.expected + expected,
+            fullKitVariance: held.variance + variance,
+            later: fights.length,
+            predictedBy: bucket.predictedBy ?? fights[fights.length - 1].predictedLater.by ?? undefined,
+        };
+    }
+    return out;
+}

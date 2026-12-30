@@ -42,7 +42,7 @@ export const MIN_LAB_FIGHTS = 5;
  * been seen. Retries in one room reset the player to full, so a low start now
  * reliably marks a partial fight rather than ordinary play.
  */
-const CLEAN_START_HP_FRACTION = 0.9;
+export const CLEAN_START_HP_FRACTION = 0.9;
 
 /**
  * Room levels a monster appears at are spread across a random labyrinth, so

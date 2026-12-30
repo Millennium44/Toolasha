@@ -202,6 +202,9 @@ const OUTCOME_COLORS = {
     timeout: '#ffa94d',
 };
 
+/** What one recorded room's sim takes on an ordinary PC (0.05 to 0.09 in Node, on real rooms), to say how long a run may last */
+const PAST_SIM_SECONDS = 0.1;
+
 const VERDICT_COLORS = {
     'sim too high': '#ff8a8a',
     'sim too low': '#8ac6ff',
@@ -3847,6 +3850,7 @@ class LabyrinthRoomLogs {
             (group.judged > 0 && group.attempts > group.judged
                 ? ` · ${group.attempts - group.judged} not judged`
                 : '') +
+            (group.later > 0 ? ` · ${group.later} worked out later` : '') +
             (open ? '' : ' — click to open');
         card.appendChild(spread);
         return card;
@@ -4091,7 +4095,7 @@ class LabyrinthRoomLogs {
 
         // Only the fights that had a prediction when they were fought, under the
         // current sim model; the rest are counted in a note
-        const { expected = null, judged, judgedClears, sd, sigma } = summary;
+        const { expected = null, judged, judgedClears, sd, sigma, later = 0 } = summary;
 
         const body = document.createElement('div');
         body.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.92);';
@@ -4104,8 +4108,11 @@ class LabyrinthRoomLogs {
             // over one sample and a finding over another, and the figure alone
             // cannot say which
             const spread = sd ? ` — ${Math.abs(sigma).toFixed(1)} sd` : '';
+            const which = later
+                ? `${judged} with a chance, ${later} worked out later from the saved gear`
+                : `${judged} it gave a chance at the time`;
             body.textContent =
-                `Over the ${judged} it gave a chance at the time, the sim expected ${expected.toFixed(1)} clears ` +
+                `Over the ${which}, the sim expected ${expected.toFixed(1)} clears ` +
                 `and you got ${judgedClears} — ${Math.abs(off).toFixed(1)} ${direction}${spread}.`;
         }
         card.appendChild(body);
@@ -4133,6 +4140,9 @@ class LabyrinthRoomLogs {
                 'is on in the settings.';
             card.appendChild(note);
         }
+
+        const past = snapshot.earlier ? null : this.renderPastFights();
+        if (past) card.appendChild(past);
 
         const leftOut = this.renderLeftOut(snapshot);
         if (leftOut) {
@@ -4162,6 +4172,68 @@ class LabyrinthRoomLogs {
             card.appendChild(flag);
         }
         return card;
+    }
+
+    /**
+     * The offer to sim the recorded fights that had no odds, or how far the run is.
+     * @returns {HTMLElement|null} Null when there is nothing to sim and nothing running
+     */
+    renderPastFights() {
+        const source = this.simSource;
+        const { open = 0, sims = 0, leftOut = 0, run = null } = source?.pastFights?.() ?? {};
+        source?.watchPastFights?.(null);
+        if (!open && !run) return null;
+
+        const line = document.createElement('div');
+        line.className = 'mwi-lab-past-fights';
+        line.style.cssText = 'font-size:10px; margin-top:2px;';
+        const button = document.createElement('span');
+        button.style.cssText = 'color:#9ec4ff; cursor:pointer; text-decoration:underline dotted;';
+        const progress = document.createElement('span');
+        line.append(progress, button);
+
+        const offer = () => {
+            progress.textContent = '';
+            button.textContent = `Sim past fights (${open})`;
+            const minutes = Math.max(1, Math.round((sims * PAST_SIM_SECONDS) / 60));
+            button.title =
+                'These fights had no predicted chance. Each is simulated with the gear, levels and crates saved with ' +
+                `it: ${sims} ${sims === 1 ? 'simulation' : 'simulations'}, roughly ${minutes} ` +
+                `${minutes === 1 ? 'minute' : 'minutes'} on a PC and longer on a phone. You can stop at any time and ` +
+                'go on later.' +
+                (leftOut > 0
+                    ? `\n${leftOut} more without one left out: the gear was not saved, or the record cannot tell those fights apart.`
+                    : '');
+        };
+        const show = (now) => {
+            if (!now) return;
+            progress.textContent = `Simming past fights ${now.done} / ${now.total || open} · `;
+            button.textContent = now.stopping ? 'Stopping…' : 'Stop';
+            button.title = 'What is done so far is kept';
+        };
+        if (run) show(run);
+        else {
+            offer();
+            if (this.pastFightsElsewhere) line.append(' · another tab is already at it');
+        }
+        source.watchPastFights?.((now) => {
+            if (now) show(now);
+            // The end: the reading has changed with it
+            else this.renderIfOpen({ fightRecord: true });
+        });
+        button.addEventListener('click', async () => {
+            if (source.pastFights().run) {
+                source.stopPastFights();
+                return;
+            }
+            try {
+                this.pastFightsElsewhere = (await source.simPastFights()) === 'elsewhere';
+                if (this.pastFightsElsewhere) this.renderIfOpen({ fightRecord: true });
+            } catch (error) {
+                console.error('[LabyrinthRoomLogs] Simming past fights failed:', error);
+            }
+        });
+        return line;
     }
 
     /**
@@ -4438,6 +4510,7 @@ class LabyrinthRoomLogs {
         const unjudged = row.predicted === null ? 0 : row.attempts - row.cohort.judged;
         const asides = [];
         if (unjudged > 0) asides.push(`${unjudged} not judged`);
+        if (row.later > 0) asides.push(`${row.later} worked out later`);
         if (Number.isFinite(row.now)) asides.push(`now ${pct(row.now)}`);
         if (asides.length) {
             const aside = document.createElement('span');
@@ -4610,6 +4683,9 @@ class LabyrinthRoomLogs {
             lines.push(
                 `The other ${row.attempts - judged} are not judged: no chance from the current sim was on record then`
             );
+        }
+        if (row.later > 0) {
+            lines.push(`${row.later} had no chance at the time; theirs was worked out later from the saved gear`);
         }
         lines.push(...today);
         lines.push(`A record this size puts the true rate between ${pct(row.low, 1)} and ${pct(row.high, 1)}`);

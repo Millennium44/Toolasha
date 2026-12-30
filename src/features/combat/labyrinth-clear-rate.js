@@ -116,6 +116,7 @@ import {
 } from './labyrinth-supplies.js';
 import { hiddenSimMethods } from './labyrinth-hidden-sims.js';
 import { outcomeMethods } from './labyrinth-outcomes.js';
+import { pastFightMethods } from './labyrinth-past-fights.js';
 import { leftOutTotal } from './labyrinth-rules.js';
 import {
     simCacheMethods,
@@ -690,6 +691,10 @@ class LabyrinthClearRate {
             },
             markBaseline: () => this.markOutcomeBaseline(),
             clearBaseline: () => this.clearOutcomeBaseline(),
+            pastFights: () => this.pastFights(),
+            simPastFights: () => this.simPastFights(),
+            stopPastFights: () => this.stopPastFights(),
+            watchPastFights: (listener) => this.watchPastFights(listener),
             recompute: (uncapped) => this.recomputeCombatSims(uncapped),
             replay: () => this.replayRecordedFights(),
             // Which recorded cohorts a Replay press spends its simulations on.
@@ -9080,11 +9085,12 @@ class LabyrinthClearRate {
                 `${observed.clears}/${observed.attempts} (${pct(observed.clears, observed.attempts)})`
             );
             // Judged by the odds those fights were fought at: today's gear may have moved the chance above
-            const { judged, clears, expected } = observed.then;
+            const { judged, clears, expected, later } = observed.then;
             const unjudged = observed.attempts - judged;
             const told =
                 'Your fights here are judged by the clear chance the sim gave at the time, not by the one above.' +
-                (unjudged > 0 ? ` ${unjudged} had none then and are not judged.` : '');
+                (later > 0 ? ` ${later} had none then; theirs was worked out later from the saved gear.` : '') +
+                (unjudged > 0 ? ` ${unjudged} had none and are not judged.` : '');
             if (judged > 0) {
                 const check = judgeRoom(observed.then, wilsonInterval, true);
                 const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
@@ -9572,7 +9578,14 @@ class LabyrinthClearRate {
 // Method groups that live in their own modules, mixed onto the prototype here.
 // Order is immaterial — no name is defined twice — and this runs before the
 // singleton below is constructed, so every instance sees the full surface.
-Object.assign(LabyrinthClearRate.prototype, outcomeMethods, simCacheMethods, recommendationMethods, hiddenSimMethods);
+Object.assign(
+    LabyrinthClearRate.prototype,
+    outcomeMethods,
+    simCacheMethods,
+    recommendationMethods,
+    hiddenSimMethods,
+    pastFightMethods
+);
 
 const labyrinthClearRate = new LabyrinthClearRate();
 export default labyrinthClearRate;

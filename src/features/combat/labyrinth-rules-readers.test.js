@@ -84,6 +84,9 @@ import recorder, { mergeAttempts } from './labyrinth-fight-recorder.js';
 import { labyrinthRoomLogs as logs } from './labyrinth-room-logs.js';
 import { simCacheMethods } from './labyrinth-sim-cache.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
+import { outcomeMethods } from './labyrinth-outcomes.js';
+import { pastFightMethods } from './labyrinth-past-fights.js';
+import { countingRules, labyrinthRulesNow, rulesStamp } from './labyrinth-rules.js';
 
 const PATCH = Date.parse('2026-12-24T02:15:00Z');
 const NOW = PATCH + 7_200_000;
@@ -449,4 +452,67 @@ test('Export says what the panel says when every fight is left out', async () =>
     );
     await logs.exportAccuracy();
     expect(logs.exportButton.textContent).toBe('Nothing recorded yet');
+});
+
+test('a press sims the fights without odds, and the card, the tooltip, Copy and Export count them as worked out later', async () => {
+    const now = labyrinthRulesNow(world.clientData);
+    const ruled = (one) => ({ ...one, rules: rulesStamp(now, one) });
+    const hrid = '/monsters/cyclops';
+    // Three with odds, two without that share a build, and one that nothing was saved with
+    await load([
+        ...after(3).map(ruled),
+        ...fights(2, PATCH + 600_000, { predicted: null }).map(ruled),
+        ...fights(1, PATCH + 900_000, { predicted: null, monsterHrid: '/monsters/other', replayInputs: null }).map(
+            ruled
+        ),
+    ]);
+    const counts = { monsterHrid: hrid, roomLevel: 200, attempts: 5, clears: 5 };
+    Object.assign(counts, { cohortFingerprintVersion: FINGERPRINT_VERSION, fullKitJudged: 3, fullKitJudgedClears: 3 });
+    Object.assign(counts, { fullKitExpected: 2.4, fullKitVariance: 0.48 });
+    const record = { [`${hrid}@200`]: { ...counts, byRules: { [countingRules(now).keyFor(hrid)]: counts } } };
+    const host = {
+        ...outcomeMethods,
+        ...pastFightMethods,
+        _outcomes: record,
+        loadOutcomes: async () => {},
+        predictedClearChance: () => null,
+        subjectSortIndex: () => 0,
+        simEpoch: () => 0,
+        _hiddenSimsWait: () => false,
+    };
+    const stored = structuredClone(record);
+    logs.useSimSource({
+        accuracy: (options) => host.accuracySnapshot(options),
+        pastFights: () => host.pastFights(),
+        simPastFights: () => host.simPastFights(),
+        stopPastFights: () => host.stopPastFights(),
+        watchPastFights: (listener) => host.watchPastFights(listener),
+    });
+    logs.view = 'accuracy';
+    logs.panel.style.display = 'flex';
+    await logs.renderAccuracy();
+    const button = () => logs.panel.querySelector('.mwi-lab-past-fights span:last-of-type');
+    expect(button().textContent).toBe('Sim past fights (2)');
+    expect(button().title).toContain('1 simulation, roughly 1 minute');
+    expect(button().title).toContain('1 more without one');
+    expect(world.runs).toHaveLength(0);
+
+    const line = logs.panel.querySelector('.mwi-lab-past-fights');
+    button().click();
+    await vi.waitFor(() => expect(line.textContent).toContain('Simming past fights 2 / 2'));
+    await vi.waitFor(() => expect(listText()).toContain('5 with a chance, 2 worked out later from the saved gear'));
+    expect(world.runs).toHaveLength(1);
+    expect(logs.panel.querySelector('.mwi-lab-past-fights')).toBeNull();
+    expect(host.observedOutcome(hrid, 200).then).toMatchObject({ judged: 5, clears: 5, later: 2, expected: 4.4 });
+    expect(host._outcomes).toEqual(stored);
+
+    let copied = '';
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (text) => (copied = text) } });
+    await logs.exportAccuracy();
+    vi.unstubAllGlobals();
+    expect(copied).toContain('2 of them had no odds at the time');
+    await logs.exportSanitized();
+    const file = JSON.parse(await downloads.at(-1).text());
+    expect(file.summary).toMatchObject({ judged: 5, later: 2 });
+    expect(file.attempts.filter((one) => one.predictedLater)).toHaveLength(2);
 });
