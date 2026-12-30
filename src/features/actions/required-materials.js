@@ -8,7 +8,7 @@ import dataManager from '../../core/data-manager.js';
 import { numberFormatter } from '../../utils/formatters.js';
 import { calculateMaterialRequirements, isArtisanTeaOutOfStock } from '../../utils/material-calculator.js';
 import { pickedLoadoutId, watchPanelLoadout } from './panel-loadout-context.js';
-import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
+import { upgradeLevelForPanel, watchUpgradeSlot } from '../../utils/upgrade-slot.js';
 import {
     findActionInput,
     attachInputListeners,
@@ -94,13 +94,16 @@ class RequiredMaterials {
         const releaseInput = attachInputListeners(panel, inputField, (value) => {
             if (this.initialized) this.updateRequiredMaterials(panel, value);
         });
-        const releasePick = watchPanelLoadout(panel, () => {
+        const redraw = () => {
             const input = findActionInput(panel);
             if (input) this.updateRequiredMaterials(panel, input.value);
-        });
+        };
+        const releasePick = watchPanelLoadout(panel, redraw);
+        const releaseSlot = watchUpgradeSlot(panel, redraw);
         this.inputCleanups.set(panel, () => {
             releaseInput?.();
             releasePick();
+            releaseSlot();
         });
 
         // Initial update if there's already a value
