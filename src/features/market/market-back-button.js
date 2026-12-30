@@ -24,7 +24,7 @@ const ANCHOR_ID = 'mwi-market-back-anchor';
 const STYLE_ID = 'mwi-market-back-style';
 const PANEL_CLASS = 'MarketplacePanel_marketplacePanel';
 const TITLE_SEL = '[class*="MarketplacePanel_title"]';
-const MODAL_SEL = '[class*="Modal_modalContainer"], .MuiModal-root';
+const MODAL_SEL = '[class*="Modal_modalContainer"]';
 export const HISTORY_LIMIT = 20;
 
 // The anchor takes no room, so the centered title stays where the game put it and keeps its height
@@ -101,6 +101,16 @@ function readPage(panel) {
     return { hrid, level: badge ? parseInt(badge[1], 10) : 0 };
 }
 
+/**
+ * The panel on show. The game can keep a hidden copy mounted, and its popout marketplace sits over
+ * the full one, so the last one not behind a hidden tab wins; with all hidden, the last one.
+ * @returns {Element|undefined}
+ */
+function activePanel() {
+    const panels = Array.from(document.querySelectorAll(GAME.MARKETPLACE_PANEL));
+    return panels.filter((panel) => !panel.closest('[class*="TabPanel_hidden"]')).pop() || panels.pop();
+}
+
 class MarketBackButton {
     constructor() {
         this.isInitialized = false;
@@ -138,25 +148,29 @@ class MarketBackButton {
         // No attributeFilter: it would drop changes to the icon's namespaced xlink:href
         this.panels.set(
             panel,
-            createMutationWatcher(panel, () => this._update(panel), {
+            createMutationWatcher(panel, () => this._update(), {
                 childList: true,
                 subtree: true,
                 attributes: true,
                 characterData: true,
             })
         );
-        this._update(panel);
+        this._update();
     }
 
-    _update(panel) {
-        if (!this.isInitialized) return;
+    _update() {
+        const panel = this.isInitialized && activePanel();
+        if (!panel) return;
         this.history.see(readPage(panel));
         this._draw(panel);
     }
 
     /** Writes only on a change: the panel's watcher sees these writes too */
     _draw(panel) {
-        const title = panel.querySelector(TITLE_SEL) || panel.parentElement?.querySelector(TITLE_SEL);
+        const title =
+            panel.querySelector(TITLE_SEL) ||
+            panel.parentElement?.querySelector(TITLE_SEL) ||
+            document.querySelector(TITLE_SEL);
         const target = this.history.target();
         if (!title || !target || !canOpenInMarketplace(target.hrid)) {
             title?.querySelector(`#${ANCHOR_ID}`)?.remove();
@@ -195,8 +209,9 @@ class MarketBackButton {
         button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            // Never move the page under an order form or a dialog
-            if (document.querySelector(MODAL_SEL)) return;
+            // Never move the page under an order form or a dialog; a dialog the marketplace is in does not count
+            if (Array.from(document.querySelectorAll(MODAL_SEL)).some((modal) => !modal.contains(panel))) return;
+            this._update();
             this.history.back((page) => navigateToMarketplace(page.hrid, page.level));
             this._draw(panel);
         });

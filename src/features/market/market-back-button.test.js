@@ -69,8 +69,9 @@ function mountMarket() {
             </div>
         </div>`;
     return (hrid, level = 0) => {
-        document.querySelector('use').setAttribute('href', `/sprite.svg#${hrid.split('/').pop()}`);
-        document.querySelector('[class*="Item_enhancementLevel"]').textContent = level ? `+${level}` : '';
+        const panel = [...document.querySelectorAll('[class*="MarketplacePanel_marketplacePanel"]')].pop();
+        panel.querySelector('use').setAttribute('href', `/sprite.svg#${hrid.split('/').pop()}`);
+        panel.querySelector('[class*="Item_enhancementLevel"]').textContent = level ? `+${level}` : '';
     };
 }
 const settle = () => new Promise((resolve) => queueMicrotask(resolve));
@@ -85,6 +86,12 @@ describe('the button', () => {
     it('appears with somewhere to go, opens it once, waits for dialogs and leaves with disable', async () => {
         const show = mountMarket();
         show('/items/belt', 5);
+        // A retained copy behind a hidden game tab, earlier in the document, feeds nothing
+        const stale = document.createElement('div');
+        stale.className = 'TabPanel_tabPanel__x TabPanel_hidden__x';
+        stale.appendChild(document.querySelector('[class*="MarketplacePanel_marketplacePanel"]').cloneNode(true));
+        stale.querySelector('use').setAttribute('href', '/sprite.svg#junk');
+        document.body.prepend(stale);
         live.navigate = vi.fn((hrid, level) => {
             show(hrid, level);
             return true;
