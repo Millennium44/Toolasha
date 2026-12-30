@@ -18,6 +18,10 @@ The history window has a new first tab, All, that lists your transmute, coinify 
 
 A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
 
+### Synced labyrinth records keep their wins
+
+Playing the labyrinth with sync on two devices or tabs is now much less likely to count a won room as a loss, or to lose or double a win, in the accuracy record. Update every device you play on: an older version syncing with a new one can keep changing the same record until it is updated.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
