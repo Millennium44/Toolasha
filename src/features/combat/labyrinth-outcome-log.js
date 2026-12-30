@@ -325,7 +325,6 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         // Set by a merge whose main bucket and rules shares came from different copies (`notedWithBuckets`)
         if (continuing && before.bucketUnjudged && room.entryCount <= priorEntries) next.bucketUnjudged = true;
         if (continuing && before.bucketCleared && !next.isCleared) next.bucketCleared = true;
-        if (continuing && before.clearCarried && room.entryCount <= priorEntries) next.clearCarried = true;
         nextSeen[room.coord] = next;
         if (
             !before ||
@@ -410,13 +409,13 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
  * @returns {{totals: Object, seen: Object}|null} New state, or null when nothing could be judged
  */
 export function judgeLateEntries(totals, seen, late, predicted, simVersion) {
-    const { key, entries, rulesKey } = late;
+    const { key, entries, won, rulesKey } = late;
     const p = rateOrNaN(predicted);
     const { bucketUnjudged: _judgedNow, ...square } = seen?.[late.coord] ?? {};
     const same =
         square.scope === late.scope && square.subjectHrid === late.subjectHrid && square.entryCount === late.entryCount;
-    // A clear a merge brought in is one the caller never saw happen
-    const won = same && square.clearCarried ? 1 : late.won;
+    // A clear the caller never saw, brought in by a merge or a shroud, does not say how this entry's fight went
+    if (same && !won && (square.isCleared || square.bucketCleared)) return null;
     const fits = (held) => {
         if (!held) return false;
         const { judged, clears } = judgedThen(held);

@@ -197,9 +197,7 @@ const bucketJudged = (square) => (square.bucketUnjudged ? false : square.judged)
  * withdrawn: a bucket can hold a judgement its copy's note does not say, so taking it back could judge a win as a loss.
  * An entry only one copy knows, or one of another run or try, is left as it is.
  *
- * A clear carried in from the other copy is also noted `clearCarried`, for the late judgement of that entry.
- *
- * A build from before these three fields ignores them, and drops them at its next floor update.
+ * A build from before these two fields ignores them, and drops them at its next floor update.
  *
  * @param {Object} kept - The merged buckets
  * @param {Object} chosen - The document the seen-set is taken from
@@ -221,7 +219,8 @@ function notedWithBuckets(kept, chosen, other, seen) {
             // The other copy no longer knows the square, and its bucket is kept with a judgement more over the same
             // attempts, with nothing to say whose: an open entry this copy calls unjudged goes as judged, since the reverse could judge a win a loss
             const mine = chosen.totals?.[key];
-            if (!theirs && square.judged === false && !square.isCleared && judgedMore(kept[key], mine)) {
+            const gone = !theirs || theirs.scope !== square.scope || theirs.entryCount < square.entryCount;
+            if (gone && square.judged === false && !square.isCleared && judgedMore(kept[key], mine)) {
                 out = { ...out, [coord]: { ...square, judged: true } };
             }
             continue;
@@ -266,8 +265,6 @@ function notedWithBuckets(kept, chosen, other, seen) {
                     !side.note.isCleared &&
                     uncounted.some(([id, share]) => sameCount(share, side.bucket?.byRules?.[id]))
             );
-            // The late judgement of this entry has not seen the clear arrive (`judgeLateEntries`)
-            if (!bucketClear(square)) note.clearCarried = true;
             if (lacking) {
                 note.isCleared = false;
                 note.bucketCleared = true;

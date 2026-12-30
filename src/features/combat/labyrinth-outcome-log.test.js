@@ -1771,8 +1771,8 @@ describe('merging a copy that had not judged an entry yet', () => {
             true,
         ],
         ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, won, won],
-        ['another try of the square', judged, square(unjudged, { entryCount: 2 }), false],
-        ['the same square in another run', judged, square(unjudged, { scope: 'run2|1' }), false],
+        ['the other copy knows only an earlier try', judged, square(unjudged, { entryCount: 2 }), true],
+        ['the other copy knows only another run', judged, square(unjudged, { scope: 'run2|1' }), true],
         ['another subject on the square', judged, square(unjudged, { subjectHrid: '/monsters/imp' }), false],
         ['the square missing from this copy', { ...judged, seen: {} }, unjudged, true, won, won],
         ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
@@ -1789,12 +1789,29 @@ describe('merging a copy that had not judged an entry yet', () => {
         expect(figures(after.byRules.r1)).toEqual(share);
     });
 
-    test('a late judgement knows of a clear the merge brought in', () => {
-        const merged = mergeOutcomeDocuments(cleared(unjudged, 3000), unjudged);
-        const judgedLate = judgeLateEntries(merged.totals, merged.seen, entry, 0.5, null).totals[MIMIC];
+    test('a late judgement leaves a fight unjudged when the clear it never saw was brought in', () => {
+        const floor = (state, rooms, now, extra = {}) => {
+            const shown = rooms.map((room) => (room.isCleared ? clearedRoom() : combat(room)));
+            const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid(shown)), {
+                ...options,
+                ...extra,
+            });
+            const totals = stampOutcomeUpdates(state.totals, next.totals, now);
+            return { version: 2, totals, seen: next.seen, fights: next.fights };
+        };
+        const won2 = { isCleared: true };
+        // Room 0 is lost, its judgement waiting for a sim; room 1, in the same bucket, is won unjudged
+        let here = floor({ totals: {}, seen: {} }, [{}, {}], 1);
+        here = floor(here, [{}, { entryCount: 1 }], 2);
+        here = floor(here, [{}, won2], 3);
+        here = floor(here, [{ entryCount: 1 }, won2], 4);
+        const lost = { ...here.fights[0], entries: 1, won: 0 };
+        // The other device shrouds room 0, and this one pulls
+        const there = floor(here, [won2, won2], 5, { shroudOnly: true });
+        const merged = mergeOutcomeDocuments(there, here);
 
-        expect(figures(judgedLate)).toEqual(won);
-        expect(figures(judgedLate.byRules.r1)).toEqual(won);
+        expect(merged.seen['0,0'].isCleared).toBe(true);
+        expect(judgeLateEntries(merged.totals, merged.seen, lost, 0.5, null)).toBeNull();
     });
 
     // The phone takes over mid-fight: it counts the entry itself, under no rules, and wins
