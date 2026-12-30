@@ -11,22 +11,27 @@
 
 import dataManager from '../../core/data-manager.js';
 import { downloadFile } from '../../utils/csv-export.js';
-import { formatDateTime } from '../../utils/formatters.js';
+import config from '../../core/config.js';
+import { formatDateTime, formatKMB } from '../../utils/formatters.js';
 import { styleGameButton } from '../../utils/game-look.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
 import { filterAlchemyHistorySessions, sortAlchemyHistorySessions } from './alchemy-history-filters.js';
 import { PRE_FIX_MARKER, knownIncludePreFix, loadIncludePreFix, totalsSessions } from './alchemy-pre-fix-sessions.js';
+import { TODAYS_PRICE_MARK, todaysPriceNote } from './alchemy-cost-record.js';
 import { attachPromise, createPromiseViewState } from './alchemy-promise-view.js';
 import {
     CSV_TIME_HEADERS,
     PROFIT_PER_DAY_HEADER_TITLE,
     PROFIT_PER_HOUR_HEADER_TITLE,
+    asProfitPerDay,
     csvProfitPerHour,
     csvSessionTimes,
     hoursByInput,
     sessionProfitPerHour,
+    sumHours,
+    totalsProfitPerHour,
 } from './alchemy-session-hours.js';
 import {
     HISTORY_TYPE_SCALE,
@@ -62,6 +67,9 @@ const LIVE_REDRAW_MS = 1000;
 const SLOW_TYPE_MS = 250;
 
 const COIN_ITEM_HRID = '/items/coin';
+
+/** The mark each type's totals put on a Labyrinth Shop value */
+const SHOP_MARKS = { transmute: '‖', decompose: '§' };
 
 const TOTALS_COLUMNS = [
     { label: 'Input Item' },
@@ -579,6 +587,8 @@ export class AllHistoryViewer {
         const rows = [];
         const legends = new Map();
         let leftOut = 0;
+        const overalls = [];
+        const overallHours = [];
         for (const [type, record] of this.records) {
             const viewer = this.shell.viewers.get(type);
             const shown = this.filteredSessions.filter((session) => session.historyType === type);
@@ -589,6 +599,10 @@ export class AllHistoryViewer {
             const pooled = viewer.computePooledTotals?.(groups) ?? [];
             const hours = hoursByInput(counted, (hrid) => viewer.getTiming(hrid));
             const columns = viewer.totalsColumns.map((column) => column.label);
+            if (groups.length > 0) {
+                overalls.push({ type, ...viewer.computeOverallTotals(groups) });
+                overallHours.push(...groups.map((group) => hours.get(group.inputItemHrid)));
+            }
             [...groups, ...pooled].forEach((group, index) => {
                 const source = viewer.buildTotalsRow(group, rows.length + index, hours);
                 const cells = Array.from(source.cells);
@@ -621,6 +635,9 @@ export class AllHistoryViewer {
                 `${leftOut} session${leftOut === 1 ? '' : 's'} marked ${PRE_FIX_MARKER} left out of these totals, as set in the type's own tab`
             );
         }
+        const total = overalls.length > 0 ? this.buildOverallRow(overalls, sumHours(overallHours), missing) : null;
+        if (total) rows.push(total);
+
         renderTotalsSection(container, {
             heading: 'Totals by Input Item and Type' + (missing.length > 0 ? ` (without ${missing.join(', ')})` : ''),
             columns: TOTALS_COLUMNS,
@@ -632,6 +649,115 @@ export class AllHistoryViewer {
                     ? "Every session in view was recorded before the fix, and its tab's box leaves those out."
                     : null,
         });
+        if (total) container.querySelector('.mwi-alchemy-totals-scroll').after(this.buildOverallLine(total));
+    }
+
+    /**
+     * The "All items" line: the three tabs' own overall figures added together, with their marks. Profit/h is
+     * the summed profit over the summed hours.
+     * @param {Array<Object>} overalls - Each type's `computeOverallTotals`, with its `type`
+     * @param {{hours: number, estimated: boolean, unknown: boolean}} hours
+     * @param {Array<string>} missing - Histories the line does not include
+     * @returns {HTMLTableRowElement}
+     */
+    buildOverallRow(overalls, hours, missing) {
+        const sum = (key) => overalls.reduce((total, overall) => total + (overall[key] || 0), 0);
+        const any = (key) => overalls.some((overall) => overall[key]);
+        const impossible = any('hasImpossibleGroup');
+        const revenueUnpriced = any('revenueUnpriced');
+        const shopMarks = overalls
+            .filter((overall) => overall.revenueShopValued)
+            .map((overall) => SHOP_MARKS[overall.type] || '')
+            .join('');
+        const impossibleTitle = impossible
+            ? 'A transmute group above is flagged as internally impossible, so this figure is hidden, as in its tab.'
+            : undefined;
+        const attempts = sum('attempts');
+        const successes = sum('successes');
+        const inputCost = sum('inputCost');
+        const todays = sum('todaysPriceSessions');
+        const net = sum('net');
+
+        const row = document.createElement('tr');
+        row.className = 'mwi-all-total-row';
+        row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
+        row.totalsKind = 'all';
+
+        const label = document.createElement('td');
+        label.style.cssText = 'padding: 6px 10px; font-weight: bold;';
+        const name = document.createElement('div');
+        name.textContent = `${impossible ? '⚠ ' : ''}All items${missing.length > 0 ? ` (without ${missing.join(', ')})` : ''}`;
+        const time = document.createElement('div');
+        time.style.cssText = `color: #888; font-weight: normal; font-size: ${HISTORY_TYPE_SCALE.note};`;
+        time.textContent = hours.unknown
+            ? 'hours unknown'
+            : `${hours.estimated ? TODAYS_PRICE_MARK : ''}${hours.hours.toFixed(1)} h recorded`;
+        label.append(name, time);
+        row.appendChild(label);
+
+        const add = (text, options = {}) => row.appendChild(createTotalsCell(text, { bold: true, ...options }));
+        add('—');
+        add(String(sum('sessionCount')));
+        add(String(attempts));
+        // One type: as its tab shows it. Across types only the count adds up: each operation has its own
+        // success chance, so a combined percentage would describe none of them
+        const share = overalls.length === 1 && attempts > 0 ? ` (${((successes / attempts) * 100).toFixed(1)}%)` : '';
+        add(impossible ? '—' : `${successes}${share}`, { title: impossibleTitle });
+        add(
+            impossible
+                ? '—'
+                : formatKMB(inputCost, 1) + (any('inputUnpriced') ? '*' : '') + (todays > 0 ? TODAYS_PRICE_MARK : ''),
+            { title: impossibleTitle ?? todaysPriceNote(todays) }
+        );
+        add((impossible ? '—' : formatKMB(net, 1)) + (revenueUnpriced ? '¶' : '') + shopMarks, {
+            color: impossible ? '#fbbf24' : net >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
+            title:
+                impossibleTitle ??
+                (revenueUnpriced
+                    ? 'Includes an unpriced output — this total is incomplete, not a confirmed figure.'
+                    : undefined),
+        });
+
+        const perHour = totalsProfitPerHour(
+            {
+                impossible,
+                revenueUnpriced,
+                revenueShopValued: any('revenueShopValued'),
+                inputUnpriced: any('inputUnpriced'),
+                todaysPriceSessions: todays,
+                catalystTodaysPriceSessions: sum('catalystTodaysPriceSessions'),
+                catalystUnpricedSessions: sum('catalystUnpricedSessions'),
+                catalystUnrecordedSessions: sum('catalystUnrecordedSessions'),
+                catalystEstimatedSessions: sum('catalystEstimatedSessions'),
+                net,
+            },
+            hours,
+            { shopMark: shopMarks }
+        );
+        add(perHour.text, { title: perHour.title });
+        const perDay = asProfitPerDay(perHour);
+        add(perDay.text, { title: perDay.title });
+        return row;
+    }
+
+    /**
+     * The same line as wrapping text, for a phone, where the table's row would scroll sideways.
+     * @param {HTMLTableRowElement} row
+     * @returns {HTMLElement}
+     */
+    buildOverallLine(row) {
+        const [label, ...cells] = row.cells;
+        const [name, time] = label.children;
+        const parts = [name.textContent, time.textContent];
+        cells.forEach((cell, index) => {
+            const column = TOTALS_COLUMNS[index + 1].label;
+            if (column !== 'Type') parts.push(`${column} ${cell.textContent}`);
+        });
+        const line = document.createElement('div');
+        line.className = 'mwi-all-total-line';
+        line.style.cssText = `color: #fff; font-weight: bold; font-size: ${HISTORY_TYPE_SCALE.body}; padding: 6px 10px; contain: inline-size;`;
+        line.textContent = parts.join(' · ');
+        return line;
     }
 
     /** The line naming any history the list is missing. */

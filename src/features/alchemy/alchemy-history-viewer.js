@@ -55,12 +55,21 @@ export const PRELOAD_DELAY_MS = 20_000;
 // On a phone a session's outputs run three to a column and on sideways, inside the table's own scroll,
 // instead of one per line: a transmute row with many outputs was as tall as the screen
 const PHONE_CSS = `
+.mwi-all-total-line {
+    display: none;
+}
 @media (pointer: coarse) and (max-width: 768px) {
     .mwi-alchemy-history-switcher {
         flex-wrap: wrap;
     }
     .mwi-alchemy-history-switcher button {
         min-height: 32px !important;
+    }
+    .mwi-all-total-row {
+        display: none;
+    }
+    .mwi-all-total-line {
+        display: block;
     }
     .mwi-alchemy-history-results {
         display: grid;

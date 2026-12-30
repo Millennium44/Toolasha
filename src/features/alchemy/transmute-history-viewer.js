@@ -1371,11 +1371,11 @@ class TransmuteHistoryViewer {
     }
 
     /**
-     * Build the "All items" summary row across every group.
+     * The figures of the "All items" line: every group summed. The All tab adds these up across types.
      * @param {Array<Object>} totals
-     * @returns {HTMLTableRowElement}
+     * @returns {Object} The sums and gap flags, with `net`
      */
-    buildOverallTotalsRow(totals) {
+    computeOverallTotals(totals) {
         const overall = totals.reduce(
             (acc, group) => {
                 acc.sessionCount += group.sessionCount;
@@ -1422,6 +1422,17 @@ class TransmuteHistoryViewer {
                 hasImpossibleGroup: false,
             }
         );
+        overall.net = overall.revenue - overall.inputCost - overall.catalystCost - overall.coinCost;
+        return overall;
+    }
+
+    /**
+     * Build the "All items" summary row across every group.
+     * @param {Array<Object>} totals
+     * @returns {HTMLTableRowElement}
+     */
+    buildOverallTotalsRow(totals) {
+        const overall = this.computeOverallTotals(totals);
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
@@ -1502,7 +1513,7 @@ class TransmuteHistoryViewer {
 
         row.appendChild(this.createTotalsCell(formatKMB(overall.coinCost, 1), { bold: true }));
 
-        const net = overall.revenue - overall.inputCost - overall.catalystCost - overall.coinCost;
+        const { net } = overall;
         row.appendChild(
             this.createTotalsCell(
                 (overall.hasImpossibleGroup ? '—' : formatKMB(net, 1)) +

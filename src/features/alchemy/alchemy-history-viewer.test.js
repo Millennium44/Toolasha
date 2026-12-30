@@ -8,6 +8,7 @@
  */
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { formatKMB } from '../../utils/formatters.js';
 
 const INPUT_HRID = '/items/gem';
 const OUTPUT_HRID = '/items/dust';
@@ -523,9 +524,9 @@ describe('Alchemy History All tab', () => {
             const allTable = pane().querySelector('.mwi-all-history-table-container table');
             const allRows = bodyRows(pane(), 'all-history-table-container').map((row) => byHeader(allTable, row));
             const allTotals = pane().querySelector('.mwi-all-history-totals-container table');
-            const allTotalRows = bodyRows(pane(), 'all-history-totals-container').map((row) =>
-                byHeader(allTotals, row)
-            );
+            const allTotalRows = bodyRows(pane(), 'all-history-totals-container')
+                .filter((row) => !row.classList.contains('mwi-all-total-row'))
+                .map((row) => byHeader(allTotals, row));
             expect(allRows).toHaveLength(3);
             expect(allTotalRows).toHaveLength(3);
             // The case is the one its name says, not a plain run that happens to agree
@@ -565,6 +566,47 @@ describe('Alchemy History All tab', () => {
         const labels = buttons.map((b) => b.textContent + b.title);
         expect(labels.filter((label) => /delete|clear|import|backup|✕/i.test(label))).toEqual([]);
         expect(pane().querySelector('input[type="file"]')).toBeNull();
+    });
+
+    test('the All items line is the three tabs added up, over total hours, under a filter', async () => {
+        const run = (id, extra) => session({ id, lastActivityTime: start + HOUR, startTime: start, ...extra });
+        mocks.sessions.transmute = [run('t1'), run('other', { inputItemHrid: OUTPUT_HRID })];
+        mocks.sessions.coinify = [run('c1', { lastActivityTime: start + 1000, totalCoinsEarned: 5000 })];
+        mocks.sessions.decompose = [
+            run('d1', { results: { [OUTPUT_HRID]: { count: 8, totalValue: 0, unpriced: true } } }),
+        ];
+        initializeAll();
+        await alchemyHistoryViewer.openModal();
+        // The filter leaves out the run of another input item, in All and in the tab alike
+        const only = (viewer) => {
+            viewer.filters.selectedInputItems = [INPUT_HRID];
+            viewer.applyFilters();
+            viewer.renderTable();
+        };
+        only(alchemyHistoryViewer.allViewer);
+
+        const added = { attempts: 0, successes: 0, hours: 0 };
+        const tabs = [];
+        for (const type of ['transmute', 'coinify', 'decompose']) {
+            await pick(type);
+            const viewer = VIEWERS[type];
+            only(viewer);
+            const groups = viewer.computeInputItemTotals();
+            const overall = viewer.computeOverallTotals(groups);
+            tabs.push(overall);
+            added.hours += groups.reduce((total, g) => total + viewer.hoursMap.get(g.inputItemHrid).hours, 0);
+        }
+        const total = (key) => tabs.reduce((n, overall) => n + overall[key], 0);
+        await pick('all');
+        const cells = Array.from(pane().querySelector('.mwi-all-total-row').cells).map((c) => c.textContent);
+
+        expect(cells[0]).toBe(`All items${added.hours.toFixed(1)} h recorded`);
+        expect(cells.slice(2, 5)).toEqual(['3', String(total('attempts')), String(total('successes'))]);
+        expect(cells[5]).toBe(`${formatKMB(total('inputCost'), 1)}≈`);
+        expect(cells[6]).toBe(`${formatKMB(total('net'), 1)}¶`);
+        expect(cells[7].startsWith(formatKMB(total('net') / added.hours, 1))).toBe(true);
+        expect(cells[7]).toContain('¶');
+        expect(pane().querySelector('.mwi-all-total-line').textContent).toContain(`Net ${cells[6]}`);
     });
 
     test('the Type and Profit headers sort the whole list', async () => {
