@@ -1909,7 +1909,8 @@ class BulkSellAssistant {
             const action =
                 d?.blocked && !(held !== null && this._formPrice.typed)
                     ? `${name}: ${d.blocked}`
-                    : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${average}${stripPrice(shown)}`;
+                    : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${average}${stripPrice(shown)}` +
+                      this._keptParts(this.current.count).short;
             // A warning the refusal already carries is not said twice
             const warning = d?.warning && !this.confirmNote.includes(d.warning) ? d.warning : '';
             const hint = this._confirmSent()
@@ -1937,6 +1938,7 @@ class BulkSellAssistant {
                     sentence(warning),
                     choiceNote,
                     missing,
+                    this._keptParts(this.current.count).full,
                     sentence(d?.reason),
                     // A refusal is what the player has to act on; the hint to confirm would contradict it
                     this.confirmNote || far ? '' : hint
@@ -1961,9 +1963,10 @@ class BulkSellAssistant {
                 };
             }
             if (this._sellAgain > 0) {
+                const kept = this._keptParts(this._sellAgain);
                 return {
-                    headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale`,
-                    detail: join(back, 'Press Sell again for the rest, or Skip to leave it.'),
+                    headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale${kept.short}`,
+                    detail: join(back, kept.full, 'Press Sell again for the rest, or Skip to leave it.'),
                     urgent: Boolean(back),
                 };
             }
@@ -4303,6 +4306,26 @@ class BulkSellAssistant {
         return null;
     }
 
+    /**
+     * What the strip says of the units left out of a quantity it names: how many, and what they are kept for. Read
+     * off the bag, so it always makes up the difference to the count shown, even where a claim has moved since.
+     * @param {number} count - The quantity the strip names
+     * @returns {{short: string, full: string}} For the headline and for the detail; '' where none are left out
+     */
+    _keptParts(count) {
+        const { itemHrid, enhancementLevel } = this.current;
+        const reserved = unitsKeptForPlans(itemHrid, enhancementLevel);
+        const cut = Math.max(0, Math.min(reserved + this._callerUnits(), this._rawLiveCount() - count));
+        if (!cut) return { short: '', full: '' };
+        const forPlans = Math.min(reserved, cut);
+        const parts = [
+            [cut - forPlans, 'held', 'held for another claim'],
+            [forPlans, 'reserved', 'kept for queued actions or reservations'],
+        ].filter(([units]) => units > 0);
+        const say = (words) => parts.map((part) => `${formatWithSeparator(part[0])} ${part[words]}`).join(', ');
+        return { short: ` · ${say(1)}`, full: sentence(say(2)) };
+    }
+
     /** What the strip says the current step's kept units are kept for */
     _keptFor() {
         return this._callerUnits() > 0 ? 'another claim' : 'queued actions or reservations';
@@ -5251,9 +5274,10 @@ class BulkSellAssistant {
             price: [`${item}: ${number(this._liveCount())} to post`, 'Prices may have moved, so check them first.'],
         }[phase];
         const back = phase === 'price' ? this._backLines().join(' ') : '';
+        const kept = phase === 'price' ? this._keptParts(this._liveCount()) : { short: '', full: '' };
         return {
-            headline: `${note ? '⚠ ' : ''}${lead}${says[0]}`,
-            detail: [note ? sentence(note) : '', back, says[1]].filter(Boolean).join(' '),
+            headline: `${note ? '⚠ ' : ''}${lead}${says[0]}${kept.short}`,
+            detail: [note ? sentence(note) : '', back, kept.full, says[1]].filter(Boolean).join(' '),
             urgent: Boolean(note),
             pinned: true,
         };

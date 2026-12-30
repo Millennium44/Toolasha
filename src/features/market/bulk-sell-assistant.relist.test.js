@@ -369,6 +369,15 @@ async function cancelOld(bag, row = canceled()) {
 }
 
 describe('an older listing someone has gone under', () => {
+    test('what it is posted with says what a caller’s hold leaves out', async () => {
+        bulkSell.addHoldProvider('caller', () => [{ key: CHEESE, units: 1 }]);
+        await open();
+        await cancelOld(115);
+        await wait(2000);
+        expect(headline()).toContain('114 to post · 1 held');
+        expect(detail()).toContain('1 held for another claim.');
+    });
+
     test('is canceled on one press, checked on the next, and posted with the new units on the third', async () => {
         await open();
         expect(label()).toBe(OFFER);

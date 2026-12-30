@@ -2000,6 +2000,43 @@ describe('confirming from the strip', () => {
             expect(gameClicks).toBe(1);
         });
 
+        test.each([
+            ['nothing kept', 18, 0, 0, '', ''],
+            ['copies a caller holds', 23, 5, 0, ' · 5 held', '5 held for another claim.'],
+            ['units queued actions need', 23, 0, 5, ' · 5 reserved', '5 kept for queued actions or reservations.'],
+            [
+                'both',
+                1023,
+                5,
+                1000,
+                ' · 5 held, 1,000 reserved',
+                '5 held for another claim, 1,000 kept for queued actions or reservations.',
+            ],
+            ['a claim that has grown since the count was taken', 23, 12, 0, ' · 5 held', '5 held for another claim.'],
+        ])('the strip says what its count leaves out: %s', (_name, bag, held, queued, short, full) => {
+            const part = (name) => bulkSell.chip.querySelector(`.${CHIP}-${name}`);
+            plans.queued = { '/items/cheese': queued };
+            bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: held }]);
+            setCheese(bag);
+            try {
+                runAtStep0();
+                expect(part('status').textContent).toBe(`1/2 · Insta-sell 18× Cheese @ ~796.0K${short}`);
+                expect(part('detail').textContent).toBe(
+                    `${full}${full && ' '}Queue ok. Confirm in the modal, or press Confirm here.`
+                );
+                // Told, not warned of: it folds away with the rest
+                expect(part('detail').style.display).toBe('none');
+                bulkSell.state = 'awaiting_next';
+                bulkSell._sellAgain = 18;
+                bulkSell._render();
+                expect(part('status').textContent).toBe(`1/2 · Cheese: 18 left after the sale${short}`);
+            } finally {
+                bulkSell._sellAgain = 0;
+                plans.queued = {};
+                bulkSell.removeHoldProvider('caller');
+            }
+        });
+
         describe('a caller told of posts of spare copies', () => {
             let told;
             let undone;
