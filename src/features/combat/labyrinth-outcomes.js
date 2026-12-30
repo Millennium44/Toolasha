@@ -60,12 +60,12 @@ export const DISCARD_LEGACY = { migrate: 'discard' };
  * Fold the stored fight record under the one in memory.
  *
  * The totals are counters that only ever grow, so per room the bucket that
- * has counted more fights is the more complete one and wins whole — never a
+ * has counted more fights (or as many, more recently) is the more complete one and wins whole — never a
  * field-by-field max, which would stitch clears from one count onto attempts
  * from another. A tab that recorded fights before its read landed keeps them
  * only when its bucket is the larger; the alternative, summing, would double
  * every fight both sides already share. The seen-set is one tab's working
- * state and memory's copy wins. The baseline is the user's mark, and the newer
+ * state and memory's copy wins, except that an entry's `judged` note goes with the bucket kept (`judgedWithBuckets`). The baseline is the user's mark, and the newer
  * mark wins whichever side holds it: a save after a sync pull must not put this
  * tab's older mark back over a peer's. Forgetting the mark stamps
  * `baselineClearedAt`, unioned as a max, so a fold cannot restore a mark the
@@ -126,7 +126,13 @@ export function mergeOutcomeDocuments(stored, memory) {
         kept = foldSince(clearedAt);
     }
 
-    const seen = mine.seen && Object.keys(mine.seen).length ? mine.seen : stored.seen || {};
+    const fromMine = !!(mine.seen && Object.keys(mine.seen).length);
+    const seen = judgedWithBuckets(
+        kept,
+        fromMine ? mine : stored,
+        fromMine ? stored : mine,
+        fromMine ? mine.seen : stored.seen || {}
+    );
     const markedAt = (mark) => Number(mark?.at) || 0;
     const ours = mine.baseline ?? null;
     const theirs = stored.baseline ?? null;
@@ -148,21 +154,66 @@ export function mergeOutcomeDocuments(stored, memory) {
     return document;
 }
 
+/** What tells two copies of a bucket apart when one has judged an entry the other has not */
+const COPY_FIELDS = [
+    'attempts',
+    'clears',
+    'rooms',
+    'updatedAt',
+    'fullKitJudged',
+    'fullKitJudgedClears',
+    'fullKitExpected',
+];
+
+/**
+ * The seen-set of one copy, with each entry's `judged` note matching the bucket the merge kept.
+ *
+ * An entry is counted unjudged and judged when its fight begins, so two copies can know the same entry (square, run,
+ * floor, subject and entry count) and disagree. The note then follows the bucket: a clear going by a `judged` note
+ * whose fight the bucket does not hold would be a judged clear without a judged fight, and the reverse a win judged as
+ * a loss. An entry only one copy knows, or one of another run or try, is left as it is.
+ *
+ * @param {Object} kept - The merged buckets
+ * @param {Object} chosen - The document the seen-set is taken from
+ * @param {Object} other - The other document
+ * @param {Object} seen - `chosen`'s seen-set
+ * @returns {Object} `seen` itself when nothing changes
+ */
+function judgedWithBuckets(kept, chosen, other, seen) {
+    let out = seen;
+    for (const [coord, square] of Object.entries(seen)) {
+        const theirs = other.seen?.[coord];
+        const sameEntry =
+            !!theirs &&
+            theirs.scope === square.scope &&
+            theirs.subjectHrid === square.subjectHrid &&
+            theirs.entryCount === square.entryCount;
+        if (!sameEntry || (square.judged === true) === (theirs.judged === true)) continue;
+        // A copy that did not note it says nothing against a note
+        if (square.judged === true && theirs.judged !== false) continue;
+
+        const key = outcomeKey(square.subjectHrid, square.roomLevel);
+        const holder = square.judged === true ? chosen : other;
+        const held = holder.totals?.[key];
+        const holds = !!held && !!kept[key] && COPY_FIELDS.every((field) => kept[key][field] === held[field]);
+        // Not held: a note that said judged is withdrawn, and one that did not stays as it was
+        if (holds === (square.judged === true)) continue;
+        out = { ...out, [coord]: { ...square, judged: holds } };
+    }
+    return out;
+}
+
 /**
  * Every bucket of two records, the fuller copy of the ones both hold.
  * @param {Object} stored - One record's buckets
- * @param {Object} mine - The other's, which wins a tie
+ * @param {Object} mine - The other's, which wins a tie in both weight and `updatedAt`
  * @returns {Object}
  */
 function fuller(stored, mine) {
     const totals = { ...stored };
     for (const [key, bucket] of Object.entries(mine)) {
         const theirs = totals[key];
-        totals[key] = withRulesOf(
-            theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket,
-            theirs,
-            bucket
-        );
+        totals[key] = withRulesOf(theirs && outweighs(theirs, bucket) ? theirs : bucket, theirs, bucket);
     }
     return totals;
 }

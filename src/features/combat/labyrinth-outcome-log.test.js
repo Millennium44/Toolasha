@@ -13,7 +13,9 @@ import {
     accuracyReport,
     totalsSince,
     rotateCohortForFingerprint,
+    judgeLateEntries,
 } from './labyrinth-outcome-log.js';
+import { mergeOutcomeDocuments, stampOutcomeUpdates } from './labyrinth-outcomes.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
 import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 
@@ -1701,5 +1703,74 @@ describe('how long a fight ran', () => {
 
     test('and a skilling room has no fights at all', () => {
         expect(length([fight({ fights: 0, fightSeconds: 0, fightSquares: 0 })])).toBeNull();
+    });
+});
+
+describe('merging a copy that had not judged an entry yet', () => {
+    const rules = { sighting: 'r1', keyFor: () => 'r1' };
+    const options = { scope: 'run|1', predictedFor: () => 0.5, rules, hold: true };
+    const fold = (state, room, now) => {
+        const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([combat(room)])), options);
+        return { version: 2, totals: stampOutcomeUpdates(state.totals, next.totals, now), seen: next.seen };
+    };
+    const unjudged = fold(fold({ totals: {}, seen: {} }, {}, 500), { entryCount: 1 }, 1000);
+    const late = judgeLateEntries(
+        unjudged.totals,
+        unjudged.seen,
+        {
+            key: MIMIC,
+            scope: 'run|1',
+            coord: '0,0',
+            subjectHrid: '/monsters/mimic',
+            entryCount: 1,
+            entries: 1,
+            won: 0,
+            rulesKey: 'r1',
+        },
+        0.5,
+        null
+    );
+    const judged = { version: 2, totals: stampOutcomeUpdates(unjudged.totals, late.totals, 4000), seen: late.seen };
+
+    const square = (doc, over) => ({ ...doc, seen: { '0,0': { ...doc.seen['0,0'], ...over } } });
+    const bucket = (doc, over) => ({ ...doc, totals: { [MIMIC]: { ...doc.totals[MIMIC], ...over } } });
+    /** Another fight of this room, judged and lost, that only the unjudged side counted */
+    const heavier = bucket(unjudged, { attempts: 2, fullKitJudged: 1, fullKitJudgedClears: 0, fullKitExpected: 0.5 });
+    const absent = (doc) => {
+        const { judged: _judged, ...rest } = doc.seen['0,0'];
+        return { ...doc, seen: { '0,0': rest } };
+    };
+
+    // [what, this device's copy, the incoming copy, the note kept, judged and judged clears after the clear]
+    test.each([
+        ['judged here, the unjudged copy pulled', judged, unjudged, true, [1, 1]],
+        ['unjudged here, the judged copy pulled', unjudged, judged, true, [1, 1]],
+        ['a heavier unjudged bucket beside the judged note', heavier, judged, false, [1, 0]],
+        ['a heavier unjudged bucket under the unjudged note', judged, heavier, false, [1, 0]],
+        [
+            'a reset the judged bucket did not outlive',
+            bucket(unjudged, { updatedAt: 9000 }),
+            { ...judged, clearedAt: 5000 },
+            false,
+            [0, 0],
+        ],
+        ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, [1, 1]],
+        ['another try of the square', judged, square(unjudged, { entryCount: 2 }), false],
+        ['the same square in another run', judged, square(unjudged, { scope: 'run2|1' }), false],
+        ['another subject on the square', judged, square(unjudged, { subjectHrid: '/monsters/imp' }), false],
+        ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
+        ['no note on the incoming copy, its bucket judged', unjudged, absent(judged), undefined],
+        ['no note on this copy, the judged one kept', absent(unjudged), judged, true, [1, 1]],
+    ])('%s', (_what, stored, incoming, note, after) => {
+        const merged = mergeOutcomeDocuments(stored, incoming);
+
+        expect(merged.seen['0,0']?.judged).toBe(note);
+        if (!after) return;
+        const won = fold(merged, { entryCount: 1, isCleared: true }, 10000).totals[MIMIC];
+        for (const count of [won, won.byRules.r1]) {
+            expect(count.clears).toBeLessThanOrEqual(count.attempts);
+            expect(count.fullKitJudgedClears ?? 0).toBeLessThanOrEqual(count.fullKitJudged ?? 0);
+        }
+        expect([won.fullKitJudged ?? 0, won.fullKitJudgedClears ?? 0]).toEqual(after);
     });
 });
