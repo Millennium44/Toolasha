@@ -105,6 +105,7 @@ import tradeLedgerView from '../features/market/trade-ledger-view.js';
 import staleCapitalView from '../features/market/stale-capital-view.js';
 import overbidPanel from '../features/market/overbid-panel.js';
 import transmuteDots from '../features/inventory/transmute-dots.js';
+import queueDots from '../features/inventory/queue-dots.js';
 import watchlist, { watchlistPanel, watchItem } from '../features/inventory/watchlist.js';
 import playerLists from '../features/inventory/player-lists.js';
 import inventoryTabs from '../features/inventory/custom-tabs/custom-tabs-page-api.js';
@@ -206,6 +207,7 @@ toolashaRoot.Market = {
     abilityCheckpoints,
     watchlist,
     transmuteDots,
+    queueDots,
     watchlistPanel,
     // The combat sim's Watch/Save buttons run in the sim bundle, which loads
     // before this one and so cannot import these at all; it reaches the live

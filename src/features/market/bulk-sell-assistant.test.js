@@ -143,7 +143,8 @@ vi.mock('../inventory/watchlist.js', () => ({
 
 /** What queued actions consume (`hrid` or `hrid@level` -> units) and what the ledger holds, per owner */
 const plans = vi.hoisted(() => ({ queued: {}, reserved: [], unlimited: [], readable: true }));
-vi.mock('../../utils/material-calculator.js', () => ({
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     calculateQueuedMaterialsForAction: () => new Map(Object.entries(plans.queued)),
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({

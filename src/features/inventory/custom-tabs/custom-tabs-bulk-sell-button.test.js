@@ -116,7 +116,10 @@ vi.mock('../../../utils/inventory-reservations.js', () => ({
     reservationsReadable: () => true,
     reservedElsewhere: () => 0,
 }));
-vi.mock('../../../utils/material-calculator.js', () => ({ calculateQueuedMaterialsForAction: () => new Map() }));
+vi.mock('../../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateQueuedMaterialsForAction: () => new Map(),
+}));
 
 const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js');
 const { default: bulkSell } = await import('../../market/bulk-sell-assistant.js');

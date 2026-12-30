@@ -1437,6 +1437,13 @@ export const settingsGroups = {
                 default: false,
                 help: 'Orange dot on +0 items where crafting or enhancing (+5, +7), then selling, beats selling per hour after your gold rate. Needs real prices, a gold rate and, if you sell by listing, a buy offer at 70% of the asking price or more. With the alchemy dot, the better one is on top. Off by default.',
             },
+            inventory_queueDots: {
+                id: 'inventory_queueDots',
+                label: 'Dot inventory items your queue will use',
+                type: 'checkbox',
+                default: false,
+                help: 'Pink dot on the left of items the action queue will use: inputs, the item upgraded, enhanced or alchemized, catalysts, protections, materials, coins and dungeon entry keys. Hover for how many. Off by default: marks icons.',
+            },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',
                 needsPrices: true,

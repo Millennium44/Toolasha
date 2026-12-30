@@ -1323,6 +1323,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'inventoryQueueDots',
+            name: 'Queue Dots',
+            category: 'Inventory',
+            module: Market.queueDots,
+            async: false,
+            setting: 'inventory_queueDots',
+            liveStop: true,
+        },
+        {
             key: 'watchlist',
             name: 'Watchlist',
             category: 'Inventory',
