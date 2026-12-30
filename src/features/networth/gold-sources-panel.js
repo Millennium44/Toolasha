@@ -213,8 +213,38 @@ export function categoryLineText(categories) {
                     : 'not recorded')
         );
     }
-    if (parts.length === 0) return '';
+    const excluded = excludedChange(categories);
+    if (excluded !== 0) parts.push(`excluded ${excluded > 0 ? '+' : ''}${networthFormatter(Math.round(excluded))}`);
     return `Measured change by asset: ${parts.join(' · ')}`;
+}
+
+/** Each asset figure is stored rounded, so a difference of a few coins is not an excluded asset */
+const ROUNDING_COINS = 10;
+
+/**
+ * What the assets left out of net worth moved by: the total carries them and the three categories do not.
+ * @param {Object|null} categories - A row's or the totals' `categories`
+ * @returns {number} Coins, 0 when there is none or it cannot be told
+ */
+function excludedChange(categories) {
+    if (!Number.isFinite(categories?.sum) || !Number.isFinite(categories?.total)) return 0;
+    const difference = categories.total - categories.sum;
+    return Math.abs(difference) > ROUNDING_COINS ? difference : 0;
+}
+
+/**
+ * How much of the window's change one figure is, as a percentage. The part a net worth setting moved is nobody's
+ * income, so it is not in the change being explained. A figure running the other way explains none of the change
+ * and has no share: 5M earned in a week that lost 20M is not 25% of the loss.
+ * @param {number|null} value - Coins
+ * @param {Object|null} totals - `attribution.totals`
+ * @returns {number|null} 0 or more, or null when it has no share
+ */
+export function shareOfChange(value, totals) {
+    if (!Number.isFinite(value) || !Number.isFinite(totals?.delta)) return null;
+    const change = totals.delta - (totals.settingChange || 0);
+    if (change === 0 || value * change < 0) return null;
+    return Math.abs(value / change) * 100;
 }
 
 /**
@@ -233,7 +263,8 @@ export function categoryTooltipText(categories) {
 
     const lines = [
         'Where the measured change actually sat, from the same two snapshots the change itself is measured from.',
-        'gold — coins on hand. items — inventory, equipment and open listings. fixed — houses, abilities and shrines.',
+        'gold — coins on hand. items — inventory without the coins, equipment and open listings. fixed — houses, ' +
+            'abilities and shrines.',
         'These are the raw category changes, not the residual split up: no source is subtracted from them, because ' +
             'a marketplace fill moves gold and items at once and any split would be invented.',
     ];
@@ -246,7 +277,7 @@ export function categoryTooltipText(categories) {
         );
     }
 
-    if (Number.isFinite(categories.sum) && Number.isFinite(categories.total) && categories.sum !== categories.total) {
+    if (excludedChange(categories) !== 0) {
         lines.push(
             `The three add to ${networthFormatter(Math.round(categories.sum))} against a total change of ` +
                 `${networthFormatter(Math.round(categories.total))}; the difference is assets you excluded from ` +
@@ -644,6 +675,11 @@ export function buildTotalsTable(attribution) {
     ]) {
         const cell = document.createElement('th');
         cell.textContent = text;
+        if (text === 'Share of change') {
+            cell.title =
+                'How much of the measured change this row is, with what a net worth setting moved left out. A row ' +
+                'that ran against the change has no share of it.';
+        }
         cell.style.cssText = `text-align: ${align}; padding: 3px 6px; color: #9ca3af; font-weight: 600;
             border-bottom: 1px solid rgba(255,255,255,0.12);`;
         head.appendChild(cell);
@@ -654,17 +690,11 @@ export function buildTotalsTable(attribution) {
     const delta = attribution?.totals?.delta ?? null;
     const residual = attribution?.totals?.residual ?? null;
 
-    // Both sides of the share are magnitudes, so the rows answer "how much of
-    // what happened was this" and never a negative percentage. Dividing a
-    // signed amount by a signed delta flipped the sign on a losing window;
-    // dividing a signed amount by an unsigned delta fixed the gaining window
-    // and left the both-negative case reading -80% of a loss it in fact
-    // explains 80% of. The direction stays on the amount in the column beside
-    // it. With no measured change there is nothing honest to divide by
-    const scale = Number.isFinite(delta) ? Math.abs(delta) : 0;
-    const share = (value) => {
-        if (!(scale > 0) || !Number.isFinite(value)) return '—';
-        return `${((Math.abs(value) / scale) * 100).toFixed(0)}%`;
+    // A loss explained by a loss is a positive share of it, a row running against the change has none (its direction
+    // is on the amount beside it), and the setting-change row is not part of what is being explained
+    const share = (key, value) => {
+        const percent = key === 'settingChange' ? null : shareOfChange(value, attribution?.totals);
+        return percent === null ? '—' : `${percent.toFixed(0)}%`;
     };
 
     const addRow = (key, label, value, tooltip, basis, emphasis = false, mark = '') => {
@@ -687,7 +717,7 @@ export function buildTotalsTable(attribution) {
         tr.appendChild(amount);
 
         const shareCell = document.createElement('td');
-        shareCell.textContent = share(value);
+        shareCell.textContent = share(key, value);
         shareCell.style.cssText = 'padding: 3px 6px; text-align: right; color: #9ca3af;';
         tr.appendChild(shareCell);
 
@@ -813,14 +843,18 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     const delta = attribution?.totals?.delta;
     const explained = attribution?.totals?.explained ?? 0;
     if (Number.isFinite(delta)) {
-        // Magnitude over magnitude, for the same reason the table's share
-        // column is: -16M explained out of a -20M change is 80% accounted for,
-        // not -80%, and a signed numerator said the latter
-        const pct = delta === 0 ? null : Math.round((Math.abs(explained) / Math.abs(delta)) * 100);
+        const settingChange = attribution.totals.settingChange || 0;
+        const pct = shareOfChange(explained, attribution.totals);
+        const against = explained * (delta - settingChange) < 0;
+        const figure = `${netShortMark(attribution)}${networthFormatter(Math.round(explained))}`;
         summary.textContent =
-            `Net worth changed by ${networthFormatter(Math.round(delta))}; ` +
-            `the recordings account for ${netShortMark(attribution)}${networthFormatter(Math.round(explained))}` +
-            (pct === null ? '.' : ` (${pct}%).`);
+            `Net worth changed by ${networthFormatter(Math.round(delta))}` +
+            (settingChange === 0
+                ? '; '
+                : `, ${networthFormatter(Math.round(settingChange))} of it from a net worth setting; `) +
+            (against
+                ? `the recordings add up to ${figure}, in the other direction.`
+                : `the recordings account for ${figure}${pct === null ? '' : ` (${Math.round(pct)}%)`}.`);
     } else {
         summary.textContent =
             'There are not two net worth snapshots in this window, so there is no measured change to split. ' +

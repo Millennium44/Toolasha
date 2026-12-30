@@ -2093,11 +2093,30 @@ describe('task rerolls', () => {
 });
 
 describe('residual decomposition by asset category', () => {
-    const open = { t: D19, total: 1000, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
-    const close = { t: D20, total: 1600, gold: 150, inventory: 800, equipment: 300, listings: 50, house: 300 };
+    // `inventory` holds the coins as well, the way the tracker stores it
+    const open = { t: D19, total: 900, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
+    const close = { t: D20, total: 1450, gold: 150, inventory: 800, equipment: 300, listings: 50, house: 300 };
+    const without = (snapshot, field) => {
+        const { [field]: _gone, ...rest } = snapshot;
+        return rest;
+    };
 
-    test('differences the three groups off the same pair of closes', () => {
-        expect(categoryBreakdown(open, close)).toEqual({ gold: 50, items: 450, fixed: 100, sum: 600, total: 600 });
+    test.each([
+        ['the coins count once and the parts add up', open, close, { gold: 50, items: 400, fixed: 100, sum: 550 }],
+        [
+            'coins spent on stock',
+            open,
+            { ...close, total: 900, gold: 0, inventory: 400, listings: 0, house: 200 },
+            { gold: -100, items: 100, fixed: 0, sum: 0 },
+        ],
+        [
+            'coins stated on one close only',
+            without(open, 'gold'),
+            close,
+            { gold: null, items: null, fixed: 100, sum: null },
+        ],
+    ])('%s', (_name, before, after, expected) => {
+        expect(categoryBreakdown(before, after)).toEqual({ ...expected, total: after.total - before.total });
     });
 
     test('a field present on one close and missing on the other makes its group null', () => {
@@ -2107,7 +2126,7 @@ describe('residual decomposition by asset category', () => {
         expect(breakdown.fixed).toBeNull();
         // The measurable groups still report, and the sum refuses to
         expect(breakdown.gold).toBe(50);
-        expect(breakdown.items).toBe(450);
+        expect(breakdown.items).toBe(400);
         expect(breakdown.sum).toBeNull();
     });
 
@@ -2127,8 +2146,8 @@ describe('residual decomposition by asset category', () => {
     test('the categories and the total may differ, and both are reported', () => {
         // `total` carries assets excluded from net worth; the fields do not
         const breakdown = categoryBreakdown(open, { ...close, total: 2000 });
-        expect(breakdown.sum).toBe(600);
-        expect(breakdown.total).toBe(1000);
+        expect(breakdown.sum).toBe(550);
+        expect(breakdown.total).toBe(1100);
     });
 
     test('the attribution carries a breakdown per day and for the window', () => {
@@ -2143,9 +2162,9 @@ describe('residual decomposition by asset category', () => {
             ],
         });
 
-        expect(result.days[0].categories).toMatchObject({ gold: 100, items: 100, fixed: 0 });
-        expect(result.days[1].categories).toMatchObject({ gold: -50, items: 350, fixed: 100 });
-        expect(result.totals.categories).toMatchObject({ gold: 50, items: 450, fixed: 100, sum: 600 });
+        expect(result.days[0].categories).toMatchObject({ gold: 100, items: 0, fixed: 0 });
+        expect(result.days[1].categories).toMatchObject({ gold: -50, items: 400, fixed: 100 });
+        expect(result.totals.categories).toMatchObject({ gold: 50, items: 400, fixed: 100, sum: 550 });
     });
 
     test('a day with only one close has no breakdown at all', () => {

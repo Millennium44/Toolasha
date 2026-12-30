@@ -1184,6 +1184,8 @@ export function dailyCloseSnapshots(series) {
 /**
  * Which snapshot fields make up each of the three things a residual can be.
  *
+ * `inventory` holds the coins that `gold` states on its own, so {@link categoryBreakdown} takes them out of `items`.
+ *
  * `guildShrines` is deliberately optional even on a current snapshot — the
  * tracker writes it only when the calculator actually costed the shrines — so a
  * group is read field by field rather than all-or-nothing.
@@ -1247,9 +1249,12 @@ export function categoryDelta(open, close, fields) {
  * three would be an invention. These are the raw category deltas, reported
  * beside the residual rather than instead of it.
  *
+ * The coins are part of `inventory` as well as `gold`, so `items` is its fields less the coins' own change. When the
+ * coins cannot be measured, `items` cannot be told from them and is null too.
+ *
  * `sum` is the three added up, which is the non-excluded net worth: `total`
  * also carries whatever the user excluded from their net worth, so the two can
- * differ and the panel says so rather than pretending they balance.
+ * differ and the panel says by how much rather than pretending they balance.
  *
  * @param {Object|null} open - The earlier close snapshot
  * @param {Object|null} close - The later close snapshot
@@ -1260,15 +1265,10 @@ export function categoryBreakdown(open, close) {
     if (!open || !close) return null;
 
     const breakdown = { gold: null, items: null, fixed: null, sum: null, total: null };
-    let sum = 0;
-    let complete = true;
-    for (const key of CATEGORY_KEYS) {
-        const value = categoryDelta(open, close, CATEGORY_FIELDS[key]);
-        breakdown[key] = value;
-        if (value === null) complete = false;
-        else sum += value;
-    }
-    breakdown.sum = complete ? sum : null;
+    for (const key of CATEGORY_KEYS) breakdown[key] = categoryDelta(open, close, CATEGORY_FIELDS[key]);
+    if (breakdown.items !== null) breakdown.items = breakdown.gold === null ? null : breakdown.items - breakdown.gold;
+    const values = CATEGORY_KEYS.map((key) => breakdown[key]);
+    breakdown.sum = values.includes(null) ? null : values.reduce((sum, value) => sum + value, 0);
     if (Number.isFinite(open.total) && Number.isFinite(close.total)) breakdown.total = close.total - open.total;
     return breakdown;
 }

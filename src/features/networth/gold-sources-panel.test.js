@@ -137,14 +137,25 @@ describe('buildPanelBody', () => {
         expect(summary).not.toContain('-80%');
     });
 
-    test('the summary keeps a mixed-sign window positive too', () => {
+    test.each([
+        ['income in a losing window', { combat: 5_000_000 }, -20_000_000, 0, null],
+        ['a cost in a gaining window', { combat: -5_000_000 }, 20_000_000, 0, null],
+        ['a setting step taken out of what is explained', { combat: 5_000_000 }, 30_000_000, 10_000_000, '25%'],
+        ['a setting step that hides a loss', { combat: 5_000_000 }, 5_000_000, 25_000_000, null],
+    ])('only what runs with the change is a share of it: %s', (_name, sources, delta, settingChange, share) => {
         const body = buildPanelBody(
-            attribution({
-                totals: { sources: { combat: 5_000_000 }, explained: 5_000_000, delta: -20_000_000, residual: null },
-            })
+            attribution({ totals: { sources, explained: sources.combat, delta, settingChange, residual: null } })
         );
-
-        expect(body.querySelector('.mwi-gold-sources-summary').textContent).toContain('(25%)');
+        const summary = body.querySelector('.mwi-gold-sources-summary').textContent;
+        const row = body.querySelector('.mwi-gold-sources-row-combat').textContent;
+        if (share) {
+            expect(summary).toContain(`(${share})`);
+            expect(row).toContain(share);
+        } else {
+            expect(summary).not.toContain('%');
+            expect(row).not.toContain('%');
+        }
+        expect(body.querySelector('.mwi-gold-sources-row-settingChange')?.textContent ?? '').not.toContain('%');
     });
 
     test('nothing is said when every production action was priced', () => {
@@ -388,10 +399,12 @@ describe('the residual’s category sub-line', () => {
     });
 
     test('the tooltip explains a sum that does not match the total', () => {
-        const text = buildPanelBody(
+        const line = buildPanelBody(
             attribution({ totals: { ...attribution().totals, categories: { ...categories, total: 20_000_000 } } })
-        ).querySelector('.mwi-gold-sources-row-categories').title;
-        expect(text).toContain('excluded from');
+        ).querySelector('.mwi-gold-sources-row-categories');
+        expect(line.title).toContain('excluded from');
+        expect(line.textContent).toContain('excluded +7.00M');
+        expect(categoryLineText({ ...categories, total: categories.sum + 3 })).not.toContain('excluded');
     });
 });
 
@@ -643,20 +656,6 @@ describe('buildTotalsTable', () => {
         const combat = table.querySelector('.mwi-gold-sources-row-combat');
         // 5M of a 20M measured change
         expect(combat.textContent).toContain('25%');
-    });
-
-    test('a losing window does not report an earning source as a negative share', () => {
-        // Dividing by the signed delta flipped every sign: combat genuinely
-        // brought 5M in, and the column said it was minus a quarter of the week
-        const table = buildTotalsTable(
-            attribution({
-                totals: { sources: { combat: 5_000_000 }, explained: 5_000_000, delta: -20_000_000, residual: null },
-            })
-        );
-
-        const combat = table.querySelector('.mwi-gold-sources-row-combat');
-        expect(combat.textContent).toContain('25%');
-        expect(combat.textContent).not.toContain('-25%');
     });
 
     test('a loss explained by a loss is a positive share of it', () => {
