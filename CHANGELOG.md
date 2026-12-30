@@ -32,11 +32,15 @@ When some of an item is kept for queued actions or reservations, the Bulk Sell s
 
 ### Equipment Watch says when a craft also needs enhancing
 
-A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
+A craft route now says when the result still has to be enhanced. Crafting the lower-tier item as well is counted when that is cheaper, with its own Missing Mats button, which asks only for the enhancing still left. "Cheaper by hand" is left for when you already hold a +0 of it, or the craft may not be startable.
 
 ### "Last: Buy | Sell" always matches the open item
 
 The line with your own last prices could keep showing the item you looked at before. It now follows the item on screen, or goes away until that item's prices arrive.
+
+### Missing Mats shops for the cheapest way to craft
+
+When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
 
 <!-- shipped in 3.110.0 -->
 
