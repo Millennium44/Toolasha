@@ -8,7 +8,9 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import tradeHistory from './trade-history.js';
 import { formatKMB3Digits, formatRelativeTime } from '../../utils/formatters.js';
+import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
+import { GAME } from '../../utils/selectors.js';
 
 /**
  * Explain when a personal price was observed, while keeping legacy histories useful.
@@ -36,6 +38,9 @@ const CHIP_CSS = `
     white-space: nowrap;
     flex-shrink: 0;
 `;
+
+/** How old a kept order book may be and still color the prices of an item the page comes back to */
+const KEPT_BOOK_MAX_AGE_MS = 5 * 60 * 1000;
 
 /** One row is the default; the stacked form is two rows, labels and prices each in a column */
 const FORM_CSS = {
@@ -115,6 +120,10 @@ class TradeHistoryDisplay {
         this.currentItemHrid = null;
         this.currentEnhancementLevel = 0;
         this.currentOrderBookData = null;
+        // itemHrid -> { books, at }: the last push of each item, for when the page moves to one without a new push
+        this.booksByItem = new Map();
+        // Stops the watch on the item card
+        this.unwatchItem = null;
         // Last history the chip drew, kept so the container watcher can redraw it without
         // waiting on a fresh order-book push. See setupObserver().
         this.currentHistory = null;
@@ -146,6 +155,7 @@ class TradeHistoryDisplay {
         this.isInitialized = true;
         this.setupWebSocketListener();
         this.setupObserver();
+        this.setupItemWatch();
         this.setupSettingListener();
         this.isActive = true;
         // Switched on with an order book already open: nothing will push another until Refresh is pressed
@@ -160,7 +170,7 @@ class TradeHistoryDisplay {
      */
     drawForOpenOrderBook() {
         try {
-            this.handleOrderBooks(dataManager.getLastOrderBooks());
+            this.handleOrderBooks(dataManager.getLastOrderBooks(), dataManager.getLastOrderBooksAt?.());
         } catch (error) {
             console.error('[Trade History Display] Drawing for the open order book failed:', error);
         }
@@ -181,7 +191,7 @@ class TradeHistoryDisplay {
             if (this.historyWait !== wait) return;
             this.historyWait = null;
             if (tradeHistory.isReady() && this.currentOrderBookData) {
-                this.handleOrderBooks({ marketItemOrderBooks: this.currentOrderBookData });
+                this.drawFor(this.currentOrderBookData);
             }
         } catch (error) {
             if (this.historyWait === wait) this.historyWait = null;
@@ -200,17 +210,65 @@ class TradeHistoryDisplay {
     }
 
     /**
-     * Take one order-book push: remember which item is open and draw its box.
+     * The item the page shows, from its icon.
+     * @returns {string|null} Item HRID, or null when no item is open or its icon names none
+     */
+    getPageItemHrid() {
+        return itemHridFromIcon(
+            document.querySelector(GAME.MARKETPLACE_CURRENT_ITEM),
+            dataManager.getInitClientData?.()?.itemDetailMap
+        );
+    }
+
+    /**
+     * Take one order-book push. It draws the box only for the item on the page: a late push of the item before is
+     * kept and nothing more, and one that is ahead of the page is drawn when the page shows its item. A page item
+     * that cannot be read leaves the push's own item to be drawn.
      * @param {Object} data - A `market_item_order_books_updated` payload
+     * @param {number} [at] - When it arrived, for one that was kept
      * @returns {void}
      */
-    handleOrderBooks(data) {
-        if (!data?.marketItemOrderBooks) return;
+    handleOrderBooks(data, at = Date.now()) {
+        const books = data?.marketItemOrderBooks;
+        if (!books) return;
+        if (books.itemHrid) this.booksByItem.set(books.itemHrid, { books, at });
+        const pageItem = this.getPageItemHrid();
+        if (pageItem && pageItem !== books.itemHrid) this.followPageItem();
+        else this.drawFor(books);
+    }
+
+    /**
+     * Bring the box to the item and level on the page: drawn from the last order book of that item, or taken down
+     * until one comes where there is none or, for another item than before, only an old one. Nothing changes when the
+     * page item cannot be read.
+     * @returns {void}
+     */
+    followPageItem() {
+        const pageItem = this.getPageItemHrid();
+        if (!pageItem) return;
+        const kept = this.booksByItem.get(pageItem);
+        if (kept && (pageItem === this.currentItemHrid || Date.now() - kept.at <= KEPT_BOOK_MAX_AGE_MS)) {
+            this.drawFor(kept.books);
+            return;
+        }
+        this.currentItemHrid = null;
+        this.currentEnhancementLevel = 0;
+        this.currentOrderBookData = null;
+        this.currentHistory = null;
+        this.updateDisplay(null, null);
+    }
+
+    /**
+     * Draw the box for one item's order book, at the level the page shows.
+     * @param {Object} books - A push's `marketItemOrderBooks`
+     * @returns {void}
+     */
+    drawFor(books) {
         // Store order book data for current item
-        this.currentOrderBookData = data.marketItemOrderBooks;
+        this.currentOrderBookData = books;
 
         // Extract item info from WebSocket data
-        const itemHrid = data.marketItemOrderBooks.itemHrid;
+        const itemHrid = books.itemHrid;
 
         // Get enhancement level from DOM
         const enhancementLevel = this.getCurrentEnhancementLevel();
@@ -258,11 +316,49 @@ class TradeHistoryDisplay {
             'trade-history-display',
             'MarketplacePanel_marketNavButtonContainer',
             () => {
+                // The new row can come with a new item
+                this.followPageItem();
                 if (!this.currentItemHrid || !this.currentHistory) return;
                 if (document.querySelector('.mwi-trade-history')) return;
                 this.updateDisplay(null, this.currentHistory);
             }
         );
+    }
+
+    /**
+     * Follow the page to another item or level. The game puts in a new item card for some moves, which the shared
+     * observer hears of, and changes the icon and the level text inside the card it has for others, which takes an
+     * observer on that card (see `watchItemChanges` in market-volume-stats.js).
+     * @returns {void}
+     */
+    setupItemWatch() {
+        let card = null;
+        let shown = null;
+        const check = () => {
+            const use = card.querySelector('svg use');
+            const href = use?.getAttribute('href') || use?.getAttribute('xlink:href');
+            const now = `${href}|${card.querySelector('[class*="Item_enhancementLevel"]')?.textContent ?? ''}`;
+            if (now === shown) return;
+            shown = now;
+            this.followPageItem();
+        };
+        const inCard = new MutationObserver(check);
+        const attach = () => {
+            const current = document.querySelector(GAME.MARKETPLACE_CURRENT_ITEM);
+            if (!current || current === card) return;
+            inCard.disconnect();
+            card = current;
+            shown = null;
+            // No attributeFilter: it never matches a namespaced attribute, which an icon's `xlink:href` can be
+            inCard.observe(card, { subtree: true, childList: true, attributes: true, characterData: true });
+            check();
+        };
+        const unregister = domObserver.onClass('trade-history-display-item', 'MarketplacePanel_currentItem', attach);
+        this.unwatchItem = () => {
+            unregister();
+            inCard.disconnect();
+        };
+        attach();
     }
 
     /**
@@ -599,6 +695,11 @@ class TradeHistoryDisplay {
                 this.unregisterObserver = null;
             }
 
+            if (this.unwatchItem) {
+                this.unwatchItem();
+                this.unwatchItem = null;
+            }
+
             if (this.unregisterWebSocket) {
                 this.unregisterWebSocket();
                 this.unregisterWebSocket = null;
@@ -615,6 +716,7 @@ class TradeHistoryDisplay {
             this.currentEnhancementLevel = 0;
             this.currentOrderBookData = null;
             this.currentHistory = null;
+            this.booksByItem.clear();
             this.historyWait = null;
             this.isInitialized = false;
         } catch (error) {
