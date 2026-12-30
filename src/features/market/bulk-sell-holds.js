@@ -26,7 +26,24 @@ export function holdKey(itemHrid, enhancementLevel = 0) {
 }
 
 /**
- * Gather every key the registered providers want held back.
+ * How many copies one provider entry holds: the whole item unless it names a usable number.
+ * @param {string|{key: string, units: number}} entry - What the provider gave
+ * @returns {{key: string, units: number}|null} `units` is Infinity for the whole item; null when nothing is held
+ */
+function readHold(entry) {
+    if (typeof entry === 'string') return entry ? { key: entry, units: Infinity } : null;
+    const { key, units } = entry || {};
+    if (typeof key !== 'string' || !key) return null;
+    if (!Number.isFinite(units) || units < 0) return { key, units: Infinity };
+    return units > 0 ? { key, units: Math.ceil(units) } : null;
+}
+
+/**
+ * Gather what the registered providers want held back.
+ *
+ * An entry is a key (the whole item) or `{ key, units }` (that many copies). A number that is missing, negative
+ * or not finite means the whole item, and 0 holds nothing. Numbers for one key add up, and any claim on the
+ * whole item wins over them.
  *
  * A provider that throws is skipped rather than allowed to take the sell queue
  * with it. Failing to hold something back is bad; being unable to sell at all
@@ -34,20 +51,36 @@ export function holdKey(itemHrid, enhancementLevel = 0) {
  * reported and those items are offered for sale as they were before the
  * provider existed.
  *
- * @param {Map<string, Function>} providers - name -> () => iterable of keys
+ * @param {Map<string, Function>} providers - name -> () => iterable of keys or `{ key, units }`
  * @param {Function} [onError] - Called with (name, error)
- * @returns {Set<string>} Keys to keep out of the sell queue
+ * @returns {{whole: Set<string>, units: Map<string, number>}} Keys held whole, and copies held of other keys
  */
-export function collectHeldKeys(providers, onError) {
-    const held = new Set();
+export function collectHolds(providers, onError) {
+    const whole = new Set();
+    const units = new Map();
     for (const [name, provide] of providers) {
         try {
-            for (const key of provide() || []) {
-                if (typeof key === 'string' && key) held.add(key);
+            for (const entry of provide() || []) {
+                const hold = readHold(entry);
+                if (!hold) continue;
+                if (hold.units === Infinity) whole.add(hold.key);
+                else units.set(hold.key, (units.get(hold.key) || 0) + hold.units);
             }
         } catch (error) {
             onError?.(name, error);
         }
     }
-    return held;
+    for (const key of whole) units.delete(key);
+    return { whole, units };
+}
+
+/**
+ * Every key something is held of, whole or in part.
+ * @param {Map<string, Function>} providers - As for `collectHolds`
+ * @param {Function} [onError] - Called with (name, error)
+ * @returns {Set<string>}
+ */
+export function collectHeldKeys(providers, onError) {
+    const { whole, units } = collectHolds(providers, onError);
+    return new Set([...whole, ...units.keys()]);
 }

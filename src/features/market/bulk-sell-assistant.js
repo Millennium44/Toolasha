@@ -84,7 +84,7 @@ import {
     parseShorthandAmount,
     parseItemCount,
 } from '../../utils/number-parser.js';
-import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
+import { holdKey, collectHolds, collectHeldKeys } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
@@ -635,6 +635,12 @@ class BulkSellAssistant {
          * the reason has to live in here.
          */
         this.holdProviders = new Map();
+        /** The sell form and the quantity the player last typed into it, or null */
+        this._typedQuantity = null;
+        /** name -> the `onPost` of a provider that asked to be told of posts */
+        this.postListeners = new Map();
+        /** Takes back what was last announced; null when nothing can be */
+        this._retractPost = null;
         /** Item quantity held back, not stack count — a stack of 900 held back is 900, not 1 */
         this.heldCount = 0;
         /** Of those, units held because an unlimited queue row consumes the item */
@@ -919,27 +925,53 @@ class BulkSellAssistant {
     }
 
     /**
+     * Tells a caller that a hold may name a number: `{ key, units }` holds that many copies and leaves the rest to
+     * be sold. An assistant without this reads strings only and ignores anything else, so a caller gives objects
+     * only when this is `true`.
+     * @type {boolean}
+     */
+    holdsUnits = true;
+
+    /**
+     * Tells a caller that `addHoldProvider` takes `onPost`: it is told of every post of an item it holds by number.
+     * @type {boolean}
+     */
+    announcesPosts = true;
+
+    /**
      * Register a claim on inventory, so those items are skipped by the sell
      * queue. The assistant never learns why — a caller supplies keys and takes
      * them away again when the claim ends.
      *
      *     const release = Toolasha.Market.bulkSellAssistant.addHoldProvider(
      *         'my-script',
-     *         () => ['/items/cheese', '/items/cheese_sword+3']
+     *         () => ['/items/cheese', { key: '/items/cheese_sword+3', units: 2 }]
      *     );
      *
      * @param {string} name - Identifies the caller, and reports its errors
-     * @param {Function} provide - Returns an iterable of hold keys, called
-     *   afresh each time a queue is built so it can change between runs
+     * @param {Function} provide - Returns an iterable of hold keys (the whole item) or `{ key, units }` (that
+     *   many copies, on top of what queued actions and reservations keep). Called afresh each time a queue is
+     *   built and again at a step's presses, so it can change during a run
+     * @param {Object} [options]
+     * @param {Function} [options.onPost] - Called, inside the press and before the game's button, with
+     *   `{ itemHrid, enhancementLevel, units, price, side, replaces }` for a sell order about to be posted from the
+     *   copies this caller does not hold: `price` is what the form holds (null when it cannot be read exactly),
+     *   `side` is 'list' or 'sellNow', `replaces` the ids of canceled listings whose units may be among these. Only
+     *   for an item it holds by number. If it throws, nothing is posted; an error with a `holdReason` string is a
+     *   refusal, and that text is shown to the player. It may return a function, called when the post is known not
+     *   to have gone through. It is not called back for a post nothing is known about. A post is made only with the
+     *   exact price, and takes held copies only with a quantity the player typed
      * @returns {Function} Removes the provider
      */
-    addHoldProvider(name, provide) {
+    addHoldProvider(name, provide, { onPost } = {}) {
         if (typeof provide !== 'function') {
             throw new TypeError('addHoldProvider needs a function returning the keys to hold');
         }
         const id = String(name || 'anonymous');
         this.holdProviders.set(id, provide);
-        return () => this.holdProviders.delete(id);
+        if (typeof onPost === 'function') this.postListeners.set(id, onPost);
+        else this.postListeners.delete(id);
+        return () => this.removeHoldProvider(id);
     }
 
     /**
@@ -947,6 +979,7 @@ class BulkSellAssistant {
      * @returns {boolean} Whether anything was removed
      */
     removeHoldProvider(name) {
+        this.postListeners.delete(String(name));
         return this.holdProviders.delete(String(name));
     }
 
@@ -1876,7 +1909,8 @@ class BulkSellAssistant {
             const action =
                 d?.blocked && !(held !== null && this._formPrice.typed)
                     ? `${name}: ${d.blocked}`
-                    : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${average}${stripPrice(shown)}`;
+                    : `${verb} ${formatWithSeparator(this.current.count)}× ${name} @ ${average}${stripPrice(shown)}` +
+                      this._keptParts(this.current.count).short;
             // A warning the refusal already carries is not said twice
             const warning = d?.warning && !this.confirmNote.includes(d.warning) ? d.warning : '';
             const hint = this._confirmSent()
@@ -1904,6 +1938,7 @@ class BulkSellAssistant {
                     sentence(warning),
                     choiceNote,
                     missing,
+                    this._keptParts(this.current.count).full,
                     sentence(d?.reason),
                     // A refusal is what the player has to act on; the hint to confirm would contradict it
                     this.confirmNote || far ? '' : hint
@@ -1928,9 +1963,10 @@ class BulkSellAssistant {
                 };
             }
             if (this._sellAgain > 0) {
+                const kept = this._keptParts(this._sellAgain);
                 return {
-                    headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale`,
-                    detail: join(back, 'Press Sell again for the rest, or Skip to leave it.'),
+                    headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale${kept.short}`,
+                    detail: join(back, kept.full, 'Press Sell again for the rest, or Skip to leave it.'),
                     urgent: Boolean(back),
                 };
             }
@@ -2861,7 +2897,7 @@ class BulkSellAssistant {
         const quantity = input ? parseInt(String(input.value).replace(/[^0-9-]/g, ''), 10) : NaN;
         if (!Number.isFinite(quantity)) return { why: 'the item menu quantity cannot be read' };
         // "All" sells the whole stack, so anything kept back at press time is a sale this must not make
-        if (this._keptNow() > 0) return { why: 'part of this stack is kept for queued actions or reservations' };
+        if (this._keptNow() > 0) return { why: `part of this stack is kept for ${this._keptFor()}` };
         if (quantity !== this.current.count) {
             // The menu is filled with "All", so a stack that grew (or shrank) since the queue was built shows
             // its live size. That is still the queued stack — taken as the count only when it is exactly what
@@ -2972,7 +3008,7 @@ class BulkSellAssistant {
             const raw = this._rawLiveCount();
             if (raw > 0 && this._keptNow() > 0) {
                 this._countKeptAsHeld(raw);
-                this._skip('held for queued actions or reservations', ours);
+                this._skip(`held for ${this._keptFor()}`, ours);
                 return false;
             }
             this._skip('no longer in inventory', ours);
@@ -3594,12 +3630,20 @@ class BulkSellAssistant {
             this._render();
             return;
         }
+        // A press that announces nothing leaves nothing of an earlier post to take back
+        this._retractPost = null;
+        // Read before the press: the label is what says this is the vendor sale
+        const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
+        const untold = vendorSale ? null : this._announcePost(button.closest('[class*="Modal_modalContainer"]'));
+        if (untold) {
+            this.confirmNote = untold;
+            this._render();
+            return;
+        }
         this.confirmNote = '';
         this._confirmedStep = this._stepKey();
         this._watchForRefusal();
         this._rearmCloseWatch();
-        // Read before the press: the label is what says this is the vendor sale
-        const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
         // Through the game's own handler, before the strip is redrawn. The vendor's Confirm Sell For
         // ignores a click without isTrusted (measured on the test server, 2026-10-02), and a market
         // confirm sent by a scripted click that comes late after the player's is silently dropped. Still
@@ -3620,9 +3664,17 @@ class BulkSellAssistant {
         const key = this._confirmedStep;
         const generation = this._opSeq;
         const clickedAt = Date.now();
+        const retract = this._retractPost;
         setTimeout(() => {
-            if (generation !== this._opSeq || this.state !== 'awaiting_confirm') return;
-            if (this._confirmedStep !== key || this._stepKey() !== key) return;
+            if (
+                generation !== this._opSeq ||
+                this.state !== 'awaiting_confirm' ||
+                this._confirmedStep !== key ||
+                this._stepKey() !== key
+            ) {
+                retract?.();
+                return;
+            }
             const target = this._confirmTarget();
             let why = target.why || '';
             if (!why && Date.now() - clickedAt > PRESS_MAX_LAG_MS) {
@@ -3633,6 +3685,7 @@ class BulkSellAssistant {
                 why = 'the game’s confirm could not be pressed, so press it yourself';
             }
             if (why) {
+                retract?.();
                 this._stopWatchingRefusal();
                 this._confirmedStep = null;
                 this.confirmNote = why;
@@ -3650,13 +3703,16 @@ class BulkSellAssistant {
     _watchForRefusal() {
         this._stopWatchingRefusal();
         const stepKey = this._confirmedStep;
+        const retract = this._retractPost;
         this._refusalUnsub = onServerNotice((notice) => {
+            const refused = notice.level === 'error' && SALE_REFUSAL_KEYS.includes(notice.key);
+            // The form closes at the press, so a refusal can come after the step has moved off it
+            if (refused) retract?.();
             if (this.state !== 'awaiting_confirm' || this._confirmedStep !== stepKey || this._stepKey() !== stepKey) {
-                // The sale went through or the step moved on: nothing left to listen for
-                this._stopWatchingRefusal();
+                if (refused) this._stopWatchingRefusal();
                 return;
             }
-            if (notice.level !== 'error' || !SALE_REFUSAL_KEYS.includes(notice.key)) return;
+            if (!refused) return;
             this._stopWatchingRefusal();
             this._releaseSaleGuard();
             this._confirmedStep = null;
@@ -3996,9 +4052,7 @@ class BulkSellAssistant {
         // Recorded per build rather than read at render time, so the strip
         // reports the run it is describing and not the setting as it stands now
         this.loadoutsChecked = loadoutsChecked();
-        const heldKeys = collectHeldKeys(providers, (name, error) =>
-            console.error(`[BulkSellAssistant] Hold provider "${name}" failed; its items are not held:`, error)
-        );
+        const holds = this._readHolds(providers);
         let held = 0;
         let enhanced = 0;
         let locked = 0;
@@ -4026,7 +4080,7 @@ class BulkSellAssistant {
             // a bug. Counted by quantity, not by stack — `characterItems`
             // entries are inventory stacks, and a player holding one stack of
             // 900 and one of 100 needs to read "1,000 held back", not "2".
-            if (heldKeys.has(key)) {
+            if (holds.whole.has(key)) {
                 held += item.count || 0;
                 for (const name of loadoutsByKey.get(key) || []) heldLoadouts.add(name);
                 return false;
@@ -4068,10 +4122,14 @@ class BulkSellAssistant {
                 favorite += item.count || 0;
                 return false;
             }
-            // What queued actions will consume and what the player reserved is kept back; only the amount
-            // above it is offered. Allocated across a key's stacks in order, so one claim is not taken twice
+            // What queued actions will consume, what the player reserved and the copies a caller holds are kept
+            // back, added up; only the amount above them is offered. Allocated across a key's stacks in order, so
+            // one claim is not taken twice
             if (!claimLeft.has(key))
-                claimLeft.set(key, unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs));
+                claimLeft.set(
+                    key,
+                    unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs) + (holds.units.get(key) || 0)
+                );
             const keep = Math.min(claimLeft.get(key), item.count || 0);
             claimLeft.set(key, claimLeft.get(key) - keep);
             if (keep > 0) {
@@ -4158,16 +4216,119 @@ class BulkSellAssistant {
      * run is walking the queue, and the old read never sees it. Read again right before the step
      * opens a sell form or presses Confirm, the way Lock and Favorite are.
      *
-     * @returns {boolean} True when a provider or a loadout now holds this stack
+     * A hold on a number of copies is not one: it shrinks the step's count (see `_keptNow`).
+     *
+     * @returns {boolean} True when a provider or a loadout now holds the whole of this item
      */
     _isCurrentHeld() {
         if (!this.current) return false;
         const providers = new Map(this.holdProviders);
         providers.set('loadouts', () => loadoutHoldKeys());
-        const held = collectHeldKeys(providers, (name, error) =>
+        return this._readHolds(providers).whole.has(holdKey(this.current.itemHrid, this.current.enhancementLevel));
+    }
+
+    /** `collectHolds`, saying which provider failed */
+    _readHolds(providers) {
+        return collectHolds(providers, (name, error) =>
             console.error(`[BulkSellAssistant] Hold provider "${name}" failed; its items are not held:`, error)
         );
-        return held.has(holdKey(this.current.itemHrid, this.current.enhancementLevel));
+    }
+
+    /**
+     * @returns {number} Copies of the current step's item that callers hold, read live; all of them when one holds
+     *   the whole item, so a sale just made leaves no remainder to offer
+     */
+    _callerUnits() {
+        if (!this.current) return 0;
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        const { whole, units } = this._readHolds(this.holdProviders);
+        return whole.has(key) ? Number.MAX_SAFE_INTEGER : units.get(key) || 0;
+    }
+
+    /**
+     * Tell the callers holding this item by number of the post about to be made. Nothing is posted of an item one
+     * holds whole. A form selling more than the callers leave free takes held copies with it: it goes unannounced
+     * where the player typed that quantity, and is refused where the step or the game filled it.
+     * @param {HTMLElement|null} modal - The open sell form
+     * @returns {string|null} Why nothing may be posted
+     */
+    _announcePost(modal) {
+        this._retractPost = null;
+        if (!this.current || !modal) return null;
+        const kept = this._callerUnits();
+        if (kept === Number.MAX_SAFE_INTEGER) return 'all of this item is held now, so nothing was posted';
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        const listeners = [...this.postListeners].filter(([name]) => {
+            const provide = this.holdProviders.get(name);
+            return provide && this._readHolds(new Map([[name, provide]])).units.has(key);
+        });
+        if (!listeners.length) return null;
+        const units = this._modalQuantity(modal);
+        if (units === null) return 'the modal quantity cannot be read';
+        if (units > this._rawLiveCount() - kept) {
+            const typed = this._typedQuantity;
+            if (typed?.modal === modal && typed.units === units) return null;
+            return 'this form takes held copies, so nothing was posted; press Confirm, or type the quantity';
+        }
+        const shown = shownFormPrice(modal);
+        // A caller tells the order by its price, so a post it cannot be told of exactly is not made
+        if (!(shown > 0) || priceIsAbbreviated(modal)) return 'press the price, then Confirm';
+        const post = {
+            itemHrid: this.current.itemHrid,
+            enhancementLevel: this.current.enhancementLevel || 0,
+            units,
+            price: shown,
+            side: this.decision?.insta ? 'sellNow' : 'list',
+            replaces: this._canceledHere().map((entry) => entry.id),
+        };
+        const taken = [];
+        const retract = () => {
+            for (const [name, undo] of taken.splice(0)) {
+                try {
+                    undo();
+                } catch (error) {
+                    console.error(`[BulkSellAssistant] "${name}" failed to take back a post:`, error);
+                }
+            }
+        };
+        for (const [name, onPost] of listeners) {
+            try {
+                const undo = onPost({ ...post, replaces: [...post.replaces] });
+                if (typeof undo === 'function') taken.push([name, undo]);
+            } catch (error) {
+                retract();
+                if (typeof error?.holdReason === 'string' && error.holdReason) return error.holdReason.slice(0, 200);
+                console.error(`[BulkSellAssistant] "${name}" could not be told of a post; not posting:`, error);
+                return 'a caller could not be told about this post, so nothing was posted';
+            }
+        }
+        this._retractPost = retract;
+        return null;
+    }
+
+    /**
+     * What the strip says of the units left out of a quantity it names: how many, and what they are kept for. Read
+     * off the bag, so it always makes up the difference to the count shown, even where a claim has moved since.
+     * @param {number} count - The quantity the strip names
+     * @returns {{short: string, full: string}} For the headline and for the detail; '' where none are left out
+     */
+    _keptParts(count) {
+        const { itemHrid, enhancementLevel } = this.current;
+        const reserved = unitsKeptForPlans(itemHrid, enhancementLevel);
+        const cut = Math.max(0, Math.min(reserved + this._callerUnits(), this._rawLiveCount() - count));
+        if (!cut) return { short: '', full: '' };
+        const forPlans = Math.min(reserved, cut);
+        const parts = [
+            [cut - forPlans, 'held', 'held for another claim'],
+            [forPlans, 'reserved', 'kept for queued actions or reservations'],
+        ].filter(([units]) => units > 0);
+        const say = (words) => parts.map((part) => `${formatWithSeparator(part[0])} ${part[words]}`).join(', ');
+        return { short: ` · ${say(1)}`, full: sentence(say(2)) };
+    }
+
+    /** What the strip says the current step's kept units are kept for */
+    _keptFor() {
+        return this._callerUnits() > 0 ? 'another claim' : 'queued actions or reservations';
     }
 
     /** Skip the current entry because a hold claimed it after the queue was built. */
@@ -4213,12 +4374,12 @@ class BulkSellAssistant {
 
     /**
      * Units of the current step's item kept back right now, read live at every press: a craft queued after
-     * the step opened, or a reservation made since, claims stock the step must not sell.
+     * the step opened, a reservation made since, or a caller's hold that grew claims stock the step must not sell.
      * @returns {number}
      */
     _keptNow() {
         if (!this.current) return 0;
-        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
+        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel) + this._callerUnits();
     }
 
     /**
@@ -4357,7 +4518,7 @@ class BulkSellAssistant {
         if (live <= 0) {
             if (this._keptNow() > 0 && this._rawLiveCount() > 0) {
                 this._countKeptAsHeld(this._rawLiveCount());
-                this._skip('held for queued actions or reservations');
+                this._skip(`held for ${this._keptFor()}`);
                 return true;
             }
             this._skip('no longer in inventory');
@@ -5113,9 +5274,10 @@ class BulkSellAssistant {
             price: [`${item}: ${number(this._liveCount())} to post`, 'Prices may have moved, so check them first.'],
         }[phase];
         const back = phase === 'price' ? this._backLines().join(' ') : '';
+        const kept = phase === 'price' ? this._keptParts(this._liveCount()) : { short: '', full: '' };
         return {
-            headline: `${note ? '⚠ ' : ''}${lead}${says[0]}`,
-            detail: [note ? sentence(note) : '', back, says[1]].filter(Boolean).join(' '),
+            headline: `${note ? '⚠ ' : ''}${lead}${says[0]}${kept.short}`,
+            detail: [note ? sentence(note) : '', back, kept.full, says[1]].filter(Boolean).join(' '),
             urgent: Boolean(note),
             pinned: true,
         };
@@ -5913,10 +6075,10 @@ class BulkSellAssistant {
     }
 
     /**
-     * Watch, without touching it, for the player's own click on the sell modal's confirm button. That click
-     * is this step's sale just as the strip's Confirm is, so the step counts as sent (Retry, the Confirm
-     * button and the status line all read that mark) and the server-refusal watch starts. The listener
-     * only marks: it never prevents or stops the click, and the game's handler runs as ever. Live from the
+     * Watch for the player's own press of the sell modal's confirm button. That press is this step's sale just as
+     * the strip's Confirm is, so the step counts as sent (Retry, the Confirm button and the status line all read
+     * that mark) and the server-refusal watch starts. The click goes on to the game, unless a caller that holds
+     * copies could not be told of the post: then it is stopped, with the reason in the strip. Live from the
      * modal being offered until it closes, the step moves on, or `_clearTransient` ends the run.
      *
      * The button is found the way `_confirmTarget` finds it (variant class first, label as the fallback)
@@ -5926,25 +6088,50 @@ class BulkSellAssistant {
      */
     _watchNativeConfirm() {
         this._stopWatchingNativeConfirm();
-        const onClick = (event) => {
+        const formOf = (event) => event.target?.closest?.('[class*="Modal_modalContainer"]');
+        const submit = (event, modal, button) => {
             if (this.state !== 'awaiting_confirm' || !this.current || this.decision?.vendor) return;
             // Our own press marks the step before it clicks, and a second click changes nothing
             if (this._confirmSent()) return;
-            const modal = event.target?.closest?.('[class*="Modal_modalContainer"]');
-            if (!modal) return;
-            const pressed = event.target.closest('button');
-            if (!pressed || pressed !== this._findModalConfirmButton(modal) || isButtonDisabled(pressed)) return;
+            if (!button || button !== this._findModalConfirmButton(modal) || isButtonDisabled(button)) return;
             if (this._modalIdentityProblem(modal)) return;
             const quantity = this._modalQuantity(modal);
             if (quantity !== null && quantity <= 0) return;
+            const untold = this._announcePost(modal);
+            if (untold) {
+                // Before the game's own listeners: the press posts nothing
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                this.confirmNote = untold;
+                this._render();
+                return;
+            }
             this.confirmNote = '';
             this._confirmedStep = this._stepKey();
             this._watchForRefusal();
             this._rearmCloseWatch();
             this._render();
         };
-        document.addEventListener('click', onClick, true);
-        this._nativeConfirmStop = () => document.removeEventListener('click', onClick, true);
+        // Clicks alone: Enter in the price or the quantity box only takes what was typed there and posts nothing,
+        // and on the button it becomes its click
+        const onClick = (event) => {
+            const modal = formOf(event);
+            if (modal) submit(event, modal, event.target.closest('button'));
+        };
+        // Only the player's own typing is trusted: the quantities written by script are not
+        const onInput = (event) => {
+            const modal = event.isTrusted && formOf(event);
+            if (!modal || event.target !== marketplaceShortcuts.findQuantityInput(modal)) return;
+            this._typedQuantity = { modal, units: this._modalQuantity(modal) };
+        };
+        const listeners = [
+            ['click', onClick],
+            ['input', onInput],
+        ];
+        for (const [type, listener] of listeners) document.addEventListener(type, listener, true);
+        this._nativeConfirmStop = () => {
+            for (const [type, listener] of listeners) document.removeEventListener(type, listener, true);
+        };
     }
 
     _stopWatchingNativeConfirm() {
@@ -6002,7 +6189,8 @@ class BulkSellAssistant {
                 // its own.
                 this.state = 'awaiting_next';
                 this._mainAsked = true;
-                this._stopWatchingRefusal();
+                // A market post's refusal can still come: that watch runs out its own window
+                if (!market) this._stopWatchingRefusal();
                 if (market) this._noteRemainder(peak);
                 this._render();
             }
@@ -6090,6 +6278,7 @@ class BulkSellAssistant {
      * @param {number} peak - The stack's highest count seen while the form was open
      */
     _offerUnsold(peak) {
+        // What was told of it stands: the sale may only be late, and unannounced it would pass for one of the copies held
         const live = this._liveCount();
         if (live <= 0) return;
         this.current.count = live;
@@ -6197,6 +6386,7 @@ class BulkSellAssistant {
         }
         this._opSeq++;
         this._stopWatchingRefusal();
+        this._retractPost = null;
         this._cancelVendorWait();
         this._releaseSaleGuard();
         this._stopTrackingVendorArming();

@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Another script on the page can now hand over a list of items, and you step through their order books with the Next button, one per press, ending with Done. Your own Refresh on My Listings keeps its place.
 
+### Bulk Sell says what it keeps back
+
+When some of an item is kept for queued actions or reservations, the Bulk Sell strip now says how many it leaves out and why, instead of just offering a smaller number.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
