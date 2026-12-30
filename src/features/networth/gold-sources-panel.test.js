@@ -30,6 +30,18 @@ vi.mock('./gold-sources-collect.js', () => ({
     createPricer: () => () => null,
 }));
 
+const history = vi.hoisted(() => ({ ready: true, reading: true, listeners: new Set() }));
+vi.mock('./networth-history.js', () => ({
+    default: {
+        isReady: () => history.ready,
+        hasReading: () => history.reading,
+        onceUpdated: (listener) => {
+            history.listeners.add(listener);
+            return () => history.listeners.delete(listener);
+        },
+    },
+}));
+
 const repricedInWindow = vi.fn(async () => ({ state: 'unreadable', days: [], totals: null }));
 vi.mock('./networth-repriced.js', () => ({ repricedInWindow: (...args) => repricedInWindow(...args) }));
 
@@ -1274,6 +1286,64 @@ describe('opened before the trade ledger is ready', () => {
         finishLedger();
 
         expect(collectGoldSourceInputs).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('opened before the net worth history is loaded', () => {
+    const news = (state) => {
+        Object.assign(history, state);
+        const waiting = [...history.listeners];
+        history.listeners.clear();
+        for (const listener of waiting) listener();
+    };
+    const text = () => document.getElementById(MODAL_ID).textContent;
+
+    beforeEach(() => {
+        goldSourcesPanel.hide();
+        Object.assign(history, { ready: false, reading: false });
+        history.listeners.clear();
+        collectGoldSourceInputs.mockReset();
+        collectGoldSourceInputs.mockImplementation(async () => ({ series: [] }));
+    });
+
+    afterEach(() => {
+        goldSourcesPanel.hide();
+        Object.assign(history, { ready: true, reading: true });
+        settingsOff.clear();
+    });
+
+    test('says it is loading, and draws when the history and then its first reading are there', async () => {
+        await goldSourcesPanel.openModal();
+        expect(text()).toContain('Loading…');
+        expect(text()).not.toContain('not two net worth snapshots');
+        expect(collectGoldSourceInputs).not.toHaveBeenCalled();
+
+        news({ ready: true });
+        await vi.waitFor(() => expect(text()).toContain('not two net worth snapshots'));
+        expect(collectGoldSourceInputs).toHaveBeenCalledTimes(1);
+
+        const now = Date.now();
+        const series = [
+            { t: now - 26 * 3600_000, total: 1000 },
+            { t: now, total: 4000 },
+        ];
+        collectGoldSourceInputs.mockImplementation(async () => ({ series }));
+        news({ reading: true });
+        await vi.waitFor(() => expect(document.querySelector('.mwi-gold-sources-parts-net')).toBeTruthy());
+        expect(collectGoldSourceInputs).toHaveBeenCalledTimes(2);
+        expect(history.listeners.size).toBe(0);
+    });
+
+    test('a closed panel stops waiting, and a history that is switched off is not waited for', async () => {
+        await goldSourcesPanel.openModal();
+        expect(history.listeners.size).toBe(1);
+        goldSourcesPanel.closeModal();
+        expect(history.listeners.size).toBe(0);
+
+        settingsOff.add('networth_historyChart');
+        await goldSourcesPanel.openModal();
+        expect(text()).toContain('not two net worth snapshots');
+        expect(history.listeners.size).toBe(0);
     });
 });
 

@@ -51,6 +51,7 @@ import {
 import dataManager from '../../core/data-manager.js';
 import { collectGoldSourceInputs } from './gold-sources-collect.js';
 import { repricedInWindow } from './networth-repriced.js';
+import networthHistory from './networth-history.js';
 import tradeLedgerStore from '../market/trade-ledger-store.js';
 import { buildNetworthCalendar, CALENDAR_WEEKS } from './networth-calendar.js';
 
@@ -1901,6 +1902,22 @@ let loadingPromise = null;
 /** Stops waiting for the trade ledger, while an answer drawn without it is on screen */
 let stopAwaitingTrades = null;
 
+/** Stops waiting for the net worth history, while it is loading or its first reading is still to come */
+let stopAwaitingHistory = null;
+
+/** Whether an empty history only means that it is not loaded: with its setting off it never is */
+const isHistoryPending = () =>
+    config.getSetting('networth') && config.getSetting('networth_historyChart') && !networthHistory.isReady();
+
+/** Ask again at the next news of the history. Whose it is by then is asked again too. */
+function awaitHistory() {
+    stopAwaitingHistory?.();
+    stopAwaitingHistory = networthHistory.onceUpdated(() => {
+        invalidate();
+        goldSourcesPanel.render();
+    });
+}
+
 /**
  * Ask again once the trade ledger is ready: a panel reopened at page load reads before it is.
  */
@@ -1932,6 +1949,8 @@ function invalidate() {
     loadingPromise = null;
     stopAwaitingTrades?.();
     stopAwaitingTrades = null;
+    stopAwaitingHistory?.();
+    stopAwaitingHistory = null;
 }
 
 /**
@@ -1951,6 +1970,11 @@ function ensureLoaded() {
     // screen — called again from `show()` on a panel `draw()` has already
     // loaded, this must not start a second read for nothing
     if (lastAttribution || loadFailed) return Promise.resolve();
+    // A panel reopened at page load, or after a character switch, is there before the history
+    if (isHistoryPending()) {
+        if (goldSourcesPanel.isOpen()) awaitHistory();
+        return Promise.resolve();
+    }
 
     const token = fetchToken;
     loadingPromise = (async () => {
@@ -1973,6 +1997,8 @@ function ensureLoaded() {
                 tradesUnread: inputs?.tradesUnread || null,
             };
             lastSeries = Array.isArray(inputs?.series) ? inputs.series : [];
+            // A window that ends now has no close of today until the first reading
+            if (networthHistory.isReady() && !networthHistory.hasReading() && goldSourcesPanel.isOpen()) awaitHistory();
             if (inputs?.tradesPending && goldSourcesPanel.isOpen()) awaitTrades();
         } catch (error) {
             if (token !== fetchToken) return;
@@ -2097,7 +2123,7 @@ function draw(body) {
         return;
     }
     if (!lastAttribution) {
-        body.appendChild(panelNote('Reading the recordings…'));
+        body.appendChild(panelNote('Loading…'));
         ensureLoaded();
         return;
     }
