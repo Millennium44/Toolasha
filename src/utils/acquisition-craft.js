@@ -100,21 +100,21 @@ export function craftAcquisitionRoutes(context, services) {
     const outputCount = recipe.outputCount > 0 ? recipe.outputCount : 1;
     const checks = [eligibility];
     let materials = 0;
-    // Whether every input is bought as it stands (no intermediate crafted). Only then is the input
-    // bill a shopping list; a caller that shops a craft must check this, never infer it from the bill.
-    let inputsBought = true;
-    const craftedInputs = [];
+    // What each input comes to and whether the plan crafts it, and every craft under them, for a list to follow
+    const inputCosts = {};
+    const inputCrafts = {};
     const bill = [];
     for (const input of recipe.inputItems || []) {
         const count = input.count || 0;
         if (!(count > 0)) continue;
         const priced = services.material(input.itemHrid, count);
-        if (priced?.bought !== true) inputsBought = false;
-        if (priced?.crafts) craftedInputs.push(input.itemHrid);
+        inputCosts[input.itemHrid] = { cost: priced?.cost ?? null, crafted: Boolean(priced?.crafts) };
+        Object.assign(inputCrafts, priced?.crafts);
         if (!Number.isFinite(priced?.cost)) materials = null;
         else if (materials !== null) materials += priced.cost;
         checks.push(priced?.eligibility || { status: 'unknown' });
-        if (input.itemHrid !== '/items/coin')
+        if (priced?.crafts) for (const line of priced.bill) bill.push({ ...line, count: line.count / outputCount });
+        else if (input.itemHrid !== '/items/coin')
             bill.push({ itemHrid: input.itemHrid, enhancementLevel: 0, count: count / outputCount });
     }
     const available = services.combineEligibility(checks);
@@ -233,11 +233,10 @@ export function craftAcquisitionRoutes(context, services) {
                 ...(base.landing ? { landing: base.landing, ambiguous: Boolean(base.ambiguous) } : {}),
                 ...(base.unshoppable ? { unshoppable: true } : {}),
                 ...(base.crafts ? { baseCrafts: base.crafts } : {}),
-                inputsBought,
-                ...(craftedInputs.length ? { craftedInputs } : {}),
+                inputCosts,
+                ...(Object.keys(inputCrafts).length ? { inputCrafts } : {}),
                 eligibility: base.eligibility || available,
-                // An input bill, not a cart: expected counts may be fractional and an
-                // intermediate may be crafted. Consumers must not turn it into a buy bill.
+                // What the plan buys. Expected counts, so they may be fractional
                 materialBill: [...bill, ...base.bill],
             },
             context

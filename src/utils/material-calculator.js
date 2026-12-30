@@ -302,6 +302,8 @@ function addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, 
  *   Its source level is counted separately from the final recipe level; enhancement inputs are added.
  *   With `baseCrafts` (item to the action that makes it) the base is crafted, not bought: the lines hold what its
  *   plan buys for every base not in the bag, and the base's own line is `crafted`, never a purchase.
+ *   `inputCrafts` is the same for the recipe's other materials, whatever the base; a recipe without one has it on a
+ *   descriptor of kind `none`.
  * @param {Map<string, number>|null} [options.claimed] - Units other lists opened beside this one take first, by
  *   `itemHrid`, or `itemHrid@level` above +0
  * @param {number|null} [options.upgradeItemLevel=0] - Enhancement level of the stack the panel's
@@ -470,19 +472,18 @@ function plannedCraft(crafts, itemHrid) {
 }
 
 /**
- * What it takes to have `count` of an item its plan crafts, down to what the plan buys.
+ * What it takes to have some items their plan crafts, down to what the plan buys.
  *
  * Stock of anything crafted on the way is used before more is made, so a craft already done is never shopped for
  * again. Every material is answered, at 0 when nothing more is needed: an open tab is redrawn only from its line.
  * @param {Object<string, string>} crafts - Item to the action that makes it
- * @param {string} rootHrid - The item wanted
- * @param {number} count - Units wanted
+ * @param {Array<[string, number]>} roots - The items wanted and the units of each, in the order they are made
  * @param {(itemHrid: string) => number} stockOf - Held units of a crafted item the plan may use
  * @returns {{bought: Map<string, number>, used: Map<string, Object<string, number>>, drawn: Map<string, number>,
  *   steps: Array<{itemHrid: string, count: number}>}} Units to buy, units each craft uses of an item, held units of
  *   crafted items used, and the crafts to do in order
  */
-function expandCrafts(crafts, rootHrid, count, stockOf) {
+function expandCrafts(crafts, roots, stockOf) {
     const mode = getArtisanMaterialMode();
     const bought = new Map();
     const used = new Map();
@@ -522,7 +523,7 @@ function expandCrafts(crafts, rootHrid, count, stockOf) {
         if (craft.action.upgradeItemHrid) input(craft.action.upgradeItemHrid, actions);
         if (actions > 0) add(steps, itemHrid, actions * craft.perCraft);
     };
-    need(rootHrid, count, []);
+    for (const [rootHrid, count] of roots) need(rootHrid, count, []);
     return { bought, used, drawn, steps: [...steps].map(([itemHrid, units]) => ({ itemHrid, count: units })) };
 }
 
@@ -614,6 +615,9 @@ function countMaterials(
         !ownedBase && plannedCraft(acquisition?.baseCrafts, actionDetails.upgradeItemHrid)
             ? acquisition.baseCrafts
             : null;
+    const inputCrafts = upgradeBaseAcquisition?.inputCrafts || null;
+    // The recipe's other materials are named by one plan, so an item is made one way for all of them
+    const crafts = baseCrafts || inputCrafts ? { ...inputCrafts, ...baseCrafts } : null;
     if (acquisition) upgradeItemLevel = acquisition.startLevel;
     const artisanMode = getArtisanMaterialMode();
 
@@ -631,16 +635,25 @@ function countMaterials(
     // A base that keeps its level is usable one past it too, where Blessed Tea can land it
     const topLevel = enhancesBase ? acquisition.targetLevel + 1 : 0;
     if (enhancesBase && accountForQueue) takeOutOwnEnhancing(queuedMaterialsMap, acquisition, numActions);
-    if (baseCrafts && accountForQueue) {
-        const own = new Map(ownCrafts || expandCrafts(baseCrafts, acquisition.itemHrid, numActions, () => 0).used);
-        for (let level = 0; level <= topLevel; level++) {
+    // What the plan crafts for this craft: the recipe's inputs first, then its base
+    const roots = [];
+    for (const input of actionDetails.inputItems || []) {
+        if (!plannedCraft(inputCrafts, input.itemHrid)) continue;
+        const each = input.count || input.amount || 1;
+        roots.push([input.itemHrid, calculateTotalRequired(each, artisanBonus, numActions, artisanMode)]);
+    }
+    const inputRoots = new Map(roots);
+    if (baseCrafts) roots.push([acquisition.itemHrid, numActions]);
+    if (crafts && accountForQueue) {
+        const own = new Map(ownCrafts || expandCrafts(crafts, roots, () => 0).used);
+        for (let level = 0; baseCrafts && level <= topLevel; level++) {
             const key = level > 0 ? `${acquisition.itemHrid}@${level}` : acquisition.itemHrid;
             own.set(key, { [actionHrid]: numActions });
         }
         queuedMaterialsMap = withoutOwnCrafts(queuedMaterialsMap, own);
     }
     // A claim made for one of the list's own crafts is for the same work
-    const forAction = baseCrafts ? [actionHrid, ...new Set(Object.values(baseCrafts))] : actionHrid;
+    const forAction = crafts ? [actionHrid, ...new Set(Object.values(crafts))] : actionHrid;
 
     const materials = [];
     // Running per-item claim shared across both loops below. An item that is both
@@ -652,6 +665,8 @@ function countMaterials(
     // Process regular input items first
     if (actionDetails.inputItems && actionDetails.inputItems.length > 0) {
         for (const input of actionDetails.inputItems) {
+            // Counted below, down to what it is made from
+            if (inputRoots.has(input.itemHrid)) continue;
             const basePerAction = input.count || input.amount || 1;
 
             // Calculate total materials needed for requested actions
@@ -752,10 +767,10 @@ function countMaterials(
     }
 
     let crafting = null;
-    if (baseCrafts) {
+    if (roots.length) {
         // Last, so held copies go to the lines that buy the same item first and only what is left counts here.
         // Which copies were crafted is not known, and a guess changes the total while the list is being bought
-        const baseHrid = actionDetails.upgradeItemHrid;
+        const baseHrid = baseCrafts ? actionDetails.upgradeItemHrid : null;
         const stockLine = (itemHrid, level = 0) =>
             buildMaterialLine(itemHrid, 0, {
                 inventory,
@@ -769,13 +784,13 @@ function countMaterials(
         // A base being enhanced for this craft is still the base
         const stock = { have: 0, queued: 0, available: 0 };
         let heldLevel = 0;
-        for (let level = 0; level <= topLevel; level++) {
+        for (let level = 0; baseHrid && level <= topLevel; level++) {
             const line = stockLine(baseHrid, level);
             for (const key of Object.keys(stock)) stock[key] += line?.[key] || 0;
             if (line?.available > 0) heldLevel = level;
         }
         const spareOf = (itemHrid) => (itemHrid === baseHrid ? stock.available : stockLine(itemHrid)?.available || 0);
-        const plan = expandCrafts(baseCrafts, baseHrid, numActions, spareOf);
+        const plan = expandCrafts(crafts, roots, spareOf);
         const { bought, drawn, steps } = plan;
         if (accountForQueue) crafting = plan.used;
         for (const [itemHrid, required] of bought) addStage(itemHrid, required, 'baseRequired');
@@ -783,18 +798,20 @@ function countMaterials(
         for (const [itemHrid, units] of drawn) {
             const line = stockLine(itemHrid);
             const isBase = itemHrid === baseHrid;
-            if (!line || (!isBase && !(units > 0))) continue;
+            // What the craft itself takes; a part made on the way is only held or not
+            const wanted = (inputRoots.get(itemHrid) || 0) + (isBase ? numActions : 0);
+            if (!line || !(wanted > 0 || units > 0)) continue;
             materials.push({
                 ...line,
                 ...(isBase ? stock : {}),
-                required: isBase ? numActions : units,
-                missing: isBase ? numActions - units : 0,
+                required: Math.max(wanted, units),
+                missing: Math.max(0, wanted - units),
                 isTradeable: false,
                 isUpgradeItem: isBase,
                 crafted: true,
+                craftSteps: steps,
                 ...(isBase
                     ? {
-                          craftSteps: steps,
                           heldLevel,
                           requiresEnhancement: enhancesBase,
                           acquisition: {

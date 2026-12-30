@@ -83,6 +83,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getGuildBuildingLevel: () => 0,
         getBuffStateVersion: () => 0,
         getAchievementBuffFlatBoost: () => 0,
+        getPersonalBuffFlatBoost: () => 0,
+        getCommunityBuffLevel: () => 0,
         characterData: { characterAbilities: [] },
         on: (event, handler) => {
             (game.gameListeners[event] ||= []).push(handler);
@@ -97,7 +99,7 @@ const settingChangeCallbacks = vi.hoisted(() => ({}));
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: () => false,
+        getSetting: (key) => (key === 'actionPanel_craftingPlanGoldPerHour' ? game.goldRate || 0 : false),
         isFeatureEnabled: () => false,
         onSettingChange: (key, callback) => {
             (settingChangeCallbacks[key] ||= []).push(callback);
@@ -978,7 +980,6 @@ describe('the advisor ranks a supported row on the shared route', () => {
             'enhances your held base first',
         ],
         ['the craft may not start', () => (game.skills = []), 'not known to be startable'],
-        ['an input is crafted', () => (game.skills[1].level = 95), 'You would have to craft it by hand'],
         [
             'a held base at the level makes it ambiguous',
             () => {
@@ -1222,6 +1223,7 @@ describe('routes that start from another copy', () => {
         game.actions['/actions/refine'].retainAllEnhancement = false;
         game.inventory = [];
         game.locked = null;
+        game.goldRate = 0;
         Object.assign(game.details[TARGET], { itemLevel: 90, enhancementCosts: [{ itemHrid: SHARD, count: 1 }] });
         game.enhanceOpens = [];
         game.enhanceStep = 10 * M;
@@ -1344,11 +1346,8 @@ describe('routes that start from another copy', () => {
                 'is one of the materials too, as in the charm recipes',
                 () => game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 2 }),
                 180,
-                'buy',
-                200,
-                30,
-                // Those copies are priced crafted as well, which no button follows, whatever the base is
-                'craft one of its materials first',
+                'craft',
+                180,
             ],
         ])('one that %s', (_label, setup, fresh, route, counted, base = 30, reason = '') => {
             setup();
@@ -1479,21 +1478,69 @@ describe('routes that start from another copy', () => {
             const worth = Object.entries(bill).reduce((sum, [hrid, n]) => sum + n * game.prices[hrid + ':0'].ask, 0);
             expect(worth).toBe(watch().cost);
             if (list[INGOT]) expect(card().textContent).toMatch(/craft (it|a \+0) first/);
-            expect(card().querySelector('[data-crafted-inputs]')).toBeNull();
         });
 
-        test('an input priced as crafted is named by the button, since the list buys it ready-made', async () => {
-            resetEquipmentSavings();
-            watchTarget(TARGET, 0);
-            // The spear is an input too, at 60M to buy and 30M to craft
-            game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 2 });
-            expect(watch()).toMatchObject({ route: 'craft', cost: 110 * M });
-            const note = card().querySelector('[data-crafted-inputs]');
-            expect(note).not.toBeNull();
-            const [action, count, options] = await clickBill();
-            const bill = asked(calculateMaterialRequirements(action, count, false, options));
-            expect(bill).toEqual({ [SHARD]: 20, [BASE]: 2, [INGOT]: 10 });
-        });
+        // Each row: the player's gold rate in M an hour, a setup, what the craft's three spears come to in M, and how
+        // they are had. A spear takes an hour less the crafting level's efficiency, and crafting one saves 30M
+        const wearOld = () => {
+            const old = {
+                itemHrid: '/items/old_spear',
+                enhancementLevel: 0,
+                itemLocationHrid: '/item_locations/main_hand',
+            };
+            game.inventory.push(old);
+            game.details[old.itemHrid] = { ...game.details[TARGET], name: 'Old Spear' };
+            game.prices[old.itemHrid + ':0'] = { ask: 12 * M, bid: 10 * M };
+            game.equipment.set('/item_locations/main_hand', old);
+        };
+        const plans = [
+            ['no gold rate', 0, () => {}, 90, { [INGOT]: 30 }],
+            ['a worn piece sold towards it', 0, wearOld, 90, { [INGOT]: 30 }],
+            ['a craft that saves more than its time is worth, which is no coins', 20, () => {}, 90, { [INGOT]: 30 }],
+            ['a craft that saves less', 60, () => {}, 180, { [BASE]: 3 }],
+            ['a craft the player lacks the level for', 0, () => (game.skills[1].level = 40), 180, { [BASE]: 3 }],
+        ];
+        test.each(plans.flatMap(([label, ...row]) => [0, 7].map((level) => [`${label}, a +${level}`, level, ...row])))(
+            'the card and the list follow one plan, two spears an input and one the base: %s',
+            async (_label, level, rate, setup, spears, bought) => {
+                game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 2 });
+                game.actions['/actions/plain'].baseTimeCost = 3600e9;
+                game.goldRate = rate * M;
+                game.prices[TARGET + ':7'] = { ask: 500 * M, bid: 1 };
+                resetEquipmentSavings();
+                watchTarget(TARGET, level);
+                setup();
+                // To +7 the craft lands short, for 70M of enhancing after it
+                const sold = setup === wearOld ? watch().worn.bid : 0;
+                expect(sold > 0).toBe(setup === wearOld);
+                const cost = (20 + spears + (level ? 70 : 0)) * M - sold;
+                expect(watch()).toMatchObject({ route: 'craft', cost });
+                // The card's own lines come to its total: each ends in what it adds, or in no figure at all
+                const shown = [...card().querySelectorAll('div')]
+                    .filter((line) => line.children.length === 2 && line.children[1].tagName === 'SPAN')
+                    .map((line) => line.textContent);
+                const first = shown.findIndex((words) => words.startsWith('20 × '));
+                const lines = shown.slice(
+                    first,
+                    shown.findIndex((words) => words.startsWith('Difference:'))
+                );
+                const figures = lines.map((words) => words.match(/([\u2212]?)([\d,]{5,})$/)).filter(Boolean);
+                const sum = figures.reduce((n, [, sign, v]) => n + (sign ? -1 : 1) * Number(v.replaceAll(',', '')), 0);
+                expect(sum).toBe(cost);
+                const [action, count, options] = await clickBill();
+                const list = {};
+                const sent = JSON.parse(JSON.stringify(options));
+                for (const line of calculateMaterialRequirements(action, count, false, sent))
+                    if (!line.crafted) list[line.itemHrid] = (list[line.itemHrid] || 0) + line.missing;
+                expect(list).toEqual({ [SHARD]: 20, ...bought });
+                if (!level) return;
+                const { sharedRoute, net } = explainUpgradeCost({ ...candidate(), upgradeLevel: level }, data());
+                // This candidate replaces nothing, so the table sells nothing
+                expect(net).toBeCloseTo(cost + sold, 0);
+                const bill = Object.fromEntries(sharedRoute.shop.bill.map((line) => [line.itemHrid, line.count]));
+                expect(bill).toEqual(list);
+            }
+        );
     });
 
     test('Auto buys a lower copy and enhances it, says it is an average, and opens that level', () => {
@@ -1558,15 +1605,18 @@ describe('routes that start from another copy', () => {
         expect(rows(watch()).lower).toBeDefined();
     });
 
-    test('a craft whose material would be crafted too is named, not counted, as in the tables', () => {
+    test('a craft whose material is cheaper to craft too is counted, and its list buys what that takes', async () => {
         game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
         game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
         game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
-        expect(watch().route).toBe('buy');
-        expect(watch().passedOver).toMatchObject({ route: 'craft', level: 10 });
-        expect(card().querySelector('[data-passed-over]').textContent).toContain('Cheaper by hand: craft from a +10');
-        setRoutePin(TARGET, 7, 'craft');
-        expect(watch()).toMatchObject({ route: 'craft', pin: 'craft', passedOver: null });
+        expect(watch()).toMatchObject({ route: 'craft', cost: 104 * M, passedOver: null });
+        expect(tableRow('craft').real).toBeCloseTo(104 * M, 0);
+        const [action, count, options] = await clickBill();
+        const lines = calculateMaterialRequirements(action, count, false, options).filter((line) => !line.crafted);
+        expect(lines.map((line) => [line.itemHrid, line.enhancementLevel || 0, line.missing])).toEqual([
+            [BASE, 10, 1],
+            [RAW, 0, 40],
+        ]);
     });
 
     test('the chip steps through the new route and the setting prefers it', () => {

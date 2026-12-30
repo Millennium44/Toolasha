@@ -1474,6 +1474,59 @@ describe('a base the plan crafts', () => {
         for (const line of lines.filter((row) => row.crafted)) expect(line.isTradeable).toBe(false);
     });
 
+    // The recipe's other materials, crafted where that is cheaper: with any base, or with none
+    const cheese = { '/items/cheese': '/actions/cheesesmithing/cheese' };
+    const only = (inputCrafts) => ({ kind: 'none', itemHrid: null, startLevel: 0, targetLevel: 0, inputCrafts });
+    test.each([
+        ['a recipe with no base', BASE_ACTION, only(cheese), 1, () => {}, { milk: 36 }],
+        ['some of them held', BASE_ACTION, only(cheese), 2, () => hold('cheese', 10), { milk: 52 }],
+        ['all of them held', BASE_ACTION, only(cheese), 1, () => hold('cheese', 18), { milk: 0 }],
+        [
+            'a craft of them queued',
+            BASE_ACTION,
+            only(cheese),
+            1,
+            () => hold('milk', 36) && queue(cheese['/items/cheese'], 18),
+            { milk: 0 },
+        ],
+        [
+            'a base to buy',
+            AZURE,
+            { ...sword(null), itemHrid: '/items/verdant_sword', inputCrafts: cheese },
+            1,
+            () => {},
+            { azure_cheese: 36, milk: 4, verdant_sword: 1 },
+        ],
+        [
+            'a base crafted from them too',
+            AZURE,
+            { ...azure, baseCrafts: { ...twoTiers, ...cheese }, inputCrafts: cheese },
+            1,
+            () => hold('cheese', 5),
+            { azure_cheese: 36, verdant_cheese: 27, milk: 30 },
+        ],
+        [
+            'a charm made from the charm it upgrades',
+            CHARM,
+            { ...charm, inputCrafts: charm.baseCrafts },
+            1,
+            () => hold('basic_attack_charm', 2),
+            { lumber: 70 },
+        ],
+        [
+            'that charm, its base held',
+            CHARM,
+            { ...charm, kind: 'owned', baseCrafts: undefined, inputCrafts: charm.baseCrafts },
+            1,
+            () => hold('basic_attack_charm', 1),
+            { lumber: 80, basic_attack_charm: 0 },
+        ],
+    ])('materials to craft: %s', (_label, action, upgradeBaseAcquisition, count, setup, expected) => {
+        setup();
+        const lines = calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition });
+        expect(toBuy(lines)).toEqual(expected);
+    });
+
     test('bought in any portions and any order, the list ends on what it asked at the start', () => {
         // The game's own recipes: what a target buys is also crafted, or used by a craft, for its base
         recipe('cheesesmithing', 'eternal_cheese', { eternal_milk: 2 });
@@ -1486,6 +1539,11 @@ describe('a base the plan crafts', () => {
         recipe('crafting', 'advanced_crafting_charm', { basic_crafting_charm: 8 }, 'basic_crafting_charm');
         recipe('crafting', 'expert_crafting_charm', { advanced_crafting_charm: 6 }, 'advanced_crafting_charm');
         recipe('crafting', 'master_crafting_charm', { expert_crafting_charm: 4 }, 'expert_crafting_charm');
+        const shield = { griffin_talon: 20, griffin_leather: 10, holy_bulwark: 60, amber: 100 };
+        recipe('cheesesmithing', 'griffin_bulwark', shield, 'spiked_bulwark');
+        recipe('cheesesmithing', 'holy_bulwark', { holy_cheese: 216 }, 'rainbow_bulwark');
+        recipe('cheesesmithing', 'rainbow_bulwark', { rainbow_cheese: 156 }, 'crimson_bulwark');
+        recipe('cheesesmithing', 'holy_cheese', { holy_milk: 2 });
         for (const { inputItems, upgradeItemHrid } of Object.values(state.gameData.actionDetailMap))
             for (const hrid of [...inputItems.map((input) => input.itemHrid), upgradeItemHrid].filter(Boolean))
                 state.gameData.itemDetailMap[hrid] ??= { name: hrid, isTradable: true };
@@ -1501,6 +1559,8 @@ describe('a base the plan crafts', () => {
             ['dragon_leather'],
             ['ethereal_fabric'],
         ];
+        const cloths = Object.fromEntries(Object.entries(base('tailoring', ...beltBase).baseCrafts).slice(1));
+        const shields = base('cheesesmithing', ['holy_bulwark'], ['rainbow_bulwark'], ['holy_cheese']).baseCrafts;
         const cases = [
             ['/actions/tailoring/orions_belt', base('tailoring', ...beltBase)],
             ['/actions/crafting/expert_crafting_charm', base('crafting', ['advanced_crafting_charm'])],
@@ -1509,6 +1569,12 @@ describe('a base the plan crafts', () => {
                 base('crafting', ['expert_crafting_charm'], ['advanced_crafting_charm']),
             ],
             [SWORD, sword()],
+            // Crafted other materials: the belt's cloths, for itself and its base, and a chain of sixty shields
+            ['/actions/tailoring/orions_belt', { ...base('tailoring', ...beltBase), inputCrafts: cloths }],
+            [
+                '/actions/cheesesmithing/griffin_bulwark',
+                { ...sword(null), itemHrid: '/items/spiked_bulwark', inputCrafts: shields },
+            ],
         ];
         for (const [action, upgradeBaseAcquisition] of cases) {
             for (const count of [1, 3]) {

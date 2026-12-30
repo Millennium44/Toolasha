@@ -48,6 +48,8 @@ export const CHECKPOINT_RUN_SETTINGS = [
     'upgradeAdvisor_compareRoutes',
     'equipmentWatch_routePreference',
     'profitCalc_pricingMode',
+    // Decides which materials a craft route crafts instead of buying
+    'actionPanel_craftingPlanGoldPerHour',
 ];
 
 /** What each fingerprint part means to a player, for the "can't resume" line */

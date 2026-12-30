@@ -703,6 +703,13 @@ describe('planning flags', () => {
 
         expect(plan.craftCost).toBeCloseTo(40, 10);
         expect(plan.strategy).toBe('craft'); // still under the 50 listing
+        // Time decides, and is not among the coins, from the memo either
+        expect([plan.totalCoins, plan.totalCost]).toEqual([30, 40]);
+        const memo = new Map();
+        for (let read = 0; read < 2; read++) {
+            const three = computeBestCraftingPlan(LEATHER, 3, 'ask', new Set(), memo, 0, 15, false, false, 7200);
+            expect([three.totalCoins, three.totalCost]).toEqual([90, 120]);
+        }
     });
 
     test('enough time cost flips a craft into a buy', () => {

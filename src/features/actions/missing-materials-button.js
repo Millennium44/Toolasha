@@ -1626,12 +1626,12 @@ async function claimOpenBill(materials) {
             count: material.required + (material.openFilled || 0),
             enhancementLevel: material.enhancementLevel || 0,
         })),
-        // The craft the bill is for, and those of a base made for it: their own plans must not read this as
+        // The craft the bill is for, and those made first for it: their own plans must not read this as
         // another plan's claim
         {
             label: 'Missing materials panel',
             actions: storedActionHrid
-                ? [storedActionHrid, ...new Set(Object.values(storedUpgradeBaseAcquisition?.baseCrafts || {}))]
+                ? [storedActionHrid, ...new Set(Object.values(plannedCraftsOf(storedUpgradeBaseAcquisition) || {}))]
                 : [],
         }
     );
@@ -2647,26 +2647,38 @@ async function openWhereBought(materials, strategyInfo = null) {
     return createMissingMaterialTabs(materials, strategyInfo);
 }
 
+/** Crafts named at once in the words above a bill; the rest follow as these are done, and are in its hover text */
+const CRAFTS_NAMED = 3;
+
+/** The words above a bill: a tab row keeps its text on one line, so these say to wrap, inside a phone's screen */
+const PREPARATION_STYLE =
+    'padding: 6px 12px; color: #ffc75f; font-size: 12px; box-sizing: border-box; min-width: 0; ' +
+    'max-width: min(420px, 100%, calc(100vw - 48px)); white-space: normal; overflow-wrap: anywhere;';
+
 /**
- * What is left to do, in order, on a base the list buys the materials of.
- * @param {Object} acquisition - The open bill's base, with `baseCrafts`
+ * Every craft an open bill's plan makes itself, each item to its action.
+ * @param {Object|null} acquisition - The open bill's descriptor
+ * @returns {Object<string, string>|null} Null when the list buys everything as it stands
+ */
+function plannedCraftsOf(acquisition) {
+    if (!acquisition?.baseCrafts && !acquisition?.inputCrafts) return null;
+    return { ...acquisition.inputCrafts, ...acquisition.baseCrafts };
+}
+
+/**
+ * What is left to craft before the bill's own craft, in order.
  * @param {Array<Object>} materials - The bill's lines
+ * @param {number} [limit] - Most crafts to name
  * @returns {string}
  */
-function craftedBaseText(acquisition, materials) {
+function craftFirstText(materials, limit = Infinity) {
     const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
-    const base = nameOf(acquisition.itemHrid);
-    const line = craftedBaseLine(materials);
-    const steps = line?.craftSteps || [];
-    const enhance =
-        acquisition.targetLevel > (line?.heldLevel || 0)
-            ? `Enhance the ${base} to +${acquisition.targetLevel}, then `
-            : 'Then ';
-    const after = acquisition.enhanceTo > 0 ? ` and enhance it to +${acquisition.enhanceTo}` : '';
-    const rest = `${enhance}craft ${dataManager.getActionDetails(storedActionHrid)?.name || 'the upgrade'}${after}. `;
-    if (!steps.length) return `Your ${base} is ready to use. ${rest}`;
-    const made = steps.map((step) => `${formatWithSeparator(step.count)} × ${nameOf(step.itemHrid)}`).join(', then ');
-    return `Craft first: ${made}. The materials for that are on this list. ${rest}`;
+    const steps = materials.find((line) => line.craftSteps)?.craftSteps || [];
+    if (!steps.length) return 'Everything to craft first is made. ';
+    const named = steps.slice(0, limit).map((step) => `${formatWithSeparator(step.count)} × ${nameOf(step.itemHrid)}`);
+    const rest = steps.length - named.length;
+    const more = rest > 0 ? `, and ${rest} more` : '';
+    return `Craft first: ${named.join(', then ')}${more}. `;
 }
 
 /**
@@ -2690,7 +2702,7 @@ function createBasePreparationIndicator(materials) {
         indicator.dataset.mwiCustomTab = 'true';
         indicator.dataset.mwiTabOwner = TAB_OWNER;
         indicator.dataset.ownedInputs = 'true';
-        indicator.style.cssText = 'padding: 6px 12px; color: #ffc75f; font-size: 12px; max-width: 420px;';
+        indicator.style.cssText = PREPARATION_STYLE;
         indicator.textContent =
             'Use owned: ' +
             storedMaterialList.ownedInputs
@@ -2704,13 +2716,15 @@ function createBasePreparationIndicator(materials) {
     }
     if (!acquisition) return null;
     const enhancing = acquisition.kind.endsWith('-enhance');
-    if (!enhancing && !acquisition.baseCrafts && !acquisition.kind.startsWith('owned')) return null;
+    const crafts = plannedCraftsOf(acquisition);
+    if (!enhancing && !crafts && !acquisition.kind.startsWith('owned')) return null;
     const indicator = document.createElement('div');
     indicator.dataset.mwiCustomTab = 'true';
     indicator.dataset.mwiTabOwner = TAB_OWNER;
     indicator.dataset.basePreparation = 'true';
-    indicator.style.cssText = 'padding: 6px 12px; color: #ffc75f; font-size: 12px; max-width: 420px;';
+    indicator.style.cssText = PREPARATION_STYLE;
     indicator.textContent = basePreparationText(acquisition, materials);
+    if (crafts) indicator.title = craftFirstText(materials);
     return indicator;
 }
 
@@ -2722,14 +2736,23 @@ function createBasePreparationIndicator(materials) {
  */
 function basePreparationText(acquisition, materials) {
     const enhancing = acquisition.kind.endsWith('-enhance');
-    const name = dataManager.getItemDetails(acquisition.itemHrid)?.name || acquisition.itemHrid.split('/').pop();
-    const source = acquisition.kind.startsWith('owned') ? 'Use owned' : 'Buy';
-    let words = acquisition.baseCrafts
-        ? craftedBaseText(acquisition, materials)
-        : enhancing
-          ? `${source} ${name} +${acquisition.startLevel}; enhance to +${acquisition.targetLevel} before crafting. `
-          : `Use owned ${name} +${acquisition.startLevel} for this craft. `;
-    if (acquisition.kind.startsWith('owned')) words += 'Unequip first if worn. ';
+    const name = acquisition.itemHrid
+        ? dataManager.getItemDetails(acquisition.itemHrid)?.name || acquisition.itemHrid.split('/').pop()
+        : '';
+    const owned = acquisition.kind.startsWith('owned');
+    const crafts = plannedCraftsOf(acquisition);
+    let words = crafts ? craftFirstText(materials, CRAFTS_NAMED) : '';
+    if (acquisition.baseCrafts) {
+        if (acquisition.targetLevel > (craftedBaseLine(materials)?.heldLevel || 0))
+            words += `Enhance the ${name} to +${acquisition.targetLevel}. `;
+    } else if (enhancing) {
+        words += `${owned ? 'Use owned' : 'Buy'} ${name} +${acquisition.startLevel}; enhance to +${acquisition.targetLevel} before crafting. `;
+    } else if (owned) words += `Use owned ${name} +${acquisition.startLevel} for this craft. `;
+    if (owned) words += 'Unequip first if worn. ';
+    if (crafts) {
+        const finish = acquisition.enhanceTo > 0 ? ` and enhance it to +${acquisition.enhanceTo}` : '';
+        words += `Then craft ${dataManager.getActionDetails(storedActionHrid)?.name || 'the upgrade'}${finish}. `;
+    }
     if (enhancing) {
         const protection =
             dataManager.getItemDetails(acquisition.protectionItemHrid)?.name || acquisition.protectionItemHrid;
@@ -2878,7 +2901,7 @@ function nextBaseStep(materials) {
         return { label: `${name} (\u00d7${formatWithSeparator(actions)})`, actionHrid, actions, enhance: null };
     };
     const [step] = line.craftSteps || [];
-    if (step) return craft(acquisition.baseCrafts[step.itemHrid], step.itemHrid, step.count);
+    if (step) return craft(plannedCraftsOf(acquisition)[step.itemHrid], step.itemHrid, step.count);
     const startLevel = line.heldLevel || 0;
     if (startLevel >= acquisition.targetLevel) return craft(storedActionHrid, null, storedNumActions);
     return {
@@ -3266,9 +3289,10 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
 
         if (material) {
             updateTabBadge(tab, billTabMaterial(material));
-        } else if (tab.dataset.basePreparation && storedUpgradeBaseAcquisition?.baseCrafts) {
+        } else if (tab.dataset.basePreparation && plannedCraftsOf(storedUpgradeBaseAcquisition)) {
             // What is left to craft moves with the bag too
             tab.textContent = basePreparationText(storedUpgradeBaseAcquisition, updatedMaterials);
+            tab.title = craftFirstText(updatedMaterials);
         }
         const returnLabel = tab.querySelector?.('[data-mwi-return-label]');
         const baseStep = returnLabel && nextBaseStep(updatedMaterials);

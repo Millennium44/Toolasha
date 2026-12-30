@@ -13,6 +13,8 @@ import {
     plannedCrafts,
     plannedPurchases,
     selectAcquisitionRoute,
+    planCoins,
+    withInputCrafts,
 } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
@@ -5284,10 +5286,6 @@ function passedOverReason(route) {
     return route.baseAcquisition === 'owned' ? OTHER_COPY_REASON : HELD_COPY_REASON;
 }
 
-/** Why a craft counted with one of its materials crafted too is not used: the row can only shop for a craft bought whole */
-const CRAFTED_INPUT_REASON =
-    'You would have to craft it by hand, and craft one of its materials first; the Market button cannot do that.';
-
 /** Within this many coins a shared quote and the advisor's own are the same figure */
 const SHARED_ROUTE_TOLERANCE = 0.5;
 
@@ -5625,7 +5623,8 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
         // The base is crafted too, so nothing sells or holds it
         crafted: route.baseAcquisition === 'craft',
         baseCrafts: route.baseCrafts || null,
-        craftedInputs: route.craftedInputs || [],
+        inputCosts: route.inputCosts,
+        inputCrafts: route.inputCrafts || null,
         copy: spent(route),
         eligibility: route.eligibility,
     });
@@ -5813,6 +5812,8 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         Number.isFinite(node.totalCost) &&
         !(node.strategy === 'buy' && node.itemHrid !== '/items/coin' && !(node.buyPrice > 0)) &&
         (node.children || []).every(complete);
+    // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
+    const goldRate = Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0);
     const material = (hrid, count, { craftIt = false } = {}) => {
         if (planner) {
             const plan = planner(
@@ -5825,7 +5826,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                 undefined,
                 false,
                 craftIt,
-                0,
+                goldRate,
                 false,
                 false,
                 undefined,
@@ -5851,7 +5852,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
             };
             if (!complete(plan)) missingLeaves(plan);
             return {
-                cost: complete(plan) ? plan.totalCost : null,
+                cost: complete(plan) ? planCoins(plan) : null,
                 eligibility: combineCraftEligibility(checks),
                 // Bought as it stands, not crafted from its own inputs: only then does buying it match the cost
                 bought: plan?.strategy === 'buy',
@@ -5867,10 +5868,10 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         buy,
         listed,
         material,
-        // Crafted even where buying it is cheaper: that purchase is weighed on its own. The planner buys what the
-        // player cannot make, and without it there is no recipe to price: no fresh base then
+        // Crafted by the same rule as any material. Where nothing can be bought it is crafted whatever it costs. The
+        // planner buys what the player cannot make, and without it there is no recipe to price: no fresh base then
         freshBase: (hrid) => {
-            const made = planner ? material(hrid, 1, { craftIt: true }) : null;
+            const made = planner ? material(hrid, 1, { craftIt: isIronCowCharacter() }) : null;
             return made && !made.bought ? made : null;
         },
         combineEligibility: combineCraftEligibility,
@@ -5931,8 +5932,8 @@ function mergedBill(lines) {
  * What the row's shopping actions would do on each shared route, and why a route cannot be shopped.
  *
  * Buy opens the target's own listing, which is what an ordinary row's Market button already does. Craft
- * opens the craft's missing materials, which only matches the cost when the recipe is known to start,
- * every input is bought as it stands (no intermediate crafted), and the base is either none or bought at
+ * opens the craft's missing materials, which only matches the cost when the recipe is known to start (an input the
+ * plan crafts is counted down to what it is made from), and the base is either none or bought at
  * its level with no usable copy of that level held (the missing-materials count would take a held copy as
  * the base the cost bought), or crafted for an enhanced target with no +0 held (the count buys what its plan
  * does), or a held bag copy already at the recipe's level (the count takes it as the base,
@@ -5982,8 +5983,26 @@ function sharedRouteShopping(compared, context) {
             else if (ownedCopy.level > needsLevel)
                 ownedReason = 'It spends a held base above the level the recipe asks for.';
         }
+        let base = null;
+        if (ownedCopy)
+            base = {
+                kind: 'owned',
+                itemHrid: recipe.upgradeItemHrid,
+                startLevel: needsLevel,
+                targetLevel: needsLevel,
+                sourceLocation: ownedCopy.location || '/item_locations/inventory',
+            };
+        else if (craft.baseAcquisition === 'buy' || madeFresh)
+            base = {
+                kind: craft.baseAcquisition,
+                itemHrid: recipe.upgradeItemHrid,
+                startLevel: craft.upgradeBaseLevel || 0,
+                targetLevel: craft.upgradeBaseLevel || 0,
+                ...(madeFresh ? { baseCrafts: craft.baseCrafts } : {}),
+                ...((madeFresh || craft.inputCrafts) && craft.landing?.finish > 0 ? { enhanceTo: target.level } : {}),
+            };
+        const shopped = withInputCrafts(base, craft.inputCrafts);
         if (craft.eligibility?.status !== 'available') followReason.craft = NOT_STARTABLE_REASON;
-        else if (!craft.inputsBought) followReason.craft = CRAFTED_INPUT_REASON;
         else if (craft.baseAcquisition === 'craft' && !madeFresh) followReason.craft = FRESH_BASE_REASON;
         else if (ownedReason) followReason.craft = ownedReason;
         else if (craft.baseAcquisition !== 'none' && craft.baseAcquisition !== 'buy' && !ownedCopy && !madeFresh)
@@ -5998,29 +6017,7 @@ function sharedRouteShopping(compared, context) {
                 // The route spends a held copy as its base: say so, and where it is held (a worn base the row
                 // replaces is not in the bag), so the count takes it as the base, and a copy gone since (sold,
                 // used, reserved) reads as the route being out of date instead of a base to buy
-                ...(ownedCopy
-                    ? {
-                          upgradeBaseAcquisition: {
-                              kind: 'owned',
-                              itemHrid: recipe.upgradeItemHrid,
-                              startLevel: needsLevel,
-                              targetLevel: needsLevel,
-                              sourceLocation: ownedCopy.location || '/item_locations/inventory',
-                          },
-                      }
-                    : {}),
-                ...(craft.baseAcquisition === 'buy' || madeFresh
-                    ? {
-                          upgradeBaseAcquisition: {
-                              kind: craft.baseAcquisition,
-                              itemHrid: recipe.upgradeItemHrid,
-                              startLevel: craft.upgradeBaseLevel || 0,
-                              targetLevel: craft.upgradeBaseLevel || 0,
-                              ...(madeFresh ? { baseCrafts: craft.baseCrafts } : {}),
-                              ...(madeFresh && craft.landing.finish > 0 ? { enhanceTo: target.level } : {}),
-                          },
-                      }
-                    : {}),
+                ...(shopped ? { upgradeBaseAcquisition: shopped } : {}),
                 // Whole units to buy for one target, for a list that cannot ask the action panel
                 bill: mergedBill(craft.materialBill).map((line) => ({
                     itemHrid: line.itemHrid,

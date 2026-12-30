@@ -859,14 +859,17 @@ function formatElapsed(seconds) {
 }
 
 /**
- * What the picks whose lower-tier item is crafted too still need. A plan may be opened again after that craft was
+ * What the picks with something to craft first still need. A plan may be opened again after that craft was
  * done: the materials that went into it are not bought a second time. Each held copy counts for one pick only, and
  * first for the copies the trip buys for the targets' own recipes.
  * @param {Array<Object>} buys - Every pick's `upgradeRowPurchase`, in plan order
  * @returns {Map<Object, Array<Object>>} Such a pick's purchase to its lines to buy
  */
 function craftedBaseLines(buys) {
-    const crafted = buys.filter((buy) => buy.routeMaterials && buy.routeCraft?.upgradeBaseAcquisition?.baseCrafts);
+    const crafted = buys.filter((buy) => {
+        const plan = buy.routeMaterials && buy.routeCraft?.upgradeBaseAcquisition;
+        return plan?.baseCrafts || plan?.inputCrafts;
+    });
     const count = (buy, claimed = null) =>
         calculateMaterialRequirements(buy.routeCraft.actionHrid, 1, false, {
             upgradeBaseAcquisition: buy.routeCraft.upgradeBaseAcquisition,

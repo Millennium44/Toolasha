@@ -128,6 +128,26 @@ export function plannedCrafts(plan) {
 }
 
 /**
+ * The coins a priced plan spends. The time it charges decides what it crafts, and is not money to find.
+ * @param {Object|null} plan - A node from the crafting planner
+ * @returns {number|undefined}
+ */
+export function planCoins(plan) {
+    return plan?.totalCoins ?? plan?.totalCost;
+}
+
+/**
+ * A craft's base descriptor with the crafts its plan makes for the recipe's other materials, for a list to follow.
+ * @param {Object|null|undefined} acquisition - How the base is had; none for a recipe without one
+ * @param {Object<string, string>|null|undefined} inputCrafts - Each such item to the action that makes it
+ * @returns {Object|null|undefined} The descriptor as it was when nothing else is crafted
+ */
+export function withInputCrafts(acquisition, inputCrafts) {
+    if (!inputCrafts || !Object.keys(inputCrafts).length) return acquisition;
+    return { ...(acquisition || { kind: 'none', itemHrid: null, startLevel: 0, targetLevel: 0 }), inputCrafts };
+}
+
+/**
  * What a priced crafting plan buys, coins aside: one line per item.
  * @param {Object|null} plan - A node from the crafting planner
  * @returns {Array<{itemHrid: string, enhancementLevel: number, count: number}>}

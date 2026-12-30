@@ -1085,7 +1085,11 @@ describe('the marketplace clear-all control', () => {
         expect(game.handleGoToAction).not.toHaveBeenCalled();
         missingMaterials.cleanup();
     });
-    test('a base to craft is named, never sold, and its materials stop being asked for once it is made', async () => {
+    test.each([
+        ['base', { kind: 'buy', itemHrid: '/items/sword', baseCrafts: { '/items/sword': '/actions/sword' } }],
+        // A recipe with no base has only this on its descriptor
+        ['material', { kind: 'none', itemHrid: null, inputCrafts: { '/items/sword': '/actions/sword' } }],
+    ])('a %s to craft is named, never sold, and stops being asked for once made', async (_label, plan) => {
         vi.useFakeTimers();
         try {
             const { container } = buildMarketplaceDom();
@@ -1109,20 +1113,14 @@ describe('the marketplace clear-all control', () => {
                     required: 1,
                     missing: made ? 0 : 1,
                     isTradeable: false,
-                    isUpgradeItem: true,
+                    isUpgradeItem: plan.kind === 'buy',
                     crafted: true,
                     craftSteps: made ? [] : [{ itemHrid: '/items/sword', count: 1 }],
                 },
             ];
             state.actionMaterials = bill(false);
             const opening = openMissingMaterials('/actions/refine', 1, {
-                upgradeBaseAcquisition: {
-                    kind: 'buy',
-                    itemHrid: '/items/sword',
-                    startLevel: 0,
-                    targetLevel: 0,
-                    baseCrafts: { '/items/sword': '/actions/sword' },
-                },
+                upgradeBaseAcquisition: { startLevel: 0, targetLevel: 0, ...plan },
             });
             await vi.advanceTimersByTimeAsync(500);
             await opening;

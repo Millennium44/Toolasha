@@ -165,6 +165,17 @@ function gourmetFields(gourmetBonus, gourmetCounted) {
 }
 
 /**
+ * What a node costs in coins alone, when its costs also charge the player's time. Left off a plan that charges none.
+ * @param {number} timeCostPerHour
+ * @param {number} unitCoins - Coins for one
+ * @param {number} quantity
+ * @returns {{unitCoins?: number, totalCoins?: number}}
+ */
+function coinFields(timeCostPerHour, unitCoins, quantity) {
+    return timeCostPerHour > 0 ? { unitCoins, totalCoins: unitCoins * quantity } : {};
+}
+
+/**
  * Units of one recipe input a memoised craft node of `quantity` needs.
  *
  * The template's `qtyPerUnit` is the average reduced count, which is what the cost
@@ -217,6 +228,9 @@ function memoChildQuantity(template, quantity, outputCount) {
  * Costs are averages: Gourmet's free copies lower `craftCost`, `unitCost` and `totalCost` (`totalCost` is the average
  * cost of `quantity` items). Quantities (`quantity`, `actionsNeeded`, every child's) are what is needed when no free
  * copy comes, so buying the plan's list never leaves the player short.
+ *
+ * With `timeCostPerHour` every cost includes the time of the crafts under it, since that is what decides between
+ * buying and crafting. `unitCoins` and `totalCoins` are then the same plan's coins without it.
  *
  * @param {string} itemHrid - Target item
  * @param {number} quantity - How many needed
@@ -339,6 +353,7 @@ export function computeBestCraftingPlan(
             strategy: cachedUnitCost.strategy,
             unitCost: cachedUnitCost.unitCost,
             totalCost: cachedUnitCost.unitCost * quantity,
+            ...coinFields(timeCostPerHour, cachedUnitCost.unitCoins ?? cachedUnitCost.unitCost, quantity),
             buyPrice,
             craftCost: cachedUnitCost.craftCost,
             ...(cachedUnitCost.unpriced ? { unpriced: cachedUnitCost.unpriced } : {}),
@@ -462,6 +477,7 @@ export function computeBestCraftingPlan(
     const actionsForOne = 1 / outputCount; // actions per 1 output item
 
     let craftCostPerUnit = 0;
+    let craftCoinsPerUnit = 0;
     const gourmetBonus = getGourmetBonus(action.type);
     let gourmetCounted = gourmetBonus > 0;
     const unpricedMaterials = new Set();
@@ -502,6 +518,7 @@ export function computeBestCraftingPlan(
             );
 
             craftCostPerUnit += childPlan.unitCost * qtyPerUnit;
+            craftCoinsPerUnit += (childPlan.unitCoins ?? childPlan.unitCost) * qtyPerUnit;
             for (const name of unpricedNames(childPlan)) unpricedMaterials.add(name);
             if (childPlan.strategy === 'craft' && childPlan.gourmetCounted) gourmetCounted = true;
             childrenTemplate.push({
@@ -537,6 +554,7 @@ export function computeBestCraftingPlan(
         );
 
         craftCostPerUnit += upgradePlan.unitCost * qtyPerUnit;
+        craftCoinsPerUnit += (upgradePlan.unitCoins ?? upgradePlan.unitCost) * qtyPerUnit;
         for (const name of unpricedNames(upgradePlan)) unpricedMaterials.add(name);
         if (upgradePlan.strategy === 'craft' && upgradePlan.gourmetCounted) gourmetCounted = true;
         childrenTemplate.push({ itemHrid: action.upgradeItemHrid, qtyPerUnit });
@@ -555,15 +573,19 @@ export function computeBestCraftingPlan(
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
             });
-            const effMultiplier = calculateEfficiencyMultiplier(stats.totalEfficiency);
-            const timePerUnit = (stats.actionTime / effMultiplier) * actionsForOne;
-            craftCostPerUnit += timePerUnit * (timeCostPerHour / 3600);
+            // Null when the stats could not be read: then the craft is judged on its coins
+            if (stats) {
+                const effMultiplier = calculateEfficiencyMultiplier(stats.totalEfficiency);
+                const timePerUnit = (stats.actionTime / effMultiplier) * actionsForOne;
+                craftCostPerUnit += timePerUnit * (timeCostPerHour / 3600);
+            }
         }
     }
 
     // Gourmet's free copies come out of the same materials and time, so they share the cost (the profit calculator's
     // rule). Only the cost: childrenTemplate and every quantity below stay sized for a craft without a free copy.
     craftCostPerUnit /= 1 + gourmetBonus;
+    craftCoinsPerUnit /= 1 + gourmetBonus;
 
     // Buy vs craft decision
     // When buyRawOnly is true, always craft (we only reach here if a recipe exists)
@@ -596,6 +618,7 @@ export function computeBestCraftingPlan(
     memo.set(memoKey, {
         strategy: normalShouldBuy ? 'buy' : 'craft',
         unitCost: normalShouldBuy ? (buyPrice ?? Infinity) : craftCostPerUnit,
+        unitCoins: normalShouldBuy ? (buyPrice ?? Infinity) : craftCoinsPerUnit,
         craftCost: craftCostPerUnit,
         ...unpriced,
         actionHrid: normalShouldBuy ? null : actionHrid,
@@ -675,6 +698,7 @@ export function computeBestCraftingPlan(
         strategy,
         unitCost,
         totalCost: unitCost * quantity,
+        ...coinFields(timeCostPerHour, shouldBuy ? unitCost : craftCoinsPerUnit, quantity),
         buyPrice,
         craftCost: craftCostPerUnit,
         ...unpriced,
