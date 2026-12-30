@@ -1284,20 +1284,33 @@ describe('routes that start from another copy', () => {
         });
         const ingots = (ask) => (game.prices[INGOT + ':0'] = { ask, bid: ask });
 
-        // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M
+        // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M. The last
+        // figure is what crafting the base comes to for one spear, 30M unless a row says otherwise
         test.each([
             ['is cheaper than the bought one', () => {}, 120, 'craft', 150],
             ['costs the same: the bought one stands', () => ingots(6 * M), null, 'craft', 150],
             ['is dearer', () => ingots(9 * M), null, 'craft', 150],
             ['has an input with no price', () => delete game.prices[INGOT + ':0'], null, 'craft', 150],
             ['needs a skill level the player lacks', () => (game.skills[1].level = 40), null, 'craft', 150],
-            ['has Artisan taken off its own materials', artisan, 115, 'craft', 148],
+            [
+                // The planner then answers with buying it, at an ask the book does not really hold
+                'cannot be crafted, with nobody selling one',
+                () => {
+                    game.skills[1].level = 40;
+                    game.prices[BASE + ':0'] = { ask: 60 * M, bid: 60 * M, askEstimated: true };
+                },
+                null,
+                'buy',
+                200,
+            ],
+            ['has Artisan taken off its own materials', artisan, 115, 'craft', 148, 27],
             [
                 'shares a craft that makes two',
                 () => (game.actions['/actions/refine'].outputItems[0].count = 2),
                 95,
                 'craft',
                 110,
+                15,
             ],
             [
                 'comes two to a craft',
@@ -1305,6 +1318,7 @@ describe('routes that start from another copy', () => {
                 105,
                 'craft',
                 150,
+                15,
             ],
             ['beats a held one that sells well', () => own(BASE, 0), 120, 'craft', 138],
             [
@@ -1321,7 +1335,7 @@ describe('routes that start from another copy', () => {
                 'buy',
                 200,
             ],
-        ])('one that %s', (_label, setup, fresh, route, counted) => {
+        ])('one that %s', (_label, setup, fresh, route, counted, base = 30) => {
             setup();
             const { freshCraft } = rows(watch());
             expect(watch().route).toBe(route);
@@ -1341,6 +1355,7 @@ describe('routes that start from another copy', () => {
             expect(freshCraft.real / M).toBeCloseTo(fresh, 6);
             // The card and the tables name one figure, and neither counts it
             expect(passed.real).toBeCloseTo(freshCraft.real, 0);
+            expect(passed.pieces.base / M).toBeCloseTo(base, 6);
             expect(passed.reason).toContain('builds a fresh base first');
             expect(watch().passedOver).toMatchObject({ route: 'craft', crafted: true, real: freshCraft.real });
             expect(card().querySelector('[data-passed-over]').textContent).toContain(
@@ -1370,7 +1385,11 @@ describe('routes that start from another copy', () => {
             expect(bought + watch().start.landing.finish).toBe(watch().cost);
         });
 
-        test('the only priced route: counted by hand, with no button that would buy the base', () => {
+        test.each([
+            ['known', () => {}, 'available'],
+            ['not known', () => delete game.actions['/actions/plain'].levelRequirement, 'unknown'],
+        ])('the only priced route, by hand with no button, its base level need %s', (_label, setup, availability) => {
+            setup();
             delete game.prices[BASE + ':0'];
             delete game.prices[TARGET + ':7'];
             expect(watch()).toMatchObject({ route: 'craft', cost: 120 * M, start: { crafted: true } });
@@ -1381,6 +1400,7 @@ describe('routes that start from another copy', () => {
             const shown = card();
             expect(shown.textContent).toContain('Craft both from +0, enhance');
             expect(shown.textContent).toContain('craft it first: 30,000,000');
+            expect(shown.querySelector('[data-craft-availability]').dataset.craftAvailability).toBe(availability);
             expect(shown.querySelector('[data-craft-base]').textContent).toContain('craft the Plain Spear +0 first');
             expect([...shown.querySelectorAll('button')].some((el) => el.textContent.includes('Missing Mats'))).toBe(
                 false
