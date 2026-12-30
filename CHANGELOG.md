@@ -38,6 +38,10 @@ A craft route that you then enhance now reads "Craft from +0, enhance". It also 
 
 The line with your own last prices could keep showing the item you looked at before. It now follows the item on screen, or goes away until that item's prices arrive.
 
+### Lab accuracy judges old fights by the odds you had then
+
+Room Logs' Sim accuracy no longer holds old attempts against today's gear, and says how many had no odds at the time. Each skill and monster is also split by how likely the clear was, and the sim is only called wrong when chance is an unlikely reason.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
