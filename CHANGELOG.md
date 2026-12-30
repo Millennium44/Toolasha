@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 In the guild shrine and consumables walks, typing an amount and pressing Enter in the game's buy form marked the step as bought with nothing bought. Now only the game's own button does.
 
+### Buy Now says the rest is canceled
+
+When the sell offers cannot cover a Buy Now order, the fill line now says the game cancels the units left over, instead of saying they stay up as a buy order with coins held.
+
 ### Enhancing History shows cost, profit and XP
 
 Each run and item now says what it cost, the profit if you sold the piece, and the XP it gave. New runs also save the item's market price at their start and end, and "Only runs with saved prices" shows profit at those prices instead of today's. Luck is colored on every run that can be judged, and a run time too long to be real shows a dash.

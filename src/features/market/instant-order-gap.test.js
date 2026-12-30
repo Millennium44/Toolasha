@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     settings: { market_instantOrderGap: true },
@@ -316,6 +316,36 @@ describe('walkAsks and fillText', () => {
         expect(walk.cost).toBe(220);
     });
 
+    const BOOK = [
+        { price: 99, quantity: 3 },
+        { price: 100, quantity: 5 },
+    ];
+    const DEAR = [BOOK[1]];
+    const SHORT = [BOOK[0]];
+    it.each([
+        [
+            'rest known',
+            BOOK,
+            'Fills 3 now for 297 (avg 99) \u00b7 2 not bought: the game cancels them',
+            '3 @ 99; total 297; 2 more not bought: the game cancels them',
+            'Fills 3 now for 297 (avg 99) \u00b7 2 stay as a buy order at 99 (198 held)',
+            '3 @ 99; total 297; 2 more wait as a buy order at 99',
+        ],
+        [
+            'book runs out',
+            SHORT,
+            'Fills 3 for 297 (avg 99) from the visible book \u00b7 2 more may fill beyond it; what does not is canceled',
+            '3 @ 99; total 297; 2 more past the visible sell offers; what does not fill is canceled',
+            'Fills 3 for 297 (avg 99) from the visible book \u00b7 2 more may fill beyond it or stay as a buy order',
+            '3 @ 99; total 297; 2 more past the visible sell offers',
+        ],
+        ['nothing fills', DEAR, 'None fill now: the game cancels the order', '', 'None fill now', ''],
+    ])('%s: Buy Now cancels the rest, a buy listing keeps it up', (_, asks, buy, buyTitle, listing, listingTitle) => {
+        const walk = walkAsks(asks, 99, 5);
+        expect(fillText(walk, 99, 'buy')).toEqual({ text: buy, title: buyTitle });
+        expect(fillText(walk, 99, 'listing')).toEqual({ text: listing, title: listingTitle });
+    });
+
     test('a buy at exactly the ask pays no refund and says nothing about one', () => {
         expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574).text).toBe(
             'You actually pay 2,296 \u00b7 avg 574'
@@ -485,12 +515,12 @@ describe('Buy Now fill line', () => {
         expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
     });
 
-    test('quantity beyond what is available at the price: the rest stays as a buy order, not a refund', () => {
+    test('quantity beyond what is available at the price: the rest is canceled, not held', () => {
         deliverBook();
         const modal = openBuyNow({ quantity: '10' });
         // 7 fill at or below 1100: 3000 + 4400 = 7400; refund is 7 x 1100 - 7400 = 300
         expect(fill(modal).textContent).toBe(
-            'Fills 7 now for 7,400 (avg 1,057.14) \u00b7 300 back \u00b7 3 stay as a buy order at 1,100 (3,300 held)'
+            'Fills 7 now for 7,400 (avg 1,057.14) \u00b7 300 back \u00b7 3 not bought: the game cancels them'
         );
         expect(fill(modal).title).toContain('3 @ 1,000, 4 @ 1,100; total 7,400');
     });
@@ -510,15 +540,16 @@ describe('Buy Now fill line', () => {
         instantOrderGap.handleModal(modal);
         instantOrderGap.refresh(modal);
         expect(fill(modal).textContent).toBe(
-            'Fills 35 now for 980 (avg 28) \u00b7 70 back \u00b7 2 stay as a buy order at 30 (60 held)'
+            'Fills 35 now for 980 (avg 28) \u00b7 70 back \u00b7 2 not bought: the game cancels them'
         );
     });
 
     test('no asks in range says none fill now', () => {
         deliverBook();
-        expect(fill(openBuyNow({ price: '500' })).textContent).toBe('None fill now');
+        const none = 'None fill now: the game cancels the order';
+        expect(fill(openBuyNow({ price: '500' })).textContent).toBe(none);
         deliverBook([], []);
-        expect(fill(openBuyNow()).textContent).toBe('None fill now');
+        expect(fill(openBuyNow()).textContent).toBe(none);
     });
 
     test("a stale book draws no fill line, cached or the game's last", () => {
@@ -630,7 +661,7 @@ describe('Fill all button', () => {
         expect(mocks.priceWrites).toEqual(['130']);
         // Committed like Enter/blur, so the game's own You Pay follows the price
         expect(mocks.commits).toBe(1);
-        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).not.toContain('stay as a buy order');
+        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).not.toContain('not bought');
         // Everything fills now: the button goes away
         expect(button(modal)).toBeNull();
 
@@ -638,13 +669,13 @@ describe('Fill all button', () => {
         expect(button(listing).textContent).toBe('Fill all 1,000 at 130');
     });
 
-    test('a book that cannot cover offers Max with what fills there, and keeps the stay-as-order text', () => {
+    test('a book that cannot cover offers Max with what fills there, and keeps the canceled-rest text', () => {
         deliverBook();
         const modal = openDialog({ quantity: '5,000', range: 'Tradable range: 50 - 125' });
         expect(button(modal).textContent).toBe('Fill 900 visible at 125 (max)');
         button(modal).click();
         expect(mocks.priceWrites).toEqual(['125']);
-        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('4,100 stay as a buy order at 125');
+        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('4,100 not bought');
     });
 
     test('no button when everything already fills, with no book, or for Iron Cow', () => {

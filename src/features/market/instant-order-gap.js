@@ -219,25 +219,33 @@ function coinText(value) {
 }
 
 /**
- * The New Buy Listing fill line: short text on screen, the breakdown in the hover.
+ * The Buy Now / New Buy Listing fill line: short text on screen, the breakdown in the hover.
  * @param {ReturnType<typeof walkAsks>} walk
  * @param {number} limit - The buy order's price
+ * @param {'buy'|'listing'} [kind='listing'] - The form: Buy Now cancels the units that do not fill (measured live),
+ *     a buy listing keeps them up as an order
  * @returns {{text: string, title: string}}
  */
-export function fillText(walk, limit) {
-    if (walk.filled <= 0) return { text: 'None fill now', title: '' };
+export function fillText(walk, limit, kind = 'listing') {
+    const cancels = kind === 'buy';
+    if (walk.filled <= 0) {
+        return { text: cancels ? 'None fill now: the game cancels the order' : 'None fill now', title: '' };
+    }
     const avg = coinText(walk.cost / walk.filled);
     let text;
     if (walk.rest > 0 && !walk.askAbove) {
         // Every visible ask is used and the book shows only its top rows: more may fill beyond it, so no held figure
         text = `Fills ${formatWithSeparator(walk.filled)} for ${coinText(walk.cost)} (avg ${avg}) from the visible book`;
         if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
-        text += ` \u00b7 ${formatWithSeparator(walk.rest)} more may fill beyond it or stay as a buy order`;
+        text += ` \u00b7 ${formatWithSeparator(walk.rest)} more may fill beyond it`;
+        text += cancels ? '; what does not is canceled' : ' or stay as a buy order';
     } else if (walk.rest > 0) {
-        // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
+        // Units no ask takes: a buy listing keeps them up as an order paid for up front, Buy Now cancels them
         text = `Fills ${formatWithSeparator(walk.filled)} now for ${coinText(walk.cost)} (avg ${avg})`;
         if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
-        text += ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)} (${coinText(walk.rest * limit)} held)`;
+        text += cancels
+            ? ` \u00b7 ${formatWithSeparator(walk.rest)} not bought: the game cancels them`
+            : ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)} (${coinText(walk.rest * limit)} held)`;
     } else {
         text = `You actually pay ${coinText(walk.cost)} \u00b7 avg ${avg}`;
         if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
@@ -248,10 +256,13 @@ export function fillText(walk, limit) {
     const hidden = walk.levels.length - shown.length;
     if (hidden > 0) shown.push(`+${hidden} more price${hidden === 1 ? '' : 's'}`);
     let title = `${shown.join(', ')}; total ${coinText(walk.cost)}`;
-    if (walk.rest > 0) {
-        title += walk.askAbove
-            ? `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
-            : `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
+    if (walk.rest > 0 && !walk.askAbove) {
+        title += `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
+        if (cancels) title += '; what does not fill is canceled';
+    } else if (walk.rest > 0) {
+        title += cancels
+            ? `; ${formatWithSeparator(walk.rest)} more not bought: the game cancels them`
+            : `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`;
     }
     return { text, title };
 }
@@ -468,7 +479,7 @@ class InstantOrderGap {
     }
 
     /**
-     * Draw, update or remove the fill line of a New Buy Listing form.
+     * Draw, update or remove the fill line of a Buy Now or New Buy Listing form.
      * @param {HTMLElement} modal - Modal container element
      * @param {{asks?: Array<{price: number, quantity: number}>}|null} book - The form item's book at the form's level
      * @param {'listing'|'buy'} kind
@@ -499,7 +510,7 @@ class InstantOrderGap {
             else modal.appendChild(el);
         }
         const walk = walkAsks(asks, limit, quantity);
-        const { text, title } = fillText(walk, limit);
+        const { text, title } = fillText(walk, limit, kind);
         el.textContent = text;
         el.title = title;
         const target = walk.rest > 0 ? fillAllTarget(asks, quantity, limit, modalMax(modal)) : null;
