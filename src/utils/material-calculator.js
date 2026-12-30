@@ -18,6 +18,7 @@ import {
     usesWorstCaseRounding,
 } from './artisan-material-mode.js';
 import { artisanBonusFor } from './artisan-bonus.js';
+import { expandCrafts } from './acquisition-route.js';
 
 export { ARTISAN_MATERIAL_MODE } from './artisan-material-mode.js';
 
@@ -472,59 +473,25 @@ function plannedCraft(crafts, itemHrid) {
 }
 
 /**
- * What it takes to have some items their plan crafts, down to what the plan buys.
- *
- * Stock of anything crafted on the way is used before more is made, so a craft already done is never shopped for
- * again. Every material is answered, at 0 when nothing more is needed: an open tab is redrawn only from its line.
+ * {@link expandCrafts} for a list's crafts, with the counts the player's rounding mode asks for.
  * @param {Object<string, string>} crafts - Item to the action that makes it
- * @param {Array<[string, number]>} roots - The items wanted and the units of each, in the order they are made
+ * @param {Array<[string, number]>} roots - The items wanted and the units of each
  * @param {(itemHrid: string) => number} stockOf - Held units of a crafted item the plan may use
- * @returns {{bought: Map<string, number>, used: Map<string, Object<string, number>>, drawn: Map<string, number>,
- *   steps: Array<{itemHrid: string, count: number}>}} Units to buy, units each craft uses of an item, held units of
- *   crafted items used, and the crafts to do in order
+ * @returns {Object} As there
  */
-function expandCrafts(crafts, roots, stockOf) {
+function expandListCrafts(crafts, roots, stockOf) {
     const mode = getArtisanMaterialMode();
-    const bought = new Map();
-    const used = new Map();
-    const drawn = new Map();
-    const steps = new Map();
-    // Whole crafts can make more than their own step needs; another step that needs the item takes it from here
-    const spare = new Map();
-    const add = (map, key, units) => map.set(key, (map.get(key) || 0) + units);
-
-    const need = (itemHrid, wanted, making) => {
-        if (itemHrid === '/items/coin') return;
-        // The planner's own rule: an item needed to make itself is bought
-        const craft = making.includes(itemHrid) ? null : plannedCraft(crafts, itemHrid);
-        if (!craft) {
-            add(bought, itemHrid, wanted);
-            return;
-        }
-        const held = Math.min(Math.max(0, stockOf(itemHrid) - (drawn.get(itemHrid) || 0)), wanted);
-        add(drawn, itemHrid, held);
-        const fromSpare = Math.min(spare.get(itemHrid) || 0, wanted - held);
-        add(spare, itemHrid, -fromSpare);
-        const short = wanted - held - fromSpare;
-        const actions = Math.ceil(short / craft.perCraft);
-        add(spare, itemHrid, actions * craft.perCraft - short);
-
-        const input = (hrid, units) => {
-            const uses = used.get(hrid) || {};
-            uses[craft.actionHrid] = (uses[craft.actionHrid] || 0) + units;
-            used.set(hrid, uses);
-            need(hrid, units, [...making, itemHrid]);
-        };
-        const bonus = calculateArtisanBonus(craft.action, { worstCase: usesWorstCaseRounding(mode, actions) });
-        for (const item of craft.action.inputItems || []) {
-            input(item.itemHrid, calculateTotalRequired(item.count || item.amount || 1, bonus, actions, mode));
-        }
-        // One per craft, never reduced
-        if (craft.action.upgradeItemHrid) input(craft.action.upgradeItemHrid, actions);
-        if (actions > 0) add(steps, itemHrid, actions * craft.perCraft);
-    };
-    for (const [rootHrid, count] of roots) need(rootHrid, count, []);
-    return { bought, used, drawn, steps: [...steps].map(([itemHrid, units]) => ({ itemHrid, count: units })) };
+    return expandCrafts(roots, {
+        craftOf: (itemHrid) => plannedCraft(crafts, itemHrid),
+        inputsOf: ({ action }, actions) => {
+            const bonus = calculateArtisanBonus(action, { worstCase: usesWorstCaseRounding(mode, actions) });
+            return (action.inputItems || []).map((item) => [
+                item.itemHrid,
+                calculateTotalRequired(item.count || item.amount || 1, bonus, actions, mode),
+            ]);
+        },
+        stockOf,
+    });
 }
 
 /**
@@ -645,7 +612,7 @@ function countMaterials(
     const inputRoots = new Map(roots);
     if (baseCrafts) roots.push([acquisition.itemHrid, numActions]);
     if (crafts && accountForQueue) {
-        const own = new Map(ownCrafts || expandCrafts(crafts, roots, () => 0).used);
+        const own = new Map(ownCrafts || expandListCrafts(crafts, roots, () => 0).used);
         for (let level = 0; baseCrafts && level <= topLevel; level++) {
             const key = level > 0 ? `${acquisition.itemHrid}@${level}` : acquisition.itemHrid;
             own.set(key, { [actionHrid]: numActions });
@@ -761,9 +728,32 @@ function countMaterials(
         }
     };
 
-    for (const input of acquisition?.enhancementMaterials || []) {
+    /** What an item held here would add to the list: its stock, less what the lines so far take */
+    const stockLine = (itemHrid, level = 0) =>
+        buildMaterialLine(itemHrid, 0, {
+            inventory,
+            queuedMaterialsMap,
+            ownerId,
+            actionHrid: forAction,
+            isUpgradeItem: level > 0,
+            claimedByItem,
+            upgradeItemLevel: level,
+        });
+
+    // A crafted base already part of the way up needs only the rest of its enhancing
+    const heldAt = [];
+    for (let level = topLevel; baseCrafts && level > acquisition.startLevel; level--) {
+        const copies = Math.min(numActions - heldAt.length, stockLine(acquisition.itemHrid, level)?.available || 0);
+        for (let copy = 0; copy < copies; copy++) heldAt.push(level);
+    }
+    const enhancing = acquisition?.enhancementMaterials || [];
+    const left = heldAt.length ? enhancingLeft(acquisition, heldAt, numActions) : null;
+    for (const [index, input] of enhancing.entries()) {
         if (!(input.count > 0) || input.itemHrid === '/items/coin') continue;
-        addStage(input.itemHrid, input.count * numActions, 'enhancementRequired');
+        // The protection comes after what every attempt takes
+        const isProtection = index === enhancing.length - 1 && input.itemHrid === acquisition.protectionItemHrid;
+        const copies = left ? left[isProtection ? 'protections' : 'attempts'] : numActions;
+        addStage(input.itemHrid, Math.ceil(input.count * copies - 1e-9), 'enhancementRequired');
     }
 
     let crafting = null;
@@ -771,16 +761,6 @@ function countMaterials(
         // Last, so held copies go to the lines that buy the same item first and only what is left counts here.
         // Which copies were crafted is not known, and a guess changes the total while the list is being bought
         const baseHrid = baseCrafts ? actionDetails.upgradeItemHrid : null;
-        const stockLine = (itemHrid, level = 0) =>
-            buildMaterialLine(itemHrid, 0, {
-                inventory,
-                queuedMaterialsMap,
-                ownerId,
-                actionHrid: forAction,
-                isUpgradeItem: level > 0,
-                claimedByItem,
-                upgradeItemLevel: level,
-            });
         // A base being enhanced for this craft is still the base
         const stock = { have: 0, queued: 0, available: 0 };
         let heldLevel = 0;
@@ -790,8 +770,9 @@ function countMaterials(
             if (line?.available > 0) heldLevel = level;
         }
         const spareOf = (itemHrid) => (itemHrid === baseHrid ? stock.available : stockLine(itemHrid)?.available || 0);
-        const plan = expandCrafts(crafts, roots, spareOf);
-        const { bought, drawn, steps } = plan;
+        const plan = expandListCrafts(crafts, roots, spareOf);
+        const { bought, drawn } = plan;
+        const steps = plan.steps.map(({ itemHrid, count }) => ({ itemHrid, count }));
         if (accountForQueue) crafting = plan.used;
         for (const [itemHrid, required] of bought) addStage(itemHrid, required, 'baseRequired');
         // What is crafted is not for sale here, but what is held of it is this list's to keep
@@ -965,6 +946,27 @@ function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLev
         blessedTeaBonus: params.blessedTeaBonus,
         conservation: protectionKeepChance(params.conservation, protectionItemHrid),
     });
+}
+
+/**
+ * How many whole enhancing runs are left when some of the copies are already part of the way up.
+ * @param {Object} acquisition - The base's descriptor, whose materials are for one run from its start level
+ * @param {number[]} heldAt - The level of each such copy
+ * @param {number} copies - Copies wanted in all
+ * @returns {{attempts: number, protections: number}} Runs' worth of attempts and of protections
+ */
+function enhancingLeft({ itemHrid, startLevel, targetLevel, protectFrom, protectionItemHrid }, heldAt, copies) {
+    const details = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid] || {};
+    const runFrom = (level) => runEnhancementCalc(details, level, targetLevel, protectFrom || 0, protectionItemHrid);
+    const whole = runFrom(startLevel);
+    const left = { attempts: copies - heldAt.length, protections: copies - heldAt.length };
+    for (const level of heldAt) {
+        if (level >= targetLevel) continue;
+        const rest = runFrom(level);
+        left.attempts += whole.attempts > 0 ? rest.attempts / whole.attempts : 1;
+        left.protections += whole.protectionCount > 0 ? rest.protectionCount / whole.protectionCount : 1;
+    }
+    return left;
 }
 
 const PHILOSOPHERS_MIRROR_HRID = '/items/philosophers_mirror';

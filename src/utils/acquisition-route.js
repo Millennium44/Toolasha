@@ -128,6 +128,89 @@ export function plannedCrafts(plan) {
 }
 
 /**
+ * What it takes to have some items their plan crafts, in whole crafts, down to what the plan buys.
+ *
+ * Stock of anything crafted on the way is used before more is made, so a craft already done is never asked for
+ * again. Every material is answered, at 0 when nothing more is needed: an open tab is redrawn only from its line.
+ * @param {Array<[string, number]>} roots - The items wanted and the units of each
+ * @param {Object} rules
+ * @param {(itemHrid: string) => {actionHrid: string, action: Object, perCraft: number}|null} rules.craftOf - How an
+ *   item is made; null for one the plan buys
+ * @param {(craft: Object, actions: number) => Array<[string, number]>} rules.inputsOf - A run's recipe inputs
+ * @param {(itemHrid: string) => number} [rules.stockOf] - Held units of a crafted item the plan may use
+ * @returns {{bought: Map<string, number>, coins: number, used: Map<string, Object<string, number>>,
+ *   drawn: Map<string, number>, steps: Array<{itemHrid: string, count: number, actions: number}>, nodes: Array<Object>}}
+ *   Units to buy, coins the crafts take, units each craft uses of an item, held units of crafted items used, the
+ *   crafts to do in an order that works, and each root as a tree of `{itemHrid, quantity, actionHrid, actions, children}`
+ */
+export function expandCrafts(roots, { craftOf, inputsOf, stockOf = () => 0 }) {
+    const bought = new Map();
+    const used = new Map();
+    const drawn = new Map();
+    const steps = new Map();
+    // Whole crafts can make more than their own step needs; another step that needs the item takes it from here
+    const spare = new Map();
+    let coins = 0;
+    const add = (map, key, units) => map.set(key, (map.get(key) || 0) + units);
+
+    const need = (itemHrid, quantity, making) => {
+        const node = { itemHrid, quantity, actionHrid: null, actions: 0, children: [] };
+        if (itemHrid === '/items/coin') {
+            coins += quantity;
+            return node;
+        }
+        // The planner's own rule: an item needed to make itself is bought
+        const craft = making.includes(itemHrid) ? null : craftOf(itemHrid);
+        if (!craft) {
+            add(bought, itemHrid, quantity);
+            return node;
+        }
+        const held = Math.min(Math.max(0, stockOf(itemHrid) - (drawn.get(itemHrid) || 0)), quantity);
+        add(drawn, itemHrid, held);
+        const fromSpare = Math.min(spare.get(itemHrid) || 0, quantity - held);
+        add(spare, itemHrid, -fromSpare);
+        const short = quantity - held - fromSpare;
+        const actions = Math.ceil(short / craft.perCraft);
+        add(spare, itemHrid, actions * craft.perCraft - short);
+
+        const inputs = inputsOf(craft, actions);
+        // One per craft, never reduced
+        if (craft.action.upgradeItemHrid) inputs.push([craft.action.upgradeItemHrid, actions]);
+        for (const [hrid, units] of inputs) {
+            const uses = used.get(hrid) || {};
+            uses[craft.actionHrid] = (uses[craft.actionHrid] || 0) + units;
+            used.set(hrid, uses);
+            node.children.push(need(hrid, units, [...making, itemHrid]));
+        }
+        if (actions > 0) {
+            const step = steps.get(itemHrid) || { itemHrid, count: 0, actions: 0, parts: inputs.map(([hrid]) => hrid) };
+            step.count += actions * craft.perCraft;
+            step.actions += actions;
+            steps.set(itemHrid, step);
+        }
+        return { ...node, actionHrid: craft.actionHrid, actions };
+    };
+    const nodes = roots.map(([rootHrid, count]) => need(rootHrid, count, []));
+
+    // An item needed again after its first craft was named still comes before what it goes into
+    const ordered = new Set();
+    const visit = (step, making = []) => {
+        if (!step || ordered.has(step) || making.includes(step)) return;
+        for (const part of step.parts) visit(steps.get(part), [...making, step]);
+        ordered.add(step);
+    };
+    for (const step of steps.values()) visit(step);
+    return {
+        bought,
+        coins,
+        used,
+        drawn,
+        steps: [...ordered].map(({ itemHrid, count, actions }) => ({ itemHrid, count, actions })),
+        nodes,
+    };
+}
+
+/**
  * The coins a priced plan spends. The time it charges decides what it crafts, and is not money to find.
  * @param {Object|null} plan - A node from the crafting planner
  * @returns {number|undefined}

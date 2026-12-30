@@ -51,7 +51,7 @@ vi.mock('./enhancement-config.js', () => ({
 }));
 
 vi.mock('./enhancement-calculator.js', () => ({
-    calculateEnhancement: () => state.enhancementResult,
+    calculateEnhancement: (run) => state.enhancementRun?.(run) ?? state.enhancementResult,
     protectionKeepChance: () => 0,
     blessedMirrorChance: () => 0,
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
@@ -1285,7 +1285,16 @@ describe('a base the plan crafts', () => {
     const AZURE = '/actions/cheesesmithing/azure_sword';
     const azure = { ...sword(twoTiers), itemHrid: '/items/verdant_sword' };
 
+    afterEach(() => {
+        delete state.enhancementRun;
+    });
+
     beforeEach(() => {
+        // Seven attempts from +0 to +7 and one fewer a level; half the protections are used by +3
+        state.enhancementRun = ({ startLevel, targetLevel }) => ({
+            attempts: targetLevel - startLevel,
+            protectionCount: startLevel < 3 ? 4 : 2,
+        });
         recipe('cheesesmithing', 'cheese_sword', { cheese: 18 });
         recipe('cheesesmithing', 'verdant_sword', { verdant_cheese: 27 }, 'cheese_sword');
         recipe('cheesesmithing', 'azure_sword', { azure_cheese: 36, cheese: 2 }, 'verdant_sword');
@@ -1396,7 +1405,7 @@ describe('a base the plan crafts', () => {
             watch,
             1,
             () => hold('explorers_watch', 1, 3),
-            { labyrinth_refinement_shard: 150, lumber: 5 },
+            { labyrinth_refinement_shard: 150, lumber: 3 },
         ],
         [
             'a kept level, the base at the anvil',
@@ -1406,7 +1415,7 @@ describe('a base the plan crafts', () => {
             () =>
                 hold('explorers_watch', 1, 3) &&
                 queue('/actions/enhancing/enhance', 1, '1::/item_locations/inventory::/items/explorers_watch::3'),
-            { labyrinth_refinement_shard: 150, lumber: 5 },
+            { labyrinth_refinement_shard: 150, lumber: 3 },
         ],
         [
             'a kept level, landed one past it on Blessed Tea',
@@ -1414,7 +1423,22 @@ describe('a base the plan crafts', () => {
             watch,
             1,
             () => hold('explorers_watch', 1, 8),
-            { labyrinth_refinement_shard: 150, lumber: 5 },
+            { labyrinth_refinement_shard: 150, lumber: 0 },
+        ],
+        [
+            'two of them with protection, one there already and one on its way up',
+            WATCH,
+            {
+                ...watch,
+                protectionItemHrid: '/items/basic_attack_charm',
+                enhancementMaterials: [
+                    ...watch.enhancementMaterials,
+                    { itemHrid: '/items/basic_attack_charm', count: 4 },
+                ],
+            },
+            2,
+            () => hold('explorers_watch', 1, 7) && hold('explorers_watch', 1, 3),
+            { labyrinth_refinement_shard: 300, lumber: 3, basic_attack_charm: 2 },
         ],
         ...[watch, { ...watch, baseCrafts: undefined }].map((base) => [
             `its enhance queued with the materials bought, the base ${base.baseCrafts ? 'crafted' : 'bought'}`,
@@ -1525,6 +1549,19 @@ describe('a base the plan crafts', () => {
         setup();
         const lines = calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition });
         expect(toBuy(lines)).toEqual(expected);
+    });
+
+    test('a craft that needs more of a part after its first copies were held is named after that part', () => {
+        recipe('crafting', 'expert_attack_charm', { advanced_attack_charm: 6 }, 'advanced_attack_charm');
+        const crafts = { ...charm.baseCrafts, '/items/advanced_attack_charm': CHARM };
+        hold('basic_attack_charm', 54);
+        const lines = calculateMaterialRequirements('/actions/crafting/expert_attack_charm', 1, true, {
+            upgradeBaseAcquisition: { ...sword(crafts), itemHrid: '/items/advanced_attack_charm', inputCrafts: crafts },
+        });
+        expect(lines.find((line) => line.crafted).craftSteps).toEqual([
+            { itemHrid: '/items/basic_attack_charm', count: 9 },
+            { itemHrid: '/items/advanced_attack_charm', count: 7 },
+        ]);
     });
 
     test('bought in any portions and any order, the list ends on what it asked at the start', () => {
