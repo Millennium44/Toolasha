@@ -537,7 +537,7 @@ describe('the sim accuracy list opens a room type at a time', () => {
         labyrinthRoomLogs.simSource = { accuracy: async () => ({ ...snapshot, rows: [mixed, none] }) };
         await labyrinthRoomLogs.renderAccuracy();
         expect(text()).toContain('Milking Lv.1738/9Sim 50% → actual 50% (10%–90%)7 not judged · now 84%');
-        expect(text()).toContain('Not judged — you clear 50%');
+        expect(text()).toContain('Milking Lv.1861/22 not judged — you clear 50%');
     });
 
     test('clicking it shows its levels', async () => {
@@ -901,7 +901,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
 
     test('with nothing judged the headline says so and claims nothing', async () => {
         await setup(snapshot({ judged: 0, judgedClears: 0, unjudged: 21, expected: null, sd: null, sigma: null }));
-        expect(text()).toContain('None are judged: no chance from the current sim');
+        expect(text()).toContain('21 not judged: no chance from the current sim');
         expect(text()).not.toContain('expected 5.1 clears');
     });
 
@@ -909,6 +909,31 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
         await setup(snapshot({ judged: 10, judgedClears: 4, unjudged: 11, expected: 4.4, sd: 1.5, sigma: -0.3 }));
         expect(text()).toContain('Over the 10 it gave a chance at the time, the sim expected 4.4 clears');
         expect(text()).toContain('11 not judged');
+    });
+
+    test.each([
+        ['all as expected', { judged: 8, judgedClears: 8, expected: 7.99 }, 'you got 8 — as expected.'],
+        ['one sure room lost', { judged: 8, judgedClears: 7, expected: 7.99 }, 'you got 7 — 1.0 below.'],
+    ])('rooms that were near certain are said to be, with no spread of 0.0: %s', async (_what, over, said) => {
+        await setup(snapshot({ ...over, unjudged: 13, sd: 0.02, sigma: -0.5, nearCertain: true }));
+        expect(text()).toContain(said);
+        expect(text()).toContain('near certain of every one');
+        expect(text()).not.toMatch(/0\.0 (sd|clears|above|below)/);
+    });
+
+    test('a fight length has no verdict on a few fights either', async () => {
+        const few = snapshot(undefined);
+        few.rows[0].fightLength = {
+            predicted: 30,
+            actual: 45,
+            ratio: 1.5,
+            fights: 2,
+            low: 40,
+            high: 50,
+            verdict: 'too few to call',
+        };
+        await setup(few);
+        expect(text()).toContain('ran 45s over 2 fightstoo few to call (2 of 20)');
     });
 
     const fight = (predicted, cleared) => ({
@@ -968,7 +993,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
             { ...fight(0.8, false), model: { fullKit: true }, fingerprintVersion: FINGERPRINT_VERSION },
         ]);
 
-        expect(card.textContent).toContain('2 fights with a stored prediction — too few to call');
+        expect(card.textContent).toContain('2 monster fights with a stored prediction — too few to call');
         expect(card.textContent).toContain('30 older fights from a previous build fingerprint excluded');
         expect(card.textContent).not.toContain('Brier');
     });
@@ -984,7 +1009,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
         for (let i = 0; i < 9; i++) pool.push(preFix(0, true));
         const card = labyrinthRoomLogs.renderReliability(pool);
 
-        expect(card.textContent).toContain('25 fights with a stored prediction');
+        expect(card.textContent).toContain('25 monster fights with a stored prediction');
         expect(card.textContent).toContain(
             '9 older fights stored as 0% because their room had not been simmed excluded'
         );

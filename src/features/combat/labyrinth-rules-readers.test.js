@@ -299,7 +299,7 @@ describe('the accuracy view', () => {
     test('the reliability card measures the current rules and offers the old figure apart from them', async () => {
         await load([...before(25), ...after(3, { cleared: false, outcome: 'death' })]);
         const text = await draw();
-        expect(text).toContain('3 fights with a stored prediction — too few to call');
+        expect(text).toContain('3 monster fights with a stored prediction — too few to call');
         expect(text).toContain(
             'Before the patch (old rules, not the sim now): 25 fights, expected 20.0 clears, got 25'
         );

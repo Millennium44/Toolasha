@@ -1491,6 +1491,8 @@ describe('putting the headline figures on a scale', () => {
 
     test('a record with nothing uncertain in it has no scale to give', () => {
         expect(accuracySummary([row(2, 2, 1)], wilsonInterval).sd).toBeNull();
+        const text = accuracyReport({ summary: accuracySummary([row(2, 2, 1)], wilsonInterval) });
+        expect(text).toContain('got 2 (as expected; the sim was near certain of every one)');
         expect(accuracySummary([], wilsonInterval).sigma).toBeNull();
     });
 
@@ -1676,20 +1678,21 @@ describe('how long a fight ran', () => {
     });
 
     test('fights that consistently run long are called out', () => {
-        const fl = length([...Array(8)].map(() => fight({ fights: 1, fightSeconds: 45, fightSquares: 2025 })));
+        const fl = length([...Array(20)].map(() => fight({ fights: 1, fightSeconds: 45, fightSquares: 2025 })));
 
         expect(fl.verdict).toBe('sim too fast');
         expect(fl.ratio).toBeCloseTo(1.5, 6);
     });
 
     test('and ones that run short the other way', () => {
-        const fl = length([...Array(8)].map(() => fight({ fights: 1, fightSeconds: 18, fightSquares: 324 })));
+        const fl = length([...Array(20)].map(() => fight({ fights: 1, fightSeconds: 18, fightSquares: 324 })));
 
         expect(fl.verdict).toBe('sim too slow');
     });
 
-    test('one fight is a reading, not a verdict', () => {
-        expect(length([fight()]).verdict).toBe('too few fights');
+    test.each([1, 2, 19])('%i fights are a reading, not a verdict', (count) => {
+        const fl = length([...Array(count)].map(() => fight({ fightSeconds: 45, fightSquares: 2025 })));
+        expect(fl).toMatchObject({ fights: count, verdict: 'too few to call' });
     });
 
     test('a room with no simulated fight length has nothing to compare', () => {

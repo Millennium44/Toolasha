@@ -3893,7 +3893,7 @@ class LabyrinthRoomLogs {
                 `Sim ${pct(group.predicted)} → actual ${pct(group.observed)} · ` +
                 `${sign}${group.offBy.toFixed(1)} clears against ${group.expected.toFixed(1)} expected`;
         } else {
-            numbers.textContent = `Not judged — you clear ${pct(group.observed)}`;
+            numbers.textContent = `${group.attempts} not judged — you clear ${pct(group.observed)}`;
         }
         line.appendChild(numbers);
         const color = VERDICT_COLORS[group.verdict];
@@ -3919,7 +3919,7 @@ class LabyrinthRoomLogs {
 
     /**
      * The word beside a reading that has no verdict yet.
-     * @param {number} judged - How many judged fights it has
+     * @param {number} judged - How many fights it is of
      * @returns {HTMLElement}
      */
     tooFewNote(judged) {
@@ -4156,37 +4156,39 @@ class LabyrinthRoomLogs {
 
         // Only the fights that had a prediction when they were fought, under the
         // current sim model; the rest are counted in a note
-        const { expected = null, judged, judgedClears, sd, sigma, later = 0 } = summary;
+        const { expected = null, judged, judgedClears, sd, sigma, nearCertain = false, later = 0 } = summary;
 
         const body = document.createElement('div');
         body.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.92);';
         if (expected === null) {
-            body.textContent = 'None are judged: no chance from the current sim was on record when they were fought.';
+            body.textContent = `${summary.attempts} not judged: no chance from the current sim was on record when they were fought.`;
         } else {
             const off = judgedClears - expected;
-            const direction = off >= 0 ? 'above' : 'below';
+            const met = Math.abs(off) < 0.05;
             // With the spread beside it, because a shortfall of ten is a shrug
             // over one sample and a finding over another, and the figure alone
             // cannot say which
-            const spread = sd ? ` — ${Math.abs(sigma).toFixed(1)} sd` : '';
+            const spread = sd && !nearCertain ? ` — ${Math.abs(sigma).toFixed(1)} sd` : '';
+            const gap = `${Math.abs(off).toFixed(1)} ${off > 0 ? 'above' : 'below'}${spread}`;
             const which = later
                 ? `${judged} with a chance, ${later} worked out later from the saved gear`
                 : `${judged} it gave a chance at the time`;
             body.textContent =
                 `Over the ${which}, the sim expected ${expected.toFixed(1)} clears ` +
-                `and you got ${judgedClears} — ${Math.abs(off).toFixed(1)} ${direction}${spread}.`;
+                `and you got ${judgedClears} — ${met ? 'as expected' : gap}.`;
         }
         card.appendChild(body);
 
-        if (sd) {
+        if (sd || nearCertain) {
             const scale = document.createElement('div');
             scale.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.55);';
-            scale.textContent =
-                Math.abs(sigma) < 2
-                    ? 'Within what chance allows for — a record this size wanders by about ' +
-                      `${sd.toFixed(1)} clears on its own.`
-                    : 'Further out than chance comfortably explains — a record this size wanders by about ' +
-                      `${sd.toFixed(1)} clears on its own.`;
+            scale.textContent = nearCertain
+                ? 'The sim was near certain of every one of these (close to 0% or 100%), so by its odds the total hardly moves.'
+                : Math.abs(sigma) < 2
+                  ? 'Within what chance allows for — a record this size wanders by about ' +
+                    `${sd.toFixed(1)} clears on its own.`
+                  : 'Further out than chance comfortably explains — a record this size wanders by about ' +
+                    `${sd.toFixed(1)} clears on its own.`;
             card.appendChild(scale);
         }
 
@@ -4361,6 +4363,10 @@ class LabyrinthRoomLogs {
         head.textContent = 'Reliability — stored predictions vs outcomes';
         card.appendChild(head);
 
+        // Beside the summary's own count these looked like a contradiction
+        const which =
+            'Only monster fights kept with the chance they had when fought count here: no skilling rooms, and no ' +
+            'chance worked out later.';
         const body = document.createElement('div');
         body.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.92);';
         if (report.count === 0) {
@@ -4378,15 +4384,15 @@ class LabyrinthRoomLogs {
             // handful of attempts is a number and not a reading, and the way to
             // make it one is more fights — never a wider cohort
             body.textContent =
-                `${report.count} fight${report.count === 1 ? '' : 's'} with a stored prediction — too few to call. ` +
+                `${report.count} monster fight${report.count === 1 ? '' : 's'} with a stored prediction — too few to call. ${which} ` +
                 `A reliability reading needs ${MIN_CALIBRATION_FIGHTS}; below that the spread swallows any gap ` +
                 'worth seeing.';
             card.appendChild(body);
         } else {
-            const spread = report.sd ? ` — ${Math.abs(report.sigma).toFixed(1)} sd` : '';
+            const spread = report.sd >= 0.05 ? ` — ${Math.abs(report.sigma).toFixed(1)} sd` : '';
             body.textContent =
-                `${report.count} fights with a stored prediction: expected ${report.expected.toFixed(1)} clears, ` +
-                `got ${report.observed}${spread}. Brier ${report.brier.toFixed(3)}.`;
+                `${report.count} monster fights with a stored prediction: expected ${report.expected.toFixed(1)} clears, ` +
+                `got ${report.observed}${spread}. Brier ${report.brier.toFixed(3)}. ${which}`;
             card.appendChild(body);
 
             for (const band of report.bands) {
@@ -4565,7 +4571,7 @@ class LabyrinthRoomLogs {
         numbers.style.color = 'rgba(221,232,255,0.92)';
         numbers.textContent =
             row.predicted === null
-                ? `Not judged — you clear ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`
+                ? `${row.attempts} not judged — you clear ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`
                 : `Sim ${pct(row.predicted)} → actual ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`;
         line.appendChild(numbers);
         const unjudged = row.predicted === null ? 0 : row.attempts - row.cohort.judged;
@@ -4631,6 +4637,7 @@ class LabyrinthRoomLogs {
             fightLine.appendChild(text);
             const color = VERDICT_COLORS[fl.verdict];
             if (color) fightLine.appendChild(this.makeChip(fl.verdict, 'rgba(255,255,255,0.08)', color));
+            else if (fl.verdict === 'too few to call') fightLine.appendChild(this.tooFewNote(fl.fights));
             card.appendChild(fightLine);
         }
 

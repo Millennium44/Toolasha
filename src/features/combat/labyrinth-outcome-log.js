@@ -1159,13 +1159,13 @@ function roomTiming(bucket, measured) {
  * The sharpest thing a combat room can say. Its clear rate needs hundreds of
  * fights before an interval closes far enough to contradict anything, and a
  * room gives you ten — but every attempt has a duration, win or lose, and the
- * sim predicts one. A model that has the fight itself wrong shows up here in a
- * handful of attempts.
+ * sim predicts one. A model that has the fight itself wrong shows up here long
+ * before it does there.
  *
  * Nothing is conditioned on: `avgFightSeconds` is the mean over every simulated
  * fight including the losses, and this is the mean over every attempt including
- * the losses. The spread is the sample's own, so two fights make a reading and
- * not a verdict.
+ * the losses. The spread is the sample's own, and that of a few fights is no
+ * spread, so the verdict waits for as many as every other one here.
  *
  * @param {Object} bucket - Accumulator bucket
  * @returns {Object|null}
@@ -1185,7 +1185,7 @@ function fightLength(bucket) {
     const high = margin === null ? null : actual + margin;
 
     let verdict = 'consistent';
-    if (low === null) verdict = 'too few fights';
+    if (fights < MIN_CALIBRATION_FIGHTS) verdict = 'too few to call';
     else if (predicted < low) verdict = 'sim too fast';
     else if (predicted > high) verdict = 'sim too slow';
 
@@ -1295,6 +1295,8 @@ export function accuracySummary(rows, interval) {
     const sigma = sd ? (judgedClears - expected) / sd : null;
 
     return {
+        // Every chance next to 0% or 100%: a spread that reads as 0.0 says nothing beside a figure
+        nearCertain: judged > 0 && !(sd >= 0.05),
         buckets: list.length,
         attempts,
         clears: total((row) => row.clears),
@@ -1690,11 +1692,12 @@ export function accuracyReport(
         out.push('None is judged: no prediction from the current sim model was on record when they were fought.');
     } else {
         const off = (summary.judgedClears ?? 0) - summary.expected;
+        const spread = summary.sd ? `, ${summary.sigma.toFixed(1)} sd on a spread of ${summary.sd.toFixed(1)}` : '';
         out.push(
             `Judged by the odds at the time: ${summary.judged} fights, expected ` +
                 `${summary.expected.toFixed(1)} clears, got ${summary.judgedClears} ` +
-                `(${off >= 0 ? '+' : ''}${off.toFixed(1)}` +
-                (summary.sd ? `, ${summary.sigma.toFixed(1)} sd on a spread of ${summary.sd.toFixed(1)})` : ')')
+                (Math.abs(off) < 0.05 ? '(as expected' : `(${off >= 0 ? '+' : ''}${off.toFixed(1)}`) +
+                (summary.nearCertain ? '; the sim was near certain of every one)' : `${spread})`)
         );
     }
     if (summary.later > 0) {
@@ -1720,7 +1723,7 @@ export function accuracyReport(
         '"sim" is what was predicted at the time, and it, "actual" and the verdict cover the judged attempts only.'
     );
     out.push('Verdicts here and in the next table allow for how many each table has.');
-    out.push(`No verdict is given in any table on fewer than ${MIN_CALIBRATION_FIGHTS} judged attempts.`);
+    out.push(`No verdict on clears or fight length is given on fewer than ${MIN_CALIBRATION_FIGHTS} fights.`);
     out.push(
         'subject\tkind\tlevels\tattempts\tclears\tjudged\tjudged clears\texpected\toff by\tsim\tactual\t95% band\tverdict\tworked out later'
     );
@@ -1811,7 +1814,9 @@ export function accuracyReport(
         out.push('');
         out.push('FIGHT LENGTH (combat rooms)');
         out.push('Every attempt counts, won or lost, and the sim predicts the same kind of average —');
-        out.push('so this says something about a room in ten fights where a clear rate needs hundreds.');
+        out.push(
+            `so this says something about a room in ${MIN_CALIBRATION_FIGHTS} fights where a clear rate needs hundreds.`
+        );
         out.push('subject\tlevel\tfights\tsim secs\tran secs\t95% band\tratio\tverdict');
         for (const row of withFights) {
             const fl = row.fightLength;
