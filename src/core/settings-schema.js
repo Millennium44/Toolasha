@@ -898,7 +898,7 @@ export const settingsGroups = {
                 default: true,
                 // On is how the tabs already behaved, so "new settings start turned off" leaves it on
                 keepsBehavior: true,
-                help: 'Units on your open buy orders are not filled in again; press "On order" on a tab to skip that for one item. Off: tabs ask for the full missing amount. Items bought and waiting to be collected always count.',
+                help: 'Units on your open buy orders are not filled in again; press "On order" on a tab to skip that for one item. Off: missing materials tabs ask for the full amount. Items bought and waiting to be collected always count.',
                 requires: 'actions_missingMaterialsButton',
             },
             actions_budgetCalculator: {

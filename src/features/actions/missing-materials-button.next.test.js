@@ -386,6 +386,15 @@ describe('Next on the missing-material tabs', () => {
         expect(state.opened[0].itemHrid).toBe(CHEESE);
     });
 
+    test('with open orders not counted, a line all on order is offered and filled in full', async () => {
+        state.settings.actions_missingMaterialsButton_countOrders = false;
+        state.listings = [order(CHEESE, 12)];
+        await open([{ itemHrid: CHEESE, count: 12 }]);
+        expect(label()).toBe('Next ▸Cheese· 1 of 1');
+        await press();
+        expect(armedQuantity()).toBe(12);
+    });
+
     test('an order for fewer units does not cover the line, and the control says so', async () => {
         state.listings = [order(CHEESE, 5)];
         await open([{ itemHrid: CHEESE, count: 12 }]);
