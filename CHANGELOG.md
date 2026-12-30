@@ -44,7 +44,7 @@ Room Logs' Sim accuracy no longer holds old attempts against today's gear, and s
 
 ### Where the gold came from: earned, prices moved, not explained
 
-The panel now opens with your net worth change in three parts: what you earned, what price changes did, and what is not explained. Price moves are recorded from this version on; earlier days say so.
+The panel now opens with your net worth change in three parts: what you earned, what price changes did, and what is not explained. Price moves are recorded from this version on, and the panel says since when.
 
 ### Where the gold came from: biggest price moves
 
