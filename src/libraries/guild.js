@@ -1,6 +1,7 @@
 /**
  * Guild Library
- * Guild XP, credits, roster, trials and the Guild Trial Simulator, and the chat features
+ * Guild XP, credits, roster, trials and the Guild Trial Simulator, the chat features, the achievement hints
+ * and the Dungeon Shop Planner
  *
  * Loads after the combat library and before the ui library. It was split out of
  * the combat bundle (and the trial simulator out of the sim bundle) when both sat
@@ -61,6 +62,10 @@ import chat24hrTimestamps from '../features/chat/chat-24hr-timestamps.js';
 import chatCalculator from '../features/chat/chat-calculator.js';
 import chatLeftColumn from '../features/chat/chat-left-column.js';
 
+// Moved out of the market bundle for the same reason. No module imports either of them.
+import achievementFinisher from '../features/collection/achievement-finisher.js';
+import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
+
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
 window.Toolasha = toolashaRoot;
@@ -69,7 +74,13 @@ if (typeof unsafeWindow !== 'undefined') {
     unsafeWindow.Toolasha = toolashaRoot;
 }
 
+// Published by the market library until that reached its size ceiling; their public names stay where they were.
+toolashaRoot.Market.achievementFinisher = achievementFinisher;
+toolashaRoot.Market.dungeonShopPlanner = dungeonShopPlanner;
+
 toolashaRoot.Guild = {
+    achievementFinisher,
+    dungeonShopPlanner,
     guildXPTracker,
     // The live tracker (roster, sign-ups, week): guildXPTracker above is only its registration record
     guildXPTrackerInstance,
