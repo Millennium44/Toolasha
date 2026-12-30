@@ -79,7 +79,7 @@ vi.mock('../../core/data-manager.js', () => ({
         // Gear targets are one character's, so the module keys on the character
         // and listens for the switch
         getCurrentCharacterId: () => 'char1',
-        getCurrentCharacterGameMode: () => 'standard',
+        getCurrentCharacterGameMode: () => game.gameMode || 'standard',
         getGuildBuildingLevel: () => 0,
         getBuffStateVersion: () => 0,
         getAchievementBuffFlatBoost: () => 0,
@@ -208,6 +208,7 @@ vi.mock('../../utils/market-data.js', () => ({
     // The shared pricing rules fall back to a production cost when a book has
     // neither side, and that walk prices the recipe's inputs through here
     getItemPrice: (hrid, { mode = 'ask' } = {}) => game.prices[`${hrid}:0`]?.[mode] || 0,
+    isPriceEstimated: (hrid) => game.prices[`${hrid}:0`]?.askEstimated === true,
 }));
 // The real one resolves a loadout and parses teas; what this file cares about
 // is that the saving reaches the recipe, whatever produced it
@@ -381,7 +382,7 @@ vi.mock('../combat-sim/direct-enhancement-cost.js', () => ({
     enhancementSweepParams: () => ({ teas: { blessed: false }, blessedTeaBonus: 0 }),
 }));
 vi.mock('../combat-sim/skilling-sim-helpers.js', () => ({ buildOverridesForSkill: vi.fn() }));
-const { computeBestCraftingPlan } = await import('../crafting-plan/crafting-plan-calculator.js');
+const { computeBestCraftingPlan, planListCrafts } = await import('../crafting-plan/crafting-plan-calculator.js');
 const { explainUpgradeCost, calculateUpgradeCost, explainLabCandidateCost, priceMergedAcquisition } =
     await import('../combat-sim/upgrade-advisor.js');
 const upgradeAdvisorModule = await import('../combat-sim/upgrade-advisor.js');
@@ -472,7 +473,7 @@ function initializeRoutes() {
             enhancementConfig: { getAutoDetectedParams: () => ({ enhancingLevel: 100, toolBonus: 10 }) },
         },
         Actions: {
-            craftingPlanCalculator: { computeBestCraftingPlan },
+            craftingPlanCalculator: { planListCrafts },
             missingMaterialsButton: { openMissingMaterials: (...args) => game.bills.push(args) },
         },
     };
@@ -571,8 +572,9 @@ describe('integrated acquisition routes', () => {
         expect(alternatives).toContainEqual(
             expect.objectContaining({
                 label: 'Requires Ultra cheesesmithing Tea + Ultra crafting Tea',
-                materialsCost: 153.24 * M,
-                realCost: 153.24 * M,
+                // 32.4 raw shards are bought as 33
+                materialsCost: 153.3 * M,
+                realCost: 153.3 * M,
             })
         );
         expect(alternatives).toContainEqual(
@@ -1224,6 +1226,7 @@ describe('routes that start from another copy', () => {
         game.inventory = [];
         game.locked = null;
         game.goldRate = 0;
+        game.gameMode = null;
         Object.assign(game.details[TARGET], { itemLevel: 90, enhancementCosts: [{ itemHrid: SHARD, count: 1 }] });
         game.enhanceOpens = [];
         game.enhanceStep = 10 * M;
@@ -1319,11 +1322,11 @@ describe('routes that start from another copy', () => {
             ],
             [
                 'comes two to a craft',
+                // One spear takes the whole craft
                 () => (game.actions['/actions/plain'].outputItems[0].count = 2),
-                105,
+                120,
                 'craft',
-                105,
-                15,
+                120,
             ],
             ['beats a held one that sells well', () => own(BASE, 0), 120, 'craft', 138, 30, 'A held copy'],
             [
@@ -1378,10 +1381,8 @@ describe('routes that start from another copy', () => {
                     (sum, [hrid, n]) => sum + n * game.prices[hrid + ':0'].ask,
                     0
                 );
-                // A craft that makes two is bought for whole and counted by the copy
-                const whole = ['refine', 'plain'].every(
-                    (id) => game.actions[`/actions/${id}`].outputItems[0].count === 1
-                );
+                // A target that comes two to a craft is bought for whole and counted by the copy
+                const whole = game.actions['/actions/refine'].outputItems[0].count === 1;
                 if (!whole) expect(worth).toBe(50 * M);
                 else {
                     expect(worth).toBeCloseTo(watch().cost - watch().start.landing.finish, 0);
@@ -1455,6 +1456,14 @@ describe('routes that start from another copy', () => {
             ['a plain craft', () => {}, 0, false, 50, { [SHARD]: 20, [INGOT]: 10 }],
             ['a craft that keeps the level', () => {}, 7, true, 130, { [SHARD]: 100, [INGOT]: 10 }],
             ['a base cheaper to buy', () => ingots(7 * M), 0, false, 80, { [SHARD]: 20, [BASE]: 1 }],
+            [
+                'a base nobody sells, which the player cannot craft',
+                () => (game.prices[BASE + ':0'].askEstimated = true) && (game.skills[1].level = 40),
+                0,
+                false,
+                80,
+                { [SHARD]: 20, [BASE]: 1 },
+            ],
             ['a base material with no price', () => ingots(0), 0, false, 80, { [SHARD]: 20, [BASE]: 1 }],
             [
                 'no crafting planner',
@@ -1482,7 +1491,7 @@ describe('routes that start from another copy', () => {
 
         // Each row: the player's gold rate in M an hour, a setup, what the craft's three spears come to in M, and how
         // they are had. A spear takes an hour less the crafting level's efficiency, and crafting one saves 30M
-        const wearOld = () => {
+        const wearOld = (bid = 10 * M) => {
             const old = {
                 itemHrid: '/items/old_spear',
                 enhancementLevel: 0,
@@ -1490,15 +1499,37 @@ describe('routes that start from another copy', () => {
             };
             game.inventory.push(old);
             game.details[old.itemHrid] = { ...game.details[TARGET], name: 'Old Spear' };
-            game.prices[old.itemHrid + ':0'] = { ask: 12 * M, bid: 10 * M };
+            game.prices[old.itemHrid + ':0'] = { ask: bid, bid };
             game.equipment.set('/item_locations/main_hand', old);
         };
+        const estimated = () => (game.prices[BASE + ':0'] = { ask: 8 * M, bid: 8 * M, askEstimated: true });
         const plans = [
             ['no gold rate', 0, () => {}, 90, { [INGOT]: 30 }],
-            ['a worn piece sold towards it', 0, wearOld, 90, { [INGOT]: 30 }],
+            ['a worn piece sold towards it', 0, () => wearOld(), 90, { [INGOT]: 30 }],
+            ['a worn piece that sells for more than all of it', 0, () => wearOld(400 * M), 90, { [INGOT]: 30 }],
+            [
+                // 6.3 ingots a spear: 13 for the two and 7 for the base
+                'Artisan, which leaves part of an ingot',
+                0,
+                () => {
+                    artisan();
+                    game.actions['/actions/plain'].inputItems[0].count = 7;
+                },
+                60,
+                { [INGOT]: 20 },
+            ],
             ['a craft that saves more than its time is worth, which is no coins', 20, () => {}, 90, { [INGOT]: 30 }],
             ['a craft that saves less', 60, () => {}, 180, { [BASE]: 3 }],
+            ['a craft that saves less, its materials held', 60, () => own(INGOT, 0, { count: 30 }), 90, { [INGOT]: 0 }],
             ['a craft the player lacks the level for', 0, () => (game.skills[1].level = 40), 180, { [BASE]: 3 }],
+            ['a spear nobody sells, below what the craft costs', 60, estimated, 90, { [INGOT]: 30 }],
+            [
+                'an Iron Cow, who buys nothing that can be crafted',
+                60,
+                () => (game.gameMode = 'ironcow') && (game.prices[BASE + ':0'].ask = 8 * M),
+                90,
+                { [INGOT]: 30 },
+            ],
         ];
         test.each(plans.flatMap(([label, ...row]) => [0, 7].map((level) => [`${label}, a +${level}`, level, ...row])))(
             'the card and the list follow one plan, two spears an input and one the base: %s',
@@ -1511,34 +1542,38 @@ describe('routes that start from another copy', () => {
                 watchTarget(TARGET, level);
                 setup();
                 // To +7 the craft lands short, for 70M of enhancing after it
-                const sold = setup === wearOld ? watch().worn.bid : 0;
-                expect(sold > 0).toBe(setup === wearOld);
-                const cost = (20 + spears + (level ? 70 : 0)) * M - sold;
-                expect(watch()).toMatchObject({ route: 'craft', cost });
+                const sold = watch().worn?.bid || 0;
+                expect(sold > 0).toBe(_label.includes('worn piece'));
+                const shards = game.artisan ? 18 : 20;
+                const cost = (shards + spears + (level ? 70 : 0)) * M - sold;
+                setRoutePin(TARGET, level, 'craft');
+                expect(watch()).toMatchObject({ route: 'craft', cost: Math.max(0, cost) });
                 // The card's own lines come to its total: each ends in what it adds, or in no figure at all
                 const shown = [...card().querySelectorAll('div')]
                     .filter((line) => line.children.length === 2 && line.children[1].tagName === 'SPAN')
                     .map((line) => line.textContent);
-                const first = shown.findIndex((words) => words.startsWith('20 × '));
-                const lines = shown.slice(
-                    first,
-                    shown.findIndex((words) => words.startsWith('Difference:'))
-                );
-                const figures = lines.map((words) => words.match(/([\u2212]?)([\d,]{5,})$/)).filter(Boolean);
-                const sum = figures.reduce((n, [, sign, v]) => n + (sign ? -1 : 1) * Number(v.replaceAll(',', '')), 0);
-                expect(sum).toBe(cost);
+                const first = shown.findIndex((words) => words.startsWith(`${shards} × `));
+                const last = shown.findIndex((words) => words.startsWith('Difference:'));
+                const figures = shown
+                    .slice(first, last + 1)
+                    .map((words) => words.match(/([\u2212]?)([\d,]{5,})$/))
+                    .filter(Boolean)
+                    .map(([, sign, v]) => (sign ? -1 : 1) * Number(v.replaceAll(',', '')));
+                expect(figures.pop()).toBe(cost);
+                expect(figures.reduce((sum, figure) => sum + figure, 0)).toBe(cost);
                 const [action, count, options] = await clickBill();
                 const list = {};
                 const sent = JSON.parse(JSON.stringify(options));
                 for (const line of calculateMaterialRequirements(action, count, false, sent))
                     if (!line.crafted) list[line.itemHrid] = (list[line.itemHrid] || 0) + line.missing;
-                expect(list).toEqual({ [SHARD]: 20, ...bought });
+                expect(list).toEqual({ [SHARD]: shards, ...bought });
                 if (!level) return;
                 const { sharedRoute, net } = explainUpgradeCost({ ...candidate(), upgradeLevel: level }, data());
                 // This candidate replaces nothing, so the table sells nothing
                 expect(net).toBeCloseTo(cost + sold, 0);
                 const bill = Object.fromEntries(sharedRoute.shop.bill.map((line) => [line.itemHrid, line.count]));
-                expect(bill).toEqual(list);
+                // The table's bill is the whole plan, whatever is held
+                if (!game.inventory.some((item) => item.itemHrid === INGOT)) expect(bill).toEqual(list);
             }
         );
     });

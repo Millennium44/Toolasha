@@ -19,6 +19,7 @@ import {
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
+import { artisanInputTotal, getArtisanMaterialMode, usesWorstCaseRounding } from '../../utils/artisan-material-mode.js';
 import {
     actionStartEligibility,
     craftPlanEligibility,
@@ -5668,7 +5669,11 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
     const level = Math.max(0, Math.floor(Number(candidate.upgradeLevel) || 0));
     const producer = findProducingAction(itemHrid, { actionDetailMap: gameData?.actionDetailMap });
     const action = producer?.action;
-    const artisan = action ? calculateArtisanBonus(action) || 0 : 0;
+    // One craft's whole units, as the shopping list counts them
+    const artisanMode = getArtisanMaterialMode();
+    const artisan = action
+        ? calculateArtisanBonus(action, { worstCase: usesWorstCaseRounding(artisanMode, 1) }) || 0
+        : 0;
     const recipe = action
         ? {
               actionHrid: producer.actionHrid,
@@ -5677,7 +5682,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
               outputCount: producer.output?.count || 1,
               inputItems: (action.inputItems || []).map((input) => ({
                   ...input,
-                  count: (input.count || 0) * (1 - artisan),
+                  count: artisanInputTotal(input.count || 0, artisan, 1, artisanMode),
               })),
           }
         : null;
@@ -5806,33 +5811,20 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                   'Mirror comparison uses listed input levels; enhancement/craft-built inputs remain in the original advisor quote.',
               ],
     };
-    const planner = craftingPlanCalculator()?.computeBestCraftingPlan;
+    const planner = craftingPlanCalculator()?.planListCrafts;
     const complete = (node) =>
         node &&
         Number.isFinite(node.totalCost) &&
         !(node.strategy === 'buy' && node.itemHrid !== '/items/coin' && !(node.buyPrice > 0)) &&
         (node.children || []).every(complete);
-    // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
-    const goldRate = Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0);
-    const material = (hrid, count, { craftIt = false } = {}) => {
-        if (planner) {
-            const plan = planner(
-                hrid,
-                count,
-                config.getSettingValue('profitCalc_pricingMode', 'hybrid'),
-                new Set(),
-                new Map(),
-                0,
-                undefined,
-                false,
-                craftIt,
-                goldRate,
-                false,
-                false,
-                undefined,
-                'current',
-                true
-            );
+    const planned = (roots) =>
+        planner(roots, {
+            mode: config.getSettingValue('profitCalc_pricingMode', 'hybrid'),
+            // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
+            timeCostPerHour: Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0),
+            // Nothing can be bought: whatever can be started is crafted, whatever it costs
+            craftOnly: isIronCowCharacter(),
+        }).map((plan) => {
             // Keep the executable plan's choices. Only an unpriced buy leaf can
             // hide a blocked recipe; revaluing the whole tree could invent a
             // blocker for a different intermediate the plan can simply buy.
@@ -5860,6 +5852,16 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                 crafts: complete(plan) ? plannedCrafts(plan) : null,
                 bill: complete(plan) ? plannedPurchases(plan) : [],
             };
+        });
+    // The recipe's materials are one plan, as the list that follows it makes each item one way
+    const inputRoots = (recipe?.inputItems || []).map((input) => [input.itemHrid, input.count]);
+    let inputPlans = null;
+    const material = (hrid, count) => {
+        if (planner) {
+            const index = inputRoots.findIndex(([itemHrid, units]) => itemHrid === hrid && units === count);
+            if (index < 0) return planned([[hrid, count]])[0];
+            inputPlans ||= planned(inputRoots);
+            return inputPlans[index];
         }
         const price = hrid === '/items/coin' ? 1 : buy(hrid, 0);
         return { cost: price === null ? null : price * count, eligibility: { status: 'available' }, bought: true };
@@ -5868,11 +5870,12 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         buy,
         listed,
         material,
-        // Crafted by the same rule as any material. Where nothing can be bought it is crafted whatever it costs. The
-        // planner buys what the player cannot make, and without it there is no recipe to price: no fresh base then
+        // Crafted by the same rule as any material, in one plan with them. The planner buys what the player cannot make,
+        // and without it there is no recipe to price: no fresh base then
         freshBase: (hrid) => {
-            const made = planner ? material(hrid, 1, { craftIt: isIronCowCharacter() }) : null;
-            return made && !made.bought ? made : null;
+            const materials = planner ? planned([...inputRoots, [hrid, 1]]) : null;
+            const made = materials?.pop();
+            return made && !made.bought ? { ...made, materials } : null;
         },
         combineEligibility: combineCraftEligibility,
         enhance: (hrid, from, to) => calculateDirectEnhancementCost(hrid, from, to, gameData),

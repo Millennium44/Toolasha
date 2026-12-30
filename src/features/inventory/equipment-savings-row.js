@@ -80,6 +80,8 @@ import { shopPurchasePriceByMode } from '../../utils/token-valuation.js';
 import { withSharedActionContexts } from '../../utils/action-context.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { findProducingAction } from '../../utils/production-index.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { artisanInputTotal, getArtisanMaterialMode, usesWorstCaseRounding } from '../../utils/artisan-material-mode.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import { explainAbilityLevelUpCost, heldBookCount } from '../../utils/ability-cost-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
@@ -1571,6 +1573,9 @@ export function recipeFor(itemHrid, variant = 'current') {
         // panel says 88.9 shards where the recipe says 100; quoting the 100 is
         // an eleven per cent overcharge on every craft this card prices.
         const saved = variant.includes('no-artisan') ? 0 : artisanBonus(action);
+        // One craft's whole units, as the shopping list counts them
+        const mode = getArtisanMaterialMode();
+        const billed = saved > 0 && usesWorstCaseRounding(mode, 1) ? artisanBonus(action, true) : saved;
 
         return {
             actionHrid,
@@ -1578,6 +1583,7 @@ export function recipeFor(itemHrid, variant = 'current') {
             inputItems: (action.inputItems || []).map((input) => ({
                 ...input,
                 count: (input.count || 0) * (1 - saved),
+                units: artisanInputTotal(input.count || 0, billed, 1, mode),
             })),
             upgradeItemHrid: action.upgradeItemHrid || null,
             // Refinement recipes carry the base's enhancement into the output:
@@ -1596,11 +1602,12 @@ export function recipeFor(itemHrid, variant = 'current') {
  * the slots while you are out fighting.
  *
  * @param {Object} action - The action detail
+ * @param {boolean} [worstCase] - What it saves at least, for a craft billed on its own
  * @returns {number} 0 to 1
  */
-function artisanBonus(action) {
+function artisanBonus(action, worstCase = false) {
     try {
-        return calculateArtisanBonus(action) || 0;
+        return calculateArtisanBonus(action, { worstCase }) || 0;
     } catch (error) {
         console.error('[EquipmentSavings] Reading the artisan bonus failed:', error);
         return 0;
@@ -2096,57 +2103,52 @@ function craftMaterialsCost(itemHrid, recipe, enhancementLevel = 0, variant = 'c
  * @returns {{cost: number, upgradeBaseLevel: number, consumed: Object|null, alternatives: Array<Object>}|null}
  */
 function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility) {
-    const planner = craftingPlanCalculator()?.computeBestCraftingPlan;
-    // The mode's own name, not the side it resolves to: the planner then prices through the profit
-    // context and applies the patient tick, where a bare 'ask'/'bid' is taken as an explicit side and
-    // skips it (the same call the action panel's cost summary makes)
-    const plannerMode = config.getSettingValue?.('profitCalc_pricingMode') || 'hybrid';
+    const planner = craftingPlanCalculator()?.planListCrafts;
     const checks = [
         actionStartEligibility(dataManager.getInitClientData()?.actionDetailMap?.[recipe?.actionHrid], variant),
     ];
-    // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan. Time only
-    // decides: every cost here is the plan's coins
-    const goldRate = Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0);
-    const planFor = (hrid, count) =>
-        variant === 'current' && !respectEligibility && !goldRate
-            ? planner(hrid, count, plannerMode)
-            : planner(
-                  hrid,
-                  count,
-                  plannerMode,
-                  new Set(),
-                  new Map(),
-                  0,
-                  undefined,
-                  false,
-                  false,
-                  goldRate,
-                  false,
-                  false,
-                  undefined,
-                  variant,
-                  respectEligibility
-              );
-    let baseEligibility = null;
-    // How the plan that priced the base makes it, for the shopping list; null when it buys one
-    let baseCrafts = null;
-    // What each of the recipe's other materials comes to and whether the plan crafts it, and those crafts, for the
-    // shopping list
-    let inputCosts = {};
-    let inputCrafts = {};
-    const eligibility = (base) =>
-        combineCraftEligibility([
-            ...checks,
-            ...(baseEligibility && base.level === 0 && base.cost > 0 ? [baseEligibility] : []),
-        ]);
+    // The recipe's other materials, and a fresh base beside them where one is needed: one plan for all of them, as the
+    // shopping list makes each item one way. Null when a material has no price; a base without one is left out
+    const planned = (withBase) => {
+        const roots = recipe.inputItems.map((input) => [input.itemHrid, input.units]);
+        if (withBase) roots.push([recipe.upgradeItemHrid, 1]);
+        const nodes = planner(roots, {
+            // The mode's own name, not the side it resolves to: the planner then prices through the profit
+            // context and applies the patient tick, where a bare 'ask'/'bid' is taken as an explicit side and
+            // skips it (the same call the action panel's cost summary makes)
+            mode: config.getSettingValue?.('profitCalc_pricingMode') || 'hybrid',
+            // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan.
+            // Time only decides: every cost here is the plan's coins
+            timeCostPerHour: Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0),
+            variant,
+            respectEligibility,
+            craftOnly: isIronCowCharacter(),
+        });
+        const base = withBase ? nodes.pop() : null;
+        if (!nodes.every(planPriced)) return null;
+        // What each material comes to and whether the plan crafts it, and those crafts, for the shopping list
+        const inputCosts = {};
+        const inputCrafts = {};
+        for (const node of nodes) {
+            const crafts = plannedCrafts(node);
+            inputCosts[node.itemHrid] = { cost: planCoins(node), crafted: Boolean(crafts), units: node.quantity };
+            Object.assign(inputCrafts, crafts);
+        }
+        return {
+            total: nodes.reduce((sum, node) => sum + planCoins(node), 0),
+            inputCosts,
+            inputCrafts,
+            checks: [...checks, ...nodes.map((node) => craftPlanEligibility(node, variant))],
+            base: planPriced(base) ? base : null,
+        };
+    };
+    // The plan a fresh base was priced by, once it was asked for
+    let withFreshBase = null;
     const plannerBase = (hrid) => {
-        if (planner) {
-            const plan = planFor(hrid, 1);
-            if (planPriced(plan)) {
-                baseEligibility = craftPlanEligibility(plan, variant);
-                baseCrafts = plannedCrafts(plan);
-                return planCoins(plan);
-            }
+        const plan = planner && recipe.inputItems?.length ? planned(true) : null;
+        if (plan?.base) {
+            withFreshBase = plan;
+            return planCoins(plan.base);
         }
         const ask = buyPrice(hrid, 0);
         return ask > 0 ? ask : null;
@@ -2155,17 +2157,26 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
     // Preserve the base choices until the caller can compare their forgone sales and trade-in.
     // Legacy cash-only callers (including the ladder's fresh base) still get the cheapest cash.
     const withBases = (materials, outputCount = 1) => {
-        const alternatives = upgradeBaseRoutes(recipe, enhancementLevel, plannerBase, () => baseCrafts)
+        const alternatives = upgradeBaseRoutes(recipe, enhancementLevel, plannerBase, () =>
+            plannedCrafts(withFreshBase?.base)
+        )
             .filter((base) => base.cost !== null)
-            .map((base) => ({
-                cost: (materials + base.cost) / outputCount,
-                upgradeBaseLevel: base.level,
-                upgradeBaseAcquisition: withInputCrafts(base.acquisition, inputCrafts),
-                eligibility: eligibility(base),
-                consumed: upgradeBaseConsumed(recipe, enhancementLevel, base),
-                inputCosts,
-                baseCost: base.cost,
-            }));
+            .map((base) => {
+                const isFresh = base.level === 0 && base.cost > 0 && !base.acquisition?.kind.startsWith('owned');
+                const plan = (isFresh && withFreshBase) || materials;
+                return {
+                    cost: (plan.total + base.cost) / outputCount,
+                    upgradeBaseLevel: base.level,
+                    upgradeBaseAcquisition: withInputCrafts(base.acquisition, plan.inputCrafts),
+                    eligibility: combineCraftEligibility([
+                        ...plan.checks,
+                        ...(plan.base ? [craftPlanEligibility(plan.base, variant)] : []),
+                    ]),
+                    consumed: upgradeBaseConsumed(recipe, enhancementLevel, base),
+                    inputCosts: plan.inputCosts,
+                    baseCost: base.cost,
+                };
+            });
         if (!alternatives.length) {
             return respectEligibility
                 ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false)
@@ -2177,35 +2188,19 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
 
     if (planner && recipe?.inputItems?.length) {
         try {
-            let total = 0;
-            for (const input of recipe.inputItems) {
-                const plan = planFor(input.itemHrid, input.count || 0);
-                checks.push(craftPlanEligibility(plan, variant));
-                if (!planPriced(plan)) {
-                    // A locked, unbuyable intermediate still has a hypothetical craft
-                    // value. Keep that value and its blocked reason on the row, never Auto.
-                    return respectEligibility
-                        ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false)
-                        : null;
-                }
-                const coins = planCoins(plan);
-                total += coins;
-                const crafts = plannedCrafts(plan);
-                inputCosts[input.itemHrid] = { cost: coins, crafted: Boolean(crafts) };
-                Object.assign(inputCrafts, crafts);
-            }
-
-            return withBases(total, recipe.outputCount > 0 ? recipe.outputCount : 1);
+            const materials = planned(false);
+            if (materials) return withBases(materials, recipe.outputCount > 0 ? recipe.outputCount : 1);
+            // A locked, unbuyable intermediate still has a hypothetical craft
+            // value. Keep that value and its blocked reason on the row, never Auto.
+            return respectEligibility
+                ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false)
+                : null;
         } catch (error) {
             console.error('[EquipmentSavings] The crafting planner failed, falling back to material asks:', error);
         }
     }
 
-    checks.splice(1);
-    baseEligibility = null;
-    baseCrafts = null;
-    inputCosts = {};
-    inputCrafts = {};
+    withFreshBase = null;
     const flat = craftCost({
         inputItems: recipe?.inputItems,
         priceOf: (hrid) => buyPrice(hrid, 0),
@@ -2214,7 +2209,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
         haveBase: true,
         upgradeAsk: 0,
     });
-    return flat === null ? null : withBases(flat);
+    return flat === null ? null : withBases({ total: flat, inputCosts: {}, inputCrafts: {}, checks });
 }
 
 /**
@@ -2669,7 +2664,8 @@ function costOf(
                 { gross: option.cost, consumed: option.consumed ? [{ id: consumedId }] : [] },
                 { copies, sellIds: ['worn'], keep: noSell }
             );
-            return { ...option, cash: quote.cash, real: quote.real, wornConsumed: Boolean(usesWorn) };
+            const { cash, real, credit: sold } = quote;
+            return { ...option, cash, real, sold, wornConsumed: Boolean(usesWorn) };
         });
         return chooseCraftAcquisition(options, requireAvailable);
     };
@@ -2687,6 +2683,8 @@ function costOf(
         const cash = Number.isFinite(quote.gross) ? Math.max(0, quote.gross - sold) : null;
         add(id, cash, cash === null ? null : realOf(quote.gross, copy), {
             wornConsumed: wornUsed,
+            gross: quote.gross,
+            sold,
             start: quote,
             byHand: quote.byHand,
             ...extra,
@@ -2819,6 +2817,8 @@ function costOf(
                     inputCosts: craft.inputCosts,
                     baseCost: craft.baseCost,
                     wornConsumed: craft.wornConsumed,
+                    gross: craft.cost,
+                    sold: craft.sold,
                     eligibility,
                     alternatives,
                 });
@@ -2923,6 +2923,8 @@ function costOf(
         result.upgradeBaseAcquisition = chosen.upgradeBaseAcquisition;
         result.inputCosts = chosen.inputCosts;
         result.baseCost = chosen.baseCost;
+        result.gross = chosen.gross;
+        result.sold = chosen.sold;
         result.start = chosen.start || null;
     } else if (chosen.id === 'lower') {
         result.start = chosen.start;
@@ -2993,6 +2995,8 @@ function costTarget(key, target, coins, perDay) {
         upgradeBaseAcquisition,
         inputCosts,
         baseCost,
+        gross,
+        sold,
         wornConsumed,
         start,
         passedOver,
@@ -3041,9 +3045,12 @@ function costTarget(key, target, coins, perDay) {
         // button opens that one rather than always the +0
         upgradeBaseLevel: upgradeBaseLevel || 0,
         upgradeBaseAcquisition,
-        // What the craft counts for each recipe input ({cost, crafted}) and for the base, so the card's lines add up
+        // What the craft counts for each recipe input ({cost, crafted, units}), for the base, in all, and for what it
+        // sells, so the card's lines add up
         inputCosts: inputCosts || {},
         baseCost: baseCost ?? null,
+        gross: gross ?? null,
+        sold: sold ?? null,
         wornConsumed: Boolean(wornConsumed),
         // The copy the chosen route starts from, on a route that starts from another copy
         start: start || null,
@@ -4493,10 +4500,9 @@ function recipeLines(target) {
 
     for (const input of recipe.inputItems) {
         const counted = target.inputCosts?.[input.itemHrid];
-        const count = input.count || 0;
+        const count = counted?.units ?? (input.count || 0);
         const price = counted?.cost > 0 ? counted.cost / count : buyPrice(input.itemHrid, 0);
-        // One decimal once the tea has taken its cut, because the saving is
-        // fractional and 88.9 rounded to 89 hides the very thing being shown
+        // The whole units the list asks for, or without a plan what the tea leaves, to one decimal
         const shown = Number.isInteger(count) ? formatWithSeparator(count) : count.toFixed(1);
         wrap.appendChild(
             priceLine(
@@ -4566,21 +4572,25 @@ function recipeLines(target) {
     }
 
     // The difference is after this sale, so without it the lines would not come to it
-    if (!target.noSell && target.worn?.bid > 0 && !target.wornConsumed) {
-        const { name, offHandName, bid } = target.worn;
+    if (target.sold > 0 && target.worn) {
+        const { name, offHandName } = target.worn;
+        const pieces = target.wornConsumed ? [offHandName] : [name, offHandName];
         wrap.appendChild(
             priceLine(
-                `Sells your worn ${offHandName ? `${name} and ${offHandName}` : name}`,
-                `\u2212${formatWithSeparator(Math.round(bid))}`,
+                `Sells your worn ${pieces.filter(Boolean).join(' and ')}`,
+                `\u2212${formatWithSeparator(Math.round(target.sold))}`,
                 ROW_COLORS.good
             )
         );
     }
 
+    // A sale worth more than the craft leaves coins over, as the lines above it do. There is nothing to save for then
+    const over = target.cost === 0 && !target.done ? Math.max(0, target.sold - target.gross) : 0;
+    const difference = `${over > 0 ? '\u2212' : '+'}${formatWithSeparator(Math.round(over || target.cost))}`;
     wrap.appendChild(
         priceLine(
             'Difference:',
-            target.cost === null ? 'no price' : `+${formatWithSeparator(Math.round(target.cost))}`,
+            target.cost === null ? 'no price' : difference,
             target.cost === null ? ROW_COLORS.bad : target.affordable ? ROW_COLORS.good : ROW_COLORS.bad
         )
     );

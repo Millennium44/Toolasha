@@ -19,12 +19,15 @@ const game = vi.hoisted(() => ({
     initClientData: null,
     itemDetails: {},
     blockedActions: new Set(),
+    inventory: [],
 }));
 
 const market = vi.hoisted(() => ({
     /** itemHrid → buy price, or absent for "no market data" */
     prices: {},
     shopCosts: {},
+    /** Items nobody sells, whose price is an estimate */
+    estimated: new Set(),
 }));
 
 const buffs = vi.hoisted(() => ({
@@ -56,12 +59,14 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getActionDrinkSlots: () => [],
         getSkills: () => [],
+        getInventory: () => game.inventory,
     },
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in market.prices ? market.prices[hrid] : null),
+    isPriceEstimated: (hrid) => market.estimated.has(hrid),
 }));
 
 vi.mock('../../utils/game-lookups.js', () => ({
@@ -89,7 +94,8 @@ vi.mock('../../utils/action-calculator.js', () => ({
     calculateActionStats: () => buffs.actionStats,
 }));
 
-const { computeBestCraftingPlan, collectMissingMaterials } = await import('./crafting-plan-calculator.js');
+const { computeBestCraftingPlan, collectMissingMaterials, planListCrafts } =
+    await import('./crafting-plan-calculator.js');
 
 const COWHIDE = '/items/cowhide';
 const LEATHER = '/items/rough_leather';
@@ -104,6 +110,8 @@ beforeEach(() => {
     buffs.actionStats = { actionTime: 10, totalEfficiency: 100 };
     market.prices = { [COWHIDE]: 10, [LEATHER]: 50, [BOOTS]: 500 };
     market.shopCosts = {};
+    market.estimated.clear();
+    game.inventory = [];
     game.itemDetails = {
         [COWHIDE]: { name: 'Cowhide', isTradable: true },
         [LEATHER]: { name: 'Rough Leather', isTradable: true },
@@ -1398,4 +1406,65 @@ test('a shared memo cannot mix valuation, executable and no-Artisan scenarios', 
     expect(calculate('current', true).totalCost).toBe(150);
     expect(calculate('no-artisan', true).totalCost).toBe(300);
     expect(calculate('current', false).totalCost).toBe(45);
+});
+
+describe('the plan a shopping list follows', () => {
+    const LEATHER_ACTION = () =>
+        Object.values(game.initClientData.actionDetailMap).find((action) =>
+            action.outputItems.some((output) => output.itemHrid === LEATHER)
+        );
+    const hold = (itemHrid, count, more) =>
+        game.inventory.push({ itemHrid, count, itemLocationHrid: '/item_locations/inventory', ...more });
+    const unsold = () => market.estimated.add(LEATHER);
+    // A craft takes 5 seconds, 42 coins at this rate, so a leather costs 72 to craft and 50 to buy
+    const DEAR = 30_000;
+    // Each row: the leathers wanted, the gold rate, a setup, whether they are crafted, and the coins shown
+    test.each([
+        ['free time', 6, 0, () => {}, 'craft', 180],
+        ['time that costs more than it saves', 6, DEAR, () => {}, 'buy', 300],
+        ['that time, with the materials held', 6, DEAR, () => hold(COWHIDE, 18), 'craft', 180],
+        ['that time, with most of them held', 6, DEAR, () => hold(COWHIDE, 15), 'craft', 180],
+        ['that time, with copies held above +0', 6, DEAR, () => hold(COWHIDE, 18, { enhancementLevel: 1 }), 'buy', 300],
+        ['all of it bought as planned', 6, DEAR, () => hold(LEATHER, 6), 'buy', 300],
+        ['all of it crafted as planned', 6, 0, () => hold(LEATHER, 6), 'craft', 180],
+        ['part of it bought as planned', 6, DEAR, () => hold(LEATHER, 5), 'buy', 300],
+        [
+            'two to a craft: seven take four crafts',
+            7,
+            0,
+            () => (LEATHER_ACTION().outputItems[0].count = 2),
+            'craft',
+            120,
+        ],
+        ['Artisan: 18.9 cowhides are bought as 19', 7, 0, () => (buffs.artisanBonus = 0.1), 'craft', 190],
+        ['nobody selling any', 6, DEAR, unsold, 'craft', 180],
+        [
+            'nobody selling any, and no level for it',
+            6,
+            DEAR,
+            () => unsold() && game.blockedActions.add(LEATHER_ACTION()),
+            'buy',
+            300,
+        ],
+        ['an NPC shop that sells it', 6, DEAR, () => unsold() && (market.shopCosts[LEATHER] = 40), 'buy', 240],
+        ['none wanted', 0, 0, () => {}, 'buy', 0],
+    ])('%s', (_label, count, timeCostPerHour, setup, strategy, totalCost) => {
+        setup();
+        const [plan] = planListCrafts([[LEATHER, count]], { timeCostPerHour });
+        expect(plan).toMatchObject({ strategy, totalCost, quantity: count });
+    });
+
+    test('nothing can be bought: whatever can be started is crafted, at any gold rate', () => {
+        const [plan] = planListCrafts([[LEATHER, 6]], { timeCostPerHour: DEAR, craftOnly: true });
+        expect(plan).toMatchObject({ strategy: 'craft', totalCost: 180 });
+    });
+
+    test('an item two materials need is made one way for both', () => {
+        const plans = planListCrafts([
+            [BOOTS, 1],
+            [LEATHER, 2],
+        ]);
+        expect(plans[0].children[0].strategy).toBe(plans[1].strategy);
+        expect(plans.map((plan) => plan.totalCost)).toEqual([180, 60]);
+    });
 });
