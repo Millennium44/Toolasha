@@ -2367,6 +2367,13 @@ export const settingsGroups = {
                 default: true,
                 help: "Adds a button before Refresh that opens the other version of refined gear (a refined item's regular version, or a regular item's refined one) at the same enhancement level. On the all-levels view it opens the +0 book.",
             },
+            market_backButton: {
+                id: 'market_backButton',
+                label: 'Market: Back button',
+                type: 'checkbox',
+                default: true,
+                help: 'A Back button left of the Marketplace title opens the item page you had open before, like a browser. It keeps up to 20 pages, forgotten on a reload or character switch.',
+            },
             market_navShortLabels: {
                 id: 'market_navShortLabels',
                 label: 'Market: Shorter View All buttons',

@@ -118,6 +118,7 @@ const ESSENTIALS = [
     'requiredMaterials',
     'actionPanel_enhanceMatLimitProtections',
     'market_refinedVersionToggle',
+    'market_backButton',
     'market_navShortLabels',
     'market_listingPins',
     'enhanceSim_expectedActionsButton',

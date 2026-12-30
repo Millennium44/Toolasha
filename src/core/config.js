@@ -328,6 +328,13 @@ class Config {
                 description: 'View Refined / Regular Version button in the marketplace nav row',
                 settingKey: 'market_refinedVersionToggle',
             },
+            marketBackButton: {
+                enabled: false,
+                name: 'Market Back Button',
+                category: 'Market',
+                description: 'Back button left of the Marketplace title for the item page opened before',
+                settingKey: 'market_backButton',
+            },
             marketNavShortLabels: {
                 enabled: false,
                 name: 'Market Nav Short Labels',
