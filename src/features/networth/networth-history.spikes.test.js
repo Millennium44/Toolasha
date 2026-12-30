@@ -23,6 +23,7 @@ vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () =>
 vi.mock('./networth-exclusions.js', () => ({ initExclusions: vi.fn(async () => {}) }));
 
 const { default: networthHistory } = await import('./networth-history.js');
+const { withoutHouseSpikes } = await import('./networth-house-spikes.js');
 
 const HOUR = 3_600_000;
 const NOW = Date.parse('2026-12-26T12:00:00Z');
@@ -91,6 +92,87 @@ describe('a real balance is never left out', () => {
         networthHistory.history = points;
         expect(networthHistory.getHistory()).toBe(points);
         expect(networthHistory.hiddenReadings()).toBe(0);
+    });
+});
+
+describe('a house valued far too high for some hours', () => {
+    /** Live, 2026-12-30 06:27, 07:27, 08:27 and 09:27: only the house was wrong */
+    const LIVE = [
+        [1_120_991_703, 19_797_872_934],
+        [2_398_599_132, 21_008_567_701],
+        [12_469_216_722, 31_064_701_485],
+        [1_113_107_467, 19_708_613_950],
+    ];
+    const live = () =>
+        LIVE.map(([house, total], i) => ({
+            ...at(8 - i, total, { house, nonExcluded: total - 5, gold: 1_019_000_000 }),
+        }));
+
+    test('both hours read with the house beside them, and the All-Time High is right again', () => {
+        const stored = live();
+        const before = JSON.stringify(stored);
+        networthHistory.history = stored;
+        const read = networthHistory.getHistory();
+        const over = LIVE[2][0] - LIVE[0][0];
+        expect(read.map((point) => point.house)).toEqual([LIVE[0][0], LIVE[0][0], LIVE[0][0], LIVE[3][0]]);
+        expect(read[2]).toEqual({
+            ...stored[2],
+            house: LIVE[0][0],
+            total: LIVE[2][1] - over,
+            nonExcluded: LIVE[2][1] - 5 - over,
+        });
+        expect(Math.max(...read.map((point) => point.total))).toBeLessThan(19_800_000_000);
+        // Every point is still there, and storage holds them as they were
+        expect(networthHistory.hiddenReadings()).toBe(0);
+        expect(JSON.stringify(networthHistory.history)).toBe(before);
+        networthHistory.history = read;
+        expect(networthHistory.getHistory()).toBe(read);
+    });
+
+    test('a pull from a device holding the same readings, or some this one lacks, reads the same', () => {
+        const points = live();
+        networthHistory.history = [points[0], points[1], points[3]];
+        networthHistory._adoptPulled('char-1', live(), []);
+        const read = networthHistory.getHistory();
+        expect(read).toHaveLength(4);
+        expect(read.slice(0, 3).map((point) => point.house)).toEqual(Array(3).fill(LIVE[0][0]));
+        networthHistory._adoptPulled('char-1', live(), []);
+        expect(networthHistory.getHistory()).toEqual(read);
+    });
+
+    test('the item detail of such an hour holds the rooms of the last good one', () => {
+        networthHistory.history = live();
+        const items = (value) => ({
+            '/items/milk:0': { count: 1, value: 7 },
+            'house:/house_rooms/gym': { count: 8, value },
+        });
+        networthHistory.detailHistory = live().map(({ t, house }) => ({ t, items: items(house) }));
+        expect(networthHistory.getDetailSnapshot(live()[2].t).items).toEqual(items(LIVE[0][0]));
+        expect(networthHistory.getDetailSnapshot(live()[3].t).items).toEqual(items(LIVE[3][0]));
+    });
+
+    const house = (hoursAgo, value, total = 1e10 + value, extra = {}) =>
+        at(hoursAgo, total, { house: value, ...extra });
+    const marker = { marker: { changes: [] } };
+    test.each([
+        ['an upgrade that stays', [house(5, 1e9), house(4, 2e9), house(3, 2e9), house(2, 2.1e9)]],
+        ['a slow rise', [house(5, 1e9), house(4, 1.3e9), house(3, 1.7e9), house(2, 2.2e9)]],
+        ['a rise that is back a day later', [house(40, 1e9), house(39, 2e9), house(15, 2e9), house(14, 1e9)]],
+        ['a small spike', [house(4, 1e9), house(3, 1.4e9), house(2, 1e9)]],
+        ['back at another level', [house(4, 1e9), house(3, 9e9), house(2, 1.5e9)]],
+        ['the newest reading', [house(4, 1e9), house(3, 9e9)]],
+        ['a dip', [house(5, 1e9), house(4, 1e8), house(3, 1e9), house(2, 1e8), house(1, 1e9)]],
+        [
+            'a room put back in and out: the total never moved',
+            [house(4, 1e9, 2e10), house(3, 9e9, 2e10), house(2, 1e9, 2e10)],
+        ],
+        ['a setting change on it', [house(4, 1e9), house(3, 9e9, 19e9, marker), house(2, 1e9)]],
+        ['a setting change after it', [house(4, 1e9), house(3, 9e9), house(2, 1e9, 11e9, marker)]],
+        ['the houses left out', [house(4, 0), house(3, 9e9), house(2, 0)]],
+        ['an entry that is no reading', [house(4, 1e9), null, house(2, 1e9)]],
+        ['readings without a house', [at(4, 1e9), at(3, 3e9), at(2, 1e9)]],
+    ])('%s is left alone', (_name, points) => {
+        expect(withoutHouseSpikes(points)).toBe(points);
     });
 });
 

@@ -487,10 +487,12 @@ class NetworthMovers {
     /**
      * What moved at one reading, against the nearest earlier reading that has a map.
      * @param {number} t - The reading's timestamp
+     * @param {(t: number) => Object|undefined} [readingAt] - The history's reading at a time, as it is shown: a house
+     *   put back after a price fault is not in the maps
      * @returns {Promise<Object>} `{state, ...}`: 'no-map' (this reading has none), 'no-previous', 'unreadable',
      *   'stale' (the character changed while reading), or a diff from {@link diffRecords} with `since` and `at`
      */
-    async detailFor(t) {
+    async detailFor(t, readingAt = () => undefined) {
         const characterId = this.characterId;
         const generation = this._generation;
         const entry = this.index.find((e) => e.t === t);
@@ -505,7 +507,11 @@ class NetworthMovers {
             if (!cur || cur.cid !== characterId || !Array.isArray(cur.rows)) return { state: 'no-map' };
             const prev = before ? records.get(keys[1]) : null;
             if (!prev || prev.cid !== characterId || !Array.isArray(prev.rows)) return { state: 'no-previous', at: t };
-            return { ...diffRecords(prev, cur), since: prev.t, at: cur.t };
+            const shown = (rec) => {
+                const { house = rec.house, total = rec.total, nonExcluded = rec.nonExcluded } = readingAt(rec.t) || {};
+                return { ...rec, house, total, nonExcluded };
+            };
+            return { ...diffRecords(shown(prev), shown(cur)), since: prev.t, at: cur.t };
         } catch (error) {
             console.warn('[NetworthMovers] Reading failed:', error);
             return { state: 'unreadable' };

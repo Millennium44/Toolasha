@@ -215,10 +215,11 @@ export function renderMoversResult(result, marker = null) {
  * @param {Object} params - Inputs
  * @param {{t: number, total: number}} params.snapshot - The chart point
  * @param {{x: number, y: number}} params.at - Where to open, in viewport pixels
+ * @param {(t: number) => Object|undefined} [params.readingAt] - See {@link networthMovers.detailFor}
  * @param {Function} [params.onClose] - Called once when the panel goes away
  * @returns {{close: Function, element: HTMLElement, done: Promise<void>}} Handle
  */
-export function openMoversPanel({ snapshot, at, onClose }) {
+export function openMoversPanel({ snapshot, at, readingAt, onClose }) {
     document.getElementById(MOVERS_PANEL_ID)?.remove();
 
     const panel = el('div');
@@ -280,7 +281,7 @@ export function openMoversPanel({ snapshot, at, onClose }) {
     }, 0);
 
     const done = (async () => {
-        const result = await networthMovers.detailFor(snapshot.t);
+        const result = await networthMovers.detailFor(snapshot.t, readingAt);
         if (closed) return;
         content.replaceChildren(renderMoversResult(result, snapshot.marker || null));
     })();

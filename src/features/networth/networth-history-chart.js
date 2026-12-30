@@ -1889,6 +1889,7 @@ class NetworthHistoryChart {
             this._moversPanel = openMoversPanel({
                 snapshot,
                 at,
+                readingAt: (t) => networthHistory.getHistory().find((point) => point.t === t),
                 onClose: () => {
                     this._moversPanel = null;
                 },
