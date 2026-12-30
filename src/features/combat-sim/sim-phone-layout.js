@@ -85,9 +85,39 @@ export const SIM_PHONE_CSS = `
     }
 `;
 
-/** Install the stylesheet. Safe to call whenever a sim panel is built. */
+export const SIM_TOUCH_STYLE_ID = 'mwi-sim-touch-targets';
+
+/** Tap targets for the Combat Sim's small controls: by pointer, not width, so a narrow desktop window is unchanged */
+export const SIM_TOUCH_CSS = `
+    @media (pointer: coarse) {
+        #mwi-csim-queue-add, #mwi-csim-run, #mwi-csim-grid-show, [data-grid-open], #mwi-csim-grid-back,
+        #mwi-csim-baseline-select, #mwi-csim-history-csv, #mwi-csim-history-clear { min-height: 32px; }
+        #mwi-csim-stop { min-height: 32px; min-width: 44px; }
+        /* The whole label of a tick row is the target; the rows carry their own space, so the gap closes up.
+           No :has() here: under a main panel it slows Firefox on every insert */
+        #mwi-csim-allzones-row label,
+        #mwi-csim-zone-checklist label { min-height: 32px; }
+        #mwi-csim-allzones-row { row-gap: 2px !important; }
+        #mwi-csim-history-section [data-add-comparison],
+        #mwi-csim-history-section span[data-delete-history] {
+            display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px;
+        }
+        /* Keeps a thumb on "+ compare" clear of the delete cross */
+        #mwi-csim-history-section [data-add-comparison] { margin-right: 6px; }
+        /* A table cell takes its height and padding, not min-width */
+        #mwi-csim-history-section td[data-remove-comparison],
+        #mwi-csim-history-section td[data-delete-history] { height: 32px; padding: 2px 13px !important; }
+        /* No hover title on touch, so a long run name wraps instead of losing its zone */
+        #mwi-csim-history-section [data-other-run] > span:first-child {
+            white-space: normal !important; overflow-wrap: anywhere;
+        }
+    }
+`;
+
+/** Install the stylesheets. Safe to call whenever a sim panel is built. */
 export function ensureSimPhoneStyles() {
     addStyles(SIM_PHONE_CSS, SIM_PHONE_STYLE_ID);
+    addStyles(SIM_TOUCH_CSS, SIM_TOUCH_STYLE_ID);
 }
 
 export const SIM_UPGRADE_PHONE_STYLE_ID = 'mwi-sim-upgrade-phone-layout';
