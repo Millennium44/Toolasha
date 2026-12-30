@@ -108,6 +108,11 @@ export function sourceShortMark(attribution, key) {
     if (key === 'offline' && attribution?.partialOfflineSessions > 0) return '~ ';
     // Opened chests come off at what net worth carried them at, here a minimum: a cost that is understated
     if (key === 'chests' && attribution?.partlyPricedChests > 0) return '~ ';
+    if (key === 'labyrinth' && labyrinthShort(attribution)) {
+        const { noSupplies = 0, partSupplies = 0 } = attribution.labyrinthBasis;
+        // Rewards nobody saw make it too low, supplies nobody recorded too high
+        return noSupplies + partSupplies > 0 || shortOfItems(attribution, key) ? '~ ' : '≥ ';
+    }
     if (!shortOfItems(attribution, key)) return '';
     return PRICED_SOURCE_KINDS[key] === 'income' ? '≥ ' : '~ ';
 }
@@ -123,6 +128,15 @@ function shortOfItems(attribution, key) {
 }
 
 /**
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {boolean} Whether a counted labyrinth run is short of rewards or of supplies
+ */
+function labyrinthShort(attribution) {
+    const { partRewards = 0, noSupplies = 0, partSupplies = 0 } = attribution?.labyrinthBasis || {};
+    return partRewards + noSupplies + partSupplies > 0;
+}
+
+/**
  * The mark on a figure built from several rows (the explained total, the residual): "~" when any row is short,
  * because a short income and a short cost pull it in opposite directions and neither is a bound.
  * @param {Object} attribution - From `attributeGoldSources`
@@ -131,7 +145,8 @@ function shortOfItems(attribution, key) {
 export function netShortMark(attribution) {
     return Object.keys(PRICED_SOURCE_KINDS).some((key) => shortOfItems(attribution, key)) ||
         attribution?.partialOfflineSessions > 0 ||
-        attribution?.partlyPricedChests > 0
+        attribution?.partlyPricedChests > 0 ||
+        labyrinthShort(attribution)
         ? '~ '
         : '';
 }
@@ -263,13 +278,15 @@ function excludedChange(categories) {
 /**
  * How much of the window's change one figure is, as a percentage. The part a net worth setting moved is nobody's
  * income, so it is not in the change being explained. A figure running the other way explains none of the change
- * and has no share: 5M earned in a week that lost 20M is not 25% of the loss.
+ * and has no share: 5M earned in a week that lost 20M is not 25% of the loss. A setting that repriced everything moved
+ * the change by an unknown amount, and then nothing has one.
  * @param {number|null} value - Coins
  * @param {Object|null} totals - `attribution.totals`
  * @returns {number|null} 0 or more, or null when it has no share
  */
 export function shareOfChange(value, totals) {
     if (!Number.isFinite(value) || !Number.isFinite(totals?.delta)) return null;
+    if (totals.repricingChanges?.length > 0) return null;
     const change = totals.delta - (totals.settingChange || 0);
     if (change === 0 || value * change < 0) return null;
     return Math.abs(value / change) * 100;
@@ -361,18 +378,39 @@ export function chestSidesText(attribution) {
 /**
  * What the labyrinth row does not have, in one sentence each.
  * @param {Object|null} basis - `attribution.labyrinthBasis`
- * @returns {string} The sentences, or '' when every run has its supplies
+ * @returns {string} The sentences, or '' when every run has its rewards and supplies
  */
 export function labyrinthCoverageText(basis) {
     const parts = [];
+    if (basis?.noRewards > 0) {
+        parts.push(
+            basis.noRewards === 1
+                ? '1 run without recorded rewards is left out.'
+                : `${basis.noRewards} runs without recorded rewards are left out.`
+        );
+    }
+    if (basis?.partRewards > 0) {
+        parts.push(
+            `${plural(basis.partRewards, 'run')} not seen to the end (or still going), so ` +
+                `${basis.partRewards === 1 ? 'it' : 'they'} brought at least what is counted.`
+        );
+    }
     if (basis?.noSupplies > 0) {
         parts.push(
             `${plural(basis.noSupplies, 'run')} with no record of supplies used (a run still going has none until it ` +
-                'ends), so what they cost is not taken off.'
+                'ends), so what they cost is not taken off and this row is too high.'
         );
     }
     if (basis?.partSupplies > 0) {
-        parts.push(`${plural(basis.partSupplies, 'run')} with only part of the supplies recorded, so they cost more.`);
+        parts.push(
+            `${plural(basis.partSupplies, 'run')} with only part of the supplies recorded: they cost more than is ` +
+                'taken off here, so this row is too high.'
+        );
+    }
+    if (basis?.runs > 0 && config.getSetting('labyrinthRunLedger') === false) {
+        parts.push(
+            'Supplies are not being recorded: the “Labyrinth: record what each run leaves unspent” setting is off.'
+        );
     }
     if (basis?.ambiguousEntries > 0) {
         parts.push(
@@ -788,7 +826,7 @@ export function buildTotalsTable(attribution) {
         if (text === 'Share of change') {
             cell.title =
                 'How much of the measured change this row is, with what a net worth setting moved left out. A row ' +
-                'that ran against the change has no share of it.';
+                'that ran against the change has no share of it, and none has one when a setting repriced what you own.';
         }
         cell.style.cssText = `text-align: ${align}; padding: 3px 6px; color: #9ca3af; font-weight: 600;
             border-bottom: 1px solid rgba(255,255,255,0.12);`;
@@ -987,9 +1025,7 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     const explained = attribution?.totals?.explained ?? 0;
     if (Number.isFinite(delta)) {
         const settingChange = attribution.totals.settingChange || 0;
-        // A setting that repriced everything moved the total by an unknown amount, so there is nothing to divide by
-        const repriced = attribution.totals.repricingChanges?.length > 0;
-        const pct = repriced ? null : shareOfChange(explained, attribution.totals);
+        const pct = shareOfChange(explained, attribution.totals);
         const against = explained * (delta - settingChange) < 0;
         const figure = `${netShortMark(attribution)}${networthFormatter(Math.round(explained))}`;
         summary.textContent =

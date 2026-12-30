@@ -2369,6 +2369,72 @@ describe('the Labyrinth row', () => {
         ],
         ['a token net worth counts', { runs: [run({ loot: { [TOKEN]: 700 } })] }, 7000 - 550],
         ['nothing recorded', {}, 0],
+        ['a run whose rewards nobody recorded is no loss', { runs: [run({ loot: undefined })] }, 0],
+        [
+            'runs only the log saw, after one not seen to its end: each its own',
+            {
+                days: live(start, [at(2), boxes(3)]),
+                log: [entry(at(8), at(12), boxes(4)), entry(at(14), at(20), boxes(2))],
+            },
+            9000,
+        ],
+        [
+            'the same, the first filed by inference',
+            {
+                runs: [run({ endedAt: at(2), endedByInference: true, loot: boxes(3) })],
+                log: [entry(at(8), at(12), boxes(4)), entry(at(14), at(20), boxes(2))],
+            },
+            9000 - 550,
+        ],
+        [
+            'an entry that opened while the run was seen, and outlasts it, is that run',
+            {
+                days: live(start, [at(2), boxes(3)]),
+                log: [entry(at(1), at(5), boxes(4)), entry(at(4), at(6), boxes(5))],
+            },
+            5000,
+        ],
+        [
+            'ended while the connection was down, the end read just after the login',
+            {
+                days: [...live(start, [at(2), boxes(1)]), away(at(2.1), at(8))],
+                runs: [run({ endedAt: at(8) + 20_000, loot: boxes(1) })],
+            },
+            1000 - 600,
+        ],
+        [
+            'still going at the login after an offline stretch: what came back later is its own',
+            {
+                days: [...live(start, [at(2), boxes(1)], [at(4), boxes(1)]), away(at(2.1), at(4))],
+                runs: [run({ endedAt: at(6), loot: boxes(1) })],
+            },
+            1000 - 550,
+        ],
+        [
+            'two copies, one from the door and one that saw the end: the fuller of each, never the sum',
+            {
+                runs: [
+                    run({
+                        key: iso(start).replace('Z', '000001Z'),
+                        spent: { torch: 60 },
+                        left: { torch: 40 },
+                        endedAt: at(3),
+                        endedByInference: true,
+                        loot: boxes(1),
+                    }),
+                    run({ startTrusted: false, spent: { torch: 30 }, crates: undefined }),
+                ],
+            },
+            4000 - 300 - 100,
+        ],
+        [
+            'an entry of a short run that opened just before the next one started',
+            {
+                days: [...live(start, [start + 30_000, boxes(5)]), ...live(start + 100_000, [at(2), boxes(1)])],
+                log: [entry(start + 10_000, start + 50_000, boxes(5))],
+            },
+            6000,
+        ],
     ])('%s', (_name, input, expected) => {
         const result = attribute(input);
         expect(result.totals.sources.labyrinth).toBeCloseTo(expected, 6);
@@ -2396,16 +2462,24 @@ describe('the Labyrinth row', () => {
         expect(sources).toMatchObject({ labyrinth: 4000 - 550, chests: 3000 - 4000 });
     });
 
-    test('an unpriced reward is named, and runs short of supplies are counted', () => {
+    test('an unpriced reward is named, and runs short of rewards or supplies are counted', () => {
         const { unpricedSourceItems, labyrinthBasis } = attribute({
             days: live(at(8), [at(9), boxes(1)]),
             runs: [
                 run({ loot: { ...boxes(1), '/items/purity_rune': 1 } }),
                 run({ key: iso(at(7)), endedAt: at(7.5), crates: undefined }),
+                run({ key: iso(at(10)), endedAt: at(11), loot: undefined }),
             ],
         });
         expect(unpricedSourceItems.labyrinth).toEqual(['/items/purity_rune']);
-        expect(labyrinthBasis).toEqual({ runs: 3, noSupplies: 1, partSupplies: 1, ambiguousEntries: 0 });
+        expect(labyrinthBasis).toEqual({
+            runs: 4,
+            noRewards: 1,
+            partRewards: 1,
+            noSupplies: 1,
+            partSupplies: 1,
+            ambiguousEntries: 0,
+        });
     });
 });
 

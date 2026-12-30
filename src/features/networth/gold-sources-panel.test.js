@@ -9,8 +9,9 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import dataManager from '../../core/data-manager.js';
 
+const settingsOff = vi.hoisted(() => new Set());
 vi.mock('../../core/config.js', () => ({
-    default: { Z_FLOATING_PANEL: 1100, getSetting: () => true, getSettingValue: () => null },
+    default: { Z_FLOATING_PANEL: 1100, getSetting: (id) => !settingsOff.has(id), getSettingValue: () => null },
 }));
 
 const collectGoldSourceInputs = vi.fn(async () => ({}));
@@ -60,6 +61,7 @@ const {
     formatAttributionAsText,
     coveredDaysText,
     netShortMark,
+    sourceShortMark,
     MODAL_ID,
 } = await import('./gold-sources-panel.js');
 const { restoreGeometry } = await import('../../utils/panel-geometry.js');
@@ -674,12 +676,13 @@ describe('both sides of the chest row', () => {
         expect(buildTotalsTable(attribution()).querySelector('.mwi-gold-sources-row-chest-sides')).toBeNull();
     });
 
-    test('a setting that repriced everything is dated, copied, and leaves no percentage on the summary', () => {
+    test('a setting that repriced everything is dated, copied, and leaves no percentage', () => {
         const body = buildPanelBody(opened);
         for (const text of [body.textContent, formatAttributionAsText(opened)]) {
             expect(text).toContain('2026-08-20: Net worth pricing side: ask to bid');
         }
         expect(body.querySelector('.mwi-gold-sources-summary').textContent).not.toContain('%');
+        expect(body.querySelector('table').textContent).not.toContain('%');
     });
 });
 
@@ -717,7 +720,14 @@ describe('the Labyrinth row', () => {
     test('says under the row, and in the copied text, what its supplies are short of', () => {
         const short = attribution({
             unpricedSourceItems: { labyrinth: ['/items/purity_rune'] },
-            labyrinthBasis: { runs: 3, noSupplies: 2, partSupplies: 1, ambiguousEntries: 1 },
+            labyrinthBasis: {
+                runs: 8,
+                noRewards: 4,
+                partRewards: 1,
+                noSupplies: 2,
+                partSupplies: 1,
+                ambiguousEntries: 1,
+            },
         });
         const table = buildTotalsTable(short);
         // Rewards and supplies are in one figure, so an unpriced one is no bound in either direction
@@ -727,11 +737,29 @@ describe('the Labyrinth row', () => {
             formatAttributionAsText(short),
         ]) {
             expect(text).toContain('2 runs with no record of supplies');
-            expect(text).toContain('1 run with only part');
+            expect(text).toContain('4 runs without recorded rewards are left out');
+            expect(text).toContain('at least what is counted');
+            expect(text).toMatch(/1 run with only part[^.]*cost more than is taken off/);
             expect(text).toContain('1 loot log record lay');
         }
         const whole = attribution({ labyrinthBasis: { runs: 3, noSupplies: 0, partSupplies: 0, ambiguousEntries: 0 } });
-        expect(buildTotalsTable(whole).querySelector('.mwi-gold-sources-row-labyrinth-note')).toBeNull();
+        const noteOf = (value) => buildTotalsTable(value).querySelector('.mwi-gold-sources-row-labyrinth-note');
+        expect(noteOf(whole)).toBeNull();
+        expect(netShortMark(whole)).toBe('');
+        settingsOff.add('labyrinthRunLedger');
+        expect(noteOf(whole).textContent).toContain('record what each run leaves unspent');
+        settingsOff.clear();
+    });
+
+    test.each([
+        ['rewards that may have gone unseen: at least', { partRewards: 1 }, '≥ '],
+        ['supplies that are not recorded: an estimate', { noSupplies: 1 }, '~ '],
+        ['both ways', { partRewards: 1, partSupplies: 1 }, '~ '],
+        ['runs left out change nothing in it', { noRewards: 3 }, ''],
+    ])('its mark, %s', (_name, basis, mark) => {
+        const short = attribution({ labyrinthBasis: { runs: 3, ...basis } });
+        expect(sourceShortMark(short, 'labyrinth')).toBe(mark);
+        expect(netShortMark(short)).toBe(mark ? '~ ' : '');
     });
 });
 

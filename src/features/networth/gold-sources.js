@@ -1863,6 +1863,8 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
     let liveSince = null;
     for (const row of liveDays || []) {
         for (const [key, held] of Object.entries(row?.runs || {})) {
+            // A labyrinth run's key is not a date; not every engine's `Date.parse` is sure to say so
+            if (key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
             const start = Date.parse(key);
             if (!Number.isFinite(start)) continue;
             const run = runAt(start);
@@ -1946,19 +1948,54 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
 const LABYRINTH_SUPPLIES = ['torch', 'shroud', 'beacon'];
 
 /**
- * The labyrinth runs the ledger holds, one per run: a run filed under two spellings of its start is one run, and the
- * copy that saw more spent stands.
+ * Two ledger copies of one run as one: the supplies of the copy that saw more spent, the larger count of each reward,
+ * and the end of a copy that saw it. Nothing is added up, since both watched the same run.
+ * @param {Object} a - One copy
+ * @param {Object} b - The other
+ * @returns {Object} A ledger record
+ */
+function oneLedgerRun(a, b) {
+    const spent = (run) => LABYRINTH_SUPPLIES.reduce((sum, kind) => sum + num(run?.spent?.[kind]), 0);
+    const [fuller, other] = spent(b) > spent(a) ? [b, a] : [a, b];
+    const merged = { ...fuller };
+
+    const hasLoot = (run) => Boolean(run.loot) && typeof run.loot === 'object';
+    if (hasLoot(a) || hasLoot(b)) {
+        merged.loot = { ...(hasLoot(fuller) ? fuller.loot : {}) };
+        for (const [itemHrid, count] of Object.entries(hasLoot(other) ? other.loot : {})) {
+            merged.loot[itemHrid] = Math.max(num(merged.loot[itemHrid]), num(count));
+        }
+    }
+    if (!merged.crates && other.crates) merged.crates = other.crates;
+    merged.itemHrids = { ...other.itemHrids };
+    for (const [kind, itemHrid] of Object.entries(fuller.itemHrids || {})) {
+        if (itemHrid || !merged.itemHrids[kind]) merged.itemHrids[kind] = itemHrid;
+    }
+
+    // An end that was seen beats one that was inferred; of two seen the earlier, of two inferred the later sighting
+    const sawEnd = [a, b].filter((run) => run.endedByInference !== true);
+    merged.endedByInference = sawEnd.length === 0;
+    merged.endedAt =
+        sawEnd.length > 0
+            ? Math.min(...sawEnd.map((run) => num(run.endedAt)))
+            : Math.max(num(a.endedAt), num(b.endedAt));
+    // The supplies are whole only where one copy saw the run from its door to its end
+    merged.startTrusted = sawEnd.some((run) => run.startTrusted === true);
+    return merged;
+}
+
+/**
+ * The labyrinth runs the ledger holds, one per run: a run filed under two spellings of its start is one run.
  * @param {Array<Object>} ledger - The labyrinth run ledger's ring
  * @returns {Map<number, Object>} Start in epoch ms → the run
  */
 function ledgerRunsByStart(ledger) {
     const byStart = new Map();
-    const spent = (run) => LABYRINTH_SUPPLIES.reduce((sum, kind) => sum + num(run?.spent?.[kind]), 0);
     for (const run of Array.isArray(ledger) ? ledger : []) {
         const start = num(run?.startedMs) || Number(labyrinthRunStamp(run?.key));
         if (!Number.isFinite(start) || start <= 0) continue;
         const held = byStart.get(start);
-        if (!held || spent(run) > spent(held)) byStart.set(start, run);
+        byStart.set(start, held ? oneLedgerRun(held, run) : run);
     }
     return byStart;
 }
@@ -2009,15 +2046,21 @@ function labyrinthSupplies(run) {
  *
  * A loot log entry does not share its run's start: it opens at the run's first explore action, which has been seen from
  * seconds to most of a day after the run was entered. Exploring stopped and queued again in the same run keeps that
- * opening time and the total so far, so entries that open together are one run and later ones are other runs. So its run is the latest known one that had started by then and was not
- * seen to end before it. An entry that lies across the start of another known run is set aside, and an entry with no
- * known run is a run of its own. Entries of unknown runs that overlap are one run: nobody is in two at once.
+ * opening time and the total so far, so entries that open together are one run and later ones are other runs. So its
+ * run is the latest known one that had started by then and was still being seen: to its end, or, where nobody saw the
+ * end, to its last sighting. One that opens after that is another run. An entry that lies across the start of another
+ * known run is set aside, and an entry with no known run is a run of its own. Entries of unknown runs that overlap are
+ * one run: nobody is in two at once.
  *
  * ## The supplies
  *
  * Only the ledger has them. They leave the bag when the run starts and what was not used comes back when it ends, so
  * they are booked at those two moments. One that falls in offline time is already in the Welcome Back summary and is
- * left to the offline row, and so is the return of a run whose end nobody saw because it came while offline.
+ * left to the offline row, and so is the return of a run that was last seen before an offline stretch and not again
+ * until it had ended, whether the end was then inferred or read at the login.
+ *
+ * A run with no reward reading at all (the ledger has kept rewards since 2026-12-28 only) is left out, supplies too:
+ * booked, it would show as a loss.
  *
  * @param {Object} input
  * @param {Array<Object>} [input.liveDays] - Combat loot recorder rows
@@ -2027,8 +2070,9 @@ function labyrinthSupplies(run) {
  * @param {Function} input.value - `(drops, from, to) => number`, what a set of items is worth; the span is the time
  *   they came in, for naming what could not be priced
  * @returns {{byDay: Map<string, number>, since: number|null, runs: Array<{from: number, to: number,
- *   supplies: 'whole'|'part'|'none'}>, ambiguousEntries: number}} Per-day net, where the records start, the runs with
- *   what is known of their supplies, and the entries set aside
+ *   rewards: 'whole'|'part'|'none', supplies: 'whole'|'part'|'none'}>, ambiguousEntries: number}} Per-day net, where
+ *   the records start, the runs with what is known of their rewards (`part`: at least what is counted, the last of it may
+ *   have gone unseen; `none`: left out) and supplies, and the entries set aside
  */
 export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offline = [], value = () => 0 } = {}) {
     const byDay = new Map();
@@ -2059,6 +2103,7 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
         run.record = record;
         const endedAt = Math.max(num(record.endedAt), start);
         if (record.endedByInference !== true) run.ended = endedAt;
+        else run.lastSeen ??= endedAt;
         // Runs from before the ledger kept the rewards have no `loot`, which is no reading and not a run of nothing
         if (record.loot && typeof record.loot === 'object') {
             run.readings.push({ t: endedAt, value: value(record.loot, start, endedAt), kind: 'archive' });
@@ -2066,22 +2111,35 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
     }
 
     const known = [...runs.values()].sort((a, b) => a.start - b.start);
+    for (const run of known) run.until = run.ended ?? run.lastSeen ?? run.start;
+    const holds = (run, t) => (run.ended === null ? t <= run.until : t < run.until);
     const loose = [];
     let ambiguousEntries = 0;
-    for (const entry of entries || []) {
-        if (!String(entry?.actionHrid || '').startsWith('/actions/labyrinth/')) continue;
-        const from = Date.parse(entry.startTime);
-        if (!Number.isFinite(from)) continue;
-        const ended = Date.parse(entry.endTime);
+    const explored = (entries || [])
+        .filter((entry) => String(entry?.actionHrid || '').startsWith('/actions/labyrinth/'))
+        .map((entry) => ({ entry, from: Date.parse(entry.startTime), ended: Date.parse(entry.endTime) }))
+        .filter(({ from }) => Number.isFinite(from))
+        .sort((a, b) => a.from - b.from);
+    for (const { entry, from, ended } of explored) {
         const to = Number.isFinite(ended) && ended > from ? ended : from;
         if (known.some(({ start }) => start > from + SAME_RUN_SLACK_MS && start < to - SAME_RUN_SLACK_MS)) {
             ambiguousEntries += 1;
             continue;
         }
         const reading = { t: to, value: value(entry.drops, from, to), kind: 'log' };
-        const home = known.findLast(({ start }) => start <= from + SAME_RUN_SLACK_MS);
-        if (home && (home.ended === null || home.ended > from)) home.readings.push(reading);
-        else loose.push({ start: from, end: to, reading });
+        // The run it opened in; only an entry that opened in none may be one stamped just before its run's start
+        const before = known.findLast(({ start }) => start <= from);
+        const home =
+            before && holds(before, from)
+                ? before
+                : known.find(({ start }) => start > from && start <= from + SAME_RUN_SLACK_MS);
+        if (!home) {
+            loose.push({ start: from, end: to, reading });
+            continue;
+        }
+        home.readings.push(reading);
+        // It saw the run for longer than anything else did
+        if (home.ended === null) home.until = Math.max(home.until, to);
     }
 
     const all = [...known];
@@ -2100,9 +2158,15 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
         if (since === null || run.start < since) since = run.start;
 
         const supplies = run.record ? labyrinthSupplies(run.record) : null;
-        const to = Math.max(run.start, num(run.record?.endedAt), ...run.readings.map(({ t }) => t));
-        seen.push({ from: run.start, to, supplies: supplies ? (supplies.whole ? 'whole' : 'part') : 'none' });
-        if (!supplies) continue;
+        const lastReading = Math.max(...run.readings.map(({ t }) => t));
+        const sawAll = Number.isFinite(run.ended) && lastReading >= run.ended - SAME_RUN_SLACK_MS;
+        seen.push({
+            from: run.start,
+            to: Math.max(run.start, num(run.record?.endedAt), lastReading),
+            rewards: run.readings.length === 0 ? 'none' : sawAll ? 'whole' : 'part',
+            supplies: supplies ? (supplies.whole ? 'whole' : 'part') : 'none',
+        });
+        if (!supplies || run.readings.length === 0) continue;
 
         const wasOffline = (t) => offline.some(([start, end]) => t >= start && t <= end);
         if (!wasOffline(run.start)) {
@@ -2110,9 +2174,14 @@ export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offli
         }
         const endedAt = Math.max(num(run.record.endedAt), run.start);
         const next = known.find(({ start }) => start > run.start)?.start ?? Infinity;
+        // Last seen before an offline stretch and not again until it had ended. Compared with the slack, because the
+        // sightings are this device's stamps and the stretch the server's
+        const until = run.ended === null ? next : Math.min(next, endedAt);
         const endedUnseenOffline =
-            run.record.endedByInference === true &&
-            offline.some(([start, end]) => end > (run.lastSeen ?? endedAt) && start < next);
+            run.lastSeen !== null &&
+            offline.some(
+                ([start, end]) => end > run.lastSeen && start > run.lastSeen - SAME_RUN_SLACK_MS && start < until
+            );
         if (!wasOffline(endedAt) && !endedUnseenOffline) {
             add(localDayId(endedAt), value(supplies.returned, endedAt, endedAt));
         }
@@ -2389,7 +2458,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
  *   minimumSourceItems: Object<string, Array<string>>,
- *   labyrinthBasis: {runs: number, noSupplies: number, partSupplies: number, ambiguousEntries: number},
+ *   labyrinthBasis: {runs: number, noRewards: number, partRewards: number, noSupplies: number,
+ *     partSupplies: number, ambiguousEntries: number},
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
  *     sessionCap: number, capReached: boolean, liveSince: number|null, lastLootLog: number|null,
@@ -3036,8 +3106,13 @@ export function attributeGoldSources(input) {
         // The runs behind the labyrinth row, and how many of them say what they used
         labyrinthBasis: {
             runs: labyrinthRunsSeen.length,
-            noSupplies: labyrinthRunsSeen.filter(({ supplies }) => supplies === 'none').length,
-            partSupplies: labyrinthRunsSeen.filter(({ supplies }) => supplies === 'part').length,
+            // Left out whole, so the counts under it are of the other runs
+            noRewards: labyrinthRunsSeen.filter(({ rewards }) => rewards === 'none').length,
+            partRewards: labyrinthRunsSeen.filter(({ rewards }) => rewards === 'part').length,
+            noSupplies: labyrinthRunsSeen.filter(({ rewards, supplies }) => rewards !== 'none' && supplies === 'none')
+                .length,
+            partSupplies: labyrinthRunsSeen.filter(({ rewards, supplies }) => rewards !== 'none' && supplies === 'part')
+                .length,
             ambiguousEntries: labyrinth.ambiguousEntries,
         },
         // What actually fed the combat row, so the panel can say so rather than
