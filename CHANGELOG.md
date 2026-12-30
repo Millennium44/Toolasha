@@ -6,9 +6,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Order forms open below the top prices
+### Order forms leave the top prices visible
 
-The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. They stay there when the form grows or the window changes size; drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
+The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
 
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
