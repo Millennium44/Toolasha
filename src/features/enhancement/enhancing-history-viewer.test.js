@@ -49,7 +49,12 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
     getIronCowValue: () => null,
 }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, getPrice: (hrid, level) => game.market[level] ?? null, on: () => {} },
+    default: {
+        isLoaded: () => true,
+        getPrice: (hrid, level) => game.market[level] ?? null,
+        getPriceTimestamp: () => Date.now(),
+        on: () => {},
+    },
 }));
 
 const { formatDateTime } = await import('../../utils/formatters.js');
@@ -380,6 +385,18 @@ describe('the window', () => {
             .find((button) => button.textContent === 'Open merge in Tracker')
             .click();
         expect(ui.openMerge).toHaveBeenCalledWith([first.id, second.id]);
+    });
+
+    test('no merge is offered over a run the saved-prices filter hides', () => {
+        pricedRun({ target: 5, to: 2 });
+        pricedRun({ from: 2, target: 5, to: 2 }, false);
+        pricedRun({ from: 2, target: 5 });
+        open();
+        itemRows()[0].click();
+        expect(text()).toContain('3 runs could be merged');
+        press('Only runs with saved prices');
+        expect(all('.mwi-enhancing-history-run')).toHaveLength(2);
+        expect(text()).not.toContain('could be merged');
     });
 
     test('sessions that were never read are not shown as an empty history', () => {

@@ -64,6 +64,7 @@ vi.mock('../insights/enhancement-calibration.js', () => ({ default: { recordComp
 vi.mock('../../api/marketplace.js', () => ({
     default: {
         isLoaded: () => state.market !== null,
+        getPriceTimestamp: () => Date.now(),
         getPrice: (hrid, level) =>
             hrid === '/items/holy_brush' ? { ask: 700, bid: 650 } : (state.market?.[level] ?? null),
     },

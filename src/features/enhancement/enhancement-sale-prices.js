@@ -8,7 +8,9 @@
  *   needs no hook at the end of a run, and one closed later at load keeps the price of its last attempt.
  *
  * Each is `{ level, at, ask, bid }`, a side nobody stands on null: never 0, and never the estimate the game's value
- * map fills an empty side with. The pair is stored rather than one figure so the player's own Sell side still decides.
+ * map fills an empty side with. Nothing is saved from an old copy of the market: a run with no price shows none, a
+ * false one would show as a profit. The pair is stored rather than one figure so the player's own Sell side still
+ * decides.
  *
  * Both are of the session's own run, whatever is merged into it, so nothing that merges, splits or folds sessions has
  * to know of them: every copy of a run carries the start it was made with, and its end goes with the attempts that
@@ -29,6 +31,13 @@ import { standingLevel } from './enhancement-session.js';
 const SAME_ATTEMPT_MS = 60_000;
 
 /**
+ * How old a price may be and still be one of now. The game writes its market file about hourly and the market API holds
+ * a copy for 15 minutes, so a price up to an hour and a quarter old is the newest there is; the rest is for a file or a
+ * fetch that comes late. Past it the API is serving an expired copy (offline, or refused).
+ */
+const MAX_PRICE_AGE_MS = 2 * 60 * 60 * 1000;
+
+/**
  * @typedef {Object} SalePrice
  * @property {number} level
  * @property {number} at - Epoch ms
@@ -40,10 +49,13 @@ const SAME_ATTEMPT_MS = 60_000;
  * The market's own two prices of a piece now, no custom price and no Iron Cow value among them.
  * @param {string} itemHrid
  * @param {number} level
- * @returns {SalePrice|null} Null while the market is not loaded, which says nothing of who sells or buys
+ * @returns {SalePrice|null} Null while the market is not loaded or this price is old, unless an order book opened since
+ *   says it anew: neither tells who sells or buys now
  */
 export function readMarketPair(itemHrid, level) {
     if (!marketAPI.isLoaded?.()) return null;
+    // A stamp ahead of the clock says no more of now than one as far behind
+    if (!(Math.abs(Date.now() - marketAPI.getPriceTimestamp(itemHrid, level)) <= MAX_PRICE_AGE_MS)) return null;
     refreshMarketValues();
     const quote = marketAPI.getPrice(itemHrid, level);
     const book = reconcileBook(quote?.ask ?? null, quote?.bid ?? null, itemHrid, level, {

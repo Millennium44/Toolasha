@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { extendSession, foldSessions, createSession, finalizeSession, recordSuccess } from './enhancement-session.js';
 
-const game = vi.hoisted(() => ({ settings: {}, quote: null }));
+const game = vi.hoisted(() => ({ settings: {}, quote: null, age: 0, live: false }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => game.settings[key],
@@ -9,10 +9,19 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => game.quote !== undefined, getPrice: () => game.quote },
+    default: {
+        isLoaded: () => game.quote !== undefined,
+        getPrice: () => game.quote,
+        getPriceTimestamp: () => (game.age === null ? null : Date.now() - game.age),
+        get liveSourced() {
+            return game.live;
+        },
+    },
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ getIronCowValue: () => game.ironCow ?? null }));
 
+const { default: dataManager } = await import('../../core/data-manager.js');
+const { _resetMarketValues, adoptStoredRangeState } = await import('../../utils/market-values.js');
 const { getItemPriceInfo } = await import('../../utils/market-data.js');
 const { readMarketPair, salePriceFrom, savedSalePrices } = await import('./enhancement-sale-prices.js');
 
@@ -37,21 +46,49 @@ beforeEach(() => {
     game.settings = {};
     game.quote = null;
     game.ironCow = null;
+    game.age = 0;
+    game.live = false;
+    vi.restoreAllMocks();
+    _resetMarketValues();
 });
 
 describe('the market pair', () => {
     test.each([
         ['both sides', { ask: 120, bid: 100 }, { ask: 120, bid: 100 }],
         ['a side nobody stands on', { ask: 120, bid: null }, { ask: 120, bid: null }],
-        ['a side held at the usual price', { ask: 120, bid: 100, askEstimated: true }, null],
         ['sides sent as 0 and -1', { ask: -1, bid: 0 }, { ask: null, bid: null }],
         ['nobody at all', null, { ask: null, bid: null }],
     ])('%s', (_name, quote, expected) => {
         game.quote = quote;
         const pair = readMarketPair(SWORD, 3);
-        expect(pair.level).toBe(3);
-        if (expected) expect(pair).toMatchObject(expected);
-        for (const side of [pair.ask, pair.bid]) expect(side === null || side > 0).toBe(true);
+        expect(pair).toMatchObject({ level: 3, ...expected });
+    });
+
+    test('a side held at the usual price, with the ranges off, is no price', () => {
+        adoptStoredRangeState(true, Date.now());
+        game.quote = { ask: 120, bid: 100, askEstimated: true };
+        expect(readMarketPair(SWORD, 3)).toMatchObject({ ask: null, bid: 100 });
+    });
+
+    test('live prices on the test server are not pulled into that server\u2019s range', () => {
+        const values = { marketValuesVersion: 1, marketItemValues: { [SWORD]: { 3: 1000 } } };
+        vi.spyOn(dataManager, 'getMarketItemValues').mockReturnValue(values);
+        game.quote = { ask: 90_000, bid: 80_000 };
+        expect(readMarketPair(SWORD, 3).ask).toBeLessThan(90_000);
+        game.live = true;
+        expect(readMarketPair(SWORD, 3)).toMatchObject(game.quote);
+    });
+
+    test.each([
+        ['the newest market file, about to be replaced', 75, true],
+        ['an expired copy', 3 * 24 * 60, false],
+        ['just past the limit', 121, false],
+        ['stamped ahead of the clock', -121, false],
+        ['of no known time', null, false],
+    ])('is read by its age: %s', (_name, minutes, read) => {
+        game.quote = { ask: 120, bid: 100 };
+        game.age = minutes === null ? null : minutes * 60_000;
+        expect(readMarketPair(SWORD, 3) !== null).toBe(read);
     });
 
     test('is not read while the market is not loaded', () => {
@@ -70,6 +107,7 @@ describe('the market pair', () => {
         for (const quote of [
             { ask: 12_000, bid: 10_000 },
             { ask: 101, bid: 100 },
+            { ask: 500, bid: 500 },
             { ask: 500, bid: null },
             { ask: null, bid: 500 },
         ]) {

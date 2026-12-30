@@ -658,7 +658,7 @@ class EnhancingHistoryViewer {
             rows: groups.map((group, index) => this.buildItemRow(group, index, columns.length)),
             sort: this.itemSort,
             legendParts: [
-                'Luck goes by how many runs take longer; the middle half is typical. Expected is the average, which a ' +
+                'Luck goes by how many runs take longer; roughly the middle half is typical. Expected is the average, which a ' +
                     'few very long runs pull up, so most runs take fewer.',
             ],
         });
@@ -769,7 +769,8 @@ class EnhancingHistoryViewer {
                     `${formatKMB(summary.comparedCost, 1)} where ${formatKMB(summary.expectedCost, 1)} was expected`
             );
         }
-        for (const ids of group.splits) {
+        // The filter hides runs from the middle of a climb, and what is left would then look like one to join
+        for (const ids of this.filters.savedPrices ? [] : group.splits) {
             const merge = note(`${ids.length} runs could be merged `);
             const button = this.linkButton('Open merge in Tracker', () => enhancementUI.openMerge(ids));
             merge.appendChild(button);

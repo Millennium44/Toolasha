@@ -150,25 +150,35 @@ describe('the luck of one finished run', () => {
     test.each([
         ['a long run at twice', 315, 636, 'unlucky'],
         ['a short one at one and a half', 2, 3, null],
-        ['a long one at a tenth', 300, 30, 'lucky'],
+        // One level at a time spreads wider: simulated, 42% and 56% of these runs take longer
+        ['+9 to +10 from +5, done early', 362, 11, null],
+        ['+6 to +7, done early', 267, 40, null],
         ['a long one at a third over', 300, 400, null],
     ])('without a stored spread, %s is colored by how far that is for its size', (_name, expected, attempts, word) => {
         const old = run({ predictions: { expectedAttempts: expected } });
-        expect(buildRun({ ...old, totalAttempts: attempts }).luck.word).toBe(word);
+        const { luck } = buildRun({ ...old, totalAttempts: attempts });
+        expect(luck.word).toBe(word);
+        expect(luck.title.includes('no forecast of how far results spread')).toBe(word !== null);
+        expect(luck.title).not.toContain('%');
     });
 
-    test('an extended run is colored by the widest spread its forecasts stored', () => {
-        // Two stretches, 316 and 320 attempts, each forecast with a spread of its own (a live record)
-        const session = run({ to: 1, target: 2, fails: 315, predictions: forecast(300, { variance: 148_740 }) });
-        session.predictions.levelExpectations = { 1: [60, 0] };
+    test.each([
+        // The first is a live record; in the second 36% of simulated runs take as many
+        ['twice its expectation', [300, 148_740], [255, 155_329], 60, 636, 'unlucky'],
+        ['just over it, a spread of four times its size', [900, 4 * 900 ** 2], [648, 648 ** 2], 300, 968, null],
+        ['well under it, on that spread too', [900, 2 * 900 ** 2], [648, 648 ** 2], 300, 60, 'lucky'],
+        ['under it, but not on that spread', [900, 2 * 900 ** 2], [648, 648 ** 2], 300, 150, null],
+    ])('a run of two forecasts, %s', (_name, first, second, toLevel1, attempts, word) => {
+        const session = run({ to: 1, target: 2, fails: 19, predictions: forecast(first[0], { variance: first[1] }) });
+        session.predictions.levelExpectations = { 1: [toLevel1, 0] };
         resumeSession(session, clock + 90_000);
-        session.predictions = forecast(255, { variance: 155_329 });
-        for (let i = 0; i < 319; i++) recordFailure(session, 1, 1);
+        session.predictions = forecast(second[0], { variance: second[1] });
+        for (let i = 0; i < attempts - 21; i++) recordFailure(session, 1, 1);
         recordSuccess(session, 1, 2);
         const { luck, totalAttempts, expected } = buildRun(session);
-        expect(totalAttempts).toBe(636);
-        expect(expected).toBeCloseTo(315, 0);
-        expect(luck).toMatchObject({ text: '2.02x', word: 'unlucky' });
+        expect(totalAttempts).toBe(attempts);
+        expect(expected).toBeCloseTo(toLevel1 + second[0], 0);
+        expect(luck).toMatchObject({ text: `${(attempts / expected).toFixed(2)}x`, word });
         expect(luck.title).toContain('several forecasts');
     });
 
@@ -212,7 +222,17 @@ describe('an item line', () => {
 
     test('one run without a stored spread leaves only the ratio', () => {
         const summary = summarizeRuns([run({}), run({ predictions: { expectedAttempts: 6 } })].map(buildRun));
-        expect(summary.luck).toMatchObject({ text: '0.25x', word: 'lucky' });
+        expect(summary.luck).toMatchObject({ text: '0.25x', word: null });
+    });
+
+    test.each([
+        ['is held to the stricter limit', 380, null],
+        ['is colored past it', 520, 'unlucky'],
+    ])('a sum with a run that stored no spread %s', (_name, attempts, word) => {
+        // 380 where 250 were expected: 21% of such pairs take as many, between the two limits
+        const runs = [run({ predictions: forecast(50) }), run({ predictions: { expectedAttempts: 200 } })];
+        runs[1].totalAttempts = attempts - runs[0].totalAttempts;
+        expect(summarizeRuns(runs.map(buildRun)).luck.word).toBe(word);
     });
 
     test('nothing to count', () => {

@@ -42,6 +42,8 @@ export const LEFT_OUT_REASONS = {
 const TYPICAL_SHARE = 0.25;
 /** The same for a spread nothing stored says: only what lies further out is called one or the other */
 const ASSUMED_SHARE = 0.15;
+/** Variance over mean squared a run of one or two levels can reach, where a longer climb is nearer 1 */
+const ASSUMED_WIDEST = 4;
 
 /** Why a run's profit cannot be said, as the hover of a sum lists it */
 export const PROFIT_LEFT_OUT = {
@@ -121,12 +123,13 @@ function forecastOf(session) {
 }
 
 /**
- * A spread for a run that has only an expectation: made under several forecasts, or before the spread was stored. As
- * wide, for its size, as the widest its own forecasts stored; without any, as wide as a run's usually is at most, its
- * average. Either way a short run far off its expectation is within it, where a long one as many times over is not.
+ * A spread for a run that has only an expectation: made under several forecasts, or before the spread was stored. How
+ * wide it is for its size is known roughly, so it holds three variances: `variance` at the widest its own forecasts
+ * stored (without any, its average squared), and the ends a reading must hold at too. A narrow spread is the hard one
+ * for "unlucky", since a wide one puts most runs well under its average; a wide one is the hard one for "lucky".
  * @param {Object} session
  * @param {number} expected
- * @returns {{mean: number, variance: number, min: number, share: number}}
+ * @returns {{mean: number, variance: number, narrow: number, wide: number, min: number, share: number, told: boolean}}
  */
 function roughSpread(session, expected) {
     const forecasts = [...(session.legPredictions || []).map((leg) => leg?.predictions), session.predictions];
@@ -137,24 +140,38 @@ function roughSpread(session, expected) {
             : null;
     });
     const told = widths.length > 0 && widths.every((width) => width !== null);
+    const width = Math.max(...widths, told ? 0 : 1);
+    const square = expected * expected;
     return {
         mean: expected,
-        variance: Math.max(...widths, told ? 0 : 1) * expected * expected,
+        variance: width * square,
+        narrow: Math.min(1, width) * square,
+        wide: Math.max(width, told ? 0 : ASSUMED_WIDEST) * square,
         min: 0,
         share: told ? TYPICAL_SHARE : ASSUMED_SHARE,
+        told,
     };
 }
 
 /**
- * The color a bare ratio gets, and what its hover says of it.
- * @param {{mean: number, variance: number, min: number, share: number}} spread - From {@link roughSpread}, or a sum
+ * The color a bare ratio gets, and what its hover says of it. No percentage: a rough spread has none to give.
+ * @param {Array<Object>} spreads - Of the runs summed, from {@link roughSpread} or stored with the run
  * @param {number} attempts
  * @returns {{word: 'lucky'|'unlucky'|null, note: string}}
  */
-function readRatio(spread, attempts) {
-    const reading = spread && percentileLuck(spread, attempts, spread.share);
-    if (!reading || reading.word === 'typical') return { word: null, note: '' };
-    return { word: reading.word, note: ` Read against a rough spread. ${reading.sentence}.` };
+function readRatio(spreads, attempts) {
+    const pool = (read) => spreads.reduce((total, spread) => total + read(spread), 0);
+    const [mean, min] = [pool((one) => one.mean), pool((one) => one.min)];
+    const share = Math.min(...spreads.map((one) => one.share ?? TYPICAL_SHARE));
+    const wordAt = (key) =>
+        percentileLuck({ mean, min, variance: pool((one) => one[key] ?? one.variance) }, attempts, share)?.word;
+    const word = wordAt('variance');
+    if (word !== wordAt(word === 'unlucky' ? 'narrow' : 'wide')) return { word: null, note: '' };
+    if (word !== 'lucky' && word !== 'unlucky') return { word: null, note: '' };
+    const basis = spreads.some((one) => one.told === false)
+        ? 'no forecast of how far results spread was saved to compare with, so only a count this far out is colored'
+        : 'read against the spread its forecasts stored';
+    return { word, note: ` Far ${word === 'lucky' ? 'fewer' : 'more'} than expected: ${basis}.` };
 }
 
 /**
@@ -266,7 +283,7 @@ export function buildRun(session) {
     const factor = forecast.expected ? attempts / forecast.expected : null;
     const rough = counted && !forecast.spread ? roughSpread(session, forecast.expected) : null;
     const ratio = (why) => {
-        const { word, note } = readRatio(rough, attempts);
+        const { word, note } = readRatio([rough], attempts);
         return {
             text: formatFactor(factor),
             word,
@@ -362,11 +379,10 @@ export function summarizeRuns(runs) {
             mean: sum(spreads, (one) => one.mean),
             variance: sum(spreads, (one) => one.variance),
             min: sum(spreads, (one) => one.min),
-            share: Math.min(...spreads.map((one) => one.share ?? TYPICAL_SHARE)),
         };
         const reading = counted.every((run) => run.spread) ? percentileLuck(spread, attempts) : null;
         const figures = `${attemptsAgainst(attempts, expected)} (${formatFactor(factor)}).`;
-        const ratio = readRatio(spread, attempts);
+        const ratio = readRatio(spreads, attempts);
         luck = reading
             ? { text: reading.word, word: reading.word, title: `${reading.sentence}. ${figures}` }
             : {
