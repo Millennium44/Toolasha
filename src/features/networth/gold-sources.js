@@ -21,7 +21,8 @@
  * attributed sources is reported as a residual and never distributed across the
  * sources to make the table balance. A residual is real information:
  *
- * - market movement — everything owned repriced, which no activity caused;
+ * - market movement — everything owned repriced, which no activity caused. On days `networth-repriced.js` recorded it is
+ *   a part of its own ({@link changeParts}), and only on the others is it in here;
  * - activity older than a recorder's coverage window (the loot log keeps a
  *   bounded number of entries, the combat session history fifty runs);
  * - activity nothing records at all (gifts, guild contributions, trades with
@@ -1235,6 +1236,97 @@ export function marketplaceByDay(fills, marketTax, value = () => null) {
 }
 
 /**
+ * The coins that stand both in the marketplace row and in what prices did.
+ *
+ * The marketplace row values a buy at today's price, so when an item bought in the window went up afterwards, the rise
+ * is in that row; held through later readings, the same units rose in the price record too. Per item, the overlap is
+ * the smallest of what its trades come to in the row, the units bought times how far one unit's price moved from the
+ * day of the first buy on, and the whole of that recorded move. It is 0 without a buy, and where the three do not run
+ * the same way.
+ *
+ * No other row can be compared like this: a trade keeps its own price, a drop does not say what it was worth when it
+ * fell. Production, offline progress and what enhancing spent keep the price of their moment and overlap nothing.
+ * @param {Array<Object>} fills - Trade ledger fill records, any order
+ * @param {Array<Object>} repricedDays - `days` of `repricedInWindow`
+ * @param {Set<string>} days - The day ids to compare over
+ * @param {Function} value - `(itemHrid, enhancementLevel) => number|null`, as the marketplace row uses
+ * @returns {number} Coins, with the sign of the move
+ */
+export function tradeOverlap(fills, repricedDays, days, value) {
+    const trades = new Map();
+    for (const fill of Array.isArray(fills) ? fills : []) {
+        const quantity = num(fill?.quantity);
+        if (!fill?.itemHrid || !(quantity > 0)) continue;
+        const day = localDayId(fill.t);
+        if (!days.has(day)) continue;
+        const level = num(fill.enhancementLevel);
+        const unit = value(fill.itemHrid, level);
+        if (!Number.isFinite(unit)) continue;
+        const key = `${fill.itemHrid}|${level}`;
+        const held = trades.get(key) || { row: 0, bought: 0, since: null };
+        if (fill.side === 'buy') {
+            held.row += unit * quantity - num(fill.coins);
+            held.bought += quantity;
+            if (held.since === null || day < held.since) held.since = day;
+        } else if (fill.side === 'sell') held.row += (num(fill.price) - unit) * quantity;
+        trades.set(key, held);
+    }
+
+    let overlap = 0;
+    for (const [key, { row, bought, since }] of trades) {
+        if (bought === 0) continue;
+        let perUnit = 0;
+        let recorded = 0;
+        for (const { day, movers = [] } of repricedDays || []) {
+            if (!days.has(day) || day < since) continue;
+            for (const mover of movers) {
+                if (`${mover.hrid}|${mover.level}` !== key) continue;
+                perUnit += mover.newPrice - mover.oldPrice;
+                recorded += mover.change;
+            }
+        }
+        const amounts = [row, bought * perUnit, recorded];
+        if (amounts.every((amount) => amount > 0)) overlap += Math.min(...amounts);
+        else if (amounts.every((amount) => amount < 0)) overlap += Math.max(...amounts);
+    }
+    return Math.round(overlap);
+}
+
+/**
+ * A measured change as parts that add up to it: `net = earned + moved - overlap + settingChange + own + apart +
+ * notExplained`.
+ *
+ * Where no price record covers any of the stretch, `moved` is null, never 0, and what prices did is in `notExplained`.
+ * @param {Object} measured - The change and what is known of it
+ * @param {number} measured.net - The measured change
+ * @param {number} measured.earned - What the source rows add up to
+ * @param {number} measured.settingChange - The step of the net worth settings
+ * @param {Object|null} [measured.repriced] - One day, or the totals, of `repricedInWindow`; used only when its split is
+ *   of this same change
+ * @param {Function} [measured.overlapOf] - `() => number`, see {@link tradeOverlap}; asked only when it is used
+ * @returns {{net: number, earned: number, moved: number|null, overlap: number, settingChange: number, own: number,
+ *   apart: number, notExplained: number, exact: boolean}}
+ */
+export function changeParts({ net, earned, settingChange, repriced = null, overlapOf = () => 0 }) {
+    const recorded = repriced?.split && Math.abs(repriced.split.net - net) < 1 ? repriced : null;
+    const moved = recorded ? recorded.repriced : null;
+    const overlap = recorded ? overlapOf() : 0;
+    const own = recorded?.own || 0;
+    const apart = recorded?.apart || 0;
+    return {
+        net,
+        earned,
+        moved,
+        overlap,
+        settingChange,
+        own,
+        apart,
+        notExplained: net - earned - (moved ?? 0) + overlap - settingChange - own - apart,
+        exact: recorded?.split.exact === true,
+    };
+}
+
+/**
  * The net worth measured at the end of each day in a window.
  *
  * The last snapshot of a day is that day's closing figure, and a day's delta is
@@ -2440,13 +2532,15 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Function} [input.alchemyOutputsOf] - `(itemHrid, kind) => Array<string>|null`, what one alchemy input's own
  *   output table can give, which the sessions record; null when the table is not known
  * @param {number} [input.marketTax] - Sell tax rate
+ * @param {Object|null} [input.repriced] - What `repricedInWindow` gave for this window and `series`
  * @returns {{
  *   from: number, to: number,
  *   days: Array<{day: string, sources: Object, explained: number, delta: number|null, residual: number|null,
- *     categories: Object|null}>,
+ *     parts: Object|null, categories: Object|null}>,
  *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
  *     coveredDays: {first: string, last: string}|null, chests: {loot: number, worth: number},
  *     alchemyKinds: Object<string, number>,
+ *     parts: Object|null, movers: Array<Object>, ownWhy: Array<string>, unrecordedDays: Array<string>,
  *     repricingChanges: Array<{day: string, text: string}>},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
@@ -2509,6 +2603,7 @@ export function attributeGoldSources(input) {
         alchemyFeeOf = () => 0,
         alchemyOutputsOf = () => null,
         marketTax = MARKET_TAX,
+        repriced = null,
     } = input || {};
 
     /**
@@ -2967,6 +3062,10 @@ export function attributeGoldSources(input) {
     const firstCovered = windowDelta === null || firstClosed === 0 ? 0 : days.indexOf(closedDays[0]) + 1;
     const lastCovered = windowDelta === null ? days.length - 1 : days.indexOf(closedDays[closedDays.length - 1]);
 
+    // What prices did, from the record made beside the history: see networth-repriced.js
+    const repricedDays = repriced?.days || [];
+    const overlapOver = (over) => () => tradeOverlap(tradeFills, repricedDays, new Set(over), dropPrice);
+
     const rows = [];
     const totalsSources = emptyTally();
     const totalsChests = { loot: 0, worth: 0 };
@@ -2996,18 +3095,42 @@ export function attributeGoldSources(input) {
         const settingChange =
             delta === null ? 0 : stepBetween(series, previousSnapshot?.t ?? -Infinity, closeSnapshot?.t ?? -Infinity);
 
+        const parts =
+            delta === null
+                ? null
+                : changeParts({
+                      net: delta,
+                      earned: explained,
+                      settingChange,
+                      repriced: repricedDays.find((entry) => entry.day === day),
+                      overlapOf: overlapOver([day]),
+                  });
+
         rows.push({
             day,
             sources,
             explained,
             delta,
             settingChange,
-            residual: delta === null ? null : delta - explained - settingChange,
+            residual: parts?.notExplained ?? null,
+            parts,
             // What the day's change was made of, by asset category — null on a
             // day with only one close, because there is no pair to difference
             categories: delta === null ? null : categoryBreakdown(previousSnapshot, closeSnapshot),
         });
     }
+
+    const totalsParts =
+        windowDelta === null
+            ? null
+            : changeParts({
+                  net: windowDelta,
+                  earned: totalExplained,
+                  settingChange: windowSettingChange,
+                  repriced: repriced?.totals,
+                  overlapOf: overlapOver(days.slice(firstCovered, lastCovered + 1)),
+              });
+    const pricesRecorded = Number.isFinite(totalsParts?.moved);
 
     return {
         from,
@@ -3032,7 +3155,13 @@ export function attributeGoldSources(input) {
                 windowDelta === null
                     ? []
                     : repricingChanges(series, openingSnapshot?.t ?? -Infinity, closingSnapshot?.t ?? -Infinity),
-            residual: windowDelta === null ? null : windowDelta - totalExplained - windowSettingChange,
+            residual: totalsParts?.notExplained ?? null,
+            // The measured change as parts that add up to it, the items whose price moved it most, and the days whose
+            // price moves were not recorded
+            parts: totalsParts,
+            movers: pricesRecorded ? repriced.totals.movers : [],
+            ownWhy: pricesRecorded ? repriced.totals.ownWhy : [],
+            unrecordedDays: pricesRecorded ? repriced.totals.missingDays : [],
             categories: windowDelta === null ? null : categoryBreakdown(openingSnapshot, closingSnapshot),
         },
         // Price drift on stock held through the detail snapshots' own window,

@@ -54,6 +54,7 @@ const TOKEN = '/items/labyrinth_token';
 const LAB = 'networth_includeLabyrinthTokens';
 const SETTINGS = { networth_pricingMode: 'ask', [LAB]: true, 'rule:networth_includeLabyrinthTokens': 2 };
 const { stripExcludedKeys } = await import('../../utils/full-backup.js');
+const { attributeGoldSources } = await import('./gold-sources.js');
 const HOUR = 3_600_000;
 const NOON = new Date(2026, 11, 29, 12).getTime();
 
@@ -594,6 +595,33 @@ describe('a split is called exact only when nothing went unseen', () => {
         await read(NOON, { ...token(0, false), containersPending: true }, 'me', series.slice(0, 2));
         await read(NOON + HOUR, token(0, false), 'me', series);
         expect(await splitOf(series)).toMatchObject({ settingChange: 0, own: -1000, rest: 0 });
+    });
+
+    test('the gold attribution measures the same change, and takes a buy that then rose out of one of the two', async () => {
+        const boots = (units, price, coins) => valued({ bagged: [bag(BOOTS, units, price)], earnedCoins: coins });
+        const readings = [
+            [NOON - DAY, boots(1, 300, 1000)],
+            [NOON, boots(3, 300, 400)],
+            [NOON + HOUR, boots(3, 500, 400)],
+        ];
+        for (const [t, data] of readings) await read(t, data);
+        const series = readings.map(([t, data]) => ({ t, total: data.totalNetworth }));
+        const window = { from: new Date(2026, 11, 29).getTime(), to: NOON + 2 * HOUR, series };
+        const { totals } = attributeGoldSources({
+            ...window,
+            price: () => 500,
+            tradeFills: [{ t: NOON - 60_000, side: 'buy', itemHrid: BOOTS, quantity: 2, price: 300, coins: 600 }],
+            repriced: await repricedInWindow(window),
+        });
+        expect(totals.parts).toMatchObject({
+            net: 600,
+            earned: 400,
+            moved: 600,
+            overlap: 400,
+            notExplained: 0,
+            exact: true,
+        });
+        expect(totals.movers).toMatchObject([{ hrid: BOOTS, change: 600, oldPrice: 300, newPrice: 500 }]);
     });
 
     test('a marker that did not reach the saved history', async () => {

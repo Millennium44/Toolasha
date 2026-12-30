@@ -17,6 +17,7 @@ import {
     categoryBreakdown,
     categoryDelta,
     marketMovement,
+    tradeOverlap,
     taskCompletionValue,
     chestOpeningDayValue,
     dayEnd,
@@ -2237,6 +2238,93 @@ describe('the Alchemy row by action', () => {
         expect(totals.alchemyKinds).toEqual({ ...NONE, ...expected });
         const sum = Object.values(totals.alchemyKinds).reduce((total, value) => total + value, 0);
         expect(sum).toBeCloseTo(totals.sources.alchemy, 6);
+    });
+});
+
+describe('coins that are in both the marketplace row and the price record', () => {
+    const BOOTS = '/items/boots';
+    const day = localDayId(D20);
+    const nextDay = localDayId(D20 + 24 * 3600_000);
+    const window = new Set([day, nextDay]);
+    /** Boots +10 stood at 342 and now stand at 590 */
+    const value = (hrid, level) => (hrid === BOOTS && level === 10 ? 590 : 50);
+    const buy = (price, quantity = 1, over = {}) => ({
+        t: D20,
+        side: 'buy',
+        itemHrid: BOOTS,
+        enhancementLevel: 10,
+        quantity,
+        price,
+        coins: price * quantity,
+        ...over,
+    });
+    const sell = (price, quantity = 1, over = {}) => ({ ...buy(price, quantity), side: 'sell', ...over });
+    const jump = (units, over = {}) => ({
+        day,
+        movers: [{ hrid: BOOTS, level: 10, oldPrice: 342, newPrice: 590, change: 248 * units, ...over }],
+    });
+
+    test.each([
+        ['bought before the jump: the whole move', [buy(342)], [jump(1)], 248],
+        ['bought after the jump: nothing', [buy(590)], [jump(1)], 0],
+        ['bought and sold inside the window: the gap between the two', [buy(342), sell(590)], [jump(1)], 248],
+        ['old stock sold: nothing', [sell(590)], [jump(1)], 0],
+        ['three bought cheaply beside two held: the move of the three', [buy(300, 3)], [jump(5)], 744],
+        ['part of a buy came after the jump', [buy(342), buy(590)], [jump(2)], 248],
+        ['the same item at another level', [buy(342, 1, { enhancementLevel: 9 })], [jump(1)], 0],
+        ['the jump was the day before the buy', [buy(342, 1, { t: D20 + 24 * 3600_000 })], [jump(1)], 0],
+        ['the rise is in the record only: a buy above today’s price', [buy(700)], [jump(1)], 0],
+        ['no price recorded', [buy(342)], [], 0],
+        [
+            'a fall over two days, larger in the row than in the record',
+            [buy(900)],
+            [
+                jump(1, { oldPrice: 850, newPrice: 700, change: -150 }),
+                { ...jump(1, { oldPrice: 700, newPrice: 590, change: -110 }), day: nextDay },
+            ],
+            -260,
+        ],
+    ])('%s', (_name, fills, repricedDays, expected) => {
+        expect(tradeOverlap(fills, repricedDays, window, value)).toBe(expected);
+    });
+
+    test('the parts add up to the change, and a record of another change is not used', () => {
+        const series = [
+            { t: D19, total: 1000 },
+            { t: D20 + 3600_000, total: 1300 },
+        ];
+        const record = (net) => ({
+            days: [{ ...jump(1), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
+            totals: {
+                repriced: 248,
+                own: 5,
+                apart: 2,
+                movers: jump(1).movers,
+                ownWhy: ['version'],
+                missingDays: [],
+                split: { net, exact: true },
+            },
+        });
+        const attribute = (net) =>
+            attributeGoldSources({
+                from: D20,
+                to: D20 + 7200_000,
+                series,
+                price: value,
+                tradeFills: [buy(342)],
+                repriced: record(net),
+            });
+        const { totals, days } = attribute(300);
+        for (const { parts } of [totals, days[0]]) {
+            expect(parts).toMatchObject({ net: 300, earned: 248, moved: 248, overlap: 248, own: 5, apart: 2 });
+            const { earned, moved, overlap, settingChange, own, apart, notExplained } = parts;
+            expect(earned + moved - overlap + settingChange + own + apart + notExplained).toBe(300);
+        }
+        expect(totals.residual).toBe(totals.parts.notExplained);
+
+        const other = attribute(299 - 1000).totals;
+        expect(other.parts).toMatchObject({ moved: null, own: 0, overlap: 0, notExplained: 52 });
+        expect(other.movers).toEqual([]);
     });
 });
 

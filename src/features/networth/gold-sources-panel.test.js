@@ -30,6 +30,9 @@ vi.mock('./gold-sources-collect.js', () => ({
     createPricer: () => () => null,
 }));
 
+const repricedInWindow = vi.fn(async () => ({ state: 'unreadable', days: [], totals: null }));
+vi.mock('./networth-repriced.js', () => ({ repricedInWindow: (...args) => repricedInWindow(...args) }));
+
 // The shared panel shell's own storage backend — never what a panel's own
 // test is about (see `build-score-panel.test.js`). Left as no-ops rather than
 // hitting real IndexedDB so `restoreGeometry` is a plain spy to assert on, and
@@ -65,6 +68,7 @@ const {
     MODAL_ID,
 } = await import('./gold-sources-panel.js');
 const { restoreGeometry } = await import('../../utils/panel-geometry.js');
+const { changeParts } = await import('./gold-sources.js');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 
 const D19 = Date.parse('2026-08-19T12:00:00Z');
@@ -72,6 +76,18 @@ const D20 = Date.parse('2026-08-20T12:00:00Z');
 
 /** An attribution shaped like the real one, with a big honest residual */
 function attribution(overrides = {}) {
+    const shaped = withoutParts(overrides);
+    const { delta, explained, settingChange = 0, parts } = shaped.totals;
+    if (Number.isFinite(delta)) {
+        shaped.totals = {
+            ...shaped.totals,
+            parts: parts || changeParts({ net: delta, earned: explained, settingChange }),
+        };
+    }
+    return shaped;
+}
+
+function withoutParts(overrides) {
     const sources = {
         combat: 5_000_000,
         gathering: 1_000_000,
@@ -122,7 +138,7 @@ describe('buildPanelBody', () => {
         expect(note.textContent).toContain('residual');
     });
 
-    test('the summary reports a loss explained by a loss as a positive share', () => {
+    test('a loss explained by a loss is a positive share', () => {
         const body = buildPanelBody(
             attribution({
                 totals: {
@@ -134,9 +150,9 @@ describe('buildPanelBody', () => {
             })
         );
 
-        const summary = body.querySelector('.mwi-gold-sources-summary').textContent;
-        expect(summary).toContain('(80%)');
-        expect(summary).not.toContain('-80%');
+        const share = body.querySelector('.mwi-gold-sources-parts-share').textContent;
+        expect(share).toContain('80%');
+        expect(share).not.toContain('-80%');
     });
 
     test.each([
@@ -148,13 +164,13 @@ describe('buildPanelBody', () => {
         const body = buildPanelBody(
             attribution({ totals: { sources, explained: sources.combat, delta, settingChange, residual: null } })
         );
-        const summary = body.querySelector('.mwi-gold-sources-summary').textContent;
+        const top = body.querySelector('.mwi-gold-sources-parts').textContent;
         const row = body.querySelector('.mwi-gold-sources-row-combat').textContent;
         if (share) {
-            expect(summary).toContain(`(${share})`);
+            expect(top).toContain(share);
             expect(row).toContain(share);
         } else {
-            expect(summary).not.toContain('%');
+            expect(top).not.toContain('%');
             expect(row).not.toContain('%');
         }
         expect(body.querySelector('.mwi-gold-sources-row-settingChange')?.textContent ?? '').not.toContain('%');
@@ -196,7 +212,7 @@ describe('buildPanelBody', () => {
             expect(text).toContain(label);
         }
 
-        expect(text).toContain('Unexplained residual');
+        expect(text).toContain('Not explained (residual)');
         expect(text).toContain('Measured net worth change');
         expect(body.querySelector('.mwi-gold-sources-row-residual')).toBeTruthy();
     });
@@ -246,6 +262,132 @@ describe('buildPanelBody', () => {
         const body = buildPanelBody(attribution());
         expect(body.querySelector('.mwi-gold-sources-note').textContent).toContain('local time');
         expect(body.querySelector('.mwi-gold-sources-note').textContent).toContain('today');
+    });
+});
+
+describe('the parts at the top', () => {
+    const BOOTS = {
+        hrid: '/items/pathbreaker_boots_refined',
+        level: 10,
+        kind: 'item',
+        change: 238_000_000,
+        oldPrice: 342_000_000,
+        newPrice: 580_000_000,
+        ask: 590_000_000,
+        bid: 295_000_000,
+        restsOnAsk: true,
+        oddAsk: true,
+    };
+    const EARRINGS = { ...BOOTS, hrid: '/items/earrings', level: 7, change: 114_000_000, bid: null, oddAsk: false };
+    const HOUSE = {
+        ...BOOTS,
+        hrid: '/house_rooms/dojo',
+        kind: 'house',
+        level: 5,
+        change: -9_000_000,
+        restsOnAsk: false,
+    };
+    /** A window whose price moves were recorded */
+    const recorded = (over = {}, split = {}) => {
+        const parts = changeParts({
+            net: 289_000_000,
+            earned: 113_000_000,
+            settingChange: 2_000_000,
+            repriced: {
+                repriced: 172_000_000,
+                own: 1_000_000,
+                apart: 0,
+                split: { net: 289_000_000, exact: true, ...split },
+            },
+            overlapOf: () => 8_000_000,
+        });
+        return attribution({
+            totals: {
+                sources: {},
+                explained: 113_000_000,
+                delta: 289_000_000,
+                settingChange: 2_000_000,
+                residual: parts.notExplained,
+                parts,
+                movers: [BOOTS, EARRINGS, HOUSE, HOUSE, HOUSE, HOUSE],
+                ownWhy: ['custom prices'],
+                unrecordedDays: [],
+                ...over,
+            },
+        });
+    };
+    const part = (body, key) => body.querySelector(`.mwi-gold-sources-part-${key}`).textContent;
+
+    test('three parts and the short line add up to the change, on the panel and in the copied text', () => {
+        const window = recorded();
+        const body = buildPanelBody(window);
+        expect(body.querySelector('.mwi-gold-sources-parts-net').textContent).toContain('+289.00M');
+        expect(part(body, 'earned')).toContain('+113.00M');
+        expect(part(body, 'moved')).toContain('+172.00M');
+        // 289 - 113 - 172 - 2 - 1 + 8 counted twice
+        expect(part(body, 'rest')).toContain('+9.00M');
+        const copied = formatAttributionAsText(window);
+        for (const text of [body.querySelector('.mwi-gold-sources-parts-others').textContent, copied]) {
+            for (const figure of ['+2.00M', '+1.00M', '-8.00M', 'custom prices']) expect(text).toContain(figure);
+        }
+        expect(copied).toContain('Prices moved: +172.00M');
+        // The table ends at the same figures, and the older market line is not needed beside them
+        expect(body.querySelector('.mwi-gold-sources-row-repriced').textContent).toContain('+172.00M');
+        expect(body.querySelector('.mwi-gold-sources-row-residual').textContent).toContain('+9.00M');
+        expect(body.querySelector('.mwi-gold-sources-market-movement')).toBeNull();
+        expect(copied).not.toContain('Market movement');
+    });
+
+    test('the biggest moves say what is known of the price, and give both prices on a press', () => {
+        const window = recorded();
+        const rows = [...buildPanelBody(window).querySelectorAll('.mwi-gold-sources-mover')];
+        expect(rows).toHaveLength(5);
+        expect(rows[0].textContent).toContain('Pathbreaker Boots Refined +10');
+        expect(rows[0].textContent).toContain('no buyer near');
+        expect(rows[1].querySelector('.mwi-gold-sources-mover-hint').textContent).toMatch(/no buyer$/);
+        expect(rows[2].textContent).toContain('Dojo 5');
+        expect(rows[2].querySelector('.mwi-gold-sources-mover-hint')).toBeNull();
+
+        const price = rows[0].querySelector('.mwi-gold-sources-mover-price');
+        expect(price.style.display).toBe('none');
+        rows[0].click();
+        expect(price.style.display).toBe('block');
+        expect(price.textContent).toContain('342.00M → 580.00M');
+        expect(formatAttributionAsText(window)).toContain('342.00M → 580.00M');
+    });
+
+    test.each([
+        ['no day recorded', attribution(), 'not recorded for these days'],
+        ['some days recorded', recorded({ unrecordedDays: ['2026-08-19'] }), 'not recorded for 08-19'],
+        ['a part of a day not seen', recorded({}, { exact: false }), 'Some price moves could not be recorded'],
+    ])('%s is said, and never shown as 0', (_name, window, said) => {
+        const body = buildPanelBody(window);
+        for (const text of [
+            body.querySelector('.mwi-gold-sources-parts').textContent,
+            formatAttributionAsText(window),
+        ]) {
+            expect(text).toContain(said);
+        }
+        expect(part(body, 'moved')).not.toMatch(/moved\+?0/);
+    });
+
+    test('the panel asks for the same window and history, and drops an answer to an older question', async () => {
+        const series = [
+            { t: D19, total: 1000 },
+            { t: D20, total: 4000 },
+        ];
+        collectGoldSourceInputs.mockResolvedValue({ series });
+        let answer;
+        repricedInWindow.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const opening = goldSourcesPanel.openModal();
+        await vi.waitFor(() => expect(repricedInWindow).toHaveBeenCalled());
+        expect(repricedInWindow.mock.lastCall[0].series).toBe(series);
+        goldSourcesPanel.closeModal();
+        answer({ state: 'ok', days: [], totals: null });
+        await opening;
+        expect(document.getElementById(MODAL_ID)).toBeNull();
+        collectGoldSourceInputs.mockReset();
+        collectGoldSourceInputs.mockImplementation(async () => ({}));
     });
 });
 
@@ -681,7 +823,7 @@ describe('both sides of the chest row', () => {
         for (const text of [body.textContent, formatAttributionAsText(opened)]) {
             expect(text).toContain('2026-08-20: Net worth pricing side: ask to bid');
         }
-        expect(body.querySelector('.mwi-gold-sources-summary').textContent).not.toContain('%');
+        expect(body.querySelector('.mwi-gold-sources-parts').textContent).not.toContain('%');
         expect(body.querySelector('table').textContent).not.toContain('%');
     });
 });
@@ -961,7 +1103,7 @@ describe('formatAttributionAsText', () => {
         expect(text).toContain('Market movement');
         expect(text).toContain('Combat drops: +5.00M');
         expect(text).toContain('Consumables: -300.00K');
-        expect(text).toContain('Unexplained residual: +13.62M');
+        expect(text).toContain('Not explained (residual): +13.62M');
         expect(text).toContain('Measured net worth change: +20.00M');
     });
 
@@ -970,7 +1112,7 @@ describe('formatAttributionAsText', () => {
             attribution({ totals: { sources: {}, explained: 0, delta: null, residual: null } })
         );
 
-        expect(text).toContain('Unexplained residual: —');
+        expect(text).toContain('Not explained (residual): —');
         expect(text).toContain('Measured net worth change: not measured');
     });
 
@@ -1016,9 +1158,10 @@ describe('rows short of an unpriced item', () => {
         expect(buildTotalsTable(attribution({ unpricedSourceItems: undefined })).textContent).not.toMatch(/[≥~]/);
     });
 
-    test('the summary line marks what the recordings account for, and a warning names each row', () => {
+    test('the top line marks what the rows add up to, and a warning names each row', () => {
         const body = buildPanelBody(attribution(short));
-        expect(body.querySelector('.mwi-gold-sources-summary').textContent).toContain('account for ~ ');
+        expect(body.querySelector('.mwi-gold-sources-part-earned').textContent).toContain('~ ');
+        expect(body.querySelector('.mwi-gold-sources-part-rest').textContent).toContain('~ ');
         const warning = body.querySelector('.mwi-gold-sources-unpriced-sources').textContent;
         expect(warning).toContain('Combat drops: 2 items had no price and counted as nothing (Ghost Relic, Sword +7)');
         expect(warning).toContain('Dungeon keys: 1 item had no price and counted as free (Pirate Entry Key)');
@@ -1037,7 +1180,7 @@ describe('rows short of an unpriced item', () => {
         expect(text).toContain('Combat drops: ≥ +5.00M');
         expect(text).toContain('Gathering: +1.00M');
         expect(text).toMatch(/Dungeon keys: ~ /);
-        expect(text).toMatch(/Unexplained residual: ~ \+13.62M/);
+        expect(text).toMatch(/Not explained \(residual\): ~ \+13.62M/);
         expect(text).toContain('Not fully priced');
         expect(text).toContain('Ghost Relic, Sword +7');
         expect(formatAttributionAsText(attribution())).not.toContain('Not fully priced');
