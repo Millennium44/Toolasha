@@ -95,7 +95,7 @@ const PART_LABELS = {
     repriced: 'Prices moved',
     own: 'Repriced by your own changes',
     apart: 'Prices appeared or vanished',
-    overlap: 'Price changes after a buy',
+    overlap: 'Price changes after a trade',
     residual: 'Not explained',
 };
 
@@ -109,7 +109,8 @@ const PART_NOTES = {
     apart: 'Items that had a price at only one of two readings, or an incomplete one. It is not a price change.',
     overlap:
         'The Marketplace row counts what you bought at today’s price, so what the price did since is in it. This takes ' +
-        'the recorded part of that out again: no trade earned it, and while you hold the item it is in Prices moved.',
+        'the recorded part of that out again: no trade earned it, and while you hold the item it is in Prices moved. ' +
+        'Where you sold it again, it is counted up to the sale.',
 };
 
 /**
@@ -359,7 +360,7 @@ export function otherPartsText({ parts, ownWhy = [] }) {
         ['a setting switched on or off', parts.settingChange],
         [`changed by ${why || 'your settings'}`, parts.own],
         ['prices that appeared or vanished', parts.apart],
-        ['price changes after a buy, which Earned counts too', -parts.overlap],
+        ['price changes after a trade, which Earned counts too', -parts.overlap],
     ]
         .filter(([, value]) => Math.round(value) !== 0)
         .map(([label, value]) => `${signed(value)} ${label}`)
@@ -390,8 +391,8 @@ export function partsCaveats({ parts, unrecordedDays = [] }, days = []) {
         lines.push('Some price moves could not be recorded; they are in “Not explained”.');
     }
     lines.push(
-        'Earned counts most items at today’s price, also on past days. What the price did after a buy is taken out for ' +
-            'the most part; what it did after a sale or a drop is not.'
+        'Earned counts most items at today’s price, also on past days. For items you bought, most of what the price did ' +
+            'since is taken out; for drops, and items sold that you had not bought, it is not.'
     );
     return lines;
 }
@@ -1123,8 +1124,10 @@ export function buildBars(attribution) {
                 value < 0 ? 'opacity: 0.55' : 'opacity: 0.9',
             ].join('; ');
             const short = sourceShortMark(attribution, key);
+            const partMark =
+                { repriced: movedMark(row.parts), residual: earnedMark(attribution, row.parts) }[key] || '';
             segment.title =
-                `${meta?.label || PART_LABELS[key]} on ${row.day}: ${short}${value > 0 ? '+' : ''}` +
+                `${meta?.label || PART_LABELS[key]} on ${row.day}: ${short || partMark}${value > 0 ? '+' : ''}` +
                 `${networthFormatter(Math.round(value))}` +
                 (short
                     ? `\n${short.trim()} ${

@@ -393,7 +393,8 @@ function addChanges(day, before, reading) {
             const entry = (day.items[itemKey] ??= [0, oldPrice]);
             const quote = reading.quotes.get(itemKey);
             const restsOnAsk = near(priceIn(now), quote?.ask) ? 1 : 0;
-            const perUnit = entry[7] ?? perUnitOf(entry[0], entry[1], entry[2]);
+            // Null is a move not known, which no later one makes known
+            const perUnit = entry.length > 7 ? entry[7] : perUnitOf(entry[0], entry[1], entry[2]);
             entry.splice(2, 5, newPrice, units, quote?.ask ?? null, quote?.bid ?? null, restsOnAsk);
             entry[7] = perUnit === null ? null : roundPrice(perUnit + newPrice - oldPrice);
             entry[0] += amount;
