@@ -215,6 +215,20 @@ describe('the line and the item on screen', () => {
             },
             null,
         ],
+        [
+            'a new row of buttons before its item card',
+            () => {
+                push('yogurt');
+                document.body.innerHTML = '<div class="MarketplacePanel_marketNavButtonContainer__d"></div>';
+                bus.watchers['trade-history-display']();
+            },
+            null,
+            () => {
+                document.body.insertAdjacentHTML('beforeend', cardHtml('yogurt'));
+                bus.watchers['trade-history-display-item'](card());
+            },
+            11,
+        ],
     ])('%s', async (_, play, shown, thenPage = null, thenShown = null) => {
         const expectLine = (price) => expect(line()).toBe(price && `Last:Buy ${price}`);
         play();

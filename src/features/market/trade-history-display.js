@@ -124,6 +124,8 @@ class TradeHistoryDisplay {
         this.booksByItem = new Map();
         // Stops the watch on the item card
         this.unwatchItem = null;
+        // Whether this page has shown an item card: a page without one is then a page still being drawn
+        this.itemCardSeen = false;
         // Last history the chip drew, kept so the container watcher can redraw it without
         // waiting on a fresh order-book push. See setupObserver().
         this.currentHistory = null;
@@ -315,14 +317,21 @@ class TradeHistoryDisplay {
         this.unregisterObserver = domObserver.onClass(
             'trade-history-display',
             'MarketplacePanel_marketNavButtonContainer',
-            () => {
-                // The new row can come with a new item
-                this.followPageItem();
-                if (!this.currentItemHrid || !this.currentHistory) return;
-                if (document.querySelector('.mwi-trade-history')) return;
-                this.updateDisplay(null, this.currentHistory);
-            }
+            () => this.redrawForPage()
         );
+    }
+
+    /**
+     * Bring the box to the item on the page and put it back where a new row of buttons has none. A row that comes
+     * before its item card gets nothing yet: the item may be another one, and the card brings the line with it.
+     * @returns {void}
+     */
+    redrawForPage() {
+        if (this.itemCardSeen && !document.querySelector(GAME.MARKETPLACE_CURRENT_ITEM)) return;
+        this.followPageItem();
+        if (!this.currentItemHrid || !this.currentHistory) return;
+        if (document.querySelector('.mwi-trade-history')) return;
+        this.updateDisplay(null, this.currentHistory);
     }
 
     /**
@@ -340,7 +349,7 @@ class TradeHistoryDisplay {
             const now = `${href}|${card.querySelector('[class*="Item_enhancementLevel"]')?.textContent ?? ''}`;
             if (now === shown) return;
             shown = now;
-            this.followPageItem();
+            this.redrawForPage();
         };
         const inCard = new MutationObserver(check);
         const attach = () => {
@@ -348,6 +357,7 @@ class TradeHistoryDisplay {
             if (!current || current === card) return;
             inCard.disconnect();
             card = current;
+            this.itemCardSeen = true;
             shown = null;
             // No attributeFilter: it never matches a namespaced attribute, which an icon's `xlink:href` can be
             inCard.observe(card, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -699,6 +709,7 @@ class TradeHistoryDisplay {
                 this.unwatchItem();
                 this.unwatchItem = null;
             }
+            this.itemCardSeen = false;
 
             if (this.unregisterWebSocket) {
                 this.unregisterWebSocket();
