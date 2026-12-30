@@ -474,6 +474,7 @@ test('a press sims the fights without odds, and the card, the tooltip, Copy and 
         ...outcomeMethods,
         ...pastFightMethods,
         _outcomes: record,
+        _outcomesLoaded: true,
         loadOutcomes: async () => {},
         predictedClearChance: () => null,
         subjectSortIndex: () => 0,
@@ -510,7 +511,7 @@ test('a press sims the fights without odds, and the card, the tooltip, Copy and 
     vi.stubGlobal('navigator', { clipboard: { writeText: async (text) => (copied = text) } });
     await logs.exportAccuracy();
     vi.unstubAllGlobals();
-    expect(copied).toContain('2 of them had no odds at the time');
+    expect(copied).toContain('Judged: 5 fights, 3 by the odds at the time and 2 by odds worked out later');
     await logs.exportSanitized();
     const file = JSON.parse(await downloads.at(-1).text());
     expect(file.summary).toMatchObject({ judged: 5, later: 2 });
@@ -568,6 +569,7 @@ describe('odds worked out later are for fights the record holds, and did not jud
         const host = {
             ...outcomeMethods,
             ...pastFightMethods,
+            _outcomesLoaded: true,
             loadOutcomes: async () => {},
             saveOutcomes: async () => true,
             predictedClearChance: () => null,

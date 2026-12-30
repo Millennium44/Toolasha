@@ -72,9 +72,11 @@ export const pastFightMethods = {
     /**
      * What the Accuracy tab offers and shows about these fights.
      * @returns {{open: number, sims: number, leftOut: number, run: Object|null}} `open` fights could be simmed in
-     *   `sims` sims; `leftOut` have no odds and cannot be; `run` is the one under way
+     *   `sims` sims; `leftOut` have no odds and cannot be; `run` is the one under way. Nothing until the record is
+     *   loaded: without it no fight can be told to be unjudged
      */
     pastFights() {
+        if (!this._outcomesLoaded) return { open: 0, sims: 0, leftOut: 0, run: this._pastRun ?? null };
         const groups = this._pastFightGroups();
         const now = this.labyrinthRules();
         const current = totalsUnderRules(this._outcomes, countingRules(now));

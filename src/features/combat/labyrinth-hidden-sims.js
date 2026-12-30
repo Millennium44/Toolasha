@@ -259,13 +259,8 @@ export const hiddenSimMethods = {
      * @returns {{monsterHrid: string, roomLevel: number, inputs: string}|null}
      */
     _nextHiddenRoom() {
-        const queued = this.queuedRoom();
-        // The game puts a loadout's gear on as its room is entered. With no saved copy of it, what is worn now is
-        // not what that room will be fought in
-        const loadout = this.getLabyrinthLoadoutId(queued?.monsterHrid);
-        const swaps = loadout > 0 && this._fallbackWornPart(loadout) !== '';
         const waits = [...(this._lateEntries?.values() ?? [])].filter((held) => held.begun);
-        const rooms = [this.currentRoom(), ...waits, swaps ? null : queued];
+        const rooms = [this.currentRoom(), ...waits, this._roomAhead()];
         for (const room of rooms) {
             const waiting = room?.inputs !== undefined;
             const monsterHrid = waiting ? room.subjectHrid : room?.monsterHrid;
@@ -279,6 +274,21 @@ export const hiddenSimMethods = {
             return { monsterHrid, roomLevel, inputs };
         }
         return null;
+    },
+
+    /** The monster room queued next, when what it will be fought in is known already; never in the way of the others */
+    _roomAhead() {
+        try {
+            const queued = this.queuedRoom();
+            if (!queued?.monsterHrid) return null;
+            // The game puts a loadout's gear on as its room is entered. With no saved copy of it, what is worn now is
+            // not what that room will be fought in
+            const loadout = this.getLabyrinthLoadoutId(queued.monsterHrid);
+            return loadout > 0 && this._fallbackWornPart(loadout) !== '' ? null : queued;
+        } catch (error) {
+            console.error('[LabyrinthClearRate] Reading the queued room failed:', error);
+            return null;
+        }
     },
 
     /** Whether something the player asked for, or a tile pass, is simming now */

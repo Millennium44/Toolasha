@@ -12325,13 +12325,14 @@ describe('rooms simmed while the map is hidden', () => {
                 startedAt: '2026-12-29T10:00:00Z',
                 isActive: !game.ended,
                 currentFloor: 2,
-                pathData: game.ended ? [] : [{ x: game.at, y: 0 }],
+                pathData: game.ended ? [] : [{ x: game.at, y: 0 }, ...(game.next ? [{ x: 2, y: 0 }] : [])],
                 roomData: !game.ended && [
                     [
                         game.won
                             ? { isCleared: true, entryCount: 0 }
                             : { monsterHrid: IMP, recommendedLevel: 90, entryCount: game.entries },
                         { roomType: '/labyrinth_room_types/treasure' },
+                        game.next ?? null,
                     ],
                 ],
             },
@@ -12445,6 +12446,8 @@ describe('rooms simmed while the map is hidden', () => {
         db.map.clear();
         labyrinthClearRate.forgetOutcomes();
         labyrinthClearRate.roomData = null;
+        // Without settings of the character no room's loadout is looked up
+        dataManagerMock.characterData = { characterSetting: {} };
         configMock.getSetting.mockImplementation((key) => key !== 'labyrinthSimHiddenRooms' || game.on);
         dataManagerMock.getInitClientData.mockReturnValue(afterPatchData());
         vi.spyOn(labyrinthClearRate, '_snapshotContentFingerprint').mockImplementation(() => game.build);
@@ -12464,6 +12467,7 @@ describe('rooms simmed while the map is hidden', () => {
         labyrinthClearRate.watchHalfSettings();
     });
     afterEach(() => {
+        dataManagerMock.characterData = null;
         worn.map = new Map();
         labyrinthClearRate._wornSignature = undefined;
         labyrinthClearRate.endSimEpoch();
@@ -12739,6 +12743,27 @@ describe('rooms simmed while the map is hidden', () => {
             });
         }
     );
+
+    test.each([
+        ['nothing queued', null, [IMP]],
+        ['a skilling room', { skillHrid: '/skills/milking', recommendedLevel: 90 }, [IMP]],
+        ['a monster room', { monsterHrid: '/monsters/other', recommendedLevel: 80 }, [IMP, '/monsters/other']],
+        ['a queued room that cannot be read', new Error('no'), [IMP]],
+    ])('the room being fought is simmed with %s after it', async (_what, next, simmed) => {
+        if (next instanceof Error) {
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            vi.spyOn(labyrinthClearRate, 'queuedRoom').mockImplementation(() => {
+                throw next;
+            });
+        } else game.next = next;
+        // Odds by room here, not one for all
+        labyrinthClearRate.peekCombatClear.mockImplementation(() => null);
+        await update();
+        for (const step of 'enter wait done done win'.split(' ')) await steps[step]();
+        const asked = labyrinthClearRate.computeCombatClear.mock.calls.map(([hrid]) => hrid);
+        expect([...new Set(asked)]).toEqual(simmed);
+        expect(labyrinthClearRate._outcomes[KEY]).toMatchObject({ attempts: 1, clears: 1, fullKitJudged: 1 });
+    });
 
     test.each([
         ['no loadout', 0, false, IMP],

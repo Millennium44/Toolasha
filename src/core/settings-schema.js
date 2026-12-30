@@ -3984,7 +3984,7 @@ export const settingsGroups = {
                 label: 'Labyrinth: Calculate rooms while the map is hidden',
                 type: 'checkbox',
                 default: false,
-                help: 'With another page open, auto-calc skips rooms. This calculates the monster room you are fighting and the next one queued, so the Accuracy tab can judge those fights. Costs one simulation per new room and setup, and changes nothing else',
+                help: 'Needs Auto-calc revealed tiles on, which skips rooms while another page is open. This calculates the monster room you are fighting and the next one queued, so the Accuracy tab can judge those fights. Costs one simulation per new room and setup, and changes nothing else',
                 requires: 'labyrinthAutoCalcTiles',
             },
             labyrinthAutoPath: {

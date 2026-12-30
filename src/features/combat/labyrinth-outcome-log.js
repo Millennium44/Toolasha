@@ -1700,15 +1700,13 @@ export function accuracyReport(
         const off = (summary.judgedClears ?? 0) - summary.expected;
         const spread = summary.sd ? `, ${summary.sigma.toFixed(1)} sd on a spread of ${summary.sd.toFixed(1)}` : '';
         out.push(
-            `Judged by the odds at the time: ${summary.judged} fights, expected ` +
+            (summary.later > 0
+                ? `Judged: ${summary.judged} fights, ${summary.judged - summary.later} by the odds at the time and ` +
+                  `${summary.later} by odds worked out later from the gear saved with the fight; expected `
+                : `Judged by the odds at the time: ${summary.judged} fights, expected `) +
                 `${summary.expected.toFixed(1)} clears, got ${summary.judgedClears} ` +
                 (Math.abs(off) < 0.05 ? '(as expected' : `(${off >= 0 ? '+' : ''}${off.toFixed(1)}`) +
                 (summary.nearCertain ? '; the sim was near certain of every one)' : `${spread})`)
-        );
-    }
-    if (summary.later > 0) {
-        out.push(
-            `${summary.later} of them had no odds at the time: worked out later from the gear saved with the fight`
         );
     }
     if (summary.unjudged > 0) {

@@ -308,6 +308,7 @@ describe('simming past fights', () => {
         host = {
             ...pastFightMethods,
             epoch: 0,
+            _outcomesLoaded: true,
             _outcomes: { [KEY]: { ...bucket(), byRules: { [ruleKey]: bucket() } } },
             labyrinthRules: () => now,
             rulesSighting: () => 's',
@@ -329,6 +330,9 @@ describe('simming past fights', () => {
     };
 
     test('each build and room is simmed once, on what was saved, and nothing is left to offer', async () => {
+        host._outcomesLoaded = false;
+        expect(host.pastFights()).toEqual({ open: 0, sims: 0, leftOut: 0, run: null });
+        host._outcomesLoaded = true;
         expect(host.pastFights()).toMatchObject({ open: 6, sims: 2, leftOut: 0 });
         expect(await run()).toBe('done');
         expect(mocks.sim.mock.calls.map(([params]) => params.playerDTOs[0].staminaLevel)).toEqual([101, 100]);
