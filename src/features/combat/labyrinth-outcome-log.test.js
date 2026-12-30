@@ -944,6 +944,11 @@ describe('accuracyBySubject', () => {
         expect(pooled([crafting(190, 100, 62, 0.5)])[0].verdict).toBe('sim too low');
         expect(pooled([crafting(190, 100, 62, 0.5), ...others])[0].verdict).toBe('consistent');
         expect(pooled([crafting(190, 100, 75, 0.5), ...others])[0].verdict).toBe('sim too low');
+
+        // Every room type has one band here, so counting both lists together would double what each allows for
+        const near = [crafting(190, 100, 66, 0.5), ...others];
+        expect(pooled(near)[0].likelihood).toBeGreaterThan(0.05 / 2 / 48);
+        expect(pooled(near)[0]).toMatchObject({ verdict: 'sim too low', bands: [{ verdict: 'sim too low' }] });
     });
 
     test('room types are kept apart, most-fought first', () => {

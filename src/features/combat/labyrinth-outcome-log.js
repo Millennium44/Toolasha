@@ -1378,9 +1378,10 @@ export function totalsSince(totals, baseline) {
  * monster and wrong about the hard ones. The record keeps sums and not single attempts, so a level goes whole into
  * the band of the mean prediction its attempts had.
  *
- * Dozens of these are read at once, and at one in twenty each some would call a miss on a perfect sim. The verdicts
- * therefore share one twentieth between them: with every prediction right, the whole list calls a miss about one time
- * in twenty (Bonferroni). See {@link clearsTail} for the likelihood itself.
+ * Dozens of these are read at once, and at one in twenty each some would call a miss on a perfect sim. The room types
+ * therefore share one twentieth between them, and so do the bands: with every prediction right, either list calls a
+ * miss about one time in twenty (Bonferroni). Two lists and not one, since a room type is the sum of its own bands and
+ * one list of both would allow for the same fights twice. See {@link clearsTail} for the likelihood itself.
  *
  * @param {Array<Object>} rows - Output of `accuracyRows`
  * @param {Function} interval - wilsonInterval, injected to keep this pure
@@ -1427,10 +1428,11 @@ export function accuracyBySubject(rows, interval, orderOf) {
         }
     }
 
-    const everyPool = [...groups.values()].flatMap((group) => [group, ...group.bands]);
-    const verdicts = everyPool.filter((one) => one.judged >= MIN_CALIBRATION_FIGHTS).length;
+    const verdictsIn = (pools) => pools.filter((one) => one.judged >= MIN_CALIBRATION_FIGHTS).length;
+    const subjectVerdicts = verdictsIn([...groups.values()]);
+    const bandVerdicts = verdictsIn([...groups.values()].flatMap((group) => group.bands));
 
-    const judge = ({ parts, ...one }, kind) => {
+    const judge = ({ parts, ...one }, kind, verdicts) => {
         if (!(one.judged > 0)) {
             return { ...one, predicted: null, observed: null, likelihood: null, offBy: null, verdict: 'not judged' };
         }
@@ -1451,7 +1453,7 @@ export function accuracyBySubject(rows, interval, orderOf) {
     };
 
     const out = [...groups.values()].map((group) => {
-        const judged = judge(group, group.kind);
+        const judged = judge(group, group.kind, subjectVerdicts);
         const { low, high } = judged.judged > 0 ? interval(judged.judgedClears, judged.judged) : {};
         return {
             ...judged,
@@ -1459,7 +1461,7 @@ export function accuracyBySubject(rows, interval, orderOf) {
             observed: judged.observed ?? (group.attempts > 0 ? group.clears / group.attempts : null),
             low,
             high,
-            bands: group.bands.filter((band) => band.judged > 0).map((band) => judge(band, group.kind)),
+            bands: group.bands.filter((band) => band.judged > 0).map((band) => judge(band, group.kind, bandVerdicts)),
         };
     });
 
@@ -1585,7 +1587,7 @@ export function accuracyReport(
     out.push(
         '"sim" is what was predicted at the time, and it, "actual" and the verdict cover the judged attempts only.'
     );
-    out.push('Verdicts here and in the next table allow for how many there are.');
+    out.push('Verdicts here and in the next table allow for how many each table has.');
     out.push(
         'subject\tkind\tlevels\tattempts\tclears\tjudged\tjudged clears\texpected\toff by\tsim\tactual\t95% band\tverdict'
     );

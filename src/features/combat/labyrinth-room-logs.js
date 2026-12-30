@@ -4084,7 +4084,7 @@ class LabyrinthRoomLogs {
         if (summary.unjudged > 0 && expected !== null) {
             const note = document.createElement('div');
             note.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.55);';
-            note.textContent = `${summary.unjudged} not judged: no chance was worked out before they were fought`;
+            note.textContent = `${summary.unjudged} not judged: no chance from the current sim was on record when they were fought`;
             note.title =
                 "A fight is judged by the chance the sim gave it at the time, never by today's. These had none: the " +
                 "room's tile had not been calculated by then, or only by an older sim model. A monster room is usually " +
