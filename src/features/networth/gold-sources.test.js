@@ -2317,7 +2317,7 @@ describe('chest openings', () => {
             { d: '2026-08-20', openings: { '/items/purple_chest': { count: 3, gained: { '/items/cheese': 40 } } } },
             chestPrice
         );
-        expect(day.value).toBe(4000 - 3000);
+        expect(day).toMatchObject({ value: 4000 - 3000, loot: 4000, worth: 3000 });
         expect(day.unpricedItems).toBe(0);
         expect(day.unpricedChests).toBe(0);
     });

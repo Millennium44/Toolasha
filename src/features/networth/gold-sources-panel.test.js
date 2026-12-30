@@ -443,7 +443,7 @@ describe('the new source rows', () => {
     test('tasks and chests are listed and labelled measured', () => {
         const body = buildPanelBody(attribution({ sources: { tasks: 3_000_000, chests: -1_500_000 } }));
         expect(body.textContent).toContain('Tasks');
-        expect(body.textContent).toContain('Chests opened');
+        expect(body.textContent).toContain('Chest luck');
         expect(body.querySelector('.mwi-gold-sources-row-tasks').textContent).toContain('Measured');
         expect(body.querySelector('.mwi-gold-sources-row-chests').textContent).toContain('-1.50M');
     });
@@ -650,6 +650,39 @@ describe('chests net worth held at a minimum', () => {
     });
 });
 
+describe('both sides of the chest row', () => {
+    const opened = attribution({
+        sources: { chests: -100_000_000 },
+        unpricedChestItems: 2,
+        totals: {
+            sources: { chests: -100_000_000 },
+            explained: -100_000_000,
+            delta: -200_000_000,
+            residual: -100_000_000,
+            chests: { loot: 300_000_000, worth: 400_000_000 },
+            repricingChanges: [{ day: '2026-08-20', text: 'Net worth pricing side: ask to bid' }],
+        },
+    });
+
+    test('what came out and what the boxes were worth are read without a hover, and copied', () => {
+        const body = buildPanelBody(opened);
+        const line = body.querySelector('.mwi-gold-sources-row-chest-sides').textContent;
+        for (const text of [line, formatAttributionAsText(opened)]) {
+            expect(text).toContain('≥ 300.00M');
+            expect(text).toContain('400.00M');
+        }
+        expect(buildTotalsTable(attribution()).querySelector('.mwi-gold-sources-row-chest-sides')).toBeNull();
+    });
+
+    test('a setting that repriced everything is dated, copied, and leaves no percentage on the summary', () => {
+        const body = buildPanelBody(opened);
+        for (const text of [body.textContent, formatAttributionAsText(opened)]) {
+            expect(text).toContain('2026-08-20: Net worth pricing side: ask to bid');
+        }
+        expect(body.querySelector('.mwi-gold-sources-summary').textContent).not.toContain('%');
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());
@@ -844,6 +877,8 @@ describe('formatAttributionAsText', () => {
         expect(text).toContain('Where the gold came from — 2026-08-19 to 2026-08-20');
         expect(text).toContain('2026-08-19: +7.00M');
         expect(text).toContain('2026-08-20: no data');
+        expect(text).toContain('explained +6.38M, unexplained +620.00K');
+        expect(text).toContain('Market movement');
         expect(text).toContain('Combat drops: +5.00M');
         expect(text).toContain('Consumables: -300.00K');
         expect(text).toContain('Unexplained residual: +13.62M');

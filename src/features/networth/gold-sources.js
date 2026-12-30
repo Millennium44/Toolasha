@@ -22,12 +22,13 @@
  * sources to make the table balance. A residual is real information:
  *
  * - market movement — everything owned repriced, which no activity caused;
- * - activity older than a recorder's coverage window (the loot log keeps five
- *   hundred entries, the combat session history fifty runs);
- * - activity nothing records at all (quests, task rewards, chest opens,
- *   guild contributions, gifts);
- * - valuation drift, because every source here is priced at *today's* market,
- *   not at the price on the day it happened.
+ * - activity older than a recorder's coverage window (the loot log keeps a
+ *   bounded number of entries, the combat session history fifty runs);
+ * - activity nothing records at all (gifts, guild contributions, trades with
+ *   the game's own shops);
+ * - valuation drift, because most sources here are priced at *today's* market,
+ *   not at the price on the day it happened. Production, offline progress and
+ *   what enhancing spent keep the price they were recorded at.
  *
  * A balancing plug hides all four. The residual names them.
  *
@@ -104,7 +105,7 @@ import {
     standingLevel,
 } from '../enhancement/enhancement-session.js';
 import { localDayKey, localDayStart } from './networth-calendar.js';
-import { stepBetween } from './networth-markers.js';
+import { countedShares, describeChanges, stepBetween } from './networth-markers.js';
 import { ownPlayer } from '../../utils/combat-players.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 
@@ -182,7 +183,8 @@ export const SOURCE_META = {
         source: 'Production income recorder',
         note:
             'Outputs minus inputs for cooking, brewing, crafting, tailoring and cheesesmithing, ' +
-            'estimated from the recipe and the number of actions completed — rare extras are not counted.',
+            'estimated from the recipe and the number of actions completed — rare extras are not counted. Priced ' +
+            'when the actions completed, not at today’s market.',
     },
     tasks: {
         label: 'Tasks',
@@ -204,14 +206,14 @@ export const SOURCE_META = {
             'out. Only tasks that left the board while the tracker was listening; the last two thousand are kept.',
     },
     chests: {
-        label: 'Chests opened',
+        label: 'Chest luck',
         measured: true,
         source: 'Chest opening recorder',
         note:
-            'What came out of the chests you opened, less what the chests themselves were worth. An unopened ' +
-            'chest is already priced at its expected value in your net worth, so opening one only moves the ' +
-            'account by the difference between what it owed and what it paid: this row is realised luck against ' +
-            'expectation, and it is as often negative as positive.',
+            'Only the luck: what came out of the chests and boxes you opened, less what they and their keys were ' +
+            'worth. An unopened chest is already in your net worth at its expected value, so opening one only ' +
+            'moves the account by the difference, which is as often negative as positive. The line under the row ' +
+            'has both sides.',
     },
     alchemy: {
         label: 'Alchemy',
@@ -225,7 +227,9 @@ export const SOURCE_META = {
         label: 'Enhancement',
         measured: true,
         source: 'Enhancement sessions',
-        note: 'What each item gained in value by being enhanced, less the materials, coins and protections spent.',
+        note:
+            'What each item gained in value by being enhanced, at today’s market, less the materials, coins and ' +
+            'protections spent, at the price when they were spent.',
     },
     marketplace: {
         label: 'Marketplace',
@@ -241,7 +245,9 @@ export const SOURCE_META = {
         label: 'Offline progress',
         measured: true,
         source: 'Production income recorder',
-        note: 'The Welcome Back summary, recorded as it arrives. Nothing before the recorder existed can be recovered.',
+        note:
+            'The Welcome Back summary, priced as it arrives and after market tax, unlike the other rows, which ' +
+            'count items before tax. Nothing before the recorder existed can be recovered.',
     },
     consumables: {
         label: 'Consumables',
@@ -1282,9 +1288,9 @@ function isPriceableDetailKey(key) {
     const id = String(key || '');
     if (id.startsWith('/items/coin:')) return false;
     // Only genuine `itemHrid:enhancementLevel` holdings. `house:`, `ability:`,
-    // `abilitybook:` and `listing:` entries either are not priced from an order
-    // book at all or pack several rows into one count, and value/count on those
-    // is not a unit price
+    // `abilitybook:` and `listing:` entries move with the market too (a room is
+    // its materials, an ability its books), but each packs several things into
+    // one value, and value/count on those is not a unit price
     return id.startsWith('/items/');
 }
 
@@ -1371,11 +1377,13 @@ export function marketMovement(snapshots) {
  * @param {Function} [carriedAt] - `(itemHrid) => {value: number, partial: boolean}|null`, what net worth carries a
  *   chest or key at; defaults to `price`
  * @param {Function} [chestKeyOf] - `(chestHrid) => keyHrid|null`, the key a chest takes to open
- * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number,
- *   partlyPricedChests: number}} The day
+ * @returns {{value: number, loot: number, worth: number, unpricedItems: number, unpricedChests: number,
+ *   unpricedKeys: number, partlyPricedChests: number}} The day: what came out, what the chests and keys were worth,
+ *   and `value`, the one less the other
  */
 export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price), chestKeyOf = () => null) {
-    let value = 0;
+    let cameOut = 0;
+    let worth = 0;
     let unpricedItems = 0;
     let unpricedChests = 0;
     let unpricedKeys = 0;
@@ -1407,11 +1415,40 @@ export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price),
         const key = keyHrid ? carriedAt(keyHrid) : null;
         if (keyHrid && !key) unpricedKeys += count;
 
-        value += loot - (chest.value + (key?.value || 0)) * count;
+        cameOut += loot;
+        worth += (chest.value + (key?.value || 0)) * count;
         if (chest.partial || key?.partial) partlyPricedChests += count;
     }
 
-    return { value, unpricedItems, unpricedChests, unpricedKeys, partlyPricedChests };
+    return {
+        value: cameOut - worth,
+        loot: cameOut,
+        worth,
+        unpricedItems,
+        unpricedChests,
+        unpricedKeys,
+        partlyPricedChests,
+    };
+}
+
+/**
+ * The net worth settings changed between two readings whose effect cannot be told apart from the market: a pricing
+ * side, a value source, the enhancement and cape rules. The switches whose step is known are in `settingChange`.
+ * @param {Array<Object>} series - Net worth snapshots, markers and all
+ * @param {number} fromT - Exclusive start
+ * @param {number} toT - Inclusive end
+ * @returns {Array<{day: string, text: string}>} The day each was first read, and what changed, oldest first
+ */
+export function repricingChanges(series, fromT, toT) {
+    const shares = countedShares(series);
+    return (series || [])
+        .filter((point) => point?.marker && point.marker.small !== true && point.t > fromT && point.t <= toT)
+        .sort((a, b) => a.t - b.t)
+        .flatMap((point) => {
+            const unseparated = shares.get(point.t)?.unseparated || [];
+            const changes = (point.marker.changes || []).filter((change) => unseparated.includes(change.id));
+            return changes.length > 0 ? [{ day: localDayId(point.t), text: describeChanges({ changes }) }] : [];
+        });
 }
 
 /**
@@ -2069,7 +2106,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   days: Array<{day: string, sources: Object, explained: number, delta: number|null, residual: number|null,
  *     categories: Object|null}>,
  *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
- *     coveredDays: {first: string, last: string}|null},
+ *     coveredDays: {first: string, last: string}|null, chests: {loot: number, worth: number},
+ *     repricingChanges: Array<{day: string, text: string}>},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
  *   unpricedAlchemySessions: number,
@@ -2285,12 +2323,15 @@ export function attributeGoldSources(input) {
     let unpricedChests = 0;
     let unpricedChestKeys = 0;
     let partlyPricedChests = 0;
+    const chestSides = new Map();
     const chestCarriedAt = carriedAt || wholePrices(dropPrice);
     for (const row of chestDays || []) {
         if (!row?.d) continue;
         const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
         add(row.d, 'chests', day.value);
         if (!inWindow.has(row.d)) continue;
+        const sides = chestSides.get(row.d) || { loot: 0, worth: 0 };
+        chestSides.set(row.d, { loot: sides.loot + day.loot, worth: sides.worth + day.worth });
         unpricedChestItems += day.unpricedItems;
         unpricedChests += day.unpricedChests;
         unpricedChestKeys += day.unpricedKeys;
@@ -2532,6 +2573,7 @@ export function attributeGoldSources(input) {
 
     const rows = [];
     const totalsSources = emptyTally();
+    const totalsChests = { loot: 0, worth: 0 };
     let totalExplained = 0;
 
     for (const [index, day] of days.entries()) {
@@ -2540,6 +2582,8 @@ export function attributeGoldSources(input) {
         for (const key of SOURCE_KEYS) explained += sources[key];
         if (index >= firstCovered && index <= lastCovered) {
             for (const key of SOURCE_KEYS) totalsSources[key] += sources[key];
+            totalsChests.loot += chestSides.get(day)?.loot || 0;
+            totalsChests.worth += chestSides.get(day)?.worth || 0;
             totalExplained += explained;
         }
 
@@ -2582,6 +2626,12 @@ export function attributeGoldSources(input) {
             explained: totalExplained,
             delta: windowDelta,
             settingChange: windowSettingChange,
+            // The two sides of the chest row, over the same days
+            chests: totalsChests,
+            repricingChanges:
+                windowDelta === null
+                    ? []
+                    : repricingChanges(series, openingSnapshot?.t ?? -Infinity, closingSnapshot?.t ?? -Infinity),
             residual: windowDelta === null ? null : windowDelta - totalExplained - windowSettingChange,
             categories: windowDelta === null ? null : categoryBreakdown(openingSnapshot, closingSnapshot),
         },

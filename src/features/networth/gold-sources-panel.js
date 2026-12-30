@@ -178,8 +178,9 @@ function unreadTradesLine(attribution) {
 
 const RESIDUAL_NOTE =
     'Everything the recordings cannot account for: market movement repricing what you already own, ' +
-    'activity older than a recorder’s window, and activity nothing records (quests, task rewards, ' +
-    'chests, gifts). It is shown as it falls out, never spread over the other rows.';
+    'activity older than a recorder’s window or from while it was not running, and activity nothing records ' +
+    '(gifts, guild contributions, trades with the game’s shops). It is shown as it falls out, never spread over ' +
+    'the other rows.';
 
 /** What each category of the residual decomposition is called on screen */
 const CATEGORY_LABELS = { gold: 'gold', items: 'items', fixed: 'fixed' };
@@ -315,6 +316,35 @@ export function marketMovementText(movement) {
 }
 
 /**
+ * Both sides of the chest row: what came out of what was opened, and what net worth held it at.
+ * @param {Object|null} attribution - From `attributeGoldSources`
+ * @returns {string} The line, or '' when nothing was opened
+ */
+export function chestSidesText(attribution) {
+    const { loot = 0, worth = 0 } = attribution?.totals?.chests || {};
+    if (loot === 0 && worth === 0) return '';
+    const out = attribution.unpricedChestItems > 0 ? '≥ ' : '';
+    const held = attribution.partlyPricedChests > 0 || attribution.unpricedChestKeys > 0 ? '≥ ' : '';
+    return (
+        `Came out ${out}${networthFormatter(Math.round(loot))} · ` +
+        `boxes and keys were worth ${held}${networthFormatter(Math.round(worth))}`
+    );
+}
+
+/**
+ * The settings that repriced what is owned inside the window, one line each.
+ * @param {Object|null} totals - `attribution.totals`
+ * @returns {Array<string>} Lines, empty when there was none
+ */
+export function repricingLines(totals) {
+    return (totals?.repricingChanges || []).map(
+        ({ day, text }) =>
+            `${day}: ${text}. This repriced what you own, by an amount that cannot be told apart from the market, ` +
+            'so it is in the residual.'
+    );
+}
+
+/**
  * The one line saying which days the totals span, when that is fewer than the window shows.
  * @param {Object|null} totals - `attribution.totals`
  * @returns {string} The line, or '' when every day is covered or nothing was measured
@@ -354,10 +384,13 @@ export function formatAttributionAsText(attribution) {
     if (rows.length > 0) {
         lines.push('By day:');
         for (const row of rows) {
-            const value = Number.isFinite(row.delta)
-                ? `${row.delta > 0 ? '+' : ''}${networthFormatter(Math.round(row.delta))}`
-                : 'no data';
-            lines.push(`  ${row.day}: ${value}`);
+            const figure = (value) => (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
+            const mark = netShortMark(attribution);
+            const parts = [`explained ${mark}${figure(row.explained || 0)}`];
+            if (row.settingChange) parts.push(`setting change ${figure(row.settingChange)}`);
+            if (Number.isFinite(row.residual)) parts.push(`unexplained ${mark}${figure(row.residual)}`);
+            const value = Number.isFinite(row.delta) ? figure(row.delta) : 'no data';
+            lines.push(`  ${row.day}: ${value} (${parts.join(', ')})`);
         }
         lines.push('');
     }
@@ -376,6 +409,8 @@ export function formatAttributionAsText(attribution) {
         lines.push(
             `  ${meta.label}: ${sourceShortMark(attribution, key)}${value > 0 ? '+' : ''}${networthFormatter(Math.round(value))}`
         );
+        const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
+        if (chestSides) lines.push(`    ${chestSides}`);
     }
     const settingStep = attribution?.totals?.settingChange ?? 0;
     if (settingStep !== 0) {
@@ -408,6 +443,8 @@ export function formatAttributionAsText(attribution) {
             Number.isFinite(delta) ? (delta > 0 ? '+' : '') + networthFormatter(Math.round(delta)) : 'not measured'
         }`
     );
+    lines.push(...repricingLines(attribution?.totals));
+    lines.push(marketMovementText(attribution?.marketMovement));
 
     return lines.join('\n');
 }
@@ -729,6 +766,19 @@ export function buildTotalsTable(attribution) {
         table.appendChild(tr);
     };
 
+    // A line under a row, across the whole table so that a phone can read it without a hover
+    const addSubLine = (key, text, tooltip) => {
+        const tr = document.createElement('tr');
+        tr.className = `mwi-gold-sources-row-${key}`;
+        tr.title = tooltip;
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.style.cssText = 'padding: 0 6px 4px 20px; font-size: 10px; color: #9ca3af;';
+        cell.textContent = text;
+        tr.appendChild(cell);
+        table.appendChild(tr);
+    };
+
     const combatBasis = attribution?.combatBasis || null;
     for (const key of SOURCE_KEYS) {
         const meta = SOURCE_META[key];
@@ -755,6 +805,8 @@ export function buildTotalsTable(attribution) {
             false,
             mark
         );
+        const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
+        if (chestSides) addSubLine('chest-sides', chestSides, meta.note);
     }
 
     // Present only when a net worth setting was changed inside the window: its step is not income and not
@@ -786,17 +838,12 @@ export function buildTotalsTable(attribution) {
     // same window's change read off the snapshots by asset category, which is
     // what separates "the market repriced the vault" from "coins appeared"
     const categories = attribution?.totals?.categories || null;
-    const categoryRow = document.createElement('tr');
-    categoryRow.className = 'mwi-gold-sources-row-categories';
-    categoryRow.title = categoryTooltipText(categories);
-    const categoryCell = document.createElement('td');
-    categoryCell.colSpan = 4;
-    categoryCell.style.cssText = 'padding: 0 6px 4px 20px; font-size: 10px; color: #9ca3af;';
-    categoryCell.textContent =
+    addSubLine(
+        'categories',
         categoryLineText(categories) ||
-        'No pair of snapshots in this window, so the change cannot be split by asset category.';
-    categoryRow.appendChild(categoryCell);
-    table.appendChild(categoryRow);
+            'No pair of snapshots in this window, so the change cannot be split by asset category.',
+        categoryTooltipText(categories)
+    );
 
     const totalRow = document.createElement('tr');
     totalRow.className = 'mwi-gold-sources-row-total';
@@ -844,7 +891,9 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     const explained = attribution?.totals?.explained ?? 0;
     if (Number.isFinite(delta)) {
         const settingChange = attribution.totals.settingChange || 0;
-        const pct = shareOfChange(explained, attribution.totals);
+        // A setting that repriced everything moved the total by an unknown amount, so there is nothing to divide by
+        const repriced = attribution.totals.repricingChanges?.length > 0;
+        const pct = repriced ? null : shareOfChange(explained, attribution.totals);
         const against = explained * (delta - settingChange) < 0;
         const figure = `${netShortMark(attribution)}${networthFormatter(Math.round(explained))}`;
         summary.textContent =
@@ -866,7 +915,8 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     note.className = 'mwi-gold-sources-note';
     note.style.cssText = 'font-size: 10px; color: #9ca3af; margin-bottom: 6px;';
     note.textContent =
-        'Days run midnight to midnight in your local time. Everything is priced at today’s market, not the day’s.';
+        'Days run midnight to midnight in your local time. Rows are priced at today’s market, not the day’s, except ' +
+        'production, offline progress and what enhancing spent, which keep the price they were recorded at.';
     body.appendChild(note);
 
     const coveredLine = coveredDaysText(attribution?.totals);
@@ -892,10 +942,20 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     movement.title =
         'The one thing the today’s-prices caveat says this panel cannot see. Each item-level snapshot recorded ' +
         'both a count and a value, so value ÷ count is that holding’s price at the time. This is the shares held ' +
-        'through the whole window times the change in their price — quantity changes are excluded, and coins, ' +
-        'houses and abilities are not counted because they do not reprice on the order book. It overlaps the days ' +
-        'above rather than being one of them, so it is not added to anything.';
+        'through the whole window times the change in their price — quantity changes are excluded. Houses, abilities ' +
+        'and open listings move with the market too, but a snapshot has no price per piece for them, so their part ' +
+        'is not in this figure. It overlaps the days above rather than being one of them, so it is not added to ' +
+        'anything.';
     body.appendChild(movement);
+
+    const repriced = repricingLines(attribution?.totals);
+    if (repriced.length > 0) {
+        const block = document.createElement('div');
+        block.className = 'mwi-gold-sources-repriced';
+        block.style.cssText = 'font-size: 10px; color: #9ca3af; margin-top: 6px;';
+        block.textContent = repriced.join(' ');
+        body.appendChild(block);
+    }
 
     const unreadTrades = unreadTradesLine(attribution);
     if (unreadTrades) {
