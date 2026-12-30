@@ -212,3 +212,44 @@ describe('the stored field', () => {
         }
     });
 });
+
+describe('the rule beside a build that does not know it', () => {
+    const fold = () => mergeForKey('settings', 'c1_inventoryTabs_config').merge;
+    const later = () => new Promise((resolve) => setTimeout(resolve, 3));
+    /** What the older build leaves on a tie: its own copy, under the newer copy's dates, without the rule */
+    const olderTie = (copy) => {
+        const out = structuredClone(copy);
+        delete out.tabs[0].rule;
+        delete out.tabs[0].ruleAt;
+        return out;
+    };
+
+    test('a tie is broken 1 ms past it, the same either way round, so that build takes the copy whole', () => {
+        const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'T');
+        const set = data.setTabRule(base.config, base.tabId, 'flip');
+        const other = olderTie(set);
+        const merged = fold()(set, other);
+        expect(fold()(other, set)).toEqual(merged);
+        expect(merged.tabs[0]).toMatchObject({ rule: 'flip', updatedAt: set.tabs[0].updatedAt + 1 });
+        // Settled: nothing more moves
+        expect(fold()(merged, set)).toEqual(merged);
+        expect(fold()(set, merged)).toEqual(merged);
+    });
+
+    test('a clear is not undone by a later edit of a copy still holding the rule, in any order', async () => {
+        const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'T');
+        const set = data.setTabRule(base.config, base.tabId, 'flip');
+        await later();
+        const cleared = data.setTabRule(set, base.tabId, null);
+        await later();
+        const edited = data.addItem(set, base.tabId, X);
+        for (const merged of [
+            fold()(fold()(set, cleared), edited),
+            fold()(fold()(edited, set), cleared),
+            fold()(cleared, fold()(edited, set)),
+        ]) {
+            expect(merged.tabs[0].rule).toBeUndefined();
+            expect(merged.tabs[0].items).toEqual([X]);
+        }
+    });
+});

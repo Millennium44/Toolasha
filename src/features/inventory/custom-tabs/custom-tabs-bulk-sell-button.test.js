@@ -660,3 +660,50 @@ describe('a tab that fills by mark', () => {
         expect(target).not.toHaveBeenCalled();
     });
 });
+
+describe('the market confirm sent after the press', () => {
+    test.each([
+        ['with the mark still there is pressed', false],
+        ['with the mark withdrawn is not pressed, and its post is taken back', true],
+    ])('%s', async (_name, withdrawn) => {
+        const marks = (...items) => setRules('char1', [{ id: 'craft', label: 'Craft', glyph: 'c', items }]);
+        setRules('char1', null);
+        mountMarketplace();
+        await start([tab('r', 'Marked', [], { rule: 'craft', sellButton: true })]);
+        marks('/items/cheese');
+        vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        bulkSell.selectedTabId = 'r';
+        await bulkSell._start();
+        bulkSell.current = bulkSell.queue[0];
+        bulkSell.state = 'awaiting_confirm';
+
+        const confirm = document.createElement('button');
+        const pressed = vi.fn();
+        const root = document.createElement('div');
+        root.id = 'root';
+        root._reactRootContainer = { current: { child: { stateNode: confirm, memoizedProps: { onClick: pressed } } } };
+        document.body.append(root, confirm);
+        const retract = vi.fn();
+        vi.spyOn(bulkSell, '_confirmTarget').mockReturnValue({ button: confirm });
+        vi.spyOn(bulkSell, '_announcePost').mockImplementation(() => {
+            bulkSell._retractPost = retract;
+            return null;
+        });
+        vi.spyOn(bulkSell, '_syncLiveCountForConfirm').mockReturnValue(true);
+        vi.spyOn(bulkSell, '_holdForMarket').mockReturnValue(false);
+        vi.spyOn(bulkSell, '_awaitExactPrice').mockReturnValue(false);
+        vi.spyOn(bulkSell, '_skip').mockImplementation(() => {});
+        const main = () =>
+            document.querySelector('#mwi-bulk-sell-chip-main, #mwi-bulk-sell-chip .mwi-bulk-sell-chip-main');
+        bulkSell._togglePanel();
+        bulkSell._render();
+        bulkSell._mainHeldUntil = 0;
+        bulkSell._render();
+        main().click();
+        if (withdrawn) setRules('char1', null);
+        await tick();
+        expect(pressed).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
+        expect(retract).toHaveBeenCalledTimes(withdrawn ? 1 : 0);
+        setRules('char1', null);
+    });
+});

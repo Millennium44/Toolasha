@@ -501,6 +501,7 @@ export const PANEL_CSS = `
    there, rather than being centered across the header underneath them */
 .toolasha-ct-section-header--books .toolasha-ct-section-name,
 .toolasha-ct-section-header--loot .toolasha-ct-section-name,
+.toolasha-ct-section-header--waiting .toolasha-ct-section-name,
 .toolasha-ct-section-header--sell .toolasha-ct-section-name {
     position: static;
     flex: 1 1 0;
@@ -508,7 +509,8 @@ export const PANEL_CSS = `
 }
 .toolasha-ct-section-header--books .toolasha-ct-section-right,
 .toolasha-ct-section-header--loot .toolasha-ct-section-right,
-.toolasha-ct-section-header--sell .toolasha-ct-section-right { margin-left: 0; }
+.toolasha-ct-section-header--sell .toolasha-ct-section-right,
+.toolasha-ct-section-header--waiting .toolasha-ct-section-right { margin-left: 0; }
 .toolasha-ct-section-actions {
     /* Takes no room until hover, so the count and value sit at the right edge */
     display: none;
@@ -568,6 +570,7 @@ export const PANEL_CSS = `
     .toolasha-ct-section-name,
     .toolasha-ct-section-header--books .toolasha-ct-section-name,
     .toolasha-ct-section-header--loot .toolasha-ct-section-name,
+    .toolasha-ct-section-header--waiting .toolasha-ct-section-name,
     .toolasha-ct-section-header--sell .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }
     .toolasha-ct-section-right { margin-left: 0; }
     .toolasha-ct-section-actions { margin-left: auto; }
@@ -1026,6 +1029,15 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
         }
     });
     return button;
+}
+
+/** @returns {Set<string>} The bag's stacks as rule keys: the hrid, with `+N` above level 0 */
+function bagKeys() {
+    return new Set(
+        (dataManager.getInventory() || [])
+            .filter((item) => item.itemLocationHrid === '/item_locations/inventory' && item.count > 0)
+            .map((item) => item.itemHrid + (item.enhancementLevel > 0 ? `+${item.enhancementLevel}` : ''))
+    );
 }
 
 /** @returns {boolean} Whether the tab with this id fills by mark */
@@ -1559,7 +1571,7 @@ export default class CustomTabsUI {
     /** Whether the player is on the bag (mouse over it, a drag, a touch just made), so nothing may move */
     _bagHeld() {
         return (
-            (!hasCoarsePointer() && Boolean(this._invContainer?.matches(':hover'))) ||
+            (!hasCoarsePointer() && !this._pointerLeft && Boolean(this._invContainer?.matches(':hover'))) ||
             this._touching ||
             Date.now() - this._lastTouchEnd < TOUCH_HOLD_MS ||
             Boolean(this._isDragging())
@@ -1642,7 +1654,18 @@ export default class CustomTabsUI {
                 this._releaseRules();
             }, TOUCH_HOLD_MS);
         };
-        const left = () => this._releaseRules();
+        // The leave itself ends the hold: `:hover` may still read true inside the event
+        const left = () => {
+            this._pointerLeft = true;
+            this._releaseRules();
+        };
+        const entered = () => {
+            this._pointerLeft = false;
+        };
+        this._pointerLeft = false;
+        invContainer.addEventListener('mouseenter', entered);
+        // A pointer already there when this is bound, or one whose enter was missed
+        invContainer.addEventListener('mousemove', entered, passive);
         invContainer.addEventListener('touchstart', down, passive);
         invContainer.addEventListener('touchend', up, passive);
         invContainer.addEventListener('touchcancel', up, passive);
@@ -1655,6 +1678,8 @@ export default class CustomTabsUI {
             invContainer.removeEventListener('touchend', up);
             invContainer.removeEventListener('touchcancel', up);
             invContainer.removeEventListener('mouseleave', left);
+            invContainer.removeEventListener('mouseenter', entered);
+            invContainer.removeEventListener('mousemove', entered);
             this._rulesHoldBound = null;
             this._unbindRulesHold = null;
         };
@@ -2670,11 +2695,22 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {string}
      */
     _headerPlan() {
-        return JSON.stringify([
-            this._view()?.tabs || [],
+        const view = this._view();
+        const plan = [
+            view?.tabs || [],
             config.getSetting('inventoryTabs_showUnorganized'),
             config.getSetting('inventoryTabs_topTabPriority'),
-        ]);
+        ];
+        if (hasRuleTab(this._config?.tabs)) {
+            // A header built while the bag was held asked the live rules for its buttons, so it is rebuilt once the
+            // rules are taken in, the same marks or not. And a rule tab's count follows the bag
+            const bag = bagKeys();
+            plan.push(
+                this._drawn?.version,
+                [...markedKeys(view)].filter((key) => bag.has(key))
+            );
+        }
+        return JSON.stringify(plan);
     }
 
     /**
@@ -4226,15 +4262,22 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const rightGroup = document.createElement('span');
         rightGroup.className = 'toolasha-ct-section-right';
 
-        const configuredItemCount = tab.items.filter((h) => h !== LINEBREAK_HRID).length;
-        if (configuredItemCount > 0) {
+        // A rule names items that need not be in the bag: a rule tab counts those it holds there now
+        const bag = isRuleTab(tab) ? bagKeys() : null;
+        const configuredItemCount = bag
+            ? tab.items.filter((key) => bag.has(resolveStoredHrid(key, (other) => bag.has(other)))).length
+            : tab.items.filter((h) => h !== LINEBREAK_HRID).length;
+        if (bag ? !tab.waiting : configuredItemCount > 0) {
             const countBadge = document.createElement('span');
             countBadge.className = 'toolasha-ct-section-count';
             countBadge.textContent = `(${configuredItemCount})`;
-            countBadge.title = tabItemCountTooltip(configuredItemCount);
+            countBadge.title = bag
+                ? `${configuredItemCount} marked item${configuredItemCount === 1 ? '' : 's'} in your bag`
+                : tabItemCountTooltip(configuredItemCount);
             rightGroup.appendChild(countBadge);
         }
         if (tab.waiting) {
+            header.classList.add('toolasha-ct-section-header--waiting');
             const waiting = document.createElement('span');
             waiting.className = 'toolasha-ct-section-count toolasha-ct-section-waiting';
             waiting.textContent = 'Waiting for marks';

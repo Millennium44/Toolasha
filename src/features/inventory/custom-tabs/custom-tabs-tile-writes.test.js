@@ -31,7 +31,7 @@ vi.mock('../../../core/data-manager.js', () => ({
             ),
             itemCategoryDetailMap: { '/c/0': { sortIndex: 3 }, '/c/1': { sortIndex: 1 }, '/c/2': { sortIndex: 2 } },
         }),
-        getInventory: () => [],
+        getInventory: () => cfg.inv || [],
         on: () => {},
         off: () => {},
     },
@@ -63,7 +63,7 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
 const { LINEBREAK_HRID } = await import('./custom-tabs-data.js');
-const { setRules } = await import('./custom-tabs-rules.js');
+const { liveRules, setRules } = await import('./custom-tabs-rules.js');
 
 const uis = [];
 afterEach(() => {
@@ -243,5 +243,48 @@ describe('a tab that fills by mark', () => {
         await ui._applyLayout({ ifUnchanged: true });
         expect(held()).toEqual([false, true]);
         expect(ui._walkEntries(tab)).toEqual(['/items/milk']);
+    });
+});
+
+describe('the header of a tab that fills by mark', () => {
+    afterEach(() => {
+        setRules('char', null);
+        delete window.Toolasha;
+        vi.restoreAllMocks();
+    });
+    const marks = (...items) => setRules('char', [{ id: 'craft', label: 'Craft', glyph: 'c', items }]);
+    const stacks = [{ itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 1 }];
+    const tab = { id: 'r', name: 'R', open: true, rule: 'craft', sellButton: true, items: [], children: [] };
+
+    test('keeps its Bulk sell button after marks left and came back under the pointer, counting the bag', async () => {
+        cfg.settings = {};
+        cfg.inv = stacks;
+        window.Toolasha = {
+            Market: {
+                bulkSellAssistant: {
+                    isReady: () => true,
+                    hasSellableItem: () => Boolean(liveRules()?.get('craft')?.items.length),
+                },
+            },
+        };
+        const { inv, tiles } = inventory([{ id: 'cheese', level: 0, value: 1 }]);
+        const ui = open({ tabs: [tab] });
+        const button = () => inv.querySelector('.toolasha-ct-sell-btn');
+        marks('/items/cheese', '/items/milk');
+        await ui._applyLayout();
+        expect(inv.querySelector('.toolasha-ct-section-count').textContent).toBe('(1)');
+
+        const hover = vi.spyOn(inv, 'matches').mockImplementation((selector) => selector === ':hover');
+        setRules('char', null);
+        ui._removeInjectedEls();
+        await ui._applyLayout();
+        expect(button()).toBeNull();
+        marks('/items/cheese', '/items/milk');
+        // The leave ends the hold even while `:hover` still reads true
+        inv.dispatchEvent(new Event('mouseleave'));
+        await vi.waitFor(() => expect(button()).not.toBeNull());
+        expect(tiles[0].dataset.toolashaTabId).toBe('r');
+        hover.mockRestore();
+        cfg.inv = undefined;
     });
 });
