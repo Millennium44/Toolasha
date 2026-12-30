@@ -2125,6 +2125,8 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
     let baseEligibility = null;
     // How the plan that priced the base makes it, for the shopping list; null when it buys one
     let baseCrafts = null;
+    // Inputs priced as crafted. The shopping list buys every input as it stands, and the card says so
+    let craftedInputs = [];
     const eligibility = (base) =>
         combineCraftEligibility([
             ...checks,
@@ -2154,6 +2156,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
                 upgradeBaseAcquisition: base.acquisition,
                 eligibility: eligibility(base),
                 consumed: upgradeBaseConsumed(recipe, enhancementLevel, base),
+                craftedInputs,
             }));
         if (!alternatives.length) {
             return respectEligibility
@@ -2178,6 +2181,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
                         : null;
                 }
                 total += plan.totalCost;
+                if (plan.strategy === 'craft') craftedInputs.push(input.itemHrid);
             }
 
             return withBases(total, recipe.outputCount > 0 ? recipe.outputCount : 1);
@@ -2189,6 +2193,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
     checks.splice(1);
     baseEligibility = null;
     baseCrafts = null;
+    craftedInputs = [];
     const flat = craftCost({
         inputItems: recipe?.inputItems,
         priceOf: (hrid) => buyPrice(hrid, 0),
@@ -2688,12 +2693,14 @@ function costOf(
             eligibility: start.craft.eligibility,
             alternatives: [],
             upgradeBaseLevel: start.craft.baseLevel,
+            craftedInputs: start.craft.craftedInputs,
             upgradeBaseAcquisition: {
                 kind: start.craft.crafted ? 'craft' : start.craft.owned ? 'owned' : 'buy',
                 itemHrid: start.craft.baseHrid,
                 startLevel: start.craft.baseLevel,
                 targetLevel: start.craft.baseLevel,
                 ...(start.craft.baseCrafts ? { baseCrafts: start.craft.baseCrafts } : {}),
+                ...(start.craft.crafted && start.craft.landing.finish > 0 ? { enhanceTo: enhancementLevel } : {}),
                 ...(start.craft.owned ? { sourceLocation: start.craft.copy?.location || BAG_LOCATION } : {}),
             },
         });
@@ -2791,6 +2798,7 @@ function costOf(
                     recipe,
                     upgradeBaseLevel: craft.upgradeBaseLevel,
                     upgradeBaseAcquisition: craft.upgradeBaseAcquisition,
+                    craftedInputs: craft.craftedInputs,
                     wornConsumed: craft.wornConsumed,
                     eligibility,
                     alternatives,
@@ -2894,6 +2902,7 @@ function costOf(
         result.recipe = chosen.recipe || result.recipe;
         result.upgradeBaseLevel = chosen.upgradeBaseLevel || 0;
         result.upgradeBaseAcquisition = chosen.upgradeBaseAcquisition;
+        result.craftedInputs = chosen.craftedInputs || [];
         result.start = chosen.start || null;
     } else if (chosen.id === 'lower') {
         result.start = chosen.start;
@@ -2962,6 +2971,7 @@ function costTarget(key, target, coins, perDay) {
         enhanceSource,
         upgradeBaseLevel,
         upgradeBaseAcquisition,
+        craftedInputs,
         wornConsumed,
         start,
         passedOver,
@@ -3010,6 +3020,8 @@ function costTarget(key, target, coins, perDay) {
         // button opens that one rather than always the +0
         upgradeBaseLevel: upgradeBaseLevel || 0,
         upgradeBaseAcquisition,
+        // Recipe inputs the figure counts at what crafting them costs, which that button's list buys as they stand
+        craftedInputs: craftedInputs || [],
         wornConsumed: Boolean(wornConsumed),
         // The copy the chosen route starts from, on a route that starts from another copy
         start: start || null,
@@ -3939,6 +3951,8 @@ function targetCard(target) {
             card.appendChild(
                 missingMatsButton(target.recipe.actionHrid, target.upgradeBaseLevel || 0, target.upgradeBaseAcquisition)
             );
+        if (target.recipe?.actionHrid && target.craftedInputs?.length)
+            card.appendChild(craftedInputsNote(target.craftedInputs));
         if (target.enhancing && target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.ask > 0) {
         card.appendChild(
@@ -4079,7 +4093,7 @@ function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisit
     button.title =
         'Open the marketplace on the materials this craft is short of.' +
         (upgradeBaseAcquisition?.baseCrafts
-            ? ` The ${nameOf(upgradeBaseAcquisition.itemHrid)} is crafted first: its materials are on the list instead of it.`
+            ? ` The ${nameOf(upgradeBaseAcquisition.itemHrid)} is crafted first, from materials on the list.`
             : '');
 
     button.addEventListener('click', async () => {
@@ -4103,6 +4117,22 @@ function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisit
         }
     });
     return button;
+}
+
+/**
+ * Said by the shopping button when the figure above it is lower than its list: an input counted at what crafting it
+ * costs, which the list buys as it stands.
+ * @param {Array<string>} hrids - Those inputs
+ * @returns {HTMLElement}
+ */
+function craftedInputsNote(hrids) {
+    const note = document.createElement('div');
+    note.dataset.craftedInputs = 'true';
+    const more = hrids.length > 2 ? ` and ${hrids.length - 2} more` : '';
+    note.textContent = `Price counts ${hrids.slice(0, 2).map(nameOf).join(', ')}${more} as crafted. The list buys ready-made.`;
+    note.title = `Counted as crafted, which is cheaper: ${hrids.map(nameOf).join(', ')}.`;
+    Object.assign(note.style, { color: ROW_COLORS.accent, fontSize: '10px', whiteSpace: 'normal' });
+    return note;
 }
 
 /**

@@ -5625,6 +5625,7 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
         // The base is crafted too, so nothing sells or holds it
         crafted: route.baseAcquisition === 'craft',
         baseCrafts: route.baseCrafts || null,
+        craftedInputs: route.craftedInputs || [],
         copy: spent(route),
         eligibility: route.eligibility,
     });
@@ -6016,6 +6017,7 @@ function sharedRouteShopping(compared, context) {
                               startLevel: craft.upgradeBaseLevel || 0,
                               targetLevel: craft.upgradeBaseLevel || 0,
                               ...(madeFresh ? { baseCrafts: craft.baseCrafts } : {}),
+                              ...(madeFresh && craft.landing.finish > 0 ? { enhanceTo: target.level } : {}),
                           },
                       }
                     : {}),

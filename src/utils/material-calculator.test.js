@@ -1359,6 +1359,19 @@ describe('a base the plan crafts', () => {
             () => hold('cheese', 8),
             { verdant_cheese: 27, milk: 20 },
         ],
+        [
+            'the base has landed, and one more is queued for something else',
+            SWORD,
+            sword(),
+            1,
+            () => {
+                recipe('cheesesmithing', 'verdant_sword', { cheese: 27 }, 'cheese_sword');
+                hold('cheese_sword', 1);
+                hold('cheese', 27);
+                queue(BASE_ACTION, 1);
+            },
+            { cheese: 18 },
+        ],
         ['two tiers', AZURE, azure, 1, () => {}, { azure_cheese: 36, cheese: 20, verdant_cheese: 27 }],
         [
             'two tiers, the lower one made',
@@ -1395,6 +1408,30 @@ describe('a base the plan crafts', () => {
                 queue('/actions/enhancing/enhance', 1, '1::/item_locations/inventory::/items/explorers_watch::3'),
             { labyrinth_refinement_shard: 150, lumber: 5 },
         ],
+        [
+            'a kept level, landed one past it on Blessed Tea',
+            WATCH,
+            watch,
+            1,
+            () => hold('explorers_watch', 1, 8),
+            { labyrinth_refinement_shard: 150, lumber: 5 },
+        ],
+        ...[watch, { ...watch, baseCrafts: undefined }].map((base) => [
+            `its enhance queued with the materials bought, the base ${base.baseCrafts ? 'crafted' : 'bought'}`,
+            WATCH,
+            base,
+            1,
+            () => {
+                state.gameData.itemDetailMap['/items/explorers_watch'].enhancementCosts = [
+                    { itemHrid: '/items/lumber', count: 1 },
+                ];
+                hold('explorers_watch', 1);
+                hold('lumber', 5);
+                // More attempts than the list's average: the row still works on this one copy
+                queue('/actions/enhancing/enhance', 40, '1::/item_locations/inventory::/items/explorers_watch::0');
+            },
+            { labyrinth_refinement_shard: 150, lumber: 0, ...(base.baseCrafts ? {} : { explorers_watch: 0 }) },
+        ]),
         ['a charm that is an input too', CHARM, charm, 1, () => {}, { basic_attack_charm: 8, lumber: 10 }],
         [
             'that charm, its other copies bought',
@@ -1410,7 +1447,8 @@ describe('a base the plan crafts', () => {
             charm,
             1,
             () => hold('basic_attack_charm', 1),
-            { basic_attack_charm: 8, lumber: 0 },
+            // Which copy was crafted is not known: the eight inputs take it, and one is made for the base instead
+            { basic_attack_charm: 7, lumber: 10 },
         ],
         [
             'that charm, some copies bought and the materials held',
@@ -1434,6 +1472,78 @@ describe('a base the plan crafts', () => {
         expect(toBuy(lines)).toEqual(expected);
         // The base itself is named for what is left to craft, and is never for sale
         for (const line of lines.filter((row) => row.crafted)) expect(line.isTradeable).toBe(false);
+    });
+
+    test('bought in any portions and any order, the list ends on what it asked at the start', () => {
+        // The game's own recipes: what a target buys is also crafted, or used by a craft, for its base
+        recipe('cheesesmithing', 'eternal_cheese', { eternal_milk: 2 });
+        recipe('tailoring', 'dragon_leather', { dragon_hide: 2 });
+        recipe('tailoring', 'ethereal_fabric', { ethereal_fiber: 2 });
+        const cloth = { eternal_cheese: 750, dragon_leather: 750, ethereal_fabric: 750 };
+        recipe('tailoring', 'dragon_belt', { dragon_claw: 20, ...cloth }, 'talisman_belt');
+        const belt = { orions_star: 20, eternal_cheese: 1000, dragon_leather: 1000, ethereal_fabric: 1000 };
+        recipe('tailoring', 'orions_belt', belt, 'dragon_belt');
+        recipe('crafting', 'advanced_crafting_charm', { basic_crafting_charm: 8 }, 'basic_crafting_charm');
+        recipe('crafting', 'expert_crafting_charm', { advanced_crafting_charm: 6 }, 'advanced_crafting_charm');
+        recipe('crafting', 'master_crafting_charm', { expert_crafting_charm: 4 }, 'expert_crafting_charm');
+        for (const { inputItems, upgradeItemHrid } of Object.values(state.gameData.actionDetailMap))
+            for (const hrid of [...inputItems.map((input) => input.itemHrid), upgradeItemHrid].filter(Boolean))
+                state.gameData.itemDetailMap[hrid] ??= { name: hrid, isTradable: true };
+        const base = (type, ...crafted) => ({
+            ...sword(
+                Object.fromEntries(crafted.map(([name, by = type]) => [`/items/${name}`, `/actions/${by}/${name}`]))
+            ),
+            itemHrid: `/items/${crafted[0][0]}`,
+        });
+        const beltBase = [
+            ['dragon_belt'],
+            ['eternal_cheese', 'cheesesmithing'],
+            ['dragon_leather'],
+            ['ethereal_fabric'],
+        ];
+        const cases = [
+            ['/actions/tailoring/orions_belt', base('tailoring', ...beltBase)],
+            ['/actions/crafting/expert_crafting_charm', base('crafting', ['advanced_crafting_charm'])],
+            [
+                '/actions/crafting/master_crafting_charm',
+                base('crafting', ['expert_crafting_charm'], ['advanced_crafting_charm']),
+            ],
+            [SWORD, sword()],
+        ];
+        for (const [action, upgradeBaseAcquisition] of cases) {
+            for (const count of [1, 3]) {
+                const list = () =>
+                    toBuy(
+                        calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition })
+                    );
+                state.inventory = [];
+                const asked = list();
+                const items = Object.keys(asked);
+                // One lot of each item a round, or an item finished before the next is started
+                for (const order of [items, [...items].reverse()])
+                    for (const share of [0.3, 0.5, 1])
+                        for (const inTurn of [true, false]) {
+                            state.inventory = [];
+                            const bought = Object.fromEntries(items.map((item) => [item, 0]));
+                            const buy = (item) => {
+                                const lot = Math.ceil(list()[item] * share);
+                                if (!lot) return false;
+                                bought[item] += lot;
+                                state.inventory = [];
+                                for (const [name, units] of Object.entries(bought)) if (units) hold(name, units);
+                                return true;
+                            };
+                            for (let round = 0, more = true; more && round < 60; round++) {
+                                more = false;
+                                for (const item of order) {
+                                    if (inTurn) more = buy(item) || more;
+                                    else for (let lot = 0; lot < 60 && buy(item); lot++) more = true;
+                                }
+                            }
+                            expect(bought, `${action} x${count}, ${share} a lot`).toEqual(asked);
+                        }
+            }
+        }
     });
 
     test.each([

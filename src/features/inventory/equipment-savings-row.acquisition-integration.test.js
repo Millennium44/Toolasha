@@ -1479,6 +1479,20 @@ describe('routes that start from another copy', () => {
             const worth = Object.entries(bill).reduce((sum, [hrid, n]) => sum + n * game.prices[hrid + ':0'].ask, 0);
             expect(worth).toBe(watch().cost);
             if (list[INGOT]) expect(card().textContent).toMatch(/craft (it|a \+0) first/);
+            expect(card().querySelector('[data-crafted-inputs]')).toBeNull();
+        });
+
+        test('an input priced as crafted is named by the button, since the list buys it ready-made', async () => {
+            resetEquipmentSavings();
+            watchTarget(TARGET, 0);
+            // The spear is an input too, at 60M to buy and 30M to craft
+            game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 2 });
+            expect(watch()).toMatchObject({ route: 'craft', cost: 110 * M });
+            const note = card().querySelector('[data-crafted-inputs]');
+            expect(note).not.toBeNull();
+            const [action, count, options] = await clickBill();
+            const bill = asked(calculateMaterialRequirements(action, count, false, options));
+            expect(bill).toEqual({ [SHARD]: 20, [BASE]: 2, [INGOT]: 10 });
         });
     });
 

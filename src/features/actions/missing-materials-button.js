@@ -2656,12 +2656,26 @@ async function openWhereBought(materials, strategyInfo = null) {
 function craftedBaseText(acquisition, materials) {
     const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
     const base = nameOf(acquisition.itemHrid);
-    const steps = materials.find((line) => line.crafted && line.isUpgradeItem)?.craftSteps || [];
-    const enhance = acquisition.targetLevel > 0 ? `Enhance the ${base} to +${acquisition.targetLevel}, then ` : 'Then ';
-    const rest = `${enhance}craft ${dataManager.getActionDetails(storedActionHrid)?.name || 'the upgrade'}. `;
+    const line = craftedBaseLine(materials);
+    const steps = line?.craftSteps || [];
+    const enhance =
+        acquisition.targetLevel > (line?.heldLevel || 0)
+            ? `Enhance the ${base} to +${acquisition.targetLevel}, then `
+            : 'Then ';
+    const after = acquisition.enhanceTo > 0 ? ` and enhance it to +${acquisition.enhanceTo}` : '';
+    const rest = `${enhance}craft ${dataManager.getActionDetails(storedActionHrid)?.name || 'the upgrade'}${after}. `;
     if (!steps.length) return `Your ${base} is ready to use. ${rest}`;
     const made = steps.map((step) => `${formatWithSeparator(step.count)} × ${nameOf(step.itemHrid)}`).join(', then ');
-    return `Craft first: ${made}. This list buys the materials, not the ${base}. ${rest}`;
+    return `Craft first: ${made}. The materials for that are on this list. ${rest}`;
+}
+
+/**
+ * The line of a base the bill's own plan crafts.
+ * @param {Array<Object>} materials - The bill's lines
+ * @returns {Object|undefined}
+ */
+function craftedBaseLine(materials) {
+    return materials?.find((line) => line.crafted && line.isUpgradeItem);
 }
 
 /**
@@ -2797,8 +2811,11 @@ function getGameObject() {
  */
 function createReturnTab(referenceTab) {
     let displayName;
+    const baseStep = nextBaseStep();
 
-    if (storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')) {
+    if (baseStep) {
+        displayName = baseStep.label;
+    } else if (storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')) {
         const acquisition = storedUpgradeBaseAcquisition;
         displayName = `Enhance +${acquisition.startLevel} → +${acquisition.targetLevel} before crafting`;
     } else if (storedActionHrid) {
@@ -2829,7 +2846,7 @@ function createReturnTab(referenceTab) {
         badgeSpan.innerHTML = `
             <div style="text-align: center;">
                 <div>\u21a9 Return</div>
-                <div style="font-size: 0.75em; color: #60a5fa;">${displayName}</div>
+                <div data-mwi-return-label style="font-size: 0.75em; color: #60a5fa;">${displayName}</div>
             </div>
         `;
     }
@@ -2841,6 +2858,35 @@ function createReturnTab(referenceTab) {
     });
 
     return tab;
+}
+
+/**
+ * Where Return goes for a base that is crafted, then enhanced, then used: the first of those not done yet.
+ * @param {Array<Object>} [materials] - The bill's lines, when just counted
+ * @returns {{label: string, actionHrid: string, actions: number, enhance: Object|null}|null} Null for any other bill
+ */
+function nextBaseStep(materials) {
+    const acquisition = storedUpgradeBaseAcquisition;
+    if (!acquisition?.baseCrafts || !acquisition.kind.endsWith('-enhance') || !storedActionHrid) return null;
+    const line = craftedBaseLine(materials || productionBillLines());
+    if (!line) return null;
+    const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+    const craft = (actionHrid, itemHrid, units) => {
+        const details = dataManager.getActionDetails(actionHrid);
+        const actions = Math.ceil(units / (details?.outputItems?.[0]?.count || 1));
+        const name = itemHrid ? nameOf(itemHrid) : details?.name || actionHrid.split('/').pop();
+        return { label: `${name} (\u00d7${formatWithSeparator(actions)})`, actionHrid, actions, enhance: null };
+    };
+    const [step] = line.craftSteps || [];
+    if (step) return craft(acquisition.baseCrafts[step.itemHrid], step.itemHrid, step.count);
+    const startLevel = line.heldLevel || 0;
+    if (startLevel >= acquisition.targetLevel) return craft(storedActionHrid, null, storedNumActions);
+    return {
+        label: `Enhance +${startLevel} \u2192 +${acquisition.targetLevel} before crafting`,
+        actionHrid: ENHANCE_ACTION_HRID,
+        actions: 0,
+        enhance: { itemHrid: acquisition.itemHrid, startLevel },
+    };
 }
 
 /**
@@ -2892,18 +2938,25 @@ async function handleReturnToAction() {
     // Captured before navigating: leaving the marketplace runs the cleanup that
     // clears the stored context, and the count is restored after that
     const alchemyContext = storedAlchemyContext;
-    const restoreCount = storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')
-        ? 0
-        : storedActionHrid
-          ? storedNumActions
-          : alchemyContext
-            ? alchemyContext.numActions
-            : 0;
+    const baseStep = nextBaseStep();
+    const restoreCount = baseStep
+        ? baseStep.actions
+        : storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')
+          ? 0
+          : storedActionHrid
+            ? storedNumActions
+            : alchemyContext
+              ? alchemyContext.numActions
+              : 0;
     const inputSelector = alchemyContext
         ? `${ALCHEMY_PANEL_SELECTOR} [class*="maxActionCountInput"] input`
         : '[class*="maxActionCountInput"] input';
 
-    if (storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')) {
+    if (baseStep?.enhance) {
+        openEnhancingPanel(game, baseStep.enhance);
+    } else if (baseStep) {
+        game.handleGoToAction(baseStep.actionHrid);
+    } else if (storedUpgradeBaseAcquisition?.kind.endsWith('-enhance')) {
         openEnhancingPanel(game, storedUpgradeBaseAcquisition);
     } else if (storedActionHrid) {
         game.handleGoToAction(storedActionHrid);
@@ -3113,17 +3166,7 @@ function setupInventoryListener() {
                 return;
             }
             if (!storedUpgradeBaseAcquisition || !storedActionHrid) return;
-            const lines = calculateMaterialRequirements(
-                storedActionHrid,
-                storedNumActions,
-                !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
-                {
-                    ownerId: RESERVATION_OWNER,
-                    upgradeItemLevel: storedUpgradeItemLevel,
-                    upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
-                    loadoutId: storedLoadoutId,
-                }
-            );
+            const lines = productionBillLines();
             if (lines.some((line) => line.acquisitionUnavailable)) handleMarketplaceCleanup();
         };
         unsubscribeBaseReservations = onReservationsChanged(validateBase);
@@ -3134,6 +3177,24 @@ function setupInventoryListener() {
         dataManager.on('items_updated', baseQueueHandler);
         validateBase();
     }
+}
+
+/**
+ * Recount the open craft's bill.
+ * @returns {Array<Object>} Its lines
+ */
+function productionBillLines() {
+    return calculateMaterialRequirements(
+        storedActionHrid,
+        storedNumActions,
+        !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
+        {
+            ownerId: RESERVATION_OWNER,
+            upgradeItemLevel: storedUpgradeItemLevel,
+            upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
+            loadoutId: storedLoadoutId,
+        }
+    );
 }
 
 /**
@@ -3164,14 +3225,7 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
         });
     } else if (storedActionHrid && storedNumActions > 0) {
         // Production mode
-        const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;
-        const accountForQueue = !ignoreQueue;
-        updatedMaterials = calculateMaterialRequirements(storedActionHrid, storedNumActions, accountForQueue, {
-            ownerId: RESERVATION_OWNER,
-            upgradeItemLevel: storedUpgradeItemLevel,
-            upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
-            loadoutId: storedLoadoutId,
-        });
+        updatedMaterials = productionBillLines();
     } else if (storedAlchemyContext) {
         updatedMaterials = alchemyMaterials(storedAlchemyContext);
     } else if (storedMaterialList) {
@@ -3216,6 +3270,9 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
             // What is left to craft moves with the bag too
             tab.textContent = basePreparationText(storedUpgradeBaseAcquisition, updatedMaterials);
         }
+        const returnLabel = tab.querySelector?.('[data-mwi-return-label]');
+        const baseStep = returnLabel && nextBaseStep(updatedMaterials);
+        if (baseStep) returnLabel.textContent = baseStep.label;
     });
     // Controls pinned beside the tabs (Buy next) re-read the badges
     currentMaterialsTabs.forEach((tab) => {

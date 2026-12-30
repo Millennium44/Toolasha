@@ -1144,6 +1144,50 @@ describe('the marketplace clear-all control', () => {
             vi.useRealTimers();
         }
     });
+    // Each row: the base's line, and where Return goes: the first step of the plan not done yet
+    test.each([
+        ['is not made yet', { craftSteps: [{ itemHrid: '/items/sword', count: 1 }] }, 'craft'],
+        ['is made', { craftSteps: [], heldLevel: 0 }, 'enhance'],
+        ['is at its level', { craftSteps: [], heldLevel: 7 }, 'use'],
+    ])('Return, with a base to craft and enhance that %s', async (_label, line, step) => {
+        const { container } = buildMarketplaceDom();
+        const game = { handleEnhanceItem: vi.fn(), handleGoToAction: vi.fn() };
+        const root = document.createElement('div');
+        root.id = 'root';
+        root._reactRootContainer = { current: { stateNode: game } };
+        document.body.appendChild(root);
+        state.items = { '/items/sword': { name: 'Sword', isTradable: true } };
+        const bag = { itemHrid: '/items/sword', count: 1, itemLocationHrid: '/item_locations/inventory' };
+        state.inventory = line.craftSteps.length ? [] : [{ ...bag, enhancementLevel: line.heldLevel, hash: 'copy' }];
+        state.actionMaterials = [
+            { itemHrid: '/items/shard', itemName: 'Shard', required: 20, missing: 20, isTradeable: true },
+            {
+                itemHrid: '/items/sword',
+                itemName: 'Sword',
+                isTradeable: false,
+                isUpgradeItem: true,
+                crafted: true,
+                ...line,
+            },
+        ];
+        await openMissingMaterials('/actions/refine', 1, {
+            upgradeBaseAcquisition: {
+                kind: 'fresh-enhance',
+                itemHrid: '/items/sword',
+                startLevel: 0,
+                targetLevel: 7,
+                baseCrafts: { '/items/sword': '/actions/sword' },
+            },
+        });
+        const returnTab = [...container.querySelectorAll('button')].find((tab) => tab.textContent.includes('Return'));
+        expect(returnTab.textContent.includes('Enhance')).toBe(step === 'enhance');
+        returnTab.click();
+        expect(game.handleGoToAction.mock.calls).toEqual(
+            { craft: [['/actions/sword']], enhance: [], use: [['/actions/refine']] }[step]
+        );
+        expect(game.handleEnhanceItem.mock.calls).toEqual(step === 'enhance' ? [['copy']] : []);
+        missingMaterials.cleanup();
+    });
     test('an older delayed bill cannot replace the newer bill or its reservation', async () => {
         vi.useFakeTimers();
         try {

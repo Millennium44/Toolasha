@@ -9778,13 +9778,14 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
         const actions = {
             '/actions/refine': made('/items/refined_spear', [{ itemHrid: '/items/shard', count: 20 }], '/items/spear'),
             '/actions/spear': made('/items/spear', [{ itemHrid: '/items/ingot', count: 10 }]),
+            '/actions/ingot': made('/items/ingot', [{ itemHrid: '/items/ore', count: 2 }]),
         };
         const before = { items: game.itemDetailMap, inventory: game.inventory };
         dm.getActionDetails = (hrid) => actions[hrid] || null;
         game.itemDetailMap = Object.fromEntries(
-            ['shard', 'spear', 'ingot'].map((name) => [`/items/${name}`, { name, isTradable: true }])
+            ['shard', 'spear', 'ingot', 'ore'].map((name) => [`/items/${name}`, { name, isTradable: true }])
         );
-        const spy = vi.spyOn(combatSimUI, 'upgradeRowPurchase').mockReturnValue({
+        const purchase = (baseCrafts) => ({
             itemHrid: '/items/refined_spear',
             enhancementLevel: 7,
             routeMaterials: [
@@ -9799,16 +9800,23 @@ describe('a budget plan shops a route-priced pick by what its route buys', () =>
                     itemHrid: '/items/spear',
                     startLevel: 0,
                     targetLevel: 0,
-                    baseCrafts: { '/items/spear': '/actions/spear' },
+                    baseCrafts,
                 },
             },
         });
-        const list = () => Object.fromEntries(planPurchases([{}]).map((item) => [item.itemHrid, item.count]));
+        const made1 = { '/items/spear': '/actions/spear' };
+        const spy = vi.spyOn(combatSimUI, 'upgradeRowPurchase').mockImplementation((pick) => purchase(pick));
+        const list = (...picks) => Object.fromEntries(planPurchases(picks).map((item) => [item.itemHrid, item.count]));
         try {
             game.inventory = [];
-            expect(list()).toEqual({ '/items/shard': 20, '/items/ingot': 10 });
+            expect(list(made1)).toEqual({ '/items/shard': 20, '/items/ingot': 10 });
             game.inventory = [{ itemHrid: '/items/spear', count: 1, itemLocationHrid: '/item_locations/inventory' }];
-            expect(list()).toEqual({ '/items/shard': 20 });
+            expect(list(made1)).toEqual({ '/items/shard': 20 });
+            // Two picks, one held copy: of the base itself, then of something both bases are made from
+            expect(list(made1, made1)).toEqual({ '/items/shard': 40, '/items/ingot': 10 });
+            const made2 = { ...made1, '/items/ingot': '/actions/ingot' };
+            game.inventory = [{ itemHrid: '/items/ingot', count: 10, itemLocationHrid: '/item_locations/inventory' }];
+            expect(list(made2, made2)).toEqual({ '/items/shard': 40, '/items/ore': 20 });
         } finally {
             spy.mockRestore();
             delete dm.getActionDetails;

@@ -103,12 +103,14 @@ export function craftAcquisitionRoutes(context, services) {
     // Whether every input is bought as it stands (no intermediate crafted). Only then is the input
     // bill a shopping list; a caller that shops a craft must check this, never infer it from the bill.
     let inputsBought = true;
+    const craftedInputs = [];
     const bill = [];
     for (const input of recipe.inputItems || []) {
         const count = input.count || 0;
         if (!(count > 0)) continue;
         const priced = services.material(input.itemHrid, count);
         if (priced?.bought !== true) inputsBought = false;
+        if (priced?.crafts) craftedInputs.push(input.itemHrid);
         if (!Number.isFinite(priced?.cost)) materials = null;
         else if (materials !== null) materials += priced.cost;
         checks.push(priced?.eligibility || { status: 'unknown' });
@@ -232,6 +234,7 @@ export function craftAcquisitionRoutes(context, services) {
                 ...(base.unshoppable ? { unshoppable: true } : {}),
                 ...(base.crafts ? { baseCrafts: base.crafts } : {}),
                 inputsBought,
+                ...(craftedInputs.length ? { craftedInputs } : {}),
                 eligibility: base.eligibility || available,
                 // An input bill, not a cart: expected counts may be fractional and an
                 // intermediate may be crafted. Consumers must not turn it into a buy bill.
