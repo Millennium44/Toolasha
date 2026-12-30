@@ -1,9 +1,6 @@
-/**
- * Tests for the Cost Summary card's direct-cost arithmetic.
+/** @vitest-environment happy-dom
  *
- * Only `computeDirectCosts` is exercised here — the DOM assembly around it
- * (`buildBlock`/`renderBlock`) is plumbing with nothing to get wrong once the
- * totals it is handed are right.
+ * Tests for the Cost Summary card's direct-cost arithmetic, and for what redraws the card.
  */
 
 import { describe, test, expect, vi } from 'vitest';
@@ -39,7 +36,39 @@ vi.mock('../../utils/market-data.js', () => ({
     formatPrice: (value) => String(value),
 }));
 
-const { computeDirectCosts, computeBuyCost } = await import('./cost-summary.js');
+const bills = vi.hoisted(() => []);
+vi.mock('../../utils/material-calculator.js', () => ({
+    calculateMaterialRequirements: (...args) => {
+        bills.push(args[3].upgradeItemLevel);
+        return [];
+    },
+}));
+vi.mock('../../core/config.js', () => ({
+    default: { getSetting: () => true, getPricingModeLabel: () => '' },
+}));
+vi.mock('../../utils/action-panel-helper.js', () => ({
+    findActionInput: (panel) => panel.querySelector('input'),
+    attachInputListeners: () => {},
+    performInitialUpdate: () => {},
+    onActionPanelsRefresh: () => () => {},
+    onDetailPanel: () => () => {},
+    resolveDetailPanel: () => ({
+        actionHrid: '/actions/cheesesmithing/verdant_helmet',
+        actionDetails: {
+            type: '/action_types/cheesesmithing',
+            upgradeItemHrid: '/items/cheese_helmet',
+            inputItems: [{ itemHrid: '/items/verdant_cheese', count: 1 }],
+        },
+    }),
+}));
+vi.mock('./panel-loadout-context.js', () => ({
+    underPanelPick: (_panel, _type, draw) => draw(),
+    watchPanelLoadout: () => () => {},
+}));
+vi.mock('../../features/crafting-plan/crafting-plan-calculator.js', () => ({ computeBestCraftingPlan: () => null }));
+vi.mock('../combat/loadout-snapshot.js', () => ({ default: {} }));
+
+const { default: costSummary, computeDirectCosts, computeBuyCost } = await import('./cost-summary.js');
 const { upgradeOutputLevels } = await import('../../utils/upgrade-enhancement.js');
 
 function material(overrides = {}) {
@@ -206,5 +235,35 @@ describe('computeBuyCost', () => {
         buying.byLevel = { 0: 10, 3: 100 };
         expect(computeBuyCost('/items/sword', 1, upgradeOutputLevels(5)).cost).toBeNull();
         buying.byLevel = null;
+    });
+});
+
+describe('a pick in the upgrade slot', () => {
+    test('redraws the card, until the feature is disabled', async () => {
+        vi.useFakeTimers();
+        document.body.innerHTML =
+            '<div class="SkillActionDetail_skillActionDetail__x"><input value="1">' +
+            '<div class="SkillActionDetail_upgradeItemSelectorInput__x"></div></div>';
+        const slot = document.querySelector('[class*="upgradeItemSelectorInput"]');
+        const pick = async (badge) => {
+            slot.innerHTML =
+                '<svg><use href="/static/media/items_sprite.abc.svg#cheese_helmet"></use></svg>' +
+                `<div class="Item_enhancementLevel__x">${badge}</div>`;
+            await vi.advanceTimersByTimeAsync(0);
+        };
+
+        costSummary.initialize();
+        await pick('+2');
+        costSummary.cleanup();
+        await pick('+3');
+        expect(bills).toEqual([2]);
+
+        costSummary.initialize();
+        await pick('+4');
+        expect(bills).toEqual([2, 4]);
+
+        costSummary.cleanup();
+        document.body.innerHTML = '';
+        vi.useRealTimers();
     });
 });

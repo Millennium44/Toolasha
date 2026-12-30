@@ -55,6 +55,34 @@ export function upgradeLevelForPanel(panel, upgradeItemHrid) {
 }
 
 /**
+ * Call back when a panel's upgrade slot shows something else: another item, another enhancement level, emptied or
+ * filled. The pick is made in a popup outside the panel, so no click or input in the panel reports it.
+ *
+ * The whole panel is watched, as the game may replace the slot's node, and with no `attributeFilter`, which never
+ * matches the `xlink:href` an icon can carry. Anything that leaves the shown slot as it was is ignored.
+ *
+ * @param {Element|null|undefined} panel - An action panel
+ * @param {() => void} onChange - Redraws what reads the slot
+ * @returns {() => void} Stops watching
+ */
+export function watchUpgradeSlot(panel, onChange) {
+    if (!panel || typeof MutationObserver === 'undefined') return () => {};
+    const shownNow = () => {
+        const { present, itemHrid, level } = readUpgradeSlot(panel);
+        return `${present}|${itemHrid}|${level}`;
+    };
+    let shown = shownNow();
+    const observer = new MutationObserver(() => {
+        const next = shownNow();
+        if (next === shown) return;
+        shown = next;
+        onChange();
+    });
+    observer.observe(panel, { childList: true, subtree: true, attributes: true, characterData: true });
+    return () => observer.disconnect();
+}
+
+/**
  * Enhancement level of the upgrade stack the character's own queued copy of this action draws.
  *
  * Mirrors the action bar's `getProductionUpgradeLevel`: the action names its upgrade stack in
@@ -74,4 +102,4 @@ export function queuedUpgradeLevel(actionHrid) {
     return itemHrid === upgradeHrid && Number.isFinite(level) && level > 0 ? level : 0;
 }
 
-export default { readUpgradeSlot, upgradeLevelForPanel, queuedUpgradeLevel };
+export default { readUpgradeSlot, upgradeLevelForPanel, watchUpgradeSlot, queuedUpgradeLevel };

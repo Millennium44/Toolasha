@@ -467,7 +467,9 @@ class NetworthFeature {
             chestOpeningRecorder.cleanup();
             combatLootRecorder.cleanup();
             itemFlowRecorder.cleanup();
-            goldSourcesPanel.closeModal();
+            // Not remembered: this runs on a character switch, before the character id moves, so the departing
+            // character's open panel would be recorded as closed. The panel records a setting turned off itself
+            goldSourcesPanel.closeModal({ remember: false });
 
             // Clear the enhancement cost cache (character-specific)
             networthCache.clear();
