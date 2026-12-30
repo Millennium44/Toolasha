@@ -94,6 +94,9 @@ const FAR_AHEAD_MS = 35 * DAY_MS;
 /** Two readings this close are the same one */
 const SAME_READING_MS = 60 * 1000;
 
+/** Of a longer window, less than this recorded says nothing yet of what prices did in it */
+const SHORT_MS = 60 * 60 * 1000;
+
 /** An item in an active sell listing, valued net of the market fee, apart from the same item in the bag */
 const LISTED = 'listed:';
 
@@ -775,6 +778,11 @@ function sumsOf(records) {
     return { repriced: total('sum'), up: total('up'), down: total('down'), own: total('own'), apart: total('apart') };
 }
 
+const isSame = (a, b) => Math.abs(a - b) <= SAME_READING_MS;
+
+/** The history drops the points in the middle of a flat run, so a close can stand for a later reading of its total */
+const isClose = (t, total, point) => isSame(t, point.t) || (t > point.t && total === point.total);
+
 /**
  * The change between two closes, split into what prices did, what a setting did and the rest.
  * @param {Array<Object>} records - The day records in between, oldest first
@@ -787,9 +795,6 @@ function splitBetween(records, open, close, series) {
     const net = close.total - open.total;
     const { repriced, own, apart } = sumsOf(records);
     const settingChange = stepBetween(series, open.t, close.t);
-    const same = (a, b) => Math.abs(a - b) <= SAME_READING_MS;
-    // The history drops the points in the middle of a flat run, so a close can stand for a later reading of its total
-    const isClose = (t, total, point) => same(t, point.t) || (t > point.t && total === point.total);
     // The records measure exactly this stretch: from the one close to the other, without a hole or an overlap
     const first = records[0];
     const last = records.at(-1);
@@ -801,7 +806,7 @@ function splitBetween(records, open, close, series) {
         !records.some((record) => record.loose) &&
         records.reduce((sum, record) => sum + (record.absent || 0), 0) === 0 &&
         Math.abs(settingChange - records.reduce((sum, record) => sum + (record.stepped || 0), 0)) <= ROUNDING_COINS &&
-        records.every((record, i) => i === 0 || same(record.from, records[i - 1].through));
+        records.every((record, i) => i === 0 || isSame(record.from, records[i - 1].through));
     return { net, repriced, settingChange, own, apart, rest: net - repriced - settingChange - own - apart, exact };
 }
 
@@ -827,10 +832,11 @@ function withoutOverlaps(records) {
  * What prices did over a window of local days, from its day records. See {@link repricedInWindow}.
  * @param {Array<Object>} records - Day records, any order; ones from before the window are read for overlaps only, ones
  *   from after it for `prices` only
- * @param {{from: number, to: number, series?: Array<Object>}} window - The window and the history's points
+ * @param {{from: number, to: number, series?: Array<Object>, now?: number}} window - The window, the history's points
+ *   and the clock
  * @returns {{days: Array<Object>, totals: Object, prices: Array<Object>}}
  */
-export function summarizeRepriced(records, { from, to, series = [] }) {
+export function summarizeRepriced(records, { from, to, series = [], now = to }) {
     const byDay = withoutOverlaps(records);
     const windowDays = daysBetween(from, to);
     const closes = dailyCloseSnapshots(series);
@@ -874,6 +880,10 @@ export function summarizeRepriced(records, { from, to, series = [] }) {
     const countedDays = new Set(counted.map((record) => record.d));
     const countedRows = days.flatMap(({ day }) => (countedDays.has(day) ? byDay.get(day).top : []));
     const inTotals = days.filter((day) => countedDays.has(day.day));
+    const first = counted[0];
+    const isLate = measured && first && first.from > open.t && !isClose(first.from, first.fromTotal, open);
+    const isShort = counted.reduce((sum, record) => sum + record.through - record.from, 0) < SHORT_MS;
+    const tooShort = Boolean(isLate && isShort);
     return {
         days,
         totals: {
@@ -888,6 +898,9 @@ export function summarizeRepriced(records, { from, to, series = [] }) {
             missingDays: days
                 .filter((day) => day.state === 'missing' && !(measured && closes[day.day].t <= open.t))
                 .map((day) => day.day),
+            recordedSince: isLate ? first.from : null,
+            tooShort,
+            pending: (tooShort || !first) && localDayId(to) >= localDayId(now),
             split: measured && counted.length > 0 ? splitBetween(counted, open, close, series) : null,
         },
         prices: pricesSince(byDay, lookbackDay(from)),
@@ -915,8 +928,11 @@ export function summarizeRepriced(records, { from, to, series = [] }) {
  *   'recorded', 'missing' (readings, and no record), 'in-a-later-day' or 'no-reading', the last three with nothing else.
  *   `coversDays` above 1 is a stretch the game was closed for. The totals' `movers` come from the days' own lists, so
  *   an item too small for a day's list is in the sums only, and a mover whose two prices would contradict its change has
- *   none. `prices` is every record from a few days before the window until now, see {@link pricesSince}: the panel values
- *   what was traded in the window at today's price, and takes what it was worth at the time from these
+ *   none. Their `recordedSince` is when the first record begins where that is after the change they measure does, else
+ *   null, `tooShort` whether less than an hour of such a window is recorded, and `pending` whether that, or no record at
+ *   all, can still change because the window is not over. `prices` is every record from a few days before the window
+ *   until now, see {@link pricesSince}: the panel values what was traded in the window at today's price, and takes what
+ *   it was worth at the time from these
  */
 export async function repricedInWindow({ from, to, series = [], now = Date.now() }) {
     const characterId = dataManager.getCurrentCharacterId() || null;
@@ -940,7 +956,7 @@ export async function repricedInWindow({ from, to, series = [], now = Date.now()
         if (dataManager.getCurrentCharacterId() !== characterId) return nothing('stale');
         if (!earlier) return nothing('unreadable');
         const records = [...earlier, ...sinceStart];
-        return { state: 'ok', characterId, ...summarizeRepriced(records, { from, to, series }) };
+        return { state: 'ok', characterId, ...summarizeRepriced(records, { from, to, series, now }) };
     } catch (error) {
         console.warn('[NetworthRepriced] Reading failed:', error);
         return nothing('unreadable');

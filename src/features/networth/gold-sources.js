@@ -2650,6 +2650,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *     coveredDays: {first: string, last: string}|null, chests: {loot: number, worth: number},
  *     alchemyKinds: Object<string, number>,
  *     parts: Object|null, movers: Array<Object>, ownWhy: Array<string>, unrecordedDays: Array<string>,
+ *     recordedSince: number|null, pricesPending: boolean,
  *     repricingChanges: Array<{day: string, text: string}>},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
@@ -3172,7 +3173,9 @@ export function attributeGoldSources(input) {
     const lastCovered = windowDelta === null ? days.length - 1 : days.indexOf(closedDays[closedDays.length - 1]);
 
     // What prices did, from the record made beside the history: see networth-repriced.js
-    const repricedDays = repriced?.days || [];
+    // A few minutes of a longer window would read as prices standing still: left out of its days and totals alike
+    const usable = repriced?.totals?.tooShort ? null : repriced;
+    const repricedDays = usable?.days || [];
     const corrections = tradeCorrections(
         tradeFills,
         repriced?.prices,
@@ -3251,7 +3254,7 @@ export function attributeGoldSources(input) {
                   net: windowDelta,
                   earned: totalExplained,
                   settingChange: windowSettingChange,
-                  repriced: repriced?.totals,
+                  repriced: usable?.totals,
                   ...correctionOver(days.slice(firstCovered, lastCovered + 1)),
               });
     const pricesRecorded = Number.isFinite(totalsParts?.moved);
@@ -3281,11 +3284,14 @@ export function attributeGoldSources(input) {
                     : repricingChanges(series, openingSnapshot?.t ?? -Infinity, closingSnapshot?.t ?? -Infinity),
             residual: totalsParts?.notExplained ?? null,
             // The measured change as parts that add up to it, the items whose price moved it most, and the days whose
-            // price moves were not recorded
+            // price moves were not recorded. `recordedSince` is when the record begins, where that is inside the change;
+            // `pricesPending` says that there is none to show yet
             parts: totalsParts,
             movers: pricesRecorded ? repriced.totals.movers : [],
             ownWhy: pricesRecorded ? repriced.totals.ownWhy : [],
             unrecordedDays: pricesRecorded ? repriced.totals.missingDays : [],
+            recordedSince: (pricesRecorded && repriced.totals.recordedSince) || null,
+            pricesPending: !pricesRecorded && repriced?.totals?.pending === true,
             categories: windowDelta === null ? null : categoryBreakdown(openingSnapshot, closingSnapshot),
         },
         // Price drift on stock held through the detail snapshots' own window,

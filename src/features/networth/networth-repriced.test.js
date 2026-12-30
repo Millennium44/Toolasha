@@ -826,7 +826,7 @@ describe('a window of days', () => {
         // The change of the 29th alone runs from the other device's reading: this record covers more than that
         expect(days[4].split.exact).toBe(false);
         // The history starts on the 25th, so it is measured from there, and the record from the 26th on
-        expect(totals).toMatchObject({ repriced: 290, missingDays: [] });
+        expect(totals).toMatchObject({ repriced: 290, missingDays: [], recordedSince: at(12, 26) });
         expect(totals.movers).toMatchObject([{ change: 290, oldPrice: 300, newPrice: 590 }]);
         expect(totals.split).toMatchObject({ net: 400, rest: 110, exact: false });
     });
@@ -902,6 +902,32 @@ describe('a window of days', () => {
             expect(steps.at(-1).through).toBe(at(12, 29, 7 + readings.length));
         }
     );
+
+    // [what, first recorded reading, minutes until the next, the reading the window is measured from, now, said]
+    const noon = at(12, 29);
+    const midnight = at(12, 29, 0);
+    test.each([
+        ['3 minutes', noon, 3, at(12, 26), noon + HOUR, { recordedSince: noon, tooShort: true, pending: true }],
+        ['the same, seen a day later', noon, 3, at(12, 26), at(12, 30), { tooShort: true, pending: false }],
+        ['an hour', noon, 60, at(12, 26), noon + HOUR, { recordedSince: noon, tooShort: false, pending: false }],
+        ['nothing yet', noon, 0, at(12, 26), noon + HOUR, { recordedSince: null, tooShort: false, pending: true }],
+        [
+            '3 minutes, which is all of it',
+            midnight - 60_000,
+            3,
+            midnight - 60_000,
+            noon,
+            { recordedSince: null, tooShort: false, pending: false },
+        ],
+    ])('says since when prices are recorded: %s', async (_name, start, minutes, open, now, said) => {
+        const data = (price) => valued({ bagged: [bag(MILK, 10, price)] });
+        await read(start, data(100));
+        const end = start + minutes * 60_000;
+        if (minutes > 0) await read(end, data(101));
+        const series = points([open, open === start ? 1000 : 900], [end, 1010]);
+        const { totals } = await repricedInWindow({ from: at(12, 23, 0), to: at(12, 29, 23), series, now });
+        expect(totals).toMatchObject(said);
+    });
 
     // Ten bought at 100 before the price went to 150 and back within the day; it is 200 since the day after
     test.each([

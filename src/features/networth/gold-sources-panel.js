@@ -128,13 +128,16 @@ function extraParts(parts) {
 }
 
 /**
- * An item's name from its hrid (a `+N` enhancement level kept), for the notes that name what had no price.
+ * An item's name in the game, or one made from its hrid while the game's list is not known (a `+N` enhancement level
+ * kept), for the notes that name what had no price.
  * @param {string} key - `/items/foo_bar` or `/items/foo_bar+3`
  * @returns {string} `Foo Bar` or `Foo Bar +3`
  */
 function itemLabel(key) {
     const [hrid, level] = String(key).split('+');
-    const name = (hrid.split('/').pop() || hrid).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    const name =
+        dataManager.getItemDetails?.(hrid)?.name ||
+        (hrid.split('/').pop() || hrid).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
     return level ? `${name} +${level}` : name;
 }
 
@@ -377,17 +380,42 @@ export function otherPartsText({ parts, ownWhy = [] }) {
 }
 
 /**
+ * Since when prices are recorded, where that is not from the start of the change: the day, or in a window of one day the
+ * time, since its day says nothing there.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {string} `since 12-30`, or ''
+ */
+function sinceText({ totals, days = [] }) {
+    if (!Number.isFinite(totals?.recordedSince)) return '';
+    const day = localDayId(totals.recordedSince);
+    if (days.length !== 1 || days[0].day !== day) return `since ${shortDay(day)}`;
+    const time = new Date(totals.recordedSince);
+    return `since ${[time.getHours(), time.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')}`;
+}
+
+/** What stands in place of the figure where no price moves were recorded */
+const unrecordedText = (totals) => (totals.pricesPending ? 'not recorded yet' : 'not recorded');
+
+/**
  * What the three parts cannot say exactly, in plain words.
- * @param {Object} totals - `attribution.totals`
- * @param {Array<Object>} [days] - `attribution.days`, to name the recorded ones
+ * @param {Object} attribution - From `attributeGoldSources`; its days name the recorded ones
  * @returns {Array<string>} Sentences
  */
-export function partsCaveats({ parts, unrecordedDays = [] }, days = []) {
+export function partsCaveats(attribution) {
+    const { totals, days = [] } = attribution;
+    const { parts, pricesPending } = totals;
+    if (pricesPending) return ['Price moves show here after an hour of them; until then they are in “Not explained”.'];
     if (parts.moved === null) {
         return ['Price moves were not recorded for these days, so they are in “Not explained”.'];
     }
     const lines = [];
     const recorded = days.filter((row) => Number.isFinite(row.parts?.moved)).map((row) => shortDay(row.day));
+    // The figure itself says since when: only a day missing after that is still to be named
+    const since = sinceText(attribution);
+    const unrecordedDays = (totals.unrecordedDays || []).filter(
+        (day) => !since || day > localDayId(totals.recordedSince)
+    );
+    if (since) lines.push('Earlier price moves are in “Not explained”.');
     if (unrecordedDays.length > 0) {
         // Whichever list is the shorter one
         lines.push(
@@ -396,7 +424,7 @@ export function partsCaveats({ parts, unrecordedDays = [] }, days = []) {
                 : `Price moves are not recorded for ${unrecordedDays.map(shortDay).join(', ')}; those of ` +
                       `${unrecordedDays.length === 1 ? 'that day' : 'these days'} are in “Not explained”.`
         );
-    } else if (!parts.exact) {
+    } else if (!since && !parts.exact) {
         lines.push('Some price moves could not be recorded; they are in “Not explained”.');
     }
     lines.push(
@@ -461,9 +489,17 @@ export function buildParts(attribution) {
         const figure = document.createElement('div');
         figure.style.cssText = 'font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;';
         if (value === null) {
-            figure.textContent = 'not recorded';
+            figure.textContent = unrecordedText(totals);
             figure.style.color = '#9ca3af';
         } else figure.appendChild(goldCell(value, short));
+        const since = key === 'moved' ? sinceText(attribution) : '';
+        if (since) {
+            // Beside the figure, or right under it where the cell is too narrow for both
+            const note = document.createElement('span');
+            note.style.cssText = 'display: inline-block; font-size: 11px; font-weight: 400; color: #9ca3af;';
+            note.textContent = since;
+            figure.append(' ', note);
+        }
         cell.append(name, figure);
         row.appendChild(cell);
     }
@@ -474,7 +510,7 @@ export function buildParts(attribution) {
     if (share) line('mwi-gold-sources-parts-share', share, small);
     const others = otherPartsText(totals);
     if (others) line('mwi-gold-sources-parts-others', `Also: ${others}`, small);
-    for (const text of partsCaveats(totals, attribution.days)) line('mwi-gold-sources-parts-caveat', text, small);
+    for (const text of partsCaveats(attribution)) line('mwi-gold-sources-parts-caveat', text, small);
 
     const movers = (totals.movers || []).slice(0, TOP_MOVERS);
     if (movers.length > 0) {
@@ -549,7 +585,11 @@ function partsAsText(attribution) {
     const parts = totals?.parts;
     if (!parts) return [];
     const mark = earnedMark(attribution, parts);
-    const moved = parts.moved === null ? 'not recorded' : movedMark(parts, totals.unrecordedDays) + signed(parts.moved);
+    const since = sinceText(attribution);
+    const moved =
+        parts.moved === null
+            ? unrecordedText(totals)
+            : movedMark(parts, totals.unrecordedDays) + signed(parts.moved) + (since && ` ${since}`);
     const lines = [
         `Net worth ${signed(parts.net)}`,
         `  Earned: ${mark}${signed(parts.earned)}`,
@@ -560,7 +600,7 @@ function partsAsText(attribution) {
     if (share) lines.push(`  ${share}`);
     const others = otherPartsText(totals);
     if (others) lines.push(`  Also: ${others}`);
-    lines.push(...partsCaveats(totals, attribution.days).map((text) => `  ${text}`));
+    lines.push(...partsCaveats(attribution).map((text) => `  ${text}`));
     const movers = (totals.movers || []).slice(0, TOP_MOVERS);
     if (movers.length > 0) lines.push('Biggest price moves:');
     for (const mover of movers) {

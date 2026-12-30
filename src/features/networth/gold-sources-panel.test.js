@@ -359,6 +359,12 @@ describe('the parts at the top', () => {
 
     test.each([
         ['no day recorded', attribution(), 'not recorded for these days'],
+        [
+            'recorded from a day on',
+            recorded({ recordedSince: D20, unrecordedDays: ['2026-08-18', '2026-08-19'] }, { exact: false }),
+            'Prices moved: ~ +172.00M since 08-20',
+        ],
+        ['not an hour recorded', recorded({ pricesPending: true }, { net: 0 }), 'Prices moved: not recorded yet'],
         ['some days recorded', recorded({ unrecordedDays: ['2026-08-19'] }), 'Prices moved: ~ +172.00M'],
         ['a part of a day not seen', recorded({}, { exact: false }), 'Prices moved: ~ +172.00M'],
         ['6% of Earned not sure', recorded({}, {}, { unsure: 6_800_000 }), 'Earned: ~ +113.00M'],
@@ -372,6 +378,18 @@ describe('the parts at the top', () => {
         const text = body.querySelector('.mwi-gold-sources-parts').textContent;
         expect(text).toContain(figure ? label + figure : said);
         expect(part(body, 'moved')).not.toMatch(/moved\+?0/);
+    });
+
+    test('the first recorded day has the time instead, and one missing after it is named', () => {
+        const start = new Date(2026, 7, 20, 14, 5).getTime();
+        const [, day] = attribution().days;
+        const window = { ...recorded({ recordedSince: start }, { exact: false }), days: [day] };
+        expect(part(buildPanelBody(window), 'moved')).toContain('since 14:05');
+        const gap = recorded({ recordedSince: D19, unrecordedDays: ['2026-08-18', '2026-08-20'] }, { exact: false });
+        const caveats = buildPanelBody(gap).querySelectorAll('.mwi-gold-sources-parts-caveat');
+        const text = [...caveats].map((line) => line.textContent).join(' ');
+        expect(text).toContain('08-20');
+        expect(text).not.toContain('08-18');
     });
 
     test('a move whose two prices contradict it is listed without them', () => {
@@ -1169,6 +1187,15 @@ describe('rows short of an unpriced item', () => {
         expect(body.textContent).not.toMatch(/[≥~]/);
         // A record from before the field existed reads as none too
         expect(buildTotalsTable(attribution({ unpricedSourceItems: undefined })).textContent).not.toMatch(/[≥~]/);
+    });
+
+    test('a warning names an item as the game does', () => {
+        const names = { '/items/purdoras_box_skilling': { name: "Purdora's Box (Skilling)" } };
+        const details = vi.spyOn(dataManager, 'getItemDetails').mockImplementation((hrid) => names[hrid] ?? null);
+        const combat = ['/items/purdoras_box_skilling', '/items/purdoras_box_skilling+2', '/items/ghost_relic'];
+        const text = formatAttributionAsText(attribution({ unpricedSourceItems: { combat } }));
+        expect(text).toContain("(Purdora's Box (Skilling), Purdora's Box (Skilling) +2, Ghost Relic)");
+        details.mockRestore();
     });
 
     test('the top line marks what the rows add up to, and a warning names each row', () => {

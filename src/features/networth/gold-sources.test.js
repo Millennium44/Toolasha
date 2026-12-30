@@ -2358,7 +2358,7 @@ describe('what a later price change puts into the marketplace row', () => {
             { t: D19, total: 1000 },
             { t: D20 + 3600_000, total: 1300 },
         ];
-        const record = (net) => ({
+        const record = (net, over = {}) => ({
             days: [{ day: localDayId(D20), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
             prices: records([jump]),
             totals: {
@@ -2369,16 +2369,17 @@ describe('what a later price change puts into the marketplace row', () => {
                 ownWhy: ['version'],
                 missingDays: [],
                 split: { net, exact: true },
+                ...over,
             },
         });
-        const attribute = (net) =>
+        const attribute = (net, over) =>
             attributeGoldSources({
                 from: D20,
                 to: D20 + 7200_000,
                 series,
                 price: value,
                 tradeFills: [buy(342)],
-                repriced: record(net),
+                repriced: record(net, over),
             });
         const { totals, days } = attribute(300);
         for (const { parts } of [totals, days[0]]) {
@@ -2393,6 +2394,17 @@ describe('what a later price change puts into the marketplace row', () => {
         // What the price did after the buy is in the marketplace row, recorded in this window or not
         expect(other.parts.notExplained).toBe(300);
         expect(other.movers).toEqual([]);
+
+        // A few minutes of a longer window are not used either, in the totals or in the days
+        const early = attribute(300, { tooShort: true, pending: true, recordedSince: D20 });
+        expect(early.totals).toMatchObject({ pricesPending: true, recordedSince: null, movers: [] });
+        for (const { parts } of [early.totals, early.days[0]]) {
+            expect(parts).toMatchObject({ moved: null, overlap: 248, notExplained: 300 });
+        }
+        expect(attribute(300, { recordedSince: D20 }).totals).toMatchObject({
+            pricesPending: false,
+            recordedSince: D20,
+        });
     });
 });
 
