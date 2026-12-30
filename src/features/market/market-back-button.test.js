@@ -63,7 +63,7 @@ describe('page history', () => {
 function mountMarket() {
     document.body.innerHTML = `
         <div class="MarketplacePanel_marketplacePanel__x">
-            <h1 class="MarketplacePanel_title__x">Marketplace</h1>
+            <h1 class="MarketplacePanel_title__x"><div>Marketplace</div><div class="MarketplacePanel_guideTooltipContainer__x"><svg></svg></div></h1>
             <div class="MarketplacePanel_currentItem__x">
                 <svg><use href="/sprite.svg#belt"></use></svg><div class="Item_enhancementLevel__x"></div>
             </div>
@@ -102,6 +102,9 @@ describe('the button', () => {
         show('/items/cloth');
         await settle();
         expect(button().title).toBe('Back to Dragon Belt +5');
+        // On the name's own line: beside that full-width div it takes a line and pushes the name down
+        expect(button().parentElement.parentElement.textContent).toMatch(/Marketplace$/);
+        expect(button().parentElement.parentElement.tagName).toBe('DIV');
 
         const modal = document.body.appendChild(document.createElement('div'));
         modal.className = 'Modal_modalContainer__x';

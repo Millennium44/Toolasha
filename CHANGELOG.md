@@ -32,6 +32,10 @@ Net worth remembers what each item normally costs and uses that when somebody li
 
 Press the box at the start of a row to highlight it and keep track of what you have done. A mark belongs to the level the row shows and stays until you press it again or use "Clear marks".
 
+### Back button in the marketplace
+
+A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
+
 ### Order forms leave the top prices visible
 
 The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
@@ -71,10 +75,6 @@ Zones like Fly let in one player, but the sim ran your whole party there. It now
 ### Profile cards stay beside the profile
 
 The Combat Score and Abilities & Triggers cards no longer jump to a corner when you switch profile tabs. The score sits on the left and the abilities under the profile, and "Profile panel: Card placement" can put one on each side or both on the left. A long card scrolls instead of running off the screen.
-
-### Back button in the marketplace
-
-A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
 
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 

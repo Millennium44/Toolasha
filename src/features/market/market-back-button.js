@@ -27,10 +27,11 @@ const TITLE_SEL = '[class*="MarketplacePanel_title"]';
 const MODAL_SEL = '[class*="Modal_modalContainer"]';
 export const HISTORY_LIMIT = 20;
 
-// The anchor takes no room, so the centered title stays where the game put it and keeps its height
+// The anchor takes no room at the start of the name's own line, so the centered name stays where it is. The game's
+// title is a block with the name in a full-width div: an anchor beside that div took a line of its own (33 px)
 const CSS = `
     #${ANCHOR_ID} {
-        position: relative; display: inline-block; flex: 0 0 auto; align-self: center;
+        position: relative; display: inline-block;
         width: 0; height: 0; vertical-align: middle;
     }
     #${BACK_BUTTON_ID} {
@@ -181,10 +182,8 @@ class MarketBackButton {
         if (!anchor) {
             anchor = this._makeButton(panel);
             addStyles(CSS, STYLE_ID);
-            // A flex gap after the empty anchor would move the title; take it back
-            const gap = parseFloat(window.getComputedStyle(title).columnGap);
-            if (gap > 0) anchor.style.marginRight = `-${gap}px`;
-            title.prepend(anchor);
+            const name = Array.from(title.children).find((el) => el.tagName === 'DIV' && el.textContent.trim());
+            (name || title).prepend(anchor);
         }
 
         const name = dataManager.getItemDetails(target.hrid)?.name || target.hrid.split('/').pop();
