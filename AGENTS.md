@@ -409,6 +409,9 @@ runs queue first come, first served (`.git/integ-queue`), printing the holder an
 long as it takes (`INTEG_LOCK_WAIT=<seconds>` caps it). A holder or ticket whose process is gone is dropped. A
 branch cut before 2026-12-09 runs its own older copy of the lock, without the queue.
 
+`bash scripts/open-pr.sh <branch> --update` sends new commits to a PR that is open already, with the same checks: a chat
+in its own worktree cannot push by hand.
+
 **Which pushes need it** (maintainer, 2026-12-27): only what reaches `main`, once. `land-stack.sh` runs the full gates
 on the whole stack; a direct push to `main` runs them itself. Opening a PR (`open-pr.sh`) runs its few tests, a review
 fix pushed to an open PR the test files it touches or that are named after its modules, both with ESLint and Prettier on
@@ -448,7 +451,9 @@ message). `node scripts/claim.mjs take 32030 "melee recording" --minutes 60 --as
 character, `free 32030` gives it back, `list` shows who holds what. Take a character before opening or driving it, and
 leave one another chat holds. `dev-load-branch.sh` claims `dist` for 30 minutes on its own and refuses while another
 chat holds it (`--replace` once that chat agrees); before anything else that writes `dist/` (`release-test-build.sh`,
-`build:dev` in the main checkout), run `take dist` yourself. A claim ends at its time by itself.
+`build:dev` in the main checkout), run `take dist` yourself. A companion script's test build has a claim of its own,
+`dist-companion`, taken by that script's build, so neither build waits for the other. A claim ends at its time by
+itself, and an ended one is free even when its chat asked by message to wait.
 
 Live-check the release's shape with `bash scripts/release-test-build.sh load [<ref>]` (add `--companion-dir
 <repo> --released` for a companion script's last release) and undo it with `... restore`.

@@ -87,7 +87,7 @@ beforeEach(() => {
     }
     write(
         'bin/gh',
-        `#!/usr/bin/env bash\necho "gh $*" >>"${calls}"\ncase "$2" in create) echo https://example.invalid/pull/7 ;; esac\n`,
+        `#!/usr/bin/env bash\necho "gh $*" >>"${calls}"\ncase "$2" in create) echo https://example.invalid/pull/7 ;; list) echo "\${OPEN_PR:-}" ;; esac\n`,
         top
     );
     write('body.md', '[x]\n', top);
@@ -197,6 +197,33 @@ describe('open-pr.sh', { timeout: 120_000 }, () => {
         expect(head).not.toBe(before);
         expect(sh(`git merge-base --is-ancestor ${before} ${head}`).status).toBe(0);
         expect(sh(`git merge-base --is-ancestor origin/main ${head}`).status).toBe(0);
+    });
+
+    it('sends new commits to the open PR with --update, and does nothing without one or without commits', () => {
+        const update = (env = {}) =>
+            sh(`PATH="${STUBS}:$PATH" bash scripts/open-pr.sh pr/x --update`, repo, {
+                GATES_WATCH_POLL: '0.05',
+                ...env,
+            });
+        const open = { OPEN_PR: 'https://example.invalid/pull/7' };
+        branchWith({ 'src/a.js': edited() });
+        ok('git push -q origin pr/x');
+        const before = remoteSha('pr/x');
+        expect(update(open).stdout).toContain('nothing was pushed');
+        ok('git switch -q pr/x');
+        commit('fix: the review point', { 'src/c.js': 'export const c = 1;\n' });
+        moveMain();
+        expect(update().stderr).toContain('no open PR into main');
+        expect(update({ ...open, FAIL_vitest: '1' }).status).toBe(1);
+        expect(remoteSha('pr/x')).toBe(before);
+        const r = update(open);
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        const head = remoteSha('pr/x');
+        expect(r.stdout).toContain(`pull/7 is now at ${head.slice(0, 9)}`);
+        expect(head).toBe(ok('git rev-parse pr/x'));
+        expect(sh(`git merge-base --is-ancestor ${before} ${head}`).status).toBe(0);
+        expect(sh(`git merge-base --is-ancestor origin/main ${head}`).status).toBe(0);
+        expect(log()).not.toContain('gh pr create');
     });
 
     it('moves the files of the worktree that has the branch, and refuses one with uncommitted work', () => {

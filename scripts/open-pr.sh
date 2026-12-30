@@ -2,6 +2,9 @@
 # Bring a branch up to date with main, run the quick checks on the result, push it and open its PR.
 #
 #   bash scripts/open-pr.sh <branch> --title "<Conventional Commit title>" --body-file <file>
+#   bash scripts/open-pr.sh <branch> --update     (new commits for a PR that is open already: the same, but no new PR)
+#
+# --update is how a chat in its own worktree sends a review fix: it cannot push by hand (2026-12-29).
 #
 # The full gates are NOT run here: GitHub's checks run on the PR and land-stack.sh runs the full gates once, on what
 # reaches main (maintainer, 2026-12-27). A branch never pushed is rebased onto main; one already on origin gets main
@@ -22,25 +25,30 @@ fail() {
 }
 usage() {
     echo 'usage: bash scripts/open-pr.sh <branch> --title "<Conventional Commit title>" --body-file <file>' >&2
+    echo '       bash scripts/open-pr.sh <branch> --update' >&2
     exit 2
 }
 
-branch="" title="" body=""
+branch="" title="" body="" update=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --title) title="${2:-}"; shift ;;
         --body-file) body="${2:-}"; shift ;;
+        --update) update=1 ;;
         -*) usage ;;
         *) [ -z "$branch" ] || usage; branch="$1" ;;
     esac
     shift || usage
 done
-[ -n "$branch" ] && [ -n "$title" ] && [ -n "$body" ] || usage
+[ -n "$branch" ] || usage
+if [ -n "$update" ]; then [ -z "$title$body" ] || usage; else [ -n "$title" ] && [ -n "$body" ] || usage; fi
 case "$branch" in main | releases | release-please--*) fail "$branch is not a branch to open a PR from" ;; esac
-[[ "$title" =~ ^(feat|fix|perf|refactor|docs|test|chore|build|ci|style|revert)(\([^\)]+\))?!?:\ [^A-Z] ]] ||
+[ -n "$update" ] || [[ "$title" =~ ^(feat|fix|perf|refactor|docs|test|chore|build|ci|style|revert)(\([^\)]+\))?!?:\ [^A-Z] ]] ||
     fail "the title is not a Conventional Commit in lowercase: $title"
-[ -s "$body" ] || fail "no PR text in $body"
-body="$(cd "$(dirname "$body")" && pwd)/$(basename "$body")"
+if [ -z "$update" ]; then
+    [ -s "$body" ] || fail "no PR text in $body"
+    body="$(cd "$(dirname "$body")" && pwd)/$(basename "$body")"
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")"
@@ -58,8 +66,13 @@ holder="$(git worktree list --porcelain | awk -v b="branch refs/heads/$branch" '
 [ -z "$holder" ] || [ -z "$(git -C "$holder" status --porcelain --untracked-files=no)" ] ||
     fail "$holder has uncommitted changes; commit them first"
 
-existing="$(gh pr list --repo "$REPO" --head "$branch" --state open --json url --jq '.[].url')"
-[ -z "$existing" ] || fail "$branch already has an open PR: $existing"
+# A stacked PR (another base) would get main merged into it here, so --update takes only one into main
+existing="$(gh pr list --repo "$REPO" --head "$branch" ${update:+--base main} --state open --json url --jq '.[].url')"
+if [ -n "$update" ]; then
+    [ -n "$existing" ] || fail "$branch has no open PR into main to update"
+else
+    [ -z "$existing" ] || fail "$branch already has an open PR: $existing (send new commits to it with --update)"
+fi
 
 integ_lock_acquire "open-pr $branch" || exit 2
 cleanup() {
@@ -76,6 +89,10 @@ remote="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
 [ -z "$remote" ] || git merge-base --is-ancestor "$remote" "$old" 2>/dev/null ||
     fail "origin has commits on $branch that the local branch does not; pull them first"
 git merge-base --is-ancestor "$old" origin/main && fail "$branch has nothing that main does not"
+if [ -n "$update" ] && [ "$remote" = "$old" ]; then
+    echo "[open-pr] $existing already has everything on $branch; nothing was pushed"
+    exit 0
+fi
 
 cd "$INTEG"
 git checkout -q --detach "$old"
@@ -167,6 +184,11 @@ fi
 # Never forced: a refused push means the branch on origin moved
 git push -q origin "$new:refs/heads/$branch"
 git checkout -q --detach "$new"
+if [ -n "$update" ]; then
+    echo "[open-pr] $existing is now at ${new:0:9}"
+    echo "[open-pr] next: answer its review threads (scripts/pr-thread-reply.sh), a new in-game check if the code changed, then land-stack.sh"
+    exit 0
+fi
 url="$(gh pr create --repo "$REPO" --base main --head "$branch" --title "$title" --body-file "$body")"
 echo "[open-pr] $url at ${new:0:9}"
 echo "[open-pr] next: GitHub's checks, the in-game check (bash scripts/live-check.sh ${url##*/} \"...\"), then land-stack.sh"

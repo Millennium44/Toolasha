@@ -7,7 +7,7 @@
 //   node scripts/claim.mjs free <thing>
 //   node scripts/claim.mjs list
 //
-// <thing> is `dist` or a character id (`32030`). take exits 1 and names the holder while another chat holds it; taking
+// <thing> is `dist`, `dist-companion` (a companion script's test build) or a character id (`32030`). take exits 1 and names the holder while another chat holds it; taking
 // your own again renews it. A claim ends at its time by itself, so a chat that stops never blocks one for good.
 // dev-load-branch.sh takes `dist` on its own. Claims live in <git common dir>/claims, shared by every worktree.
 // A claim is a note between chats, not a lock on the game: nothing stops a tab that never asked.
