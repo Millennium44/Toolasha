@@ -272,7 +272,8 @@ export function materialTabName(material) {
 const ORDER_SWITCH = '[data-mwi-order-switch]';
 
 /**
- * The words of a status line that switch the line's open orders off and on again. The padding is the tap area; the
+ * The words of a status line that switch the line's open orders off and on again. The padding is the tap area (none above: the
+ * item name is there, and a press on it opens the item); the
  * matching negative margin keeps the tab its height.
  */
 function orderSwitch(material, text) {
@@ -282,7 +283,7 @@ function orderSwitch(material, text) {
         : 'Press to stop counting your buy orders for this item on this list';
     return (
         `<span data-mwi-order-switch role="button" tabindex="0" title="${title}" style="display:inline-block; ` +
-        'position:relative; padding:8px 6px 12px; margin:-8px -6px -12px; cursor:pointer; ' +
+        'position:relative; padding:0 6px 12px; margin:0 -6px -12px; cursor:pointer; ' +
         `text-decoration:underline dotted;">${text}</span>`
     );
 }
