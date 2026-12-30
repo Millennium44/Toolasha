@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Order forms open below the top prices
+
+The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. They stay there when the form grows or the window changes size; drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
