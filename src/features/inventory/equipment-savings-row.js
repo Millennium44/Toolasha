@@ -63,6 +63,7 @@ import {
     chooseCraftAcquisition,
     priceAcquisitionRoute,
     acquisitionBookPrice,
+    plannedCrafts,
 } from '../../utils/acquisition-route.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
@@ -2122,6 +2123,8 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
                   respectEligibility
               );
     let baseEligibility = null;
+    // How the plan that priced the base makes it, for the shopping list; null when it buys one
+    let baseCrafts = null;
     const eligibility = (base) =>
         combineCraftEligibility([
             ...checks,
@@ -2132,6 +2135,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
             const plan = planFor(hrid, 1);
             if (planPriced(plan)) {
                 baseEligibility = craftPlanEligibility(plan, variant);
+                baseCrafts = plannedCrafts(plan);
                 return plan.totalCost;
             }
         }
@@ -2142,7 +2146,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
     // Preserve the base choices until the caller can compare their forgone sales and trade-in.
     // Legacy cash-only callers (including the ladder's fresh base) still get the cheapest cash.
     const withBases = (materials, outputCount = 1) => {
-        const alternatives = upgradeBaseRoutes(recipe, enhancementLevel, plannerBase)
+        const alternatives = upgradeBaseRoutes(recipe, enhancementLevel, plannerBase, () => baseCrafts)
             .filter((base) => base.cost !== null)
             .map((base) => ({
                 cost: (materials + base.cost) / outputCount,
@@ -2184,6 +2188,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
 
     checks.splice(1);
     baseEligibility = null;
+    baseCrafts = null;
     const flat = craftCost({
         inputItems: recipe?.inputItems,
         priceOf: (hrid) => buyPrice(hrid, 0),
@@ -2295,18 +2300,21 @@ export function upgradeBaseRoute(recipe, enhancementLevel, priceBase) {
  * @param {Object|null} recipe - From `recipeFor`
  * @param {number} enhancementLevel - The level the output needs
  * @param {Function} priceBase - +0 base price, or null when unpriced
+ * @param {Function} [craftsOfBase] - Asked after `priceBase`: the crafts behind that price, null when it buys one
  * @returns {Array<{cost: number|null, level: number}>} A null-cost entry when no route is priced
  */
-function upgradeBaseRoutes(recipe, enhancementLevel, priceBase) {
+function upgradeBaseRoutes(recipe, enhancementLevel, priceBase, craftsOfBase = () => null) {
     const baseHrid = recipe?.upgradeItemHrid;
     if (!baseHrid) return [{ cost: 0, level: 0 }];
 
     const needsLevel = recipe.retainAllEnhancement ? enhancementLevel || 0 : 0;
-    const acquisition = (kind, startLevel, plan = null) => ({
+    const acquisition = (kind, startLevel, plan = null, baseCrafts = null) => ({
         kind,
         itemHrid: baseHrid,
         startLevel,
         targetLevel: needsLevel,
+        // The +0 is made, not bought: the list buys what this plan does
+        ...(baseCrafts ? { baseCrafts } : {}),
         ...(kind.startsWith('owned')
             ? {
                   sourceLocation:
@@ -2346,7 +2354,8 @@ function upgradeBaseRoutes(recipe, enhancementLevel, priceBase) {
     if (needsLevel <= 0) {
         const held = lowestOwnedLevel(baseHrid);
         if (held !== null) return [{ cost: 0, level: 0, acquisition: acquisition('owned', held) }];
-        return [{ cost: priceBase(baseHrid), level: 0, acquisition: acquisition('buy', 0) }];
+        const cost = priceBase(baseHrid);
+        return [{ cost, level: 0, acquisition: acquisition('buy', 0, null, craftsOfBase()) }];
     }
 
     const held = highestOwnedLevel(baseHrid, needsLevel);
@@ -2367,7 +2376,10 @@ function upgradeBaseRoutes(recipe, enhancementLevel, priceBase) {
             candidates.push({
                 cost: run.cost + fresh,
                 level: 0,
-                acquisition: acquisition(held !== null ? 'owned-enhance' : 'fresh-enhance', held ?? 0, run),
+                acquisition:
+                    held !== null
+                        ? acquisition('owned-enhance', held, run)
+                        : acquisition('fresh-enhance', 0, run, craftsOfBase()),
             });
     }
 
@@ -2681,6 +2693,7 @@ function costOf(
                 itemHrid: start.craft.baseHrid,
                 startLevel: start.craft.baseLevel,
                 targetLevel: start.craft.baseLevel,
+                ...(start.craft.baseCrafts ? { baseCrafts: start.craft.baseCrafts } : {}),
                 ...(start.craft.owned ? { sourceLocation: start.craft.copy?.location || BAG_LOCATION } : {}),
             },
         });
@@ -3922,9 +3935,7 @@ function targetCard(target) {
         else if (target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.route === 'craft' || (target.route === null && target.crafted)) {
         card.appendChild(recipeLines(target));
-        // Missing Mats would buy the base this price crafts, so the card says what to do instead
-        if (target.start?.crafted) card.appendChild(craftBaseNote(target));
-        else if (target.recipe?.actionHrid)
+        if (target.recipe?.actionHrid)
             card.appendChild(
                 missingMatsButton(target.recipe.actionHrid, target.upgradeBaseLevel || 0, target.upgradeBaseAcquisition)
             );
@@ -4065,7 +4076,11 @@ function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisit
     button.textContent = 'Missing Mats Marketplace';
     styleGameButton(button, 'primary', true);
     Object.assign(button.style, { marginTop: '4px', width: '100%', height: 'auto', minHeight: '1.5rem' });
-    button.title = 'Open the marketplace on the materials this craft is short of.';
+    button.title =
+        'Open the marketplace on the materials this craft is short of.' +
+        (upgradeBaseAcquisition?.baseCrafts
+            ? ` The ${nameOf(upgradeBaseAcquisition.itemHrid)} is crafted first: its materials are on the list instead of it.`
+            : '');
 
     button.addEventListener('click', async () => {
         const open = missingMaterialsButton()?.openMissingMaterials;
@@ -4088,20 +4103,6 @@ function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisit
         }
     });
     return button;
-}
-
-/**
- * What stands in for the shopping button on a craft whose base is crafted too.
- * @param {Object} target - A costed target
- * @returns {HTMLElement}
- */
-function craftBaseNote(target) {
-    const note = document.createElement('div');
-    note.textContent = `By hand: craft the ${nameOf(target.start.baseHrid)} +0 first. No button buys its materials yet.`;
-    note.title = target.start.byHand || '';
-    note.dataset.craftBase = target.start.baseHrid;
-    Object.assign(note.style, { color: ROW_COLORS.accent, fontSize: '10px', whiteSpace: 'normal' });
-    return note;
 }
 
 /**
@@ -4503,19 +4504,23 @@ function recipeLines(target) {
         const status =
             acquisition?.kind === 'craft'
                 ? `craft it first: ${formatWithSeparator(Math.round(target.start.landing.basePrice))}`
-                : acquisition?.kind === 'owned-enhance'
-                  ? `enhance owned +${acquisition.startLevel} to +${acquisition.targetLevel}; enhancement inputs included`
-                  : acquisition?.kind === 'fresh-enhance'
-                    ? `buy +0 and enhance to +${acquisition.targetLevel}; enhancement inputs included`
-                    : owned
-                      ? 'you have one'
-                      : held === null && onlyListed(recipe.upgradeItemHrid)
-                        ? 'yours is listed on the market, counted in'
-                        : needsLevel > 0 && target.upgradeBaseLevel === needsLevel
-                          ? `buy a +${needsLevel} base, counted in`
-                          : needsLevel > 0 && held !== null
-                            ? `enhance yours (+${held}) up, counted in`
-                            : 'not owned, counted in';
+                : acquisition?.baseCrafts
+                  ? acquisition.targetLevel > 0
+                      ? `craft a +0 first and enhance to +${acquisition.targetLevel}; enhancement inputs included`
+                      : 'craft it first, counted in'
+                  : acquisition?.kind === 'owned-enhance'
+                    ? `enhance owned +${acquisition.startLevel} to +${acquisition.targetLevel}; enhancement inputs included`
+                    : acquisition?.kind === 'fresh-enhance'
+                      ? `buy +0 and enhance to +${acquisition.targetLevel}; enhancement inputs included`
+                      : owned
+                        ? 'you have one'
+                        : held === null && onlyListed(recipe.upgradeItemHrid)
+                          ? 'yours is listed on the market, counted in'
+                          : needsLevel > 0 && target.upgradeBaseLevel === needsLevel
+                            ? `buy a +${needsLevel} base, counted in`
+                            : needsLevel > 0 && held !== null
+                              ? `enhance yours (+${held}) up, counted in`
+                              : 'not owned, counted in';
         wrap.appendChild(priceLine(`Upgrades ${baseName}`, status, owned ? ROW_COLORS.good : ROW_COLORS.accent));
         if (target.start) for (const line of startLines(target)) wrap.appendChild(line);
     }

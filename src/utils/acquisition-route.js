@@ -112,6 +112,22 @@ export function chooseCraftAcquisition(options, requireAvailable = false) {
 }
 
 /**
+ * What a priced crafting plan makes itself, for a shopping list to follow: each crafted item to its action.
+ * @param {Object|null} plan - A node from the crafting planner
+ * @returns {Object<string, string>|null} Null when the plan buys the item, or does not say how it is made
+ */
+export function plannedCrafts(plan) {
+    if (plan?.strategy !== 'craft' || !plan.actionHrid) return null;
+    const crafts = {};
+    (function walk(node) {
+        if (node?.strategy !== 'craft') return;
+        crafts[node.itemHrid] = node.actionHrid;
+        for (const child of node.children || []) walk(child);
+    })(plan);
+    return crafts;
+}
+
+/**
  * Watch's book-side quote, shared with comparisons. Estimates are not ticked.
  * @param {Object|null} prices - Existing market snapshot
  * @param {Object} context - itemHrid, level, transaction and side

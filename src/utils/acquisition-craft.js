@@ -88,7 +88,7 @@ export function lowerCopyRoutes(context, services) {
  *   level already held is `ambiguous`, and the cheapest one that is not comes beside it
  * @param {Object} services - buy, material, enhance, combineEligibility callbacks, and optionally `listed`: what
  *   the base of an enhanced target is really for sale at, and `freshBase`: {cost, eligibility} of crafting one
- *   base from its own recipe, null when that recipe cannot be used
+ *   base from its own recipe, with the plan's `crafts`, null when that recipe cannot be used
  * @returns {Array<Object>} All priced or explicitly unknown craft alternatives
  */
 export function craftAcquisitionRoutes(context, services) {
@@ -176,6 +176,7 @@ export function craftAcquisitionRoutes(context, services) {
                 bill: [{ itemHrid: baseHrid, enhancementLevel: 0, count: 1 / outputCount }],
                 eligibility: services.combineEligibility([available, fresh.eligibility || { status: 'unknown' }]),
                 acquisition: 'craft',
+                crafts: fresh.crafts,
                 landing: { ...landed, basePrice: fresh.cost / outputCount },
             });
         }
@@ -225,6 +226,7 @@ export function craftAcquisitionRoutes(context, services) {
                 baseAcquisition: base.acquisition,
                 ...(base.landing ? { landing: base.landing, ambiguous: Boolean(base.ambiguous) } : {}),
                 ...(base.unshoppable ? { unshoppable: true } : {}),
+                ...(base.crafts ? { baseCrafts: base.crafts } : {}),
                 inputsBought,
                 eligibility: base.eligibility || available,
                 // An input bill, not a cart: expected counts may be fractional and an

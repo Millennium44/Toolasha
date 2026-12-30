@@ -8,7 +8,7 @@
 import config from '../../core/config.js';
 import { ADVISOR_ROUTES, compareAdvisorAcquisition, pickAlternative } from './upgrade-route-comparison.js';
 import { craftAcquisitionRoutes, lowerCopyRoutes } from '../../utils/acquisition-craft.js';
-import { acquisitionBookPrice, selectAcquisitionRoute } from '../../utils/acquisition-route.js';
+import { acquisitionBookPrice, plannedCrafts, selectAcquisitionRoute } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
@@ -5616,6 +5616,7 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
         owned: route.baseAcquisition === 'owned',
         // The base is crafted too, so nothing sells or holds it
         crafted: route.baseAcquisition === 'craft',
+        baseCrafts: route.baseCrafts || null,
         copy: spent(route),
         eligibility: route.eligibility,
     });
@@ -5845,6 +5846,8 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
                 eligibility: combineCraftEligibility(checks),
                 // Bought as it stands, not crafted from its own inputs: only then does buying it match the cost
                 bought: plan?.strategy === 'buy',
+                // Otherwise how it is made, for a list that buys what the plan does
+                crafts: complete(plan) ? plannedCrafts(plan) : null,
             };
         }
         const price = hrid === '/items/coin' ? 1 : buy(hrid, 0);

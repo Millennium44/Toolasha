@@ -1283,6 +1283,8 @@ describe('routes that start from another copy', () => {
             game.prices[INGOT + ':0'] = { ask: 3 * M, bid: 3 * M };
         });
         const ingots = (ask) => (game.prices[INGOT + ':0'] = { ask, bid: ask });
+        const asked = (lines) =>
+            Object.fromEntries(lines.filter((line) => !line.crafted).map((line) => [line.itemHrid, line.missing]));
 
         // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M. The last
         // figure is what crafting the base comes to for one spear, 30M unless a row says otherwise
@@ -1388,7 +1390,7 @@ describe('routes that start from another copy', () => {
         test.each([
             ['known', () => {}, 'available'],
             ['not known', () => delete game.actions['/actions/plain'].levelRequirement, 'unknown'],
-        ])('the only priced route, by hand with no button, its base level need %s', (_label, setup, availability) => {
+        ])('the only priced route, by hand, its base level need %s', async (_label, setup, availability) => {
             setup();
             delete game.prices[BASE + ':0'];
             delete game.prices[TARGET + ':7'];
@@ -1401,10 +1403,44 @@ describe('routes that start from another copy', () => {
             expect(shown.textContent).toContain('Craft both from +0, enhance');
             expect(shown.textContent).toContain('craft it first: 30,000,000');
             expect(shown.querySelector('[data-craft-availability]').dataset.craftAvailability).toBe(availability);
-            expect(shown.querySelector('[data-craft-base]').textContent).toContain('craft the Plain Spear +0 first');
-            expect([...shown.querySelectorAll('button')].some((el) => el.textContent.includes('Missing Mats'))).toBe(
-                false
-            );
+            // The button buys what this price is made of: the ingots, never the spear
+            const [action, count, options] = await clickBill();
+            expect(options.upgradeBaseAcquisition).toMatchObject({ kind: 'craft', startLevel: 0 });
+            expect(asked(calculateMaterialRequirements(action, count, false, options))).toEqual({
+                [SHARD]: 20,
+                [INGOT]: 10,
+            });
+            expect(20 * M + 10 * 3 * M + watch().start.landing.finish).toBe(watch().cost);
+        });
+
+        // Each row: the target's level, whether its recipe keeps the level, the card's figure in M and the list
+        test.each([
+            ['a plain craft', () => {}, 0, false, 50, { [SHARD]: 20, [INGOT]: 10 }],
+            ['a craft that keeps the level', () => {}, 7, true, 130, { [SHARD]: 100, [INGOT]: 10 }],
+            ['a base cheaper to buy', () => ingots(7 * M), 0, false, 80, { [SHARD]: 20, [BASE]: 1 }],
+            ['a base material with no price', () => ingots(0), 0, false, 80, { [SHARD]: 20, [BASE]: 1 }],
+            [
+                'no crafting planner',
+                () => delete window.Toolasha.Actions.craftingPlanCalculator,
+                0,
+                false,
+                80,
+                { [SHARD]: 20, [BASE]: 1 },
+            ],
+        ])('the list buys what the price counted: %s', async (_label, setup, level, keeps, cost, list) => {
+            resetEquipmentSavings();
+            watchTarget(TARGET, level);
+            game.actions['/actions/refine'].retainAllEnhancement = keeps;
+            setup();
+            expect(watch()).toMatchObject({ route: 'craft', cost: cost * M });
+            const [action, count, options] = await clickBill();
+            // As the marketplace module keeps it, and as Combat Sim writes it into the page
+            const sent = JSON.parse(JSON.stringify(options));
+            const bill = asked(calculateMaterialRequirements(action, count, false, sent));
+            expect(bill).toEqual(list);
+            const worth = Object.entries(bill).reduce((sum, [hrid, n]) => sum + n * game.prices[hrid + ':0'].ask, 0);
+            expect(worth).toBe(watch().cost);
+            if (list[INGOT]) expect(card().textContent).toMatch(/craft (it|a \+0) first/);
         });
     });
 

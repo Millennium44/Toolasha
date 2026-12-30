@@ -1626,8 +1626,14 @@ async function claimOpenBill(materials) {
             count: material.required + (material.openFilled || 0),
             enhancementLevel: material.enhancementLevel || 0,
         })),
-        // The craft the bill is for: that craft's own plan must not read this as another plan's claim
-        { label: 'Missing materials panel', actions: storedActionHrid ? [storedActionHrid] : [] }
+        // The craft the bill is for, and those of a base made for it: their own plans must not read this as
+        // another plan's claim
+        {
+            label: 'Missing materials panel',
+            actions: storedActionHrid
+                ? [storedActionHrid, ...new Set(Object.values(storedUpgradeBaseAcquisition?.baseCrafts || {}))]
+                : [],
+        }
     );
 }
 
@@ -2274,7 +2280,9 @@ function makeMaterialClickHandler(tabRef) {
  */
 function wantsTesterShop(materials) {
     if (!testerShopEnabled()) return false;
-    return (materials || []).some((material) => !material.ownedInput && testerShopCoinCost(material?.itemHrid) > 0);
+    return (materials || []).some(
+        (material) => !material.ownedInput && !material.crafted && testerShopCoinCost(material?.itemHrid) > 0
+    );
 }
 
 /**
@@ -2365,13 +2373,13 @@ function createTesterShopTabs(missingMaterials, testerTab) {
 
     // One tab per item and level: a charm's input row and upgrade row are one purchase
     for (const material of mergeMaterialsByItem(missingMaterials)) {
-        if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
+        if (material.ownedInput || material.crafted || material.acquisition?.kind.startsWith('owned')) continue;
         const tab = buildTesterMaterialTab(material, testerTab);
         insertTabInOrder(tabsContainer, tab, 'material');
         currentMaterialsTabs.push(tab);
     }
 
-    const preparation = createBasePreparationIndicator();
+    const preparation = createBasePreparationIndicator(missingMaterials);
     if (preparation) {
         insertTabInOrder(tabsContainer, preparation, 'material');
         currentMaterialsTabs.push(preparation);
@@ -2639,8 +2647,29 @@ async function openWhereBought(materials, strategyInfo = null) {
     return createMissingMaterialTabs(materials, strategyInfo);
 }
 
-/** The required enhancement stage is not a ready-to-craft base, even after its inputs are bought. */
-function createBasePreparationIndicator() {
+/**
+ * What is left to do, in order, on a base the list buys the materials of.
+ * @param {Object} acquisition - The open bill's base, with `baseCrafts`
+ * @param {Array<Object>} materials - The bill's lines
+ * @returns {string}
+ */
+function craftedBaseText(acquisition, materials) {
+    const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+    const base = nameOf(acquisition.itemHrid);
+    const steps = materials.find((line) => line.crafted && line.isUpgradeItem)?.craftSteps || [];
+    const enhance = acquisition.targetLevel > 0 ? `Enhance the ${base} to +${acquisition.targetLevel}, then ` : 'Then ';
+    const rest = `${enhance}craft ${dataManager.getActionDetails(storedActionHrid)?.name || 'the upgrade'}. `;
+    if (!steps.length) return `Your ${base} is ready to use. ${rest}`;
+    const made = steps.map((step) => `${formatWithSeparator(step.count)} × ${nameOf(step.itemHrid)}`).join(', then ');
+    return `Craft first: ${made}. This list buys the materials, not the ${base}. ${rest}`;
+}
+
+/**
+ * The required enhancement stage is not a ready-to-craft base, even after its inputs are bought.
+ * @param {Array<Object>} materials - The bill's lines
+ * @returns {HTMLElement|null} Null when the base needs no word
+ */
+function createBasePreparationIndicator(materials) {
     const acquisition = storedUpgradeBaseAcquisition;
     if (!acquisition && storedMaterialList?.ownedInputs?.length) {
         const indicator = document.createElement('div');
@@ -2661,27 +2690,41 @@ function createBasePreparationIndicator() {
     }
     if (!acquisition) return null;
     const enhancing = acquisition.kind.endsWith('-enhance');
-    if (!enhancing && !acquisition.kind.startsWith('owned')) return null;
+    if (!enhancing && !acquisition.baseCrafts && !acquisition.kind.startsWith('owned')) return null;
     const indicator = document.createElement('div');
     indicator.dataset.mwiCustomTab = 'true';
     indicator.dataset.mwiTabOwner = TAB_OWNER;
     indicator.dataset.basePreparation = 'true';
     indicator.style.cssText = 'padding: 6px 12px; color: #ffc75f; font-size: 12px; max-width: 420px;';
+    indicator.textContent = basePreparationText(acquisition, materials);
+    return indicator;
+}
+
+/**
+ * What the open bill's base needs before the craft, in words.
+ * @param {Object} acquisition - The open bill's base
+ * @param {Array<Object>} materials - The bill's lines
+ * @returns {string}
+ */
+function basePreparationText(acquisition, materials) {
+    const enhancing = acquisition.kind.endsWith('-enhance');
     const name = dataManager.getItemDetails(acquisition.itemHrid)?.name || acquisition.itemHrid.split('/').pop();
     const source = acquisition.kind.startsWith('owned') ? 'Use owned' : 'Buy';
-    indicator.textContent = enhancing
-        ? `${source} ${name} +${acquisition.startLevel}; enhance to +${acquisition.targetLevel} before crafting. `
-        : `Use owned ${name} +${acquisition.startLevel} for this craft. `;
-    if (acquisition.kind.startsWith('owned')) indicator.textContent += 'Unequip first if worn. ';
+    let words = acquisition.baseCrafts
+        ? craftedBaseText(acquisition, materials)
+        : enhancing
+          ? `${source} ${name} +${acquisition.startLevel}; enhance to +${acquisition.targetLevel} before crafting. `
+          : `Use owned ${name} +${acquisition.startLevel} for this craft. `;
+    if (acquisition.kind.startsWith('owned')) words += 'Unequip first if worn. ';
     if (enhancing) {
         const protection =
             dataManager.getItemDetails(acquisition.protectionItemHrid)?.name || acquisition.protectionItemHrid;
-        indicator.textContent +=
+        words +=
             acquisition.protectFrom > 0
                 ? `Protection: ${protection} from +${acquisition.protectFrom}.`
                 : 'No protection in this estimate.';
     }
-    return indicator;
+    return words;
 }
 
 /**
@@ -2968,14 +3011,14 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
 
     // One tab per item and level: a charm's input row and upgrade row are one purchase
     for (const material of mergeMaterialsByItem(missingMaterials)) {
-        if (material.ownedInput || material.acquisition?.kind.startsWith('owned')) continue;
+        if (material.ownedInput || material.crafted || material.acquisition?.kind.startsWith('owned')) continue;
         const tab = buildMarketplaceMaterialTab(material, referenceTab);
         insertTabInOrder(tabsContainer, tab, 'material');
         currentMaterialsTabs.push(tab);
     }
 
     // Add "Return to Action" tab at the end
-    const preparation = createBasePreparationIndicator();
+    const preparation = createBasePreparationIndicator(missingMaterials);
     if (preparation) {
         insertTabInOrder(tabsContainer, preparation, 'material');
         currentMaterialsTabs.push(preparation);
@@ -3158,8 +3201,8 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
     if (claim && !storedMaterialList?.ownerId) claimOpenBill(updatedMaterials);
 
     // One row per item and level, as on the tabs: find() would otherwise return a charm's input row for
-    // both of its rows
-    const tabMaterials = mergeMaterialsByItem(updatedMaterials);
+    // both of its rows. A crafted row has no tab, and copies of it bought for another use must not read it
+    const tabMaterials = mergeMaterialsByItem(updatedMaterials).filter((line) => !line.crafted);
 
     // Update each existing tab
     currentMaterialsTabs.forEach((tab) => {
@@ -3169,6 +3212,9 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
 
         if (material) {
             updateTabBadge(tab, billTabMaterial(material));
+        } else if (tab.dataset.basePreparation && storedUpgradeBaseAcquisition?.baseCrafts) {
+            // What is left to craft moves with the bag too
+            tab.textContent = basePreparationText(storedUpgradeBaseAcquisition, updatedMaterials);
         }
     });
     // Controls pinned beside the tabs (Buy next) re-read the badges
