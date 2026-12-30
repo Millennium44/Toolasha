@@ -54,7 +54,7 @@ const TOKEN = '/items/labyrinth_token';
 const LAB = 'networth_includeLabyrinthTokens';
 const SETTINGS = { networth_pricingMode: 'ask', [LAB]: true, 'rule:networth_includeLabyrinthTokens': 2 };
 const { stripExcludedKeys } = await import('../../utils/full-backup.js');
-const { attributeGoldSources } = await import('./gold-sources.js');
+const { attributeGoldSources, tradeCorrections } = await import('./gold-sources.js');
 const HOUR = 3_600_000;
 const NOON = new Date(2026, 11, 29, 12).getTime();
 
@@ -902,6 +902,31 @@ describe('a window of days', () => {
             expect(steps.at(-1).through).toBe(at(12, 29, 7 + readings.length));
         }
     );
+
+    // Ten bought at 100 before the price went to 150 and back within the day; it is 200 since the day after
+    test.each([
+        ['is known', null, { coins: 1000, unsure: 0, unseen: 0 }],
+        ['is not known from a record that did not keep it', [1, 150, 2, 100], { coins: 500, unsure: 0, unseen: 1000 }],
+    ])('the price before a rise and an equal fall %s', async (_name, stored, expected) => {
+        const readings = [
+            [8, 1, 100],
+            [9, 11, 100],
+            [10, 11, 150],
+            [11, 11, 100],
+            [36, 11, 200],
+        ];
+        for (const [hour, units, price] of readings) {
+            await read(at(12, 28, hour), valued({ bagged: [bag(MILK, units, price)] }));
+        }
+        const record = dayOf('2026-12-28');
+        expect(record).toMatchObject({ top: [], paths: [[MILK, 0, expect.any(Array)]] });
+        if (stored) record.paths[0][2] = stored;
+        const t = at(12, 28, 8) + HOUR / 2;
+        const bought = { t, side: 'buy', itemHrid: MILK, enhancementLevel: 0, quantity: 10, price: 100 };
+        const { prices } = await window([]);
+        const corrections = tradeCorrections([bought], prices, () => 200, at(12, 28, 0));
+        expect(corrections.get('2026-12-28')).toMatchObject(expected);
+    });
 
     test('a character switch while reading answers nothing', async () => {
         await read(at(12, 28), valued({ bagged: [bag(MILK, 10, 100)] }));

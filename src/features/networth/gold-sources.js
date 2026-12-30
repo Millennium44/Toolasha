@@ -1254,8 +1254,8 @@ const PRICE_REACH_MS = 7 * 24 * 3600_000;
  *   known, so the whole move counts as `unsure`.
  *
  * Only the day's largest movers are recorded by name. Where a trade cannot be followed to a recorded price because a day
- * in between did not have the item in its list, or has no record, the difference between the nearest prices on both
- * sides is `unsure` as well, and with only one of them its coins are `unseen`.
+ * in between did not have the item in its list, has no record or lacks the price before the move, the difference
+ * between the nearest prices on both sides is `unsure` as well, and with only one of them its coins are `unseen`.
  * @param {Array<Object>} fills - Trade ledger fill records, any order, from before the window too
  * @param {Array<Object>} prices - `prices` of `repricedInWindow`
  * @param {Function} value - `(itemHrid, enhancementLevel) => number|null`, as the marketplace row uses
@@ -1319,7 +1319,13 @@ export function tradeCorrections(fills, prices, value, from) {
                     add(t, { unsure: move, unsureMoves: move });
                     continue;
                 }
-                const later = { price: after?.oldPrice ?? today, isBlind: isBlind(t, after?.from ?? Infinity) };
+                // A record can hold a move without the price before it
+                const later = after
+                    ? {
+                          price: after.oldPrice ?? after.newPrice,
+                          isBlind: after.oldPrice === null || isBlind(t, after.from),
+                      }
+                    : { price: today, isBlind: isBlind(t, Infinity) };
                 const isNear = before && t - before.through <= PRICE_REACH_MS;
                 const earlier = isNear ? { price: before.newPrice, isBlind: isBlind(before.through, t) } : null;
                 const known = (sold === null ? [later, earlier] : [earlier, later]).filter(Boolean);

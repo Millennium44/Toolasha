@@ -62,7 +62,7 @@ const LOOKBACK_DAYS = 7;
 /** Where a `top` row holds the prices after each reading */
 const STEPS_AT = 9;
 
-/** In place of a reading's index: the price an item came back at after none was held, which is no move */
+/** In place of a reading's index: a price that is no move, the one before the first or after none was held a while */
 const HELD_AGAIN = -1;
 
 /** Items a day record keeps the prices of besides its movers, where a change of our own moved them */
@@ -455,7 +455,8 @@ function carryAbsent(day, before, reading) {
  * @returns {Object} `{v, cid, d, from, fromTotal, through, throughTotal, reads, sum, up, down, moved, own, why, apart, top,
  *   gone, stepped, loose}`: the readings it runs between and their totals, `sum` every item's change, `top` the largest as `[hrid, level, change, old price, new price, units, ask, bid,
  *   rests on the ask, steps]`, `times` the readings the steps count, in seconds after `from`,
- *   `paths` the steps of items not in `top`, as `[hrid, level, steps]`, `unlisted` how many more of those there were,
+ *   `paths` the steps of items not in `top`, as `[hrid, level, steps]`, which begin with {@link HELD_AGAIN} and the
+ *   price before the first of them, `unlisted` how many more of those there were,
  *   `gone` the largest whose price appeared or vanished as `[hrid, level, amount, price before, price after]`
  */
 export function dayRecordOf(day) {
@@ -479,6 +480,9 @@ export function dayRecordOf(day) {
     const inTop = new Set(top.map(([hrid, level]) => `${hrid}|${level}`));
     const swing = ([, firstPrice, , units, , , , steps]) =>
         Math.abs(steps.at(-1) - (steps[0] === HELD_AGAIN ? steps[1] : firstPrice)) * units;
+    // Their price before the first step has no place of its own in the record, so it goes ahead of the steps
+    const pathOf = ([, firstPrice, , , , , , steps]) =>
+        steps[0] === HELD_AGAIN ? steps : [HELD_AGAIN, firstPrice, ...steps];
     const others = Object.entries(day.items)
         .map(([key, entry]) => ({ ...splitKey(key), entry }))
         .filter(({ hrid, level, entry }) => {
@@ -507,7 +511,7 @@ export function dayRecordOf(day) {
         ...(day.times
             ? {
                   times: day.times,
-                  paths: others.slice(0, TOP_OWN).map(({ hrid, level, entry }) => [hrid, level, entry[7]]),
+                  paths: others.slice(0, TOP_OWN).map(({ hrid, level, entry }) => [hrid, level, pathOf(entry)]),
                   unlisted: Math.max(0, others.length - TOP_OWN),
               }
             : {}),
@@ -676,6 +680,7 @@ function withSoundPrices(mover) {
  * @param {string} firstDay - Day id
  * @returns {Array<Object>} `{from, through, whole, items: [{hrid, level, steps: [{from, through, oldPrice, newPrice}]}]}`,
  *   oldest first. A step lies between two readings, or, where only the day's two prices are kept, spans the record.
+ *   The first `oldPrice` is null in a record made before `paths` kept it.
  *   `whole` is whether every item whose price moved, for whatever reason, is among them
  */
 function pricesSince(byDay, firstDay) {
