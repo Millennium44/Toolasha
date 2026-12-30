@@ -9,6 +9,7 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { formatKMB } from '../../utils/formatters.js';
+import { mergeSessionCopies } from './alchemy-session-store.js';
 
 const INPUT_HRID = '/items/gem';
 const OUTPUT_HRID = '/items/dust';
@@ -566,6 +567,37 @@ describe('Alchemy History All tab', () => {
         const labels = buttons.map((b) => b.textContent + b.title);
         expect(labels.filter((label) => /delete|clear|import|backup|✕/i.test(label))).toEqual([]);
         expect(pane().querySelector('input[type="file"]')).toBeNull();
+    });
+
+    test('saved costs adopted from a pull reprice a run whose counts and times did not move', async () => {
+        const listeners = {};
+        VIEWERS.transmute.tracker.onSessionsChanged = (listener) => {
+            listeners.transmute = listener;
+            return () => delete listeners.transmute;
+        };
+        const local = session({ id: 't1' });
+        mocks.sessions.transmute = [local];
+        vi.useFakeTimers();
+        initializeAll();
+        const opened = alchemyHistoryViewer.openModal();
+        await vi.advanceTimersByTimeAsync(300);
+        await opened;
+        const figures = () =>
+            ['.mwi-all-history-table-container', '.mwi-all-history-totals-container'].map(
+                (part) => pane().querySelector(part).textContent
+            );
+        const before = figures();
+
+        const costs = { input: { cost: 7777, units: 10, bases: { ask: 10 } }, catalysts: {} };
+        mocks.sessions.transmute = [mergeSessionCopies(local, { ...structuredClone(local), costs })];
+        listeners.transmute();
+        await vi.advanceTimersByTimeAsync(1100);
+        vi.useRealTimers();
+
+        const after = figures();
+        expect(after[0]).not.toBe(before[0]);
+        expect(after[1]).not.toBe(before[1]);
+        delete VIEWERS.transmute.tracker.onSessionsChanged;
     });
 
     test('the All items line is the three tabs added up, over total hours, under a filter', async () => {

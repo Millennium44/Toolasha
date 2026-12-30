@@ -130,8 +130,8 @@ export class AllHistoryViewer {
         this.rowsPerPage = 50;
         this.showAll = false;
         this.totalsSort = createTotalsSort();
-        /** @type {Map<string, {signature: string, detail: Object}>} profit record per `type:id` */
-        this.details = new Map();
+        /** @type {WeakMap<Object, Object>} profit record per session copy, so a re-read history is priced again */
+        this.details = new WeakMap();
         /** "Promised vs. got" state per type: ids are unique only within one type's history */
         this.promiseViews = new Map();
 
@@ -157,7 +157,6 @@ export class AllHistoryViewer {
         const generation = ++this.loadGeneration;
         this.drawn = false;
         this.deactivate();
-        this.details.clear();
         this.promiseViews.clear();
         this.records = new Map(
             this.shell.enabledTypes.map((type) => [type, { status: 'loading', sessions: [], includePreFix: true }])
@@ -340,19 +339,18 @@ export class AllHistoryViewer {
     }
 
     /**
-     * The type's own profit record of a session, worked out once and again only when the session moved on.
+     * The type's own profit record of a session, worked out once per read of its history. Nothing in a session
+     * can stand for "unchanged": a pull can bring saved costs and leave its counts and times alone.
      * @param {Object} session
      * @returns {Object}
      */
     detailFor(session) {
-        const key = `${session.historyType}:${session.id}`;
-        const signature = `${session.totalAttempts}/${session.totalSuccesses}/${session.lastActivityTime}/${session.editedAt}`;
-        let held = this.details.get(key);
-        if (!held || held.signature !== signature) {
-            held = { signature, detail: this.shell.viewers.get(session.historyType).computeSessionProfit(session) };
-            this.details.set(key, held);
+        let detail = this.details.get(session);
+        if (!detail) {
+            detail = this.shell.viewers.get(session.historyType).computeSessionProfit(session);
+            this.details.set(session, detail);
         }
-        return held.detail;
+        return detail;
     }
 
     /**
@@ -870,8 +868,7 @@ export class AllHistoryViewer {
     /** Export what is shown, as the histories stand now. */
     async exportLatest() {
         const generation = this.loadGeneration;
-        // Priced afresh, as a type's own export is
-        this.details.clear();
+        // The re-read prices every row afresh, as a type's own export does
         await Promise.all([...this.records.keys()].map((type) => this.loadType(type, generation)));
         if (generation !== this.loadGeneration) return;
         this.exportHistory();
