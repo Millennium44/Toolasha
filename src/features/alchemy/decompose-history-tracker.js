@@ -1009,6 +1009,8 @@ export default {
     // The calibration panel (ui bundle) imports this record and reads sessions through it: the published global
     // is this record, not the instance (rollup.config.js singletonOwnership)
     loadSessions: () => decomposeHistoryTracker.loadSessions(),
+    // Beside it, so that a reader of this record can tell a history that could not be read from an empty one
+    storedHistoryUnreadable: () => decomposeHistoryTracker.storedHistoryUnreadable(),
     initialize: () => decomposeHistoryTracker.initialize(),
     // Awaited, so a rejection from the now-async disable is caught here rather
     // than escaping as an unhandled promise

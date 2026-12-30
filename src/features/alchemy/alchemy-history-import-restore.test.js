@@ -78,9 +78,9 @@ vi.mock('../../utils/market-data.js', () => ({
     getPricingMode: () => 'ask',
 }));
 
-const { coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
-const { transmuteHistoryTracker } = await import('./transmute-history-tracker.js');
-const { decomposeHistoryTracker } = await import('./decompose-history-tracker.js');
+const { default: coinifyRecord, coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
+const { default: transmuteRecord, transmuteHistoryTracker } = await import('./transmute-history-tracker.js');
+const { default: decomposeRecord, decomposeHistoryTracker } = await import('./decompose-history-tracker.js');
 const { createAlchemySessionStore } = await import('./alchemy-session-store.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
 const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
@@ -317,5 +317,28 @@ describe.each([
         expect(stones().s_3.restored).toBeUndefined();
         expect(stones().s_4.restored).toBeUndefined();
         expect(await reloaded()).toContain('s_2');
+    });
+});
+
+// Other bundles and scripts on the page get the registration record, never the tracker itself
+describe.each([
+    ['coinify', coinifyRecord, coinifyHistoryTracker],
+    ['transmute', transmuteRecord, transmuteHistoryTracker],
+    ['decompose', decomposeRecord, decomposeHistoryTracker],
+])('%s: the shared record', (_kind, record, tracker) => {
+    test('tells a history that could not be read from an empty one', async () => {
+        storageMock.fault.listing = false;
+        await tracker.clearHistory();
+        storageMock.store.clear();
+        tracker.characterId = 'char-1';
+        expect(await record.loadSessions()).toEqual([]);
+        expect(record.storedHistoryUnreadable()).toBe(false);
+
+        // Another character, whose keys cannot be listed
+        tracker.characterId = 'char-2';
+        storageMock.fault.listing = true;
+        expect(await record.loadSessions()).toEqual([]);
+        expect(record.storedHistoryUnreadable()).toBe(true);
+        storageMock.fault.listing = false;
     });
 });
