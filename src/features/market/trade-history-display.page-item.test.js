@@ -95,12 +95,39 @@ describe('the line and the item on screen', () => {
     test.each([
         [
             'a late push of the item before',
-            () => (push('yogurt'), moveInPlace('sphere'), push('sphere'), push('yogurt')),
+            () => {
+                push('yogurt');
+                moveInPlace('sphere');
+                push('sphere');
+                push('yogurt');
+            },
             22,
         ],
-        ['another item and no push', () => (push('yogurt'), moveInPlace('sphere')), null],
-        ['another card and no push', () => (push('yogurt'), newCard('sphere')), null],
-        ['an item seen a moment ago and no push', () => (push('sphere'), push('yogurt'), moveInPlace('sphere')), 22],
+        [
+            'another item and no push',
+            () => {
+                push('yogurt');
+                moveInPlace('sphere');
+            },
+            null,
+        ],
+        [
+            'another card and no push',
+            () => {
+                push('yogurt');
+                newCard('sphere');
+            },
+            null,
+        ],
+        [
+            'an item seen a moment ago and no push',
+            () => {
+                push('sphere');
+                push('yogurt');
+                moveInPlace('sphere');
+            },
+            22,
+        ],
         [
             'an item seen long ago and no push',
             () => {
@@ -112,7 +139,16 @@ describe('the line and the item on screen', () => {
             },
             null,
         ],
-        ['the push before the page', () => (push('yogurt'), push('sphere')), 11, () => moveInPlace('sphere'), 22],
+        [
+            'the push before the page',
+            () => {
+                push('yogurt');
+                push('sphere');
+            },
+            11,
+            () => moveInPlace('sphere'),
+            22,
+        ],
         [
             'an icon with its sprite on xlink:href alone',
             () => {
@@ -123,9 +159,35 @@ describe('the line and the item on screen', () => {
             },
             null,
         ],
-        ['another level of the same item', () => (newCard('sword'), push('sword')), 33, () => setLevel('+7'), 44],
-        ['a level never traded', () => (newCard('sword'), push('sword')), 33, () => setLevel('+5'), null],
-        ['no icon on the page', () => (card().querySelector('svg').remove(), push('yogurt'), push('sphere')), 22],
+        [
+            'another level of the same item',
+            () => {
+                newCard('sword');
+                push('sword');
+            },
+            33,
+            () => setLevel('+7'),
+            44,
+        ],
+        [
+            'a level never traded',
+            () => {
+                newCard('sword');
+                push('sword');
+            },
+            33,
+            () => setLevel('+5'),
+            null,
+        ],
+        [
+            'no icon on the page',
+            () => {
+                card().querySelector('svg').remove();
+                push('yogurt');
+                push('sphere');
+            },
+            22,
+        ],
         [
             'an icon that is no item of the game',
             () => {
