@@ -204,6 +204,8 @@ class CoinifyHistoryViewer {
     constructor() {
         this.isInitialized = false;
         this.modal = null;
+        /** Where this type's sessions come from; the All tab reads through it */
+        this.tracker = coinifyHistoryTracker;
         this.sessions = [];
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
@@ -243,6 +245,35 @@ class CoinifyHistoryViewer {
         this.cachedDateRange = null;
 
         this.timerRegistry = createTimerRegistry();
+    }
+
+    /** @returns {Array<{label: string}>} The totals table's columns, in the order a totals row's cells are built */
+    get totalsColumns() {
+        return COINIFY_TOTALS_COLUMNS;
+    }
+
+    /** @returns {Array<string>} The footnote lines under the totals table */
+    get totalsLegend() {
+        return COINIFY_TOTALS_LEGEND;
+    }
+
+    /**
+     * The Data Note of a session's export row.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {string}
+     */
+    exportNote(session, detail) {
+        return this.buildDataNote(detail, session);
+    }
+
+    /**
+     * The Results text of a session in the All tab's export.
+     * @param {Object} session
+     * @returns {string}
+     */
+    formatResultsText(session) {
+        return `${session.totalCoinsEarned || 0} coins`;
     }
 
     /**
@@ -899,9 +930,12 @@ class CoinifyHistoryViewer {
      *
      * @returns {Array<Object>} One entry per distinct inputItemHrid
      */
-    computeInputItemTotals() {
-        return groupSessionsByInputItem(totalsSessions(this.filteredSessions, this.includePreFix), {
-            getDetail: (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session),
+    computeInputItemTotals(
+        sessions = totalsSessions(this.filteredSessions, this.includePreFix),
+        getDetail = (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+    ) {
+        return groupSessionsByInputItem(sessions, {
+            getDetail,
             getSortName: (hrid) => this.getItemName(hrid),
             createGroup: (hrid) => ({
                 inputItemHrid: hrid,

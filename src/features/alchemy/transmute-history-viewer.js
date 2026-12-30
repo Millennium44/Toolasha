@@ -174,6 +174,8 @@ class TransmuteHistoryViewer {
     constructor() {
         this.isInitialized = false;
         this.modal = null;
+        /** Where this type's sessions come from; the All tab reads through it */
+        this.tracker = transmuteHistoryTracker;
         this.sessions = [];
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
@@ -214,6 +216,59 @@ class TransmuteHistoryViewer {
         this.cachedDateRange = null;
 
         this.timerRegistry = createTimerRegistry();
+    }
+
+    /** @returns {Array<{label: string}>} The totals table's columns, in the order a totals row's cells are built */
+    get totalsColumns() {
+        return TRANSMUTE_TOTALS_COLUMNS;
+    }
+
+    /** @returns {Array<string>} The footnote lines under the totals table */
+    get totalsLegend() {
+        return TRANSMUTE_TOTALS_LEGEND;
+    }
+
+    /**
+     * The Data Note of a session's export row.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {string}
+     */
+    exportNote(session, detail) {
+        return this.buildDataNote(session, detail);
+    }
+
+    /**
+     * The Results text of a session's export row.
+     * @param {Object} session
+     * @returns {string}
+     */
+    formatResultsText(session) {
+        return Object.entries(session.results || {})
+            .sort(([, a], [, b]) => {
+                if (a.isSelfReturn && !b.isSelfReturn) return 1;
+                if (!a.isSelfReturn && b.isSelfReturn) return -1;
+                return (b.totalValue || 0) - (a.totalValue || 0);
+            })
+            .map(([hrid, result]) => {
+                const name = this.getItemName(hrid);
+                if (result.isSelfReturn) {
+                    return result.countBasis === 'derived'
+                        ? `${name} x${result.count} (self-return, derived from ${result.recordedCount})`
+                        : `${name} x${result.count} (self-return)`;
+                }
+                // The figure the Profit column used, not the recorded zero of an untradeable output
+                const shopValue = result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
+                if (shopValue) {
+                    const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
+                    const each = formatKMB(shopValue.valuePerUnit, 1);
+                    return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
+                }
+                const total = formatKMB(result.totalValue || 0, 1);
+                const each = formatKMB(result.priceEach || 0, 1);
+                return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
+            })
+            .join('; ');
     }
 
     /**
@@ -795,9 +850,12 @@ class TransmuteHistoryViewer {
      *
      * @returns {Array<Object>} One entry per distinct inputItemHrid
      */
-    computeInputItemTotals() {
-        return groupSessionsByInputItem(totalsSessions(this.filteredSessions, this.includePreFix), {
-            getDetail: (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session),
+    computeInputItemTotals(
+        sessions = totalsSessions(this.filteredSessions, this.includePreFix),
+        getDetail = (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+    ) {
+        return groupSessionsByInputItem(sessions, {
+            getDetail,
             getSortName: (hrid) => this.getItemName(hrid),
             createGroup: (hrid) => ({
                 inputItemHrid: hrid,
@@ -2347,32 +2405,6 @@ class TransmuteHistoryViewer {
             const inputName = this.getItemName(session.inputItemHrid);
             const failures = session.totalAttempts - session.totalSuccesses;
 
-            const resultParts = Object.entries(session.results || {})
-                .sort(([, a], [, b]) => {
-                    if (a.isSelfReturn && !b.isSelfReturn) return 1;
-                    if (!a.isSelfReturn && b.isSelfReturn) return -1;
-                    return (b.totalValue || 0) - (a.totalValue || 0);
-                })
-                .map(([hrid, result]) => {
-                    const name = this.getItemName(hrid);
-                    if (result.isSelfReturn) {
-                        return result.countBasis === 'derived'
-                            ? `${name} x${result.count} (self-return, derived from ${result.recordedCount})`
-                            : `${name} x${result.count} (self-return)`;
-                    }
-                    // The figure the Profit column used, not the recorded zero of an untradeable output
-                    const shopValue =
-                        result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
-                    if (shopValue) {
-                        const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
-                        const each = formatKMB(shopValue.valuePerUnit, 1);
-                        return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
-                    }
-                    const total = formatKMB(result.totalValue || 0, 1);
-                    const each = formatKMB(result.priceEach || 0, 1);
-                    return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
-                });
-
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
 
             // A repaired, unpriced or estimated session must not leave the
@@ -2387,7 +2419,7 @@ class TransmuteHistoryViewer {
                 session.totalAttempts,
                 session.totalSuccesses,
                 failures,
-                resultParts.join('; '),
+                this.formatResultsText(session),
                 Math.round(detail.profit),
                 dataNote,
                 perHour.value,

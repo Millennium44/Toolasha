@@ -228,6 +228,8 @@ class DecomposeHistoryViewer {
     constructor() {
         this.isInitialized = false;
         this.modal = null;
+        /** Where this type's sessions come from; the All tab reads through it */
+        this.tracker = decomposeHistoryTracker;
         this.sessions = [];
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
@@ -268,6 +270,51 @@ class DecomposeHistoryViewer {
         this.cachedDateRange = null;
 
         this.timerRegistry = createTimerRegistry();
+    }
+
+    /** @returns {Array<{label: string}>} The totals table's columns, in the order a totals row's cells are built */
+    get totalsColumns() {
+        return DECOMPOSE_TOTALS_COLUMNS;
+    }
+
+    /** @returns {Array<string>} The footnote lines under the totals table */
+    get totalsLegend() {
+        return DECOMPOSE_TOTALS_LEGEND;
+    }
+
+    /**
+     * The Data Note of a session's export row.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {string}
+     */
+    exportNote(session, detail) {
+        return this.buildDataNote(detail, session);
+    }
+
+    /**
+     * The Results text of a session's export row.
+     * @param {Object} session
+     * @returns {string}
+     */
+    formatResultsText(session) {
+        return Object.entries(session.results || {})
+            .sort(([, a], [, b]) => (b.totalValue || 0) - (a.totalValue || 0))
+            .map(([hrid, recorded]) => {
+                const name = this.getItemName(hrid);
+                const result = valuedResult(hrid, recorded);
+                // The figure the Profit column used, not the recorded zero of an untradeable output
+                const shopValue = result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
+                if (shopValue) {
+                    const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
+                    const each = formatKMB(shopValue.valuePerUnit, 1);
+                    return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
+                }
+                const total = formatKMB(result.totalValue || 0, 1);
+                const each = formatKMB(result.priceEach || 0, 1);
+                return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
+            })
+            .join('; ');
     }
 
     /**
@@ -1052,9 +1099,12 @@ class DecomposeHistoryViewer {
      *
      * @returns {Array<Object>} One entry per distinct inputItemHrid
      */
-    computeInputItemTotals() {
-        return groupSessionsByInputItem(totalsSessions(this.filteredSessions, this.includePreFix), {
-            getDetail: (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session),
+    computeInputItemTotals(
+        sessions = totalsSessions(this.filteredSessions, this.includePreFix),
+        getDetail = (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+    ) {
+        return groupSessionsByInputItem(sessions, {
+            getDetail,
             getSortName: (hrid) => this.getItemName(hrid),
             createGroup: (hrid) => ({
                 inputItemHrid: hrid,
@@ -1995,24 +2045,6 @@ class DecomposeHistoryViewer {
                     ? ((session.totalSuccesses / session.totalAttempts) * 100).toFixed(1) + '%'
                     : '0.0%';
 
-            const resultParts = Object.entries(session.results || {})
-                .sort(([, a], [, b]) => (b.totalValue || 0) - (a.totalValue || 0))
-                .map(([hrid, recorded]) => {
-                    const name = this.getItemName(hrid);
-                    const result = valuedResult(hrid, recorded);
-                    // The figure the Profit column used, not the recorded zero of an untradeable output
-                    const shopValue =
-                        result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
-                    if (shopValue) {
-                        const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
-                        const each = formatKMB(shopValue.valuePerUnit, 1);
-                        return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
-                    }
-                    const total = formatKMB(result.totalValue || 0, 1);
-                    const each = formatKMB(result.priceEach || 0, 1);
-                    return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
-                });
-
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
             const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
             const times = csvSessionTimes(session);
@@ -2025,7 +2057,7 @@ class DecomposeHistoryViewer {
                 session.totalSuccesses,
                 failures,
                 rate,
-                resultParts.join('; '),
+                this.formatResultsText(session),
                 session.catalystOfDecompositionUsed || 0,
                 session.primeCatalystUsed || 0,
                 Math.round(detail.profit),
