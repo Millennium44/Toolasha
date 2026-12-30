@@ -195,17 +195,20 @@ describe('queue dots', () => {
         expect(hovers()).toEqual(expected);
     });
 
-    test.each(['actions_updated', 'talismans_updated', 'loadouts'])('follows %s and leaves nothing behind when turned off', (event) => {
-        queueDots.initialize();
-        vi.runAllTimers();
-        world.actions = [craft({})];
-        world.listeners.get(event)();
-        vi.runAllTimers();
-        expect(hovers()).toEqual({ log: forever });
+    test.each(['actions_updated', 'talismans_updated', 'loadouts'])(
+        'follows %s and leaves nothing behind when turned off',
+        (event) => {
+            queueDots.initialize();
+            vi.runAllTimers();
+            world.actions = [craft({})];
+            world.listeners.get(event)();
+            vi.runAllTimers();
+            expect(hovers()).toEqual({ log: forever });
 
-        queueDots.cleanup();
-        expect(hovers()).toEqual({});
-        expect(world.listeners.size).toBe(0);
-        expect(world.providers.size).toBe(0);
-    });
+            queueDots.cleanup();
+            expect(hovers()).toEqual({});
+            expect(world.listeners.size).toBe(0);
+            expect(world.providers.size).toBe(0);
+        }
+    );
 });
