@@ -108,9 +108,8 @@ const PART_NOTES = {
         'with it what your things are valued at. Nobody earned it and the market did not move.',
     apart: 'Items that had a price at only one of two readings, or an incomplete one. It is not a price change.',
     overlap:
-        'The Marketplace row counts what you bought at today’s price, so what the price did since is in it. This takes ' +
-        'the recorded part of that out again: no trade earned it, and while you hold the item it is in Prices moved. ' +
-        'Where you sold it again, it is counted up to the sale.',
+        'The Marketplace row counts what you bought and sold at today’s price, so what the price did since the trade is in ' +
+        'it. This takes the recorded part of that out again: no trade earned or lost it.',
 };
 
 /**
@@ -196,25 +195,35 @@ export function netShortMark(attribution) {
         : '';
 }
 
+/** A figure that can be off by more than this part of itself carries "~" */
+const UNSURE_SHARE = 0.05;
+
+/** @returns {boolean} Whether `parts` cannot say well what prices did to the traded items after their trades */
+const isEarnedUnsure = (parts) =>
+    Boolean(parts) && (parts.unseen || parts.unsure > Math.abs(parts.earned) * UNSURE_SHARE);
+
 /**
- * The mark on what the rows add up to and on what is left of the change: also "~" where an item was bought or sold on a
- * day its price moved, and nobody knows which came first.
+ * The mark on what the rows add up to and on what is left of the change: also "~" where too much was traded between two
+ * readings with different prices, or could not be followed.
  * @param {Object} attribution - From `attributeGoldSources`
  * @param {Object|null} parts - Of the window or of one of its days
  * @returns {string} '~ ' or ''
  */
 function earnedMark(attribution, parts) {
-    return parts?.unsure ? '~ ' : netShortMark(attribution);
+    return isEarnedUnsure(parts) ? '~ ' : netShortMark(attribution);
 }
 
 /**
- * The mark on what prices did: "~" where the record does not cover all of the change.
+ * The mark on what prices did: "~" where the record does not cover all of the change, or too many units were traded
+ * between two readings with different prices, which count as held at neither or at both.
  * @param {Object|null} parts - Of the window or of one of its days
  * @param {Array<string>} [unrecordedDays] - The days without a record
  * @returns {string} '~ ' or ''
  */
 function movedMark(parts, unrecordedDays = []) {
-    return Number.isFinite(parts?.moved) && (!parts.exact || unrecordedDays.length > 0) ? '~ ' : '';
+    if (!Number.isFinite(parts?.moved)) return '';
+    const isOff = parts.unsureMoves > Math.abs(parts.moved) * UNSURE_SHARE;
+    return isOff || !parts.exact || unrecordedDays.length > 0 ? '~ ' : '';
 }
 
 /**
@@ -291,8 +300,8 @@ const RESIDUAL_NOTE =
     'the other rows.';
 
 const UNSURE_NOTE =
-    '“~”: an item was traded on a day its price moved. Which came first is not known, so part of that price change may ' +
-    'be in here.';
+    '“~”: too much was traded within an hour in which its price moved, or its price moves were too small to be listed, ' +
+    'to say this to within 5%.';
 
 /** What each reason for a price change of our own is called on screen */
 const OWN_REASONS = {
@@ -391,8 +400,8 @@ export function partsCaveats({ parts, unrecordedDays = [] }, days = []) {
         lines.push('Some price moves could not be recorded; they are in “Not explained”.');
     }
     lines.push(
-        'Earned counts most items at today’s price, also on past days. For items you bought, most of what the price did ' +
-            'since is taken out; for drops, and items sold that you had not bought, it is not.'
+        'Earned counts most items at today’s price, also on past days. For what you bought or sold, most of what the ' +
+            'price did since is taken out; for drops it is not.'
     );
     return lines;
 }
@@ -430,7 +439,7 @@ export function buildParts(attribution) {
             'Earned',
             parts.earned,
             mark,
-            `What the source rows of the table below add up to.${parts.unsure ? ` ${UNSURE_NOTE}` : ''}`,
+            `What the source rows of the table below add up to.${isEarnedUnsure(parts) ? ` ${UNSURE_NOTE}` : ''}`,
         ],
         [
             'moved',
@@ -1337,7 +1346,7 @@ export function buildTotalsTable(attribution) {
             (netShortMark(attribution)
                 ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.'
                 : '') +
-            (parts?.unsure ? ` ${UNSURE_NOTE}` : ''),
+            (isEarnedUnsure(parts) ? ` ${UNSURE_NOTE}` : ''),
         'Not attributed',
         true,
         netMark

@@ -21,8 +21,11 @@
  * readings and no stretch is counted twice. A day's record is written from the running sums, never added to. Neither
  * touches the net worth history, and a failed write costs that stretch nothing: the next reading spans it.
  *
- * Size, measured in `networth-repriced.test.js` with 700 kinds of item that all moved: about 4 KB a day, and 114 KB for
- * the one state record.
+ * A day's record also keeps what the listed items were priced at after each reading that moved them, for the newest
+ * {@link DETAIL_DAYS} days: the gold panel takes the price at the time of a trade from it.
+ *
+ * Size, measured in `networth-repriced.test.js` with 700 kinds of item that all moved at each of 24 readings: about 16 KB
+ * a day, 4 KB once the detail is dropped, so at most 0.8 MB, and 0.3 MB for the one state record.
  */
 
 import storage from '../../core/storage.js';
@@ -46,6 +49,18 @@ registerCharacterScopedPrefix(STORE_NAME, REPRICED_PREFIX);
 
 /** How many days of records are kept, as the other per-day recorders keep */
 export const RETENTION_DAYS = 100;
+
+/** How many days of records keep the price after each reading; older ones keep the day's first and last */
+export const DETAIL_DAYS = 31;
+
+/** Readings of one day told apart. Several tabs can take more than one an hour; past this the last one is stretched */
+const MAX_TIMES = 48;
+
+/** How far before a window the prices are read: what an item was worth before it was sold may be days old */
+const LOOKBACK_DAYS = 7;
+
+/** Where a `top` row holds the prices after each reading */
+const STEPS_AT = 9;
 
 /** Movers a day record keeps, each way */
 export const TOP_EACH_WAY = 20;
@@ -250,6 +265,7 @@ function emptyDay(cid, d, { t, total = null }) {
         through: t,
         throughTotal: total,
         reads: 0,
+        times: [],
         own: 0,
         why: [],
         items: {},
@@ -292,25 +308,12 @@ function priceMove(bagWas, listWas, bagNow, listNow) {
 }
 
 /**
- * How far one unit's price moved, for a move stored without it (a record from before it was kept): the difference of
- * its prices, unless a change of our own in between turned that against the move.
- * @param {number} change - Coins
- * @param {number} oldPrice - The price before
- * @param {number|undefined} newPrice - The price after, none before the first move
- * @returns {number|null} Null when it is not known
- */
-function perUnitOf(change, oldPrice, newPrice) {
-    if (newPrice === undefined) return 0;
-    return Math.sign(newPrice - oldPrice) === Math.sign(change) ? newPrice - oldPrice : null;
-}
-
-/**
  * Add what changed between two readings to a day's running sums.
  *
- * `items[key]` is `[change, old price, new price, units, ask, bid, rests on the ask, per unit]`, the old price from
- * before the day's first change and the rest from its last, `units` being all that is held of it by then. `per unit` is
- * how far the market alone moved the price of one: a change of our own between two moves is in the old and new price, and
- * not in it. `apart[key]` is
+ * `items[key]` is `[change, old price, new price, units, ask, bid, rests on the ask, steps]`, the old price from
+ * before the day's first change and the rest from its last, `units` being all that is held of it by then. `steps` is
+ * `[index in the day's times, price after it, ...]`, with the steps of our own changes in it: it is what one unit was
+ * valued at, whatever the reason. `apart[key]` is
  * `[amount, price before, price after]`, 0 for none.
  * @param {Object} day - The running sums (changed)
  * @param {Object} before - The stored state
@@ -382,8 +385,14 @@ function addChanges(day, before, reading) {
             level,
             [...held(was), ...held(now)].every((row) => row[3] === 1)
         );
+        const addStep = (steps) => {
+            const at = day.times.length - 1;
+            if (steps.at(-2) === at) steps[steps.length - 1] = newPrice;
+            else steps.push(at, newPrice);
+        };
         if (reason) {
             day.own += amount;
+            if (day.times && day.items[itemKey]) addStep(day.items[itemKey][7]);
             if (!day.why.includes(reason)) day.why.push(reason);
         } else if (priceIn(was) > 0 !== priceIn(now) > 0 || floorOf(was) !== floorOf(now)) {
             const entry = (day.apart[itemKey] ??= [0, oldPrice, newPrice]);
@@ -393,10 +402,8 @@ function addChanges(day, before, reading) {
             const entry = (day.items[itemKey] ??= [0, oldPrice]);
             const quote = reading.quotes.get(itemKey);
             const restsOnAsk = near(priceIn(now), quote?.ask) ? 1 : 0;
-            // Null is a move not known, which no later one makes known
-            const perUnit = entry.length > 7 ? entry[7] : perUnitOf(entry[0], entry[1], entry[2]);
             entry.splice(2, 5, newPrice, units, quote?.ask ?? null, quote?.bid ?? null, restsOnAsk);
-            entry[7] = perUnit === null ? null : roundPrice(perUnit + newPrice - oldPrice);
+            if (day.times) addStep((entry[7] ??= []));
             entry[0] += amount;
         }
     }
@@ -434,7 +441,7 @@ function carryAbsent(day, before, reading) {
  * @param {Object} day - The running sums
  * @returns {Object} `{v, cid, d, from, fromTotal, through, throughTotal, reads, sum, up, down, moved, own, why, apart, top,
  *   gone, stepped, loose}`: the readings it runs between and their totals, `sum` every item's change, `top` the largest as `[hrid, level, change, old price, new price, units, ask, bid,
- *   rests on the ask, per unit]`,
+ *   rests on the ask, steps]`, `times` the readings the steps count, in seconds after `from`,
  *   `gone` the largest whose price appeared or vanished as `[hrid, level, amount, price before, price after]`
  */
 export function dayRecordOf(day) {
@@ -469,6 +476,7 @@ export function dayRecordOf(day) {
         apart: total(gone),
         top: [...ups.slice(0, TOP_EACH_WAY), ...downs.slice(0, TOP_EACH_WAY)].sort(biggestFirst),
         gone: gone.slice(0, TOP_APART),
+        ...(day.times ? { times: day.times } : {}),
         // What the markers of the stretch held when it was read, and whether some move of it went unseen
         stepped: day.stepped,
         absent: day.absent,
@@ -493,6 +501,11 @@ export function foldReading(state, reading) {
 
     const d = localDayId(t);
     const day = state.day?.d === d ? structuredClone(state.day) : emptyDay(cid, d, state);
+    // Not kept for a day another build added readings to
+    const lastTime = day.from + (day.times?.at(-1) ?? 0) * 1000;
+    day.times = Array.isArray(day.times) && Math.abs(lastTime - day.through) <= 1000 ? day.times : null;
+    if (day.times?.length >= MAX_TIMES) day.times.pop();
+    day.times?.push(Math.round((t - day.from) / 1000));
     addChanges(day, state, reading);
     carryAbsent(day, state, reading);
     day.through = t;
@@ -520,7 +533,8 @@ const stateKey = (characterId) => `${REPRICED_STATE_PREFIX}_${characterId}`;
 const dayKey = (characterId, d) => `${REPRICED_PREFIX}_${characterId}_${d}`;
 
 /**
- * Delete this character's day records from before the window, counted back from the newest day stored besides this one
+ * Delete this character's day records from before the window, and the prices after each reading from those older than
+ * {@link DETAIL_DAYS}, counted back from the newest day stored besides this one
  * or from now, whichever is earlier: a clock that is ahead for one reading must not empty the record.
  * @param {string} characterId - Whose
  * @param {number} now - The clock
@@ -540,6 +554,22 @@ async function pruneDays(characterId, now) {
     if (!newest) return;
     const floor = localDayId(Math.min(now, dayEnd(newest)) - RETENTION_DAYS * DAY_MS);
     await Promise.all(days.filter((d) => d < floor).map((d) => storage.delete(dayKey(characterId, d), STORE_NAME)));
+
+    const detailFloor = localDayId(Math.min(now, dayEnd(newest)) - DETAIL_DAYS * DAY_MS);
+    const older = days.filter((d) => d >= floor && d < detailFloor).map((d) => dayKey(characterId, d));
+    const read = older.length > 0 ? await storage.tryGetMany(older, STORE_NAME) : null;
+    const detailed = older.filter((key) => read?.get(key)?.value?.times);
+    if (detailed.length === 0) return;
+    await storage.updateMany(STORE_NAME, detailed, (values) =>
+        Object.fromEntries(
+            detailed
+                .filter((key) => values[key]?.times && Array.isArray(values[key].top))
+                .map((key) => {
+                    const { times: _times, ...record } = values[key];
+                    return [key, { ...record, top: record.top.map((row) => row.slice(0, STEPS_AT)) }];
+                })
+        )
+    );
 }
 
 /**
@@ -607,24 +637,40 @@ function withSoundPrices(mover) {
 }
 
 /**
- * How far prices moved in each record from a day on, per unit, for the items its list holds.
+ * What each record from a day on says of the prices of the items in its list.
  * @param {Map<string, Object>} byDay - From {@link withoutOverlaps}
  * @param {string} firstDay - Day id
- * @returns {Array<Object>} `{from, through, items: [{hrid, level, change, perUnit, oldPrice}]}`, oldest first
+ * @returns {Array<Object>} `{from, through, whole, items: [{hrid, level, steps: [{from, through, oldPrice, newPrice}]}]}`,
+ *   oldest first. A step lies between two readings, or, where only the day's two prices are kept, spans the record.
+ *   `whole` is whether every item whose price moved is in the list
  */
-function movesSince(byDay, firstDay) {
+function pricesSince(byDay, firstDay) {
     return [...byDay.values()]
         .filter((record) => record.d >= firstDay)
-        .map(({ from, through, top }) => ({
+        .map(({ from, through, times, moved, top }) => ({
             from,
             through,
-            items: top.map(([hrid, level, change, oldPrice, newPrice, , , , , perUnit]) => ({
-                hrid,
-                level,
-                change,
-                perUnit: perUnit === undefined ? perUnitOf(change, oldPrice, newPrice) : perUnit,
-                oldPrice,
-            })),
+            whole: moved <= top.length,
+            items: top.map((row) => {
+                const [hrid, level, , oldPrice, newPrice] = row;
+                const path = row[STEPS_AT];
+                // Not kept that long, or from a build that did not keep it
+                if (!Array.isArray(path) || !Array.isArray(times)) {
+                    return { hrid, level, steps: [{ from, through, oldPrice, newPrice }] };
+                }
+                const steps = [];
+                const readAt = (index) => (index < 0 ? from : from + times[index] * 1000);
+                for (let i = 0, price = oldPrice; i < path.length; price = path[i + 1], i += 2) {
+                    const index = path[i];
+                    steps.push({
+                        from: readAt(index - 1),
+                        through: readAt(index),
+                        oldPrice: price,
+                        newPrice: path[i + 1],
+                    });
+                }
+                return { hrid, level, steps };
+            }),
         }));
 }
 
@@ -648,6 +694,9 @@ function moverOf([hrid, level, change, oldPrice, newPrice, units, ask, bid, rest
         oddAsk: restsOnAsk === 1 && bid > 0 && ask >= bid * ODD_ASK_RATIO,
     };
 }
+
+/** @returns {string} The first day whose prices are read for a window that starts at `from` */
+const lookbackDay = (from) => localDayId(from - LOOKBACK_DAYS * DAY_MS);
 
 const goneOf = ([hrid, level, amount, oldPrice, newPrice]) => ({
     hrid,
@@ -736,9 +785,9 @@ function withoutOverlaps(records) {
 /**
  * What prices did over a window of local days, from its day records. See {@link repricedInWindow}.
  * @param {Array<Object>} records - Day records, any order; ones from before the window are read for overlaps only, ones
- *   from after it for `moves` only
+ *   from after it for `prices` only
  * @param {{from: number, to: number, series?: Array<Object>}} window - The window and the history's points
- * @returns {{days: Array<Object>, totals: Object, moves: Array<Object>}}
+ * @returns {{days: Array<Object>, totals: Object, prices: Array<Object>}}
  */
 export function summarizeRepriced(records, { from, to, series = [] }) {
     const byDay = withoutOverlaps(records);
@@ -800,7 +849,7 @@ export function summarizeRepriced(records, { from, to, series = [] }) {
                 .map((day) => day.day),
             split: measured && counted.length > 0 ? splitBetween(counted, open, close, series) : null,
         },
-        moves: windowDays.length > 0 ? movesSince(byDay, windowDays[0]) : [],
+        prices: pricesSince(byDay, lookbackDay(from)),
     };
 }
 
@@ -820,17 +869,17 @@ export function summarizeRepriced(records, { from, to, series = [] }) {
  * @param {Array<Object>} [params.series] - The history's points, markers and all, for the splits
  * @param {number} [params.now] - The clock
  * @returns {Promise<{state: 'ok'|'unreadable'|'stale', characterId: string|null, days: Array<Object>,
- *   totals: Object|null, moves: Array<Object>}>} `stale` when the character changed while reading. A day is `{day, state, from, through,
+ *   totals: Object|null, prices: Array<Object>}>} `stale` when the character changed while reading. A day is `{day, state, from, through,
  *   coversDays, repriced, up, down, moved, own, ownWhy, apart, movers, priceAppearedOrVanished, split}`, its `state`
  *   'recorded', 'missing' (readings, and no record), 'in-a-later-day' or 'no-reading', the last three with nothing else.
  *   `coversDays` above 1 is a stretch the game was closed for. The totals' `movers` come from the days' own lists, so
  *   an item too small for a day's list is in the sums only, and a mover whose two prices would contradict its change has
- *   none. `moves` is every record from the window's first day until now, see {@link movesSince}: the panel values what
- *   was traded in the window at today's price, so it needs to know what prices did after the window as well
+ *   none. `prices` is every record from a few days before the window until now, see {@link pricesSince}: the panel values
+ *   what was traded in the window at today's price, and takes what it was worth at the time from these
  */
 export async function repricedInWindow({ from, to, series = [], now = Date.now() }) {
     const characterId = dataManager.getCurrentCharacterId() || null;
-    const nothing = (state) => ({ state, characterId, days: [], totals: null, moves: [] });
+    const nothing = (state) => ({ state, characterId, days: [], totals: null, prices: [] });
     if (!characterId) return nothing('unreadable');
     try {
         const readDays = async (days) => {
@@ -840,11 +889,11 @@ export async function repricedInWindow({ from, to, series = [], now = Date.now()
             );
             return read && [...read.values()].map((probe) => probe.value).filter((r) => r?.cid === characterId);
         };
-        const sinceStart = await readDays(daysBetween(from, Math.max(to, now)));
+        const start = dayStart(lookbackDay(from));
+        const sinceStart = await readDays(daysBetween(start, Math.max(to, now)));
         if (dataManager.getCurrentCharacterId() !== characterId) return nothing('stale');
         if (!sinceStart) return nothing('unreadable');
-        // One that begins before the window may overlap a record from before it
-        const start = dayStart(localDayId(from));
+        // One that begins before these may overlap a record from before it
         const since = Math.max(Math.min(...sinceStart.map((r) => r.from)), start - RETENTION_DAYS * DAY_MS);
         const earlier = since < start ? await readDays(daysBetween(since, start - 1)) : [];
         if (dataManager.getCurrentCharacterId() !== characterId) return nothing('stale');

@@ -158,8 +158,8 @@ describe('one stretch between two readings', () => {
             {
                 sum: 247_970,
                 top: [
-                    [BOOTS, 10, 248_000, 342_000, 590_000, 1, 590_000, 295_000, 1, 248_000],
-                    [BOOTS, 0, -30, 100, 90, 3, 90, null, 1, -10],
+                    [BOOTS, 10, 248_000, 342_000, 590_000, 1, 590_000, 295_000, 1, [0, 590_000]],
+                    [BOOTS, 0, -30, 100, 90, 3, 90, null, 1, [0, 90]],
                 ],
             },
         ],
@@ -171,7 +171,7 @@ describe('one stretch between two readings', () => {
                 worn: [bag(BOOTS, 1, 1100)],
                 listed: [selling(BOOTS, 4, 1100, { coins: 960 })],
             },
-            { sum: 684, top: [[BOOTS, 0, 684, 1000, 1100, 7, 1100, null, 1, 100]] },
+            { sum: 684, top: [[BOOTS, 0, 684, 1000, 1100, 7, 1100, null, 1, [0, 1100]]] },
         ],
         [
             'units bought in the same hour as the price moved: only those held at both',
@@ -305,7 +305,9 @@ describe('across readings', () => {
         for (const [i, price] of [100, 130, 90, 95].entries()) {
             await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
         }
-        expect(dayOf()).toMatchObject({ sum: -50, reads: 3, top: [[MILK, 0, -50, 100, 95, 10, 95, null, 1, -5]] });
+        const steps = [0, 130, 1, 90, 2, 95];
+        expect(dayOf()).toMatchObject({ sum: -50, reads: 3, times: [3600, 7200, 10_800] });
+        expect(dayOf().top).toEqual([[MILK, 0, -50, 100, 95, 10, 95, null, 1, steps]]);
     });
 
     test('an update of the script keeps offers as the market and the rest apart', async () => {
@@ -389,6 +391,28 @@ describe('across readings', () => {
         for (const key of kept) expect(world.store.has(key), key).toBe(true);
     });
 
+    test('the price after each reading is kept for the newest 31 days, and the day itself for longer', async () => {
+        const key = (d) => `${REPRICED_PREFIX}_me_${d}`;
+        const row = [MILK, 0, 300, 100, 130, 10, 130, null, 1];
+        const record = { v: 1, cid: 'me', sum: 300, times: [3600], top: [[...row, [0, 130]]] };
+        for (const d of ['2026-11-20', '2026-12-10', '2026-12-28']) world.store.set(key(d), { ...record, d });
+        await read(NOON, valued({ bagged: [bag(MILK, 10, 100)] }));
+        await read(NOON + HOUR, valued({ bagged: [bag(MILK, 10, 110)] }));
+        const { times: _times, ...short } = record;
+        expect(world.store.get(key('2026-11-20'))).toEqual({ ...short, d: '2026-11-20', top: [row] });
+        expect(world.store.get(key('2026-12-10'))).toEqual({ ...record, d: '2026-12-10' });
+    });
+
+    test('a day another build added readings to keeps no prices after each reading', async () => {
+        for (const [i, price] of [100, 110, 120].entries()) {
+            await read(NOON + i * HOUR, valued({ bagged: [bag(MILK, 10, price)] }));
+            const state = world.store.get(`${REPRICED_STATE_PREFIX}_me`);
+            if (i === 1) state.day.times = [1800];
+        }
+        expect(dayOf()).toMatchObject({ sum: 200, reads: 2 });
+        expect(dayOf()).not.toHaveProperty('times');
+    });
+
     test('a restored backup does not count again the days it was made before', async () => {
         const at = (price) => valued({ bagged: [bag(MILK, 10, price)] });
         const DAY = 24 * HOUR;
@@ -442,13 +466,12 @@ describe('across readings', () => {
                     })
                 ),
             });
-        await read(NOON, many(1));
-        await read(NOON + HOUR, many(2));
+        for (let i = 0; i <= 24; i += 1) await read(NOON + (i - 12.5) * HOUR, many(i));
         const bytes = (key) => JSON.stringify(world.store.get(key)).length;
         expect(dayOf().top).toHaveLength(40);
         expect(dayOf().moved).toBe(700);
-        expect(bytes(`${REPRICED_PREFIX}_me_2026-12-29`)).toBeLessThan(5_000);
-        expect(bytes(`${REPRICED_STATE_PREFIX}_me`)).toBeLessThan(150_000);
+        expect(bytes(`${REPRICED_PREFIX}_me_2026-12-29`)).toBeLessThan(20_000);
+        expect(bytes(`${REPRICED_STATE_PREFIX}_me`)).toBeLessThan(450_000);
     });
 });
 
@@ -610,7 +633,6 @@ describe('a split is called exact only when nothing went unseen', () => {
             200,
             1000,
             0,
-            false,
         ],
         [
             'held 100, jumped, then bought 10 at 150',
@@ -623,7 +645,6 @@ describe('a split is called exact only when nothing went unseen', () => {
             200,
             0,
             0,
-            true,
         ],
         [
             'bought and sold within the hour, then the rest jumped',
@@ -639,7 +660,6 @@ describe('a split is called exact only when nothing went unseen', () => {
             200,
             0,
             0,
-            false,
         ],
         [
             'fell, then bought 10 at 120',
@@ -652,9 +672,8 @@ describe('a split is called exact only when nothing went unseen', () => {
             100,
             0,
             0,
-            true,
         ],
-    ])('the gold attribution of the same change: %s', async (_name, readings, trades, today, overlap, rest, unsure) => {
+    ])('the gold attribution of the same change: %s', async (_name, readings, trades, today, overlap, rest) => {
         const series = [];
         for (const [hours, units, price, earnedCoins] of readings) {
             const data = valued({ bagged: units > 0 ? [bag(BOOTS, units, price)] : [], earnedCoins });
@@ -679,7 +698,7 @@ describe('a split is called exact only when nothing went unseen', () => {
             return attributeGoldSources({ ...window, price: () => today, tradeFills, repriced });
         };
         const { totals, days } = await attribute(28, 29);
-        expect(totals.parts).toMatchObject({ overlap, notExplained: rest, unsure, exact: true });
+        expect(totals.parts).toMatchObject({ overlap, notExplained: rest, unsure: 0, exact: true });
         // Looked at alone, each day says what its line in the longer window says, and they add up to it
         for (const [i, day] of [28, 29].entries()) {
             expect((await attribute(day, day)).days[0].parts).toEqual(days[i].parts);
@@ -750,7 +769,7 @@ describe('a window of days', () => {
         expect(totals.split).toMatchObject({ net: 400, rest: 110, exact: false });
     });
 
-    // Readings are [units, price, pricing side], the first on the 28th
+    // Readings are [units, price, pricing side], the first on the 28th; `steps` is every price it went through
     test.each([
         [
             'most sold before a fall',
@@ -762,7 +781,7 @@ describe('a window of days', () => {
             ],
             850,
             null,
-            -50,
+            [100, 200, 50],
         ],
         [
             'a switch of the pricing side between two rises',
@@ -774,7 +793,7 @@ describe('a window of days', () => {
             ],
             150,
             null,
-            15,
+            [100, 110, 50, 55],
         ],
         [
             'two rises',
@@ -785,22 +804,23 @@ describe('a window of days', () => {
             ],
             90,
             [100, 130],
-            30,
+            [100, 110, 130],
         ],
         [
-            'a rise recorded by a build without the move per unit',
+            'two rises, in a record that kept the day’s prices only',
             [
                 [3, 100],
                 [3, 110],
+                [3, 130],
             ],
-            30,
-            [100, 110],
-            10,
+            90,
+            [100, 130],
+            [100, 130],
             true,
         ],
     ])(
         'a mover has no two prices where they contradict it: %s',
-        async (_name, readings, change, prices, perUnit, old) => {
+        async (_name, readings, change, shown, path, short) => {
             for (const [i, [units, price, side = 'ask']] of readings.entries()) {
                 const offer = { ask: side === 'ask' ? price : 110, bid: side === 'bid' ? price : 50 };
                 const settings = { networth_pricingMode: side };
@@ -809,11 +829,15 @@ describe('a window of days', () => {
                     valued({ bagged: [bag(BOOTS, units, price, { offer })], settings })
                 );
             }
-            if (old) for (const row of dayOf().top) row.pop();
-            const { days, totals, moves } = await window([]);
-            const [oldPrice, newPrice] = prices || [null, null];
+            // As a build of one day wrote it
+            if (short) dayOf().top[0][9] = 30;
+            const { days, totals, prices } = await window([]);
+            const [oldPrice, newPrice] = shown || [null, null];
             for (const { movers } of [days[4], totals]) expect(movers).toMatchObject([{ change, oldPrice, newPrice }]);
-            expect(moves.at(-1).items).toMatchObject([{ hrid: BOOTS, change, perUnit }]);
+            const { steps } = prices.at(-1).items[0];
+            expect([steps[0].oldPrice, ...steps.map((step) => step.newPrice)]).toEqual(path);
+            expect(steps[0].from).toBe(at(12, 28));
+            expect(steps.at(-1).through).toBe(at(12, 29, 7 + readings.length));
         }
     );
 
@@ -822,5 +846,82 @@ describe('a window of days', () => {
         const reading = window([]);
         world.characterId = 'alt';
         expect(await reading).toMatchObject({ state: 'stale', days: [], totals: null });
+    });
+});
+
+/** Seeded, so that a failure comes back */
+const randomOf = (seed) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+describe('weeks of trading at random', () => {
+    /** Prices jump, items are bought and sold near the price of the moment; what the trades earned is known exactly */
+    const tradedWeek = async (seed) => {
+        world.store.clear();
+        const random = randomOf(seed);
+        const spread = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+        const start = new Date(2026, 11, 7).getTime();
+        const window = { from: start + 24 * HOUR, to: start + 8 * 24 * HOUR - 1 };
+        const items = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, i) => ({
+            hrid: `/items/thing_${i}`,
+            level: i === 1 ? 10 : 0,
+            price: Math.round(1000 * Math.exp(3 * random())),
+            units: Math.floor(random() * 50),
+        }));
+        let earnedCoins = 1e6;
+        let earned = 0;
+        const tradeFills = [];
+        const series = [];
+        for (let hour = 0; hour <= 8 * 24; hour += 1) {
+            const t = start + hour * HOUR - (hour === 8 * 24 ? 1000 : 0);
+            const held = items.filter(({ units }) => units > 0);
+            const bagged = held.map(({ hrid, units, price, level }) => bag(hrid, units, price, { level }));
+            const data = valued({ bagged, earnedCoins });
+            await read(t, data);
+            series.push({ t, total: data.totalNetworth });
+            for (const item of hour < 8 * 24 ? items : []) {
+                for (const part of [0.2, 0.5, 0.8]) {
+                    const kind = random();
+                    if (kind < 0.02) item.price = Math.max(1, Math.round(item.price * Math.exp(0.2 * spread())));
+                    if (kind < 0.02 || kind > 0.06) continue;
+                    const side = kind < 0.04 ? 'buy' : 'sell';
+                    const wanted = 1 + Math.floor(random() * 20);
+                    const quantity = side === 'buy' ? wanted : Math.min(wanted, item.units);
+                    if (quantity === 0) continue;
+                    const price = Math.max(1, Math.round(item.price * (0.95 + 0.1 * random())));
+                    const coins = Math.round(price * quantity * (side === 'buy' ? 1 : 0.96));
+                    const sign = side === 'buy' ? 1 : -1;
+                    item.units += sign * quantity;
+                    earnedCoins -= sign * coins;
+                    const at = t + part * HOUR;
+                    if (at >= window.from) earned += sign * (item.price * quantity - coins);
+                    const { hrid: itemHrid, level: enhancementLevel } = item;
+                    tradeFills.push({ t: at, side, itemHrid, enhancementLevel, quantity, price, coins });
+                }
+            }
+        }
+        const price = (hrid, level = 0) => items.find((i) => i.hrid === hrid && i.level === level)?.price ?? null;
+        const repriced = await repricedInWindow({ ...window, series, now: window.to });
+        return { earned, ...attributeGoldSources({ ...window, series, price, tradeFills, repriced }) };
+    };
+
+    test('the days add up, and what is earned comes far closer than without the correction', async () => {
+        let error = 0;
+        let uncorrected = 0;
+        for (let seed = 1; seed <= 40; seed += 1) {
+            const { earned, days, totals } = await tradedWeek(seed * 7919);
+            const { parts } = totals;
+            for (const key of ['net', 'earned', 'moved', 'overlap', 'notExplained']) {
+                const sum = days.reduce((total, day) => total + day.parts[key], 0);
+                expect(Math.abs(sum - parts[key]), `${key}, seed ${seed}`).toBeLessThan(1);
+            }
+            error += Math.abs(parts.earned - parts.overlap - earned);
+            uncorrected += Math.abs(parts.earned - earned);
+        }
+        expect(uncorrected).toBeGreaterThan(1e6);
+        expect(error).toBeLessThan(uncorrected / 5);
     });
 });

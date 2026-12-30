@@ -2241,14 +2241,15 @@ describe('the Alchemy row by action', () => {
     });
 });
 
-describe('what a later price change of bought items puts into the marketplace row', () => {
+describe('what a later price change puts into the marketplace row', () => {
     const BOOTS = '/items/boots';
     const HOUR = 3600_000;
     const DAY = 24 * HOUR;
     /** Boots +10 stand at 590 now */
     const value = (hrid, level) => (hrid === BOOTS && level === 10 ? 590 : 50);
-    const buy = (price, quantity = 1, over = {}) => ({
-        t: D20,
+    /** A trade `hours` after noon on the first day */
+    const buy = (price, quantity = 1, hours = 0, over = {}) => ({
+        t: D20 + hours * HOUR,
         side: 'buy',
         itemHrid: BOOTS,
         enhancementLevel: 10,
@@ -2257,56 +2258,99 @@ describe('what a later price change of bought items puts into the marketplace ro
         coins: price * quantity,
         ...over,
     });
-    const sell = (price, quantity, t) => ({ ...buy(price, quantity), side: 'sell', t });
-    /** The record of the day `after` days on, from its first hour: `units` went from one price to another */
-    const move = (after, units, [oldPrice, newPrice], over = {}) => {
-        const from = dayStart(localDayId(D20)) + after * DAY;
-        const perUnit = newPrice - oldPrice;
-        return {
-            from,
-            through: from + 23 * HOUR,
-            items: [{ hrid: BOOTS, level: 10, oldPrice, perUnit, change: perUnit * units, ...over }],
-        };
-    };
-    const jump = (after, units = 1, over = {}) => move(after, units, [342, 590], over);
+    const sell = (price, quantity, hours) => buy(price, quantity, hours, { side: 'sell' });
+    /** Six days of records; each move of Boots +10 is `[hour of the reading after it, old price, new price]` */
+    const records = (moves, over = {}) =>
+        [-3, -2, -1, 0, 1, 2].map((day) => {
+            const from = dayStart(localDayId(D20)) + day * DAY;
+            const steps = moves
+                .map(([hour, oldPrice, newPrice]) => {
+                    const through = D20 + hour * HOUR;
+                    return { from: through - HOUR, through, oldPrice, newPrice };
+                })
+                .filter((step) => step.through > from && step.through <= from + DAY);
+            const items = steps.length > 0 ? [{ hrid: BOOTS, level: 10, steps }] : [];
+            return { from, through: from + DAY, whole: true, items, ...over };
+        });
+    const jump = [24, 342, 590];
 
-    // Coins by days after the buy, and which of those days are marked
+    // Coins by days after the first one, and how far off they and the recorded moves can be
     test.each([
-        ['bought, and the price jumped the day after', [buy(342)], [jump(1)], { 0: 248 }, []],
-        ['on the day of the jump: not corrected, but marked', [buy(342)], [jump(0)], { 0: 0 }, [0]],
-        ['after the jump', [buy(590)], [jump(-1)], { 0: 0 }, []],
-        ['another level of it', [buy(342, 1, { enhancementLevel: 9 })], [jump(1)], {}, []],
-        ['nothing recorded', [buy(342)], undefined, {}, []],
-        ['old stock sold is left alone', [sell(590, 1, D20)], [jump(1)], {}, []],
-        ['three bought for more than they were worth', [buy(700, 3)], [jump(1, 5)], { 0: 744 }, []],
-        ['three bought, one still held at the move', [buy(342, 3)], [jump(1, 1)], { 0: 248 }, []],
+        ['bought, and the price jumped the day after', [buy(342)], records([jump]), { 0: 248 }],
+        ['bought three hours before a jump on the same day', [buy(342)], records([[3, 342, 590]]), { 0: 248 }],
+        ['bought after the jump', [buy(590)], records([[-1, 342, 590]]), { 0: 0 }],
+        ['bought in the hour of the jump', [buy(342, 3)], records([[0.5, 342, 590]]), { 0: 0 }, 744],
         [
-            'sold before the jump: the sale’s day gives it back',
-            [buy(342), sell(342, 1, D20 + DAY)],
-            [jump(2)],
-            { 0: 248, 1: -248 },
-            [],
-        ],
-        ['sold after the jump', [buy(342), sell(590, 1, D20 + 2 * DAY)], [jump(1)], { 0: 248, 2: 0 }, []],
-        ['sold on the day of the jump: marked', [buy(342), sell(590, 1, D20 + DAY)], [jump(1)], { 0: 0, 1: 0 }, [0, 1]],
-        [
-            'sold again within the hour on such a day: in no move',
-            [buy(342), sell(400, 1, D20 + HOUR / 2)],
-            [jump(0)],
+            'bought and sold in the hour of the jump',
+            [buy(342), sell(590, 1, 0.2)],
+            records([[0.5, 342, 590]]),
             { 0: 0 },
-            [],
+            248,
         ],
-        ['two of three sold before it', [buy(342, 3), sell(342, 2, D20 + DAY)], [jump(2)], { 0: 744, 1: -496 }, []],
-        ['a rise that was gone again, the fall not recorded', [buy(590)], [move(1, 1, [590, 800])], { 0: 0 }, []],
-        ['a fall over two days', [buy(900)], [move(1, 1, [850, 700]), move(2, 1, [700, 590])], { 0: -260 }, []],
-        ['how far one unit moved is not known', [buy(342)], [jump(1, 1, { perUnit: null })], { 0: 0 }, [0]],
-    ])('%s', (_name, fills, moves, coins, marked) => {
-        const byDay = tradeCorrections(fills, moves, value);
+        ['another level of it', [buy(50, 1, 0, { enhancementLevel: 9 })], records([jump]), { 0: 0 }],
+        ['no records', [buy(342)], undefined, {}],
+        ['old stock sold before the jump', [sell(342, 5, 0)], records([jump]), { 0: -1240 }],
+        [
+            'old stock sold out, and bought again at another price',
+            [sell(342, 2, 0), buy(500, 2, 30)],
+            records([
+                [-20, 300, 342],
+                [40, 500, 590],
+            ]),
+            { 0: -496, 1: 180 },
+        ],
+        [
+            'three bought, two sold before the jump',
+            [buy(342, 3), sell(342, 2, 20)],
+            records([jump]),
+            { 0: 744, 1: -496 },
+        ],
+        [
+            'bought and sold again with no move in between',
+            [buy(100, 2), sell(130, 2, 3)],
+            records([
+                [-20, 80, 90],
+                [40, 500, 590],
+            ]),
+            { 0: 0 },
+        ],
+        [
+            'two rises and a fall',
+            [buy(400, 2)],
+            records([
+                [5, 400, 700],
+                [30, 700, 800],
+                [40, 800, 590],
+            ]),
+            { 0: 380 },
+        ],
+        [
+            'a day in between that did not list it',
+            [sell(100, 2, 0)],
+            records(
+                [
+                    [-40, 80, 100],
+                    [40, 500, 590],
+                ],
+                { whole: false }
+            ),
+            { 0: -980 },
+            800,
+            0,
+        ],
+    ])('%s', (_name, fills, prices, coins, unsure = 0, unsureMoves = unsure) => {
+        const byDay = tradeCorrections(fills, prices, value, D20);
         const dayOf = (after) => localDayId(D20 + Number(after) * DAY);
         expect(Object.fromEntries([...byDay].map(([day, entry]) => [day, entry.coins]))).toEqual(
             Object.fromEntries(Object.entries(coins).map(([after, amount]) => [dayOf(after), amount]))
         );
-        expect([...byDay].filter(([, entry]) => entry.unsure).map(([day]) => day)).toEqual(marked.map(dayOf));
+        const total = (key) => [...byDay.values()].reduce((sum, entry) => sum + entry[key], 0);
+        expect([total('unsure'), total('unsureMoves'), total('unseen')]).toEqual([unsure, unsureMoves, 0]);
+    });
+
+    test('a trade that no list and no earlier price says anything of is counted as not followed', () => {
+        const byDay = tradeCorrections([buy(500, 2)], records([], { whole: false }), value, D20);
+        expect(byDay.get(localDayId(D20))).toMatchObject({ coins: 0, unsure: 0, unseen: 1000, traded: 1000 });
     });
 
     test('the parts add up to the change, and a record of another change is not used', () => {
@@ -2316,12 +2360,12 @@ describe('what a later price change of bought items puts into the marketplace ro
         ];
         const record = (net) => ({
             days: [{ day: localDayId(D20), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
-            moves: [jump(1)],
+            prices: records([jump]),
             totals: {
                 repriced: 248,
                 own: 5,
                 apart: 2,
-                movers: jump(1).items,
+                movers: [{ hrid: BOOTS, level: 10, change: 248, oldPrice: 342, newPrice: 590 }],
                 ownWhy: ['version'],
                 missingDays: [],
                 split: { net, exact: true },

@@ -361,7 +361,10 @@ describe('the parts at the top', () => {
         ['no day recorded', attribution(), 'not recorded for these days'],
         ['some days recorded', recorded({ unrecordedDays: ['2026-08-19'] }), 'Prices moved: ~ +172.00M'],
         ['a part of a day not seen', recorded({}, { exact: false }), 'Prices moved: ~ +172.00M'],
-        ['a buy on the day of the move', recorded({}, {}, { unsure: true }), 'Earned: ~ +113.00M'],
+        ['6% of Earned not sure', recorded({}, {}, { unsure: 6_800_000 }), 'Earned: ~ +113.00M'],
+        ['5% of it is no mark', recorded({}, {}, { unsure: 5_600_000 }), 'Earned: +113.00M'],
+        ['most trades not followed', recorded({}, {}, { unseen: true }), 'Earned: ~ +113.00M'],
+        ['6% of the moves not sure', recorded({}, {}, { unsureMoves: 10_400_000 }), 'Prices moved: ~ +172.00M'],
     ])('%s is said, and never shown as 0', (_name, window, said) => {
         const body = buildPanelBody(window);
         expect(formatAttributionAsText(window)).toContain(said);
