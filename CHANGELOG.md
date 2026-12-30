@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Dots on items your queue will use
+
+A new setting, off by default, puts a pink dot on the left of every inventory item your action queue will use: materials, the item being enhanced or alchemized, catalysts, protections and dungeon entry keys. Hover it to see how much the queue needs and how much you hold.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
