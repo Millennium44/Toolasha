@@ -790,9 +790,9 @@ describe('binomialTailLikelihood', () => {
         expect(binomialTailLikelihood(5, 10, NaN)).toBe(1);
     });
 
-    test('a room called certain and lost three times in ten is contradicted by both the verdict and the odds', () => {
-        const imp = { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 10, clears: 7 };
-        const [row] = accuracyRows({ a: { ...imp, ...judgedAt(10, 7, 1) } }, { interval: wilsonInterval });
+    test('a room called certain and lost six times in twenty is contradicted by both the verdict and the odds', () => {
+        const imp = { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 20, clears: 14 };
+        const [row] = accuracyRows({ a: { ...imp, ...judgedAt(20, 14, 1) } }, { interval: wilsonInterval });
         expect(row.verdict).toBe('sim too high');
         expect(row.likelihood).toBeLessThan(0.05);
         // No prediction is no claim to be surprised by
@@ -855,6 +855,87 @@ describe('a sim that won or lost every fight it ran is still a sample', () => {
         const row = only(room(40, 39, 1, { subjectHrid: '/skills/crafting', kind: 'skilling' }));
         expect(row.verdict).toBe('sim too high');
         expect(row.likelihood).toBe(0);
+    });
+});
+
+describe('what a reading of the record may call a miss', () => {
+    /** One room per [judged, won, expected clears] */
+    const record = (...parts) =>
+        Object.fromEntries(
+            parts.map(([judged, clears, expected, extra], i) => [
+                i,
+                {
+                    subjectHrid: '/monsters/imp',
+                    kind: 'combat',
+                    roomLevel: 90 + i,
+                    attempts: judged,
+                    clears,
+                    ...judgedAt(judged, clears, expected / judged),
+                    fullKitExpected: expected,
+                    ...extra,
+                },
+            ])
+        );
+    const rows = (totals) => accuracyRows(totals, { interval: wilsonInterval });
+    const roomOf = (totals) => rows(totals)[0].verdict;
+    const typeOf = (totals) => accuracyBySubject(rows(totals), wilsonInterval)[0].verdict;
+    const copyOf = (totals) => {
+        const list = rows(totals);
+        return accuracyReport({
+            rows: list,
+            summary: accuracySummary(list, wilsonInterval),
+            bySubject: accuracyBySubject(list, wilsonInterval),
+        });
+    };
+    const since = (now, mark) => totalsSince(record(now), record(mark));
+    const untold = 'None is judged: no prediction from the current sim model was on record when they were fought.';
+
+    test.each([
+        ['39 at 100% and one at 97.5%, three lost', () => roomOf(record([40, 37, 39.975])), 'consistent'],
+        ['the same for its room type', () => typeOf(record([40, 37, 39.975])), 'consistent'],
+        ['the same near 0%', () => typeOf(record([40, 3, 0.025])), 'consistent'],
+        [
+            '100% left a hair off by a mark',
+            () => roomOf(since([70, 67, 70], [30, 30, 30.00000000000001])),
+            'consistent',
+        ],
+        [
+            'sure rooms that lost nothing hide no miss',
+            () => typeOf(record([400, 400, 400], [100, 30, 50])),
+            'sim too high',
+        ],
+        [
+            'eight losses over fifty sure levels',
+            () => typeOf(record(...Array.from({ length: 50 }, (_, i) => [10, i < 8 ? 9 : 10, 10]))),
+            'consistent',
+        ],
+        [
+            '45 losses over fifty sure levels',
+            () => typeOf(record(...Array.from({ length: 50 }, (_, i) => [10, i < 45 ? 9 : 10, 10]))),
+            'sim too high',
+        ],
+        ['45 of 500 lost at 100%', () => roomOf(record([500, 455, 500])), 'sim too high'],
+        ['5 of 500 lost at 100%', () => roomOf(record([500, 495, 500])), 'consistent'],
+        ['19 judged fights call nothing', () => roomOf(record([19, 0, 19])), 'too few to call'],
+        ['20 do', () => roomOf(record([20, 0, 20])), 'sim too high'],
+        [
+            'a retired prediction was one',
+            () => copyOf(record([30, 20, 25, { cohortFingerprintVersion: 0 }])).includes(untold),
+            true,
+        ],
+        [
+            'so was one kept only as a last rate',
+            () => copyOf(record([30, 20, 25, { predicted: 0.8, fullKitJudged: 0 }])).includes(untold),
+            true,
+        ],
+        [
+            'two copies that judged different attempts',
+            () => roomOf(since([34, 20, 20, { attempts: 30 }], [26, 18, 18])),
+            'not judged',
+        ],
+        ['or expect less than the mark did', () => roomOf(since([60, 40, 10], [30, 20, 20])), 'not judged'],
+    ])('%s', (_what, read, expected) => {
+        expect(read()).toBe(expected);
     });
 });
 

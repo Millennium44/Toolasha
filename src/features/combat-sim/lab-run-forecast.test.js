@@ -134,7 +134,7 @@ vi.mock('./upgrade-advisor.js', () => ({
     },
 }));
 
-const { LabRunForecast, againstRuns, calibration, compareRefusal, compareVariants } =
+const { LabRunForecast, againstRuns, calibration, compareRefusal, compareVariants, fightMismatches } =
     await import('./lab-run-forecast.js');
 const { crateCost, fightProbe, readForecastInputs, skipLevelsUnder, skillProbe } = await import('./lab-run-inputs.js');
 
@@ -564,6 +564,17 @@ describe('fights that disagree with the table', () => {
         expect(text()).toContain('Test Bear: your recorded fights cleared 0%');
         expect(text()).not.toContain('Test Owl: your recorded');
     }, 60000);
+
+    it('count only when this version predicted them, or when nothing tells', async () => {
+        vi.stubGlobal('GM_info', { script: { version: '9.9.9' } });
+        const by = { '/monsters/test_bear': '9.9.9+patch+tal', '/monsters/test_owl': '9.9.8+patch+tal' };
+        const then = { judged: 10, clears: 0, expected: 5, variance: 2.5 };
+        const monsters = [...Object.keys(by), '/monsters/unnamed'];
+        game.observed = (hrid) => ({ attempts: 10, clears: 0, then, predictedBy: by[hrid] });
+        const missed = await fightMismatches({ monsters, nameOf: (hrid) => hrid });
+        vi.unstubAllGlobals();
+        expect(missed.map((miss) => miss.hrid)).toEqual(['/monsters/test_bear', '/monsters/unnamed']);
+    });
 
     it('are not judged on fewer', async () => {
         game.observed = (_hrid, level) => ({

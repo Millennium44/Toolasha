@@ -9,6 +9,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { labyrinthClearRate } from '../../utils/bundle-bridge.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { simBuild } from '../../utils/script-version.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import engine from '../combat/labyrinth-run-engine.js';
 import {
@@ -95,21 +96,27 @@ export function compareRefusal(inputs, check, depth) {
 
 /**
  * Monsters whose recorded results do not agree with what the sim gave them when they were fought, over the levels
- * it gave 20% to 80%. A sim that missed then is the one behind this forecast's table.
+ * it gave 20% to 80%. Judged at the odds of the time, so a change of gear is no miss.
+ *
+ * Only a miss of the sim behind this forecast's table is worth a warning. A level whose last prediction names another
+ * script version is left out; one that names none counts, since nothing tells.
  */
 export async function fightMismatches(inputs) {
     const clearRate = clearRateOf();
     if (!clearRate.observedOutcome) return [];
     await clearRate.loadOutcomes?.();
     const { minLevel, maxLevel } = tableRange();
+    const build = simBuild();
     const out = [];
     for (const hrid of inputs.monsters) {
         let attempts = 0;
         let clears = 0;
         let expected = 0;
         for (let level = minLevel; level <= maxLevel; level++) {
-            const then = clearRate.observedOutcome(hrid, level)?.then;
+            const record = clearRate.observedOutcome(hrid, level);
+            const then = record?.then;
             if (!(then?.judged > 0)) continue;
+            if (build && record.predictedBy && record.predictedBy !== build) continue;
             const chance = then.expected / then.judged;
             if (chance < 0.2 || chance > 0.8) continue;
             attempts += then.judged;

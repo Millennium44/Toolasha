@@ -807,6 +807,22 @@ describe('the sim accuracy list opens a room type at a time', () => {
         expect(text()).not.toContain('Maim');
     });
 
+    test('a room type and a level with under 20 judged fights say so on screen', async () => {
+        const thin = { judged: 7, verdict: 'too few to call' };
+        labyrinthRoomLogs.simSource = {
+            accuracy: async () => ({
+                ...snapshot,
+                rows: [row(200, { cohort: { judged: 7, clears: 1 }, likelihood: 0.001, verdict: 'too few to call' })],
+                bySubject: [{ ...snapshot.bySubject[0], ...thin }],
+            }),
+        };
+        labyrinthRoomLogs.expandedSubjects = new Set(['/skills/milking']);
+        await labyrinthRoomLogs.renderAccuracy();
+        expect(text().match(/too few to call \(7 of 20\)/g)).toHaveLength(2);
+        // Nor is a chance of the record named, which would call it all the same
+        expect(text()).not.toContain('p=');
+    });
+
     test('one room type opening does not open the others', async () => {
         labyrinthRoomLogs.simSource = {
             accuracy: async () => ({
@@ -885,7 +901,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
 
     test('with nothing judged the headline says so and claims nothing', async () => {
         await setup(snapshot({ judged: 0, judgedClears: 0, unjudged: 21, expected: null, sd: null, sigma: null }));
-        expect(text()).toContain('None of them had a predicted chance');
+        expect(text()).toContain('None are judged: no chance from the current sim');
         expect(text()).not.toContain('expected 5.1 clears');
     });
 

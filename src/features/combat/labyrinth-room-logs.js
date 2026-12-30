@@ -3806,6 +3806,7 @@ class LabyrinthRoomLogs {
         line.appendChild(numbers);
         const color = VERDICT_COLORS[group.verdict];
         if (color) line.appendChild(this.makeChip(group.verdict, 'rgba(255,255,255,0.08)', color));
+        else if (group.verdict === 'too few to call') line.appendChild(this.tooFewNote(group.judged));
         card.appendChild(line);
         for (const band of group.bands || []) card.appendChild(this.renderBandLine(band, pct));
 
@@ -3821,6 +3822,18 @@ class LabyrinthRoomLogs {
             (open ? '' : ' — click to open');
         card.appendChild(spread);
         return card;
+    }
+
+    /**
+     * The word beside a reading that has no verdict yet.
+     * @param {number} judged - How many judged fights it has
+     * @returns {HTMLElement}
+     */
+    tooFewNote(judged) {
+        const note = document.createElement('span');
+        note.style.color = 'rgba(221,232,255,0.55)';
+        note.textContent = `too few to call (${judged} of ${MIN_CALIBRATION_FIGHTS})`;
+        return note;
     }
 
     /**
@@ -4055,7 +4068,7 @@ class LabyrinthRoomLogs {
         const body = document.createElement('div');
         body.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.92);';
         if (expected === null) {
-            body.textContent = 'None of them had a predicted chance when they were fought, so none are judged.';
+            body.textContent = 'None are judged: no chance from the current sim was on record when they were fought.';
         } else {
             const off = judgedClears - expected;
             const direction = off >= 0 ? 'above' : 'below';
@@ -4408,7 +4421,9 @@ class LabyrinthRoomLogs {
         if (color) {
             line.appendChild(this.makeChip(row.verdict, 'rgba(255,255,255,0.08)', color));
         }
-        if (row.likelihood !== null && row.likelihood < 0.05) {
+        const tooFew = row.verdict === 'too few to call';
+        if (tooFew) line.appendChild(this.tooFewNote(row.cohort.judged));
+        if (!tooFew && row.likelihood !== null && row.likelihood < 0.05) {
             const odds = document.createElement('span');
             odds.style.cssText = 'color:#ffba92; font-weight:700;';
             odds.textContent = `p=${(row.likelihood * 100).toFixed(row.likelihood < 0.001 ? 3 : 2)}%`;
@@ -4552,7 +4567,7 @@ class LabyrinthRoomLogs {
             : [];
 
         if (row.predicted === null) {
-            lines.push('None had a predicted chance when they were fought, so there is nothing to judge them by.');
+            lines.push('None are judged: no chance from the current sim was on record when they were fought.');
             lines.push('Calculate the tile before entering and the next attempts are judged.');
             return [...lines, ...today, ...this.throughputTooltip(row, pct)];
         }
@@ -4563,11 +4578,15 @@ class LabyrinthRoomLogs {
                 `were fought, and ${clears} of ${judged} cleared — ${pct(row.observed, 1)}`
         );
         if (row.attempts > judged) {
-            lines.push(`The other ${row.attempts - judged} had no predicted chance at the time and are not judged`);
+            lines.push(
+                `The other ${row.attempts - judged} are not judged: no chance from the current sim was on record then`
+            );
         }
         lines.push(...today);
         lines.push(`A record this size puts the true rate between ${pct(row.low, 1)} and ${pct(row.high, 1)}`);
-        if (row.verdict === 'consistent') {
+        if (row.verdict === 'too few to call') {
+            lines.push(`Too few to call: a verdict needs ${MIN_CALIBRATION_FIGHTS} judged fights.`);
+        } else if (row.verdict === 'consistent') {
             lines.push('That sits inside the range these fights support, so the record does not contradict it.');
         } else {
             lines.push(`That sits outside the range these fights support: ${row.verdict}.`);

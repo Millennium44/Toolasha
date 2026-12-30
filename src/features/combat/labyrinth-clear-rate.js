@@ -57,7 +57,7 @@ import {
 } from './labyrinth-live-combat.js';
 import { isFreshLabyrinthFight } from './labyrinth-fight-log.js';
 
-import { compareToPrediction } from './labyrinth-outcome-log.js';
+import { judgeRoom } from './labyrinth-outcome-log.js';
 import {
     ROOM_DURATION,
     BASE_SKILLING_TIME,
@@ -9058,7 +9058,7 @@ class LabyrinthClearRate {
                 'Your fights here are judged by the clear chance the sim gave at the time, not by the one above.' +
                 (unjudged > 0 ? ` ${unjudged} had none then and are not judged.` : '');
             if (judged > 0) {
-                const check = compareToPrediction(clears, judged, expected / judged, wilsonInterval, {});
+                const check = judgeRoom(observed.then, wilsonInterval, true);
                 const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
                 const share = unjudged > 0 ? `, got ${clears}/${judged}` : '';
                 addRow('Predicted Then', `${pct(expected, judged)}${share}${note}`, told);
