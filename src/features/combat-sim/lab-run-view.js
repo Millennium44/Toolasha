@@ -164,7 +164,7 @@ export function forecastHtml({ inputs, chosen, crates, result, check, against, m
     for (const miss of mismatches) {
         parts.push(
             warn(
-                `${miss.name}: your recorded fights cleared ${pct(miss.observed)} of ${miss.attempts} tries where this forecast expects ${pct(miss.expected)}.`
+                `${miss.name}: your recorded fights cleared ${pct(miss.observed)} of ${miss.attempts} tries where the sim gave ${pct(miss.expected)} at the time.`
             )
         );
     }

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Missing Mats shops for the cheapest way to craft
+
+When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
+
 ### Enter in the buy form no longer counts as a purchase
 
 In the guild shrine and consumables walks, typing an amount and pressing Enter in the game's buy form marked the step as bought with nothing bought. Now only the game's own button does.
@@ -32,15 +36,35 @@ When some of an item is kept for queued actions or reservations, the Bulk Sell s
 
 ### Equipment Watch says when a craft also needs enhancing
 
-A craft route now says when the result still has to be enhanced. Crafting the lower-tier item as well is counted when that is cheaper, with its own Missing Mats button, which asks only for the enhancing still left. "Cheaper by hand" is left for when you already hold a +0 of it, or the craft may not be startable.
+A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
 
 ### "Last: Buy | Sell" always matches the open item
 
 The line with your own last prices could keep showing the item you looked at before. It now follows the item on screen, or goes away until that item's prices arrive.
 
-### Missing Mats shops for the cheapest way to craft
+### Lab accuracy judges old fights by the odds you had then
 
-When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
+Room Logs' Sim accuracy no longer holds old attempts against today's gear, and says how many had no odds at the time. Each skill and monster is also split by how likely the clear was, and the sim is only called wrong when chance is an unlikely reason.
+
+### Where the gold came from: earned, prices moved, not explained
+
+The panel now opens with your net worth change in three parts: what you earned, what price changes did, and what is not explained. Price moves are recorded from this version on, and the panel says since when.
+
+### Where the gold came from: biggest price moves
+
+The five items whose price moved your net worth most are listed, with a note when the price is one a seller asks and no buyer is near. Tap one for its old and new price, where those explain the move.
+
+### Where the gold came from: labyrinth row
+
+Labyrinth runs have their own row: what they brought, less the supplies they used. Runs without recorded rewards are left out and counted under the row.
+
+### Where the gold came from: alchemy by type
+
+The Alchemy row shows transmute, decompose and coinify separately, and now counts the essence and crates that drop on the side.
+
+### Where the gold came from: clearer totals and chests
+
+Coins are no longer counted twice in the change by asset, and a row that ran against the change no longer shows a share of it. Chest luck shows what came out and what the boxes and keys were worth.
 
 <!-- shipped in 3.110.0 -->
 

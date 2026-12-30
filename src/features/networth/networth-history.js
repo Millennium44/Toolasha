@@ -12,6 +12,7 @@ import { createChunkedHistory, registerCharacterScopedPrefix, timeChunkId } from
 import { onSyncPullApplied, registerSyncMerge, registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import { initExclusions } from './networth-exclusions.js';
 import networthMovers, { buildRows, exclusionsOf, MOVERS_PREFIX } from './networth-movers.js';
+import { recordRepriced } from './networth-repriced.js';
 import {
     diffSignatures,
     buildMarker,
@@ -361,6 +362,47 @@ class NetworthHistory {
         this._containerSkips = 0;
         /** The `_generation` whose skipped reading is being waited for, or null */
         this._waitingGeneration = null;
+        /** The character whose stored history is in memory, or null while none is */
+        this._readyFor = null;
+        /** Whether a reading was taken since it was loaded */
+        this._hasReading = false;
+        /** One-shot callbacks, see {@link onceUpdated} */
+        this._updateWaiters = new Set();
+    }
+
+    /** @returns {boolean} Whether the current character's history is loaded, so that an empty one is really empty */
+    isReady() {
+        return this._readyFor !== null && this._readyFor === dataManager.getCurrentCharacterId();
+    }
+
+    /** @returns {boolean} Whether the first reading since the load is taken; it can wait for the chest values */
+    hasReading() {
+        return this._hasReading;
+    }
+
+    /**
+     * Call back once, at the next of two moments: the stored history is in memory, or the first reading after that
+     * is taken. Ask {@link isReady} and {@link hasReading} which it was.
+     * @param {Function} callback - Called without arguments
+     * @returns {Function} Stops waiting
+     */
+    onceUpdated(callback) {
+        const waiter = { callback };
+        this._updateWaiters.add(waiter);
+        return () => this._updateWaiters.delete(waiter);
+    }
+
+    /** @private */
+    _announceUpdate() {
+        const waiters = [...this._updateWaiters];
+        this._updateWaiters.clear();
+        for (const { callback } of waiters) {
+            try {
+                callback();
+            } catch (error) {
+                console.error('[NetworthHistory] A reader failed after an update:', error);
+            }
+        }
     }
 
     /**
@@ -390,7 +432,29 @@ class NetworthHistory {
         }
 
         const generation = this._generation;
+        let started = null;
+        try {
+            started = await this._start(generation);
+        } finally {
+            // Also after a load that failed: whoever waits for it would wait for good
+            if (this._generation === generation) {
+                this._readyFor = this.characterId;
+                this._announceUpdate();
+            }
+        }
+        if (!started) return;
+        if (!started.waits) await started.first;
+        else started.first.catch((error) => console.warn('[NetworthHistory] First reading failed:', error));
+    }
 
+    /**
+     * Load what is stored, start the hourly timer and ask for the first reading.
+     * @param {number} generation - The `_generation` it is for
+     * @returns {Promise<{first: Promise<void>, waits: boolean}|null>} The first reading, and whether it has to wait for
+     *   the chests; null when the character changed meanwhile
+     * @private
+     */
+    async _start(generation) {
         // Load existing history from storage, thinning anything past retention.
         // Done on load rather than only on write so a history that grew under an
         // older build is brought back inside budget without waiting an hour.
@@ -400,7 +464,7 @@ class NetworthHistory {
         // A switch landed while the read was in flight: these rows are the
         // departing character's, and `disable()` has already reset the fields
         // this would otherwise refill under whoever is current now
-        if (this._generation !== generation) return;
+        if (this._generation !== generation) return null;
         this.history = pruneHistory(loaded);
         if (this.history.length !== loaded.length) {
             seriesStore.save(this.characterId, this.history);
@@ -411,20 +475,20 @@ class NetworthHistory {
         // migrates the legacy key and trims an overgrown window), and those
         // writes happen after awaits that a character switch can land inside.
         const detailHistory = await this._loadDetailHistory(generation, this.characterId);
-        if (this._generation !== generation) return;
+        if (this._generation !== generation) return null;
         this.detailHistory = detailHistory;
 
         // The per-item maps behind the "what moved" view; a failure there costs that view and nothing else
         await networthMovers.load(this.characterId);
-        if (this._generation !== generation) return;
+        if (this._generation !== generation) return null;
 
         // The valuation settings as of the last reading, to find a change made while the page was closed
         this.markerState = await this._loadMarkerState(this.characterId);
-        if (this._generation !== generation) return;
+        if (this._generation !== generation) return null;
 
         // Once per character on this device: mark the jump the seal-scroll widening left in growth
         await this._repairSealWidening(generation, this.characterId);
-        if (this._generation !== generation) return;
+        if (this._generation !== generation) return null;
 
         // The hourly timer first, so a first reading stuck waiting on the chest calculator cannot delay it
         this._containerSkips = 0;
@@ -434,9 +498,7 @@ class NetworthHistory {
         // An immediate first snapshot. Not awaited while it has to wait for the chests: what starts after the
         // history must not hang on a calculator that may never answer
         const waits = this.networthFeature?.currentData?.containersPending === true;
-        const first = this.takeSnapshot();
-        if (!waits) await first;
-        else first.catch((error) => console.warn('[NetworthHistory] First reading failed:', error));
+        return { first: this.takeSnapshot(), waits };
     }
 
     /**
@@ -859,6 +921,16 @@ class NetworthHistory {
         // after the history point is on its way, and never throws
         networthMovers.record({ characterId: this.characterId, snapshot, data });
 
+        // How far prices alone moved the total since the reading before, folded into today. Its own records, local to
+        // this device; not awaited, and never throws
+        recordRepriced({ characterId: this.characterId, snapshot, data, history: this.history });
+
+        if (!this._hasReading) {
+            this._hasReading = true;
+            // One taken while loading is announced with the load
+            if (this._readyFor !== null) this._announceUpdate();
+        }
+
         // The seal scroll repair was waiting for the device's first reading under the widening: this one
         if (this._sealRepairWaiting) {
             const own = networthMovers.last;
@@ -1231,6 +1303,8 @@ class NetworthHistory {
         this._markerStateUnread = false;
         this._markerStateSkipped = false;
         this._sealRepairWaiting = false;
+        this._readyFor = null;
+        this._hasReading = false;
         this.characterId = null;
         this.networthFeature = null;
     }

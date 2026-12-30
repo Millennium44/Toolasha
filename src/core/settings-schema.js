@@ -3192,7 +3192,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'Adds a 💰 button beside Net Worth that splits your net worth change by activity (combat drops, ' +
+                    'Adds a 💰 button beside Net Worth that splits your net worth change by activity (combat, labyrinth, ' +
                     'gathering, production, alchemy, enhancing, marketplace, offline) and shows what is left unexplained. ' +
                     'Also records production and offline income per day.',
                 requires: 'networth',

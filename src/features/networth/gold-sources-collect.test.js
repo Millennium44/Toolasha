@@ -88,6 +88,8 @@ vi.mock('./networth-calculator.js', () => ({
         cost: itemHrid === '/items/culinary_cape' ? 300_000 : itemHrid === '/items/partial_cape' ? 120_000 : 0,
         partial: itemHrid === '/items/partial_cape',
     }),
+    TOKEN_INCLUDE_SETTINGS: { labyrinth: 'networth_includeLabyrinthTokens', task: 'networth_includeTaskTokens' },
+    tokenKind: (itemHrid) => ({ '/items/labyrinth_token': 'labyrinth', '/items/task_token': 'task' })[itemHrid] ?? null,
     networthCarriedValue: (itemHrid) => {
         if (itemHrid === '/items/broken_chest') throw new Error('unreadable');
         return itemHrid === '/items/partial_chest' ? { value: 7_000, partial: true } : null;
@@ -201,6 +203,42 @@ describe('the alchemy row', () => {
             },
         };
         expect(await value({ decomposeSessions: run })).toBe(15_000 + 600 - 300);
+    });
+
+    test('tells an input’s own outputs from what any alchemy action can drop', async () => {
+        game.details['/items/log'] = {
+            alchemyDetail: {
+                transmuteDropTable: [{ itemHrid: '/items/alchemy_essence' }],
+                decomposeItems: [{ itemHrid: '/items/woodcutting_essence', count: 1 }],
+            },
+        };
+        const { alchemyOutputsOf } = await collectGoldSourceInputs({ price: () => 0 });
+        expect(alchemyOutputsOf('/items/log', 'transmute')).toEqual(['/items/alchemy_essence']);
+        expect(alchemyOutputsOf('/items/log', 'decompose')).toEqual(['/items/woodcutting_essence']);
+        expect(alchemyOutputsOf('/items/unknown', 'decompose')).toBeNull();
+    });
+});
+
+describe('the labyrinth runs', () => {
+    test('come from this character’s own ledger, and a token its setting leaves out is told apart', async () => {
+        const { default: storage } = await import('../../core/storage.js');
+        const { default: config } = await import('../../core/config.js');
+        const runs = [{ key: '2026-08-28T01:00:00Z' }];
+        const get = vi
+            .spyOn(storage, 'get')
+            .mockImplementation(async (key, store, fallback) =>
+                key === 'labyrinthRunLedger_me' && store === 'labyrinth' ? runs : fallback
+            );
+        const setting = vi
+            .spyOn(config, 'getSetting')
+            .mockImplementation((key) => key !== 'networth_includeLabyrinthTokens');
+
+        const { labyrinthRuns, leftOut } = await collectGoldSourceInputs({ price: () => 0 });
+        expect(labyrinthRuns).toEqual(runs);
+        const out = ['/items/labyrinth_token', '/items/task_token', '/items/purdoras_box_combat'].filter(leftOut);
+        expect(out).toEqual(['/items/labyrinth_token']);
+        get.mockRestore();
+        setting.mockRestore();
     });
 });
 

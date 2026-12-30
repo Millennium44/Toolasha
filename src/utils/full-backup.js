@@ -97,12 +97,18 @@ export const DEVICE_LOCAL_KEY_PREFIXES = ['toolasha_local_', 'toolasha_sync_'];
  * "What the patch changed" compares with (`features/patch-changes/patch-changes.js`):
  * about 1 MB that every device makes for itself, and an old one put back would
  * report updates its characters have read.
+ *
+ * `networthHistory`'s `networthMoversRepricedState` is the last reading price changes are measured from
+ * (`features/networth/networth-repriced.js`). It says where this device has got to: put back beside newer day
+ * records, the next reading would count again every day they already hold. A device without one starts from its
+ * next reading.
  */
 export const EXCLUDED_STORE_KEY_PREFIXES = {
     guildHistory: ['trialTraceManifest', 'trialTraceChunk_'],
     combatExport: ['guild_trial_inputs_'],
     labyrinth: ['labyrinthTickCaptureAutosave_'],
     actionProgress: ['patchChanges'],
+    networthHistory: ['networthMoversRepricedState'],
     settings: [...DEVICE_LOCAL_KEY_PREFIXES],
 };
 

@@ -71,6 +71,32 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe('a reader that waits for the history', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    test.each([
+        ['loads', async () => [], true],
+        ['cannot be read', async () => Promise.reject(new Error('blocked')), false],
+    ])('hears once that it is there when it %s, and starts over for another character', async (_name, load, loads) => {
+        networthHistory.disable();
+        vi.spyOn(seriesStore, 'load').mockImplementation(load);
+        const heard = vi.fn(() => networthHistory.isReady());
+        networthHistory.onceUpdated(heard);
+        // One that stopped waiting hears nothing
+        networthHistory.onceUpdated(heard)();
+        expect(networthHistory.isReady()).toBe(false);
+
+        const started = networthHistory.initialize({ currentData: null });
+        await (loads ? started : expect(started).rejects.toThrow('blocked'));
+        expect(heard.mock.results).toEqual([{ type: 'return', value: true }]);
+        expect(networthHistory.hasReading()).toBe(false);
+
+        dataManagerMock.currentCharacterId = 'char-2';
+        expect(networthHistory.isReady()).toBe(false);
+        networthHistory.disable();
+    });
+});
+
 describe('recentSeries', () => {
     test('keeps only points inside the window, oldest first', () => {
         networthHistory.history = [point(72, 100), point(40, 200), point(10, 300), point(1, 400)];

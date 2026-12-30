@@ -33,6 +33,7 @@
 
 import config from '../../core/config.js';
 import { networthFormatter } from '../../utils/formatters.js';
+import { spriteIcon } from '../../utils/overlay-format.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
 import { styleGameButton } from '../../utils/game-look.js';
 import { registerCommand } from '../../utils/command-registry.js';
@@ -41,6 +42,7 @@ import {
     SOURCE_KEYS,
     SOURCE_META,
     PRICED_SOURCE_KINDS,
+    ALCHEMY_KIND_LABELS,
     CATEGORY_KEYS,
     dayEnd,
     windowStart,
@@ -48,6 +50,8 @@ import {
 } from './gold-sources.js';
 import dataManager from '../../core/data-manager.js';
 import { collectGoldSourceInputs } from './gold-sources-collect.js';
+import { repricedInWindow } from './networth-repriced.js';
+import networthHistory from './networth-history.js';
 import tradeLedgerStore from '../market/trade-ledger-store.js';
 import { buildNetworthCalendar, CALENDAR_WEEKS } from './networth-calendar.js';
 
@@ -64,6 +68,7 @@ export const WINDOWS = [
 /** One color per source, warm for income and cold for costs */
 const SOURCE_COLORS = {
     combat: '#ef4444',
+    labyrinth: '#0ea5e9',
     gathering: '#22c55e',
     production: '#3b82f6',
     tasks: '#f472b6',
@@ -79,22 +84,68 @@ const SOURCE_COLORS = {
     marketTax: '#64748b',
     residual: '#4b5563',
     settingChange: '#b45309',
+    repriced: '#6366f1',
+    own: '#92400e',
+    apart: '#7c3aed',
+    overlap: '#365314',
+};
+
+/** What the parts of a change that are no source are called in the table and on the bars */
+const PART_LABELS = {
+    settingChange: 'Setting change',
+    repriced: 'Prices moved',
+    own: 'Repriced by your own changes',
+    apart: 'Prices appeared or vanished',
+    overlap: 'Price changes after a trade',
+    residual: 'Not explained',
+};
+
+const PART_NOTES = {
+    repriced:
+        'What price changes alone did to net worth: the units you held at two hourly readings, times how far the price ' +
+        'moved in between. Houses, abilities and shrines are in it.',
+    own:
+        'A custom price, a net worth setting, a script update, or your own enhancing stats or Artisan bonus changed, and ' +
+        'with it what your things are valued at. Nobody earned it and the market did not move.',
+    apart: 'Items that had a price at only one of two readings, or an incomplete one. It is not a price change.',
+    overlap:
+        'The Marketplace row counts what you bought and sold at today’s price, so what the price did since the trade is in ' +
+        'it. This takes the recorded part of that out again: no trade earned or lost it.',
 };
 
 /**
- * An item's name from its hrid (a `+N` enhancement level kept), for the notes that name what had no price.
+ * The parts of a change that are no source, as signed amounts that go with the source rows.
+ * @param {Object|null} parts - `changeParts`
+ * @returns {Array<[string, number]>} Key and coins, without the ones at 0
+ */
+function extraParts(parts) {
+    if (!parts) return [];
+    return [
+        ['repriced', parts.moved ?? 0],
+        ['own', parts.own],
+        ['apart', parts.apart],
+        ['overlap', -parts.overlap],
+    ].filter(([, value]) => Math.round(value) !== 0);
+}
+
+/**
+ * An item's name in the game, or one made from its hrid while the game's list is not known (a `+N` enhancement level
+ * kept), for the notes that name what had no price.
  * @param {string} key - `/items/foo_bar` or `/items/foo_bar+3`
  * @returns {string} `Foo Bar` or `Foo Bar +3`
  */
 function itemLabel(key) {
     const [hrid, level] = String(key).split('+');
-    const name = (hrid.split('/').pop() || hrid).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    const name =
+        dataManager.getItemDetails?.(hrid)?.name ||
+        (hrid.split('/').pop() || hrid).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
     return level ? `${name} +${level}` : name;
 }
 
 /**
  * The mark a priced row carries when some item in it had no price and was counted at nothing: "≥" on an income row
- * (at least that much), "~" on a cost row (that cost is understated, so a net built on it is too good).
+ * (at least that much), "~" on a cost row (that cost is understated, so a net built on it is too good) and on a row
+ * that holds both.
  * @param {Object} attribution - From `attributeGoldSources`
  * @param {string} key - A source key
  * @returns {string} '≥', '~' or ''
@@ -105,9 +156,32 @@ export function sourceShortMark(attribution, key) {
     if (key === 'offline' && attribution?.partialOfflineSessions > 0) return '~ ';
     // Opened chests come off at what net worth carried them at, here a minimum: a cost that is understated
     if (key === 'chests' && attribution?.partlyPricedChests > 0) return '~ ';
-    const kind = PRICED_SOURCE_KINDS[key];
-    if (!kind || !(attribution?.unpricedSourceItems?.[key]?.length > 0)) return '';
-    return kind === 'income' ? '≥ ' : '~ ';
+    if (key === 'labyrinth' && labyrinthShort(attribution)) {
+        const { noSupplies = 0, partSupplies = 0 } = attribution.labyrinthBasis;
+        // Rewards nobody saw make it too low, supplies nobody recorded too high
+        return noSupplies + partSupplies > 0 || shortOfItems(attribution, key) ? '~ ' : '≥ ';
+    }
+    if (!shortOfItems(attribution, key)) return '';
+    return PRICED_SOURCE_KINDS[key] === 'income' ? '≥ ' : '~ ';
+}
+
+/**
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @param {string} key - A source key
+ * @returns {boolean} Whether the row counted an item at nothing, or at a value that is only a minimum
+ */
+function shortOfItems(attribution, key) {
+    if (!PRICED_SOURCE_KINDS[key]) return false;
+    return attribution?.unpricedSourceItems?.[key]?.length > 0 || attribution?.minimumSourceItems?.[key]?.length > 0;
+}
+
+/**
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {boolean} Whether a counted labyrinth run is short of rewards or of supplies
+ */
+function labyrinthShort(attribution) {
+    const { partRewards = 0, noSupplies = 0, partSupplies = 0 } = attribution?.labyrinthBasis || {};
+    return partRewards + noSupplies + partSupplies > 0;
 }
 
 /**
@@ -117,11 +191,43 @@ export function sourceShortMark(attribution, key) {
  * @returns {string} '~ ' or ''
  */
 export function netShortMark(attribution) {
-    return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0) ||
+    return Object.keys(PRICED_SOURCE_KINDS).some((key) => shortOfItems(attribution, key)) ||
         attribution?.partialOfflineSessions > 0 ||
-        attribution?.partlyPricedChests > 0
+        attribution?.partlyPricedChests > 0 ||
+        labyrinthShort(attribution)
         ? '~ '
         : '';
+}
+
+/** A figure that can be off by more than this part of itself carries "~" */
+const UNSURE_SHARE = 0.05;
+
+/** @returns {boolean} Whether `parts` cannot say well what prices did to the traded items after their trades */
+const isEarnedUnsure = (parts) =>
+    Boolean(parts) && (parts.unseen || parts.unsure > Math.abs(parts.earned) * UNSURE_SHARE);
+
+/**
+ * The mark on what the rows add up to and on what is left of the change: also "~" where too much was traded between two
+ * readings with different prices, or could not be followed.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @param {Object|null} parts - Of the window or of one of its days
+ * @returns {string} '~ ' or ''
+ */
+function earnedMark(attribution, parts) {
+    return isEarnedUnsure(parts) ? '~ ' : netShortMark(attribution);
+}
+
+/**
+ * The mark on what prices did: "~" where the record does not cover all of the change, or too many units were traded
+ * between two readings with different prices, which count as held at neither or at both.
+ * @param {Object|null} parts - Of the window or of one of its days
+ * @param {Array<string>} [unrecordedDays] - The days without a record
+ * @returns {string} '~ ' or ''
+ */
+function movedMark(parts, unrecordedDays = []) {
+    if (!Number.isFinite(parts?.moved)) return '';
+    const isOff = parts.unsureMoves > Math.abs(parts.moved) * UNSURE_SHARE;
+    return isOff || !parts.exact || unrecordedDays.length > 0 ? '~ ' : '';
 }
 
 /**
@@ -132,10 +238,25 @@ export function netShortMark(attribution) {
 export function unpricedSourceLines(attribution) {
     const lines = [];
     for (const key of SOURCE_KEYS) {
+        if (!PRICED_SOURCE_KINDS[key]) continue;
+        const minimum = attribution?.minimumSourceItems?.[key] || [];
+        if (minimum.length > 0) {
+            lines.push(
+                `${SOURCE_META[key].label}: ${plural(minimum.length, 'item')} counted at a value net worth holds only ` +
+                    `as a minimum (${minimum.map(itemLabel).join(', ')}), so this row is ` +
+                    (PRICED_SOURCE_KINDS[key] === 'income' ? 'at least that much' : 'only an estimate')
+            );
+        }
         const items = attribution?.unpricedSourceItems?.[key] || [];
-        if (!PRICED_SOURCE_KINDS[key] || items.length === 0) continue;
+        if (items.length === 0) continue;
         const names = items.map(itemLabel).join(', ');
         const label = SOURCE_META[key].label;
+        if (PRICED_SOURCE_KINDS[key] === 'both') {
+            lines.push(
+                `${label}: ${plural(items.length, 'item')} had no price and counted as nothing (${names}), so this row is only an estimate`
+            );
+            continue;
+        }
         lines.push(
             PRICED_SOURCE_KINDS[key] === 'income'
                 ? `${label}: ${plural(items.length, 'item')} had no price and counted as nothing (${names}), so this row is at least that much`
@@ -177,9 +298,319 @@ function unreadTradesLine(attribution) {
 }
 
 const RESIDUAL_NOTE =
-    'Everything the recordings cannot account for: market movement repricing what you already own, ' +
-    'activity older than a recorder’s window, and activity nothing records (quests, task rewards, ' +
-    'chests, gifts). It is shown as it falls out, never spread over the other rows.';
+    'Everything the recordings cannot account for (the residual): price moves on days they were not recorded, ' +
+    'activity older than a recorder’s window or from while it was not running, and activity nothing records ' +
+    '(gifts, guild contributions, trades with the game’s shops). It is shown as it falls out, never spread over ' +
+    'the other rows.';
+
+const UNSURE_NOTE =
+    '“~”: too much was traded within an hour in which its price moved, or its price moves were too small to be listed, ' +
+    'to say this to within 5%.';
+
+/** What each reason for a price change of our own is called on screen */
+const OWN_REASONS = {
+    settings: 'net worth settings',
+    version: 'a script update',
+    'custom prices': 'custom prices',
+    'enhancing stats': 'enhancing stats',
+    'Artisan bonus': 'Artisan bonus',
+};
+
+/** How many of the biggest price moves are listed */
+const TOP_MOVERS = 5;
+
+/** `+1.20M`, `-300.00K` */
+const signed = (value) => (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
+
+/**
+ * What a price move is of, by its hrid: an item, a house, an ability or a guild shrine.
+ * @param {{hrid: string, kind: string, level: number}} mover - From `totals.movers`
+ * @returns {string} Its name with the enhancement or room level
+ */
+function moverName({ hrid, kind, level }) {
+    const game = dataManager.getInitClientData?.();
+    const details = {
+        item: () => dataManager.getItemDetails?.(hrid),
+        house: () => game?.houseRoomDetailMap?.[hrid],
+        ability: () => game?.abilityDetailMap?.[hrid],
+    }[kind]?.();
+    const name = details?.name || itemLabel(hrid);
+    if (!(level > 0)) return name;
+    return kind === 'item' ? `${name} +${level}` : `${name} ${level}`;
+}
+
+/**
+ * What is known of the price behind a move: the best offers of its last reading. How many sellers there are is not.
+ * @param {Object} mover - From `totals.movers`
+ * @returns {string} A few words, or '' when there is nothing odd to say
+ */
+function moverHint({ restsOnAsk, oddAsk, bid }) {
+    if (!restsOnAsk) return '';
+    if (!(bid > 0)) return 'a seller’s price, no buyer';
+    return oddAsk ? `a seller’s price, no buyer near (best offer ${networthFormatter(Math.round(bid))})` : '';
+}
+
+/** The old and new price of a move, '' where the two do not explain it */
+const eachText = ({ oldPrice, newPrice }) =>
+    Number.isFinite(oldPrice) && Number.isFinite(newPrice)
+        ? `${networthFormatter(oldPrice)} → ${networthFormatter(newPrice)} each`
+        : '';
+
+/** How much of the change was earned, '' where a share says nothing */
+const shareText = (totals) => {
+    const share = shareOfChange(totals.parts.earned, totals);
+    return share === null ? '' : `Earned is ${Math.round(share)}% of the change.`;
+};
+
+/**
+ * The parts of the change that nobody earned and the market did not do, in one line; '' when there are none.
+ * @param {Object} totals - `attribution.totals`
+ * @returns {string}
+ */
+export function otherPartsText({ parts, ownWhy = [] }) {
+    const why = ownWhy.map((reason) => OWN_REASONS[reason] || reason).join(', ');
+    return [
+        ['a setting switched on or off', parts.settingChange],
+        [`changed by ${why || 'your settings'}`, parts.own],
+        ['prices that appeared or vanished', parts.apart],
+        ['price changes after a trade, which Earned counts too', -parts.overlap],
+    ]
+        .filter(([, value]) => Math.round(value) !== 0)
+        .map(([label, value]) => `${signed(value)} ${label}`)
+        .join(' · ');
+}
+
+/**
+ * Since when prices are recorded, where that is not from the start of the change: the day, or in a window of one day the
+ * time, since its day says nothing there.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {string} `since 12-30`, or ''
+ */
+function sinceText({ totals, days = [] }) {
+    if (!Number.isFinite(totals?.recordedSince)) return '';
+    const day = localDayId(totals.recordedSince);
+    if (days.length !== 1 || days[0].day !== day) return `since ${shortDay(day)}`;
+    const time = new Date(totals.recordedSince);
+    return `since ${[time.getHours(), time.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')}`;
+}
+
+/** What stands in place of the figure where no price moves were recorded */
+const unrecordedText = (totals) => (totals.pricesPending ? 'not recorded yet' : 'not recorded');
+
+/**
+ * What the three parts cannot say exactly, in plain words.
+ * @param {Object} attribution - From `attributeGoldSources`; its days name the recorded ones
+ * @returns {Array<string>} Sentences
+ */
+export function partsCaveats(attribution) {
+    const { totals, days = [] } = attribution;
+    const { parts, pricesPending } = totals;
+    if (pricesPending) return ['Price moves show here after an hour of them; until then they are in “Not explained”.'];
+    if (parts.moved === null) {
+        return ['Price moves were not recorded for these days, so they are in “Not explained”.'];
+    }
+    const lines = [];
+    const recorded = days.filter((row) => Number.isFinite(row.parts?.moved)).map((row) => shortDay(row.day));
+    // The figure itself says since when: only a day missing after that is still to be named
+    const since = sinceText(attribution);
+    const unrecordedDays = (totals.unrecordedDays || []).filter(
+        (day) => !since || day > localDayId(totals.recordedSince)
+    );
+    if (since) lines.push('Earlier price moves are in “Not explained”.');
+    if (unrecordedDays.length > 0) {
+        // Whichever list is the shorter one
+        lines.push(
+            recorded.length > 0 && recorded.length < unrecordedDays.length
+                ? `Price moves are recorded for ${recorded.join(', ')} only; those of the other days are in “Not explained”.`
+                : `Price moves are not recorded for ${unrecordedDays.map(shortDay).join(', ')}; those of ` +
+                      `${unrecordedDays.length === 1 ? 'that day' : 'these days'} are in “Not explained”.`
+        );
+    } else if (!since && !parts.exact) {
+        lines.push('Some price moves could not be recorded; they are in “Not explained”.');
+    }
+    lines.push(
+        'Earned counts most items at today’s price, also on past days. For what you bought or sold, most of what the ' +
+            'price did since is taken out; for drops it is not.'
+    );
+    return lines;
+}
+
+/**
+ * The top of the panel: the measured change, the parts that add up to it, and the items whose price moved it most.
+ * @param {Object} attribution - From `attributeGoldSources`, with `totals.parts`
+ * @returns {HTMLElement} The block
+ */
+export function buildParts(attribution) {
+    const { totals } = attribution;
+    const { parts } = totals;
+    const block = document.createElement('div');
+    block.className = 'mwi-gold-sources-parts';
+    block.style.cssText = 'margin: 8px 0; font-size: 12px; color: #d1d5db;';
+    const line = (className, text, css) => {
+        const element = document.createElement('div');
+        element.className = className;
+        element.style.cssText = css;
+        element.textContent = text;
+        block.appendChild(element);
+        return element;
+    };
+
+    const net = line('mwi-gold-sources-parts-net', 'Net worth ', 'font-size: 15px; font-weight: 700;');
+    net.appendChild(goldCell(parts.net));
+
+    // Three across, or all under each other where the panel is narrower than 440px
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0;';
+    const mark = earnedMark(attribution, parts);
+    const cells = [
+        [
+            'earned',
+            'Earned',
+            parts.earned,
+            mark,
+            `What the source rows of the table below add up to.${isEarnedUnsure(parts) ? ` ${UNSURE_NOTE}` : ''}`,
+        ],
+        [
+            'moved',
+            'Prices moved',
+            parts.moved,
+            movedMark(parts, totals.unrecordedDays),
+            'What price changes alone did to the things you kept holding.',
+        ],
+        ['rest', 'Not explained', parts.notExplained, mark, RESIDUAL_NOTE],
+    ];
+    for (const [key, label, value, short, title] of cells) {
+        const cell = document.createElement('div');
+        cell.className = `mwi-gold-sources-part-${key}`;
+        cell.style.cssText = 'flex: 1 1 calc((440px - 100%) * 999); min-width: 0; max-width: 100%;';
+        cell.title = title;
+        const name = document.createElement('div');
+        name.style.cssText = 'font-size: 11px; color: #9ca3af;';
+        name.textContent = label;
+        const figure = document.createElement('div');
+        figure.style.cssText = 'font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;';
+        if (value === null) {
+            figure.textContent = unrecordedText(totals);
+            figure.style.color = '#9ca3af';
+        } else figure.appendChild(goldCell(value, short));
+        const since = key === 'moved' ? sinceText(attribution) : '';
+        if (since) {
+            // Beside the figure, or right under it where the cell is too narrow for both
+            const note = document.createElement('span');
+            note.style.cssText = 'display: inline-block; font-size: 11px; font-weight: 400; color: #9ca3af;';
+            note.textContent = since;
+            figure.append(' ', note);
+        }
+        cell.append(name, figure);
+        row.appendChild(cell);
+    }
+    block.appendChild(row);
+
+    const small = 'font-size: 10px; color: #9ca3af; margin-top: 2px;';
+    const share = shareText(totals);
+    if (share) line('mwi-gold-sources-parts-share', share, small);
+    const others = otherPartsText(totals);
+    if (others) line('mwi-gold-sources-parts-others', `Also: ${others}`, small);
+    for (const text of partsCaveats(attribution)) line('mwi-gold-sources-parts-caveat', text, small);
+
+    const movers = (totals.movers || []).slice(0, TOP_MOVERS);
+    if (movers.length > 0) {
+        const hint = movers.some(eachText) ? ' (tap for the price)' : '';
+        line('mwi-gold-sources-movers-title', `Biggest price moves${hint}:`, 'margin-top: 8px;');
+    }
+    for (const mover of movers) block.appendChild(buildMover(mover));
+    return block;
+}
+
+/**
+ * One price move: icon, name and amount, what is known of the price under it, and the old and new price on a press.
+ * @param {Object} mover - From `totals.movers`
+ * @returns {HTMLElement} A button, or a plain line where there are no two prices to show
+ */
+function buildMover(mover) {
+    const prices = eachText(mover);
+    const button = document.createElement(prices ? 'button' : 'div');
+    button.className = 'mwi-gold-sources-mover';
+    button.style.cssText = `display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 3px 0; border: none;
+        background: none; color: inherit; font: inherit; text-align: left;`;
+
+    const sheet = { item: 'items', ability: 'abilities' }[mover.kind];
+    if (sheet) {
+        const icon = spriteIcon(mover.hrid, 18, sheet);
+        icon.setAttribute('aria-hidden', 'true');
+        button.appendChild(icon);
+    }
+
+    const text = document.createElement('span');
+    text.style.cssText = 'flex: 1; min-width: 0; overflow-wrap: anywhere;';
+    const name = document.createElement('span');
+    name.textContent = moverName(mover);
+    text.appendChild(name);
+    const under = (className, content) => {
+        const element = document.createElement('span');
+        element.className = className;
+        element.style.cssText = 'display: block; font-size: 10px; color: #9ca3af;';
+        element.textContent = content;
+        text.appendChild(element);
+        return element;
+    };
+    const hint = moverHint(mover);
+    if (hint) under('mwi-gold-sources-mover-hint', hint);
+    if (prices) {
+        button.type = 'button';
+        button.title = prices;
+        button.style.cursor = 'pointer';
+        button.setAttribute('aria-expanded', 'false');
+        const price = under('mwi-gold-sources-mover-price', prices);
+        price.style.display = 'none';
+        button.addEventListener('click', () => {
+            const open = price.style.display === 'none';
+            price.style.display = open ? 'block' : 'none';
+            button.setAttribute('aria-expanded', String(open));
+        });
+    }
+
+    const amount = goldCell(mover.change);
+    amount.style.flex = '0 0 auto';
+    button.append(text, amount);
+    return button;
+}
+
+/**
+ * The same parts and moves as text, for Copy.
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @returns {Array<string>} Lines, none without a measured change
+ */
+function partsAsText(attribution) {
+    const totals = attribution?.totals;
+    const parts = totals?.parts;
+    if (!parts) return [];
+    const mark = earnedMark(attribution, parts);
+    const since = sinceText(attribution);
+    const moved =
+        parts.moved === null
+            ? unrecordedText(totals)
+            : movedMark(parts, totals.unrecordedDays) + signed(parts.moved) + (since && ` ${since}`);
+    const lines = [
+        `Net worth ${signed(parts.net)}`,
+        `  Earned: ${mark}${signed(parts.earned)}`,
+        `  Prices moved: ${moved}`,
+        `  Not explained: ${mark}${signed(parts.notExplained)}`,
+    ];
+    const share = shareText(totals);
+    if (share) lines.push(`  ${share}`);
+    const others = otherPartsText(totals);
+    if (others) lines.push(`  Also: ${others}`);
+    lines.push(...partsCaveats(attribution).map((text) => `  ${text}`));
+    const movers = (totals.movers || []).slice(0, TOP_MOVERS);
+    if (movers.length > 0) lines.push('Biggest price moves:');
+    for (const mover of movers) {
+        const known = [eachText(mover), moverHint(mover)].filter(Boolean).join('; ');
+        lines.push(`  ${moverName(mover)}: ${signed(mover.change)}${known ? ` (${known})` : ''}`);
+    }
+    lines.push('');
+    return lines;
+}
 
 /** What each category of the residual decomposition is called on screen */
 const CATEGORY_LABELS = { gold: 'gold', items: 'items', fixed: 'fixed' };
@@ -213,8 +644,40 @@ export function categoryLineText(categories) {
                     : 'not recorded')
         );
     }
-    if (parts.length === 0) return '';
+    const excluded = excludedChange(categories);
+    if (excluded !== 0) parts.push(`excluded ${excluded > 0 ? '+' : ''}${networthFormatter(Math.round(excluded))}`);
     return `Measured change by asset: ${parts.join(' · ')}`;
+}
+
+/** Each asset figure is stored rounded, so a difference of a few coins is not an excluded asset */
+const ROUNDING_COINS = 10;
+
+/**
+ * What the assets left out of net worth moved by: the total carries them and the three categories do not.
+ * @param {Object|null} categories - A row's or the totals' `categories`
+ * @returns {number} Coins, 0 when there is none or it cannot be told
+ */
+function excludedChange(categories) {
+    if (!Number.isFinite(categories?.sum) || !Number.isFinite(categories?.total)) return 0;
+    const difference = categories.total - categories.sum;
+    return Math.abs(difference) > ROUNDING_COINS ? difference : 0;
+}
+
+/**
+ * How much of the window's change one figure is, as a percentage. The part a net worth setting moved is nobody's
+ * income, so it is not in the change being explained. A figure running the other way explains none of the change
+ * and has no share: 5M earned in a week that lost 20M is not 25% of the loss. A setting that repriced everything moved
+ * the change by an unknown amount, and then nothing has one.
+ * @param {number|null} value - Coins
+ * @param {Object|null} totals - `attribution.totals`
+ * @returns {number|null} 0 or more, or null when it has no share
+ */
+export function shareOfChange(value, totals) {
+    if (!Number.isFinite(value) || !Number.isFinite(totals?.delta)) return null;
+    if (totals.repricingChanges?.length > 0) return null;
+    const change = totals.delta - (totals.settingChange || 0);
+    if (change === 0 || value * change < 0) return null;
+    return Math.abs(value / change) * 100;
 }
 
 /**
@@ -233,7 +696,8 @@ export function categoryTooltipText(categories) {
 
     const lines = [
         'Where the measured change actually sat, from the same two snapshots the change itself is measured from.',
-        'gold — coins on hand. items — inventory, equipment and open listings. fixed — houses, abilities and shrines.',
+        'gold — coins on hand. items — inventory without the coins, equipment and open listings. fixed — houses, ' +
+            'abilities and shrines.',
         'These are the raw category changes, not the residual split up: no source is subtracted from them, because ' +
             'a marketplace fill moves gold and items at once and any split would be invented.',
     ];
@@ -246,7 +710,7 @@ export function categoryTooltipText(categories) {
         );
     }
 
-    if (Number.isFinite(categories.sum) && Number.isFinite(categories.total) && categories.sum !== categories.total) {
+    if (excludedChange(categories) !== 0) {
         lines.push(
             `The three add to ${networthFormatter(Math.round(categories.sum))} against a total change of ` +
                 `${networthFormatter(Math.round(categories.total))}; the difference is assets you excluded from ` +
@@ -256,6 +720,12 @@ export function categoryTooltipText(categories) {
 
     return lines.join('\n');
 }
+
+/**
+ * @param {Object|null} attribution - From `attributeGoldSources`
+ * @returns {boolean} Whether "Prices moved" has a figure, which the older market line would only repeat
+ */
+const pricesRecorded = (attribution) => Number.isFinite(attribution?.totals?.parts?.moved);
 
 /**
  * The market movement line: price drift on stock held through the detail
@@ -280,6 +750,93 @@ export function marketMovementText(movement) {
     return (
         `Market movement (last ${hours}h): ${amount} on ${plural(movement.heldItems, 'item')} held right ` +
         'through that window'
+    );
+}
+
+/**
+ * Both sides of the chest row: what came out of what was opened, and what net worth held it at.
+ * @param {Object|null} attribution - From `attributeGoldSources`
+ * @returns {string} The line, or '' when nothing was opened
+ */
+export function chestSidesText(attribution) {
+    const { loot = 0, worth = 0 } = attribution?.totals?.chests || {};
+    if (loot === 0 && worth === 0) return '';
+    const out = attribution.unpricedChestItems > 0 ? '≥ ' : '';
+    const held = attribution.partlyPricedChests > 0 || attribution.unpricedChestKeys > 0 ? '≥ ' : '';
+    return (
+        `Came out ${out}${networthFormatter(Math.round(loot))} · ` +
+        `boxes and keys were worth ${held}${networthFormatter(Math.round(worth))}`
+    );
+}
+
+/**
+ * What the labyrinth row does not have, in one sentence each.
+ * @param {Object|null} basis - `attribution.labyrinthBasis`
+ * @returns {string} The sentences, or '' when every run has its rewards and supplies
+ */
+export function labyrinthCoverageText(basis) {
+    const parts = [];
+    if (basis?.noRewards > 0) {
+        parts.push(
+            basis.noRewards === 1
+                ? '1 run without recorded rewards is left out.'
+                : `${basis.noRewards} runs without recorded rewards are left out.`
+        );
+    }
+    if (basis?.partRewards > 0) {
+        parts.push(
+            `${plural(basis.partRewards, 'run')} not seen to the end (or still going), so ` +
+                `${basis.partRewards === 1 ? 'it' : 'they'} brought at least what is counted.`
+        );
+    }
+    if (basis?.noSupplies > 0) {
+        parts.push(
+            `${plural(basis.noSupplies, 'run')} with no record of supplies used (a run still going has none until it ` +
+                'ends), so what they cost is not taken off and this row is too high.'
+        );
+    }
+    if (basis?.partSupplies > 0) {
+        parts.push(
+            `${plural(basis.partSupplies, 'run')} with only part of the supplies recorded: they cost more than is ` +
+                'taken off here, so this row is too high.'
+        );
+    }
+    if (basis?.runs > 0 && config.getSetting('labyrinthRunLedger') === false) {
+        parts.push(
+            'Supplies are not being recorded: the “Labyrinth: record what each run leaves unspent” setting is off.'
+        );
+    }
+    if (basis?.ambiguousEntries > 0) {
+        parts.push(
+            `${plural(basis.ambiguousEntries, 'loot log record')} lay across a different run and ` +
+                `${basis.ambiguousEntries === 1 ? 'was' : 'were'} set aside rather than counted twice.`
+        );
+    }
+    return parts.join(' ');
+}
+
+/**
+ * The Alchemy row by action: what each kind made, which add up to the row.
+ * @param {Object|null} attribution - From `attributeGoldSources`
+ * @returns {Array<{kind: string, label: string, value: number}>} The kinds that moved anything, biggest first
+ */
+export function alchemyKindLines(attribution) {
+    return Object.entries(attribution?.totals?.alchemyKinds || {})
+        .filter(([, value]) => Math.round(value) !== 0)
+        .map(([kind, value]) => ({ kind, label: ALCHEMY_KIND_LABELS[kind] || kind, value }))
+        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+}
+
+/**
+ * The settings that repriced what is owned inside the window, one line each.
+ * @param {Object|null} totals - `attribution.totals`
+ * @returns {Array<string>} Lines, empty when there was none
+ */
+export function repricingLines(totals) {
+    return (totals?.repricingChanges || []).map(
+        ({ day, text }) =>
+            `${day}: ${text}. This repriced what you own, by an amount that cannot be told apart from the market, ` +
+            'so it is in the residual.'
     );
 }
 
@@ -318,15 +875,24 @@ export function formatAttributionAsText(attribution) {
             : 'Where the gold came from'
     );
     lines.push('');
+    lines.push(...partsAsText(attribution));
 
     const rows = attribution?.days || [];
     if (rows.length > 0) {
         lines.push('By day:');
         for (const row of rows) {
-            const value = Number.isFinite(row.delta)
-                ? `${row.delta > 0 ? '+' : ''}${networthFormatter(Math.round(row.delta))}`
-                : 'no data';
-            lines.push(`  ${row.day}: ${value}`);
+            const figure = (value) => (value > 0 ? '+' : '') + networthFormatter(Math.round(value));
+            const mark = earnedMark(attribution, row.parts);
+            const parts = [`explained ${mark}${figure(row.explained || 0)}`];
+            if (row.settingChange) parts.push(`setting change ${figure(row.settingChange)}`);
+            for (const [key, value] of extraParts(row.parts)) {
+                const short = key === 'repriced' ? movedMark(row.parts) : '';
+                parts.push(`${PART_LABELS[key].toLowerCase()} ${short}${figure(value)}`);
+            }
+            if (Number.isFinite(row.residual))
+                parts.push(`${PART_LABELS.residual.toLowerCase()} ${mark}${figure(row.residual)}`);
+            const value = Number.isFinite(row.delta) ? figure(row.delta) : 'no data';
+            lines.push(`  ${row.day}: ${value} (${parts.join(', ')})`);
         }
         lines.push('');
     }
@@ -345,16 +911,30 @@ export function formatAttributionAsText(attribution) {
         lines.push(
             `  ${meta.label}: ${sourceShortMark(attribution, key)}${value > 0 ? '+' : ''}${networthFormatter(Math.round(value))}`
         );
+        const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
+        if (chestSides) lines.push(`    ${chestSides}`);
+        const labyrinthNote = key === 'labyrinth' ? labyrinthCoverageText(attribution?.labyrinthBasis) : '';
+        if (labyrinthNote) lines.push(`    ${labyrinthNote}`);
+        for (const line of key === 'alchemy' ? alchemyKindLines(attribution) : []) {
+            lines.push(`    ${line.label}: ${line.value > 0 ? '+' : ''}${networthFormatter(Math.round(line.value))}`);
+        }
     }
     const settingStep = attribution?.totals?.settingChange ?? 0;
     if (settingStep !== 0) {
         lines.push(`  Setting change: ${settingStep > 0 ? '+' : ''}${networthFormatter(Math.round(settingStep))}`);
     }
+    const measured = attribution?.totals?.parts;
+    for (const [key, value] of extraParts(measured)) {
+        const short = key === 'repriced' ? movedMark(measured, attribution.totals.unrecordedDays) : '';
+        lines.push(`  ${PART_LABELS[key]}: ${short}${signed(value)}`);
+    }
     const residual = attribution?.totals?.residual;
     lines.push(
-        `  Unexplained residual: ${
+        `  ${PART_LABELS.residual} (residual): ${
             Number.isFinite(residual)
-                ? netShortMark(attribution) + (residual > 0 ? '+' : '') + networthFormatter(Math.round(residual))
+                ? earnedMark(attribution, measured) +
+                  (residual > 0 ? '+' : '') +
+                  networthFormatter(Math.round(residual))
                 : '—'
         }`
     );
@@ -366,7 +946,7 @@ export function formatAttributionAsText(attribution) {
     const unpricedLines = unpricedSourceLines(attribution);
     if (unpricedLines.length > 0) {
         lines.push('');
-        lines.push('Not fully priced (≥ at least, ~ understated cost):');
+        lines.push('Not fully priced (≥ at least, ~ estimate or understated cost):');
         for (const line of unpricedLines) lines.push(`  ${line}`);
     }
     lines.push('');
@@ -377,6 +957,8 @@ export function formatAttributionAsText(attribution) {
             Number.isFinite(delta) ? (delta > 0 ? '+' : '') + networthFormatter(Math.round(delta)) : 'not measured'
         }`
     );
+    lines.push(...repricingLines(attribution?.totals));
+    if (!pricesRecorded(attribution)) lines.push(marketMovementText(attribution?.marketMovement));
 
     return lines.join('\n');
 }
@@ -401,8 +983,8 @@ export function coverageText(since) {
 }
 
 /** `n thing` / `n things` */
-function plural(count, word) {
-    return `${count} ${word}${count === 1 ? '' : 's'}`;
+function plural(count, word, many = `${word}s`) {
+    return `${count} ${count === 1 ? word : many}`;
 }
 
 /**
@@ -551,8 +1133,10 @@ export function buildBars(attribution) {
             if (row.residual > 0) positive += row.residual;
             else negative -= row.residual;
         }
-        if (row.settingChange > 0) positive += row.settingChange;
-        else if (row.settingChange < 0) negative -= row.settingChange;
+        for (const [, value] of [['settingChange', row.settingChange || 0], ...extraParts(row.parts)]) {
+            if (value > 0) positive += value;
+            else negative -= value;
+        }
         scale = Math.max(scale, positive, negative);
     }
     if (scale <= 0) scale = 1;
@@ -573,6 +1157,7 @@ export function buildBars(attribution) {
         const segments = [];
         for (const key of SOURCE_KEYS) segments.push([key, row.sources[key]]);
         if (row.settingChange) segments.push(['settingChange', row.settingChange]);
+        segments.push(...extraParts(row.parts));
         if (Number.isFinite(row.residual)) segments.push(['residual', row.residual]);
 
         // Costs first so they read as a block on the left, then income
@@ -589,12 +1174,18 @@ export function buildBars(attribution) {
                 value < 0 ? 'opacity: 0.55' : 'opacity: 0.9',
             ].join('; ');
             const short = sourceShortMark(attribution, key);
+            const partMark =
+                { repriced: movedMark(row.parts), residual: earnedMark(attribution, row.parts) }[key] || '';
             segment.title =
-                `${meta ? meta.label : 'Unexplained'} on ${row.day}: ${short}${value > 0 ? '+' : ''}` +
+                `${meta?.label || PART_LABELS[key]} on ${row.day}: ${short || partMark}${value > 0 ? '+' : ''}` +
                 `${networthFormatter(Math.round(value))}` +
                 (short
-                    ? `\n${short.trim()} Some items in this row had no price and counted as ${
-                          PRICED_SOURCE_KINDS[key] === 'income' ? 'nothing' : 'free'
+                    ? `\n${short.trim()} ${
+                          PRICED_SOURCE_KINDS[key] === 'income'
+                              ? 'At least this much: some items in this row had no price, or only a minimum'
+                              : PRICED_SOURCE_KINDS[key] === 'both'
+                                ? 'Some items in this row had no price, or only a minimum'
+                                : 'Some items in this row had no price and counted as free'
                       }.`
                     : '');
             track.appendChild(segment);
@@ -625,6 +1216,9 @@ export function buildBars(attribution) {
     return block;
 }
 
+/** Rows that are not part of the change being explained, or only put a double count right */
+const NOT_IN_SHARE = new Set(['settingChange', 'own', 'apart', 'overlap']);
+
 /**
  * The totals table, residual included as a row of its own.
  * @param {Object} attribution - From `attributeGoldSources`
@@ -644,6 +1238,11 @@ export function buildTotalsTable(attribution) {
     ]) {
         const cell = document.createElement('th');
         cell.textContent = text;
+        if (text === 'Share of change') {
+            cell.title =
+                'How much of the measured change this row is, with what a net worth setting moved left out. A row ' +
+                'that ran against the change has no share of it, and none has one when a setting repriced what you own.';
+        }
         cell.style.cssText = `text-align: ${align}; padding: 3px 6px; color: #9ca3af; font-weight: 600;
             border-bottom: 1px solid rgba(255,255,255,0.12);`;
         head.appendChild(cell);
@@ -654,17 +1253,11 @@ export function buildTotalsTable(attribution) {
     const delta = attribution?.totals?.delta ?? null;
     const residual = attribution?.totals?.residual ?? null;
 
-    // Both sides of the share are magnitudes, so the rows answer "how much of
-    // what happened was this" and never a negative percentage. Dividing a
-    // signed amount by a signed delta flipped the sign on a losing window;
-    // dividing a signed amount by an unsigned delta fixed the gaining window
-    // and left the both-negative case reading -80% of a loss it in fact
-    // explains 80% of. The direction stays on the amount in the column beside
-    // it. With no measured change there is nothing honest to divide by
-    const scale = Number.isFinite(delta) ? Math.abs(delta) : 0;
-    const share = (value) => {
-        if (!(scale > 0) || !Number.isFinite(value)) return '—';
-        return `${((Math.abs(value) / scale) * 100).toFixed(0)}%`;
+    // A loss explained by a loss is a positive share of it, a row running against the change has none (its direction
+    // is on the amount beside it), and the setting-change row is not part of what is being explained
+    const share = (key, value) => {
+        const percent = NOT_IN_SHARE.has(key) ? null : shareOfChange(value, attribution?.totals);
+        return percent === null ? '—' : `${percent.toFixed(0)}%`;
     };
 
     const addRow = (key, label, value, tooltip, basis, emphasis = false, mark = '') => {
@@ -687,7 +1280,7 @@ export function buildTotalsTable(attribution) {
         tr.appendChild(amount);
 
         const shareCell = document.createElement('td');
-        shareCell.textContent = share(value);
+        shareCell.textContent = share(key, value);
         shareCell.style.cssText = 'padding: 3px 6px; text-align: right; color: #9ca3af;';
         tr.appendChild(shareCell);
 
@@ -696,6 +1289,36 @@ export function buildTotalsTable(attribution) {
         basisCell.style.cssText = 'padding: 3px 6px; color: #9ca3af;';
         tr.appendChild(basisCell);
 
+        table.appendChild(tr);
+    };
+
+    // A line under a row, across the whole table so that a phone can read it without a hover
+    const addSubLine = (key, text, tooltip) => {
+        const tr = document.createElement('tr');
+        tr.className = `mwi-gold-sources-row-${key}`;
+        tr.title = tooltip;
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.style.cssText = 'padding: 0 6px 4px 20px; font-size: 10px; color: #9ca3af;';
+        cell.textContent = text;
+        tr.appendChild(cell);
+        table.appendChild(tr);
+    };
+
+    // A part of the row above: its name indented, its figure in the same column, no share or basis of its own
+    const addSubRow = (key, label, value) => {
+        const tr = document.createElement('tr');
+        tr.className = `mwi-gold-sources-row-${key}`;
+        const name = document.createElement('td');
+        name.style.cssText = 'padding: 0 6px 2px 20px; font-size: 10px; color: #9ca3af;';
+        name.textContent = label;
+        const amount = document.createElement('td');
+        amount.style.cssText =
+            'padding: 0 6px 2px; font-size: 10px; text-align: right; font-variant-numeric: tabular-nums;';
+        amount.appendChild(goldCell(value));
+        const rest = document.createElement('td');
+        rest.colSpan = 2;
+        tr.append(name, amount, rest);
         table.appendChild(tr);
     };
 
@@ -717,14 +1340,22 @@ export function buildTotalsTable(attribution) {
                               : key === 'chests'
                                 ? chestPartialLine(attribution.partlyPricedChests)
                                 : unpricedSourceLines({
-                                      unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] },
-                                  })[0]
+                                      unpricedSourceItems: { [key]: attribution.unpricedSourceItems?.[key] },
+                                      minimumSourceItems: { [key]: attribution.minimumSourceItems?.[key] },
+                                  }).join('. ')
                       }.`
                     : ''),
             basis,
             false,
             mark
         );
+        const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
+        if (chestSides) addSubLine('chest-sides', chestSides, meta.note);
+        const labyrinthNote = key === 'labyrinth' ? labyrinthCoverageText(attribution?.labyrinthBasis) : '';
+        if (labyrinthNote) addSubLine('labyrinth-note', labyrinthNote, meta.note);
+        if (key === 'alchemy') {
+            for (const line of alchemyKindLines(attribution)) addSubRow(`alchemy-${line.kind}`, line.label, line.value);
+        }
     }
 
     // Present only when a net worth setting was changed inside the window: its step is not income and not
@@ -740,13 +1371,23 @@ export function buildTotalsTable(attribution) {
         );
     }
 
-    const netMark = netShortMark(attribution);
+    const parts = attribution?.totals?.parts;
+    for (const [key, value] of extraParts(parts)) {
+        const isMoved = key === 'repriced';
+        const short = isMoved ? movedMark(parts, attribution.totals.unrecordedDays) : '';
+        addRow(key, PART_LABELS[key], value, PART_NOTES[key], isMoved ? 'Measured' : 'Not income', false, short);
+    }
+
+    const netMark = earnedMark(attribution, parts);
     addRow(
         'residual',
-        'Unexplained residual',
+        `${PART_LABELS.residual} (residual)`,
         residual,
         RESIDUAL_NOTE +
-            (netMark ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.' : ''),
+            (netShortMark(attribution)
+                ? ' Some priced rows are short of an unpriced item, so this residual is not exact either.'
+                : '') +
+            (isEarnedUnsure(parts) ? ` ${UNSURE_NOTE}` : ''),
         'Not attributed',
         true,
         netMark
@@ -756,17 +1397,12 @@ export function buildTotalsTable(attribution) {
     // same window's change read off the snapshots by asset category, which is
     // what separates "the market repriced the vault" from "coins appeared"
     const categories = attribution?.totals?.categories || null;
-    const categoryRow = document.createElement('tr');
-    categoryRow.className = 'mwi-gold-sources-row-categories';
-    categoryRow.title = categoryTooltipText(categories);
-    const categoryCell = document.createElement('td');
-    categoryCell.colSpan = 4;
-    categoryCell.style.cssText = 'padding: 0 6px 4px 20px; font-size: 10px; color: #9ca3af;';
-    categoryCell.textContent =
+    addSubLine(
+        'categories',
         categoryLineText(categories) ||
-        'No pair of snapshots in this window, so the change cannot be split by asset category.';
-    categoryRow.appendChild(categoryCell);
-    table.appendChild(categoryRow);
+            'No pair of snapshots in this window, so the change cannot be split by asset category.',
+        categoryTooltipText(categories)
+    );
 
     const totalRow = document.createElement('tr');
     totalRow.className = 'mwi-gold-sources-row-total';
@@ -807,32 +1443,23 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     const body = document.createElement('div');
     body.className = 'mwi-gold-sources-body';
 
-    const summary = document.createElement('div');
-    summary.className = 'mwi-gold-sources-summary';
-    summary.style.cssText = 'font-size: 12px; color: #d1d5db; margin-bottom: 4px;';
-    const delta = attribution?.totals?.delta;
-    const explained = attribution?.totals?.explained ?? 0;
-    if (Number.isFinite(delta)) {
-        // Magnitude over magnitude, for the same reason the table's share
-        // column is: -16M explained out of a -20M change is 80% accounted for,
-        // not -80%, and a signed numerator said the latter
-        const pct = delta === 0 ? null : Math.round((Math.abs(explained) / Math.abs(delta)) * 100);
-        summary.textContent =
-            `Net worth changed by ${networthFormatter(Math.round(delta))}; ` +
-            `the recordings account for ${netShortMark(attribution)}${networthFormatter(Math.round(explained))}` +
-            (pct === null ? '.' : ` (${pct}%).`);
-    } else {
+    if (attribution?.totals?.parts) body.appendChild(buildParts(attribution));
+    else {
+        const summary = document.createElement('div');
+        summary.className = 'mwi-gold-sources-summary';
+        summary.style.cssText = 'font-size: 12px; color: #d1d5db; margin-bottom: 4px;';
         summary.textContent =
             'There are not two net worth snapshots in this window, so there is no measured change to split. ' +
             'The sources below still show what was recorded.';
+        body.appendChild(summary);
     }
-    body.appendChild(summary);
 
     const note = document.createElement('div');
     note.className = 'mwi-gold-sources-note';
     note.style.cssText = 'font-size: 10px; color: #9ca3af; margin-bottom: 6px;';
     note.textContent =
-        'Days run midnight to midnight in your local time. Everything is priced at today’s market, not the day’s.';
+        'Days run midnight to midnight in your local time. Rows are priced at today’s market, not the day’s, except ' +
+        'production, offline progress and what enhancing spent, which keep the price they were recorded at.';
     body.appendChild(note);
 
     const coveredLine = coveredDaysText(attribution?.totals);
@@ -851,17 +1478,29 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
     // snapshots cover whatever the tab has been open for, which is not a local
     // day, and folding this figure into a day row would claim an alignment it
     // does not have
-    const movement = document.createElement('div');
-    movement.className = 'mwi-gold-sources-market-movement';
-    movement.style.cssText = 'font-size: 11px; color: #d1d5db; margin-top: 8px;';
-    movement.textContent = marketMovementText(attribution?.marketMovement);
-    movement.title =
-        'The one thing the today’s-prices caveat says this panel cannot see. Each item-level snapshot recorded ' +
-        'both a count and a value, so value ÷ count is that holding’s price at the time. This is the shares held ' +
-        'through the whole window times the change in their price — quantity changes are excluded, and coins, ' +
-        'houses and abilities are not counted because they do not reprice on the order book. It overlaps the days ' +
-        'above rather than being one of them, so it is not added to anything.';
-    body.appendChild(movement);
+    if (!pricesRecorded(attribution)) {
+        const movement = document.createElement('div');
+        movement.className = 'mwi-gold-sources-market-movement';
+        movement.style.cssText = 'font-size: 11px; color: #d1d5db; margin-top: 8px;';
+        movement.textContent = marketMovementText(attribution?.marketMovement);
+        movement.title =
+            'The one thing the today’s-prices caveat says this panel cannot see. Each item-level snapshot recorded ' +
+            'both a count and a value, so value ÷ count is that holding’s price at the time. This is the shares held ' +
+            'through the whole window times the change in their price — quantity changes are excluded. Houses, abilities ' +
+            'and open listings move with the market too, but a snapshot has no price per piece for them, so their part ' +
+            'is not in this figure. It overlaps the days above rather than being one of them, so it is not added to ' +
+            'anything.';
+        body.appendChild(movement);
+    }
+
+    const repriced = repricingLines(attribution?.totals);
+    if (repriced.length > 0) {
+        const block = document.createElement('div');
+        block.className = 'mwi-gold-sources-repriced';
+        block.style.cssText = 'font-size: 10px; color: #9ca3af; margin-top: 6px;';
+        block.textContent = repriced.join(' ');
+        body.appendChild(block);
+    }
 
     const unreadTrades = unreadTradesLine(attribution);
     if (unreadTrades) {
@@ -1263,6 +1902,22 @@ let loadingPromise = null;
 /** Stops waiting for the trade ledger, while an answer drawn without it is on screen */
 let stopAwaitingTrades = null;
 
+/** Stops waiting for the net worth history, while it is loading or its first reading is still to come */
+let stopAwaitingHistory = null;
+
+/** Whether an empty history only means that it is not loaded: with its setting off it never is */
+const isHistoryPending = () =>
+    config.getSetting('networth') && config.getSetting('networth_historyChart') && !networthHistory.isReady();
+
+/** Ask again at the next news of the history. Whose it is by then is asked again too. */
+function awaitHistory() {
+    stopAwaitingHistory?.();
+    stopAwaitingHistory = networthHistory.onceUpdated(() => {
+        invalidate();
+        goldSourcesPanel.render();
+    });
+}
+
 /**
  * Ask again once the trade ledger is ready: a panel reopened at page load reads before it is.
  */
@@ -1294,6 +1949,8 @@ function invalidate() {
     loadingPromise = null;
     stopAwaitingTrades?.();
     stopAwaitingTrades = null;
+    stopAwaitingHistory?.();
+    stopAwaitingHistory = null;
 }
 
 /**
@@ -1313,6 +1970,11 @@ function ensureLoaded() {
     // screen — called again from `show()` on a panel `draw()` has already
     // loaded, this must not start a second read for nothing
     if (lastAttribution || loadFailed) return Promise.resolve();
+    // A panel reopened at page load, or after a character switch, is there before the history
+    if (isHistoryPending()) {
+        if (goldSourcesPanel.isOpen()) awaitHistory();
+        return Promise.resolve();
+    }
 
     const token = fetchToken;
     loadingPromise = (async () => {
@@ -1327,11 +1989,16 @@ function ensureLoaded() {
             // Superseded by a newer window/day/character while this was in
             // flight — its answer is about a question nobody is asking anymore
             if (token !== fetchToken) return;
+            // The same history, so that the record and the attribution measure the same change
+            const repriced = await repricedInWindow({ from, to, series: inputs?.series || [] });
+            if (token !== fetchToken) return;
             lastAttribution = {
-                ...attributeGoldSources({ ...inputs, from, to }),
+                ...attributeGoldSources({ ...inputs, from, to, repriced }),
                 tradesUnread: inputs?.tradesUnread || null,
             };
             lastSeries = Array.isArray(inputs?.series) ? inputs.series : [];
+            // A window that ends now has no close of today until the first reading
+            if (networthHistory.isReady() && !networthHistory.hasReading() && goldSourcesPanel.isOpen()) awaitHistory();
             if (inputs?.tradesPending && goldSourcesPanel.isOpen()) awaitTrades();
         } catch (error) {
             if (token !== fetchToken) return;
@@ -1456,7 +2123,7 @@ function draw(body) {
         return;
     }
     if (!lastAttribution) {
-        body.appendChild(panelNote('Reading the recordings…'));
+        body.appendChild(panelNote('Loading…'));
         ensureLoaded();
         return;
     }

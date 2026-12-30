@@ -406,6 +406,32 @@ export function diffSignatures(before, after, context = {}) {
     return changes;
 }
 
+/**
+ * Which rows a set of changes moves, for a reader that must not take the change for a price move. The rows a marker's
+ * step already holds are named one by one; a change nothing can be separated for reaches every row.
+ * @param {Array<{id: string, from: *, to: *}>} changes - From {@link diffSignatures}
+ * @returns {{all: boolean, governs: (hrid: string) => boolean}} `all` when any change cannot be told apart from the
+ *   market on any row, and the rows whose whole move is in the marker's step
+ */
+export function changeReach(changes) {
+    const tests = [];
+    let all = false;
+    for (const change of changes || []) {
+        const rule = ruleOf(change.id);
+        // Only moves books between two parts of the total
+        if (TOTAL_NEUTRAL.has(change.id)) continue;
+        const rows = rule ? addedRows(rule, change.from, change.to) : SEPARABLE[change.id];
+        if (!rows) {
+            all = true;
+            continue;
+        }
+        tests.push(rows);
+        // The switch also reprices what is inside held boxes, and the step counts those
+        if (change.id === LAB_SWITCH) tests.push(isPurdorasBox);
+    }
+    return { all, governs: (hrid) => tests.some((test) => test(hrid)) };
+}
+
 const FLAG_UNPRICED = 1;
 const FLAG_PARTIAL = 2;
 

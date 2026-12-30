@@ -53,6 +53,47 @@ describe('gold sources and a setting change', () => {
     });
 });
 
+describe('gold sources and a setting that reprices everything', () => {
+    const side = { id: 'networth_pricingMode', from: 'ask', to: 'bid' };
+    const repriced = (changes, extra = {}) => ({
+        changes,
+        step: null,
+        stepCounted: null,
+        unseparated: ['networth_pricingMode'],
+        raw: 1,
+        ...extra,
+    });
+    const at = (point) =>
+        attributeGoldSources({ ...base, series: [{ t: D18, total: 0 }, { t: D19, total: 5000 }, point] });
+
+    test.each([
+        ['inside the window', { t: D20, total: 9000, marker: repriced([side]) }, 1],
+        [
+            'beside a switch whose step is known',
+            {
+                t: D20,
+                total: 9000,
+                marker: repriced([{ ...marker(1).changes[0], step: 100, stepCounted: 100 }, side], {
+                    step: 100,
+                    stepCounted: 100,
+                }),
+            },
+            1,
+        ],
+        ['one that barely moved the total', { t: D20, total: 5001, marker: repriced([side], { small: true }) }, 0],
+        ['a switch whose step is known, alone', { t: D20, total: 9000, marker: marker(100) }, 0],
+    ])('is named with its day and given no amount: %s', (_name, point, count) => {
+        const { totals } = at(point);
+        expect(totals.repricingChanges).toHaveLength(count);
+        for (const change of totals.repricingChanges) {
+            expect(change.day).toBe('2026-08-20');
+            expect(change.text).toContain('ask to bid');
+            expect(change.text).not.toContain('labyrinth');
+        }
+        expect(totals.residual).toBe(totals.delta - totals.settingChange);
+    });
+});
+
 describe('the forecast starts from the real level', () => {
     const DAY = 86_400_000;
     const history = Array.from({ length: 40 }, (_, i) => ({

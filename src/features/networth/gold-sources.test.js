@@ -17,6 +17,7 @@ import {
     categoryBreakdown,
     categoryDelta,
     marketMovement,
+    tradeCorrections,
     taskCompletionValue,
     chestOpeningDayValue,
     dayEnd,
@@ -2092,12 +2093,606 @@ describe('task rerolls', () => {
     });
 });
 
-describe('residual decomposition by asset category', () => {
-    const open = { t: D19, total: 1000, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
-    const close = { t: D20, total: 1600, gold: 150, inventory: 800, equipment: 300, listings: 50, house: 300 };
+describe('alchemy side drops from the loot log', () => {
+    const start = dayStart('2026-08-20') + 3600_000;
+    const at = (hour) => start + hour * 3600_000;
+    const CRATE = '/items/medium_artisans_crate';
+    const ESSENCE = '/items/alchemy_essence';
+    /** Ten hours of transmuting logs: 200 essence, 2 crates, and the cheese the session has */
+    const entry = (over = {}) => ({
+        actionHrid: '/actions/alchemy/transmute',
+        startTime: new Date(at(0)).toISOString(),
+        endTime: new Date(at(10)).toISOString(),
+        primaryItemHash: '1::/item_locations/inventory::/items/log::0',
+        drops: { [`${ESSENCE}::0`]: 200, [`${CRATE}::0`]: 2, '/items/cheese::0': 20 },
+        ...over,
+    });
+    const session = {
+        kind: 'transmute',
+        startTime: at(0),
+        lastActivityTime: at(10),
+        inputItemHrid: '/items/log',
+        totalAttempts: 100,
+        results: { '/items/cheese': { count: 20 } },
+    };
+    const RUN = 2000 - 1000;
+    const carried = { [ESSENCE]: { value: 5, partial: false }, [CRATE]: { value: 300, partial: true } };
+    const run = (over = {}) =>
+        attributeGoldSources({
+            from: D19,
+            to: D20 + 12 * 3600_000,
+            price,
+            lootEntries: [entry()],
+            alchemySessions: [session],
+            alchemyOutputsOf: () => ['/items/cheese'],
+            carriedAt: (hrid) => carried[hrid] ?? null,
+            ...over,
+        });
 
-    test('differences the three groups off the same pair of closes', () => {
-        expect(categoryBreakdown(open, close)).toEqual({ gold: 50, items: 450, fixed: 100, sum: 600, total: 600 });
+    test.each([
+        ['beside the session, whose own output is not added again', {}, RUN + 1000 + 600],
+        [
+            'two copies of one action are one',
+            { lootEntries: [entry({ endTime: new Date(at(4)).toISOString(), drops: { [ESSENCE]: 80 } }), entry()] },
+            RUN + 1600,
+        ],
+        [
+            'an essence in the input’s own table is the session’s',
+            { alchemyOutputsOf: () => ['/items/cheese', ESSENCE] },
+            RUN + 600,
+        ],
+        [
+            'an essence the session has in its results',
+            {
+                alchemySessions: [
+                    { ...session, results: { ...session.results, [ESSENCE]: { count: 200, totalValue: 0 } } },
+                ],
+            },
+            RUN + 600,
+        ],
+        ['a run with no session still has its side drops', { alchemySessions: [] }, 1600],
+        [
+            'time spent offline is the offline row’s',
+            { alchemySessions: [], combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [[at(5), at(10)]] }] },
+            800,
+        ],
+        ['an input whose table is not known', { alchemyOutputsOf: () => null }, RUN],
+        [
+            'an unrefined item, which no session records',
+            { lootEntries: [entry({ actionHrid: '/actions/alchemy/unrefine' })] },
+            RUN,
+        ],
+    ])('%s', (_name, over, expected) => {
+        expect(run(over).totals.sources.alchemy).toBeCloseTo(expected, 6);
+    });
+
+    test('a crate held at a minimum and an unpriced one are named, never 0 in silence', () => {
+        expect(run().minimumSourceItems.alchemy).toEqual([CRATE]);
+        const bare = run({ carriedAt: () => null });
+        expect(bare.unpricedSourceItems.alchemy).toEqual([ESSENCE, CRATE]);
+        expect(bare.totals.sources.alchemy).toBe(RUN);
+    });
+});
+
+describe('the Alchemy row by action', () => {
+    const start = dayStart('2026-08-20') + 3600_000;
+    const session = (kind, cheese, over = {}) => ({
+        kind,
+        startTime: start,
+        lastActivityTime: start + 3600_000,
+        inputItemHrid: '/items/log',
+        totalAttempts: 10,
+        results: { '/items/cheese': { count: cheese } },
+        ...over,
+    });
+    const entry = {
+        actionHrid: '/actions/alchemy/decompose',
+        startTime: new Date(start).toISOString(),
+        endTime: new Date(start + 3600_000).toISOString(),
+        primaryItemHash: '1::/item_locations/inventory::/items/log::0',
+        drops: { '/items/alchemy_essence::0': 50 },
+    };
+    const NONE = { transmute: 0, decompose: 0, coinify: 0, other: 0 };
+
+    test.each([
+        [
+            'two runs of one kind and a losing one',
+            [session('transmute', 5), session('transmute', 6), session('coinify', 0)],
+            [],
+            {},
+            { transmute: 900, coinify: -100 },
+        ],
+        ['a side drop goes with its own action', [session('decompose', 2)], [entry], {}, { decompose: 100 + 250 }],
+        ['a session that does not say its kind', [session(undefined, 2)], [], {}, { other: 100 }],
+        [
+            'a run across midnight is in the window by its part',
+            [session('transmute', 2, { startTime: dayStart('2026-08-20') - 3600_000, lastActivityTime: start })],
+            [],
+            { from: D20 },
+            { transmute: 50 },
+        ],
+        [
+            'a day before the first net worth reading',
+            [session('transmute', 2, { startTime: D18, lastActivityTime: D18 }), session('coinify', 3)],
+            [],
+            {
+                from: D18,
+                series: [
+                    { t: D19, total: 1 },
+                    { t: D20, total: 2 },
+                ],
+            },
+            { coinify: 200 },
+        ],
+    ])('adds up to the row: %s', (_name, alchemySessions, lootEntries, over, expected) => {
+        const { totals } = attributeGoldSources({
+            from: D19,
+            to: D20 + 12 * 3600_000,
+            price,
+            alchemySessions,
+            lootEntries,
+            alchemyOutputsOf: () => ['/items/cheese'],
+            carriedAt: () => ({ value: 5, partial: false }),
+            ...over,
+        });
+        expect(totals.alchemyKinds).toEqual({ ...NONE, ...expected });
+        const sum = Object.values(totals.alchemyKinds).reduce((total, value) => total + value, 0);
+        expect(sum).toBeCloseTo(totals.sources.alchemy, 6);
+    });
+});
+
+describe('what a later price change puts into the marketplace row', () => {
+    const BOOTS = '/items/boots';
+    const HOUR = 3600_000;
+    const DAY = 24 * HOUR;
+    /** Boots +10 stand at 590 now */
+    const value = (hrid, level) => (hrid === BOOTS && level === 10 ? 590 : 50);
+    /** A trade `hours` after noon on the first day */
+    const buy = (price, quantity = 1, hours = 0, over = {}) => ({
+        t: D20 + hours * HOUR,
+        side: 'buy',
+        itemHrid: BOOTS,
+        enhancementLevel: 10,
+        quantity,
+        price,
+        coins: price * quantity,
+        ...over,
+    });
+    const sell = (price, quantity, hours) => buy(price, quantity, hours, { side: 'sell' });
+    /** Six days of records; each move of Boots +10 is `[hour of the reading after it, old price, new price]` */
+    const records = (moves, over = {}) =>
+        [-3, -2, -1, 0, 1, 2].map((day) => {
+            const from = dayStart(localDayId(D20)) + day * DAY;
+            const steps = moves
+                .map(([hour, oldPrice, newPrice]) => {
+                    const through = D20 + hour * HOUR;
+                    return { from: through - HOUR, through, oldPrice, newPrice };
+                })
+                .filter((step) => step.through > from && step.through <= from + DAY);
+            const items = steps.length > 0 ? [{ hrid: BOOTS, level: 10, steps }] : [];
+            return { from, through: from + DAY, whole: true, items, ...over };
+        });
+    const jump = [24, 342, 590];
+
+    // Coins by days after the first one, and how far off they and the recorded moves can be
+    test.each([
+        ['bought, and the price jumped the day after', [buy(342)], records([jump]), { 0: 248 }],
+        ['bought three hours before a jump on the same day', [buy(342)], records([[3, 342, 590]]), { 0: 248 }],
+        ['bought after the jump', [buy(590)], records([[-1, 342, 590]]), { 0: 0 }],
+        ['bought in the hour of the jump', [buy(342, 3)], records([[0.5, 342, 590]]), { 0: 0 }, 744],
+        [
+            'bought and sold in the hour of the jump',
+            [buy(342), sell(590, 1, 0.2)],
+            records([[0.5, 342, 590]]),
+            { 0: 0 },
+            248,
+        ],
+        ['another level of it', [buy(50, 1, 0, { enhancementLevel: 9 })], records([jump]), { 0: 0 }],
+        ['no records', [buy(342)], undefined, {}],
+        ['old stock sold before the jump', [sell(342, 5, 0)], records([jump]), { 0: -1240 }],
+        [
+            'old stock sold out, and bought again at another price',
+            [sell(342, 2, 0), buy(500, 2, 30)],
+            records([
+                [-20, 300, 342],
+                [40, 500, 590],
+            ]),
+            { 0: -496, 1: 180 },
+        ],
+        [
+            'three bought, two sold before the jump',
+            [buy(342, 3), sell(342, 2, 20)],
+            records([jump]),
+            { 0: 744, 1: -496 },
+        ],
+        [
+            'bought and sold again with no move in between',
+            [buy(100, 2), sell(130, 2, 3)],
+            records([
+                [-20, 80, 90],
+                [40, 500, 590],
+            ]),
+            { 0: 0 },
+        ],
+        [
+            'two rises and a fall',
+            [buy(400, 2)],
+            records([
+                [5, 400, 700],
+                [30, 700, 800],
+                [40, 800, 590],
+            ]),
+            { 0: 380 },
+        ],
+        [
+            'a day in between that did not list it',
+            [sell(100, 2, 0)],
+            records(
+                [
+                    [-40, 80, 100],
+                    [40, 500, 590],
+                ],
+                { whole: false }
+            ),
+            { 0: -980 },
+            800,
+            0,
+        ],
+    ])('%s', (_name, fills, prices, coins, unsure = 0, unsureMoves = unsure) => {
+        const byDay = tradeCorrections(fills, prices, value, D20);
+        const dayOf = (after) => localDayId(D20 + Number(after) * DAY);
+        expect(Object.fromEntries([...byDay].map(([day, entry]) => [day, entry.coins]))).toEqual(
+            Object.fromEntries(Object.entries(coins).map(([after, amount]) => [dayOf(after), amount]))
+        );
+        const total = (key) => [...byDay.values()].reduce((sum, entry) => sum + entry[key], 0);
+        expect([total('unsure'), total('unsureMoves'), total('unseen')]).toEqual([unsure, unsureMoves, 0]);
+    });
+
+    test('a trade that no list and no earlier price says anything of is counted as not followed', () => {
+        const byDay = tradeCorrections([buy(500, 2)], records([], { whole: false }), value, D20);
+        expect(byDay.get(localDayId(D20))).toMatchObject({ coins: 0, unsure: 0, unseen: 1000, traded: 1000 });
+    });
+
+    test('the parts add up to the change, and a record of another change is not used', () => {
+        const series = [
+            { t: D19, total: 1000 },
+            { t: D20 + 3600_000, total: 1300 },
+        ];
+        const record = (net, over = {}) => ({
+            days: [{ day: localDayId(D20), repriced: 248, own: 5, apart: 2, split: { net, exact: true } }],
+            prices: records([jump]),
+            totals: {
+                repriced: 248,
+                own: 5,
+                apart: 2,
+                movers: [{ hrid: BOOTS, level: 10, change: 248, oldPrice: 342, newPrice: 590 }],
+                ownWhy: ['version'],
+                missingDays: [],
+                split: { net, exact: true },
+                ...over,
+            },
+        });
+        const attribute = (net, over) =>
+            attributeGoldSources({
+                from: D20,
+                to: D20 + 7200_000,
+                series,
+                price: value,
+                tradeFills: [buy(342)],
+                repriced: record(net, over),
+            });
+        const { totals, days } = attribute(300);
+        for (const { parts } of [totals, days[0]]) {
+            expect(parts).toMatchObject({ net: 300, earned: 248, moved: 248, overlap: 248, own: 5, apart: 2 });
+            const { earned, moved, overlap, settingChange, own, apart, notExplained } = parts;
+            expect(earned + moved - overlap + settingChange + own + apart + notExplained).toBe(300);
+        }
+        expect(totals.residual).toBe(totals.parts.notExplained);
+
+        const other = attribute(299 - 1000).totals;
+        expect(other.parts).toMatchObject({ moved: null, own: 0, overlap: 248 });
+        // What the price did after the buy is in the marketplace row, recorded in this window or not
+        expect(other.parts.notExplained).toBe(300);
+        expect(other.movers).toEqual([]);
+
+        // A few minutes of a longer window are not used either, in the totals or in the days
+        const early = attribute(300, { tooShort: true, pending: true, recordedSince: D20 });
+        expect(early.totals).toMatchObject({ pricesPending: true, recordedSince: null, movers: [] });
+        for (const { parts } of [early.totals, early.days[0]]) {
+            expect(parts).toMatchObject({ moved: null, overlap: 248, notExplained: 300 });
+        }
+        expect(attribute(300, { recordedSince: D20 }).totals).toMatchObject({
+            pricesPending: false,
+            recordedSince: D20,
+        });
+    });
+});
+
+describe('the Labyrinth row', () => {
+    const start = dayStart('2026-08-20') + 3 * 3600_000;
+    const at = (hour) => start + hour * 3600_000;
+    const iso = (t) => new Date(t).toISOString();
+    const BOX = '/items/purdoras_box_combat';
+    const TOKEN = '/items/labyrinth_token';
+    const TORCH = '/items/expert_torch';
+    const TEA = '/items/expert_tea_crate';
+    const worth = { [BOX]: 1000, [TOKEN]: 10, [TORCH]: 5, [TEA]: 100 };
+    const boxes = (count) => ({ [BOX]: count });
+
+    /** Live readings of one run, `[t, loot]`, each its own stretch */
+    const live = (begun, ...readings) =>
+        readings.map(([t, loot]) => ({
+            d: localDayId(t),
+            runs: { [`labyrinth|${begun}`]: { stretches: [{ first: { t, loot }, last: { t, loot } }] } },
+        }));
+    const away = (from, to) => ({ d: localDayId(to), runs: {}, offline: [[from, to]] });
+    /** A finished run: 100 torches and a tea crate taken, 10 torches back, so 550 spent */
+    const run = (over = {}) => ({
+        key: iso(start),
+        startTrusted: true,
+        endedAt: at(6),
+        spent: { torch: 90, shroud: 0, beacon: 0 },
+        left: { torch: 10, shroud: 0, beacon: 0 },
+        itemHrids: { torch: TORCH, shroud: null, beacon: null },
+        crates: { tea: TEA, coffee: '', food: '' },
+        loot: boxes(4),
+        ...over,
+    });
+    const entry = (from, to, drops) => ({
+        actionHrid: '/actions/labyrinth/explore',
+        startTime: iso(from),
+        endTime: iso(to),
+        drops: Object.fromEntries(Object.entries(drops).map(([hrid, count]) => [`${hrid}::0`, count])),
+    });
+    const attribute = ({ days = [], runs = [], log = [], ...over } = {}) =>
+        attributeGoldSources({
+            from: D19,
+            to: dayEndOf('2026-08-20'),
+            price,
+            combatLootDays: days,
+            labyrinthRuns: runs,
+            lootEntries: log,
+            carriedAt: (hrid) => (hrid in worth ? { value: worth[hrid], partial: false } : null),
+            ...over,
+        });
+    const dayEndOf = (day) => dayStart(day) + 24 * 3600_000 - 1;
+
+    test.each([
+        [
+            'three records of one run',
+            { days: live(start, [at(5), boxes(3)]), runs: [run()], log: [entry(at(1), at(6), boxes(4))] },
+            4000 - 550,
+        ],
+        [
+            'two log entries inside one run: the larger',
+            { runs: [run({ loot: undefined })], log: [entry(at(1), at(2), boxes(2)), entry(at(3), at(5), boxes(5))] },
+            5000 - 550,
+        ],
+        [
+            'an entry after the known run ended is another run',
+            { runs: [run()], log: [entry(at(7), at(9), boxes(2))] },
+            4000 - 550 + 2000,
+        ],
+        [
+            'an entry across the start of a known run is set aside',
+            { runs: [run()], log: [entry(at(-1), at(6), boxes(9))] },
+            4000 - 550,
+        ],
+        [
+            'an unknown run stopped and queued again, two entries that open together: the larger',
+            { log: [entry(at(1), at(2), boxes(2)), entry(at(1), at(5), boxes(5))] },
+            5000,
+        ],
+        [
+            'two overlapping entries of an unknown run: the larger',
+            { log: [entry(at(1), at(3), boxes(2)), entry(at(2), at(5), boxes(3))] },
+            3000,
+        ],
+        [
+            'one run filed under both spellings of its start',
+            {
+                runs: [
+                    run(),
+                    run({ key: iso(start).replace('Z', '000001Z'), spent: { torch: 40 }, left: { torch: 60 } }),
+                ],
+            },
+            4000 - 550,
+        ],
+        ['a run still going, none of its supplies yet', { days: live(start, [at(1), {}], [at(2), boxes(2)]) }, 2000],
+        [
+            'what came while offline is the offline row’s',
+            { days: [...live(start, [at(2), boxes(1)], [at(6), boxes(5)]), away(at(2), at(6))] },
+            1000,
+        ],
+        [
+            'ended unseen while offline: what came back is the offline row’s too',
+            {
+                days: [...live(start, [at(2), boxes(1)]), away(at(2.1), at(8))],
+                runs: [
+                    run({
+                        endedAt: at(2),
+                        endedByInference: true,
+                        loot: boxes(1),
+                        spent: { torch: 40 },
+                        left: { torch: 60 },
+                    }),
+                ],
+            },
+            1000 - 600,
+        ],
+        [
+            'ended unseen, never offline: the unspent supplies count as back',
+            { runs: [run({ endedByInference: true })] },
+            4000 - 550,
+        ],
+        [
+            'entered while offline: its supplies are the offline row’s',
+            { days: [...live(start, [at(1), boxes(3)]), away(at(-1), at(1))], runs: [run()] },
+            1000 + 50,
+        ],
+        [
+            'a token net worth leaves out',
+            { runs: [run({ loot: { [TOKEN]: 700 } })], leftOut: (hrid) => hrid === TOKEN },
+            -550,
+        ],
+        ['a token net worth counts', { runs: [run({ loot: { [TOKEN]: 700 } })] }, 7000 - 550],
+        ['nothing recorded', {}, 0],
+        ['a run whose rewards nobody recorded is no loss', { runs: [run({ loot: undefined })] }, 0],
+        [
+            'runs only the log saw, after one not seen to its end: each its own',
+            {
+                days: live(start, [at(2), boxes(3)]),
+                log: [entry(at(8), at(12), boxes(4)), entry(at(14), at(20), boxes(2))],
+            },
+            9000,
+        ],
+        [
+            'the same, the first filed by inference',
+            {
+                runs: [run({ endedAt: at(2), endedByInference: true, loot: boxes(3) })],
+                log: [entry(at(8), at(12), boxes(4)), entry(at(14), at(20), boxes(2))],
+            },
+            9000 - 550,
+        ],
+        [
+            'the ledger saw it for longer than the live record did: a log entry in between is that run',
+            {
+                days: live(start, [at(2), boxes(1)]),
+                runs: [run({ endedAt: at(6), endedByInference: true })],
+                log: [entry(at(3), at(6), boxes(4))],
+            },
+            4000 - 550,
+        ],
+        [
+            'the ledger saw it after the offline stretch: its supplies came back later',
+            {
+                days: [...live(start, [at(2), boxes(4)]), away(at(2.1), at(4))],
+                runs: [run({ endedAt: at(6), endedByInference: true })],
+            },
+            4000 - 550,
+        ],
+        [
+            'an entry that opened while the run was seen, and outlasts it, is that run',
+            {
+                days: live(start, [at(2), boxes(3)]),
+                log: [entry(at(1), at(5), boxes(4)), entry(at(4), at(6), boxes(5))],
+            },
+            5000,
+        ],
+        [
+            'ended while the connection was down, the end read just after the login',
+            {
+                days: [...live(start, [at(2), boxes(1)]), away(at(2.1), at(8))],
+                runs: [run({ endedAt: at(8) + 20_000, loot: boxes(1) })],
+            },
+            1000 - 600,
+        ],
+        [
+            'still going at the login after an offline stretch: what came back later is its own',
+            {
+                days: [...live(start, [at(2), boxes(1)], [at(4), boxes(1)]), away(at(2.1), at(4))],
+                runs: [run({ endedAt: at(6), loot: boxes(1) })],
+            },
+            1000 - 550,
+        ],
+        [
+            'two copies, one from the door and one that saw the end: the fuller of each, never the sum',
+            {
+                runs: [
+                    run({
+                        key: iso(start).replace('Z', '000001Z'),
+                        spent: { torch: 60 },
+                        left: { torch: 40 },
+                        endedAt: at(3),
+                        endedByInference: true,
+                        loot: boxes(1),
+                    }),
+                    run({ startTrusted: false, spent: { torch: 30 }, crates: undefined }),
+                ],
+            },
+            4000 - 300 - 100,
+        ],
+        [
+            'an entry of a short run that opened just before the next one started',
+            {
+                days: [...live(start, [start + 30_000, boxes(5)]), ...live(start + 100_000, [at(2), boxes(1)])],
+                log: [entry(start + 10_000, start + 50_000, boxes(5))],
+            },
+            6000,
+        ],
+    ])('%s', (_name, input, expected) => {
+        const result = attribute(input);
+        expect(result.totals.sources.labyrinth).toBeCloseTo(expected, 6);
+        expect(result.totals.sources.combat).toBe(0);
+        expect(result.unpricedSourceItems.labyrinth).toEqual([]);
+    });
+
+    test('a run across midnight pays each day what it brought there, supplies at its start and end', () => {
+        const midnight = dayStart('2026-08-20');
+        const begun = midnight - 2 * 3600_000;
+        const result = attribute({
+            days: live(begun, [midnight - 1, boxes(1)], [midnight, boxes(1)]),
+            runs: [run({ key: iso(begun), endedAt: midnight + 3600_000 })],
+        });
+        const perDay = result.days.map((row) => Math.round(row.sources.labyrinth));
+        expect(perDay).toEqual([1000 - 500 - 100, 3000 + 50]);
+    });
+
+    test('opening the boxes it brought adds only the luck: what is held in the end is what came out', () => {
+        const { sources, chests } = attribute({
+            runs: [run()],
+            chestDays: [{ d: '2026-08-20', openings: { [BOX]: { count: 4, gained: { '/items/cheese': 30 } } } }],
+        }).totals;
+        expect(chests).toEqual({ loot: 3000, worth: 4000 });
+        expect(sources).toMatchObject({ labyrinth: 4000 - 550, chests: 3000 - 4000 });
+    });
+
+    test('an unpriced reward is named, and runs short of rewards or supplies are counted', () => {
+        const { unpricedSourceItems, labyrinthBasis } = attribute({
+            days: live(at(8), [at(9), boxes(1)]),
+            runs: [
+                run({ loot: { ...boxes(1), '/items/purity_rune': 1 } }),
+                run({ key: iso(at(7)), endedAt: at(7.5), crates: undefined }),
+                run({ key: iso(at(10)), endedAt: at(11), loot: undefined }),
+            ],
+        });
+        expect(unpricedSourceItems.labyrinth).toEqual(['/items/purity_rune']);
+        expect(labyrinthBasis).toEqual({
+            runs: 4,
+            noRewards: 1,
+            partRewards: 1,
+            noSupplies: 1,
+            partSupplies: 1,
+            ambiguousEntries: 0,
+        });
+    });
+});
+
+describe('residual decomposition by asset category', () => {
+    // `inventory` holds the coins as well, the way the tracker stores it
+    const open = { t: D19, total: 900, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
+    const close = { t: D20, total: 1450, gold: 150, inventory: 800, equipment: 300, listings: 50, house: 300 };
+    const without = (snapshot, field) => {
+        const { [field]: _gone, ...rest } = snapshot;
+        return rest;
+    };
+
+    test.each([
+        ['the coins count once and the parts add up', open, close, { gold: 50, items: 400, fixed: 100, sum: 550 }],
+        [
+            'coins spent on stock',
+            open,
+            { ...close, total: 900, gold: 0, inventory: 400, listings: 0, house: 200 },
+            { gold: -100, items: 100, fixed: 0, sum: 0 },
+        ],
+        [
+            'coins stated on one close only',
+            without(open, 'gold'),
+            close,
+            { gold: null, items: null, fixed: 100, sum: null },
+        ],
+    ])('%s', (_name, before, after, expected) => {
+        expect(categoryBreakdown(before, after)).toEqual({ ...expected, total: after.total - before.total });
     });
 
     test('a field present on one close and missing on the other makes its group null', () => {
@@ -2107,7 +2702,7 @@ describe('residual decomposition by asset category', () => {
         expect(breakdown.fixed).toBeNull();
         // The measurable groups still report, and the sum refuses to
         expect(breakdown.gold).toBe(50);
-        expect(breakdown.items).toBe(450);
+        expect(breakdown.items).toBe(400);
         expect(breakdown.sum).toBeNull();
     });
 
@@ -2127,8 +2722,8 @@ describe('residual decomposition by asset category', () => {
     test('the categories and the total may differ, and both are reported', () => {
         // `total` carries assets excluded from net worth; the fields do not
         const breakdown = categoryBreakdown(open, { ...close, total: 2000 });
-        expect(breakdown.sum).toBe(600);
-        expect(breakdown.total).toBe(1000);
+        expect(breakdown.sum).toBe(550);
+        expect(breakdown.total).toBe(1100);
     });
 
     test('the attribution carries a breakdown per day and for the window', () => {
@@ -2143,9 +2738,9 @@ describe('residual decomposition by asset category', () => {
             ],
         });
 
-        expect(result.days[0].categories).toMatchObject({ gold: 100, items: 100, fixed: 0 });
-        expect(result.days[1].categories).toMatchObject({ gold: -50, items: 350, fixed: 100 });
-        expect(result.totals.categories).toMatchObject({ gold: 50, items: 450, fixed: 100, sum: 600 });
+        expect(result.days[0].categories).toMatchObject({ gold: 100, items: 0, fixed: 0 });
+        expect(result.days[1].categories).toMatchObject({ gold: -50, items: 400, fixed: 100 });
+        expect(result.totals.categories).toMatchObject({ gold: 50, items: 400, fixed: 100, sum: 550 });
     });
 
     test('a day with only one close has no breakdown at all', () => {
@@ -2298,7 +2893,7 @@ describe('chest openings', () => {
             { d: '2026-08-20', openings: { '/items/purple_chest': { count: 3, gained: { '/items/cheese': 40 } } } },
             chestPrice
         );
-        expect(day.value).toBe(4000 - 3000);
+        expect(day).toMatchObject({ value: 4000 - 3000, loot: 4000, worth: 3000 });
         expect(day.unpricedItems).toBe(0);
         expect(day.unpricedChests).toBe(0);
     });
@@ -2622,6 +3217,8 @@ describe('items a priced row counted at nothing are named, per row', () => {
             itemFlowDays: [{ d: '2026-08-20', keys: {}, drinks: { '/items/coffee': 2 } }],
         });
         expect(result.unpricedSourceItems).toEqual({
+            alchemy: [],
+            labyrinth: [],
             combat: [],
             gathering: [],
             tasks: [],

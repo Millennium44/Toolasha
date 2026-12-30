@@ -46,6 +46,7 @@
  */
 
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
+import { CALIBRATION_BANDS, MIN_CALIBRATION_FIGHTS, calibrationBandIndex } from './labyrinth-calibration.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
@@ -256,10 +257,11 @@ export function rotateCohortForFingerprint(bucket, version = FINGERPRINT_VERSION
  *   of this floor, so a room that cleared was shrouded rather than won
  * @param {Function} [options.predictedFor] - (subjectHrid, roomLevel, kind) => rate or null
  * @param {Object|null} [options.rules] - `countingRules()`, or null while the game's rules cannot be told
+ * @param {string|null} [options.simVersion] - `simBuild()`, stamped beside the prediction as `predictedBy`
  * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean}} New state
  */
 export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
-    const { scope = '', predictedFor, shroudOnly = false, rules = null } = options;
+    const { scope = '', predictedFor, shroudOnly = false, rules = null, simVersion = null } = options;
     const nextTotals = { ...totals };
     // Rebuilt from this grid rather than merged into the old one, so descending
     // a floor drops the previous floor's squares instead of accumulating a map
@@ -348,7 +350,11 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         if (newEntries > 0) next.judged = Number.isFinite(predicted);
         const entryJudged = next.judged;
         const count = (bucket) =>
-            countEntries(bucket, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted, entryJudged });
+            countEntries(
+                bucket,
+                { subjectHrid, kind, roomLevel },
+                { newEntries, newClear, predicted, entryJudged, simVersion }
+            );
         nextTotals[key] = countUnderRules(nextTotals[key], count, countedEntry ? rules.keyFor(subjectHrid) : null);
         changed = true;
     }
@@ -373,11 +379,16 @@ function countUnderRules(held, count, rulesKey) {
  * A bucket with one room's new entries and clear added.
  * @param {Object|undefined} held - The bucket so far
  * @param {{subjectHrid: string, kind: string, roomLevel: number}} room
- * @param {{newEntries: number, newClear: number, predicted: number, entryJudged: boolean|undefined}} seen -
+ * @param {{newEntries: number, newClear: number, predicted: number, entryJudged: boolean|undefined,
+ *   simVersion: string|null}} seen -
  *   `predicted` is NaN without a sim. `entryJudged` says whether the room's latest entry was judged
  * @returns {Object}
  */
-function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted, entryJudged }) {
+function countEntries(
+    held,
+    { subjectHrid, kind, roomLevel },
+    { newEntries, newClear, predicted, entryJudged, simVersion }
+) {
     const bucket = rotateCohortForFingerprint(held || { subjectHrid, kind, roomLevel, attempts: 0, clears: 0 });
     const clears = bucket.clears + newClear;
     // The full-kit cohort: attempts folded with a prediction in effect at
@@ -418,7 +429,7 @@ function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newC
                       (Number(bucket.fullKitVariance) || 0) + (judgedNow ? predicted * (1 - predicted) * judgedNow : 0),
               }
             : {};
-    return {
+    const next = {
         ...bucket,
         subjectHrid,
         kind: kind || bucket.kind || '',
@@ -431,6 +442,12 @@ function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newC
         ...(Number.isFinite(predicted) ? { predicted } : {}),
         ...cohort,
     };
+    // Written with the prediction it names, and gone with it when the version cannot be told
+    if (Number.isFinite(predicted)) {
+        if (simVersion) next.predictedBy = simVersion;
+        else delete next.predictedBy;
+    }
+    return next;
 }
 
 /**
@@ -557,6 +574,7 @@ function countVisit(held, result, roomLevel) {
 /** What a bucket last heard of a room's rates: a claim about the game as it was when it was written */
 const CLAIMS = [
     'predicted',
+    'predictedBy',
     'predictedSeconds',
     'predictedFightSeconds',
     'predictedSuccess',
@@ -745,21 +763,50 @@ function roomMean(bucket, prefix, trials) {
     return { rate, rooms, low: Math.max(0, rate - margin), high: Math.min(1, rate + margin) };
 }
 
-/** The fewest fights a stored room sim can have run (`DECISION_MIN_TRIALS`), assumed when its count is not known */
-const MIN_ROOM_SIM_FIGHTS = 40;
+/** Lost fights a sim that won every one of its own still allows for, 19 times in 20 (the rule of three) */
+const RULE_OF_THREE = 3;
+/** The fewest fights a room sim is taken to have run (`DECISION_MIN_TRIALS`) */
+const FEWEST_SIM_FIGHTS = 40;
+/**
+ * The fights a room sim runs before it stops at 100%: what the default precision of 1 point asks for. The record does
+ * not keep the count, and a player's own precision setting moves it (100 at the least).
+ */
+const USUAL_SIM_FIGHTS = 189;
 
 /**
- * The rate a simulated 100% or 0% still allows for. A sim that won all N of its fights has not shown a sure win:
- * a loss rate up to about 3/N would have given the same result 19 times in 20 (the rule of three).
- * @param {number} p - The simulated rate, 0..1
- * @param {number} observed - The real rate, 0..1
- * @param {number} [simTrials] - Fights simulated; the fewest a room sim runs when not known
- * @returns {number} The allowed rate nearest the real one; a rate between 0 and 1 as given
+ * The odds a set of attempts is held to, once a simulated near-certainty is allowed its sampling error.
+ *
+ * A sim that won all N of its fights has not shown a sure win: a loss rate up to about 3/N would often have given the
+ * same result. N is not on record, so the allowance is 3 in 40 for a small record and shrinks as the real fights grow,
+ * down to 3 in 189. Real fights cannot make the sim's own sample larger than it was, so it stops there.
+ *
+ * Only what the near-certain attempts missed themselves is allowed for, and only up to the allowance: ones that lost
+ * nothing keep their odds, or they would hide a miss of the uncertain ones beside them. They share one allowance, since
+ * one each would let fifty levels of ten fights lose one in ten everywhere. At the edge of the allowance nothing
+ * changes, so there is no jump between a mean of 100% and one just under it.
+ *
+ * @param {Array<{attempts: number, clears: number, rate: number}>} parts - Attempts that shared a rate
+ * @param {boolean} short - The record fell short of the odds; otherwise it beat them, and near 0% is what is eased
+ * @returns {Array<{attempts: number, clears: number, rate: number}>}
  */
-function nearestSimulatedRate(p, observed, simTrials) {
-    if (p > 0 && p < 1) return p;
-    const slack = Math.min(0.5, 3 / (simTrials > 0 ? simTrials : MIN_ROOM_SIM_FIGHTS));
-    return p >= 1 ? Math.max(1 - slack, observed) : Math.min(slack, observed);
+function easedParts(parts, short) {
+    /** How likely the outcome was that did not come */
+    const claim = (rate) => (short ? rate : 1 - rate);
+    const isSure = (part) => claim(part.rate) > 1 - RULE_OF_THREE / FEWEST_SIM_FIGHTS;
+    let attempts = 0;
+    let missed = 0;
+    for (const part of parts) {
+        if (!isSure(part)) continue;
+        attempts += part.attempts;
+        missed += part.attempts * claim(part.rate) - (short ? part.clears : part.attempts - part.clears);
+    }
+    if (!(attempts > 0) || !(missed > 0)) return parts;
+    const least = 1 - RULE_OF_THREE / Math.min(Math.max(attempts, FEWEST_SIM_FIGHTS), USUAL_SIM_FIGHTS);
+    return parts.map((part) => {
+        if (!isSure(part)) return part;
+        const stated = claim(part.rate);
+        return { ...part, rate: claim(Math.max(Math.min(stated, least), stated - missed / attempts)) };
+    });
 }
 
 /**
@@ -774,11 +821,10 @@ function nearestSimulatedRate(p, observed, simTrials) {
  * @param {number} attempts - Fights had
  * @param {number} predicted - The simulated clear rate, 0..1
  * @param {Function} interval - wilsonInterval, injected to keep this pure
- * @param {Object} [sim] - For a rate that came from simulated fights; left out for a formula's or the server's
- * @param {number} [sim.trials] - How many fights, when known
+ * @param {boolean} [simulated] - The rate came from simulated fights, not from a formula or the server
  * @returns {Object} { observed, low, high, verdict, likelihood }
  */
-export function compareToPrediction(clears, attempts, predicted, interval, sim) {
+export function compareToPrediction(clears, attempts, predicted, interval, simulated = false) {
     const n = Math.max(0, Math.floor(attempts));
     const wins = Math.min(Math.max(0, Math.floor(clears)), n);
     if (n === 0) return { observed: null, verdict: 'no data' };
@@ -786,7 +832,7 @@ export function compareToPrediction(clears, attempts, predicted, interval, sim) 
     const observed = wins / n;
     const { low, high } = interval(wins, n);
     const stated = Math.min(1, Math.max(0, Number(predicted) || 0));
-    const p = sim ? nearestSimulatedRate(stated, observed, sim.trials) : stated;
+    const p = simulated ? easedParts([{ attempts: n, clears: wins, rate: stated }], observed < stated)[0].rate : stated;
 
     let verdict = 'consistent';
     if (Number.isFinite(predicted)) {
@@ -800,24 +846,23 @@ export function compareToPrediction(clears, attempts, predicted, interval, sim) 
 }
 
 /**
- * The whole record, one row per monster and level, worst-sampled last.
+ * One room's judged attempts against what they were predicted, under the minimum every reading of the record has.
  *
- * The prediction comes from the live sim cache when there is one and falls back
- * to whatever was stamped on the bucket when the fights happened. The live one
- * wins because it reflects the loadout you are wearing now, and a row compared
- * against a sim for gear you have since replaced is comparing to a claim nobody
- * is making any more.
- *
- * @param {Object} totals - The record
- * @param {Object} [options] - { predictedFor, trialsFor, interval, orderOf }
- * @param {Function} [options.predictedFor] - (monsterHrid, roomLevel) => rate or null
- * @param {Function} [options.trialsFor] - (monsterHrid, roomLevel, kind) => fights behind that rate, or null
- * @param {Function} options.interval - wilsonInterval, injected to keep this pure
- * @param {Function} [options.orderOf] - (subjectHrid) => sort key, so the list can
- *   follow the game's own order rather than the size of the sample
- * @returns {Array<Object>} Rows, in the game's order when one is given and
- *   most-fought first otherwise
+ * @param {{judged: number, clears: number, expected: number}} cohort - From {@link judgedThen}, with something judged
+ * @param {Function} interval - wilsonInterval, injected to keep this pure
+ * @param {boolean} simulated - The odds came from simulated fights
+ * @returns {Object} What {@link compareToPrediction} returns, 'too few to call' below the minimum, and `predicted`
  */
+export function judgeRoom({ judged, clears, expected }, interval, simulated) {
+    const predicted = Math.min(1, expected / judged);
+    const reading = compareToPrediction(clears, judged, predicted, interval, simulated);
+    if (judged < MIN_CALIBRATION_FIGHTS) reading.verdict = 'too few to call';
+    return { ...reading, predicted };
+}
+
+/** A sum left a hair off a whole number by floating point, put back on it */
+const snapped = (value) => (Math.abs(value - Math.round(value)) < 1e-9 ? Math.round(value) : value);
+
 /**
  * A bucket's full-kit cohort, with the double-count already on disk undone.
  *
@@ -838,8 +883,9 @@ export function compareToPrediction(clears, attempts, predicted, interval, sim) 
 function repairedCohort(bucket) {
     const judged = Math.max(0, Number(bucket.fullKitJudged) || 0);
     const clears = Math.max(0, Number(bucket.fullKitJudgedClears) || 0);
-    const expected = Math.max(0, Number(bucket.fullKitExpected) || 0);
-    const variance = Math.max(0, Number(bucket.fullKitVariance) || 0);
+    // Subtracting a mark leaves residues, and 0.9999999999999998 is not the certainty it was
+    const expected = Math.max(0, snapped(Number(bucket.fullKitExpected) || 0));
+    const variance = Math.max(0, snapped(Number(bucket.fullKitVariance) || 0));
     const attempts = Math.max(0, Number(bucket.attempts) || 0);
     if (judged <= attempts || judged <= 0) {
         return { judged, clears: Math.min(clears, judged), expected, variance };
@@ -853,24 +899,48 @@ function repairedCohort(bucket) {
     };
 }
 
-export function accuracyRows(totals, { predictedFor, trialsFor, interval, orderOf } = {}) {
+/**
+ * The attempts of one bucket that had a prediction when they were fought, and what those predictions add up to.
+ * @param {Object} bucket - A stored outcome bucket
+ * @returns {{judged: number, clears: number, expected: number, variance: number}} All zero when none had one
+ */
+export function judgedThen(bucket) {
+    return repairedCohort(rotateCohortForFingerprint(bucket || {}));
+}
+
+/**
+ * The whole record, one row per monster and level, worst-sampled last.
+ *
+ * Attempts are judged by the odds they were fought at, never by today's: gear bought since raises today's odds, and
+ * old losses set against them read as a sim that was too high when it was not. `predicted` is therefore the mean of
+ * the predictions in effect at each judged attempt, and `observed` and its band cover those attempts alone.
+ * An attempt with no prediction from its time is not judged; `attempts - cohort.judged` says how many. Today's odds
+ * ride along as `now`, for showing beside the verdict.
+ *
+ * @param {Object} totals - The record
+ * @param {Object} [options] - { predictedFor, interval, orderOf }
+ * @param {Function} [options.predictedFor] - (monsterHrid, roomLevel, kind) => today's rate or null
+ * @param {Function} options.interval - wilsonInterval, injected to keep this pure
+ * @param {Function} [options.orderOf] - (subjectHrid) => sort key, so the list can
+ *   follow the game's own order rather than the size of the sample
+ * @returns {Array<Object>} Rows, in the game's order when one is given and
+ *   most-fought first otherwise. A row with nothing judged has a null `predicted`, and `observed` over every attempt
+ */
+export function accuracyRows(totals, { predictedFor, interval, orderOf } = {}) {
     const rows = [];
     for (const bucket of Object.values(totals || {})) {
         const subjectHrid = bucketSubject(bucket);
         // The cohort as the current fingerprint definition sees it — see the
         // `cohort` field below for why the read path rotates too
         const current = rotateCohortForFingerprint(bucket);
-        const live = predictedFor ? rateOrNaN(predictedFor(subjectHrid, bucket.roomLevel, bucket.kind)) : NaN;
-        const predicted = Number.isFinite(live) ? live : rateOrNaN(bucket.predicted);
-        const known = Number.isFinite(predicted);
+        const cohort = repairedCohort(current);
+        const now = predictedFor ? rateOrNaN(predictedFor(subjectHrid, bucket.roomLevel, bucket.kind)) : NaN;
+        const known = cohort.judged > 0;
         const kind = bucket.kind || (subjectHrid.startsWith('/skills/') ? 'skilling' : 'combat');
-        // A skilling room's rate is worked out, not sampled. The record keeps no count beside a stored rate
-        const simTrials =
-            kind === 'combat' && Number.isFinite(live)
-                ? trialsFor?.(subjectHrid, bucket.roomLevel, kind) || null
-                : null;
-        const sim = kind === 'combat' ? { trials: simTrials } : undefined;
-        const verdict = compareToPrediction(bucket.clears, bucket.attempts, predicted, interval, sim);
+        // A skilling room's rate is worked out, not sampled. The record keeps no fight count beside a simulated one
+        const verdict = known
+            ? judgeRoom(cohort, interval, kind === 'combat')
+            : { ...compareToPrediction(bucket.clears, bucket.attempts, null, interval), predicted: null };
         const measured = roomMeasurements(bucket);
 
         rows.push({
@@ -880,14 +950,15 @@ export function accuracyRows(totals, { predictedFor, trialsFor, interval, orderO
             level: bucket.roomLevel,
             attempts: bucket.attempts,
             clears: bucket.clears,
-            predicted: known ? predicted : null,
-            fromCache: Number.isFinite(live),
-            simTrials,
+            predicted: verdict.predicted,
+            now: Number.isFinite(now) ? now : null,
+            // Which sim made the last stored prediction; absent on a record from before that was kept
+            predictedBy: bucket.predictedBy ?? null,
             observed: verdict.observed,
             low: verdict.low,
             high: verdict.high,
             likelihood: known ? verdict.likelihood : null,
-            verdict: known ? verdict.verdict : 'not simmed',
+            verdict: known ? verdict.verdict : 'not judged',
             measured,
             timing: roomTiming(bucket, measured),
             fightLength: fightLength(bucket),
@@ -902,7 +973,7 @@ export function accuracyRows(totals, { predictedFor, trialsFor, interval, orderO
             // reading it here would put pre-migration sums into a current-
             // version headline. Rotation is idempotent, so a bucket the fold
             // already rotated passes straight through.
-            cohort: repairedCohort(current),
+            cohort,
             // How many judged fights the fingerprint migration set aside for
             // this room — reported so a thinned cohort is explained rather than
             // looking like history that vanished
@@ -1121,66 +1192,58 @@ function actionRates(bucket, measured, interval) {
  * The record in one line: how many fights, and how many clears the sim owed you
  * against how many you got.
  *
- * Expected clears are summed only over rows that have a prediction, so the
- * comparison is like for like — folding in unsimmed rooms would credit the sim
- * with nought expected clears for fights it never made a claim about, and make
- * it look pessimistic in exactly the cases where it said nothing at all.
+ * Expected clears are summed only over the attempts that had a prediction when they were fought, each at that
+ * prediction, so the comparison is like for like — folding in unjudged ones would credit the sim with nought
+ * expected clears for fights it never made a claim about. `unjudged` counts those instead.
  *
- * The `cohort` block is the same comparison restricted to the full-kit cohort —
- * fights folded with a prediction in effect at fold time, under the current sim
- * model — which is what the headline shows by default. Fights judged only by a
- * later or legacy prediction are counted in `cohort.legacyExcluded` instead of
- * being pooled: those predictions came from a different model and pooling them
- * would test a claim nothing ever made.
+ * `cohort` holds the same figures under the names older readers know. Its `legacyExcluded` is the part of
+ * `unjudged` that did have a prediction, from a sim model or build reading since replaced.
  *
  * @param {Array<Object>} rows - Output of accuracyRows
  * @param {Function} [interval] - wilsonInterval, for the chance-level figures
- * @returns {{buckets: number, attempts: number, clears: number, judged: number,
- *   expected: number|null, sd: number|null, sigma: number|null,
+ * @returns {{buckets: number, attempts: number, clears: number, judged: number, unjudged: number,
+ *   judgedClears: number, expected: number|null, sd: number|null, sigma: number|null,
  *   contested: number, contestedByChance: number|null,
  *   cohort: {judged: number, judgedClears: number, expected: number|null,
  *   sd: number|null, sigma: number|null, legacyExcluded: number}}}
  */
 export function accuracySummary(rows, interval) {
     const list = Array.isArray(rows) ? rows : [];
-    const judged = list.filter((row) => row.predicted !== null);
+    const total = (of) => list.reduce((sum, row) => sum + (of(row) || 0), 0);
 
-    const expected = judged.length ? judged.reduce((sum, row) => sum + row.predicted * row.attempts, 0) : null;
-    const judgedClears = judged.reduce((sum, row) => sum + row.clears, 0);
-    const judgedAttempts = judged.reduce((sum, row) => sum + row.attempts, 0);
+    const attempts = total((row) => row.attempts);
+    const judged = total((row) => row.cohort?.judged);
+    const judgedClears = total((row) => row.cohort?.clears);
+    const expected = judged > 0 ? total((row) => row.cohort?.expected) : null;
 
     // How far the total is allowed to wander if every prediction is right. Most
     // rooms are near-certain and contribute almost nothing, so nearly all of it
     // comes from the handful that are genuinely uncertain — which is why "ten
     // clears below" can be a shrug or a finding and the figure alone cannot say
     // which.
-    const variance = judged.reduce((sum, row) => sum + row.attempts * row.predicted * (1 - row.predicted), 0);
-    const sd = judged.length && variance > 0 ? Math.sqrt(variance) : null;
-
-    const cohortJudged = list.reduce((sum, row) => sum + (row.cohort?.judged || 0), 0);
-    const cohortClears = list.reduce((sum, row) => sum + (row.cohort?.clears || 0), 0);
-    const cohortExpected = list.reduce((sum, row) => sum + (row.cohort?.expected || 0), 0);
-    const cohortVariance = list.reduce((sum, row) => sum + (row.cohort?.variance || 0), 0);
-    const cohortSd = cohortVariance > 0 ? Math.sqrt(cohortVariance) : null;
+    const variance = total((row) => row.cohort?.variance);
+    const sd = judged > 0 && variance > 0 ? Math.sqrt(variance) : null;
+    const sigma = sd ? (judgedClears - expected) / sd : null;
 
     return {
         buckets: list.length,
-        attempts: list.reduce((sum, row) => sum + row.attempts, 0),
-        clears: list.reduce((sum, row) => sum + row.clears, 0),
-        judged: judgedAttempts,
+        attempts,
+        clears: total((row) => row.clears),
+        judged,
         judgedClears,
+        unjudged: Math.max(0, attempts - judged),
         expected,
         sd,
-        sigma: sd && expected !== null ? (judgedClears - expected) / sd : null,
+        sigma,
         contested: list.filter((row) => row.verdict === 'sim too high' || row.verdict === 'sim too low').length,
-        contestedByChance: interval ? judged.reduce((sum, row) => sum + flagChance(row, interval), 0) : null,
+        contestedByChance: interval ? total((row) => flagChance(row, interval)) : null,
         cohort: {
-            judged: cohortJudged,
-            judgedClears: cohortClears,
-            expected: cohortJudged > 0 ? cohortExpected : null,
-            sd: cohortSd,
-            sigma: cohortSd ? (cohortClears - cohortExpected) / cohortSd : null,
-            legacyExcluded: Math.max(0, judgedAttempts - cohortJudged),
+            judged,
+            judgedClears,
+            expected,
+            sd,
+            sigma,
+            legacyExcluded: total((row) => row.legacyCohortJudged),
         },
     };
 }
@@ -1204,9 +1267,10 @@ export function accuracySummary(rows, interval) {
  * @returns {number} 0..1
  */
 function flagChance(row, interval) {
-    const n = Math.max(0, Math.floor(row.attempts));
+    const n = Math.max(0, Math.floor(row.cohort?.judged || 0));
     const p = Math.min(1, Math.max(0, row.predicted));
-    if (!n || !(p > 0) || !(p < 1)) return 0;
+    if (n < MIN_CALIBRATION_FIGHTS || !(p > 0) || !(p < 1)) return 0;
+    const simulated = row.kind === 'combat';
 
     let chance = 0;
     // In logs: (1 - p)^n is too small for a number at 99% over 162 fights, and every step after it stayed zero
@@ -1214,7 +1278,9 @@ function flagChance(row, interval) {
     const logOdds = Math.log(p) - Math.log1p(-p);
     for (let k = 0; k <= n; k++) {
         const { low, high } = interval(k, n);
-        if (p < low || p > high) chance += Math.exp(logPmf);
+        // The rate the row's own verdict would hold this result to
+        const held = simulated ? easedParts([{ attempts: n, clears: k, rate: p }], k / n < p)[0].rate : p;
+        if (held < low || held > high) chance += Math.exp(logPmf);
         // Step the binomial rather than recomputing the coefficient each time
         logPmf += Math.log((n - k) / (k + 1)) + logOdds;
     }
@@ -1264,6 +1330,9 @@ const COUNTERS = [
     // a counter, and differencing it would produce a version number of zero.
     'legacyCohortJudged',
 ];
+
+/** What the judged attempts add up to: four figures that mean something only together */
+const JUDGED_SUMS = ['fullKitJudged', 'fullKitJudgedClears', 'fullKitExpected', 'fullKitVariance'];
 
 /**
  * The record since a mark, rather than since the beginning.
@@ -1331,6 +1400,15 @@ export function totalsSince(totals, baseline) {
         };
         clamp('clears', 'attempts');
         clamp('fullKitJudgedClears', 'fullKitJudged');
+        // The mark and the record can come from two copies that judged different attempts, and then the difference
+        // describes no set of attempts at all. Such a room is not judged for the period, rather than misjudged
+        const judged = Number(since.fullKitJudged) || 0;
+        const expected = (Number(bucket.fullKitExpected) || 0) - (Number(before.fullKitExpected) || 0);
+        const mixed =
+            judged > (Number(since.attempts) || 0) ||
+            expected > judged + 1e-9 ||
+            JUDGED_SUMS.some((field) => (Number(bucket[field]) || 0) - (Number(before[field]) || 0) < -1e-9);
+        if (mixed) for (const field of JUDGED_SUMS) if (since[field]) since[field] = 0;
 
         // Nothing has happened here since the mark, so it is not part of the
         // period at all — listing it would fill the panel with empty rooms
@@ -1350,9 +1428,17 @@ export function totalsSince(totals, baseline) {
  * them, because no single level ever gathers enough fights to prove it.
  *
  * Pooling asks the other question: over everything you have ever done in a
- * Crafting room, did the sim's claims add up? The prediction is the
- * attempt-weighted average of the per-level ones, which is what "expected
- * clears ÷ attempts" means, so the comparison stays like for like.
+ * Crafting room, did the sim's claims add up? Each attempt counts at the odds it was fought at, and an attempt
+ * without any is left out of both sides.
+ *
+ * `bands` splits the same attempts by how likely the clear was, since a sim can be right about the easy rooms of a
+ * monster and wrong about the hard ones. The record keeps sums and not single attempts, so a level goes whole into
+ * the band of the mean prediction its attempts had.
+ *
+ * Dozens of these are read at once, and at one in twenty each some would call a miss on a perfect sim. The room types
+ * therefore share one twentieth between them, and so do the bands: with every prediction right, either list calls a
+ * miss about one time in twenty (Bonferroni). Two lists and not one, since a room type is the sum of its own bands and
+ * one list of both would allow for the same fights twice. See {@link clearsTail} for the likelihood itself.
  *
  * @param {Array<Object>} rows - Output of `accuracyRows`
  * @param {Function} interval - wilsonInterval, injected to keep this pure
@@ -1361,6 +1447,14 @@ export function totalsSince(totals, baseline) {
  */
 export function accuracyBySubject(rows, interval, orderOf) {
     const groups = new Map();
+    const emptyPool = () => ({ judged: 0, judgedClears: 0, expected: 0, variance: 0, parts: [] });
+    const pool = (into, cohort, predicted) => {
+        into.judged += cohort.judged;
+        into.judgedClears += cohort.clears;
+        into.expected += cohort.expected;
+        into.variance += cohort.variance;
+        into.parts.push({ attempts: cohort.judged, clears: cohort.clears, rate: predicted });
+    };
 
     for (const row of Array.isArray(rows) ? rows : []) {
         if (!groups.has(row.subjectHrid)) {
@@ -1371,15 +1465,10 @@ export function accuracyBySubject(rows, interval, orderOf) {
                 levels: 0,
                 attempts: 0,
                 clears: 0,
-                // Only the rows with a prediction, so the comparison is like for
-                // like — folding in unsimmed rooms would credit the sim with no
-                // expected clears for fights it made no claim about
-                judged: 0,
-                judgedClears: 0,
-                expected: 0,
-                simTrials: Infinity,
+                ...emptyPool(),
                 lowestLevel: row.level,
                 highestLevel: row.level,
+                bands: CALIBRATION_BANDS.map((band) => ({ ...band, ...emptyPool() })),
             });
         }
 
@@ -1390,41 +1479,42 @@ export function accuracyBySubject(rows, interval, orderOf) {
         group.lowestLevel = Math.min(group.lowestLevel, row.level);
         group.highestLevel = Math.max(group.highestLevel, row.level);
 
-        if (row.predicted !== null) {
-            group.judged += row.attempts;
-            group.judgedClears += row.clears;
-            group.expected += row.predicted * row.attempts;
-            // The thinnest sim in the pool; 0 for one whose count is not known
-            group.simTrials = Math.min(group.simTrials, row.simTrials || 0);
+        if (row.predicted !== null && row.cohort?.judged > 0) {
+            pool(group, row.cohort, row.predicted);
+            pool(group.bands[calibrationBandIndex(row.predicted)], row.cohort, row.predicted);
         }
     }
 
-    const out = [...groups.values()].map((group) => {
-        const predicted = group.judged > 0 ? group.expected / group.judged : null;
-        const check =
-            group.judged > 0
-                ? compareToPrediction(
-                      group.judgedClears,
-                      group.judged,
-                      predicted,
-                      interval,
-                      group.kind === 'combat' ? { trials: group.simTrials } : undefined
-                  )
-                : { observed: null, verdict: 'not simmed' };
+    const verdictsIn = (pools) => pools.filter((one) => one.judged >= MIN_CALIBRATION_FIGHTS).length;
+    const subjectVerdicts = verdictsIn([...groups.values()]);
+    const bandVerdicts = verdictsIn([...groups.values()].flatMap((group) => group.bands));
 
+    const judge = ({ parts, ...one }, kind, verdicts) => {
+        if (!(one.judged > 0)) {
+            return { ...one, predicted: null, observed: null, likelihood: null, offBy: null, verdict: 'not judged' };
+        }
+        const observed = one.judgedClears / one.judged;
+        const offBy = one.judgedClears - one.expected;
+        const short = offBy < 0;
+        // A simulated near-certainty still allows for a few misses; a worked-out one does not
+        const held = kind === 'combat' ? easedParts(parts, short) : parts;
+        const likelihood = clearsTail(held, one.judgedClears, short);
+        let verdict = 'consistent';
+        if (one.judged < MIN_CALIBRATION_FIGHTS) verdict = 'too few to call';
+        else if (likelihood < 0.05 / 2 / verdicts) verdict = short ? 'sim too high' : 'sim too low';
+        return { ...one, predicted: Math.min(1, one.expected / one.judged), observed, likelihood, offBy, verdict };
+    };
+
+    const out = [...groups.values()].map((group) => {
+        const judged = judge(group, group.kind, subjectVerdicts);
+        const { low, high } = judged.judged > 0 ? interval(judged.judgedClears, judged.judged) : {};
         return {
-            ...group,
-            predicted,
-            observed: check.observed,
-            low: check.low,
-            high: check.high,
-            verdict: group.judged > 0 ? check.verdict : 'not simmed',
-            likelihood: group.judged > 0 ? check.likelihood : null,
-            // What the pooled record says the sim owes you, in clears. The sign
-            // is the thing to read: consistently negative across levels is a
-            // model that is too optimistic about this room, whatever any one
-            // level's interval allows for.
-            offBy: group.judged > 0 ? group.judgedClears - group.expected : null,
+            ...judged,
+            // Nothing judged: how it went is still worth reading
+            observed: judged.observed ?? (group.attempts > 0 ? group.clears / group.attempts : null),
+            low,
+            high,
+            bands: group.bands.filter((band) => band.judged > 0).map((band) => judge(band, group.kind, bandVerdicts)),
         };
     });
 
@@ -1438,6 +1528,48 @@ export function accuracyBySubject(rows, interval, orderOf) {
         out.sort((a, b) => b.attempts - a.attempts || b.clears - a.clears);
     }
     return out;
+}
+
+/**
+ * The chance of a total at least this far out, on the side it lies, if every attempt had the odds it was given.
+ *
+ * The spread of such a total is the sum of p(1 - p) over the attempts, which is less than a single rate at their
+ * mean would give, and near 0% and 100% it leans to one side too far for a normal curve to be trusted at the odds
+ * asked about here. So the distribution is built attempt by attempt. Ends too unlikely to matter are dropped on
+ * the way, which keeps a pool of thousands to a few hundred steps each.
+ *
+ * @param {Array<{attempts: number, rate: number}>} parts - Attempts that shared a rate
+ * @param {number} clears - How many of them were cleared
+ * @param {boolean} short - The chance of this many or fewer; otherwise of this many or more
+ * @returns {number} 0..1
+ */
+export function clearsTail(parts, clears, short) {
+    /** The least number of clears still possible, and the chance of it and of each one above it */
+    let least = 0;
+    let chances = [1];
+    for (const { attempts, rate } of parts) {
+        if (rate >= 1) least += attempts;
+        if (!(rate > 0) || rate >= 1) continue;
+        for (let i = 0; i < attempts; i++) {
+            const next = new Array(chances.length + 1).fill(0);
+            for (let k = 0; k < chances.length; k++) {
+                next[k] += chances[k] * (1 - rate);
+                next[k + 1] += chances[k] * rate;
+            }
+            let from = 0;
+            let to = next.length;
+            while (next[from] < 1e-15) from++;
+            while (next[to - 1] < 1e-15) to--;
+            least += from;
+            chances = from > 0 || to < next.length ? next.slice(from, to) : next;
+        }
+    }
+    let tail = 0;
+    for (let k = 0; k < chances.length; k++) {
+        const wins = least + k;
+        if (short ? wins <= clears : wins >= clears) tail += chances[k];
+    }
+    return Math.min(1, tail);
 }
 
 /**
@@ -1482,29 +1614,20 @@ export function accuracyReport(
     out.push(
         `${fights} ${fights === 1 ? 'fight' : 'fights'} over ${buckets} room/level ${buckets === 1 ? 'bucket' : 'buckets'}`
     );
-    // The headline is the current-model cohort, judged at the prediction in
-    // effect when each fight was folded; older fights are counted, not pooled
-    const cohort = summary.cohort;
-    if (cohort && cohort.expected !== null) {
-        const off = cohort.judgedClears - cohort.expected;
-        out.push(
-            `Judged (current sim model): ${cohort.judged} fights, expected ${cohort.expected.toFixed(1)} clears, ` +
-                `got ${cohort.judgedClears} (${off >= 0 ? '+' : ''}${off.toFixed(1)}` +
-                (cohort.sd ? `, ${cohort.sigma.toFixed(1)} sd on a spread of ${cohort.sd.toFixed(1)})` : ')')
-        );
-    }
-    if (cohort && cohort.legacyExcluded > 0) {
-        out.push(`${cohort.legacyExcluded} older fights from a previous sim model excluded`);
-    }
     if (summary.expected === null || summary.expected === undefined) {
-        out.push('No simulated rates to compare against yet.');
+        out.push('None is judged: no prediction from the current sim model was on record when they were fought.');
     } else {
         const off = (summary.judgedClears ?? 0) - summary.expected;
         out.push(
-            `All eras pooled (for reference only): ${summary.judged} fights, expected ` +
+            `Judged by the odds at the time: ${summary.judged} fights, expected ` +
                 `${summary.expected.toFixed(1)} clears, got ${summary.judgedClears} ` +
                 `(${off >= 0 ? '+' : ''}${off.toFixed(1)}` +
                 (summary.sd ? `, ${summary.sigma.toFixed(1)} sd on a spread of ${summary.sd.toFixed(1)})` : ')')
+        );
+    }
+    if (summary.unjudged > 0) {
+        out.push(
+            `${summary.unjudged} not judged: no prediction from the current sim model was on record when they were fought`
         );
     }
     out.push(
@@ -1516,7 +1639,14 @@ export function accuracyReport(
 
     out.push('');
     out.push('BY ROOM TYPE (pooled across levels)');
-    out.push('subject\tkind\tlevels\tattempts\tclears\texpected\toff by\tsim\tactual\t95% band\tverdict');
+    out.push(
+        '"sim" is what was predicted at the time, and it, "actual" and the verdict cover the judged attempts only.'
+    );
+    out.push('Verdicts here and in the next table allow for how many each table has.');
+    out.push(`No verdict is given in any table on fewer than ${MIN_CALIBRATION_FIGHTS} judged attempts.`);
+    out.push(
+        'subject\tkind\tlevels\tattempts\tclears\tjudged\tjudged clears\texpected\toff by\tsim\tactual\t95% band\tverdict'
+    );
     for (const group of bySubject) {
         out.push(
             [
@@ -1525,6 +1655,8 @@ export function accuracyReport(
                 `${group.levels} (${group.lowestLevel}-${group.highestLevel})`,
                 group.attempts,
                 group.clears,
+                group.judged,
+                group.judgedClears,
                 group.judged > 0 ? group.expected.toFixed(1) : '—',
                 group.offBy === null ? '—' : `${group.offBy >= 0 ? '+' : ''}${group.offBy.toFixed(1)}`,
                 pct(group.predicted),
@@ -1535,12 +1667,38 @@ export function accuracyReport(
         );
     }
 
+    const banded = bySubject.filter((group) => group.bands?.length);
+    if (banded.length) {
+        out.push('');
+        out.push('BY ROOM TYPE AND PREDICTED CHANCE (each level in the band of its mean prediction)');
+        out.push('subject\tpredicted\tjudged\tjudged clears\texpected\tspread\tsim\tactual\tverdict\tlikelihood');
+        for (const group of banded) {
+            for (const band of group.bands) {
+                out.push(
+                    [
+                        label(group.subjectHrid),
+                        band.label,
+                        band.judged,
+                        band.judgedClears,
+                        band.expected.toFixed(1),
+                        Math.sqrt(band.variance).toFixed(1),
+                        pct(band.predicted),
+                        pct(band.observed),
+                        band.verdict,
+                        band.likelihood.toFixed(4),
+                    ].join('\t')
+                );
+            }
+        }
+    }
+
     out.push('');
     out.push('BY ROOM AND LEVEL');
     out.push('Seconds are per clear and include the attempts you lose, on both sides — that is');
     out.push('what the calculator predicts, so it is what the measurement has to be.');
     out.push(
-        'subject\tlevel\tattempts\tclears\tsim\tactual\tsim raw\tactual raw\t95% band\tverdict\tlikelihood\t' +
+        'subject\tlevel\tattempts\tclears\tjudged\tjudged clears\tsim\tactual\tsim raw\tactual raw\t95% band\t' +
+            'verdict\tlikelihood\tsim now\tlast known sim version\t' +
             'sim secs/clear\treal secs/clear\tsecs in a winning visit'
     );
     for (const row of rows) {
@@ -1550,6 +1708,8 @@ export function accuracyReport(
                 row.level,
                 row.attempts,
                 row.clears,
+                row.cohort?.judged ?? 0,
+                row.cohort?.clears ?? 0,
                 pct(row.predicted),
                 pct(row.observed),
                 // Unrounded, so the arithmetic can be checked from the file
@@ -1558,6 +1718,8 @@ export function accuracyReport(
                 `${pct(row.low)}-${pct(row.high)}`,
                 row.verdict,
                 row.likelihood === null ? '—' : row.likelihood.toFixed(4),
+                pct(row.now),
+                row.predictedBy || '—',
                 row.timing ? row.timing.predicted.toFixed(0) : '—',
                 row.timing ? row.timing.actual.toFixed(0) : '—',
                 row.timing?.perFinishedVisit ? row.timing.perFinishedVisit.toFixed(0) : '—',

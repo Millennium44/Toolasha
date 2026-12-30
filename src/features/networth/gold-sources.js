@@ -21,13 +21,15 @@
  * attributed sources is reported as a residual and never distributed across the
  * sources to make the table balance. A residual is real information:
  *
- * - market movement — everything owned repriced, which no activity caused;
- * - activity older than a recorder's coverage window (the loot log keeps five
- *   hundred entries, the combat session history fifty runs);
- * - activity nothing records at all (quests, task rewards, chest opens,
- *   guild contributions, gifts);
- * - valuation drift, because every source here is priced at *today's* market,
- *   not at the price on the day it happened.
+ * - market movement — everything owned repriced, which no activity caused. On days `networth-repriced.js` recorded it is
+ *   a part of its own ({@link changeParts}), and only on the others is it in here;
+ * - activity older than a recorder's coverage window (the loot log keeps a
+ *   bounded number of entries, the combat session history fifty runs);
+ * - activity nothing records at all (gifts, guild contributions, trades with
+ *   the game's own shops);
+ * - valuation drift, because most sources here are priced at *today's* market,
+ *   not at the price on the day it happened. Production, offline progress and
+ *   what enhancing spent keep the price they were recorded at.
  *
  * A balancing plug hides all four. The residual names them.
  *
@@ -80,6 +82,12 @@
  * runs, each carrying its own estimate of what it consumed. A run counts the
  * most either saw, never their sum — see {@link combatConsumablesByDay}.
  *
+ * ## A labyrinth run is read the same way
+ *
+ * Its rewards are a running total too, read live from `labyrinth_updated`, by the loot log and by the labyrinth run
+ * ledger, and a run counts the most any of them saw — see {@link labyrinthByDay}. The boxes among them are booked at
+ * what net worth carries an unopened one at, so the chest row's share of them is only the luck of the opening.
+ *
  * ## Days are local
  *
  * A day here means the day the user experienced, midnight to midnight in
@@ -104,9 +112,12 @@ import {
     standingLevel,
 } from '../enhancement/enhancement-session.js';
 import { localDayKey, localDayStart } from './networth-calendar.js';
-import { stepBetween } from './networth-markers.js';
+import { countedShares, describeChanges, stepBetween } from './networth-markers.js';
 import { ownPlayer } from '../../utils/combat-players.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { ALCHEMY_BONUS_DROPS, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
+import { parseItemHash } from '../../utils/item-hash.js';
+import { LABYRINTH_RUN_PREFIX, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 
 /**
  * How many archived combat runs the history keeps, when the caller does not
@@ -121,13 +132,15 @@ export const GATHERING_ACTION_TYPES = ['/action_types/foraging', '/action_types/
 
 /**
  * The rows whose figure counts items at their price, and so go short (or, for a cost, too low) when an item has none:
- * the income rows read "≥" and the cost rows "~". Chests, alchemy, enhancement, production and the marketplace carry
- * their own counters, which this does not repeat.
+ * the income rows read "≥" and the cost rows "~", and so does a row that holds both. Chests, enhancement, production and the marketplace carry their own
+ * counters, which this does not repeat, and so do the alchemy runs: here alchemy is its side drops only.
  */
 export const PRICED_SOURCE_KINDS = {
     combat: 'income',
+    labyrinth: 'both',
     gathering: 'income',
     tasks: 'income',
+    alchemy: 'income',
     consumables: 'cost',
     dungeonKeys: 'cost',
     skillingDrinks: 'cost',
@@ -136,6 +149,7 @@ export const PRICED_SOURCE_KINDS = {
 /** The attributed sources, in the order the panel stacks and lists them */
 export const SOURCE_KEYS = [
     'combat',
+    'labyrinth',
     'gathering',
     'production',
     'tasks',
@@ -166,6 +180,18 @@ export const SOURCE_META = {
             'two added together, and time spent offline is left to the offline row. The live record is ' +
             'forward-only — it starts the day it was installed.',
     },
+    labyrinth: {
+        label: 'Labyrinth',
+        measured: true,
+        source: 'Labyrinth runs recorded live, with the loot log and the labyrinth run ledger',
+        note:
+            'The boxes, tokens, runes and other rewards of your labyrinth runs, less the torches, shrouds, beacons and ' +
+            'crates they used. Everything counts at the value net worth gives it: a box at what it holds unopened (what ' +
+            'comes out of it beyond that is in the chest row), a token not at all while net worth leaves tokens out. ' +
+            'Supplies are taken off when a run starts and what is left of them comes back when it ends; a run still ' +
+            'going has none taken off yet. Spending tokens in the shop is a swap and is not counted. Each run counts ' +
+            'the most any one record saw, and time spent offline is left to the offline row.',
+    },
     gathering: {
         label: 'Gathering',
         measured: true,
@@ -182,7 +208,8 @@ export const SOURCE_META = {
         source: 'Production income recorder',
         note:
             'Outputs minus inputs for cooking, brewing, crafting, tailoring and cheesesmithing, ' +
-            'estimated from the recipe and the number of actions completed — rare extras are not counted.',
+            'estimated from the recipe and the number of actions completed — rare extras are not counted. Priced ' +
+            'when the actions completed, not at today’s market.',
     },
     tasks: {
         label: 'Tasks',
@@ -204,28 +231,31 @@ export const SOURCE_META = {
             'out. Only tasks that left the board while the tracker was listening; the last two thousand are kept.',
     },
     chests: {
-        label: 'Chests opened',
+        label: 'Chest luck',
         measured: true,
         source: 'Chest opening recorder',
         note:
-            'What came out of the chests you opened, less what the chests themselves were worth. An unopened ' +
-            'chest is already priced at its expected value in your net worth, so opening one only moves the ' +
-            'account by the difference between what it owed and what it paid: this row is realised luck against ' +
-            'expectation, and it is as often negative as positive.',
+            'Only the luck: what came out of the chests and boxes you opened, less what they and their keys were ' +
+            'worth. An unopened chest is already in your net worth at its expected value, so opening one only ' +
+            'moves the account by the difference, which is as often negative as positive. The line under the row ' +
+            'has both sides.',
     },
     alchemy: {
         label: 'Alchemy',
         measured: true,
-        source: 'Alchemy session stores',
+        source: 'Alchemy session stores, with the loot log for the side drops',
         note:
             'Recorded transmute, decompose and coinify results, less the items, catalysts and coin fees spent. ' +
-            'Time spent offline is left to the offline row.',
+            'The side drops (Alchemy Essence, Artisan’s Crates) come from the loot log, which the game only sends ' +
+            'while its panel is open, so some can be missing. Time spent offline is left to the offline row.',
     },
     enhancement: {
         label: 'Enhancement',
         measured: true,
         source: 'Enhancement sessions',
-        note: 'What each item gained in value by being enhanced, less the materials, coins and protections spent.',
+        note:
+            'What each item gained in value by being enhanced, at today’s market, less the materials, coins and ' +
+            'protections spent, at the price when they were spent.',
     },
     marketplace: {
         label: 'Marketplace',
@@ -241,7 +271,9 @@ export const SOURCE_META = {
         label: 'Offline progress',
         measured: true,
         source: 'Production income recorder',
-        note: 'The Welcome Back summary, recorded as it arrives. Nothing before the recorder existed can be recovered.',
+        note:
+            'The Welcome Back summary, priced as it arrives and after market tax, unlike the other rows, which ' +
+            'count items before tax. Nothing before the recorder existed can be recovered.',
     },
     consumables: {
         label: 'Consumables',
@@ -773,6 +805,67 @@ function bookedAlchemyGaps(session, offlineLogins) {
 }
 
 /**
+ * The lines under the Alchemy row. Every stored session says which action it was; one that does not is in `other`, so
+ * that the lines always add up to the row.
+ */
+export const ALCHEMY_KIND_LABELS = {
+    coinify: 'Coinify',
+    decompose: 'Decompose',
+    transmute: 'Transmute',
+    other: 'Other alchemy',
+};
+
+/** @returns {Object<string, number>} One zero per alchemy kind */
+function emptyAlchemyKinds() {
+    return Object.fromEntries(Object.keys(ALCHEMY_KIND_LABELS).map((kind) => [kind, 0]));
+}
+
+/**
+ * The side drops of the alchemy runs in the loot log: the essence and crates any alchemy action can give on top of its
+ * own outputs. The session trackers leave them out, so the loot log is the only record of them.
+ *
+ * Nothing the sessions hold is taken from here. An item in the input's own output table is the tracker's (transmuting
+ * into Alchemy Essence), and so is one that a run of the same item over the same time has in its results. An input
+ * whose table is not known gives nothing: a missing side drop stays in the residual, a doubled one would not.
+ *
+ * @param {Array<Object>} entries - Loot log entries, of any action
+ * @param {Array<Object>} sessions - Stored alchemy sessions, each with its `kind`
+ * @param {Function} outputsOf - `(itemHrid, kind) => Array<string>|null`, the input's own output table
+ * @returns {Array<{kind: string, start: number, end: number, drops: Object<string, number>}>} One per action
+ */
+export function alchemySideDrops(entries, sessions, outputsOf) {
+    const runs = new Map();
+    for (const entry of entries || []) {
+        const kind = getAlchemyTypeFromActionHrid(entry?.actionHrid);
+        const start = Date.parse(entry?.startTime);
+        const { itemHrid: input } = parseItemHash(entry?.primaryItemHash);
+        const table = kind && kind !== 'unrefine' && input ? outputsOf(input, kind) : null;
+        if (!table || !Number.isFinite(start)) continue;
+        const ended = Date.parse(entry.endTime);
+        const end = Number.isFinite(ended) && ended > start ? ended : start;
+        // Two copies of one action are one action: the one further along
+        const id = `${entry.actionHrid}|${entry.startTime}`;
+        if (runs.get(id)?.end >= end) continue;
+
+        const held = new Set(table);
+        for (const session of sessions || []) {
+            const from = num(session?.startTime);
+            if (session?.kind !== kind || session.inputItemHrid !== input || !from) continue;
+            if (from > end || sessionSpanEnd(session, from) < start) continue;
+            for (const itemHrid of Object.keys(session.results || {})) held.add(itemHrid);
+        }
+        const drops = {};
+        for (const [key, count] of Object.entries(entry.drops || {})) {
+            const { itemHrid } = splitDropKey(key);
+            if (!ALCHEMY_BONUS_DROPS.has(itemHrid) || held.has(itemHrid) || !(num(count) > 0)) continue;
+            drops[itemHrid] = (drops[itemHrid] || 0) + num(count);
+        }
+        runs.set(id, { kind, start, end, drops });
+    }
+    return [...runs.values()].filter((run) => Object.keys(run.drops).length > 0);
+}
+
+/**
  * One offline stretch of an alchemy run as a session of its own, to be valued by the same rule.
  * @param {Object} session - The run
  * @param {Object} gap - One of its `offlineGaps`
@@ -1142,6 +1235,198 @@ export function marketplaceByDay(fills, marketTax, value = () => null) {
     return byDay;
 }
 
+/** How far back a trade looks for a price, or a sale for the units it sold. As far as `prices` go before a window */
+const PRICE_REACH_MS = 7 * 24 * 3600_000;
+
+/**
+ * What the marketplace row holds of price changes after its trades, by the day of the trade.
+ *
+ * The row values both sides of a trade at today's price, so whatever the price did between the trade and now is in it: a
+ * rise makes a buy look better than it was, and a sale worse. This is that difference, from what the hourly readings
+ * valued the item at around the trade (`networth-repriced.js`), so that the row without it is what the trade itself
+ * brought. It does not depend on the window: the days of one add up to it.
+ *
+ * What the item was worth at a trade:
+ * - for a buy, its price before its next recorded move, since what was bought was held from then on; for a sale, its
+ *   price after its last one, since what was sold was held until then. The two differ where none was held in between;
+ * - for units bought and sold with no move in between, the same price on both sides, whatever it was;
+ * - for a trade between two readings that differ, the later one's. On which side of the trade the price moved is not
+ *   known, so the whole move counts as `unsure`.
+ *
+ * Only the day's largest movers are recorded by name. Where a trade cannot be followed to a recorded price because a day
+ * in between did not have the item in its list, has no record or lacks the price before the move, the difference
+ * between the nearest prices on both sides is `unsure` as well, and with only one of them its coins are `unseen`.
+ * @param {Array<Object>} fills - Trade ledger fill records, any order, from before the window too
+ * @param {Array<Object>} prices - `prices` of `repricedInWindow`
+ * @param {Function} value - `(itemHrid, enhancementLevel) => number|null`, as the marketplace row uses
+ * @param {number} from - Window start, epoch ms
+ * @returns {Map<string, {coins: number, unsure: number, unsureMoves: number, unseen: number, traded: number}>} Day id →
+ *   the difference, how far it can be off, how far what prices did can be off for the same trades, and the coins of the
+ *   trades that could not be followed and of all
+ */
+export function tradeCorrections(fills, prices, value, from) {
+    const byDay = new Map();
+    if (!prices?.length || !Array.isArray(fills)) return byDay;
+
+    const stepsOf = new Map();
+    // Stretches that do not say what an item did unless it is among their `keys`
+    const blind = [{ from: -Infinity, through: prices[0].from, keys: new Set() }];
+    for (const [i, record] of prices.entries()) {
+        const keys = new Set();
+        for (const { hrid, level, steps } of record.items) {
+            const key = `${hrid}|${level}`;
+            keys.add(key);
+            if (!stepsOf.has(key)) stepsOf.set(key, []);
+            stepsOf.get(key).push(...steps.filter((step) => step.oldPrice !== step.newPrice));
+        }
+        if (!record.whole) blind.push({ from: record.from, through: record.through, keys });
+        const next = prices[i + 1];
+        if (next && next.from > record.through + 60_000) {
+            blind.push({ from: record.through, through: next.from, keys: new Set() });
+        }
+    }
+
+    const tradesOf = new Map();
+    for (const fill of fills) {
+        if (!fill?.itemHrid || !(num(fill.quantity) > 0) || !(fill.t >= from - PRICE_REACH_MS)) continue;
+        if (fill.side !== 'buy' && fill.side !== 'sell') continue;
+        const key = `${fill.itemHrid}|${num(fill.enhancementLevel)}`;
+        if (!tradesOf.has(key)) tradesOf.set(key, []);
+        tradesOf.get(key).push(fill);
+    }
+
+    const add = (t, amounts) => {
+        const day = localDayId(t);
+        if (!byDay.has(day)) byDay.set(day, { coins: 0, unsure: 0, unsureMoves: 0, unseen: 0, traded: 0 });
+        for (const [key, amount] of Object.entries(amounts)) byDay.get(day)[key] += amount;
+    };
+    for (const [key, trades] of tradesOf) {
+        const today = value(trades[0].itemHrid, num(trades[0].enhancementLevel));
+        if (!Number.isFinite(today)) continue;
+        const isBlind = (start, end) =>
+            blind.some((stretch) => stretch.from < end && stretch.through > start && !stretch.keys.has(key));
+        for (const { before, across, after, lots } of betweenSteps(trades, stepsOf.get(key) || [])) {
+            for (const { bought, sold, quantity, price } of lots) {
+                const t = sold ?? bought;
+                add(t, { traded: quantity * price });
+                const book = (worth) => {
+                    if (bought !== null) add(bought, { coins: quantity * (today - worth) });
+                    if (sold !== null) add(sold, { coins: -quantity * (today - worth) });
+                };
+                if (across) {
+                    const move = quantity * Math.abs(across.newPrice - across.oldPrice);
+                    book(across.newPrice);
+                    add(t, { unsure: move, unsureMoves: move });
+                    continue;
+                }
+                // A record can hold a move without the price before it
+                const later = after
+                    ? {
+                          price: after.oldPrice ?? after.newPrice,
+                          isBlind: after.oldPrice === null || isBlind(t, after.from),
+                      }
+                    : { price: today, isBlind: isBlind(t, Infinity) };
+                const isNear = before && t - before.through <= PRICE_REACH_MS;
+                const earlier = isNear ? { price: before.newPrice, isBlind: isBlind(before.through, t) } : null;
+                const known = (sold === null ? [later, earlier] : [earlier, later]).filter(Boolean);
+                const best = known.find((side) => !side.isBlind) || known[0];
+                book(best.price);
+                if (!best.isBlind || (bought !== null && sold !== null)) continue;
+                if (earlier) add(t, { unsure: quantity * Math.abs(later.price - earlier.price) });
+                else add(t, { unseen: quantity * price });
+            }
+        }
+    }
+    for (const entry of byDay.values()) entry.coins = Math.round(entry.coins) || 0;
+    return byDay;
+}
+
+/**
+ * One item's trades by where they lie among the moves of its price: between two of them, or inside one. In each, a sale
+ * takes the latest units bought there before it, and the rest of the buys and sales stand alone.
+ * @param {Array<Object>} trades - Its fills, any order
+ * @param {Array<Object>} steps - The moves, oldest first
+ * @returns {Array<{before: Object|undefined, across: Object|null, after: Object|undefined, lots: Array<{bought:
+ *   number|null, sold: number|null, quantity: number, price: number}>}>}
+ */
+function betweenSteps(trades, steps) {
+    const groups = [];
+    let index = 0;
+    for (const { t, side, quantity, price } of [...trades].sort((x, y) => x.t - y.t)) {
+        while (index < steps.length && steps[index].through <= t) index += 1;
+        const across = steps[index]?.from < t ? steps[index] : null;
+        let group = groups.at(-1);
+        if (group?.index !== index || group.across !== across) {
+            group = { index, before: steps[index - 1], across, after: steps[index], lots: [], held: [] };
+            groups.push(group);
+        }
+        const lot = { bought: null, sold: null, quantity: num(quantity), price: num(price) };
+        if (side === 'buy') {
+            group.held.push({ ...lot, bought: t });
+            continue;
+        }
+        while (lot.quantity > 0 && group.held.length > 0 && t - group.held.at(-1).bought <= PRICE_REACH_MS) {
+            const held = group.held.at(-1);
+            const taken = Math.min(lot.quantity, held.quantity);
+            group.lots.push({ ...held, sold: t, quantity: taken });
+            lot.quantity -= taken;
+            held.quantity -= taken;
+            if (!(held.quantity > 0)) group.held.pop();
+        }
+        if (lot.quantity > 0) group.lots.push({ ...lot, sold: t });
+    }
+    return groups.map(({ before, across, after, lots, held }) => ({ before, across, after, lots: [...lots, ...held] }));
+}
+
+/**
+ * A measured change as parts that add up to it: `net = earned + moved - overlap + settingChange + own + apart +
+ * notExplained`.
+ *
+ * Where no price record covers any of the stretch, `moved` is null, never 0, and what prices did is in `notExplained`.
+ * @param {Object} measured - The change and what is known of it
+ * @param {number} measured.net - The measured change
+ * @param {number} measured.earned - What the source rows add up to
+ * @param {number} measured.settingChange - The step of the net worth settings
+ * @param {Object|null} [measured.repriced] - One day, or the totals, of `repricedInWindow`; used only when its split is
+ *   of this same change
+ * @param {number} [measured.overlap] - What `earned` holds of price changes after a trade, see {@link tradeCorrections}.
+ *   It is in there whether or not a record covers this stretch, because the price may have moved after it
+ * @param {number} [measured.unsure] - How many coins `overlap` can be off by
+ * @param {number} [measured.unsureMoves] - How many coins `moved` can be off by, for units traded as a price moved
+ * @param {boolean} [measured.unseen] - Whether most of what was traded could not be followed to a price of its time
+ * @returns {{net: number, earned: number, moved: number|null, overlap: number, unsure: number, unsureMoves: number,
+ *   unseen: boolean, settingChange: number, own: number, apart: number, notExplained: number, exact: boolean}}
+ */
+export function changeParts({
+    net,
+    earned,
+    settingChange,
+    repriced = null,
+    overlap = 0,
+    unsure = 0,
+    unsureMoves = 0,
+    unseen = false,
+}) {
+    const recorded = repriced?.split && Math.abs(repriced.split.net - net) < 1 ? repriced : null;
+    const moved = recorded ? recorded.repriced : null;
+    const own = recorded?.own || 0;
+    const apart = recorded?.apart || 0;
+    return {
+        net,
+        earned,
+        moved,
+        overlap,
+        unsure,
+        unsureMoves,
+        unseen,
+        settingChange,
+        own,
+        apart,
+        notExplained: net - earned - (moved ?? 0) + overlap - settingChange - own - apart,
+        exact: recorded?.split.exact === true,
+    };
+}
+
 /**
  * The net worth measured at the end of each day in a window.
  *
@@ -1183,6 +1468,8 @@ export function dailyCloseSnapshots(series) {
 
 /**
  * Which snapshot fields make up each of the three things a residual can be.
+ *
+ * `inventory` holds the coins that `gold` states on its own, so {@link categoryBreakdown} takes them out of `items`.
  *
  * `guildShrines` is deliberately optional even on a current snapshot — the
  * tracker writes it only when the calculator actually costed the shrines — so a
@@ -1247,9 +1534,12 @@ export function categoryDelta(open, close, fields) {
  * three would be an invention. These are the raw category deltas, reported
  * beside the residual rather than instead of it.
  *
+ * The coins are part of `inventory` as well as `gold`, so `items` is its fields less the coins' own change. When the
+ * coins cannot be measured, `items` cannot be told from them and is null too.
+ *
  * `sum` is the three added up, which is the non-excluded net worth: `total`
  * also carries whatever the user excluded from their net worth, so the two can
- * differ and the panel says so rather than pretending they balance.
+ * differ and the panel says by how much rather than pretending they balance.
  *
  * @param {Object|null} open - The earlier close snapshot
  * @param {Object|null} close - The later close snapshot
@@ -1260,15 +1550,10 @@ export function categoryBreakdown(open, close) {
     if (!open || !close) return null;
 
     const breakdown = { gold: null, items: null, fixed: null, sum: null, total: null };
-    let sum = 0;
-    let complete = true;
-    for (const key of CATEGORY_KEYS) {
-        const value = categoryDelta(open, close, CATEGORY_FIELDS[key]);
-        breakdown[key] = value;
-        if (value === null) complete = false;
-        else sum += value;
-    }
-    breakdown.sum = complete ? sum : null;
+    for (const key of CATEGORY_KEYS) breakdown[key] = categoryDelta(open, close, CATEGORY_FIELDS[key]);
+    if (breakdown.items !== null) breakdown.items = breakdown.gold === null ? null : breakdown.items - breakdown.gold;
+    const values = CATEGORY_KEYS.map((key) => breakdown[key]);
+    breakdown.sum = values.includes(null) ? null : values.reduce((sum, value) => sum + value, 0);
     if (Number.isFinite(open.total) && Number.isFinite(close.total)) breakdown.total = close.total - open.total;
     return breakdown;
 }
@@ -1282,9 +1567,9 @@ function isPriceableDetailKey(key) {
     const id = String(key || '');
     if (id.startsWith('/items/coin:')) return false;
     // Only genuine `itemHrid:enhancementLevel` holdings. `house:`, `ability:`,
-    // `abilitybook:` and `listing:` entries either are not priced from an order
-    // book at all or pack several rows into one count, and value/count on those
-    // is not a unit price
+    // `abilitybook:` and `listing:` entries move with the market too (a room is
+    // its materials, an ability its books), but each packs several things into
+    // one value, and value/count on those is not a unit price
     return id.startsWith('/items/');
 }
 
@@ -1371,11 +1656,13 @@ export function marketMovement(snapshots) {
  * @param {Function} [carriedAt] - `(itemHrid) => {value: number, partial: boolean}|null`, what net worth carries a
  *   chest or key at; defaults to `price`
  * @param {Function} [chestKeyOf] - `(chestHrid) => keyHrid|null`, the key a chest takes to open
- * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number,
- *   partlyPricedChests: number}} The day
+ * @returns {{value: number, loot: number, worth: number, unpricedItems: number, unpricedChests: number,
+ *   unpricedKeys: number, partlyPricedChests: number}} The day: what came out, what the chests and keys were worth,
+ *   and `value`, the one less the other
  */
 export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price), chestKeyOf = () => null) {
-    let value = 0;
+    let cameOut = 0;
+    let worth = 0;
     let unpricedItems = 0;
     let unpricedChests = 0;
     let unpricedKeys = 0;
@@ -1407,11 +1694,40 @@ export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price),
         const key = keyHrid ? carriedAt(keyHrid) : null;
         if (keyHrid && !key) unpricedKeys += count;
 
-        value += loot - (chest.value + (key?.value || 0)) * count;
+        cameOut += loot;
+        worth += (chest.value + (key?.value || 0)) * count;
         if (chest.partial || key?.partial) partlyPricedChests += count;
     }
 
-    return { value, unpricedItems, unpricedChests, unpricedKeys, partlyPricedChests };
+    return {
+        value: cameOut - worth,
+        loot: cameOut,
+        worth,
+        unpricedItems,
+        unpricedChests,
+        unpricedKeys,
+        partlyPricedChests,
+    };
+}
+
+/**
+ * The net worth settings changed between two readings whose effect cannot be told apart from the market: a pricing
+ * side, a value source, the enhancement and cape rules. The switches whose step is known are in `settingChange`.
+ * @param {Array<Object>} series - Net worth snapshots, markers and all
+ * @param {number} fromT - Exclusive start
+ * @param {number} toT - Inclusive end
+ * @returns {Array<{day: string, text: string}>} The day each was first read, and what changed, oldest first
+ */
+export function repricingChanges(series, fromT, toT) {
+    const shares = countedShares(series);
+    return (series || [])
+        .filter((point) => point?.marker && point.marker.small !== true && point.t > fromT && point.t <= toT)
+        .sort((a, b) => a.t - b.t)
+        .flatMap((point) => {
+            const unseparated = shares.get(point.t)?.unseparated || [];
+            const changes = (point.marker.changes || []).filter((change) => unseparated.includes(change.id));
+            return changes.length > 0 ? [{ day: localDayId(point.t), text: describeChanges({ changes }) }] : [];
+        });
 }
 
 /**
@@ -1740,6 +2056,8 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
     let liveSince = null;
     for (const row of liveDays || []) {
         for (const [key, held] of Object.entries(row?.runs || {})) {
+            // A labyrinth run's key is not a date; not every engine's `Date.parse` is sure to say so
+            if (key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
             const start = Date.parse(key);
             if (!Number.isFinite(start)) continue;
             const run = runAt(start);
@@ -1817,6 +2135,259 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
     }
 
     return { byDay, cededByDay, coveredDays, watchedDays, liveSince, ambiguousEntries };
+}
+
+/** What a labyrinth run is entered with, and takes from the bag at its start */
+const LABYRINTH_SUPPLIES = ['torch', 'shroud', 'beacon'];
+
+/**
+ * Two ledger copies of one run as one: the supplies of the copy that saw more spent, the larger count of each reward,
+ * and the end of a copy that saw it. Nothing is added up, since both watched the same run.
+ * @param {Object} a - One copy
+ * @param {Object} b - The other
+ * @returns {Object} A ledger record
+ */
+function oneLedgerRun(a, b) {
+    const spent = (run) => LABYRINTH_SUPPLIES.reduce((sum, kind) => sum + num(run?.spent?.[kind]), 0);
+    const [fuller, other] = spent(b) > spent(a) ? [b, a] : [a, b];
+    const merged = { ...fuller };
+
+    const hasLoot = (run) => Boolean(run.loot) && typeof run.loot === 'object';
+    if (hasLoot(a) || hasLoot(b)) {
+        merged.loot = { ...(hasLoot(fuller) ? fuller.loot : {}) };
+        for (const [itemHrid, count] of Object.entries(hasLoot(other) ? other.loot : {})) {
+            merged.loot[itemHrid] = Math.max(num(merged.loot[itemHrid]), num(count));
+        }
+    }
+    if (!merged.crates && other.crates) merged.crates = other.crates;
+    merged.itemHrids = { ...other.itemHrids };
+    for (const [kind, itemHrid] of Object.entries(fuller.itemHrids || {})) {
+        if (itemHrid || !merged.itemHrids[kind]) merged.itemHrids[kind] = itemHrid;
+    }
+
+    // An end that was seen beats one that was inferred; of two seen the earlier, of two inferred the later sighting
+    const sawEnd = [a, b].filter((run) => run.endedByInference !== true);
+    merged.endedByInference = sawEnd.length === 0;
+    merged.endedAt =
+        sawEnd.length > 0
+            ? Math.min(...sawEnd.map((run) => num(run.endedAt)))
+            : Math.max(num(a.endedAt), num(b.endedAt));
+    // The supplies are whole only where one copy saw the run from its door to its end
+    merged.startTrusted = sawEnd.some((run) => run.startTrusted === true);
+    return merged;
+}
+
+/**
+ * The labyrinth runs the ledger holds, one per run: a run filed under two spellings of its start is one run.
+ * @param {Array<Object>} ledger - The labyrinth run ledger's ring
+ * @returns {Map<number, Object>} Start in epoch ms → the run
+ */
+function ledgerRunsByStart(ledger) {
+    const byStart = new Map();
+    for (const run of Array.isArray(ledger) ? ledger : []) {
+        const start = num(run?.startedMs) || Number(labyrinthRunStamp(run?.key));
+        if (!Number.isFinite(start) || start <= 0) continue;
+        const held = byStart.get(start);
+        byStart.set(start, held ? oneLedgerRun(held, run) : run);
+    }
+    return byStart;
+}
+
+/**
+ * What a ledger run took from the bag at its start and what of it came back.
+ * @param {Object} run - A labyrinth run ledger record
+ * @returns {{locked: Object<string, number>, returned: Object<string, number>, whole: boolean}|null} Drop maps, and
+ *   whether that is all of it (false when the run was joined part-way, its end was not seen, or its crates are not
+ *   recorded); null when the run says nothing of its supplies
+ */
+function labyrinthSupplies(run) {
+    const locked = {};
+    const returned = {};
+    let known = false;
+    let whole = run?.startTrusted === true && run?.endedByInference !== true;
+    for (const kind of LABYRINTH_SUPPLIES) {
+        const itemHrid = run?.itemHrids?.[kind];
+        const spent = num(run?.spent?.[kind]);
+        const left = num(run?.left?.[kind]);
+        if (!itemHrid) {
+            // An empty slot has nothing to spend; an amount with no item named is a cost nothing can price
+            if (spent > 0) whole = false;
+            continue;
+        }
+        known = true;
+        if (spent + left > 0) locked[itemHrid] = (locked[itemHrid] || 0) + spent + left;
+        if (left > 0) returned[itemHrid] = (returned[itemHrid] || 0) + left;
+    }
+    if (run?.crates && typeof run.crates === 'object') {
+        for (const itemHrid of Object.values(run.crates)) {
+            if (typeof itemHrid !== 'string' || !itemHrid) continue;
+            known = true;
+            locked[itemHrid] = (locked[itemHrid] || 0) + 1;
+        }
+    } else whole = false;
+    return known ? { locked, returned, whole } : null;
+}
+
+/**
+ * What the labyrinth brought on each day, less the supplies its runs used, each reward once.
+ *
+ * ## The rewards
+ *
+ * Three records read the same running total of a run: the live readings (`combat-loot-recorder.js`), the run ledger's
+ * last sighting of it, and a loot log entry. They are gathered under the run and costed by {@link combatRunDayValues},
+ * the way combat's are, so a run is worth the most any one of them saw.
+ *
+ * A loot log entry does not share its run's start: it opens at the run's first explore action, which has been seen from
+ * seconds to most of a day after the run was entered. Exploring stopped and queued again in the same run keeps that
+ * opening time and the total so far, so entries that open together are one run and later ones are other runs. So its
+ * run is the latest known one that had started by then and was still being seen: to its end, or, where nobody saw the
+ * end, to its last sighting. One that opens after that is another run. An entry that lies across the start of another
+ * known run is set aside, and an entry with no known run is a run of its own. Entries of unknown runs that overlap are
+ * one run: nobody is in two at once.
+ *
+ * ## The supplies
+ *
+ * Only the ledger has them. They leave the bag when the run starts and what was not used comes back when it ends, so
+ * they are booked at those two moments. One that falls in offline time is already in the Welcome Back summary and is
+ * left to the offline row, and so is the return of a run that was last seen before an offline stretch and not again
+ * until it had ended, whether the end was then inferred or read at the login.
+ *
+ * A run with no reward reading at all (the ledger has kept rewards since 2026-12-28 only) is left out, supplies too:
+ * booked, it would show as a loss.
+ *
+ * @param {Object} input
+ * @param {Array<Object>} [input.liveDays] - Combat loot recorder rows
+ * @param {Array<Object>} [input.ledger] - The labyrinth run ledger
+ * @param {Array<Object>} [input.entries] - Loot log entries, of any action
+ * @param {Array<Array<number>>} [input.offline] - Offline windows
+ * @param {Function} input.value - `(drops, from, to) => number`, what a set of items is worth; the span is the time
+ *   they came in, for naming what could not be priced
+ * @returns {{byDay: Map<string, number>, since: number|null, runs: Array<{from: number, to: number,
+ *   rewards: 'whole'|'part'|'none', supplies: 'whole'|'part'|'none'}>, ambiguousEntries: number}} Per-day net, where
+ *   the records start, the runs with what is known of their rewards (`part`: at least what is counted, the last of it may
+ *   have gone unseen; `none`: left out) and supplies, and the entries set aside
+ */
+export function labyrinthByDay({ liveDays = [], ledger = [], entries = [], offline = [], value = () => 0 } = {}) {
+    const byDay = new Map();
+    const add = (day, amount) => {
+        if (Number.isFinite(amount) && amount !== 0) byDay.set(day, (byDay.get(day) || 0) + amount);
+    };
+
+    const runs = new Map();
+    const runAt = (start) => {
+        if (!runs.has(start))
+            runs.set(start, { start, readings: [], lastSeen: null, ended: null, inferred: null, record: null });
+        return runs.get(start);
+    };
+    for (const row of liveDays || []) {
+        for (const [key, held] of Object.entries(row?.runs || {})) {
+            if (!key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
+            const start = Number(key.slice(LABYRINTH_RUN_PREFIX.length));
+            if (!Number.isFinite(start)) continue;
+            const run = runAt(start);
+            for (const reading of (held?.stretches || []).flatMap((stretch) => [stretch?.first, stretch?.last])) {
+                if (!Number.isFinite(reading?.t)) continue;
+                run.readings.push({ t: reading.t, value: value(reading.loot, start, reading.t), kind: 'live' });
+                run.lastSeen = Math.max(run.lastSeen ?? reading.t, reading.t);
+            }
+        }
+    }
+    for (const [start, record] of ledgerRunsByStart(ledger)) {
+        const run = runAt(start);
+        run.record = record;
+        const endedAt = Math.max(num(record.endedAt), start);
+        if (record.endedByInference !== true) run.ended = endedAt;
+        else run.inferred = endedAt;
+        // Runs from before the ledger kept the rewards have no `loot`, which is no reading and not a run of nothing
+        if (record.loot && typeof record.loot === 'object') {
+            run.readings.push({ t: endedAt, value: value(record.loot, start, endedAt), kind: 'archive' });
+        }
+    }
+
+    const known = [...runs.values()].sort((a, b) => a.start - b.start);
+    const maxKnown = (a, b) => (a === null || b === null ? (a ?? b) : Math.max(a, b));
+    for (const [index, run] of known.entries()) {
+        // An end nobody saw is filed at the ledger's last sighting of the run, or, after a lost connection, at its first
+        // of the next one, which says nothing about when this one was last seen
+        const wasSeen = run.inferred !== null && run.inferred < (known[index + 1]?.start ?? Infinity);
+        if (wasSeen || run.lastSeen === null) run.lastSeen = maxKnown(run.lastSeen, run.inferred);
+        run.until = run.ended ?? maxKnown(run.lastSeen, run.inferred) ?? run.start;
+    }
+    const holds = (run, t) => (run.ended === null ? t <= run.until : t < run.until);
+    const loose = [];
+    let ambiguousEntries = 0;
+    const explored = (entries || [])
+        .filter((entry) => String(entry?.actionHrid || '').startsWith('/actions/labyrinth/'))
+        .map((entry) => ({ entry, from: Date.parse(entry.startTime), ended: Date.parse(entry.endTime) }))
+        .filter(({ from }) => Number.isFinite(from))
+        .sort((a, b) => a.from - b.from);
+    for (const { entry, from, ended } of explored) {
+        const to = Number.isFinite(ended) && ended > from ? ended : from;
+        if (known.some(({ start }) => start > from + SAME_RUN_SLACK_MS && start < to - SAME_RUN_SLACK_MS)) {
+            ambiguousEntries += 1;
+            continue;
+        }
+        const reading = { t: to, value: value(entry.drops, from, to), kind: 'log' };
+        // The run it opened in; only an entry that opened in none may be one stamped just before its run's start
+        const before = known.findLast(({ start }) => start <= from);
+        const home =
+            before && holds(before, from)
+                ? before
+                : known.find(({ start }) => start > from && start <= from + SAME_RUN_SLACK_MS);
+        if (!home) {
+            loose.push({ start: from, end: to, reading });
+            continue;
+        }
+        home.readings.push(reading);
+        // It saw the run for longer than anything else did
+        if (home.ended === null) home.until = Math.max(home.until, to);
+    }
+
+    const all = [...known];
+    for (const { start, end, reading } of loose.sort((a, b) => a.start - b.start)) {
+        const last = all.at(-1);
+        if (last?.loose && (start < last.end || start === last.start)) {
+            last.readings.push(reading);
+            last.end = Math.max(last.end, end);
+        } else all.push({ start, end, readings: [reading], record: null, loose: true });
+    }
+
+    let since = null;
+    const seen = [];
+    for (const run of all) {
+        for (const [day, part] of combatRunDayValues(run.start, run.readings, offline).days) add(day, part.value);
+        if (since === null || run.start < since) since = run.start;
+
+        const supplies = run.record ? labyrinthSupplies(run.record) : null;
+        const lastReading = Math.max(...run.readings.map(({ t }) => t));
+        const sawAll = Number.isFinite(run.ended) && lastReading >= run.ended - SAME_RUN_SLACK_MS;
+        seen.push({
+            from: run.start,
+            to: Math.max(run.start, num(run.record?.endedAt), lastReading),
+            rewards: run.readings.length === 0 ? 'none' : sawAll ? 'whole' : 'part',
+            supplies: supplies ? (supplies.whole ? 'whole' : 'part') : 'none',
+        });
+        if (!supplies || run.readings.length === 0) continue;
+
+        const wasOffline = (t) => offline.some(([start, end]) => t >= start && t <= end);
+        if (!wasOffline(run.start)) {
+            add(localDayId(run.start), -value(supplies.locked, run.start, run.start));
+        }
+        const endedAt = Math.max(num(run.record.endedAt), run.start);
+        const next = known.find(({ start }) => start > run.start)?.start ?? Infinity;
+        // Last seen before an offline stretch and not again until it had ended. Compared with the slack, because the
+        // sightings are this device's stamps and the stretch the server's
+        const until = run.ended === null ? next : Math.min(next, endedAt);
+        const endedUnseenOffline =
+            run.lastSeen !== null &&
+            offline.some(
+                ([start, end]) => end > run.lastSeen && start > run.lastSeen - SAME_RUN_SLACK_MS && start < until
+            );
+        if (!wasOffline(endedAt) && !endedUnseenOffline) {
+            add(localDayId(endedAt), value(supplies.returned, endedAt, endedAt));
+        }
+    }
+    return { byDay, since, runs: seen, ambiguousEntries };
 }
 
 /**
@@ -2046,7 +2617,9 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Array<Object>} [input.enhancementSessions] - Stored enhancement sessions
  * @param {Array<Object>} [input.tradeFills] - Trade ledger fill records
  * @param {Array<Object>} [input.combatSessions] - Archived combat runs
- * @param {Array<Object>} [input.combatLootDays] - Combat loot recorder rows `{d, runs, offline}`
+ * @param {Array<Object>} [input.combatLootDays] - Combat loot recorder rows `{d, runs, offline}`, labyrinth runs among
+ *   them
+ * @param {Array<Object>} [input.labyrinthRuns] - The labyrinth run ledger
  * @param {Array<Object>} [input.itemFlowDays] - Item flow recorder rows
  *   `{d, gathering, keys, drinks, combatConsumables}`
  * @param {Array<Object>} [input.taskCompletions] - Claimed task records `{completedAt, coins, tokens, items}`
@@ -2061,15 +2634,24 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   gains (drops, rewards, chest contents) the market cannot price
  * @param {Function} [input.carriedAt] - `(itemHrid) => {value, partial}|null`, what net worth carries an opened
  *   chest and its key at, and whether that is a minimum
+ * @param {Function} [input.leftOut] - `(itemHrid) => boolean`, whether a net worth setting leaves the item out, so
+ *   that gaining or using one moves nothing
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
  * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
+ * @param {Function} [input.alchemyOutputsOf] - `(itemHrid, kind) => Array<string>|null`, what one alchemy input's own
+ *   output table can give, which the sessions record; null when the table is not known
  * @param {number} [input.marketTax] - Sell tax rate
+ * @param {Object|null} [input.repriced] - What `repricedInWindow` gave for this window and `series`
  * @returns {{
  *   from: number, to: number,
  *   days: Array<{day: string, sources: Object, explained: number, delta: number|null, residual: number|null,
- *     categories: Object|null}>,
+ *     parts: Object|null, categories: Object|null}>,
  *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
- *     coveredDays: {first: string, last: string}|null},
+ *     coveredDays: {first: string, last: string}|null, chests: {loot: number, worth: number},
+ *     alchemyKinds: Object<string, number>,
+ *     parts: Object|null, movers: Array<Object>, ownWhy: Array<string>, unrecordedDays: Array<string>,
+ *     recordedSince: number|null, pricesPending: boolean,
+ *     repricingChanges: Array<{day: string, text: string}>},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
  *   unpricedAlchemySessions: number,
@@ -2079,6 +2661,9 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partialOfflineSessions: number,
  *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
+ *   minimumSourceItems: Object<string, Array<string>>,
+ *   labyrinthBasis: {runs: number, noRewards: number, partRewards: number, noSupplies: number,
+ *     partSupplies: number, ambiguousEntries: number},
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
  *     sessionCap: number, capReached: boolean, liveSince: number|null, lastLootLog: number|null,
@@ -2098,6 +2683,7 @@ export function attributeGoldSources(input) {
         tradeFills = [],
         combatSessions = [],
         combatLootDays = [],
+        labyrinthRuns = [],
         itemFlowDays = [],
         taskCompletions = [],
         taskRerolls = [],
@@ -2120,11 +2706,14 @@ export function attributeGoldSources(input) {
         // What net worth carries an opened chest and its key at: `(itemHrid) => {value, partial}|null`.
         // Defaults to the gain pricer, every price of it whole
         carriedAt = null,
+        leftOut = () => false,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
         alchemyFeeOf = () => 0,
+        alchemyOutputsOf = () => null,
         marketTax = MARKET_TAX,
+        repriced = null,
     } = input || {};
 
     /**
@@ -2176,6 +2765,8 @@ export function attributeGoldSources(input) {
             noteUnpriced(source, itemHrid, enhancementLevel, count);
         }
     };
+    // Boxes an income row booked at what net worth carries them at, where that is itself only a minimum
+    const minimumSourceItems = Object.fromEntries(Object.keys(PRICED_SOURCE_KINDS).map((key) => [key, new Set()]));
     const spanInWindow = (from, to) => daySharesOfSpan(from, to).some(({ day }) => inWindow.has(day));
 
     // When the character was offline, from the Welcome Back summaries the
@@ -2285,12 +2876,47 @@ export function attributeGoldSources(input) {
     let unpricedChests = 0;
     let unpricedChestKeys = 0;
     let partlyPricedChests = 0;
+    const chestSides = new Map();
     const chestCarriedAt = carriedAt || wholePrices(dropPrice);
+    /**
+     * What a set of gained items is worth at the value net worth holds each at: a box at exactly what the chest row
+     * takes off when it is opened, so gaining and opening one never counts it twice.
+     * @param {string} source - Source key, for what had no price or only a minimum
+     * @param {Object<string, number>} drops - Drop key to count
+     * @param {boolean} noted - Whether the gain touches the window, so its gaps are worth naming
+     * @returns {number} Coins
+     */
+    const heldValue = (source, drops, noted) => {
+        let value = 0;
+        for (const [key, count] of Object.entries(drops || {})) {
+            const { itemHrid, enhancementLevel } = splitDropKey(key);
+            if (!itemHrid || !(num(count) > 0) || leftOut(itemHrid)) continue;
+            const carried = itemHrid === COIN_HRID || enhancementLevel > 0 ? null : chestCarriedAt(itemHrid);
+            if (carried) value += carried.value * num(count);
+            else value += dropUnitValue(dropPrice, itemHrid, enhancementLevel) * num(count);
+            if (!noted) continue;
+            if (!carried) noteUnpriced(source, itemHrid, enhancementLevel, count);
+            else if (carried.partial) minimumSourceItems[source].add(itemHrid);
+        }
+        return value;
+    };
+    const labyrinth = labyrinthByDay({
+        liveDays: combatLootDays,
+        ledger: labyrinthRuns,
+        entries: lootEntries,
+        offline: offlineWindows,
+        value: (drops, start, end) => heldValue('labyrinth', drops, spanInWindow(start, end)),
+    });
+    for (const [day, value] of labyrinth.byDay) add(day, 'labyrinth', value);
+    const labyrinthRunsSeen = labyrinth.runs.filter((run) => spanInWindow(run.from, run.to));
+
     for (const row of chestDays || []) {
         if (!row?.d) continue;
         const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
         add(row.d, 'chests', day.value);
         if (!inWindow.has(row.d)) continue;
+        const sides = chestSides.get(row.d) || { loot: 0, worth: 0 };
+        chestSides.set(row.d, { loot: sides.loot + day.loot, worth: sides.worth + day.worth });
         unpricedChestItems += day.unpricedItems;
         unpricedChests += day.unpricedChests;
         unpricedChestKeys += day.unpricedKeys;
@@ -2308,6 +2934,13 @@ export function attributeGoldSources(input) {
     // it its start day whole — which is what it always got.
     const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedAlchemySessions = 0;
+    const alchemyKinds = new Map(days.map((day) => [day, emptyAlchemyKinds()]));
+    // The one way into the Alchemy row, so its lines cannot come to anything else
+    const addAlchemy = (day, kind, value) => {
+        add(day, 'alchemy', value);
+        const kinds = alchemyKinds.get(day);
+        if (kinds && Number.isFinite(value)) kinds[Object.hasOwn(kinds, kind) ? kind : 'other'] += value;
+    };
     for (const session of alchemySessions || []) {
         const t = num(session?.startTime);
         if (!t) continue;
@@ -2334,7 +2967,15 @@ export function attributeGoldSources(input) {
                 ),
             0
         );
-        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) => add(day, 'alchemy', value));
+        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) =>
+            addAlchemy(day, session.kind, value)
+        );
+    }
+
+    // The side drops the trackers leave out. Each run at its own span: an alchemy action drops them at a steady rate
+    for (const run of alchemySideDrops(lootEntries, alchemySessions, alchemyOutputsOf)) {
+        const value = heldValue('alchemy', run.drops, spanInWindow(run.start, run.end));
+        spreadOnline(value, run.start, run.end, offlineWindows, (day, part) => addAlchemy(day, run.kind, part));
     }
 
     let unpricedEnhancementSessions = 0;
@@ -2433,7 +3074,8 @@ export function attributeGoldSources(input) {
     // The live combat feed: the running loot total read at the start and end of each watched stretch
     for (const row of combatLootDays || []) {
         if (!row?.d || !inWindow.has(row.d)) continue;
-        for (const held of Object.values(row.runs || {})) {
+        for (const [key, held] of Object.entries(row.runs || {})) {
+            if (key.startsWith(LABYRINTH_RUN_PREFIX)) continue;
             for (const stretch of held?.stretches || []) {
                 noteDrops('combat', stretch?.first?.loot);
                 noteDrops('combat', stretch?.last?.loot);
@@ -2530,8 +3172,31 @@ export function attributeGoldSources(input) {
     const firstCovered = windowDelta === null || firstClosed === 0 ? 0 : days.indexOf(closedDays[0]) + 1;
     const lastCovered = windowDelta === null ? days.length - 1 : days.indexOf(closedDays[closedDays.length - 1]);
 
+    // What prices did, from the record made beside the history: see networth-repriced.js
+    // A few minutes of a longer window would read as prices standing still: left out of its days and totals alike
+    const usable = repriced?.totals?.tooShort ? null : repriced;
+    const repricedDays = usable?.days || [];
+    const corrections = tradeCorrections(
+        tradeFills,
+        repriced?.prices,
+        dropPrice,
+        days.length > 0 ? dayStart(days[0]) : from
+    );
+    const correctionOver = (over) => {
+        const entries = over.map((day) => corrections.get(day)).filter(Boolean);
+        const total = (key) => entries.reduce((sum, entry) => sum + entry[key], 0);
+        return {
+            overlap: total('coins'),
+            unsure: Math.round(total('unsure')),
+            unsureMoves: Math.round(total('unsureMoves')),
+            unseen: total('unseen') > total('traded') / 2,
+        };
+    };
+
     const rows = [];
     const totalsSources = emptyTally();
+    const totalsChests = { loot: 0, worth: 0 };
+    const totalsAlchemyKinds = emptyAlchemyKinds();
     let totalExplained = 0;
 
     for (const [index, day] of days.entries()) {
@@ -2540,6 +3205,9 @@ export function attributeGoldSources(input) {
         for (const key of SOURCE_KEYS) explained += sources[key];
         if (index >= firstCovered && index <= lastCovered) {
             for (const key of SOURCE_KEYS) totalsSources[key] += sources[key];
+            for (const kind of Object.keys(totalsAlchemyKinds)) totalsAlchemyKinds[kind] += alchemyKinds.get(day)[kind];
+            totalsChests.loot += chestSides.get(day)?.loot || 0;
+            totalsChests.worth += chestSides.get(day)?.worth || 0;
             totalExplained += explained;
         }
 
@@ -2554,18 +3222,42 @@ export function attributeGoldSources(input) {
         const settingChange =
             delta === null ? 0 : stepBetween(series, previousSnapshot?.t ?? -Infinity, closeSnapshot?.t ?? -Infinity);
 
+        const parts =
+            delta === null
+                ? null
+                : changeParts({
+                      net: delta,
+                      earned: explained,
+                      settingChange,
+                      repriced: repricedDays.find((entry) => entry.day === day),
+                      ...correctionOver([day]),
+                  });
+
         rows.push({
             day,
             sources,
             explained,
             delta,
             settingChange,
-            residual: delta === null ? null : delta - explained - settingChange,
+            residual: parts?.notExplained ?? null,
+            parts,
             // What the day's change was made of, by asset category — null on a
             // day with only one close, because there is no pair to difference
             categories: delta === null ? null : categoryBreakdown(previousSnapshot, closeSnapshot),
         });
     }
+
+    const totalsParts =
+        windowDelta === null
+            ? null
+            : changeParts({
+                  net: windowDelta,
+                  earned: totalExplained,
+                  settingChange: windowSettingChange,
+                  repriced: usable?.totals,
+                  ...correctionOver(days.slice(firstCovered, lastCovered + 1)),
+              });
+    const pricesRecorded = Number.isFinite(totalsParts?.moved);
 
     return {
         from,
@@ -2582,7 +3274,24 @@ export function attributeGoldSources(input) {
             explained: totalExplained,
             delta: windowDelta,
             settingChange: windowSettingChange,
-            residual: windowDelta === null ? null : windowDelta - totalExplained - windowSettingChange,
+            // The two sides of the chest row, over the same days
+            chests: totalsChests,
+            // The Alchemy row by action, over the same days
+            alchemyKinds: totalsAlchemyKinds,
+            repricingChanges:
+                windowDelta === null
+                    ? []
+                    : repricingChanges(series, openingSnapshot?.t ?? -Infinity, closingSnapshot?.t ?? -Infinity),
+            residual: totalsParts?.notExplained ?? null,
+            // The measured change as parts that add up to it, the items whose price moved it most, and the days whose
+            // price moves were not recorded. `recordedSince` is when the record begins, where that is inside the change;
+            // `pricesPending` says that there is none to show yet
+            parts: totalsParts,
+            movers: pricesRecorded ? repriced.totals.movers : [],
+            ownWhy: pricesRecorded ? repriced.totals.ownWhy : [],
+            unrecordedDays: pricesRecorded ? repriced.totals.missingDays : [],
+            recordedSince: (pricesRecorded && repriced.totals.recordedSince) || null,
+            pricesPending: !pricesRecorded && repriced?.totals?.pending === true,
             categories: windowDelta === null ? null : categoryBreakdown(openingSnapshot, closingSnapshot),
         },
         // Price drift on stock held through the detail snapshots' own window,
@@ -2608,6 +3317,7 @@ export function attributeGoldSources(input) {
                 ),
                 combatLoot.liveSince
             ),
+            labyrinth: labyrinth.since,
             gathering: earlierOf(
                 earliest(lootEntries, (entry) =>
                     GATHERING_ACTION_TYPES.includes(actionType(entry?.actionHrid)) ? Date.parse(entry?.startTime) : NaN
@@ -2648,6 +3358,22 @@ export function attributeGoldSources(input) {
         unpricedSourceItems: Object.fromEntries(
             Object.entries(unpricedSourceItems).map(([key, items]) => [key, [...items].sort()])
         ),
+        // The boxes counted at a figure net worth itself holds only as a minimum, keyed the same way
+        minimumSourceItems: Object.fromEntries(
+            Object.entries(minimumSourceItems).map(([key, items]) => [key, [...items].sort()])
+        ),
+        // The runs behind the labyrinth row, and how many of them say what they used
+        labyrinthBasis: {
+            runs: labyrinthRunsSeen.length,
+            // Left out whole, so the counts under it are of the other runs
+            noRewards: labyrinthRunsSeen.filter(({ rewards }) => rewards === 'none').length,
+            partRewards: labyrinthRunsSeen.filter(({ rewards }) => rewards === 'part').length,
+            noSupplies: labyrinthRunsSeen.filter(({ rewards, supplies }) => rewards !== 'none' && supplies === 'none')
+                .length,
+            partSupplies: labyrinthRunsSeen.filter(({ rewards, supplies }) => rewards !== 'none' && supplies === 'part')
+                .length,
+            ambiguousEntries: labyrinth.ambiguousEntries,
+        },
         // What actually fed the combat row, so the panel can say so rather than
         // calling a fallback and a gap alike "Measured"
         combatBasis: {

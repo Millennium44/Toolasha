@@ -11,6 +11,7 @@
  * which is the behaviour the panel is built around.
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import tradeLedgerStore from '../market/trade-ledger-store.js';
@@ -46,7 +47,13 @@ import combatLootRecorder from './combat-loot-recorder.js';
 import itemFlowRecorder from './item-flow-recorder.js';
 import { withBookedOfflineWindows } from './gold-sources.js';
 import { getItemPrice } from '../../utils/market-data.js';
-import { calculateCraftingCostDetailed, networthCarriedValue, networthUnitValue } from './networth-calculator.js';
+import {
+    calculateCraftingCostDetailed,
+    networthCarriedValue,
+    networthUnitValue,
+    TOKEN_INCLUDE_SETTINGS,
+    tokenKind,
+} from './networth-calculator.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
@@ -68,6 +75,13 @@ import { withAbsurdAsksHeld } from '../../utils/market-values.js';
  * and a reader has no business writing.
  */
 const REROLL_HISTORY = { base: 'taskRerollHistory', store: 'rerollSpending' };
+
+/**
+ * Where the labyrinth run ledger keeps its finished runs: `STORAGE_KEY` and `STORE` in `labyrinth-run-ledger.js`, which
+ * the labyrinth map reads the same way. Read straight from storage for the reasons above: the ledger lives in the
+ * combat bundle, and a run waiting to be filed there is short only until the next labyrinth message.
+ */
+const LABYRINTH_LEDGER = { base: 'labyrinthRunLedger', store: 'labyrinth' };
 
 /** The three alchemy trackers, and the tag the attribution reads them under */
 const ALCHEMY_STORES = [
@@ -293,6 +307,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         combatLootDays,
         taskRerolls,
         itemFlowDays,
+        labyrinthRuns,
     ] = await Promise.all([
         attempt(
             'the loot log',
@@ -330,6 +345,14 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         ),
         // Same bundle as the recorder, so this is the copy it writes to
         attempt('the item flow recorder', () => itemFlowRecorder.load(), []),
+        attempt(
+            'the labyrinth run ledger',
+            async () => {
+                const runs = await storage.get(characterKey(LABYRINTH_LEDGER.base), LABYRINTH_LEDGER.store, []);
+                return Array.isArray(runs) ? runs : [];
+            },
+            []
+        ),
     ]);
 
     // Read at the same moment as the fills: a ledger still loading leaves them out of this answer
@@ -391,6 +414,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         combatSessions,
         combatLootDays: withBookedOfflineWindows(combatLootDays, productionDays),
         itemFlowDays,
+        labyrinthRuns,
         // The bound the archived runs are kept under, carried through so the
         // panel can say how far the combat fallback actually reaches back
         sessionCap: MAX_SESSIONS,
@@ -401,8 +425,19 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         chestKeyOf: (chestHrid) =>
             dataManager.getItemDetails?.(chestHrid)?.openKeyItemHrid || DUNGEON_CHEST_CHEST_KEYS[chestHrid] || null,
         carriedAt: createCarriedPricer(),
+        leftOut: (itemHrid) => {
+            const setting = TOKEN_INCLUDE_SETTINGS[tokenKind(itemHrid)];
+            return Boolean(setting) && config.getSetting(setting) === false;
+        },
         bulkOf: (itemHrid) => dataManager.getItemDetails?.(itemHrid)?.alchemyDetail?.bulkMultiplier ?? null,
         alchemyFeeOf: (itemHrid, kind, bulk) => getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), kind, bulk),
+        // The same tables the three trackers read their results from
+        alchemyOutputsOf: (itemHrid, kind) => {
+            const detail = dataManager.getItemDetails?.(itemHrid)?.alchemyDetail;
+            if (!detail) return null;
+            const table = { transmute: detail.transmuteDropTable, decompose: detail.decomposeItems }[kind];
+            return (table || []).map((row) => row.itemHrid);
+        },
         marketTax: MARKET_TAX,
     };
 }

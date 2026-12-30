@@ -421,6 +421,17 @@ describe('the fingerprint cohort', () => {
     });
 });
 
+/** What a bucket stores for `judged` attempts that all had the odds `p` when they were fought */
+const judgedAt = (judged, clears, p) => ({
+    fullKitJudged: judged,
+    fullKitJudgedClears: clears,
+    fullKitExpected: judged * p,
+    fullKitVariance: judged * p * (1 - p),
+    cohortFingerprintVersion: FINGERPRINT_VERSION,
+});
+/** The same as a row carries it */
+const cohortAt = (judged, clears, p) => ({ judged, clears, expected: judged * p, variance: judged * p * (1 - p) });
+
 describe('the full-kit cohort', () => {
     test('folds accumulate the cohort only while a prediction was in effect', () => {
         const state = foldAll([grid([combat({ entryCount: 2 })])], { predictedFor: () => 0.25 });
@@ -432,6 +443,25 @@ describe('the full-kit cohort', () => {
     test('attempts folded with no sim yet stay out of the cohort', () => {
         const state = foldAll([grid([combat({ entryCount: 2 })])]);
         expect(state.totals[MIMIC].fullKitJudged).toBeUndefined();
+    });
+
+    test('the sim that made the last prediction is kept with it, in the rules count too, and not guessed', () => {
+        const rules = { sighting: 'data', keyFor: () => 'now' };
+        const step = (state, entryCount, rate, simVersion) =>
+            foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([combat({ entryCount })])), {
+                scope: 'run|1',
+                rules,
+                predictedFor: () => rate,
+                simVersion,
+            });
+        const entered = step({ totals: {}, seen: {} }, 0, null, '1.0.0');
+        const first = step(entered, 1, 0.2, '1.0.0');
+        expect(first.totals[MIMIC]).toMatchObject({ predictedBy: '1.0.0', byRules: { now: { predictedBy: '1.0.0' } } });
+        // No prediction, no new claim: the last one keeps its name
+        const bare = step(first, 2, null, '1.1.0');
+        expect(bare.totals[MIMIC]).toMatchObject({ predicted: 0.2, predictedBy: '1.0.0', fullKitJudged: 1 });
+        expect(step(bare, 3, 0.4, '1.1.0').totals[MIMIC]).toMatchObject({ predicted: 0.4, predictedBy: '1.1.0' });
+        expect(step(bare, 3, 0.4, null).totals[MIMIC]).not.toHaveProperty('predictedBy');
     });
 
     test('expected clears are summed at the rate in effect when each fight landed', () => {
@@ -449,10 +479,7 @@ describe('the full-kit cohort', () => {
         expect(next.totals[MIMIC].predicted).toBe(0.6);
     });
 
-    test('a legacy bucket without the counters is excluded from the headline and counted in the note', () => {
-        // A record written before the full-kit switch: attempts and a stamped
-        // prediction, but no cohort counters. It stays in the pooled figures
-        // and out of the headline — excluded, not deleted.
+    test('a bucket without the counters is not judged, whatever rate was last stored with it', () => {
         const rows = accuracyRows(
             {
                 [MIMIC]: { monsterHrid: '/monsters/mimic', roomLevel: 252, attempts: 21, clears: 0, predicted: 0.244 },
@@ -460,11 +487,8 @@ describe('the full-kit cohort', () => {
             { interval: wilsonInterval }
         );
         const summary = accuracySummary(rows, wilsonInterval);
-        expect(summary.cohort.judged).toBe(0);
-        expect(summary.cohort.expected).toBeNull();
-        expect(summary.cohort.legacyExcluded).toBe(21);
-        // The all-eras pool still carries it, for reference
-        expect(summary.judged).toBe(21);
+        expect(summary).toMatchObject({ attempts: 21, judged: 0, unjudged: 21, expected: null, contested: 0 });
+        expect(summary.cohort).toMatchObject({ judged: 0, expected: null });
     });
 
     test('a current-model record headlines with its fold-time expectation', () => {
@@ -624,6 +648,7 @@ describe('accuracyRows', () => {
             attempts: 21,
             clears: 0,
             predicted: 0.244,
+            ...judgedAt(21, 0, 0.244),
         },
         [outcomeKey('/monsters/wark', 100)]: {
             monsterHrid: '/monsters/wark',
@@ -638,24 +663,54 @@ describe('accuracyRows', () => {
         expect(rows().map((row) => row.monster)).toEqual(['mimic', 'wark']);
     });
 
-    test('judges against the stamped rate when nothing is cached', () => {
-        const mimic = rows()[0];
-        expect(mimic.verdict).toBe('sim too high');
-        expect(mimic.fromCache).toBe(false);
-        expect(mimic.likelihood).toBeLessThan(0.01);
+    test("old attempts are judged by the odds at the time, and today's are only shown", () => {
+        for (const now of [0.02, 0.244, 0.99]) {
+            const mimic = rows({ predictedFor: () => now })[0];
+            expect(mimic).toMatchObject({ verdict: 'sim too high', now });
+            expect(mimic.predicted).toBeCloseTo(0.244, 10);
+            expect(mimic.likelihood).toBeLessThan(0.01);
+        }
+        expect(rows()[0].now).toBeNull();
     });
 
-    test('a live sim result outranks the stamped one', () => {
-        const mimic = rows({ predictedFor: () => 0.02 })[0];
-        expect(mimic.verdict).toBe('consistent');
-        expect(mimic.fromCache).toBe(true);
+    test('a room never predicted is reported, not judged, even with odds today', () => {
+        const wark = rows({ predictedFor: () => 0.1 })[1];
+        expect(wark).toMatchObject({ verdict: 'not judged', predicted: null, likelihood: null, observed: 1, now: 0.1 });
     });
 
-    test('a room that was never simmed is reported, not judged', () => {
-        const wark = rows()[1];
-        expect(wark.verdict).toBe('not simmed');
-        expect(wark.predicted).toBeNull();
-        expect(wark.likelihood).toBeNull();
+    test.each([
+        // [what, attempts, clears, folds of [judged, clears, odds], predicted, observed, verdict]
+        [
+            'gear bought between two spells',
+            40,
+            20,
+            [
+                [20, 2, 0.1],
+                [20, 18, 0.9],
+            ],
+            0.5,
+            0.5,
+            'consistent',
+        ],
+        ['wins that were not judged stay out', 60, 50, [[20, 10, 0.5]], 0.5, 0.5, 'consistent'],
+        ['losses that were not judged stay out', 60, 10, [[20, 10, 0.5]], 0.5, 0.5, 'consistent'],
+        ['a miss among the judged ones still shows', 60, 42, [[20, 2, 0.5]], 0.5, 0.1, 'sim too high'],
+        ['a sure win never lost', 20, 20, [[20, 20, 1]], 1, 1, 'consistent'],
+    ])('%s', (_what, attempts, clears, folds, predicted, observed, verdict) => {
+        const sums = folds.map((fold) => judgedAt(...fold));
+        const bucket = { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts, clears, ...sums[0] };
+        for (const field of ['fullKitJudged', 'fullKitJudgedClears', 'fullKitExpected', 'fullKitVariance']) {
+            bucket[field] = sums.reduce((sum, one) => sum + one[field], 0);
+        }
+        // Today's odds are a certainty, which would contradict every one of them
+        const [row] = accuracyRows({ a: bucket }, { predictedFor: () => 1, interval: wilsonInterval });
+        expect(row).toMatchObject({ attempts, clears, verdict });
+        expect(row.predicted).toBeCloseTo(predicted, 10);
+        expect(row.observed).toBeCloseTo(observed, 10);
+        expect(accuracySummary([row])).toMatchObject({
+            judged: bucket.fullKitJudged,
+            unjudged: attempts - bucket.fullKitJudged,
+        });
     });
 
     test('survives an empty record', () => {
@@ -666,9 +721,9 @@ describe('accuracyRows', () => {
 describe('accuracySummary', () => {
     const summary = () =>
         accuracySummary([
-            { attempts: 21, clears: 0, predicted: 0.244, verdict: 'sim too high' },
-            { attempts: 10, clears: 6, predicted: 0.6, verdict: 'consistent' },
-            { attempts: 4, clears: 4, predicted: null, verdict: 'not simmed' },
+            { attempts: 21, clears: 0, predicted: 0.244, cohort: cohortAt(21, 0, 0.244), verdict: 'sim too high' },
+            { attempts: 10, clears: 6, predicted: 0.6, cohort: cohortAt(10, 6, 0.6), verdict: 'consistent' },
+            { attempts: 4, clears: 4, predicted: null, cohort: cohortAt(0, 0, 0), verdict: 'not judged' },
         ]);
 
     test('totals every fight but only owes clears for the judged ones', () => {
@@ -735,9 +790,9 @@ describe('binomialTailLikelihood', () => {
         expect(binomialTailLikelihood(5, 10, NaN)).toBe(1);
     });
 
-    test('a room called certain and lost three times in ten is contradicted by both the verdict and the odds', () => {
-        const totals = { a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 10, clears: 7 } };
-        const [row] = accuracyRows(totals, { predictedFor: () => 1, interval: wilsonInterval });
+    test('a room called certain and lost six times in twenty is contradicted by both the verdict and the odds', () => {
+        const imp = { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 20, clears: 14 };
+        const [row] = accuracyRows({ a: { ...imp, ...judgedAt(20, 14, 1) } }, { interval: wilsonInterval });
         expect(row.verdict).toBe('sim too high');
         expect(row.likelihood).toBeLessThan(0.05);
         // No prediction is no claim to be surprised by
@@ -748,7 +803,15 @@ describe('binomialTailLikelihood', () => {
 
 describe('a sim that won or lost every fight it ran is still a sample', () => {
     const room = (attempts, clears, predicted, extra = {}) => ({
-        a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts, clears, predicted, ...extra },
+        a: {
+            subjectHrid: '/monsters/imp',
+            kind: 'combat',
+            roomLevel: 90,
+            attempts,
+            clears,
+            ...judgedAt(attempts, clears, predicted),
+            ...extra,
+        },
     });
     const only = (totals, options) => accuracyRows(totals, { interval: wilsonInterval, ...options })[0];
 
@@ -772,34 +835,107 @@ describe('a sim that won or lost every fight it ran is still a sample', () => {
         expect(row.likelihood).toBeLessThan(0.001);
     });
 
-    test('the simulated fight count is used when the forecast has one', () => {
-        const live = { predictedFor: () => 1, trialsFor: () => 20_000 };
-        expect(only(room(40, 39, 1), live).likelihood).toBeCloseTo(1 - (1 - 3 / 20_000) ** 40, 6);
-        // A stored rate is not the forecast's, so the forecast's count says nothing about it
-        expect(only(room(40, 39, 1), { ...live, predictedFor: () => null }).simTrials).toBeNull();
-    });
-
-    test('a pool takes its thinnest sim, and an unknown count the fewest a sim runs', () => {
-        const row = (level, simTrials) => ({
+    test('a pool of them allows for a few losses, and easing them never turns a shortfall into a lead', () => {
+        const row = (level, attempts, clears, rate) => ({
             subjectHrid: '/monsters/imp',
             kind: 'combat',
-            monster: 'imp',
             level,
-            attempts: 20,
-            clears: level === 90 ? 19 : 20,
-            predicted: 1,
-            simTrials,
+            attempts,
+            clears,
+            predicted: rate,
+            cohort: cohortAt(attempts, clears, rate),
         });
-        const odds = (rows) => accuracyBySubject(rows, wilsonInterval)[0].likelihood;
-        expect(odds([row(90, 20_000), row(91, 1_000)])).toBeCloseTo(1 - (1 - 3 / 1_000) ** 40, 6);
-        // 3 in 40 allows for the 1 in 40 seen
-        expect(odds([row(90, 20_000), row(91, null)])).toBeGreaterThan(0.5);
+        const pool = (...rows) => accuracyBySubject(rows, wilsonInterval)[0];
+        expect(pool(row(90, 20, 19, 1), row(91, 20, 20, 1))).toMatchObject({ verdict: 'consistent' });
+        expect(pool(row(90, 20, 10, 1), row(91, 20, 20, 1))).toMatchObject({ verdict: 'sim too high' });
+        expect(pool(row(90, 400, 400, 1), row(91, 100, 45, 0.5))).toMatchObject({ verdict: 'consistent' });
     });
 
     test('a skilling room worked out at 100% is no sample, so a loss does contradict it', () => {
         const row = only(room(40, 39, 1, { subjectHrid: '/skills/crafting', kind: 'skilling' }));
         expect(row.verdict).toBe('sim too high');
         expect(row.likelihood).toBe(0);
+    });
+});
+
+describe('what a reading of the record may call a miss', () => {
+    /** One room per [judged, won, expected clears] */
+    const record = (...parts) =>
+        Object.fromEntries(
+            parts.map(([judged, clears, expected, extra], i) => [
+                i,
+                {
+                    subjectHrid: '/monsters/imp',
+                    kind: 'combat',
+                    roomLevel: 90 + i,
+                    attempts: judged,
+                    clears,
+                    ...judgedAt(judged, clears, expected / judged),
+                    fullKitExpected: expected,
+                    ...extra,
+                },
+            ])
+        );
+    const rows = (totals) => accuracyRows(totals, { interval: wilsonInterval });
+    const roomOf = (totals) => rows(totals)[0].verdict;
+    const typeOf = (totals) => accuracyBySubject(rows(totals), wilsonInterval)[0].verdict;
+    const copyOf = (totals) => {
+        const list = rows(totals);
+        return accuracyReport({
+            rows: list,
+            summary: accuracySummary(list, wilsonInterval),
+            bySubject: accuracyBySubject(list, wilsonInterval),
+        });
+    };
+    const since = (now, mark) => totalsSince(record(now), record(mark));
+    const untold = 'None is judged: no prediction from the current sim model was on record when they were fought.';
+
+    test.each([
+        ['39 at 100% and one at 97.5%, three lost', () => roomOf(record([40, 37, 39.975])), 'consistent'],
+        ['the same for its room type', () => typeOf(record([40, 37, 39.975])), 'consistent'],
+        ['the same near 0%', () => typeOf(record([40, 3, 0.025])), 'consistent'],
+        [
+            '100% left a hair off by a mark',
+            () => roomOf(since([70, 67, 70], [30, 30, 30.00000000000001])),
+            'consistent',
+        ],
+        [
+            'sure rooms that lost nothing hide no miss',
+            () => typeOf(record([400, 400, 400], [100, 30, 50])),
+            'sim too high',
+        ],
+        [
+            'eight losses over fifty sure levels',
+            () => typeOf(record(...Array.from({ length: 50 }, (_, i) => [10, i < 8 ? 9 : 10, 10]))),
+            'consistent',
+        ],
+        [
+            '45 losses over fifty sure levels',
+            () => typeOf(record(...Array.from({ length: 50 }, (_, i) => [10, i < 45 ? 9 : 10, 10]))),
+            'sim too high',
+        ],
+        ['45 of 500 lost at 100%', () => roomOf(record([500, 455, 500])), 'sim too high'],
+        ['5 of 500 lost at 100%', () => roomOf(record([500, 495, 500])), 'consistent'],
+        ['19 judged fights call nothing', () => roomOf(record([19, 0, 19])), 'too few to call'],
+        ['20 do', () => roomOf(record([20, 0, 20])), 'sim too high'],
+        [
+            'a retired prediction was one',
+            () => copyOf(record([30, 20, 25, { cohortFingerprintVersion: 0 }])).includes(untold),
+            true,
+        ],
+        [
+            'so was one kept only as a last rate',
+            () => copyOf(record([30, 20, 25, { predicted: 0.8, fullKitJudged: 0 }])).includes(untold),
+            true,
+        ],
+        [
+            'two copies that judged different attempts',
+            () => roomOf(since([34, 20, 20, { attempts: 30 }], [26, 18, 18])),
+            'not judged',
+        ],
+        ['or expect less than the mark did', () => roomOf(since([60, 40, 10], [30, 20, 20])), 'not judged'],
+    ])('%s', (_what, read, expected) => {
+        expect(read()).toBe(expected);
     });
 });
 
@@ -814,6 +950,7 @@ describe('accuracyBySubject', () => {
         attempts,
         clears,
         predicted,
+        cohort: cohortAt(predicted === null ? 0 : attempts, predicted === null ? 0 : clears, predicted ?? 0),
     });
 
     const pooled = (rows) => accuracyBySubject(rows, wilsonInterval);
@@ -855,8 +992,44 @@ describe('accuracyBySubject', () => {
     test('a subject with no prediction anywhere says so rather than reading as a disaster', () => {
         const [group] = pooled([crafting(190, 4, 4, null)]);
 
-        expect(group.verdict).toBe('not simmed');
-        expect(group.offBy).toBeNull();
+        expect(group).toMatchObject({ verdict: 'not judged', offBy: null, observed: 1, bands: [] });
+    });
+
+    test('bands go by the odds at the time, and add up to the room type', () => {
+        const [group] = pooled([
+            crafting(190, 30, 28, 0.95),
+            crafting(196, 40, 20, 0.5),
+            crafting(198, 25, 13, 0.55),
+            crafting(202, 5, 1, 0.2),
+            crafting(210, 9, 0, null),
+        ]);
+        expect(group.bands.map((band) => [band.label, band.judged, band.judgedClears, band.verdict])).toEqual([
+            ['10–30%', 5, 1, 'too few to call'],
+            ['30–70%', 65, 33, 'consistent'],
+            ['90–100%', 30, 28, 'consistent'],
+        ]);
+        expect(group.bands[1].variance).toBeCloseTo(40 * 0.25 + 25 * 0.55 * 0.45, 10);
+        for (const sum of ['judged', 'judgedClears', 'expected', 'variance']) {
+            expect(group.bands.reduce((total, band) => total + band[sum], 0)).toBeCloseTo(group[sum], 10);
+        }
+    });
+
+    test('a miss that one room type alone would prove is a fluke in a list of dozens', () => {
+        // 60 of 100 at even odds: about 1 in 35 for one subject, and something like it is due among 24
+        const lone = crafting(190, 100, 60, 0.5);
+        const others = Array.from({ length: 23 }, (_, i) => ({
+            ...crafting(190, 100, 50, 0.5),
+            subjectHrid: `/skills/other_${i}`,
+        }));
+        expect(pooled([lone])[0].likelihood).toBeCloseTo(binomialTailLikelihood(60, 100, 0.5), 10);
+        expect(pooled([crafting(190, 100, 62, 0.5)])[0].verdict).toBe('sim too low');
+        expect(pooled([crafting(190, 100, 62, 0.5), ...others])[0].verdict).toBe('consistent');
+        expect(pooled([crafting(190, 100, 75, 0.5), ...others])[0].verdict).toBe('sim too low');
+
+        // Every room type has one band here, so counting both lists together would double what each allows for
+        const near = [crafting(190, 100, 66, 0.5), ...others];
+        expect(pooled(near)[0].likelihood).toBeGreaterThan(0.05 / 2 / 48);
+        expect(pooled(near)[0]).toMatchObject({ verdict: 'sim too low', bands: [{ verdict: 'sim too low' }] });
     });
 
     test('room types are kept apart, most-fought first', () => {
@@ -870,6 +1043,7 @@ describe('accuracyBySubject', () => {
                 attempts: 40,
                 clears: 20,
                 predicted: 0.5,
+                cohort: cohortAt(40, 20, 0.5),
             },
         ]);
 
@@ -982,17 +1156,22 @@ describe('accuracyReport', () => {
         expect(withMeta).not.toContain('(test server)');
     });
 
-    test('headlines the current cohort and counts the excluded legacy fights', () => {
-        const withCohort = accuracyReport({
+    test('says how many were not judged, and carries the bands and the sim that last predicted each room', () => {
+        const band = { label: '30–70%', judged: 20, judgedClears: 4, expected: 12.4, variance: 4.7 };
+        const text = accuracyReport({
             ...snapshot,
-            summary: {
-                ...snapshot.summary,
-                cohort: { judged: 8, judgedClears: 2, expected: 3.1, sd: 1.2, sigma: -0.9, legacyExcluded: 12 },
-            },
+            summary: { ...snapshot.summary, attempts: 32, unjudged: 12 },
+            bySubject: [
+                {
+                    ...snapshot.bySubject[0],
+                    bands: [{ ...band, predicted: 0.62, observed: 0.2, verdict: 'sim too high', likelihood: 0.0001 }],
+                },
+            ],
+            rows: [{ ...snapshot.rows[0], predictedBy: '9.9.9+patch', now: 0.84 }],
         });
-        expect(withCohort).toContain('Judged (current sim model): 8 fights');
-        expect(withCohort).toContain('12 older fights from a previous sim model excluded');
-        expect(withCohort).toContain('All eras pooled (for reference only)');
+        expect(text).toContain('12 not judged');
+        expect(text).toContain('crafting\t30–70%\t20\t4\t12.4\t2.2\t62.0%\t20.0%\tsim too high');
+        expect(text).toContain('84.0%\t9.9.9+patch');
     });
 });
 
@@ -1289,6 +1468,7 @@ describe('putting the headline figures on a scale', () => {
         attempts,
         clears,
         predicted,
+        cohort: cohortAt(attempts, clears, predicted),
         verdict,
     });
 

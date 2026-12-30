@@ -17,7 +17,13 @@ import dataManager from '../../core/data-manager.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import marketAPI from '../../api/marketplace.js';
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
-import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
+import {
+    MARKET_TAX,
+    COWBELL_BAG_HRID,
+    COWBELL_BAG_TAX,
+    floorPriceAfterTax,
+    PRODUCTION_TYPES,
+} from '../../utils/profit-constants.js';
 import { calculateHouseBuildCost } from '../../utils/house-cost-calculator.js';
 import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
@@ -58,6 +64,54 @@ import { getCapeBaseValue, isRefinedCape, isUntradableCape, baseCapeIsPlainZero 
 import { buildGoldPerCredit, priceGuildCreditCosts } from '../../utils/guild-credit-pricing.js';
 import { GUILD_CREDIT_HRIDS } from '../../utils/guild-credit-hrids.js';
 import { guildCreditPricingMode } from '../../utils/guild-credit-networth-side.js';
+import { getCustomPriceOverrides } from '../settings/custom-price-overrides.js';
+
+/**
+ * What an enhancing cost depends on in a bench. Speed, experience and rare find move the time and the yield, not the
+ * cost, so a change in one of those is no reason to doubt a price move.
+ * @param {Object} params - Enhancing parameters
+ * @returns {Array<*>}
+ */
+function benchCostInputs(params) {
+    const blessed = Boolean(params.teas?.blessed ?? params.blessedTea);
+    return [
+        params.enhancingLevel,
+        params.toolBonus,
+        params.conservation || 0,
+        blessed ? [params.guzzlingBonus, params.blessedTeaBonus] : null,
+    ];
+}
+
+/**
+ * What a run is valued on beside the settings in its signature. Two runs with the same stamps moved because prices did.
+ * - `customPrices`: the player's own prices;
+ * - `bench`, `capeBench`: the enhancing stats an item valued at its enhancing cost is worked out from. An untradable
+ *   cape is costed on the character's own bench, everything else on the simulator's (`benchParamsFor`);
+ * - `artisan`: the share of materials a craft saves, per skill, in an item valued at its crafting cost;
+ * - `chests`: whether a chest counts the cowbells in it.
+ * @returns {Record<string, string|null>} Each as text, null when it could not be read
+ */
+function readValuationStamps() {
+    const read = (from) => {
+        try {
+            return JSON.stringify(from()) ?? null;
+        } catch {
+            return null;
+        }
+    };
+    return {
+        // Sorted, so a map read back in another order is the same map
+        customPrices: read(() => Object.entries(getCustomPriceOverrides()).sort(([a], [b]) => (a < b ? -1 : 1))),
+        bench: read(() => benchCostInputs(getEnhancingParams())),
+        capeBench: read(() => {
+            const held = dataManager.getCombinedData()?.characterItems || [];
+            const cape = held.find((item) => isUntradableCape(item.itemHrid));
+            return cape ? benchCostInputs(benchParamsFor(cape.itemHrid)) : 'none held';
+        }),
+        artisan: read(() => PRODUCTION_TYPES.map((type) => getArtisanBonus(type))),
+        chests: read(() => config.getSetting('expectedValue_includeCowbells') === true),
+    };
+}
 
 /**
  * One net worth run's gold-per-credit tables, built on first use and at most once per pricing side.
@@ -1308,6 +1362,7 @@ export async function calculateNetworth() {
     // The settings this run is valued under, read before anything is awaited: the history notes a setting
     // change against the settings a reading was actually valued with, not the ones set by the time it is stored
     const valuation = readValuationSignature();
+    const stamps = readValuationStamps();
     // Whether the exclusion list was read when this run started: until it is, every exclusion reads as absent and
     // the figures count excluded items, so the history waits (see takeSnapshot)
     const exclusionsAtStart = exclusionsStatus();
@@ -1441,6 +1496,16 @@ export async function calculateNetworth() {
     const priceCache = withAbsurdAsksHeld(() => marketAPI.getPricesBatch(itemsToPrice));
     phase('collectAndPrice');
 
+    // The offers an item is priced from, kept on its row: a side the game's value stands in for is no offer
+    const quoteOf = (itemHrid, enhancementLevel = 0) => {
+        const quote = priceCache?.get(`${itemHrid}:${enhancementLevel || 0}`);
+        if (!quote) return null;
+        return {
+            ask: quote.ask > 0 && !quote.askEstimated ? quote.ask : null,
+            bid: quote.bid > 0 && !quote.bidEstimated ? quote.bid : null,
+        };
+    };
+
     // A loadout exclusion describes each item by slot and the enhancement
     // level the loadout resolves to. Match all three fields so a different
     // equipped slot or enhancement copy is not silently excluded with it.
@@ -1490,6 +1555,7 @@ export async function calculateNetworth() {
 
     // Accumulate excluded amounts keyed by type:value
     const excludedByKey = new Map();
+    const excludedRows = { items: [], houses: [], abilities: [], guildShrines: [] };
     const trackExcluded = (type, value, name, amount, count = 0) => {
         const key = `${type}:${value}`;
         if (!excludedByKey.has(key)) {
@@ -1539,34 +1605,40 @@ export async function calculateNetworth() {
         const displayName = item.enhancementLevel > 0 ? `${itemName} +${item.enhancementLevel}` : itemName;
         marketTax += taxOn(item.itemHrid, value, item.count, item.enhancementLevel || 0);
 
-        // Check exclusions in priority order: assetType > item > loadout
-        if (entireEquippedExcluded) {
-            trackExcluded('assetType', 'equipped', 'All Equipped Items', value);
-            continue;
-        }
-        if (isExcluded('item', item.itemHrid)) {
-            trackExcluded('item', item.itemHrid, displayName, value, item.count || 0);
-            continue;
-        }
-        const loadoutName = loadoutExcludedEquipmentToName.get(equipmentKey(item));
-        if (loadoutName) {
-            trackExcluded('loadout', loadoutName, `Loadout: ${loadoutName}`, value);
-            continue;
-        }
-
-        equippedValue += value;
         const isPartial = equippedPartial.has(i);
         // A missing price, not a partial bill: the row keeps its own flag (the mover rows read `partial`)
         const unpriced = unpricedTradable(item.itemHrid, value, item.count ?? 1);
-        if (isPartial || unpriced) partialItems.set(`${item.itemHrid}:${item.enhancementLevel || 0}`, displayName);
-        equippedBreakdown.push({
+        const row = {
             name: displayName,
             value,
             itemHrid: item.itemHrid,
             enhancementLevel: item.enhancementLevel || 0,
             partial: isPartial,
             unpriced,
-        });
+            quote: quoteOf(item.itemHrid, item.enhancementLevel),
+        };
+
+        // Check exclusions in priority order: assetType > item > loadout
+        if (entireEquippedExcluded) {
+            trackExcluded('assetType', 'equipped', 'All Equipped Items', value);
+            excludedRows.items.push({ ...row, count: 1 });
+            continue;
+        }
+        if (isExcluded('item', item.itemHrid)) {
+            trackExcluded('item', item.itemHrid, displayName, value, item.count || 0);
+            excludedRows.items.push({ ...row, count: 1 });
+            continue;
+        }
+        const loadoutName = loadoutExcludedEquipmentToName.get(equipmentKey(item));
+        if (loadoutName) {
+            trackExcluded('loadout', loadoutName, `Loadout: ${loadoutName}`, value);
+            excludedRows.items.push({ ...row, count: 1 });
+            continue;
+        }
+
+        equippedValue += value;
+        if (isPartial || unpriced) partialItems.set(`${item.itemHrid}:${item.enhancementLevel || 0}`, displayName);
+        equippedBreakdown.push(row);
     }
 
     phase('equipped');
@@ -1656,6 +1728,7 @@ export async function calculateNetworth() {
             // Valued on a crafting bill with an unpriced input: counted, but a floor
             partial: inventoryPartial.has(i),
             keyUnpriced: (item.count || 0) > 0 && chestKeyLeftOut(item.itemHrid, priceCache),
+            quote: quoteOf(item.itemHrid, item.enhancementLevel),
         };
 
         // Check if this is an ability book
@@ -1670,12 +1743,14 @@ export async function calculateNetworth() {
         // Check item-level and category-level exclusions
         if (isExcluded('item', item.itemHrid)) {
             trackExcluded('item', item.itemHrid, displayName, value, item.count || 0);
+            excludedRows.items.push(itemData);
             continue;
         }
         // Coin is never excluded by category — it must be excluded individually
         if (item.itemHrid !== '/items/coin' && isExcluded('category', categoryHrid)) {
             const categoryName = gameData.itemCategoryDetailMap?.[categoryHrid]?.name || 'Other';
             trackExcluded('category', categoryHrid, `${categoryName} (category)`, value);
+            excludedRows.items.push(itemData);
             continue;
         }
         if (isAbilityBook && isExcluded('assetType', 'abilityBooks')) {
@@ -1683,6 +1758,7 @@ export async function calculateNetworth() {
             if (itemData.partial) switchedBooks.partial = true;
             if (!booksAsInventory) {
                 trackExcluded('assetType', 'abilityBooks', 'All Ability Books', value);
+                excludedRows.items.push(itemData);
                 continue;
             }
         }
@@ -1789,6 +1865,9 @@ export async function calculateNetworth() {
                 partial: listingPartial && listingUnits > 0,
                 keyUnpriced: listingUnits > 0 && chestKeyLeftOut(listing.itemHrid, priceCache),
                 unpriced: unpricedTradable(listing.itemHrid, value, listingUnits),
+                // The items alone, without the coins waiting in the listing: `gross` before the fee, `net` as counted
+                goods: { count: listingUnits, gross: value, net: netValue, handedBack: Boolean(ended) },
+                quote: quoteOf(listing.itemHrid, enhancementLevel),
             });
         } else {
             // Buying: value is locked coins + unclaimed items
@@ -1818,6 +1897,13 @@ export async function calculateNetworth() {
                 partial: unclaimedPartial && (listing.unclaimedItemCount || 0) > 0,
                 keyUnpriced: (listing.unclaimedItemCount || 0) > 0 && chestKeyLeftOut(listing.itemHrid, priceCache),
                 unpriced: unpricedTradable(listing.itemHrid, unclaimedValue, listing.unclaimedItemCount || 0),
+                goods: {
+                    count: listing.unclaimedItemCount || 0,
+                    gross: unclaimedValue,
+                    net: unclaimedValue,
+                    handedBack: true,
+                },
+                quote: quoteOf(listing.itemHrid, enhancementLevel),
             });
         }
     }
@@ -1844,6 +1930,7 @@ export async function calculateNetworth() {
     let housesData = calculateAllHousesCost(characterHouseRooms);
     if (isExcluded('assetType', 'houses') && housesData.totalCost > 0) {
         trackExcluded('assetType', 'houses', 'All Houses', housesData.totalCost);
+        excludedRows.houses.push(...housesData.breakdown);
         housesData = { totalCost: 0, breakdown: [] };
     } else {
         let excludedRoomCost = 0;
@@ -1851,6 +1938,7 @@ export async function calculateNetworth() {
         for (const room of housesData.breakdown) {
             if (isExcluded('houseRoom', room.hrid)) {
                 trackExcluded('houseRoom', room.hrid, room.name, room.cost);
+                excludedRows.houses.push(room);
                 excludedRoomCost += room.cost;
             } else {
                 remainingRooms.push(room);
@@ -1868,6 +1956,7 @@ export async function calculateNetworth() {
         if (abilitiesData.totalCost > 0) {
             trackExcluded('assetType', 'abilities', 'All Abilities', abilitiesData.totalCost);
         }
+        excludedRows.abilities.push(...abilitiesData.breakdown);
         abilitiesData = {
             totalCost: 0,
             equippedCost: 0,
@@ -1885,6 +1974,7 @@ export async function calculateNetworth() {
         for (const ability of abilitiesData.breakdown) {
             if (isExcluded('ability', ability.hrid)) {
                 trackExcluded('ability', ability.hrid, ability.name, ability.cost);
+                excludedRows.abilities.push(ability);
                 excludedAbilityCost += ability.cost;
                 if (equippedHridSet.has(ability.hrid)) {
                     excludedEquippedCost += ability.cost;
@@ -1934,6 +2024,7 @@ export async function calculateNetworth() {
         if (guildShrinesData.totalCost > 0) {
             trackExcluded('assetType', 'guildShrines', 'All Guild Shrines', guildShrinesData.totalCost);
         }
+        excludedRows.guildShrines.push(...guildShrinesData.breakdown);
         guildShrinesData = { totalCost: 0, tokens: 0, breakdown: [], known: guildShrinesData.known, unpriced: [] };
     } else {
         let excludedShrineCost = 0;
@@ -1942,6 +2033,7 @@ export async function calculateNetworth() {
         for (const shrine of guildShrinesData.breakdown) {
             if (isExcluded('guildShrine', shrine.hrid)) {
                 trackExcluded('guildShrine', shrine.hrid, shrine.name, shrine.cost);
+                excludedRows.guildShrines.push(shrine);
                 excludedShrineCost += shrine.cost;
                 excludedShrineTokens += shrine.tokens;
             } else {
@@ -2019,7 +2111,14 @@ export async function calculateNetworth() {
             crystalHeld: characterItems.some((item) => item.itemHrid === TASK_CRYSTAL_HRID),
             switchedBooks,
             bookTax,
+            // One that changed (or was first loaded) while the run was going is not known: some rows had the old one
+            stamps: Object.fromEntries(
+                Object.entries(readValuationStamps()).map(([id, stamp]) => [id, stamp === stamps[id] ? stamp : null])
+            ),
         },
+        // What the exclusions leave out of the breakdowns and the headline figure, in the shape of the breakdowns.
+        // The history's total holds it, so its price moves are part of that total's
+        excludedRows,
         // Counted items valued on a crafting bill with an input nothing can price: the total
         // includes the priced inputs' cost, so it is a floor by this much of the picture
         partial: { count: partialItems.size, names: [...partialItems.values()] },

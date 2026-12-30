@@ -30,11 +30,13 @@ import {
     floorScope,
     supplySighting,
     onlyShroudSpent,
+    judgedThen,
 } from './labyrinth-outcome-log.js';
 import { labyrinthRulesNow, countingRules, countedBeforePatch, leftOutText, rulesServer } from './labyrinth-rules.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { simBuild } from '../../utils/script-version.js';
 import { CLEAR_FOLD_LIMIT } from '../../utils/cleared-record.js';
 
 /**
@@ -572,6 +574,8 @@ export const outcomeMethods = {
             shroudOnly,
             rules,
             predictedFor: (hrid, level, kind) => this.predictedClearChance(hrid, level, kind),
+            // The sims behind it are this build's: the cache takes back no result of another one
+            simVersion: simBuild(),
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
         this._outcomesSeen = folded.seen;
@@ -592,7 +596,9 @@ export const outcomeMethods = {
 
     /**
      * What was actually observed for a monster at a level under the current game rules, if anything.
-     * @returns {{attempts: number, clears: number, leftOut: {older: number, earlierVersion: number, unknown: number, text: string}}|null}
+     * @returns {{attempts: number, clears: number, then: {judged: number, clears: number, expected: number, variance: number},
+     *   leftOut: {older: number, earlierVersion: number, unknown: number, text: string}}|null}
+     *   `then` covers the attempts with a prediction from when they were fought, which is what they are judged by.
      *   `leftOut` counts the fights not included
      */
     observedOutcome(monsterHrid, roomLevel) {
@@ -603,7 +609,8 @@ export const outcomeMethods = {
         const rules = countingRules(now);
         const current = totalsUnderRules({ [key]: bucket }, rules);
         const left = entriesLeftOut({ [key]: bucket }, current, rules, (at) => countedBeforePatch(at, now.server));
-        return { attempts: 0, clears: 0, ...current[key], leftOut: { ...left, text: leftOutText(left, now) } };
+        const then = judgedThen(current[key]);
+        return { attempts: 0, clears: 0, ...current[key], then, leftOut: { ...left, text: leftOutText(left, now) } };
     },
 
     /**
@@ -655,7 +662,8 @@ export const outcomeMethods = {
      *
      * The rows, summary and groups cover the fights counted under the game's current rules. `leftOut` counts the
      * ones they do not cover. With `earlier` it is the other way round: everything besides the current rules'
-     * share, judged only by what was predicted at the time and never by today's sims.
+     * share. Either way each attempt is judged by what was predicted when it was fought; the rows of the current
+     * rules carry today's odds beside that.
      *
      * @param {{since?: boolean, earlier?: boolean}} [options]
      * @returns {Promise<{rows: Array<Object>, summary: Object, earlier: boolean,
@@ -727,7 +735,7 @@ export const outcomeMethods = {
      * @private
      * @param {Object} totals - The record
      * @param {Function} orderOf - (subjectHrid) => sort key
-     * @param {boolean} [live=true] - Judge by today's predictions; false keeps to the ones stored with the record
+     * @param {boolean} [live=true] - Whether to look up today's odds, which are shown and never judged by
      * @returns {Promise<Array<Object>>}
      */
     async _accuracyRowsSliced(totals, orderOf, live = true) {
@@ -747,14 +755,12 @@ export const outcomeMethods = {
             return cache.get(signature);
         };
 
-        const trialsFor = (hrid, level, kind) => (live ? (this.roomForecast(hrid, level, kind)?.trials ?? null) : null);
-
         const rows = [];
         let sliceStart = performance.now();
         this._skillingMetricsMemo = new Map();
         try {
             for (const [key, bucket] of Object.entries(totals || {})) {
-                rows.push(...accuracyRows({ [key]: bucket }, { predictedFor, trialsFor, interval: wilsonInterval }));
+                rows.push(...accuracyRows({ [key]: bucket }, { predictedFor, interval: wilsonInterval }));
                 if (performance.now() - sliceStart > 12) {
                     this._skillingMetricsMemo = null;
                     await yieldToBrowser();
@@ -843,11 +849,12 @@ export const outcomeMethods = {
                 `${summary.buckets} monster/level ${summary.buckets === 1 ? 'bucket' : 'buckets'}.` +
                 (summary.expected === null
                     ? ''
-                    : ` Over the ${summary.judged} of them the sim had a rate for, it predicted ` +
+                    : ` Over the ${summary.judged} of them that had a rate when they were fought, the sim predicted ` +
                       `${summary.expected.toFixed(1)} clears and you got ${summary.judgedClears}.`) +
                 `\n"likelihood" is how often the sim's own rate would produce a record this lopsided — a small number ` +
-                'means the sim is being contradicted. Rows reading "not simmed" have no prediction on record and none ' +
-                'cached; calculate their tile once and the next fights will be judged.' +
+                'means the sim is being contradicted. "predicted", "observedPct" and the verdict cover only the attempts ' +
+                'that had a prediction when they were fought ("judged"); "now" is today\'s odds. Calculate a "not judged" ' +
+                "room's tile before entering it and the next fights will be judged." +
                 (leftOut.text ? `\n${leftOut.text}.` : '')
         );
         console.table(
@@ -855,8 +862,10 @@ export const outcomeMethods = {
                 room: row.monster,
                 kind: row.kind,
                 level: row.level,
-                predicted: row.predicted === null ? 'not simmed' : pct(row.predicted),
                 observed: `${row.clears}/${row.attempts}`,
+                judged: `${row.cohort.clears}/${row.cohort.judged}`,
+                predicted: row.predicted === null ? 'not judged' : pct(row.predicted),
+                now: pct(row.now),
                 observedPct: pct(row.observed),
                 range: `${pct(row.low, 0)}-${pct(row.high, 0)}`,
                 verdict: row.verdict,

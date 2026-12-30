@@ -47,6 +47,13 @@
  * combat recording's share of it to the offline row rather than counting it on
  * both.
  *
+ * ## Labyrinth runs
+ *
+ * A labyrinth fight's `totalLootMap` is empty: what a run brings is in `labyrinth_updated`, whose `lootedItemsData` is
+ * the same kind of running total, counted from the run's `startedAt`. It is read the same way and kept in the same
+ * rows, under `labyrinth|<start in ms>`: a key no combat run can have, and one that an older build's combat row skips
+ * (it reads a run's key as a date) while its merge keeps it.
+ *
  * ## Storage
  *
  * One record per local day in the `networthHistory` store, day-chunked rather
@@ -61,6 +68,7 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+import { LABYRINTH_RUN_PREFIX, labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { localDayId, dayStart } from './gold-sources.js';
 import { registerDayRowRetention, pruneDayRows, foldPulledDays } from './day-row-retention.js';
 
@@ -118,7 +126,7 @@ const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'day');
  * @property {string} d - Local day id, `YYYY-MM-DD`
  * @property {Object<string, {stretches: Array<{first: {t: number, loot: Object<string, number>},
  *   last: {t: number, loot: Object<string, number>}}>}>} [runs] - Keyed by the run's
- *   `combatStartTime` as the server sent it: for each unbroken stretch the tab
+ *   `combatStartTime` as the server sent it, or `labyrinth|<start ms>` for a labyrinth run: for each unbroken stretch the tab
  *   watched it that day, the first and last reading of its running total, as
  *   drop key → count
  * @property {Array<Array<number>>} [offline] - `[from, to]` epoch-ms offline
@@ -166,6 +174,33 @@ export function ownLootCounts(data, characterId) {
         counts[key] = (counts[key] || 0) + count;
     }
     return counts;
+}
+
+/**
+ * A labyrinth run in progress and its running loot total, from a `labyrinth_updated` or the login copy of it.
+ *
+ * Only while the message says `isActive: true`: the one that ends a run empties the total, and one sent after it
+ * leaves `isActive` out.
+ *
+ * @param {Object|null|undefined} labyrinth - The payload's `labyrinth` object
+ * @returns {{run: string, counts: Object<string, number>}|null} Null when there is no run or it cannot be read
+ */
+export function labyrinthLoot(labyrinth) {
+    const stamp = labyrinth?.isActive === true ? labyrinthRunStamp(labyrinth.startedAt) : '';
+    if (!/^\d+$/.test(stamp)) return null;
+    let looted = labyrinth.lootedItemsData;
+    if (typeof looted === 'string') {
+        try {
+            looted = JSON.parse(looted);
+        } catch {
+            return null;
+        }
+    }
+    if (!looted || typeof looted !== 'object' || Array.isArray(looted)) return null;
+    const counts = Object.fromEntries(
+        Object.entries(looted).filter(([itemHrid, count]) => itemHrid.startsWith('/items/') && Number(count) > 0)
+    );
+    return { run: `${LABYRINTH_RUN_PREFIX}${stamp}`, counts };
 }
 
 /**
@@ -368,6 +403,7 @@ class CombatLootRecorder {
 
         this._handlers = {
             newBattle: (data, context) => this._onNewBattle(data, context),
+            labyrinth: (data, context) => this._onLabyrinth(data?.labyrinth, context),
             characterInitialized: (data) => this._onCharacterInitialized(data),
             characterSwitching: () => this._forget(),
             recordingSetting: (enabled) => {
@@ -378,6 +414,7 @@ class CombatLootRecorder {
         };
 
         webSocketHook.on('new_battle', this._handlers.newBattle);
+        webSocketHook.on('labyrinth_updated', this._handlers.labyrinth);
         dataManager.on?.('character_initialized', this._handlers.characterInitialized);
         dataManager.on?.('character_switching', this._handlers.characterSwitching);
         config.onSettingChange?.('networth_goldSources', this._handlers.recordingSetting);
@@ -397,6 +434,7 @@ class CombatLootRecorder {
         noteTeardown(this);
         if (!this._handlers) return;
         webSocketHook.off('new_battle', this._handlers.newBattle);
+        webSocketHook.off('labyrinth_updated', this._handlers.labyrinth);
         dataManager.off?.('character_initialized', this._handlers.characterInitialized);
         dataManager.off?.('character_switching', this._handlers.characterSwitching);
         config.offSettingChange?.('networth_goldSources', this._handlers.recordingSetting);
@@ -512,33 +550,74 @@ class CombatLootRecorder {
             const run = data?.combatStartTime;
             if (!run || !Number.isFinite(Date.parse(run))) return;
 
-            const charId = this._currentCharId();
-            if (!charId) return;
             const counts = ownLootCounts(data, dataManager.getCurrentCharacterId?.());
-            if (!counts) return;
-
-            const generation = this._generation;
-            const ticket = captureOwner(this);
-            await this.load();
-            // The character switched while the rows were being read; this
-            // reading belongs to whoever left
-            if (
-                !stillOurs(ticket) ||
-                this._generation !== generation ||
-                this._charId !== charId ||
-                !config.getSetting('networth_goldSources')
-            )
-                return;
-
-            const now = Date.now();
-            const row = this._rowFor(localDayId(now));
-            const before = row.runs?.[run]?.stretches?.at(-1)?.last?.loot;
-            foldObservation(row, run, now, counts);
-
-            if (!before || !sameCounts(before, counts) || now - this._lastSave >= IDLE_SAVE_MS) this._save();
+            if (counts) await this._recordReading(run, counts);
         } catch (error) {
             console.error('[CombatLoot] Recording a battle failed:', error);
         }
+    }
+
+    /**
+     * Record one reading of the labyrinth run in progress, under the same ownership rules as a battle.
+     * @param {Object|null|undefined} labyrinth - The payload's `labyrinth` object
+     * @param {{socket?: Object}|null} [context] - Delivery context from the WebSocket hook; none for the login copy
+     * @returns {Promise<void>}
+     */
+    async _onLabyrinth(labyrinth, context) {
+        try {
+            if (!this.isActive) return;
+            if (context && dataManager.isFromActiveSocket?.(context) === false) return;
+            if (!config.getSetting('networth_goldSources')) return;
+            if (storage.isQuotaExceeded?.()) return;
+
+            const owner = labyrinth?.characterID;
+            if (owner !== undefined && owner !== null && String(owner) !== String(this._currentCharId())) return;
+            const reading = labyrinthLoot(labyrinth);
+            if (reading) await this._recordReading(reading.run, reading.counts);
+        } catch (error) {
+            console.error('[CombatLoot] Recording a labyrinth run failed:', error);
+        }
+    }
+
+    /**
+     * Fold a running total read now into today's row, and queue the write.
+     * @param {string} run - The run's key
+     * @param {Object<string, number>} counts - Its running total
+     * @returns {Promise<void>}
+     */
+    async _recordReading(run, counts) {
+        const charId = this._currentCharId();
+        if (!charId) return;
+        const generation = this._generation;
+        const ticket = captureOwner(this);
+        await this.load();
+        // The character switched while the rows were being read; this
+        // reading belongs to whoever left
+        if (
+            !stillOurs(ticket) ||
+            this._generation !== generation ||
+            this._charId !== charId ||
+            !config.getSetting('networth_goldSources')
+        )
+            return;
+
+        const now = Date.now();
+        const row = this._rowFor(localDayId(now));
+        const before = row.runs?.[run]?.stretches?.at(-1)?.last?.loot;
+        foldObservation(row, run, now, counts);
+
+        if (!before || !sameCounts(before, counts) || now - this._lastSave >= IDLE_SAVE_MS) this._save();
+    }
+
+    /**
+     * Record what a login says: the offline window its Welcome Back summary covered, and where a labyrinth run that is
+     * still going stands, which is what bounds the part of the run that fell in that window.
+     * @param {Object} payload - The `init_character_data` payload
+     * @returns {Promise<void>}
+     */
+    async _onCharacterInitialized(payload) {
+        await this._recordOfflineWindow(payload);
+        await this._onLabyrinth(payload?.labyrinth);
     }
 
     /**
@@ -546,7 +625,7 @@ class CombatLootRecorder {
      * @param {Object} payload - The `init_character_data` payload
      * @returns {Promise<void>}
      */
-    async _onCharacterInitialized(payload) {
+    async _recordOfflineWindow(payload) {
         try {
             if (!this.isActive) return;
             const window = offlineWindowOf(payload);

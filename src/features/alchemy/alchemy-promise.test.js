@@ -1027,7 +1027,7 @@ describe('in the history windows', () => {
         const made = session.results['/items/cheese'].count;
         ledger.records = [
             {
-                t: session.startTime + 5,
+                t: session.lastActivityTime + 5,
                 itemHrid: '/items/cheese',
                 enhancementLevel: 0,
                 side: 'sell',

@@ -8238,9 +8238,9 @@ describe('the accuracy snapshot scores a skill once, not once per room', () => {
         // The memo is gone once the pass is over, so a later caller sees live inputs
         expect(labyrinthClearRate._skillingMetricsMemo).toBeNull();
         for (const row of rows) {
-            expect(row.predicted).toBe(labyrinthClearRate.predictedClearChance(row.subjectHrid, row.level, 'skilling'));
+            expect(row.now).toBe(labyrinthClearRate.predictedClearChance(row.subjectHrid, row.level, 'skilling'));
         }
-        expect(rows.every((row) => Number.isFinite(row.predicted))).toBe(true);
+        expect(rows.every((row) => Number.isFinite(row.now))).toBe(true);
         dataManagerMock.characterData = null;
         dataManagerMock.getSkills.mockReturnValue([]);
     });
@@ -12074,7 +12074,7 @@ describe('the outcome record across a game patch', () => {
         seen: {},
         baseline: null,
     });
-    const tooltip = () => {
+    const tooltip = (clearChance = 0.5) => {
         const el = document.createElement('div');
         labyrinthClearRate.currentFloor = 0;
         labyrinthClearRate.renderPreviewContent(el, {
@@ -12082,7 +12082,7 @@ describe('the outcome record across a game patch', () => {
             monsterHrid: CYCLOPS,
             monsterName: 'Cyclops',
             roomLevel: 200,
-            clearChance: 0.5,
+            clearChance,
             trials: 100,
         });
         return el.textContent;
@@ -12147,7 +12147,8 @@ describe('the outcome record across a game patch', () => {
         patchLands();
         const live = vi.spyOn(labyrinthClearRate, 'predictedClearChance').mockReturnValue(0.1);
         const { rows } = await labyrinthClearRate.accuracySnapshot({ earlier: true });
-        expect(rows[0].predicted).toBe(0.7);
+        // The rate stored last says nothing of which of the 40 it was made for
+        expect(rows[0]).toMatchObject({ predicted: null, now: null, verdict: 'not judged' });
         expect(live).not.toHaveBeenCalled();
         live.mockRestore();
     });
@@ -12162,6 +12163,34 @@ describe('the outcome record across a game patch', () => {
         await fightOn();
         expect(tooltip()).toContain('Actually Cleared1/4 (25%)');
         expect(tooltip()).toContain('Older Fights40 not counted');
+    });
+
+    test('a fight counted keeps the version that predicted it, through a save and a load', async () => {
+        patchLands();
+        vi.stubGlobal('GM_info', { script: { version: '9.9.9' } });
+        const live = vi.spyOn(labyrinthClearRate, 'predictedClearChance').mockReturnValue(0.25);
+        await fightOn();
+        live.mockRestore();
+        vi.unstubAllGlobals();
+        labyrinthClearRate.forgetOutcomes();
+        const { rows } = await labyrinthClearRate.accuracySnapshot();
+        expect(rows).toMatchObject([{ attempts: 4, predictedBy: expect.stringContaining('9.9.9') }]);
+    });
+
+    test('the tile tooltip judges by the odds at the time, not by the ones it shows for today', async () => {
+        patchLands();
+        const live = vi.spyOn(labyrinthClearRate, 'predictedClearChance').mockReturnValue(0.25);
+        await fightOn();
+        // Four at 25%, one won, as the sim said then; today's sim says 99%
+        expect(tooltip(0.99)).toContain('Actually Cleared1/4 (25%)Predicted Then25%');
+        expect(tooltip(0.99)).not.toContain('sim too');
+
+        // Two more with no odds at the time are counted, and said not to be judged
+        live.mockReturnValue(null);
+        await labyrinthClearRate.recordOutcomes(floor(5, 0));
+        await labyrinthClearRate.recordOutcomes(floor(5, 2));
+        live.mockRestore();
+        expect(tooltip(0.99)).toContain('Actually Cleared1/6 (17%)Predicted Then25%, got 1/4');
     });
 
     test('an item added since keeps the count, and a new release starts it again under its own name', async () => {
