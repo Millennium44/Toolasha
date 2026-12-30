@@ -242,7 +242,7 @@ describe('what a run came to', () => {
     });
 
     test('what no message said is absent, never 0', async () => {
-        await begin();
+        world = fresh();
         const mute = {
             teaCrateItemHrid: undefined,
             coffeeCrateItemHrid: undefined,
@@ -256,8 +256,8 @@ describe('what a run came to', () => {
         expect(run).not.toHaveProperty('loot');
         expect(run).not.toHaveProperty('crates');
         // A side left out, and one entered with nothing as the game would send it
-        await begin(NEXT_RUN);
         page.cleanup();
+        world = fresh(NEXT_RUN);
         await load({ ...lab(), ...mute, foodCrateItemHrid: '', shroudCount: undefined });
         await end();
         expect(ring()[0].crates).toEqual({ food: '' });
@@ -1028,6 +1028,32 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         expect(ring()[0]).toMatchObject({ loot: { [TOKEN]: 2 }, crates: CRATES });
     });
 
+    test('a run this build has only seen begin is no run to the old one, which files it as it always did', async () => {
+        const start = async () => {
+            await begin();
+            send({ torch: world.torch - 3, rows: ['xxc.', 's...', '....', '....'] });
+            expect(disk.map.get(OPEN)).toMatchObject({ key: RUN, start: { torch: 80 } });
+        };
+        await start();
+        await load(ending().labyrinth, path);
+        expect(ring()).toEqual([]);
+        await start();
+        await load(undefined, path);
+        send({ torch: world.torch - 1 });
+        await end();
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({ startTrusted: false, start: { torch: 77 }, spent: { torch: 1 } });
+        expect(disk.map.get(OPEN)).toBeNull();
+        // Its own first floor goes over the record of a run that ended unseen, and this build takes it up
+        await start();
+        await begin(NEXT_RUN, path);
+        await walk();
+        await load();
+        await end();
+        expect(ring().map((run) => run.key)).toEqual([NEXT_RUN, RUN]);
+        expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 4 } });
+    });
+
     test('a run waiting to be filed is filed by the old build with its summary', async () => {
         await begin();
         await walk();
@@ -1160,17 +1186,50 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         return log;
     };
 
-    test('through failed writes, two tabs and reloads both builds put the same supplies and floors in the ring', async () => {
+    /**
+     * The new build's ring against the old one's. The one thing that may differ is what a page that joined a run on
+     * floor 1 got back from the record written at its start: a start and a spend the old build never had.
+     */
+    const agrees = (now, before, at) => {
+        expect(now.map(strip).length, at).toBe(before.length);
+        let recovered = 0;
+        now.map(strip).forEach((run, i) => {
+            const was = strip(before[i]);
+            // Every run is entered with the same supplies, so a trusted one can be checked against what it was told
+            if (run.startTrusted && run.spent.torch < 1000) {
+                expect(run.start, at).toEqual({ torch: 80, shroud: 6, beacon: 9 });
+                expect(run.spent, at).toEqual({ torch: 80 - run.left.torch, shroud: 6 - run.left.shroud, beacon: 0 });
+            }
+            if (JSON.stringify(run) === JSON.stringify(was)) return;
+            recovered++;
+            const { start, spent, startTrusted: _t, floors, ...rest } = run;
+            const { start: wasStart, spent: wasSpent, startTrusted, floors: wasFloors, ...wasRest } = was;
+            expect(startTrusted, at).toBe(false);
+            expect(rest, at).toEqual(wasRest);
+            expect(Object.keys(floors), at).toEqual(Object.keys(wasFloors));
+            for (const kind of ['torch', 'shroud', 'beacon']) {
+                expect(start[kind], at).toBeGreaterThanOrEqual(wasStart[kind]);
+                expect(spent[kind], at).toBeGreaterThanOrEqual(wasSpent[kind]);
+            }
+            const whole = (all) => Object.keys(all).filter((floor) => !all[floor].partial);
+            expect(whole(floors), at).toEqual(whole(wasFloors));
+        });
+        return recovered;
+    };
+
+    test('through failed writes, two tabs and reloads both builds put the same runs in the ring, floor 1 reloads aside', async () => {
+        let recovered = 0;
         let runs = 0;
         let summaries = 0;
         const tries = 25;
         for (let seed = 1; seed <= tries; seed++) {
             const before = await play(seed * 7919, path);
             const now = await play(seed * 7919, './labyrinth-run-ledger.js');
-            now.forEach((list, i) => expect(list.map(strip), `seed ${seed}, step ${i}`).toEqual(before[i].map(strip)));
+            for (const [i, list] of now.entries()) recovered += agrees(list, before[i], `seed ${seed}, step ${i}`);
             runs += now.at(-1).length;
             summaries += now.at(-1).filter((run) => run.loot && run.endedOn).length;
         }
+        expect(recovered).toBeGreaterThan(0);
         expect(runs).toBeGreaterThan(tries);
         expect(summaries).toBeGreaterThan(tries / 2);
     });
