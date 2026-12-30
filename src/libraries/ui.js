@@ -18,6 +18,7 @@ import hideGatheringPrompts from '../features/ui/hide-gathering-prompts.js';
 import panelSizeMemory from '../features/ui/panel-size-memory.js';
 import tabReorder from '../features/ui/tab-reorder.js';
 import draggableModals from '../features/ui/draggable-modals.js';
+import orderFormPlacement from '../features/ui/order-form-placement.js';
 import overlayPanel from '../features/ui/overlay-panel.js';
 import overlayTabButton from '../features/ui/overlay-tab-button.js';
 import commandPalette from '../features/ui/command-palette.js';
@@ -206,6 +207,7 @@ toolashaRoot.UI = {
     panelSizeMemory,
     tabReorder,
     draggableModals,
+    orderFormPlacement,
     overlayPanel,
     skillTtlRow,
     overlayTabButton,

@@ -143,6 +143,7 @@ const ESSENTIALS = [
     'overlayPanel',
     'overlayTabButton',
     'draggableModals',
+    'orderFormTopRow',
     'ui_externalLinks',
     'panelSizeMemory',
     'tabReorder',
