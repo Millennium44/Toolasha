@@ -9046,14 +9046,25 @@ class LabyrinthClearRate {
         // catch the sim being confidently wrong
         const observed = this.observedOutcome(result.monsterHrid, result.roomLevel);
         if (observed?.attempts > 0) {
-            const check = compareToPrediction(observed.clears, observed.attempts, result.clearChance, wilsonInterval, {
-                trials: result.trials,
-            });
-            const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
+            const pct = (won, of) => `${((won / of) * 100).toFixed(0)}%`;
             addRow(
                 'Actually Cleared',
-                `${observed.clears}/${observed.attempts} (${(check.observed * 100).toFixed(0)}%)${note}`
+                `${observed.clears}/${observed.attempts} (${pct(observed.clears, observed.attempts)})`
             );
+            // Judged by the odds those fights were fought at: today's gear may have moved the chance above
+            const { judged, clears, expected } = observed.then;
+            const unjudged = observed.attempts - judged;
+            const told =
+                'Your fights here are judged by the clear chance the sim gave at the time, not by the one above.' +
+                (unjudged > 0 ? ` ${unjudged} had none then and are not judged.` : '');
+            if (judged > 0) {
+                const check = compareToPrediction(clears, judged, expected / judged, wilsonInterval, {});
+                const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
+                const share = unjudged > 0 ? `, got ${clears}/${judged}` : '';
+                addRow('Predicted Then', `${pct(expected, judged)}${share}${note}`, told);
+            } else {
+                addRow('Predicted Then', 'none, not judged', told);
+            }
         }
         const leftOut = leftOutTotal(observed?.leftOut);
         if (leftOut > 0) addRow('Older Fights', `${leftOut} not counted`, observed.leftOut.text);

@@ -130,6 +130,7 @@ const snapshot = (over = {}) => ({
             attempts: 4,
             clears: 1,
             predicted: 0.5,
+            cohort: { judged: 4, clears: 2, expected: 2, variance: 1 },
             observed: 0.25,
             low: 0,
             high: 0.6,

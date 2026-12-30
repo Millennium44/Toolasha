@@ -437,6 +437,7 @@ describe('the sim accuracy list opens a room type at a time', () => {
         attempts: 2,
         clears: 1,
         predicted: 0.5,
+        cohort: { judged: 2, clears: 1, expected: 1, variance: 0.5 },
         observed: 0.5,
         low: 0.1,
         high: 0.9,
@@ -502,6 +503,41 @@ describe('the sim accuracy list opens a room type at a time', () => {
 
     test('and says there is something behind it', () => {
         expect(text()).toContain('click to open');
+    });
+
+    test('a room type shows each band of odds, how many it is of, and a verdict only on one that has it', async () => {
+        const band = (label, judged, judgedClears, predicted, verdict) => ({
+            label,
+            judged,
+            judgedClears,
+            predicted,
+            expected: judged * predicted,
+            observed: judgedClears / judged,
+            verdict,
+        });
+        const [group] = snapshot.bySubject;
+        const bands = [band('10–30%', 4, 1, 0.2, 'too few to call'), band('30–70%', 80, 20, 0.5, 'sim too high')];
+        labyrinthRoomLogs.simSource = {
+            accuracy: async () => ({ ...snapshot, bySubject: [{ ...group, attempts: 97, judged: 84, bands }] }),
+        };
+        await labyrinthRoomLogs.renderAccuracy();
+
+        const lines = [...document.querySelectorAll('.mwi-lab-band')].map((line) => line.textContent);
+        expect(lines).toEqual([
+            '10–30%sim 20% → actual 25% · 4 fights',
+            '30–70%sim 50% → actual 25% · 80 fightssim too high',
+        ]);
+        expect(text()).toContain('13 not judged');
+    });
+
+    test("a level is read by the odds at the time, with today's beside them", async () => {
+        const mixed = row(173, { attempts: 9, clears: 8, now: 0.84 });
+        const none = row(186, { predicted: null, cohort: { judged: 0, clears: 0 }, verdict: 'not judged', now: null });
+        labyrinthRoomLogs.expandedSubjects = new Set(['/skills/milking']);
+        labyrinthRoomLogs.simSource = { accuracy: async () => ({ ...snapshot, rows: [mixed, none] }) };
+        await labyrinthRoomLogs.renderAccuracy();
+        expect(text()).toContain('Milking Lv.1738/9Sim 50% → actual 50% (10%–90%)7 not judged · now 84%');
+        expect(text()).toContain('Not judged — you clear 50%');
     });
 
     test('clicking it shows its levels', async () => {
@@ -791,7 +827,7 @@ describe('the sim accuracy list opens a room type at a time', () => {
 });
 
 describe('the accuracy view keeps sim-model cohorts apart', () => {
-    const snapshot = (cohort) => ({
+    const snapshot = (summary) => ({
         rows: [
             {
                 subjectHrid: '/monsters/mimic',
@@ -801,6 +837,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
                 attempts: 21,
                 clears: 0,
                 predicted: 0.244,
+                cohort: { judged: 21, clears: 0, expected: 5.1, variance: 4 },
                 observed: 0,
                 low: 0,
                 high: 0.15,
@@ -823,7 +860,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
             sigma: -2.5,
             contested: 1,
             contestedByChance: 0.3,
-            cohort,
+            ...summary,
         },
         bySubject: [],
         baselineAt: null,
@@ -846,20 +883,16 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
         labFightRecorder.clearRecording();
     });
 
-    test('legacy fights are excluded from the headline and counted in a one-line note', async () => {
-        await setup(
-            snapshot({ judged: 0, judgedClears: 0, expected: null, sd: null, sigma: null, legacyExcluded: 21 })
-        );
-        expect(text()).toContain('21 older fights from a previous sim model excluded');
-        expect(text()).toContain('No fights under the current sim model');
-        // The pooled expectation must not headline as if the old model still claimed it
+    test('with nothing judged the headline says so and claims nothing', async () => {
+        await setup(snapshot({ judged: 0, judgedClears: 0, unjudged: 21, expected: null, sd: null, sigma: null }));
+        expect(text()).toContain('None of them had a predicted chance');
         expect(text()).not.toContain('expected 5.1 clears');
     });
 
-    test('a current-model cohort headlines with its own expectation', async () => {
-        await setup(snapshot({ judged: 10, judgedClears: 4, expected: 4.4, sd: 1.5, sigma: -0.3, legacyExcluded: 11 }));
-        expect(text()).toContain('Over the 10 it had a rate for, the sim expected 4.4 clears');
-        expect(text()).toContain('11 older fights from a previous sim model excluded');
+    test('the headline covers the judged fights and counts the others', async () => {
+        await setup(snapshot({ judged: 10, judgedClears: 4, unjudged: 11, expected: 4.4, sd: 1.5, sigma: -0.3 }));
+        expect(text()).toContain('Over the 10 it gave a chance at the time, the sim expected 4.4 clears');
+        expect(text()).toContain('11 not judged');
     });
 
     const fight = (predicted, cleared) => ({
@@ -958,6 +991,7 @@ describe('marking a point to measure from', () => {
         clears: 1,
         predicted: 0.5,
         observed: 0.5,
+        cohort: { judged: 2, clears: 1, expected: 1, variance: 0.5 },
         low: 0.1,
         high: 0.9,
         likelihood: 0.5,

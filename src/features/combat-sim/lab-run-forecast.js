@@ -93,8 +93,11 @@ export function compareRefusal(inputs, check, depth) {
     return null;
 }
 
-/** Monsters whose recorded results, in rooms of 20% to 80%, do not agree with the table */
-export async function fightMismatches(inputs, table) {
+/**
+ * Monsters whose recorded results do not agree with what the sim gave them when they were fought, over the levels
+ * it gave 20% to 80%. A sim that missed then is the one behind this forecast's table.
+ */
+export async function fightMismatches(inputs) {
     const clearRate = clearRateOf();
     if (!clearRate.observedOutcome) return [];
     await clearRate.loadOutcomes?.();
@@ -105,13 +108,13 @@ export async function fightMismatches(inputs, table) {
         let clears = 0;
         let expected = 0;
         for (let level = minLevel; level <= maxLevel; level++) {
-            const found = table.at('combat', hrid, level);
-            if (!found || found.chance < 0.2 || found.chance > 0.8) continue;
-            const seen = clearRate.observedOutcome(hrid, level);
-            if (!seen?.attempts) continue;
-            attempts += seen.attempts;
-            clears += seen.clears;
-            expected += found.chance * seen.attempts;
+            const then = clearRate.observedOutcome(hrid, level)?.then;
+            if (!(then?.judged > 0)) continue;
+            const chance = then.expected / then.judged;
+            if (chance < 0.2 || chance > 0.8) continue;
+            attempts += then.judged;
+            clears += then.clears;
+            expected += then.expected;
         }
         if (attempts < MIN_FIGHTS) continue;
         const observed = clears / attempts;
@@ -485,7 +488,7 @@ export class LabRunForecast {
             return;
         }
         const check = calibration(inputs.ledger, inputs.rules);
-        const mismatches = await fightMismatches(inputs, table);
+        const mismatches = await fightMismatches(inputs);
         if (!current()) return;
         const notices = [];
         if (result.stopped && this._stopWhy === 'fight') notices.push('Stopped: a labyrinth fight started.');

@@ -1931,7 +1931,7 @@ class LabyrinthRoomLogs {
         button.title =
             'Room Logs — what happened in each room, and whether the calculator was right about it.\n\n' +
             'Rooms: the last runs grouped by floor, with time, clears and experience per hour for each.\n' +
-            'Sim accuracy: every room ever recorded, set against the chance it was given.\n\n' +
+            'Sim accuracy: every room ever recorded, set against the chance it was given when you fought it.\n\n' +
             'Click to show or hide the panel.';
         const badge = button.querySelector('[class*="TabsComponent_badge"]');
         if (badge) {
@@ -3801,12 +3801,13 @@ class LabyrinthRoomLogs {
                 `Sim ${pct(group.predicted)} → actual ${pct(group.observed)} · ` +
                 `${sign}${group.offBy.toFixed(1)} clears against ${group.expected.toFixed(1)} expected`;
         } else {
-            numbers.textContent = `Never simmed — you clear ${pct(group.observed)}`;
+            numbers.textContent = `Not judged — you clear ${pct(group.observed)}`;
         }
         line.appendChild(numbers);
         const color = VERDICT_COLORS[group.verdict];
         if (color) line.appendChild(this.makeChip(group.verdict, 'rgba(255,255,255,0.08)', color));
         card.appendChild(line);
+        for (const band of group.bands || []) card.appendChild(this.renderBandLine(band, pct));
 
         const spread = document.createElement('div');
         spread.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.55);';
@@ -3814,9 +3815,42 @@ class LabyrinthRoomLogs {
             (group.lowestLevel === group.highestLevel
                 ? `Lv.${group.lowestLevel} only`
                 : `${group.levels} levels, Lv.${group.lowestLevel}–${group.highestLevel}`) +
+            (group.judged > 0 && group.attempts > group.judged
+                ? ` · ${group.attempts - group.judged} not judged`
+                : '') +
             (open ? '' : ' — click to open');
         card.appendChild(spread);
         return card;
+    }
+
+    /**
+     * One line of a room type: the attempts whose clear was about this likely when they were fought.
+     * @param {Object} band - From `accuracyBySubject`, with something judged in it
+     * @param {function(number): string} pct - How a rate is written
+     * @returns {HTMLElement}
+     */
+    renderBandLine(band, pct) {
+        const line = document.createElement('div');
+        line.className = 'mwi-lab-band';
+        line.style.cssText =
+            'display:flex; align-items:center; gap:2px 6px; flex-wrap:wrap; font-size:10px; color:rgba(221,232,255,0.75);';
+        const label = document.createElement('span');
+        label.style.cssText = 'min-width:48px; color:#9ab0d8;';
+        label.textContent = band.label;
+        const figures = document.createElement('span');
+        figures.textContent =
+            `sim ${pct(band.predicted)} → actual ${pct(band.observed)} · ` +
+            `${band.judged} ${band.judged === 1 ? 'fight' : 'fights'}`;
+        line.append(label, figures);
+        const color = VERDICT_COLORS[band.verdict];
+        if (color) line.appendChild(this.makeChip(band.verdict, 'rgba(255,255,255,0.08)', color));
+        line.title =
+            `Fights the sim gave ${band.label} at the time: it expected ${band.expected.toFixed(1)} clears of ` +
+            `${band.judged} and you got ${band.judgedClears}. A level counts whole, by the average chance it was given.\n` +
+            (band.judged < MIN_CALIBRATION_FIGHTS
+                ? `Too few to call: a verdict needs ${MIN_CALIBRATION_FIGHTS}.`
+                : 'A miss is only called when it is too large to be one of the flukes a list this long turns up.');
+        return line;
     }
 
     /** Which reading of the record the Accuracy tab is on, for an export to send the same one */
@@ -4014,25 +4048,14 @@ class LabyrinthRoomLogs {
             card.appendChild(old);
         }
 
-        // The headline judges only the current-model cohort — fights folded with
-        // a prediction in effect at the time, under the full-kit sim. Older
-        // fights were judged by a different model, so they are counted in a note
-        // rather than pooled. Snapshots without a cohort (hand-built, or from an
-        // older build) fall back to the pooled figures.
-        const cohort = summary.cohort || null;
-        const expected = cohort ? cohort.expected : (summary.expected ?? null);
-        const judged = cohort ? cohort.judged : summary.judged;
-        const judgedClears = cohort ? cohort.judgedClears : summary.judgedClears;
-        const sd = cohort ? cohort.sd : summary.sd;
-        const sigma = cohort ? cohort.sigma : summary.sigma;
+        // Only the fights that had a prediction when they were fought, under the
+        // current sim model; the rest are counted in a note
+        const { expected = null, judged, judgedClears, sd, sigma } = summary;
 
         const body = document.createElement('div');
         body.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.92);';
         if (expected === null) {
-            body.textContent =
-                cohort && cohort.legacyExcluded > 0
-                    ? 'No fights under the current sim model have a rate to be judged against yet.'
-                    : 'None of them have a simulated rate to compare against yet.';
+            body.textContent = 'None of them had a predicted chance when they were fought, so none are judged.';
         } else {
             const off = judgedClears - expected;
             const direction = off >= 0 ? 'above' : 'below';
@@ -4041,7 +4064,7 @@ class LabyrinthRoomLogs {
             // cannot say which
             const spread = sd ? ` — ${Math.abs(sigma).toFixed(1)} sd` : '';
             body.textContent =
-                `Over the ${judged} it had a rate for, the sim expected ${expected.toFixed(1)} clears ` +
+                `Over the ${judged} it gave a chance at the time, the sim expected ${expected.toFixed(1)} clears ` +
                 `and you got ${judgedClears} — ${Math.abs(off).toFixed(1)} ${direction}${spread}.`;
         }
         card.appendChild(body);
@@ -4058,13 +4081,14 @@ class LabyrinthRoomLogs {
             card.appendChild(scale);
         }
 
-        if (cohort && cohort.legacyExcluded > 0) {
+        if (summary.unjudged > 0 && expected !== null) {
             const note = document.createElement('div');
             note.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.55);';
-            note.textContent = `${cohort.legacyExcluded} older fights from a previous sim model excluded`;
+            note.textContent = `${summary.unjudged} not judged: no chance was worked out before they were fought`;
             note.title =
-                'These were judged by predictions the sim no longer makes — it has since switched to full ' +
-                'monster abilities — so they are kept in the per-room rows but left out of the headline.';
+                "A fight is judged by the chance the sim gave it at the time, never by today's. These had none: the " +
+                "room's tile had not been calculated by then, or only by an older sim model. A monster room is usually " +
+                'only calculated while the Labyrinth map is on screen.';
             card.appendChild(note);
         }
 
@@ -4366,9 +4390,19 @@ class LabyrinthRoomLogs {
         numbers.style.color = 'rgba(221,232,255,0.92)';
         numbers.textContent =
             row.predicted === null
-                ? `Never simmed — you clear ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`
+                ? `Not judged — you clear ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`
                 : `Sim ${pct(row.predicted)} → actual ${pct(row.observed)} (${pct(row.low)}–${pct(row.high)})`;
         line.appendChild(numbers);
+        const unjudged = row.predicted === null ? 0 : row.attempts - row.cohort.judged;
+        const asides = [];
+        if (unjudged > 0) asides.push(`${unjudged} not judged`);
+        if (Number.isFinite(row.now)) asides.push(`now ${pct(row.now)}`);
+        if (asides.length) {
+            const aside = document.createElement('span');
+            aside.style.color = 'rgba(221,232,255,0.55)';
+            aside.textContent = asides.join(' · ');
+            line.appendChild(aside);
+        }
 
         const color = VERDICT_COLORS[row.verdict];
         if (color) {
@@ -4509,18 +4543,30 @@ class LabyrinthRoomLogs {
 
     accuracyTooltip(row, pct) {
         const lines = [`${this.prettyMonsterName(row.subjectHrid)} at room level ${row.level} (${row.kind})`];
-        lines.push(`${row.clears} clears in ${row.attempts} attempts — ${pct(row.observed, 1)}`);
-        lines.push(`A record this size puts the true rate between ${pct(row.low, 1)} and ${pct(row.high, 1)}`);
+        lines.push(
+            `${row.clears} clears in ${row.attempts} attempts` +
+                (row.attempts > 0 ? ` — ${pct(row.clears / row.attempts, 1)}` : '')
+        );
+        const today = Number.isFinite(row.now)
+            ? [`Today's chance is ${pct(row.now, 1)}; nothing here is judged by it.`]
+            : [];
 
         if (row.predicted === null) {
-            lines.push('No forecast on record for this room, so its clear rate has nothing to be judged against.');
-            lines.push('Calculate its tile once and the prediction is stamped on the next attempts.');
-            return [...lines, ...this.throughputTooltip(row, pct)];
+            lines.push('None had a predicted chance when they were fought, so there is nothing to judge them by.');
+            lines.push('Calculate the tile before entering and the next attempts are judged.');
+            return [...lines, ...today, ...this.throughputTooltip(row, pct)];
         }
 
+        const { judged, clears } = row.cohort;
         lines.push(
-            `The sim says ${pct(row.predicted, 1)}${row.fromCache ? ' (from the sim run this session)' : ' (recorded when the fights happened)'}`
+            `The sim gave ${pct(row.predicted, 1)} on average when ${judged === row.attempts ? 'they' : `${judged} of them`} ` +
+                `were fought, and ${clears} of ${judged} cleared — ${pct(row.observed, 1)}`
         );
+        if (row.attempts > judged) {
+            lines.push(`The other ${row.attempts - judged} had no predicted chance at the time and are not judged`);
+        }
+        lines.push(...today);
+        lines.push(`A record this size puts the true rate between ${pct(row.low, 1)} and ${pct(row.high, 1)}`);
         if (row.verdict === 'consistent') {
             lines.push('That sits inside the range these fights support, so the record does not contradict it.');
         } else {

@@ -553,7 +553,12 @@ describe('calibration against measured runs', () => {
 
 describe('fights that disagree with the table', () => {
     it('are named once a monster has 30 tries in rooms of 20 to 80 percent', async () => {
-        game.observed = (hrid) => (hrid === '/monsters/test_bear' ? { attempts: 5, clears: 0 } : null);
+        // The owl did as the sim said at the time, whatever it says now; its other 90 tries had no odds
+        game.observed = (hrid) => ({
+            attempts: 100,
+            clears: 0,
+            then: { judged: 10, clears: hrid === '/monsters/test_bear' ? 0 : 5, expected: 5, variance: 2.5 },
+        });
         open();
         await tab.run(false);
         expect(text()).toContain('Test Bear: your recorded fights cleared 0%');
@@ -561,7 +566,11 @@ describe('fights that disagree with the table', () => {
     }, 60000);
 
     it('are not judged on fewer', async () => {
-        game.observed = () => ({ attempts: 0, clears: 0 });
+        game.observed = (_hrid, level) => ({
+            attempts: 100,
+            clears: 0,
+            then: { judged: level % 20 === 0 ? 1 : 0, clears: 0, expected: level % 20 === 0 ? 0.5 : 0, variance: 0 },
+        });
         open();
         await tab.run(false);
         expect(text()).not.toContain('your recorded fights');
