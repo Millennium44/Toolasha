@@ -120,7 +120,17 @@ const OWN_FIELDS = [
     'sellButton',
     'openLootButton',
     'readBooksButton',
+    'rule',
 ];
+
+/** @returns {boolean} Whether this is a rule id a tab can store: lowercase letters and dashes, 1 to 32 */
+export const isRuleId = (id) => typeof id === 'string' && /^[a-z-]{1,32}$/.test(id);
+
+/**
+ * @returns {boolean} Whether a tab fills by mark. Any non-empty id counts, so one this build cannot read leaves the
+ *   tab waiting rather than acting on its stored items
+ */
+export const isRuleTab = (tab) => typeof tab?.rule === 'string' && tab.rule !== '';
 
 /**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
@@ -1342,6 +1352,7 @@ export function sanitizeImportedConfig(parsed, now = serverNow()) {
                     itemOrderBase: _orderBase,
                     ...fields
                 } = tab;
+                if (!isRuleId(fields.rule)) delete fields.rule;
                 return {
                     ...fields,
                     id,
@@ -1812,6 +1823,27 @@ export function setTabSellButton(config, tabId, on) {
         else delete result.tab.sellButton;
         stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
+    return c;
+}
+
+/**
+ * Fill a tab by a mark (stored as `rule`, the rule's id), or by the items the player picked (no field). The picked
+ * items stay stored either way. A tab with loadout bindings keeps filling from them: it cannot take a rule.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {string|null} ruleId
+ * @returns {Object} new config
+ */
+export function setTabRule(config, tabId, ruleId) {
+    const c = clone(config);
+    const result = _findNode(c.tabs, tabId);
+    if (!result) return c;
+    if (ruleId) {
+        const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
+        if (bound || !isRuleId(ruleId)) return c;
+        result.tab.rule = ruleId;
+    } else delete result.tab.rule;
+    stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     return c;
 }
 

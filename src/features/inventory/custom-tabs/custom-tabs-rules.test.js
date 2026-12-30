@@ -1,0 +1,214 @@
+/**
+ * Rule tabs: what a rule claims against the other tabs, the `setRules` contract, and the stored field.
+ */
+
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+
+const world = vi.hoisted(() => ({ characterId: 'c1', switching: false, listeners: {} }));
+
+vi.mock('../../../core/storage.js', () => ({ default: {} }));
+vi.mock('../../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => world.characterId,
+        getIsCharacterSwitching: () => world.switching,
+        on: (event, listener) => (world.listeners[event] ||= []).push(listener),
+    },
+}));
+vi.mock('../../../utils/adoption-consent.js', () => ({}));
+
+const rules = await import('./custom-tabs-rules.js');
+const data = await import('./custom-tabs-data.js');
+const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+
+const X = '/items/x';
+const Y = '/items/y';
+const OLD_BELT = '/items/small_talisman_belt';
+
+/** A hand tab */
+const hand = (id, items, extra = {}) => ({ id, name: id, items, open: true, children: [], ...extra });
+/** A tab filled by the rule `id` names; its stored item must never show */
+const ruled = (id, rule, extra = {}) => hand(id, ['/items/stored'], { rule, ...extra });
+const supplied = (marks) => new Map(Object.entries(marks).map(([id, items]) => [id, { items }]));
+
+/** What each tab of the resolved view shows, by id */
+function shown(tabs, marks, topTabPriority = true) {
+    const config = { tabs };
+    const before = structuredClone(config);
+    const view = rules.resolveRuleTabs(config, marks, topTabPriority);
+    expect(config).toEqual(before);
+    const out = {};
+    const walk = (nodes) => {
+        for (const node of nodes) {
+            out[node.id] = data.shownTabEntries(view, node, { topTabPriority });
+            walk(node.children);
+        }
+    };
+    walk(view.tabs);
+    return out;
+}
+
+describe('what a rule tab claims', () => {
+    test.each([
+        ['a rule above takes the item', [ruled('r', 'a'), hand('h', [X, Y])], { a: [X] }, { r: [X], h: [Y] }],
+        ['a rule below leaves it', [hand('h', [X]), ruled('r', 'a')], { a: [X, Y] }, { h: [X], r: [Y] }],
+        ['a bare hand tab above holds +N too', [hand('h', [X]), ruled('r', 'a')], { a: [`${X}+5`] }, { h: [X], r: [] }],
+        [
+            'unless a hand tab below names that level',
+            [hand('h', [X]), ruled('r', 'a'), hand('low', [`${X}+5`])],
+            { a: [`${X}+5`] },
+            { h: [X], r: [`${X}+5`], low: [] },
+        ],
+        [
+            'two levels of one item part',
+            [ruled('r', 'a'), ruled('s', 'b')],
+            { a: [X], b: [`${X}+5`] },
+            { r: [X], s: [`${X}+5`] },
+        ],
+        [
+            'a bare rule key is level 0 only',
+            [ruled('r', 'a'), hand('h', [`${X}+5`])],
+            { a: [X] },
+            { r: [X], h: [`${X}+5`] },
+        ],
+        [
+            'a subtab of a hand tab',
+            [hand('p', [X], { children: [ruled('r', 'a')] })],
+            { a: [X, Y] },
+            { p: [X], r: [Y] },
+        ],
+        [
+            'a collapsed rule tab keeps its own',
+            [ruled('r', 'a', { open: false }), hand('h', [X])],
+            { a: [X] },
+            { r: [X], h: [] },
+        ],
+        ['no rules: nothing moves', [ruled('r', 'a'), hand('h', [X])], null, { r: [], h: [X] }],
+        ['an unknown rule waits', [ruled('r', 'gone'), hand('h', [X])], { a: [X] }, { r: [], h: [X] }],
+        ['an empty rule', [ruled('r', 'a'), hand('h', [X])], { a: [] }, { r: [], h: [X] }],
+        ['two rule tabs with one item', [ruled('r', 'a'), ruled('s', 'a')], { a: [X] }, { r: [X], s: [] }],
+        [
+            'a belt held above under its old name, at a level',
+            [hand('h', [OLD_BELT]), ruled('r', 'a')],
+            { a: ['/items/talisman_belt+2'] },
+            { h: [OLD_BELT], r: [] },
+        ],
+    ])('%s', (_name, tabs, marks, expected) => {
+        expect(shown(tabs, marks && supplied(marks))).toEqual(expected);
+    });
+
+    test('a rule tab whose rule is missing sells nothing, its subtabs included', () => {
+        const config = { tabs: [ruled('r', 'a', { children: [hand('sub', [Y])] })] };
+        const sets = (live) => [...rules.tabSellSets(config, 'r', { live, topTabPriority: true }).tabItems];
+        expect(sets(null)).toEqual([]);
+        expect(sets(supplied({ a: [X] })).sort()).toEqual([X, Y]);
+    });
+});
+
+describe('setRules', () => {
+    const rule = (extra = {}) => ({ id: 'flip', label: 'Flips', glyph: '★', items: [X], ...extra });
+
+    beforeEach(() => {
+        world.characterId = 'c1';
+        world.switching = false;
+        rules.setRules('c1', null);
+    });
+
+    test('takes a whole set, tells listeners only of a change, and withdraws on null', () => {
+        const heard = vi.fn();
+        const off = rules.onRulesChange(heard);
+        const version = rules.rulesVersionNow();
+        expect(rules.setRules('c1', [rule()])).toEqual({ ok: true });
+        rules.setRules('c1', [rule()]);
+        // The same rules once the invalid one is dropped
+        rules.setRules('c1', [rule(), { id: 'BAD' }]);
+        expect(heard).toHaveBeenCalledTimes(1);
+        expect(rules.rulesVersionNow()).toBe(version + 1);
+        expect(rules.liveRules().get('flip').items).toEqual([X]);
+        rules.setRules('c1', []);
+        expect(rules.liveRules()).toBeNull();
+        expect(heard).toHaveBeenCalledTimes(2);
+        off();
+    });
+
+    test.each([
+        ['an id with capitals', rule({ id: 'Flip' })],
+        ['a long label', rule({ label: 'x'.repeat(41) })],
+        ['a long glyph', rule({ glyph: 'abcde' })],
+        ['items that are not a list', rule({ items: X })],
+        ['nothing', null],
+    ])('drops %s without throwing', (_name, bad) => {
+        expect(rules.setRules('c1', [bad])).toEqual({ ok: true });
+        expect(rules.liveRules()).toBeNull();
+    });
+
+    test('keeps only well formed item keys', () => {
+        rules.setRules('c1', [rule({ items: [X, `${X}+5`, `${X}+0`, 'x', 7, X] })]);
+        expect(rules.liveRules().get('flip').items).toEqual([X, `${X}+5`]);
+    });
+
+    test('refuses another character, a switch in flight and what is not a list; takes a numeric id', () => {
+        expect(rules.setRules('c2', [rule()]).ok).toBe(false);
+        world.switching = true;
+        expect(rules.setRules('c1', [rule()]).ok).toBe(false);
+        world.switching = false;
+        expect(rules.setRules('c1', 'flip').ok).toBe(false);
+        const circular = rule();
+        circular.self = circular;
+        expect(rules.setRules('c1', [circular]).ok).toBe(false);
+        world.characterId = 41;
+        expect(rules.setRules('41', [rule()])).toEqual({ ok: true });
+    });
+
+    test('a character switch clears them, and they never show for another character', () => {
+        rules.setRules('c1', [rule()]);
+        world.characterId = 'c2';
+        expect(rules.liveRules()).toBeNull();
+        for (const listener of world.listeners.character_switching) listener({});
+        world.characterId = 'c1';
+        expect(rules.liveRules()).toBeNull();
+    });
+});
+
+describe('the stored field', () => {
+    const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const fold = () => mergeForKey('settings', 'c1_inventoryTabs_config').mergeForPull;
+
+    test('set, cleared, refused for a tab with loadouts, and kept by an import only when valid', () => {
+        const base = data.addTab({ version: 1, tabs: [] }, null, 'Marks');
+        const set = data.setTabRule(base.config, base.tabId, 'flip');
+        expect(set.tabs[0].rule).toBe('flip');
+        expect(Object.hasOwn(data.setTabRule(set, base.tabId, null).tabs[0], 'rule')).toBe(false);
+        const bound = structuredClone(base.config);
+        bound.tabs[0].loadoutBindings = { Milking: [X] };
+        expect(data.setTabRule(bound, base.tabId, 'flip')).toEqual(bound);
+        expect(data.sanitizeImportedConfig(set).tabs[0].rule).toBe('flip');
+        for (const value of ['Bad Id', 7, '']) {
+            const odd = { tabs: [{ ...set.tabs[0], rule: value }] };
+            expect(Object.hasOwn(data.sanitizeImportedConfig(odd).tabs[0], 'rule')).toBe(false);
+        }
+    });
+
+    test('a later item edit on a copy without the rule keeps both, in either order', async () => {
+        const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'Marks').config;
+        const id = base.tabs[0].id;
+        await later();
+        const withRule = data.setTabRule(base, id, 'flip');
+        await later();
+        const itemAdded = data.addItem(base, id, X);
+        for (const merged of [fold()(withRule, itemAdded), fold()(itemAdded, withRule)]) {
+            expect(data.findTab(merged, id).tab.rule).toBe('flip');
+            expect(data.findTab(merged, id).tab.items).toEqual([X]);
+        }
+    });
+
+    test('switching back to picked items survives an older copy that still has the rule', async () => {
+        const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'Marks');
+        const withRule = data.setTabRule(data.addItem(base.config, base.tabId, X), base.tabId, 'flip');
+        await later();
+        const back = data.setTabRule(withRule, base.tabId, null);
+        for (const merged of [fold()(withRule, back), fold()(back, withRule)]) {
+            expect(Object.hasOwn(data.findTab(merged, base.tabId).tab, 'rule')).toBe(false);
+            expect(data.findTab(merged, base.tabId).tab.items).toEqual([X]);
+        }
+    });
+});

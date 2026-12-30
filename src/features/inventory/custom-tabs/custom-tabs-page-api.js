@@ -61,6 +61,7 @@ import {
     setTabTransmuteButton,
     tabClaimPlan,
 } from './custom-tabs-data.js';
+import { setRules } from './custom-tabs-rules.js';
 import { customTabsPanel } from './custom-tabs-feature.js';
 
 const NOT_LOADED = 'not loaded';
@@ -610,4 +611,8 @@ export default {
     version: 1,
     read,
     apply,
+    /** Marks for the tabs that fill by mark, from a companion script: see `custom-tabs-rules.js` */
+    setRules,
+    /** Raised when `setRules` changes what it takes */
+    rulesVersion: 1,
 };
