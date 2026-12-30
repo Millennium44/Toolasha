@@ -26,6 +26,10 @@ Playing the labyrinth with sync on two devices or tabs is now much less likely t
 
 Press "On order" on a missing materials tab to buy that item's full amount anyway. A new setting, "Missing materials: count my open buy orders", turns the counting off for all of those tabs.
 
+### Talisman reroll note names skilling actions correctly
+
+A talisman ranking measured in combat no longer says you are on a "T0" zone while you are gathering or crafting.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
