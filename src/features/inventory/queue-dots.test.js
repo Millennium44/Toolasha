@@ -53,6 +53,12 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event) => world.listeners.delete(event),
     },
 }));
+vi.mock('../combat/loadout-snapshot.js', () => ({
+    default: {
+        onUpdate: (cb) => world.listeners.set('loadouts', cb),
+        offUpdate: () => world.listeners.delete('loadouts'),
+    },
+}));
 vi.mock('./inventory-badge-manager.js', () => ({
     default: {
         registerProvider: (name, fn) => world.providers.set(name, fn),
@@ -189,11 +195,11 @@ describe('queue dots', () => {
         expect(hovers()).toEqual(expected);
     });
 
-    test('follows the queue and leaves nothing behind when turned off', () => {
+    test.each(['actions_updated', 'loadouts'])('follows %s and leaves nothing behind when turned off', (event) => {
         queueDots.initialize();
         vi.runAllTimers();
         world.actions = [craft({})];
-        world.listeners.get('actions_updated')();
+        world.listeners.get(event)();
         vi.runAllTimers();
         expect(hovers()).toEqual({ log: forever });
 

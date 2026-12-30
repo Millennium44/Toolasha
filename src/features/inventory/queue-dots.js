@@ -13,6 +13,8 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
+import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
+import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { calculateQueuedMaterialsForAction, unlimitedRowInputs } from '../../utils/material-calculator.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { entryKeyFor } from '../../utils/key-ledger.js';
@@ -188,6 +190,10 @@ export default {
         };
         dataManager.on('character_switching', onSwitching);
         unsubscribers.push(() => dataManager.off('character_switching', onSwitching));
+        // A craft's figure follows the drinks and gear of the loadout it runs with
+        const loadouts = loadoutSnapshot() || bundledLoadoutSnapshot;
+        loadouts.onUpdate(invalidate);
+        unsubscribers.push(() => loadouts.offUpdate(invalidate));
         // The artisan rounding mode and the like move a counted row's figure
         for (const subscribe of [config.onAnySettingChange, config.onSettingsLoaded]) {
             const off = subscribe?.call(config, invalidate);
