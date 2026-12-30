@@ -2,18 +2,20 @@
  * Order Form Placement
  * Opens the marketplace order forms (both listing forms, Buy Now, Sell Now) just under the first row of the
  * order book behind them, so the best prices stay readable, and holds that top edge while the form is open.
+ * A form that does not fit there opens above the row, or is capped and scrolls (see placeOrderForm).
  *
  * DOM structure (read from the game's bundle and stylesheet, the same in the full page and its popup):
  *   MarketplacePanel_marketListings
  *     MarketplacePanel_orderBook > MarketplacePanel_orderBooksContainer
  *       MarketplacePanel_orderBookTableContainer (asks) and (bids) > table > thead, tbody > tr
  *     Modal_modalContainer           position:fixed, the whole viewport
- *       Modal_modal                  centered by the game; the transform goes here
- *         Modal_modalContent > MarketplacePanel_modalContent
+ *       Modal_modal                  centered by the game; the transform goes here (grid, max-height 96%)
+ *         Modal_modalContent         the game's own scroller (overflow auto); the height cap goes here
+ *           MarketplacePanel_modalContent
  *
- * The game centers the form, so its top depends on its own height and the window's. The offset is worked out
- * from the book's row on every change instead of being remembered. Forms are found by the game's component
- * classes, never by their (translated) title.
+ * The game centers the form, so its top depends on its own height and the window's. The side and the top are
+ * chosen once, when the form opens; the offset is worked out from them on every change. Forms are found by the
+ * game's component classes, never by their (translated) title.
  *
  * Draggable Modals moves the same box. While a form has a book to sit under, this module decides where it
  * goes, takes only the sideways part of the remembered position, and stops once the player drags it.
@@ -25,7 +27,15 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 
 export const SETTING = 'orderFormTopRow';
 /** Pixels between the bottom of the first row and the top of the form */
-export const ROW_GAP = 4;
+const ROW_GAP = 4;
+/** Pixels between the top of the screen and a form placed above the row */
+const TOP_MARGIN = 8;
+/** The least height a form is capped to */
+const MIN_ROOM = 340;
+/** When to look again for a row that moved after the form opened (the tab strip wrapping) */
+const RECHECK_MS = [150, 600];
+/** A form left where the game puts it */
+const GAME_PLACE = { side: null };
 
 const FORM_CLASS = 'MarketplacePanel_modalContent';
 const FORM_SELECTOR = `[class*="${FORM_CLASS}"]`;
@@ -33,23 +43,45 @@ const FORM_SELECTOR = `[class*="${FORM_CLASS}"]`;
 const SEPARATOR_ROW = '[class*="Separator"]';
 
 /**
- * Where the top of a form should be.
+ * Height a form on one side of the row can take, from its top edge down.
+ * @param {'below'|'above'} side
+ * @param {number} top - The form's top
+ * @param {{top: number}} row - The book's first row
+ * @param {number} areaBottom - Bottom of the space the form is centered in
+ * @returns {number}
+ */
+const roomFor = (side, top, row, areaBottom) =>
+    (side === 'below' ? areaBottom : Math.min(row.top - ROW_GAP, areaBottom)) - top;
+
+/**
+ * Where a form opens: whole below the row, else whole above it, else below or above with its height capped
+ * to the room there (at least MIN_ROOM), else where the game puts it.
  * @param {Object} geometry - All in viewport pixels
  * @param {number} geometry.areaTop - Top of the space the form is centered in
  * @param {number} geometry.areaBottom - Bottom of that space
- * @param {number} geometry.naturalTop - Where the game itself puts the form's top
- * @param {number} geometry.height - The form's height
- * @param {{top: number, bottom: number}|null} geometry.row - The book's first row, or null when none shows
- * @returns {number|null} The wanted top, or null to leave the form where the game puts it
+ * @param {number} geometry.height - The form's height, uncapped
+ * @param {{top: number, bottom: number}} geometry.row - The book's first row
+ * @returns {{side: 'below'|'above', top: number}|{side: null}}
  */
-export function placeOrderForm({ areaTop, areaBottom, naturalTop, height, row }) {
-    if (!row) return null;
-    const wanted = row.bottom + ROW_GAP;
-    const lowest = areaBottom - height;
-    if (wanted <= lowest) return wanted;
-    if (lowest < areaTop) return null;
-    const rowShown = (top) => Math.max(0, Math.min(top, row.bottom) - row.top);
-    return rowShown(lowest) > rowShown(naturalTop) ? lowest : null;
+function placeOrderForm({ areaTop, areaBottom, height, row }) {
+    const places = [
+        { side: 'below', top: row.bottom + ROW_GAP },
+        { side: 'above', top: areaTop + TOP_MARGIN },
+    ];
+    const fits = (need) => places.find(({ side, top }) => need <= roomFor(side, top, row, areaBottom));
+    return fits(height) || fits(MIN_ROOM) || GAME_PLACE;
+}
+
+/**
+ * Cap the game's scroller, or take the cap off.
+ * @param {HTMLElement} content - Modal_modalContent
+ * @param {number|null} height - Null removes every style set here
+ */
+function capHeight(content, height) {
+    const capped = height !== null;
+    content.style.boxSizing = capped ? 'border-box' : '';
+    content.style.maxHeight = capped ? `${height}px` : '';
+    content.style.overflowY = capped ? 'auto' : '';
 }
 
 /**
@@ -116,6 +148,10 @@ class OrderFormPlacement {
         /** Draggable Modals, when it is on: {savedDx(box), restore(box)} */
         this.host = null;
         this.onResize = () => this.schedule();
+        this.onTouch = (event) => {
+            const state = this.forms.get(event.currentTarget);
+            if (state) state.touched = true;
+        };
     }
 
     initialize() {
@@ -136,7 +172,8 @@ class OrderFormPlacement {
      */
     adopt(form) {
         if (!this.initialized) return null;
-        const box = form.closest('[class*="Modal_modalContent"]')?.parentElement;
+        const content = form.closest('[class*="Modal_modalContent"]');
+        const box = content?.parentElement;
         const panel = form.closest('[class*="MarketplacePanel_marketListings"]');
         if (!box || !panel) return null;
         if (this.forms.has(box)) return this.forms.get(box);
@@ -145,22 +182,29 @@ class OrderFormPlacement {
         const container = box.closest('[class*="Modal_modalContainer"]') || box.parentElement;
         const state = {
             panel,
+            content,
             container,
             row: null,
             books: null,
             // Set once a book row has placed this form; from then on the position is this module's
-            anchored: false,
-            top: 0,
+            held: null,
+            areaBottom: 0,
+            // Pressed or typed in: a row that moves afterwards is no longer followed
+            touched: false,
             userMoved: false,
             dragging: false,
             sizes: null,
             stopWatching: null,
+            timers: RECHECK_MS.map((ms) => setTimeout(() => this.schedule(), ms)),
         };
         this.forms.set(box, state);
+        box.addEventListener('pointerdown', this.onTouch, true);
+        box.addEventListener('keydown', this.onTouch, true);
 
         if (typeof ResizeObserver !== 'undefined') {
             state.sizes = new ResizeObserver(() => this.schedule());
             state.sizes.observe(box);
+            state.sizes.observe(panel);
         }
         // The book arriving or being redrawn. Changes inside the form itself are the size observer's.
         state.stopWatching = createMutationWatcher(
@@ -193,10 +237,12 @@ class OrderFormPlacement {
     apply(box, state) {
         if (!box.isConnected || state.dragging || state.userMoved) return;
 
-        const row = state.row && typingOnTouch(box) ? state.row : firstBookRow(state.panel);
+        const found = state.row && typingOnTouch(box) ? null : firstBookRow(state.panel);
         // No book has ever been behind this form: it is not ours to move
-        if (!row && !state.anchored) return;
-        if (row) state.row = row;
+        if (!found && !state.row) return;
+        const row = found || state.row;
+        const shift = found && state.row && !state.touched ? found.bottom - state.row.bottom : 0;
+        state.row = row;
 
         const books = state.panel.querySelector('[class*="MarketplacePanel_orderBooksContainer"]');
         if (books && books !== state.books) {
@@ -205,26 +251,32 @@ class OrderFormPlacement {
         }
 
         const current = readTranslate(box);
-        const rect = box.getBoundingClientRect();
-        const naturalLeft = rect.left - current.dx;
-        const naturalTop = rect.top - current.dy;
         const area = state.container.getBoundingClientRect();
         const areaLeft = area.width > 0 ? area.left : 0;
         const areaRight = area.width > 0 ? area.right : window.innerWidth;
         const areaTop = area.height > 0 ? area.top : 0;
         const areaBottom = area.height > 0 ? area.bottom : window.innerHeight;
 
-        let top;
-        if (row) {
-            top = placeOrderForm({ areaTop, areaBottom, naturalTop, height: rect.height, row });
-        } else {
-            // The book is being redrawn: stay, as far as the whole form still fits
-            top = Math.min(state.top, areaBottom - rect.height);
-            if (top < areaTop) top = null;
+        const { content } = state;
+        // With what is scrolled out of sight, so that a capped form measures as its whole self
+        const height = box.getBoundingClientRect().height + Math.max(0, content.scrollHeight - content.clientHeight);
+        const resized = areaBottom !== state.areaBottom;
+        state.areaBottom = areaBottom;
+        if (state.held && (resized || shift)) {
+            const { side } = state.held;
+            if (side === 'below') state.held = { side, top: state.held.top + shift };
+            // A resized window chooses again for a form not yet touched, or one that no longer has room
+            const cramped = side && roomFor(side, state.held.top, row, areaBottom) < Math.min(height, MIN_ROOM);
+            if (cramped || (resized && !state.touched) || !side) state.held = null;
         }
-        state.anchored = true;
-        const dy = top === null ? 0 : top - naturalTop;
-        state.top = naturalTop + dy;
+        state.held ??= placeOrderForm({ areaTop, areaBottom, height, row });
+
+        const { side, top } = state.held;
+        const frame = box.getBoundingClientRect().height - content.getBoundingClientRect().height;
+        capHeight(content, side ? roomFor(side, top, row, areaBottom) - frame : null);
+        const rect = box.getBoundingClientRect();
+        const naturalLeft = rect.left - current.dx;
+        const dy = side ? top - (rect.top - current.dy) : 0;
 
         const room = areaRight - areaLeft - rect.width;
         let dx = 0;
@@ -247,7 +299,7 @@ class OrderFormPlacement {
         const state = form ? this.adopt(form) : null;
         if (!state) return false;
         this.apply(box, state);
-        return state.anchored;
+        return Boolean(state.held);
     }
 
     /**
@@ -272,7 +324,7 @@ class OrderFormPlacement {
         state.dragging = false;
         if (moved) state.userMoved = true;
         else this.schedule();
-        return state.anchored;
+        return Boolean(state.held);
     }
 
     /**
@@ -283,6 +335,7 @@ class OrderFormPlacement {
         const state = this.forms.get(box);
         if (!state) return;
         state.userMoved = false;
+        state.held = null;
         this.apply(box, state);
     }
 
@@ -305,14 +358,18 @@ class OrderFormPlacement {
     releaseClosed() {
         for (const [box, state] of this.forms) {
             if (box.isConnected) continue;
-            this.release(state);
+            this.release(box, state);
             this.forms.delete(box);
         }
     }
 
-    release(state) {
+    release(box, state) {
         state.sizes?.disconnect();
         state.stopWatching?.();
+        state.timers.forEach(clearTimeout);
+        box.removeEventListener('pointerdown', this.onTouch, true);
+        box.removeEventListener('keydown', this.onTouch, true);
+        capHeight(state.content, null);
     }
 
     disable() {
@@ -324,8 +381,8 @@ class OrderFormPlacement {
         this.initialized = false;
 
         for (const [box, state] of this.forms) {
-            this.release(state);
-            if (!state.anchored || state.userMoved) continue;
+            this.release(box, state);
+            if (!state.held || state.userMoved) continue;
             box.style.transform = '';
             this.host?.restore(box);
         }

@@ -19,12 +19,13 @@ vi.mock('../../core/dom-observer.js', () => ({
     },
 }));
 
-const { orderFormPlacement, placeOrderForm, ROW_GAP } = await import('./order-form-placement.js');
+const { orderFormPlacement } = await import('./order-form-placement.js');
 const { draggableModals } = await import('./draggable-modals.js');
 
-const WINDOW = 800;
+let windowHeight;
 let formHeight;
 let box;
+let content;
 
 const rect = (top, height, left = 0, width = 1000) => ({
     top,
@@ -35,15 +36,17 @@ const rect = (top, height, left = 0, width = 1000) => ({
     right: left + width,
 });
 
+/** The height on screen: the form's own, or the cap on its scroller */
+const shown = () => Math.min(formHeight, parseFloat(content.style.maxHeight) || Infinity);
 /** The game centers the form, so its natural top follows its height */
-const naturalTop = () => (WINDOW - formHeight) / 2;
+const naturalTop = () => (windowHeight - shown()) / 2;
 const translate = () => {
     const [, dx = 0, dy = 0] = /translate\((\S+)px, (\S+)px\)/.exec(box.style.transform) || [];
     return { dx: Number(dx), dy: Number(dy) };
 };
 const formTop = () => naturalTop() + translate().dy;
 
-function drawMarket({ rowTop = 200 } = {}) {
+function drawMarket({ rowTop = 200, rowHeight = 30 } = {}) {
     document.body.innerHTML = `
         <div class="MarketplacePanel_marketListings__a">
             <div class="MarketplacePanel_orderBooksContainer__a">
@@ -53,7 +56,7 @@ function drawMarket({ rowTop = 200 } = {}) {
             </div>
             <div class="Modal_modalContainer__a">
                 <div class="Modal_modal__a" id="box">
-                    <div class="Modal_modalContent__a">
+                    <div class="Modal_modalContent__a" id="content">
                         <div class="MarketplacePanel_modalContent__a">
                             <div class="MarketplacePanel_header__a">Sell Listing</div>
                         </div>
@@ -62,14 +65,23 @@ function drawMarket({ rowTop = 200 } = {}) {
             </div>
         </div>`;
     const stub = (selector, value) => (document.querySelector(selector).getBoundingClientRect = () => value);
-    stub('[class*="orderBooksContainer"]', rect(150, 600));
-    stub('[class*="orderBookTableContainer"]', rect(150, 600));
+    stub('[class*="orderBooksContainer"]', rect(150, 900));
+    stub('[class*="orderBookTableContainer"]', rect(150, 900));
     stub('thead tr', rect(160, 30));
-    stub('#row', rect(rowTop, 30));
-    stub('[class*="Modal_modalContainer"]', rect(0, WINDOW));
+    stub('#row', rect(rowTop, rowHeight));
+    document.querySelector('[class*="Modal_modalContainer"]').getBoundingClientRect = () => rect(0, windowHeight);
     box = document.getElementById('box');
-    box.getBoundingClientRect = () => rect(formTop(), formHeight, 350 + translate().dx, 300);
+    content = document.getElementById('content');
+    box.getBoundingClientRect = () => rect(formTop(), shown(), 350 + translate().dx, 300);
+    content.getBoundingClientRect = box.getBoundingClientRect;
+    Object.defineProperty(content, 'scrollHeight', { get: () => formHeight });
+    Object.defineProperty(content, 'clientHeight', { get: () => shown() });
 }
+
+const moveRow = async (rowTop) => {
+    document.querySelector('#row').getBoundingClientRect = () => rect(rowTop, 30);
+    await resize();
+};
 
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 const resize = async () => {
@@ -83,7 +95,8 @@ const open = async () => {
 
 beforeEach(() => {
     formHeight = 400;
-    window.innerHeight = WINDOW;
+    windowHeight = 800;
+    window.innerHeight = windowHeight;
     window.innerWidth = 1000;
 });
 
@@ -93,17 +106,23 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-describe('where the top edge goes', () => {
-    const row = { top: 200, bottom: 230 };
-    const area = { areaTop: 0, areaBottom: 800, naturalTop: 200, height: 400 };
+describe('where the form goes', () => {
+    // name, window, row top, row height, form height, form top (null: the game's place), height cap
     it.each([
-        ['fits under the row', {}, 230 + ROW_GAP],
-        ['does not fit, so as low as the whole form goes', { row: { top: 390, bottom: 420 } }, 400],
-        ['no book, or its row scrolled away', { row: null }, null],
-        ['short window that would not show the row any better', { height: 700, naturalTop: 50 }, null],
-        ['form taller than the window', { height: 900, naturalTop: -50 }, null],
-    ])('%s', (_name, change, expected) => {
-        expect(placeOrderForm({ ...area, row, ...change })).toBe(expected);
+        ['tall window: whole under the row', 1010, 401, 36, 549, 441, '569px'],
+        ['950: capped under the row', 950, 401, 36, 549, 441, '509px'],
+        ['900: capped under the row', 900, 401, 36, 492, 441, '459px'],
+        ['800: capped under the row', 800, 401, 36, 454, 441, '359px'],
+        ['750: too little under the row, capped above it', 750, 401, 36, 454, 8, '389px'],
+        ['phone: whole above the row', 924, 652, 35, 454, 8, '640px'],
+        ['no room on either side', 600, 300, 36, 454, null, ''],
+    ])('%s', async (_name, height, rowTop, rowHeight, form, top, cap) => {
+        windowHeight = height;
+        formHeight = form;
+        drawMarket({ rowTop, rowHeight });
+        await open();
+        expect(content.style.maxHeight).toBe(cap);
+        expect(formTop()).toBe(top ?? naturalTop());
     });
 
     it.each([
@@ -125,12 +144,24 @@ describe('while the form is open', () => {
         expect(formTop()).toBe(234);
     });
 
-    it('holds the edge when the form grows', async () => {
+    it('a form that grows past the room is capped, not moved', async () => {
+        windowHeight = 900;
+        drawMarket({ rowTop: 401, rowHeight: 36 });
+        await open();
+        formHeight = 700;
+        await resize();
+        expect(formTop()).toBe(441);
+        expect(content.style.maxHeight).toBe('459px');
+    });
+
+    it('follows a row that moves late, until the player touches the form', async () => {
         drawMarket();
         await open();
-        formHeight = 450;
-        await resize();
-        expect(formTop()).toBe(234);
+        await moveRow(203);
+        expect(formTop()).toBe(237);
+        box.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        await moveRow(260);
+        expect(formTop()).toBe(237);
     });
 
     it("leaves a dragged form where it is, and keeps only the drag's sideways part", async () => {
@@ -168,6 +199,7 @@ describe('while the form is open', () => {
         orderFormPlacement.disable();
         await resize();
         expect(box.style.transform).toBe('');
+        expect(content.getAttribute('style')).toBeFalsy();
         expect(orderFormPlacement.forms.size).toBe(0);
     });
 });

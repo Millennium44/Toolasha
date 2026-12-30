@@ -5096,7 +5096,7 @@ export const settingsGroups = {
                 label: 'Order forms: keep the top row of prices visible',
                 type: 'checkbox',
                 default: true,
-                help: 'Opens marketplace buy and sell forms just below the first row of the order book, or as low as the whole form still fits. A form you drag stays put until you close it, and only its sideways place is remembered.',
+                help: 'Opens marketplace buy and sell forms below the first row of the order book, or above it, scrolling inside the form when space is short. A form you drag stays put until you close it, and only its sideways place is remembered.',
             },
             formatting_useKMBFormat: {
                 id: 'formatting_useKMBFormat',
