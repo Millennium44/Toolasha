@@ -461,7 +461,7 @@ test('a press sims the fights without odds, and the card, the tooltip, Copy and 
     // Three with odds, two without that share a build, and one that nothing was saved with
     await load([
         ...after(3).map(ruled),
-        ...fights(2, PATCH + 600_000, { predicted: null }).map(ruled),
+        ...fights(2, PATCH + 600_000, { predicted: null, recordJudged: false }).map(ruled),
         ...fights(1, PATCH + 900_000, { predicted: null, monsterHrid: '/monsters/other', replayInputs: null }).map(
             ruled
         ),
@@ -515,4 +515,77 @@ test('a press sims the fights without odds, and the card, the tooltip, Copy and 
     const file = JSON.parse(await downloads.at(-1).text());
     expect(file.summary).toMatchObject({ judged: 5, later: 2 });
     expect(file.attempts.filter((one) => one.predictedLater)).toHaveLength(2);
+});
+
+describe('odds worked out later are for fights the record holds, and did not judge', () => {
+    const RESET = PATCH + 3_600_000;
+    const room = `/monsters/cyclops@200`;
+    const later = { chance: 0.9, trials: 100, by: 'b', at: 1 };
+    /** One fight before the Reset time and one after it, both without odds */
+    const early = { at: PATCH + 600_000, predicted: null, recordJudged: false };
+    const late = { at: RESET + 600_000, predicted: null, recordJudged: false };
+
+    test.each([
+        // [what, fights, the record's attempts, judged, whether a Reset stands, fights to offer, judged once simmed]
+        ['two without odds', [early, late], [2, 0], false, 2, 2],
+        ['the one from before a Reset is not in the record', [early, late], [1, 0], true, 1, 1],
+        ['nor does it take the place of one the pool lacks', [early, late], [2, 0], true, 1, 1],
+        [
+            'one has odds the record did not judge by, the other was judged by odds it lacks',
+            [
+                { ...early, predicted: 0.8 },
+                { ...late, recordJudged: true },
+            ],
+            [2, 1],
+            false,
+            0,
+            1,
+        ],
+        [
+            'the same two, from before the fights said so',
+            [
+                { ...early, predicted: 0.8, recordJudged: undefined },
+                { ...late, recordJudged: undefined },
+            ],
+            [2, 1],
+            false,
+            0,
+            1,
+        ],
+    ])('%s', async (_what, shapes, [attempts, judged], reset, offered, after) => {
+        world.clientData = afterPatchData();
+        const now = labyrinthRulesNow(world.clientData);
+        const pool = (extra) =>
+            shapes.flatMap(({ at, ...over }) =>
+                fights(1, at, { ...over, ...(over.predicted ? {} : extra) }).map((one) => ({
+                    ...one,
+                    rules: rulesStamp(now, one),
+                }))
+            );
+        const counts = { monsterHrid: '/monsters/cyclops', roomLevel: 200, attempts, clears: attempts };
+        Object.assign(counts, { cohortFingerprintVersion: FINGERPRINT_VERSION, fullKitJudged: judged });
+        Object.assign(counts, { fullKitJudgedClears: judged, fullKitExpected: 0.8 * judged, fullKitVariance: 0 });
+        const host = {
+            ...outcomeMethods,
+            ...pastFightMethods,
+            loadOutcomes: async () => {},
+            saveOutcomes: async () => true,
+            predictedClearChance: () => null,
+            subjectSortIndex: () => 0,
+        };
+        if (reset) {
+            vi.setSystemTime(RESET);
+            await host.resetOutcomes();
+            vi.setSystemTime(NOW);
+        }
+        host._outcomes = {
+            [room]: { ...counts, byRules: { [countingRules(now).keyFor('/monsters/cyclops')]: counts } },
+        };
+
+        await load(pool({}));
+        expect(host.pastFights()).toMatchObject({ open: offered });
+        await load(pool({ predictedLater: later }));
+        expect((await host.accuracySnapshot()).summary).toMatchObject({ judged: after, later: after - judged });
+        expect(host.observedOutcome('/monsters/cyclops', 200).then).toMatchObject({ judged: after });
+    });
 });

@@ -322,8 +322,8 @@ class LabyrinthRoomLogs {
         );
         this.activeSession = null;
         this.labContext = null; // { runKey, roomKey, room }
-        /** Session key -> ids of its filed fights that had no odds, for `settlePrediction` */
-        this.withoutOdds = new Map();
+        /** Session key -> `{ recordId, inputs }` of its filed fights the record may still judge; `settlePrediction` */
+        this.waitingFights = new Map();
         this.roomData = null;
         this.progressHandler = null;
         this.labyrinthHandler = null;
@@ -716,7 +716,7 @@ class LabyrinthRoomLogs {
         // reads the arriving character's log rather than persisting this one's
         // under their key.
         this.sessions = [];
-        this.withoutOdds.clear();
+        this.waitingFights.clear();
         this.record.reset();
         labFightRecorder.forget();
         this.activeSession = null;
@@ -1160,6 +1160,10 @@ class LabyrinthRoomLogs {
             // And which game rules, at the same moment: the data can be swapped in the page after a patch
             rules: rulesStamp(this.rulesNow(), { monsterHrid: session.monsterHrid, replayInputs }),
             fingerprint: this.simSource?.fingerprint?.() || null,
+            // The odds of this fight, not of the room: a later try may be fought in other gear
+            inputs: this.fightInputs(session),
+            predicted: null,
+            recordJudged: this.recordJudged(session),
             monsterMaxHp: start.monsterMaxHp,
             // Absolute health at the fight's start, so the recorder can measure
             // the damage each side dealt — you carry health between rooms, so
@@ -1199,6 +1203,7 @@ class LabyrinthRoomLogs {
             lastTickAt: null,
         };
         if (Number.isFinite(start.lastAtkCounter)) this.fight.lastAtkCounter = start.lastAtkCounter;
+        this.takeOdds(this.fight);
 
         if (this.fightTimer) clearTimeout(this.fightTimer);
         this.fightTimer = setTimeout(() => this.resolveFight('stale'), FIGHT_STALE_MS);
@@ -1401,10 +1406,7 @@ class LabyrinthRoomLogs {
         // The tile may not have been calculated when the room was entered, and
         // a prediction that arrives during the fight is still a prediction made
         // before the outcome was known
-        if (session.predicted === null) {
-            session.forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
-            session.predicted = session.forecast?.clearChance ?? null;
-        }
+        this.takeOdds(fight);
         session.entryCount = Math.max(session.entryCount || 0, Math.floor(Number(room.entryCount) || 0));
 
         if (this.fightTimer) clearTimeout(this.fightTimer);
@@ -1414,22 +1416,79 @@ class LabyrinthRoomLogs {
     }
 
     /**
-     * Odds for a room's latest fights whose sim finished after they began, or ended. The clear-rate half has checked
-     * that it ran on what they were fought with, and judged them in its own record.
-     * @param {string} room - `${run}|${floor}|${x},${y}`, as a session's own key begins
-     * @param {number} predicted - The clear chance
-     * @param {number} entries - How many of the room's latest entries it speaks for
+     * Everything a sim of a session's room would read at this moment, as one string.
+     * @param {Object} session
+     * @returns {string|null}
      */
-    settlePrediction(room, predicted, entries) {
+    fightInputs(session) {
+        try {
+            return this.simSource?.fightInputs?.(session.monsterHrid, session.roomLevel) ?? null;
+        } catch (error) {
+            console.error('[LabyrinthRoomLogs] Reading what a fight is fought with failed:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Whether the outcome record judged the entry a fight now beginning belongs to; null when that is not known.
+     * @param {Object} session
+     * @returns {boolean|null}
+     */
+    recordJudged(session) {
+        const { runKey, roomKey, room } = this.labContext || {};
+        if (runKey !== session.runKey || roomKey !== session.roomKey) return null;
+        const entries = Math.floor(Number(room?.entryCount) || 0);
+        return this.simSource?.entryJudged?.(`${runKey}|${roomKey}`, entries) ?? null;
+    }
+
+    /**
+     * Give a fight the odds on hand, while it has none and what is on is still what it began in.
+     * @param {Object} fight - The fight being watched
+     */
+    takeOdds(fight) {
+        if (Number.isFinite(fight.predicted)) return;
+        const { session } = fight;
+        const forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
+        if (!Number.isFinite(forecast?.clearChance) || this.fightInputs(session) !== fight.inputs) return;
+        fight.predicted = forecast.clearChance;
+        if (Number.isFinite(session.predicted)) return;
+        session.forecast = forecast;
+        session.predicted = forecast.clearChance;
+    }
+
+    /**
+     * Odds for a room's fights whose sim finished after they began, or ended. The clear-rate half has judged them in
+     * its own record; here they go to the fights begun on what that sim ran on, and to no other.
+     * @param {string} room - `${run}|${floor}|${x},${y}`, as a session's own key begins
+     * @param {string} inputs - What the sim ran on
+     * @param {number} predicted - The clear chance
+     */
+    settlePrediction(room, inputs, predicted) {
         const sessionKey = `${room}|combat`;
-        // The latest entry's fight takes the session's odds when it is filed
-        const filed = entries - (this.fight?.session.sessionKey === sessionKey ? 1 : 0);
-        const ids = this.withoutOdds.get(sessionKey) || [];
-        if (filed > 0) labFightRecorder.settlePredictions(ids.slice(-filed), predicted);
-        this.withoutOdds.delete(sessionKey);
+        const waiting = this.waitingFights.get(sessionKey) || [];
+        const settled = waiting.filter((one) => one.inputs === inputs);
+        if (settled.length) {
+            labFightRecorder.settlePredictions(
+                settled.map((one) => one.recordId),
+                predicted
+            );
+            this.waitingFights.set(
+                sessionKey,
+                waiting.filter((one) => one.inputs !== inputs)
+            );
+        }
+        const fight = this.fight;
+        const going = fight?.session.sessionKey === sessionKey && fight.inputs === inputs;
+        if (going && fight.recordJudged === null) {
+            fight.recordJudged = true;
+            fight.predicted ??= predicted;
+        }
+        if (!going && !settled.length) return;
         const session = [this.activeSession, ...this.sessions].find((one) => one?.sessionKey === sessionKey);
         if (!session || Number.isFinite(session.predicted)) return;
-        session.forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
+        const forecast = this.forecastFor(session.monsterHrid, session.roomLevel, 'combat');
+        // Other gear may be on by now, and this forecast be of that
+        if (forecast?.clearChance === predicted) session.forecast = forecast;
         session.predicted = predicted;
         this.persist();
         this.renderIfOpen();
@@ -1644,14 +1703,16 @@ class LabyrinthRoomLogs {
             fingerprint: fight.fingerprint,
             replayInputs: fight.replayInputs,
             rules: fight.rules,
-            // The clear chance in effect while the fight ran — captured at room
-            // entry (or during the fight, if the tile's sim landed late). Null
+            // The clear chance in effect while the fight ran — captured as it
+            // began (or during the fight, if the tile's sim landed late). Null
             // when the room was never simmed; the recorder must not backfill it
             // later from a newer engine's cache.
-            predicted: session.predicted ?? null,
+            predicted: fight.predicted ?? null,
+            recordJudged: fight.recordJudged ?? undefined,
         });
-        if (recordId && !Number.isFinite(session.predicted)) {
-            this.withoutOdds.set(session.sessionKey, [...(this.withoutOdds.get(session.sessionKey) || []), recordId]);
+        if (recordId && fight.recordJudged === null) {
+            const waiting = this.waitingFights.get(session.sessionKey) || [];
+            this.waitingFights.set(session.sessionKey, [...waiting, { recordId, inputs: fight.inputs }]);
         }
 
         this.persist();
@@ -4848,6 +4909,7 @@ export default {
         }
     },
     togglePanel: () => labyrinthRoomLogs.togglePanel(),
+    settlePrediction: (room, inputs, predicted) => labyrinthRoomLogs.settlePrediction(room, inputs, predicted),
     useSimSource: (source) => labyrinthRoomLogs.useSimSource(source),
     retireSimSource: () => labyrinthRoomLogs.retireSimSource(),
 };

@@ -8,6 +8,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
+import { serverNow } from '../../core/server-clock.js';
 import { simBuild } from '../../utils/script-version.js';
 import { buildGameDataPayload } from '../combat-sim/combat-sim-adapter.js';
 import { runLabyrinthSimulation } from '../combat-sim/combat-sim-runner.js';
@@ -34,20 +35,26 @@ function buildKeyOf(inputs) {
     return buildKeys.get(inputs);
 }
 
+/** A moment by this device's clock, on the server's clock fights are stamped by: never earlier, to the next second */
+const onFightClock = (at) => (at > 0 ? at + Math.max(0, Math.ceil((serverNow() - Date.now()) / 1000) * 1000) : 0);
+
 /** Prototype methods mixed into LabyrinthClearRate */
 export const pastFightMethods = {
     /**
-     * The recorded fights by room, read again only when the pool or the game's rules changed.
+     * The recorded fights by room since the record was last reset, read again only when the pool, the game's rules or
+     * that moment changed.
      * @param {Object} now - `labyrinthRules()`
      * @returns {Map} From `indexFights`
      */
     _fightIndex(now) {
         const fights = labFightRecorder.pooled();
         const sighting = countingRules(now)?.sighting ?? null;
+        const clearedAt = onFightClock(this._outcomesClearedAt);
         const held = this._fightIndexHeld;
-        if (held?.fights === fights && held.count === fights.length && held.sighting === sighting) return held.rooms;
-        const rooms = indexFights(fights, now);
-        this._fightIndexHeld = { fights, count: fights.length, sighting, rooms };
+        const same = held?.fights === fights && held.count === fights.length && held.sighting === sighting;
+        if (same && held.clearedAt === clearedAt) return held.rooms;
+        const rooms = indexFights(fights, now, clearedAt);
+        this._fightIndexHeld = { fights, count: fights.length, sighting, clearedAt, rooms };
         return rooms;
     },
 
@@ -58,8 +65,8 @@ export const pastFightMethods = {
      * @param {{whole?: Object, since?: number}} [options] - See `withLaterOdds`
      * @returns {Object}
      */
-    withLaterOdds(current, now, options) {
-        return withLaterOdds(current, this._fightIndex(now), options);
+    withLaterOdds(current, now, { whole, since = 0 } = {}) {
+        return withLaterOdds(current, this._fightIndex(now), { whole, since: onFightClock(since) });
     },
 
     /**

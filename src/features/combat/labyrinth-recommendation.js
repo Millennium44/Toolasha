@@ -540,7 +540,7 @@ export const recommendationMethods = {
             const stash = [...(this._simRetryEntries || []), ...(this._simInFlight ? [this._simInFlight] : [])];
             stash.push(...(this.simQueue || []));
             this._preemptedSims = stash;
-            this.cancelRunningSims();
+            this.cancelRunningSims({ stop: false });
         }
         await this.runRecommendations(basis);
     },

@@ -416,8 +416,8 @@ function readStored(value) {
  * `mergeAttempts`, which is the only place that knows the marker saying whether
  * expansion is even interpretable. Expanding again here would undo a refusal.
  *
- * What is written onto a fight after it was filed (the rules stamp, odds whose sim ran late, odds worked out
- * afterwards) is no part of its identity, so a copy with it and one without stay one fight; whichever copy wins, what
+ * What is written onto a fight after it was filed (the rules stamp, odds whose sim ran late and that the record
+ * judged it, odds worked out afterwards) is no part of its identity, so a copy with it and one without stay one fight; whichever copy wins, what
  * only the other one has is kept. Of two odds worked out afterwards the earlier stands, so both orders agree.
  */
 const unionAttempts = (base, fresh) => {
@@ -425,12 +425,14 @@ const unionAttempts = (base, fresh) => {
     const known = new Map();
     for (const list of [base, fresh]) {
         for (const entry of Array.isArray(list) ? list : []) {
-            if (!entry?.rules && !entry?.predictedLater && !Number.isFinite(entry?.predicted)) continue;
+            const told = entry?.rules || entry?.predictedLater || entry?.recordJudged !== undefined;
+            if (!told && !Number.isFinite(entry?.predicted)) continue;
             const id = attemptIdentity(entry);
             const held = known.get(id) || {};
             const { rules, predicted, predictedLater: later } = entry;
             if (rules) held.rules = rules;
             if (Number.isFinite(predicted)) held.predicted = predicted;
+            if (entry.recordJudged !== undefined) held.recordJudged = entry.recordJudged || held.recordJudged === true;
             const other = held.predictedLater;
             const earlier = later && other && (later.at - other.at || later.chance - other.chance) < 0;
             if (later && (!other || earlier)) held.predictedLater = later;
@@ -444,6 +446,7 @@ const unionAttempts = (base, fresh) => {
         const added = {};
         if (held.rules && !entry.rules) added.rules = held.rules;
         if (held.predicted !== undefined && !Number.isFinite(entry.predicted)) added.predicted = held.predicted;
+        if (held.recordJudged !== entry.recordJudged) added.recordJudged = held.recordJudged;
         if (held.predictedLater && entry.predictedLater !== held.predictedLater) {
             added.predictedLater = held.predictedLater;
         }
@@ -746,6 +749,8 @@ function persist() {
  *   (gear and combat levels), version-tagged by the fingerprint module
  * @param {number} [attempt.predicted] - The cached clear chance in effect when the
  *   fight was recorded (0..1), or absent when no sim had run for the room
+ * @param {boolean} [attempt.recordJudged] - Whether the outcome record judged this fight's entry. Absent when that is
+ *   not known, as on every fight from before it was noted
  * @param {Object} [attempt.rules] - `rulesStamp()` taken as the fight opened. Absent on a fight recorded before
  *   stamps existed, or while no game data was loaded; its time then says which rules it was under
  * @returns {string|null} The fight's own id, or null when it was not kept
@@ -844,6 +849,7 @@ export function noteAttempt(attempt) {
         // the prediction at entry, not one recomputed later by a newer engine.
         // Null when no sim had run for the room; old records lack the field.
         predicted: Number.isFinite(predicted) && predicted >= 0 && predicted <= 1 ? predicted : null,
+        ...(typeof attempt.recordJudged === 'boolean' ? { recordJudged: attempt.recordJudged } : {}),
         // Attempts without this marker predate the full-kit sim model and are
         // the legacy cohort — kept, but never pooled with current predictions
         model: modelMarker(),
@@ -855,16 +861,18 @@ export function noteAttempt(attempt) {
 }
 
 /**
- * Write in the odds of fights whose sim was still running when they were filed. Only onto fights that have none.
+ * Write in the odds of fights whose sim was still running when they were filed, and that the outcome record judged
+ * them by those. Odds a fight already has stay.
  * @param {string[]} ids - What `noteAttempt` returned
  * @param {number} predicted - The clear chance, from a sim of what they were fought with
  */
 export function settlePredictions(ids, predicted) {
     if (!(predicted >= 0 && predicted <= 1)) return;
     const wanted = new Set(ids);
-    const lacking = (one) => wanted.has(one.recordId) && (one.predicted === null || one.predicted === undefined);
-    if (!attempts.some(lacking)) return;
-    attempts = attempts.map((one) => (lacking(one) ? { ...one, predicted } : one));
+    if (!attempts.some((one) => wanted.has(one.recordId))) return;
+    attempts = attempts.map((one) =>
+        wanted.has(one.recordId) ? { ...one, predicted: one.predicted ?? predicted, recordJudged: true } : one
+    );
     persist();
 }
 

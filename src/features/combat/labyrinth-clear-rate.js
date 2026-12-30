@@ -707,6 +707,10 @@ class LabyrinthClearRate {
             // The gear a recorded fight was fought in, so the pool keeps fights on
             // different gear apart and the replay compares like with like
             fingerprint: () => this._snapshotContentFingerprint(),
+            // What a sim of a room would read now, so a fight takes only the odds of what it was fought with
+            fightInputs: (hrid, level) => this._hiddenInputs(hrid, level),
+            // Whether the outcome record judged the entry a fight belongs to
+            entryJudged: (room, entries) => this.entryJudged(room, entries),
         });
 
         // The Recompute button is inside the Room Logs panel, behind the

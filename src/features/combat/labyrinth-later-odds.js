@@ -48,24 +48,26 @@ function canBeSimmed(fight) {
  * read, so it has nothing to be judged in.
  * @param {Array<Object>} fights - The whole pool
  * @param {Object} now - `labyrinthRulesNow()`
- * @returns {Map<string, {judged: number, lacking: number, later: Array<Object>, open: Array<Object>}>} `judged` had
- *   odds at the time and `lacking` had none; of those, `later` have been simmed since and `open` can be
+ * @param {number} [clearedAt] - When the record was last emptied: it holds nothing of the fights begun before
+ * @returns {Map<string, {lacking: number, unmatched: number, later: Array<Object>, open: Array<Object>}>} `lacking`
+ *   had no odds at the time; of those `later` have been simmed since, `open` can be, and for `unmatched` nothing says
+ *   whether the record judged them
  */
-export function indexFights(fights, now) {
+export function indexFights(fights, now, clearedAt = 0) {
     const rulesOf = poolRulesReader(fights, now);
     const keyFor = countingRules(now)?.keyFor;
     const rooms = new Map();
     if (!keyFor) return rooms;
     for (const fight of fights) {
         if (!fight?.monsterHrid || countedUnder(fight) !== keyFor(fight.monsterHrid)) continue;
+        if (clearedAt > 0 && !(Number(fight.battleStartedAt) > clearedAt)) continue;
+        // Judged as it was entered, by odds that were gone when it began: in the record already
+        if (isChance(fight.predicted) || fight.recordJudged === true) continue;
         const key = outcomeKey(fight.monsterHrid, fight.roomLevel);
-        if (!rooms.has(key)) rooms.set(key, { judged: 0, lacking: 0, later: [], open: [] });
+        if (!rooms.has(key)) rooms.set(key, { lacking: 0, unmatched: 0, later: [], open: [] });
         const room = rooms.get(key);
-        if (isChance(fight.predicted)) {
-            room.judged += 1;
-            continue;
-        }
         room.lacking += 1;
+        if (fight.recordJudged !== false) room.unmatched += 1;
         // The gear's own numbers are no part of the record's key
         if (rulesOf(fight) !== 'current') continue;
         if (laterOdds(fight)) room.later.push(fight);
@@ -77,18 +79,21 @@ export function indexFights(fights, now) {
 /**
  * Whether the record surely judged none of a room's fights without odds.
  *
- * The record and the recorded fights do not always agree: a level gained between entering and the first blow left
- * some fights judged in the one and without odds in the other. Only when the record judged no more than the pool has
- * odds for, and holds an unjudged attempt for every fight without, can none of them count twice.
+ * The record and the recorded fights do not always agree: gear put on or a level gained between entering and the
+ * first blow left some fights judged in the one and without odds in the other, and a sim done in that time the other
+ * way round. Counts cannot tell those apart, since one of each cancels out, so every fight has to say for itself that
+ * its entry was not judged. Fights from before that was noted say nothing, and are sure only in a room where the record
+ * judged none at all.
  *
- * @param {{judged: number, lacking: number}} room - From {@link indexFights}
+ * @param {{lacking: number, unmatched: number}} room - From {@link indexFights}
  * @param {Object|undefined} bucket - The room's record under the current rules, from its beginning
  * @returns {boolean}
  */
 export function recordAgrees(room, bucket) {
     if (!bucket) return false;
     const { judged } = judgedThen(bucket);
-    return judged <= room.judged && (Number(bucket.attempts) || 0) - judged >= room.lacking;
+    if (judged > 0 && room.unmatched > 0) return false;
+    return (Number(bucket.attempts) || 0) - judged >= room.lacking;
 }
 
 /**

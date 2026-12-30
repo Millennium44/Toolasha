@@ -88,7 +88,6 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 
 const { labyrinthRoomLogs, mergeRoomLogs } = await import('./labyrinth-room-logs.js');
-const { default: labFightRecorder } = await import('./labyrinth-fight-recorder.js');
 
 // The shape labyrinth_room_progress carries for a skilling room
 const msg = (counter, work, over = {}) => ({
@@ -278,58 +277,5 @@ describe('the room log merge keeps attempts', () => {
         expect(mergeRoomLogs(stored, fresh, 10).sessions[0].attempts).toHaveLength(1);
         expect(mergeRoomLogs(fresh, stored, 10).sessions[0].attempts).toHaveLength(1);
         expect(mergeRoomLogs(stored, stored, 10).sessions[0].attempts).toBeUndefined();
-    });
-});
-
-describe('odds whose sim finished after the fights they are for', () => {
-    afterEach(() => {
-        clearTimeout(labyrinthRoomLogs.fightTimer);
-        labyrinthRoomLogs.fight = null;
-        labyrinthRoomLogs.activeSession = null;
-        labyrinthRoomLogs.sessions = [];
-        labyrinthRoomLogs.withoutOdds.clear();
-        labFightRecorder.clearRecording();
-        vi.useRealTimers();
-    });
-
-    test.each([
-        // [what, fights filed, one still going, entries the sim speaks for, odds on file afterwards]
-        ['one fight, filed', 1, false, 1, [0.4]],
-        ['one fight, still going', 0, true, 1, [0.4]],
-        ['the last two of three', 3, false, 2, [null, 0.4, 0.4]],
-        ['one filed and one going', 1, true, 2, [0.4, 0.4]],
-        ['the one going alone', 1, true, 1, [null, 0.4]],
-    ])('%s', (_what, filed, going, entries, expected) => {
-        vi.useFakeTimers();
-        labyrinthRoomLogs.persist = () => Promise.resolve(true);
-        labyrinthRoomLogs.renderIfOpen = () => {};
-        labyrinthRoomLogs.activeSession = null;
-        const room = { monsterHrid: '/monsters/imp', recommendedLevel: 90, entryCount: 1 };
-        const session = labyrinthRoomLogs.ensureCombatSession({ runKey: 'run|3', roomKey: '1,2', floor: 3 }, room);
-        const open = () => {
-            labyrinthRoomLogs.openFight(session, {
-                battleId: 1,
-                caughtStart: true,
-                playerMaxHp: 100,
-                playerHp: 100,
-                monsterMaxHp: 100,
-                monsterHp: 100,
-            });
-            Object.assign(labyrinthRoomLogs.fight, { lastTickAt: Date.now() + 30_000, playerHpFraction: 0 });
-        };
-        for (let i = 0; i < filed; i++) {
-            open();
-            labyrinthRoomLogs.resolveFight('new_battle');
-        }
-        if (going) open();
-        labyrinthRoomLogs.settlePrediction('run|3|1,2', 0.4, entries);
-        labyrinthRoomLogs.resolveFight('stale');
-
-        expect(labFightRecorder.recordedAttempts().map((fight) => fight.predicted)).toEqual(expected);
-        expect(session.predicted).toBe(0.4);
-        // Another room's odds, or a second result, change nothing
-        labyrinthRoomLogs.settlePrediction('run|3|0,0', 0.9, 5);
-        labyrinthRoomLogs.settlePrediction('run|3|1,2', 0.9, 5);
-        expect(labFightRecorder.recordedAttempts().map((fight) => fight.predicted)).toEqual(expected);
     });
 });

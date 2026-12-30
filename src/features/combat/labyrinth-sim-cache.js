@@ -902,9 +902,12 @@ export const simCacheMethods = {
      * Nothing cached is touched: results computed before the stop stay valid
      * and stay on screen, which is the whole point of stopping rather than
      * reloading.
+     * @param {{stop?: boolean}} [options] - `stop` false when the lab ends them only to start something else, so a
+     *   background sim lost with them may be begun again
      */
-    cancelRunningSims() {
+    cancelRunningSims({ stop = true } = {}) {
         this._simCancelRequested = true;
+        if (stop) this._simStops = (this._simStops || 0) + 1;
         // Every batch begun so far is stopped for good: a later beginSimBatch
         // reopens the scope for the NEW batch only, so a search the player
         // stopped cannot be un-stopped by another batch starting while it unwinds

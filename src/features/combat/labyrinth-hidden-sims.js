@@ -14,6 +14,7 @@
 import config from '../../core/config.js';
 import webSocketHook from '../../core/websocket.js';
 import { simBuild } from '../../utils/script-version.js';
+import { isSimulationInFlight } from '../combat-sim/combat-sim-runner.js';
 import { isFromActiveSocket } from './labyrinth-activity.js';
 import { judgeLateEntries } from './labyrinth-outcome-log.js';
 import { stampOutcomeUpdates } from './labyrinth-outcomes.js';
@@ -115,6 +116,20 @@ export const hiddenSimMethods = {
         else this.runHiddenSims();
     },
 
+    /**
+     * Whether the record judged the entry a fight belongs to, asked as the fight begins.
+     * @param {string} room - `${run}|${floor}|${x},${y}`
+     * @param {number} entries - How many entries the room shows, this one included
+     * @returns {boolean|null} Null while its odds may still come, or when the record has not read this entry
+     */
+    entryJudged(room, entries) {
+        const cut = room.lastIndexOf('|');
+        const seen = this._outcomesSeen?.[room.slice(cut + 1)];
+        if (seen?.scope !== room.slice(0, cut) || seen.entryCount !== entries) return null;
+        if (typeof seen.judged !== 'boolean') return null;
+        return seen.judged || (this._lateEntries?.has(room) ? null : false);
+    },
+
     /** Drop the waiting entries and any pending retry; a sim under way finishes into the cache and judges nothing */
     dropHiddenSims() {
         clearTimeout(this._hiddenTimer);
@@ -163,19 +178,28 @@ export const hiddenSimMethods = {
             this._hiddenTimer = setTimeout(() => this.runHiddenSims(), RETRY_MS);
         };
         const epoch = this.simEpoch();
+        const stops = this._simStops;
         this._hiddenRunning = true;
         this._hiddenTries ??= new Map();
         try {
             for (let room = this._nextHiddenRoom(); room; room = this._nextHiddenRoom()) {
-                if (this._hiddenSimsWait()) return again();
+                // Lost to another simulator's start: not begun again beside it, for the next press there to end too
+                if (this._hiddenSimsWait() || (this._hiddenLost && isSimulationInFlight())) return again();
+                this._hiddenLost = false;
                 const tries = (this._hiddenTries.get(room.inputs) || 0) + 1;
                 hold(this._hiddenTries, room.inputs, tries);
                 const result = await this.computeCombatClear(room.monsterHrid, room.roomLevel);
                 if (epoch !== this.simEpoch() || !isOn()) return;
                 if (result?.cancelled) {
-                    // The player pressed Stop: not started again for this room
-                    hold(this._hiddenTries, room.inputs, MAX_TRIES);
-                    return;
+                    if (this._simStops !== stops) {
+                        // The player pressed Stop: not started again for this room
+                        hold(this._hiddenTries, room.inputs, MAX_TRIES);
+                        return;
+                    }
+                    // Another simulator starting ends every sim under way: no word on this one, and no try used
+                    hold(this._hiddenTries, room.inputs, tries - 1);
+                    this._hiddenLost = true;
+                    return again();
                 }
                 if (!result || result.failed) {
                     if (tries < MAX_TRIES) return again();
@@ -207,7 +231,7 @@ export const hiddenSimMethods = {
             if (!judged) continue;
             totals = judged.totals;
             this._outcomesSeen = judged.seen;
-            labyrinthRoomLogs.settlePrediction?.(id, predicted, held.entries);
+            labyrinthRoomLogs.settlePrediction(id, inputs, predicted);
         }
         if (totals === this._outcomes) return;
         this._outcomes = stampOutcomeUpdates(this._outcomes, totals);

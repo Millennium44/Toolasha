@@ -94,10 +94,11 @@ const fight = (n, over = {}) => ({
 });
 const later = (chance, at) => ({ predictedLater: { chance, trials: 100, by: 'b1', at } });
 
-/** Four fights with odds of 50%, two won, then six without, all won */
+/** Four fights with odds of 50%, two won, then six without, all won; each says what the record made of it */
 const pool = (over = () => ({})) =>
     Array.from({ length: 10 }, (_, n) =>
         fight(n, {
+            recordJudged: n < 4,
             ...(n < 4 ? { predicted: 0.5, cleared: n < 2, outcome: n < 2 ? 'clear' : 'death' } : {}),
             ...over(n),
         })
@@ -131,12 +132,12 @@ describe('odds worked out later, after two copies meet', () => {
         [
             'the odds of the time reached one copy, and the record, of a fight the other worked out',
             filled(0.9, 1),
-            pool((n) => (n === 4 ? { predicted: 0.7 } : {})),
+            pool((n) => (n === 4 ? { predicted: 0.7, recordJudged: true } : {})),
             { record: { fullKitJudged: 5, fullKitJudgedClears: 3, fullKitExpected: 2.7 } },
             { later: 5, judged: 10, expected: 7.2 },
         ],
         [
-            'the record judged a fight the pool has no odds for',
+            'the record holds no unjudged attempt for each of them',
             filled(0.9, 1),
             pool(),
             { record: { fullKitJudged: 5, fullKitExpected: 2.5 } },
@@ -150,11 +151,34 @@ describe('odds worked out later, after two copies meet', () => {
             none,
         ],
         [
-            'the pool has dropped its oldest fights, so which ones the record judged cannot be told',
+            'the pool has dropped its oldest fights, and those left say they were not judged',
             filled(0.9, 1),
             pool(),
             { record: { attempts: 12, clears: 10, fullKitJudged: 5, fullKitJudgedClears: 3, fullKitExpected: 2.5 } },
-            { later: 0, judged: 5, expected: 2.5 },
+            { later: 6, judged: 11, expected: 7.9 },
+        ],
+        [
+            'fights from before that was noted, where the record judged some',
+            filled(0.9, 1).map((one) => ({ ...one, recordJudged: undefined })),
+            [],
+            {},
+            none,
+        ],
+        [
+            'fights from before that was noted, where the record judged none',
+            filled(0.9, 1)
+                .slice(4)
+                .map((one) => ({ ...one, recordJudged: undefined })),
+            [],
+            {
+                record: {
+                    fullKitJudged: 0,
+                    fullKitJudgedClears: 0,
+                    fullKitExpected: 0,
+                    fullKitVariance: 0,
+                },
+            },
+            { later: 6, judged: 6, expected: 5.4 },
         ],
         [
             'an older backup of the record came back',

@@ -116,13 +116,14 @@ vi.mock('./labyrinth-room-distribution.js', async (importOriginal) => {
     return { ...actual, refreshRoomDistribution: distributionSpy.refresh };
 });
 
-const cancelSpy = vi.hoisted(() => ({ fn: vi.fn() }));
+const cancelSpy = vi.hoisted(() => ({ fn: vi.fn(), inFlight: false }));
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({
     getMaxWorkers: vi.fn(() => 1),
     runLabyrinthSimulation: vi.fn(),
     runBlindBuffProbe: vi.fn(),
     runPlayerStatProbe: vi.fn(),
     cancelSimulation: cancelSpy.fn,
+    isSimulationInFlight: () => cancelSpy.inFlight,
 }));
 // The supply planner asks the market what a missing shroud would cost. Importing
 // the real client drags in the socket connection state, which is a lot of
@@ -12304,6 +12305,8 @@ describe('the outcome record across a game patch', () => {
 });
 
 const { default: webSocketMock } = await import('../../core/websocket.js');
+const { default: roomLogsFeature, labyrinthRoomLogs } = await import('./labyrinth-room-logs.js');
+const { default: labFightRecorder } = await import('./labyrinth-fight-recorder.js');
 
 describe('rooms simmed while the map is hidden', () => {
     const IMP = '/monsters/imp';
@@ -12312,7 +12315,7 @@ describe('rooms simmed while the map is hidden', () => {
     let game;
     const settle = () => vi.advanceTimersByTimeAsync(0);
     const update = async () => {
-        labyrinthClearRate.onLabyrinthUpdated({
+        const message = {
             labyrinth: {
                 startedAt: '2026-12-29T10:00:00Z',
                 isActive: true,
@@ -12327,7 +12330,9 @@ describe('rooms simmed while the map is hidden', () => {
                     ],
                 ],
             },
-        });
+        };
+        labyrinthClearRate.onLabyrinthUpdated(message);
+        labyrinthRoomLogs.onLabyrinthUpdated(message);
         await settle();
     };
     const steps = {
@@ -12370,7 +12375,50 @@ describe('rooms simmed while the map is hidden', () => {
         idle: () => (labyrinthClearRate.recommendRunning = false),
         mark: () => labyrinthClearRate.markOutcomeBaseline(),
         reset: () => labyrinthClearRate.resetOutcomes(),
-        stopped: () => (game.result = { failed: true, cancelled: true }),
+        stop: () => {
+            labyrinthClearRate.cancelRunningSims();
+            game.result = { failed: true, cancelled: true };
+            return steps.done();
+        },
+        // Simulate pressed in the Combat Sim, which ends every sim under way before its own
+        simulate: async () => {
+            const { result } = game;
+            game.result = { failed: true, cancelled: true };
+            cancelSpy.inFlight = true;
+            await steps.done();
+            game.result = result;
+        },
+        simulated: () => (cancelSpy.inFlight = false),
+        // The room log's half: a fight begins, goes on for a while and is lost
+        fight: async () => {
+            await steps.count();
+            await steps.begin();
+        },
+        begin: async () => {
+            const start = () =>
+                labyrinthRoomLogs.onNewBattle({
+                    players: [{ combatDetails: { maxHitpoints: 500, currentHitpoints: 500 } }],
+                    monsters: [{ combatDetails: { maxHitpoints: 900, currentHitpoints: 900 } }],
+                });
+            // Two listeners of one message, in either order
+            if (!game.logFirst) await steps.battle();
+            start();
+            if (game.logFirst) await steps.battle();
+        },
+        lose: async (seconds = 10) => {
+            const unit = (cHP, mHP) => ({ 0: { cHP, mHP, atkCounter: 1, dmgCounter: 1 } });
+            for (let second = 1; second <= seconds; second++) {
+                await vi.advanceTimersByTimeAsync(1000);
+                labyrinthRoomLogs.onBattleUpdated({
+                    pMap: unit(second < seconds ? 400 : 0, 500),
+                    mMap: unit(700, 900),
+                });
+            }
+        },
+        loseAtOnce: () => steps.lose(1),
+        file: () => labyrinthRoomLogs.resolveFight('stale'),
+        good: () => game.odds.set(game.inputs(), { clearChance: 0.9 }),
+        bad: () => game.odds.set(game.inputs(), { clearChance: 0.2 }),
         failing: () => (game.result = { failed: true }),
     };
 
@@ -12385,6 +12433,7 @@ describe('rooms simmed while the map is hidden', () => {
         vi.spyOn(labyrinthClearRate, '_snapshotContentFingerprint').mockImplementation(() => game.build);
         const odds = new Map();
         const now = () => labyrinthClearRate._hiddenInputs(IMP, 90);
+        Object.assign(game, { odds, inputs: now });
         for (const reader of ['peekCombatClear', 'getCachedCombatResult']) {
             vi.spyOn(labyrinthClearRate, reader).mockImplementation(() => odds.get(now()) ?? null);
         }
@@ -12402,6 +12451,9 @@ describe('rooms simmed while the map is hidden', () => {
         labyrinthClearRate._wornSignature = undefined;
         labyrinthClearRate.endSimEpoch();
         labyrinthClearRate._hiddenRunning = false;
+        labyrinthClearRate._hiddenLost = false;
+        labyrinthClearRate._simCancelRequested = false;
+        cancelSpy.inFlight = false;
         labyrinthClearRate.recommendRunning = false;
         labyrinthClearRate._settingUnsubs?.forEach((off) => off());
         labyrinthClearRate._settingUnsubs = null;
@@ -12440,7 +12492,25 @@ describe('rooms simmed while the map is hidden', () => {
         ['a fight that was not seen to begin', 'count wait done win', 1, 1, 1, 0, 0],
         ['a mark set in between', 'enter wait mark done win', 1, 1, 1, 0, 0],
         ['a Reset in between', 'enter wait reset done', 1, 0, 0, 0, 0],
-        ['Stop pressed, and not begun again', 'enter stopped wait done wait win wait', 1, 1, 1, 0, 0],
+        ['Stop pressed, and not begun again', 'enter wait stop wait win wait', 1, 1, 1, 0, 0],
+        [
+            'lost to the Combat Sim, begun again after it',
+            'enter wait simulate wait simulated wait done win',
+            2,
+            1,
+            1,
+            1,
+            1,
+        ],
+        [
+            'lost to it more often than a sim may fail',
+            `enter wait ${'simulate simulated wait '.repeat(3)}done win`,
+            4,
+            1,
+            1,
+            1,
+            1,
+        ],
         ['a sim that cannot run is given up', 'enter failing wait done wait done wait done wait', 3, 1, 0, 0, 0],
         ['switched off meanwhile', 'enter wait off done win', 1, 1, 1, 0, 0],
         ['off', 'off enter wait win wait', 0, 1, 1, 0, 0],
@@ -12464,6 +12534,85 @@ describe('rooms simmed while the map is hidden', () => {
         const saved = db.map.get('settings:labyrinthFightOutcomes_me');
         expect(read(saved.totals[KEY])).toEqual(expected);
     });
+
+    describe.each([
+        ['the sim pass hears of a fight first', false],
+        ['the room log does', true],
+    ])(
+        'a recorded fight has the odds of what it was fought in, and says if the record judged it; %s',
+        (_who, logFirst) => {
+            beforeEach(async () => {
+                // The source the calculator itself hands to the room log
+                const use = vi.spyOn(roomLogsFeature, 'useSimSource');
+                labyrinthClearRate.unregisterHandlers = [];
+                const { default: observer } = await import('../../core/dom-observer.js');
+                observer.onClass.mockImplementation(() => () => {});
+                labyrinthClearRate.initialize();
+                const [[source]] = use.mock.calls;
+                labyrinthClearRate.disable();
+                labyrinthClearRate.watchHalfSettings();
+                roomLogsFeature.useSimSource(source);
+                vi.spyOn(labyrinthRoomLogs, 'inLabyrinthFight').mockReturnValue(true);
+                vi.spyOn(labyrinthRoomLogs, 'renderIfOpen').mockImplementation(() => {});
+                labFightRecorder.clearRecording();
+                game.logFirst = logFirst;
+            });
+            afterEach(() => {
+                clearTimeout(labyrinthRoomLogs.fightTimer);
+                Object.assign(labyrinthRoomLogs, { fight: null, activeSession: null, labContext: null, sessions: [] });
+                labyrinthRoomLogs.waitingFights.clear();
+                roomLogsFeature.useSimSource(null);
+                labFightRecorder.clearRecording();
+            });
+
+            test.each([
+                // [what, steps, [odds, judged by the record] of each fight kept]
+                ['a sim done after the fight was filed', 'fight lose file wait done', [[0.75, true]]],
+                ['a sim done while it goes on', 'fight wait done lose file', [[0.75, true]]],
+                [
+                    'two tries on one sim',
+                    'fight lose fight wait done lose file',
+                    [
+                        [0.75, true],
+                        [0.75, true],
+                    ],
+                ],
+                [
+                    'other gear for the second try, its odds known: the first keeps none',
+                    'fight lose gear good count begin lose file',
+                    [
+                        [null, undefined],
+                        [0.9, true],
+                    ],
+                ],
+                [
+                    'the second try over too soon to be kept: its odds go to no other',
+                    'fight lose gear fight loseAtOnce file done wait done',
+                    [[null, undefined]],
+                ],
+                [
+                    'odds known for both, each its own',
+                    'bad fight lose gear good fight lose file',
+                    [
+                        [0.2, true],
+                        [0.9, true],
+                    ],
+                ],
+                [
+                    'gear changed while it goes on, and odds of that gear',
+                    'off fight gear good lose file',
+                    [[null, false]],
+                ],
+                ['odds that came between the entry and the fight', 'off count good begin lose file', [[0.9, false]]],
+                ['odds gone between the entry and the fight', 'off good count gear begin lose file', [[null, true]]],
+            ])('%s', async (_what, script, expected) => {
+                await update();
+                for (const step of script.split(' ')) await steps[step]();
+                const kept = labFightRecorder.recordedAttempts();
+                expect(kept.map((fight) => [fight.predicted, fight.recordJudged])).toEqual(expected);
+            });
+        }
+    );
 
     test.each([
         ['no loadout', 0, false, IMP],
