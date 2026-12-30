@@ -1710,26 +1710,23 @@ describe('merging a copy that had not judged an entry yet', () => {
     const rules = { sighting: 'r1', keyFor: () => 'r1' };
     const options = { scope: 'run|1', predictedFor: () => 0.5, rules, hold: true };
     const fold = (state, room, now) => {
-        const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([combat(room)])), options);
+        // A cleared room arrives stripped of its monster and its entry count
+        const shape = room.isCleared ? clearedRoom() : combat(room);
+        const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([shape])), options);
         return { version: 2, totals: stampOutcomeUpdates(state.totals, next.totals, now), seen: next.seen };
     };
     const unjudged = fold(fold({ totals: {}, seen: {} }, {}, 500), { entryCount: 1 }, 1000);
-    const late = judgeLateEntries(
-        unjudged.totals,
-        unjudged.seen,
-        {
-            key: MIMIC,
-            scope: 'run|1',
-            coord: '0,0',
-            subjectHrid: '/monsters/mimic',
-            entryCount: 1,
-            entries: 1,
-            won: 0,
-            rulesKey: 'r1',
-        },
-        0.5,
-        null
-    );
+    const entry = {
+        key: MIMIC,
+        scope: 'run|1',
+        coord: '0,0',
+        subjectHrid: '/monsters/mimic',
+        entryCount: 1,
+        entries: 1,
+        won: 0,
+        rulesKey: 'r1',
+    };
+    const late = judgeLateEntries(unjudged.totals, unjudged.seen, entry, 0.5, null);
     const judged = { version: 2, totals: stampOutcomeUpdates(unjudged.totals, late.totals, 4000), seen: late.seen };
 
     const square = (doc, over) => ({ ...doc, seen: { '0,0': { ...doc.seen['0,0'], ...over } } });
@@ -1741,7 +1738,7 @@ describe('merging a copy that had not judged an entry yet', () => {
         return { ...doc, seen: { '0,0': rest } };
     };
 
-    const cleared = (doc, now) => fold(doc, { entryCount: 1, isCleared: true }, now);
+    const cleared = (doc, now) => fold(doc, { isCleared: true }, now);
     const clearedHere = cleared(judged, 8000);
     const heavierCleared = bucket(clearedHere, { attempts: 2 });
     /** [attempts, clears, judged, judged clears] */
@@ -1752,21 +1749,32 @@ describe('merging a copy that had not judged an entry yet', () => {
     test.each([
         ['judged here, the unjudged copy pulled', judged, unjudged, true, won, won],
         ['unjudged here, the judged copy pulled', unjudged, judged, true, won, won],
+        // The phone's clear, its copy stamped before this device's judgement of the same entry
+        ['cleared there, judged here afterwards', judged, cleared(unjudged, 3000), false, [1, 1, 0, 0], [1, 1, 0, 0]],
+        [
+            'cleared here, the other copy stamped later by a fast clock',
+            bucket(unjudged, { updatedAt: 90000 }),
+            cleared(unjudged, 3000),
+            false,
+            [1, 1, 0, 0],
+            [1, 1, 0, 0],
+        ],
         ['cleared here, the unjudged copy pulled', clearedHere, unjudged, true, won, won],
         ['cleared here with a heavier bucket', heavierCleared, unjudged, true, [2, 1, 1, 1], won],
         ['unjudged here, the cleared copy pulled', unjudged, clearedHere, true, won, won],
-        ['a heavier unjudged bucket beside the judged note', heavier, judged, false, [2, 1, 1, 0], [1, 1, 1, 0]],
-        ['a heavier unjudged bucket under the unjudged note', judged, heavier, false, [2, 1, 1, 0], [1, 1, 1, 0]],
+        ['a heavier unjudged bucket beside the judged note', heavier, judged, true, [2, 1, 1, 1], won],
+        ['a heavier unjudged bucket under the unjudged note', judged, heavier, true, [2, 1, 1, 0], won],
         [
             'a reset the judged bucket did not outlive',
             bucket(unjudged, { updatedAt: 9000 }),
             { ...judged, clearedAt: 5000 },
-            false,
+            true,
         ],
         ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, won, won],
         ['another try of the square', judged, square(unjudged, { entryCount: 2 }), false],
         ['the same square in another run', judged, square(unjudged, { scope: 'run2|1' }), false],
         ['another subject on the square', judged, square(unjudged, { subjectHrid: '/monsters/imp' }), false],
+        ['the square missing from this copy', { ...judged, seen: {} }, unjudged, true, won, won],
         ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
         ['no note on the incoming copy, its bucket judged', unjudged, absent(judged), undefined],
         ['no note on this copy, the judged one kept', absent(unjudged), judged, true, won, won],
@@ -1779,5 +1787,27 @@ describe('merging a copy that had not judged an entry yet', () => {
         const after = cleared(merged, 10000).totals[MIMIC];
         expect(figures(after)).toEqual(main);
         expect(figures(after.byRules.r1)).toEqual(share);
+    });
+
+    test('a late judgement knows of a clear the merge brought in', () => {
+        const merged = mergeOutcomeDocuments(cleared(unjudged, 3000), unjudged);
+        const judgedLate = judgeLateEntries(merged.totals, merged.seen, entry, 0.5, null).totals[MIMIC];
+
+        expect(figures(judgedLate)).toEqual(won);
+        expect(figures(judgedLate.byRules.r1)).toEqual(won);
+    });
+
+    // The phone takes over mid-fight: it counts the entry itself, under no rules, and wins
+    const phone = cleared(fold({ totals: {}, seen: {} }, { entryCount: 1 }, 5000), 6000);
+    const pulled = () => mergeOutcomeDocuments(judged, phone);
+
+    test.each([
+        ['reads the next floor with the page open', () => mergeOutcomeDocuments(pulled(), judged)],
+        ['reads the next floor after a reload', pulled],
+    ])('a win on the other device reaches the rules share when this one %s', (_what, merged) => {
+        const after = cleared(merged(), 10000).totals[MIMIC];
+
+        expect(figures(after)).toEqual([1, 1, 0, 0]);
+        expect(figures(after.byRules.r1)).toEqual(won);
     });
 });
