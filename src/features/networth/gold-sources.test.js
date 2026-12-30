@@ -2173,6 +2173,73 @@ describe('alchemy side drops from the loot log', () => {
     });
 });
 
+describe('the Alchemy row by action', () => {
+    const start = dayStart('2026-08-20') + 3600_000;
+    const session = (kind, cheese, over = {}) => ({
+        kind,
+        startTime: start,
+        lastActivityTime: start + 3600_000,
+        inputItemHrid: '/items/log',
+        totalAttempts: 10,
+        results: { '/items/cheese': { count: cheese } },
+        ...over,
+    });
+    const entry = {
+        actionHrid: '/actions/alchemy/decompose',
+        startTime: new Date(start).toISOString(),
+        endTime: new Date(start + 3600_000).toISOString(),
+        primaryItemHash: '1::/item_locations/inventory::/items/log::0',
+        drops: { '/items/alchemy_essence::0': 50 },
+    };
+    const NONE = { transmute: 0, decompose: 0, coinify: 0, other: 0 };
+
+    test.each([
+        [
+            'two runs of one kind and a losing one',
+            [session('transmute', 5), session('transmute', 6), session('coinify', 0)],
+            [],
+            {},
+            { transmute: 900, coinify: -100 },
+        ],
+        ['a side drop goes with its own action', [session('decompose', 2)], [entry], {}, { decompose: 100 + 250 }],
+        ['a session that does not say its kind', [session(undefined, 2)], [], {}, { other: 100 }],
+        [
+            'a run across midnight is in the window by its part',
+            [session('transmute', 2, { startTime: dayStart('2026-08-20') - 3600_000, lastActivityTime: start })],
+            [],
+            { from: D20 },
+            { transmute: 50 },
+        ],
+        [
+            'a day before the first net worth reading',
+            [session('transmute', 2, { startTime: D18, lastActivityTime: D18 }), session('coinify', 3)],
+            [],
+            {
+                from: D18,
+                series: [
+                    { t: D19, total: 1 },
+                    { t: D20, total: 2 },
+                ],
+            },
+            { coinify: 200 },
+        ],
+    ])('adds up to the row: %s', (_name, alchemySessions, lootEntries, over, expected) => {
+        const { totals } = attributeGoldSources({
+            from: D19,
+            to: D20 + 12 * 3600_000,
+            price,
+            alchemySessions,
+            lootEntries,
+            alchemyOutputsOf: () => ['/items/cheese'],
+            carriedAt: () => ({ value: 5, partial: false }),
+            ...over,
+        });
+        expect(totals.alchemyKinds).toEqual({ ...NONE, ...expected });
+        const sum = Object.values(totals.alchemyKinds).reduce((total, value) => total + value, 0);
+        expect(sum).toBeCloseTo(totals.sources.alchemy, 6);
+    });
+});
+
 describe('residual decomposition by asset category', () => {
     // `inventory` holds the coins as well, the way the tracker stores it
     const open = { t: D19, total: 900, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };

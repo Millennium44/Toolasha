@@ -41,6 +41,7 @@ import {
     SOURCE_KEYS,
     SOURCE_META,
     PRICED_SOURCE_KINDS,
+    ALCHEMY_KIND_LABELS,
     CATEGORY_KEYS,
     dayEnd,
     windowStart,
@@ -349,6 +350,18 @@ export function chestSidesText(attribution) {
 }
 
 /**
+ * The Alchemy row by action: what each kind made, which add up to the row.
+ * @param {Object|null} attribution - From `attributeGoldSources`
+ * @returns {Array<{kind: string, label: string, value: number}>} The kinds that moved anything, biggest first
+ */
+export function alchemyKindLines(attribution) {
+    return Object.entries(attribution?.totals?.alchemyKinds || {})
+        .filter(([, value]) => Math.round(value) !== 0)
+        .map(([kind, value]) => ({ kind, label: ALCHEMY_KIND_LABELS[kind] || kind, value }))
+        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+}
+
+/**
  * The settings that repriced what is owned inside the window, one line each.
  * @param {Object|null} totals - `attribution.totals`
  * @returns {Array<string>} Lines, empty when there was none
@@ -428,6 +441,9 @@ export function formatAttributionAsText(attribution) {
         );
         const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
         if (chestSides) lines.push(`    ${chestSides}`);
+        for (const line of key === 'alchemy' ? alchemyKindLines(attribution) : []) {
+            lines.push(`    ${line.label}: ${line.value > 0 ? '+' : ''}${networthFormatter(Math.round(line.value))}`);
+        }
     }
     const settingStep = attribution?.totals?.settingChange ?? 0;
     if (settingStep !== 0) {
@@ -798,6 +814,23 @@ export function buildTotalsTable(attribution) {
         table.appendChild(tr);
     };
 
+    // A part of the row above: its name indented, its figure in the same column, no share or basis of its own
+    const addSubRow = (key, label, value) => {
+        const tr = document.createElement('tr');
+        tr.className = `mwi-gold-sources-row-${key}`;
+        const name = document.createElement('td');
+        name.style.cssText = 'padding: 0 6px 2px 20px; font-size: 10px; color: #9ca3af;';
+        name.textContent = label;
+        const amount = document.createElement('td');
+        amount.style.cssText =
+            'padding: 0 6px 2px; font-size: 10px; text-align: right; font-variant-numeric: tabular-nums;';
+        amount.appendChild(goldCell(value));
+        const rest = document.createElement('td');
+        rest.colSpan = 2;
+        tr.append(name, amount, rest);
+        table.appendChild(tr);
+    };
+
     const combatBasis = attribution?.combatBasis || null;
     for (const key of SOURCE_KEYS) {
         const meta = SOURCE_META[key];
@@ -827,6 +860,9 @@ export function buildTotalsTable(attribution) {
         );
         const chestSides = key === 'chests' ? chestSidesText(attribution) : '';
         if (chestSides) addSubLine('chest-sides', chestSides, meta.note);
+        if (key === 'alchemy') {
+            for (const line of alchemyKindLines(attribution)) addSubRow(`alchemy-${line.kind}`, line.label, line.value);
+        }
     }
 
     // Present only when a net worth setting was changed inside the window: its step is not income and not

@@ -695,6 +695,24 @@ describe('boxes booked at a minimum', () => {
     });
 });
 
+describe('the Alchemy row by action', () => {
+    test('draws a line for each kind that moved anything, and copies them', () => {
+        const base = attribution();
+        const run = attribution({
+            totals: {
+                ...base.totals,
+                sources: { ...base.totals.sources, alchemy: 2_000_000 },
+                alchemyKinds: { transmute: 3_000_000, decompose: -1_000_000, coinify: 0, other: 0 },
+            },
+        });
+        const table = buildTotalsTable(run);
+        const lines = [...table.querySelectorAll('[class^="mwi-gold-sources-row-alchemy-"]')];
+        expect(lines.map((line) => line.textContent)).toEqual(['Transmute+3.00M', 'Decompose-1.00M']);
+        expect(formatAttributionAsText(run)).toContain('Alchemy: +2.00M\n    Transmute: +3.00M\n    Decompose: -1.00M');
+        expect(buildTotalsTable(base).querySelector('[class^="mwi-gold-sources-row-alchemy-"]')).toBeNull();
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());

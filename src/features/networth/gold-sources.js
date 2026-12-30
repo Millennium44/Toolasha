@@ -783,6 +783,22 @@ function bookedAlchemyGaps(session, offlineLogins) {
 }
 
 /**
+ * The lines under the Alchemy row. Every stored session says which action it was; one that does not is in `other`, so
+ * that the lines always add up to the row.
+ */
+export const ALCHEMY_KIND_LABELS = {
+    coinify: 'Coinify',
+    decompose: 'Decompose',
+    transmute: 'Transmute',
+    other: 'Other alchemy',
+};
+
+/** @returns {Object<string, number>} One zero per alchemy kind */
+function emptyAlchemyKinds() {
+    return Object.fromEntries(Object.keys(ALCHEMY_KIND_LABELS).map((kind) => [kind, 0]));
+}
+
+/**
  * The side drops of the alchemy runs in the loot log: the essence and crates any alchemy action can give on top of its
  * own outputs. The session trackers leave them out, so the loot log is the only record of them.
  *
@@ -2158,6 +2174,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *     categories: Object|null}>,
  *   totals: {sources: Object, explained: number, delta: number|null, residual: number|null, categories: Object|null,
  *     coveredDays: {first: string, last: string}|null, chests: {loot: number, worth: number},
+ *     alchemyKinds: Object<string, number>,
  *     repricingChanges: Array<{day: string, text: string}>},
  *   marketMovement: Object|null,
  *   coverage: Object<string, number|null>,
@@ -2426,6 +2443,13 @@ export function attributeGoldSources(input) {
     // it its start day whole — which is what it always got.
     const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedAlchemySessions = 0;
+    const alchemyKinds = new Map(days.map((day) => [day, emptyAlchemyKinds()]));
+    // The one way into the Alchemy row, so its lines cannot come to anything else
+    const addAlchemy = (day, kind, value) => {
+        add(day, 'alchemy', value);
+        const kinds = alchemyKinds.get(day);
+        if (kinds && Number.isFinite(value)) kinds[Object.hasOwn(kinds, kind) ? kind : 'other'] += value;
+    };
     for (const session of alchemySessions || []) {
         const t = num(session?.startTime);
         if (!t) continue;
@@ -2452,13 +2476,15 @@ export function attributeGoldSources(input) {
                 ),
             0
         );
-        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) => add(day, 'alchemy', value));
+        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) =>
+            addAlchemy(day, session.kind, value)
+        );
     }
 
     // The side drops the trackers leave out. Each run at its own span: an alchemy action drops them at a steady rate
     for (const run of alchemySideDrops(lootEntries, alchemySessions, alchemyOutputsOf)) {
         const value = heldValue('alchemy', run.drops, spanInWindow(run.start, run.end));
-        spreadOnline(value, run.start, run.end, offlineWindows, (day, part) => add(day, 'alchemy', part));
+        spreadOnline(value, run.start, run.end, offlineWindows, (day, part) => addAlchemy(day, run.kind, part));
     }
 
     let unpricedEnhancementSessions = 0;
@@ -2657,6 +2683,7 @@ export function attributeGoldSources(input) {
     const rows = [];
     const totalsSources = emptyTally();
     const totalsChests = { loot: 0, worth: 0 };
+    const totalsAlchemyKinds = emptyAlchemyKinds();
     let totalExplained = 0;
 
     for (const [index, day] of days.entries()) {
@@ -2665,6 +2692,7 @@ export function attributeGoldSources(input) {
         for (const key of SOURCE_KEYS) explained += sources[key];
         if (index >= firstCovered && index <= lastCovered) {
             for (const key of SOURCE_KEYS) totalsSources[key] += sources[key];
+            for (const kind of Object.keys(totalsAlchemyKinds)) totalsAlchemyKinds[kind] += alchemyKinds.get(day)[kind];
             totalsChests.loot += chestSides.get(day)?.loot || 0;
             totalsChests.worth += chestSides.get(day)?.worth || 0;
             totalExplained += explained;
@@ -2711,6 +2739,8 @@ export function attributeGoldSources(input) {
             settingChange: windowSettingChange,
             // The two sides of the chest row, over the same days
             chests: totalsChests,
+            // The Alchemy row by action, over the same days
+            alchemyKinds: totalsAlchemyKinds,
             repricingChanges:
                 windowDelta === null
                     ? []
