@@ -26,8 +26,9 @@ const market = vi.hoisted(() => ({
     /** itemHrid → buy price, or absent for "no market data" */
     prices: {},
     shopCosts: {},
-    /** Items nobody sells, whose price is an estimate */
+    /** Items whose buy price is an estimate, and those of them somebody still sells */
     estimated: new Set(),
+    listed: new Set(),
 }));
 
 const buffs = vi.hoisted(() => ({
@@ -67,6 +68,10 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in market.prices ? market.prices[hrid] : null),
     isPriceEstimated: (hrid) => market.estimated.has(hrid),
+    getItemPrices: (hrid) => ({
+        ask: market.prices[hrid] ?? null,
+        askEstimated: market.estimated.has(hrid) && !market.listed.has(hrid),
+    }),
 }));
 
 vi.mock('../../utils/game-lookups.js', () => ({
@@ -111,6 +116,7 @@ beforeEach(() => {
     market.prices = { [COWHIDE]: 10, [LEATHER]: 50, [BOOTS]: 500 };
     market.shopCosts = {};
     market.estimated.clear();
+    market.listed.clear();
     game.inventory = [];
     game.itemDetails = {
         [COWHIDE]: { name: 'Cowhide', isTradable: true },
@@ -1438,6 +1444,7 @@ describe('the plan a shopping list follows', () => {
         ],
         ['Artisan: 18.9 cowhides are bought as 19', 7, 0, () => (buffs.artisanBonus = 0.1), 'craft', 190],
         ['nobody selling any', 6, DEAR, unsold, 'craft', 180],
+        ['nobody bidding, but some for sale', 6, DEAR, () => unsold() && market.listed.add(LEATHER), 'buy', 300],
         [
             'nobody selling any, and no level for it',
             6,

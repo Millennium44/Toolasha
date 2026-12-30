@@ -1546,7 +1546,8 @@ describe('routes that start from another copy', () => {
                 expect(sold > 0).toBe(_label.includes('worn piece'));
                 const shards = game.artisan ? 18 : 20;
                 const cost = (shards + spears + (level ? 70 : 0)) * M - sold;
-                setRoutePin(TARGET, level, 'craft');
+                // Selling for more than either costs, both routes need no coins
+                if (cost < 0) setRoutePin(TARGET, level, 'craft');
                 expect(watch()).toMatchObject({ route: 'craft', cost: Math.max(0, cost) });
                 // The card's own lines come to its total: each ends in what it adds, or in no figure at all
                 const shown = [...card().querySelectorAll('div')]

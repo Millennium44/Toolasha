@@ -6,7 +6,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import marketPriceStore from '../market/mooket/market-price-store.js';
-import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
+import { getItemPrice, getItemPrices, isPriceEstimated } from '../../utils/market-data.js';
 import { expandCrafts } from '../../utils/acquisition-route.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
@@ -766,12 +766,15 @@ export function planListCrafts(
         return { ...made, perCraft: made.outputCount };
     });
     // Nobody sells it, so its price is an estimate and not an offer to buy at. Only what can be started is crafted for it
-    const unsold = once(
-        (itemHrid) =>
-            actionStartEligibility(makerOf(itemHrid).action, variant).status !== 'blocked' &&
-            (craftOnly ||
-                (!(getShopCoinCost(itemHrid) > 0) && isPriceEstimated(itemHrid, { context: 'profit', side: 'buy' })))
-    );
+    const unsold = once((itemHrid) => {
+        if (actionStartEligibility(makerOf(itemHrid).action, variant).status === 'blocked') return false;
+        if (craftOnly) return true;
+        if (getShopCoinCost(itemHrid) > 0 || !isPriceEstimated(itemHrid, { context: 'profit', side: 'buy' }))
+            return false;
+        // Buying at the bid, a missing bid is an estimate too, beside copies that are for sale
+        const book = getItemPrices(itemHrid, 0);
+        return !(book?.ask > 0) || Boolean(book.askEstimated);
+    });
     const artisanMode = getArtisanMaterialMode();
     const bonusOf = once((type) => [getArtisanBonus(type, variant), getArtisanBonus(type, variant, 'normal')]);
     const expand = (crafted, stockOf) =>
