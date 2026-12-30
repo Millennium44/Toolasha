@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 When some of an item is kept for queued actions or reservations, the Bulk Sell strip now says how many it leaves out and why, instead of just offering a smaller number.
 
+### Enhancing History shows cost, profit and XP
+
+Each run and item now says what it cost, the profit if you sold the piece, and the XP it gave. New runs also save the item's market price at their start and end, and "Only runs with saved prices" shows profit at those prices instead of today's. Luck is colored on every run that can be judged, and a run time too long to be real shows a dash.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
