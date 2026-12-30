@@ -1566,20 +1566,22 @@ export default class CustomTabsUI {
         );
     }
 
+    /** Whether the drawn rules are behind the supplied ones and may be brought up, the player not being on the bag */
+    _rulesStale() {
+        const drawn = this._drawn;
+        if (drawn?.characterId !== dataManager.getCurrentCharacterId()) return true;
+        return drawn.version !== rulesVersionNow() && !this._bagHeld();
+    }
+
     /**
-     * Take the supplied rules in for drawing, unless the player is on the bag.
+     * Take the supplied rules in for drawing. Only a layout pass does, so what counts as drawn is on screen; or
+     * anything while none of the tabs are showing.
      * @param {boolean} [force] - Nothing is on screen to hold still
-     * @returns {boolean} Whether what is drawn from changed
      */
     _adoptRules(force = false) {
+        if (!force && !this._rulesStale()) return;
         const characterId = dataManager.getCurrentCharacterId();
-        const version = rulesVersionNow();
-        const drawn = this._drawn;
-        if (drawn?.characterId === characterId) {
-            if (drawn.version === version || (!force && this._bagHeld())) return false;
-        }
-        this._drawn = { characterId, version, rules: liveRules() };
-        return true;
+        this._drawn = { characterId, version: rulesVersionNow(), rules: liveRules() };
     }
 
     /** @returns {?Map|undefined} The rules the tabs are drawn from; undefined when none have been drawn */
@@ -1605,7 +1607,11 @@ export default class CustomTabsUI {
             this._adoptRules(true);
             return;
         }
-        if (!this._adoptRules() || !hasRuleTab(this._config?.tabs) || this._deferWhileHidden()) return;
+        if (!hasRuleTab(this._config?.tabs)) {
+            this._adoptRules(true);
+            return;
+        }
+        if (!this._rulesStale() || this._deferWhileHidden()) return;
         this._applyLayout().catch((error) => console.error('[CustomTabs] Redrawing for new marks failed:', error));
     }
 
@@ -1619,18 +1625,24 @@ export default class CustomTabsUI {
         if (this._rulesHoldBound === invContainer) return;
         this._unbindRulesHold?.();
         let timer = null;
-        const down = () => {
+        const passive = { passive: true };
+        const down = (event) => {
             clearTimeout(timer);
             this._touching = true;
+            // A tile the game replaces under the finger sends its touch end nowhere but to itself
+            event?.target?.addEventListener('touchend', up, { passive: true, once: true });
+            event?.target?.addEventListener('touchcancel', up, { passive: true, once: true });
         };
         const up = () => {
             this._touching = false;
             this._lastTouchEnd = Date.now();
             clearTimeout(timer);
-            timer = setTimeout(() => this._releaseRules(), TOUCH_HOLD_MS);
+            timer = setTimeout(() => {
+                this._lastTouchEnd = 0;
+                this._releaseRules();
+            }, TOUCH_HOLD_MS);
         };
         const left = () => this._releaseRules();
-        const passive = { passive: true };
         invContainer.addEventListener('touchstart', down, passive);
         invContainer.addEventListener('touchend', up, passive);
         invContainer.addEventListener('touchcancel', up, passive);
@@ -2688,16 +2700,6 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         this._invContainer = invContainer;
 
-        this._adoptRules();
-        const view = this._view();
-        if (hasRuleTab(this._config?.tabs)) this._watchRulesHold(invContainer);
-
-        // Every hrid any hand tab asks for, this pass. `_claimTilesForHrid` needs it to
-        // tell an enhancement level a tab actually named from one that merely
-        // exists in the inventory. A rule tab's claims are exact and reserve nothing
-        this._assignedHrids = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
-        this._markedKeys = markedKeys(view);
-
         // Add the active class — this makes Inventory_items a flex container,
         // applies display:contents to category wrappers, hides category labels,
         // and hides ALL tiles by default (via CSS).
@@ -2718,6 +2720,16 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             });
             return false;
         }
+
+        this._adoptRules();
+        const view = this._view();
+        if (hasRuleTab(this._config?.tabs)) this._watchRulesHold(invContainer);
+
+        // Every hrid any hand tab asks for, this pass. `_claimTilesForHrid` needs it to
+        // tell an enhancement level a tab actually named from one that merely
+        // exists in the inventory. A rule tab's claims are exact and reserve nothing
+        this._assignedHrids = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
+        this._markedKeys = markedKeys(view);
 
         if (needsFullRebuild) {
             this._removeInjectedEls();
@@ -2892,7 +2904,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (this._tilePlacement(tile) !== drawn.placements[i]) return false;
         }
         this._refreshAlchemyPicks(invContainer);
-        this._adoptRules();
+        if (hasRuleTab(this._config?.tabs) && this._rulesStale()) return false;
         return this._layoutInputs() === drawn.inputs && this._sortOrderHolds();
     }
 

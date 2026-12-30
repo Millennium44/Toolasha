@@ -63,6 +63,7 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
 const { LINEBREAK_HRID } = await import('./custom-tabs-data.js');
+const { setRules } = await import('./custom-tabs-rules.js');
 
 const uis = [];
 afterEach(() => {
@@ -213,5 +214,34 @@ describe('a layout pass writes only what changed', () => {
             await ui._applyLayout();
             expect(incremental, `round ${round}`).toEqual(drawn(inv, tiles));
         }
+    });
+});
+
+describe('a tab that fills by mark', () => {
+    afterEach(() => setRules('char', null));
+
+    test('is drawn from the marks, holds still under a finger, and moves once the finger is gone', async () => {
+        cfg.settings = { inventoryTabs_showUnorganized: true };
+        const { tiles } = inventory(['cheese', 'milk'].map((id) => ({ id, level: 0, value: 1 })));
+        const marks = (...items) => setRules('char', [{ id: 'craft', label: 'Craft', glyph: 'c', items }]);
+        const tab = { id: 'r', name: 'R', open: true, rule: 'craft', items: ['/items/milk'], children: [] };
+        const ui = open({ tabs: [tab] });
+        const held = () => tiles.map((t) => t.dataset.toolashaTabId === 'r');
+
+        marks('/items/cheese');
+        await ui._applyLayout();
+        // The stored milk is not in the tab; the marked cheese is, and not in Unorganized
+        expect(held()).toEqual([true, false]);
+
+        ui._touching = true;
+        marks('/items/milk');
+        await ui._applyLayout({ ifUnchanged: true });
+        expect(held()).toEqual([true, false]);
+        expect(ui._walkEntries(tab)).toEqual([]);
+
+        ui._touching = false;
+        await ui._applyLayout({ ifUnchanged: true });
+        expect(held()).toEqual([false, true]);
+        expect(ui._walkEntries(tab)).toEqual(['/items/milk']);
     });
 });

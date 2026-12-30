@@ -5035,6 +5035,11 @@ class BulkSellAssistant {
             this._refuseRelist('the game is disconnected');
             return;
         }
+        // No listing is canceled for an item that has left the tab; one already canceled is still collected
+        if (this._relist.phase === 'cancel' && this._hasLeftTab()) {
+            this._skipLeftCurrent();
+            return;
+        }
         if (this._relist.phase === 'cancel') this._pressCancel();
         else this._pressCollect();
     }

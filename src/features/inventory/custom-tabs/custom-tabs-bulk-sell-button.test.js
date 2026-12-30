@@ -631,6 +631,16 @@ describe('a tab that fills by mark', () => {
         expect(queued()).toEqual([CHEESE]);
     });
 
+    test('a hand tab beside a rule tab is not skipped at the press', async () => {
+        world.items = [stack('cheese')];
+        await start([tab('r', 'Hand', [CHEESE], { sellButton: true }), { ...marked(), id: 'm' }]);
+        vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        await run();
+        bulkSell.current = bulkSell.queue[0];
+        expect(queued()).toEqual([CHEESE]);
+        expect(bulkSell._hasLeftTab()).toBe(false);
+    });
+
     test('an item whose mark goes mid-run is skipped at the press, not sold', async () => {
         await start([marked()]);
         marks(CHEESE, MILK);
