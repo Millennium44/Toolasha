@@ -877,13 +877,21 @@ function craftedBaseLines(buys) {
         });
     const keyOf = (line) => (line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid);
     const add = (map, line, units) => map.set(keyOf(line), (map.get(keyOf(line)) || 0) + units);
-    const toLine = (line, units) => ({ itemHrid: line.itemHrid, count: units, name: line.itemName });
+    // As in a route's own bill: a copy at its level, no coins, and no base the route already has
+    const toLine = (line, units) => ({
+        itemHrid: line.itemHrid,
+        ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
+        count: units,
+        name: line.enhancementLevel > 0 ? `${line.itemName} +${line.enhancementLevel}` : line.itemName,
+    });
+    const isBought = (line) =>
+        !line.crafted && line.itemHrid !== '/items/coin' && !line.acquisition?.kind.startsWith('owned');
 
     // What each buys for the craft itself, whatever is held
     const direct = new Map();
     for (const buy of crafted) {
         const lines = count(buy)
-            .filter((line) => !line.crafted)
+            .filter(isBought)
             .map((line) => toLine(line, line.required - (line.baseRequired || 0)));
         if (lines.length) direct.set(buy, lines);
     }
@@ -897,7 +905,7 @@ function craftedBaseLines(buys) {
         const lines = count(buy, claimed);
         result.set(
             buy,
-            lines.filter((line) => !line.crafted && line.required > 0).map((line) => toLine(line, line.required))
+            lines.filter((line) => isBought(line) && line.required > 0).map((line) => toLine(line, line.required))
         );
         for (const line of lines) if (line.crafted) add(taken, line, line.required - line.missing);
     }
