@@ -4,10 +4,13 @@ import {
     addMirrorCost,
     addProtectionCost,
     addCoinCost,
+    addMaterialCost,
     addGapAttempts,
     createSession,
+    extendSession,
     finalizeSession,
     foldSessions,
+    resumeSession,
     recordFailure,
     recordSuccess,
 } from './enhancement-session.js';
@@ -17,10 +20,16 @@ import {
     findSplitRuns,
     groupRunsByItem,
     percentileLuck,
+    readProfit,
+    sumProfit,
     summarizeRuns,
 } from './enhancing-history-data.js';
 
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
+const game = vi.hoisted(() => ({ ironCow: false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => game.ironCow,
+    getIronCowValue: () => null,
+}));
 
 const BELT = '/items/dragon_belt';
 let clock = 1_000_000;
@@ -70,6 +79,8 @@ describe('the luck of one finished run', () => {
     test('a run between the median and the mean is typical, not unlucky', () => {
         // Skewed spread: median is about 7 where the mean is 10
         expect(percentileLuck({ mean: 10, variance: 100, min: 0 }, 7).word).toBe('typical');
+        // Fewer than expected is never called unlucky within the middle half
+        expect(percentileLuck({ mean: 64, variance: 64 * 64, min: 0 }, 61).word).toBe('typical');
     });
 
     test('at the fewest attempts possible, the runs that take longer are those past it', () => {
@@ -136,13 +147,48 @@ describe('the luck of one finished run', () => {
         expect(built).toMatchObject({ ended: 'running', counted: false, luck: { text: 'running' } });
     });
 
+    test.each([
+        ['a long run at twice', 315, 636, 'unlucky'],
+        ['a short one at one and a half', 2, 3, null],
+        // One level at a time spreads wider: simulated, 42% and 56% of these runs take longer
+        ['+9 to +10 from +5, done early', 362, 11, null],
+        ['+6 to +7, done early', 267, 40, null],
+        ['a long one at a third over', 300, 400, null],
+    ])('without a stored spread, %s is colored by how far that is for its size', (_name, expected, attempts, word) => {
+        const old = run({ predictions: { expectedAttempts: expected } });
+        const { luck } = buildRun({ ...old, totalAttempts: attempts });
+        expect(luck.word).toBe(word);
+        expect(luck.title.includes('no forecast of how far results spread')).toBe(word !== null);
+        expect(luck.title).not.toContain('%');
+    });
+
+    test.each([
+        // The first is a live record; in the second 36% of simulated runs take as many
+        ['twice its expectation', [300, 148_740], [255, 155_329], 60, 636, 'unlucky'],
+        ['just over it, a spread of four times its size', [900, 4 * 900 ** 2], [648, 648 ** 2], 300, 968, null],
+        ['well under it, on that spread too', [900, 2 * 900 ** 2], [648, 648 ** 2], 300, 60, 'lucky'],
+        ['under it, but not on that spread', [900, 2 * 900 ** 2], [648, 648 ** 2], 300, 150, null],
+    ])('a run of two forecasts, %s', (_name, first, second, toLevel1, attempts, word) => {
+        const session = run({ to: 1, target: 2, fails: 19, predictions: forecast(first[0], { variance: first[1] }) });
+        session.predictions.levelExpectations = { 1: [toLevel1, 0] };
+        resumeSession(session, clock + 90_000);
+        session.predictions = forecast(second[0], { variance: second[1] });
+        for (let i = 0; i < attempts - 21; i++) recordFailure(session, 1, 1);
+        recordSuccess(session, 1, 2);
+        const { luck, totalAttempts, expected } = buildRun(session);
+        expect(totalAttempts).toBe(attempts);
+        expect(expected).toBeCloseTo(toLevel1 + second[0], 0);
+        expect(luck).toMatchObject({ text: `${(attempts / expected).toFixed(2)}x`, word });
+        expect(luck.title).toContain('several forecasts');
+    });
+
     test('merged runs are read by ratio only', () => {
         const first = run({ target: 2, to: 1, predictions: forecast(10, { levelExpectations: { 1: [4, 0] } }) });
         const second = run({ from: 1, target: 2, predictions: forecast(6) });
         const merged = foldSessions([first, second]);
         const built = buildRun(merged);
         expect(built.spread).toBeNull();
-        expect(built.luck.word).toBeNull();
+        expect(built.luck.text).toMatch(/^[\d.]+x$/);
         expect(built.luck.title).toContain('Merged from several runs');
     });
 
@@ -179,6 +225,16 @@ describe('an item line', () => {
         expect(summary.luck).toMatchObject({ text: '0.25x', word: null });
     });
 
+    test.each([
+        ['is held to the stricter limit', 380, null],
+        ['is colored past it', 520, 'unlucky'],
+    ])('a sum with a run that stored no spread %s', (_name, attempts, word) => {
+        // 380 where 250 were expected: 21% of such pairs take as many, between the two limits
+        const runs = [run({ predictions: forecast(50) }), run({ predictions: { expectedAttempts: 200 } })];
+        runs[1].totalAttempts = attempts - runs[0].totalAttempts;
+        expect(summarizeRuns(runs.map(buildRun)).luck.word).toBe(word);
+    });
+
     test('nothing to count', () => {
         expect(summarizeRuns([]).luck.text).toBe('—');
     });
@@ -192,6 +248,113 @@ describe('an item line', () => {
         expect(groups[0].best).toBe(7);
         expect(groups[0].runs.map((entry) => entry.id)).toEqual([high.id, low.id]);
         expect(groups[1].splits).toEqual([]);
+    });
+});
+
+describe('the time of a run', () => {
+    test.each([
+        // Live records: attempts days apart in one stretch, and closed 16 days after the last of them
+        ['left open for weeks', { startTime: 1783354796640, endTime: 1786396527833 }, 8, 6.59, null],
+        ['with a stop of some minutes', { startTime: 0, endTime: 700_000 }, 8, 6.59, 700],
+        ['of thousands, overnight', { startTime: 0, endTime: 60_000_000 }, 9000, 6.59, 60_000],
+        ['with the missed attempts it counted', { startTime: 0, endTime: 6_000_000, gapAttempts: 800 }, 8, 6.59, 6000],
+        ['stored without its time per attempt', { startTime: 0, endTime: 100_000_000 }, 8, undefined, null],
+    ])('%s', (_name, fields, totalAttempts, perActionTime, duration) => {
+        const session = run({ predictions: { expectedAttempts: 13, perActionTime } });
+        const built = buildRun({ ...session, ...fields, totalAttempts });
+        expect(built.duration).toBe(duration);
+        expect(Boolean(built.durationNote)).toBe(duration === null);
+    });
+});
+
+describe('profit', () => {
+    /** 1,000 a level and 500 at +0, a +9 has none and a +8 only an estimate */
+    const market = (hrid, level) =>
+        level === 9 ? null : level === 8 ? { price: 8000, estimated: true } : { price: 500 + 1000 * level };
+    const profitOf = (session) => readProfit(buildRun(session), market);
+    const spent = (session, coins) => {
+        addCoinCost(session, coins);
+        return session;
+    };
+    const net = (level) => Math.floor((500 + 1000 * level) * 0.96);
+
+    test.each([
+        ['from +0', () => run({ target: 3 }), net(3) - net(0) - 1000, null],
+        ['from +2', () => run({ from: 2, target: 5 }), net(5) - net(2) - 1000, null],
+        [
+            'merged',
+            () => foldSessions([run({ target: 3, to: 2 }), run({ from: 2, target: 3 })]),
+            net(3) - net(0) - 2000,
+            null,
+        ],
+        [
+            'extended',
+            () => {
+                const session = run({ target: 2 });
+                extendSession(session, 3, session.endTime);
+                recordSuccess(session, 2, 3);
+                return spent(session, 500);
+            },
+            net(3) - net(0) - 1500,
+            null,
+        ],
+        ['still at +0: what was spent is lost', () => run({ to: 0, fails: 4, target: 5 }), -1000, null],
+        ['back at +9 with no price for it', () => run({ from: 9, to: 9, fails: 1, target: 10 }), -1000, null],
+        ['no price for the piece', () => run({ target: 9 }), null, 'noPrice'],
+        ['only an estimate for it', () => run({ target: 8 }), null, 'noPrice'],
+        ['no price for the starting piece', () => run({ from: 9, target: 10 }), null, 'noPrice'],
+        [
+            'an unpriced input, no flag on the record',
+            () =>
+                Object.assign(run({ target: 3 }), {
+                    materialCosts: { x: { count: 24, totalCost: 0 } },
+                    hasUnpricedInput: undefined,
+                }),
+            null,
+            'unpriced',
+        ],
+        [
+            'missed attempts: at most the figure',
+            () => {
+                const session = run({ target: 3 });
+                addGapAttempts(session, 3);
+                return session;
+            },
+            net(3) - net(0) - 1000,
+            'gap',
+        ],
+    ])('%s', (_name, make, expected, leftOut) => {
+        expect(profitOf(make())).toMatchObject({ net: expected, leftOut });
+    });
+
+    test('an item broken back to +0 counts the piece it started from', () => {
+        const session = run({ from: 1, target: 3, to: 1 });
+        recordFailure(session, 1, 0);
+        expect(profitOf(session).net).toBe(net(0) - net(1) - 1000);
+    });
+
+    test('an Iron Cow character pays no market tax', () => {
+        game.ironCow = true;
+        const { net: iron } = profitOf(run({ target: 3 }));
+        game.ironCow = false;
+        expect(iron).toBe(3500 - 500 - 1000);
+    });
+
+    test('runs that follow one another add up to the climb, and a sum says what it leaves out', () => {
+        const runs = [run({ target: 5, to: 2 }), run({ from: 2, target: 5, to: 4 }), run({ from: 4, target: 5 })];
+        const gapped = run({ target: 3 });
+        addGapAttempts(gapped, 1);
+        const unpriced = run({ target: 3 });
+        addMaterialCost(unpriced, 'x', 1, 0);
+        const read = (entry) => readProfit(entry, market);
+        expect(sumProfit(runs.map(buildRun), read)).toMatchObject({ net: net(5) - net(0) - 3000, counted: 3 });
+        expect(sumProfit([...runs, gapped, unpriced, run({ target: 9 })].map(buildRun), read)).toMatchObject({
+            net: net(5) - net(0) - 3000,
+            runs: 6,
+            counted: 3,
+            leftOut: { gap: 1, unpriced: 1, noPrice: 1 },
+        });
+        expect(sumProfit([buildRun(gapped)], read).net).toBeNull();
     });
 });
 

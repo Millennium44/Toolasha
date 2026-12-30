@@ -45,12 +45,19 @@ import enhancementUI from './enhancement-ui.js';
 import { sessionsLoaded } from './enhancement-storage.js';
 import {
     attemptsAgainst,
+    PROFIT_LEFT_OUT,
     buildRun,
     counted,
     describeCounted,
     groupRunsByItem,
+    readProfit,
+    sumProfit,
     summarizeRuns,
 } from './enhancing-history-data.js';
+import { MARKET_SELL_TAX } from './enhancement-profit.js';
+import { readMarketPair, salePriceFrom } from './enhancement-sale-prices.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const TAB_ATTRIBUTE = 'data-mwi-enhancing-history-tab';
 const PANEL_SELECTOR = '[class*="EnhancingPanel_enhancingPanel"]';
@@ -61,11 +68,30 @@ const VIEWS = [
     { key: 'runs', label: 'All runs' },
 ];
 
-const ITEM_COLUMNS = [
+/** The profit column, by the prices its figures use */
+const PROFIT_COLUMNS = {
+    now: {
+        label: 'Profit now',
+        title:
+            "What the piece sells for at today's prices (as this window opened), less the piece each run started with " +
+            'and what was spent. A running run counts as if sold now',
+    },
+    then: {
+        label: 'Profit then',
+        title:
+            'What the piece sold for at the time of the last attempt, less what the starting piece sold for as the ' +
+            'run began and what was spent',
+    },
+};
+
+const itemColumns = (profit) => [
     { label: 'Item', ascFirst: true },
     { label: 'Runs' },
     { label: 'Attempts / expected', title: 'Attempts of the finished runs that count, against what was expected' },
-    { label: 'Luck', title: 'Fewer attempts is lucky' },
+    { label: 'Luck', title: 'By how many runs take longer, not by the average' },
+    { label: 'Cost', title: 'Spent on every run, at the prices of the time' },
+    profit,
+    { label: 'XP' },
     { label: 'Best', title: 'Highest level reached' },
     { label: 'Last' },
 ];
@@ -81,7 +107,11 @@ const RUN_COLUMNS = [
     { key: 'protections', label: 'Protections' },
     { key: 'cost', label: 'Cost', sortable: true },
     { key: 'expectedCost', label: 'Expected Cost' },
+    { key: 'profit', sortable: true },
+    { key: 'xp', label: 'XP', sortable: true },
 ];
+
+const NO_FILTERS = { dateFrom: null, dateTo: null, selectedInputItems: [], savedPrices: false };
 
 /** The strip holding the Enhancing page's own tabs, found by role so any game language works */
 function findEnhancingTablist() {
@@ -103,18 +133,39 @@ const climb = (run) => `+${run.startLevel} to +${run.targetLevel}`;
 /** @returns {string} How a run ended and the level reached */
 const endedText = (run) => (run.ended === 'reached' ? `reached +${run.level}` : `${run.ended} at +${run.level}`);
 
+/** Of one run, or of a sum of them */
 const costText = (run) => (run.gap > 0 ? '≥' : '') + formatKMB(run.cost, 1) + (run.unpriced ? '*' : '');
 
+/** A dash for a run recorded before XP was */
+const xpText = (run) => (run.xp > 0 ? (run.gap > 0 ? '≥' : '') + formatKMB(run.xp, 1) : '—');
+
+const signed = (coins) => `${coins < 0 ? '−' : '+'}${formatKMB(Math.abs(coins), 1)}`;
+
+/** @returns {string} One run's profit; `≤` when attempts it missed cost something too */
+const profitText = (profit) =>
+    profit.net === null ? '—' : `${profit.leftOut === 'gap' ? '≤ ' : ''}${signed(profit.net)}`;
+
+/** @returns {string} A sum's, with how many of its runs it holds when not all */
+const profitSumText = (sum) =>
+    sum.net === null ? '—' : signed(sum.net) + (sum.counted < sum.runs ? ` (${sum.counted} of ${sum.runs} runs)` : '');
+
+const profitColor = (net) => (net === null || net === 0 ? '' : net > 0 ? config.COLOR_PROFIT : config.COLOR_LOSS);
+
+const afterTax = () => (isIronCowCharacter() ? '' : ` after ${(MARKET_SELL_TAX * 100).toFixed(0)}% tax`);
+
+const coins = (value) => formatKMB(value, 1);
+
 /**
- * What the marks of {@link costText} on the runs on screen mean, empty when none has one.
- * @param {Array<{unpriced: boolean, gap: number}>} runs - The runs on screen
+ * What the marks of {@link costText} on these runs and their sums mean, empty when none has one.
+ * @param {Array<{unpriced: boolean, gap: number}>} runs
  * @returns {string}
  */
 const costMarks = (runs) =>
     [
         runs.some((run) => run.unpriced) && '*: an input had no price, so cost leaves it out',
         runs.some((run) => run.gap > 0) &&
-            '≥: attempts made while no page was connected are in neither the count nor the cost',
+            '≥: attempts made while no page was connected are in neither the count, the cost nor the XP, so profit is ' +
+                'at most (≤) what it says',
     ]
         .filter(Boolean)
         .join('. ');
@@ -151,7 +202,7 @@ class EnhancingHistoryViewer {
         this.view = 'item';
         this.sessions = [];
         this.filteredSessions = [];
-        this.filters = { dateFrom: null, dateTo: null, selectedInputItems: [], resultsSearch: '' };
+        this.filters = { ...NO_FILTERS, resultsSearch: '' };
         this.sortColumn = 'startTime';
         this.sortDirection = 'desc';
         this.itemSort = createTotalsSort('Last', 'desc');
@@ -267,9 +318,18 @@ class EnhancingHistoryViewer {
 
         this.sessions = [];
         this.itemNameCache.clear();
+        this.marketPairs = new Map();
         for (const session of Object.values(enhancementTracker.getAllSessions())) {
             try {
                 const run = buildRun(session);
+                run.profitNow = readProfit(run, (hrid, enhancementLevel) =>
+                    getItemPriceInfo(hrid, { enhancementLevel, context: 'profit', side: 'sell' })
+                );
+                run.profitThen =
+                    run.saved &&
+                    readProfit(run, (hrid, level) => ({
+                        price: salePriceFrom(hrid, level === run.saved.end.level ? run.saved.end : run.saved.start),
+                    }));
                 this.sessions.push(run);
                 // An item gone from the game data keeps the name it was recorded under
                 if (run.itemName && !dataManager.getItemDetails(run.inputItemHrid)) {
@@ -327,23 +387,98 @@ class EnhancingHistoryViewer {
 
     applyFilters() {
         this.cachedDateRange = null;
-        this.filteredSessions = sortAlchemyHistorySessions(filterAlchemyHistorySessions(this.sessions, this.filters), {
-            sortColumn: this.sortColumn,
+        const runs = this.filters.savedPrices ? this.sessions.filter((run) => run.saved) : this.sessions;
+        this.filteredSessions = sortAlchemyHistorySessions(filterAlchemyHistorySessions(runs, this.filters), {
+            // The shared sort's column whose rows without a figure stay last both ways, which a profit needs too
+            sortColumn: this.sortColumn === 'profit' ? '_profitPerHour' : this.sortColumn,
             sortDirection: this.sortDirection,
             getItemName: (hrid) => this.getItemName(hrid),
             profitCache: new Map(),
+            getProfitPerHour: (run) => this.profitOf(run).net,
         });
         this.currentPage = 1;
     }
 
     hasAnyFilter() {
-        return Boolean(this.filters.dateFrom || this.filters.dateTo || this.filters.selectedInputItems.length);
+        const { dateFrom, dateTo, selectedInputItems, savedPrices } = this.filters;
+        return Boolean(dateFrom || dateTo || selectedInputItems.length || savedPrices);
     }
 
-    clearFilters(keys = ['dateFrom', 'dateTo', 'selectedInputItems']) {
-        for (const key of keys) this.filters[key] = key === 'selectedInputItems' ? [] : null;
+    clearFilters(keys = Object.keys(NO_FILTERS)) {
+        for (const key of keys) this.filters[key] = NO_FILTERS[key];
         this.applyFilters();
         this.renderTable();
+    }
+
+    // ─── Profit ──────────────────────────────────────────────────────────────
+
+    profitColumn() {
+        return this.filters.savedPrices ? PROFIT_COLUMNS.then : PROFIT_COLUMNS.now;
+    }
+
+    /** A run's profit at the prices in use: with the filter on, every run shown has saved ones */
+    profitOf(run) {
+        return this.filters.savedPrices ? run.profitThen : run.profitNow;
+    }
+
+    sumProfit(runs) {
+        return sumProfit(runs, (run) => this.profitOf(run));
+    }
+
+    /** What a finished piece costs to buy today; empty where that cannot be said, or the character cannot buy one */
+    buyLine(itemHrid, level) {
+        if (!(level > 0) || isIronCowCharacter()) return '';
+        const key = `${itemHrid}:${level}`;
+        if (!this.marketPairs.has(key)) this.marketPairs.set(key, readMarketPair(itemHrid, level));
+        const pair = this.marketPairs.get(key);
+        if (!pair) return '';
+        return pair.ask === null
+            ? `Nobody offers a +${level} today.`
+            : `Buying a +${level} costs ${coins(pair.ask)} today.`;
+    }
+
+    /** The parts of one run's profit */
+    profitTitle(run) {
+        const profit = this.profitOf(run);
+        const lines = [];
+        if (profit.leftOut === 'unpriced') lines.push('An input of this run had no price, so its cost is not known.');
+        else if (profit.flat) {
+            lines.push(`The piece is at +${profit.level}, as it started: what was spent is lost.`);
+        } else {
+            const { level, baseLevel, valueN, value0, netN, net0 } = profit;
+            const at = (saved) => (this.filters.savedPrices ? `, ${formatDateTime(new Date(saved.at))}` : '');
+            const sells = this.filters.savedPrices ? 'sold for' : 'sells for';
+            // Without a tax the two are one figure
+            const less = (value, net) => (net === undefined || net === value ? '' : `, ${coins(net)}${afterTax()}`);
+            const part = (name, value, net, saved) =>
+                value === null
+                    ? `${name}: no known price to sell it at${at(saved)}.`
+                    : `${name}: ${sells} ${coins(value)}${less(value, net)}${at(saved)}`;
+            lines.push(part(`The +${level}`, valueN, netN, run.saved?.end));
+            lines.push(part(`The +${baseLevel} it started from`, value0, net0, run.saved?.start));
+        }
+        if (profit.spent !== undefined) lines.push(`Spent: ${coins(profit.spent)}`);
+        if (profit.leftOut === 'gap') {
+            lines.push(`${counted(profit.gapAttempts, 'missed attempt')} cost something too: profit is at most this.`);
+        }
+        lines.push(this.buyLine(run.inputItemHrid, run.ended === 'running' ? run.targetLevel : run.level));
+        return lines.filter(Boolean).join('\n');
+    }
+
+    /** The parts of a sum, and which runs are not in it */
+    profitSumTitle(sum) {
+        const lines = [];
+        if (sum.counted > 0) {
+            lines.push(
+                `Pieces made: ${coins(sum.value)}${afterTax()}`,
+                `Pieces started from: ${coins(sum.given)}${afterTax()}`,
+                `Spent: ${coins(sum.spent)}`
+            );
+        }
+        for (const [reason, left] of Object.entries(sum.leftOut)) {
+            lines.push(`Left out: ${counted(left, 'run')} ${PROFIT_LEFT_OUT[reason]}.`);
+        }
+        return lines.join('\n');
     }
 
     // ─── Drawing ─────────────────────────────────────────────────────────────
@@ -360,9 +495,12 @@ class EnhancingHistoryViewer {
         if (this.filteredSessions.length === 0) {
             const empty = document.createElement('div');
             empty.textContent =
-                this.sessions.length === 0
-                    ? 'No enhancing history recorded yet.'
-                    : 'No runs match the current filters.';
+                this.filters.savedPrices && !this.sessions.some((run) => run.saved)
+                    ? 'No run has saved prices yet. Runs that start from now on save what their piece sells for, at the ' +
+                      'start and with each attempt.'
+                    : this.sessions.length === 0
+                      ? 'No enhancing history recorded yet.'
+                      : 'No runs match the current filters.';
             empty.style.cssText = 'padding: 20px; text-align: center; color: #888;';
             container.appendChild(empty);
             // The filters stay reachable from the badges and Clear All Filters
@@ -413,13 +551,28 @@ class EnhancingHistoryViewer {
             .filter(Boolean)
             .join('\n');
         controls.appendChild(overall);
+        if (this.filteredSessions.length > 0) {
+            const profit = this.sumProfit(this.filteredSessions);
+            const money = document.createElement('span');
+            money.className = 'mwi-enhancing-history-money';
+            money.style.cssText = overall.style.cssText;
+            const net = document.createElement('span');
+            net.textContent = profitSumText(profit);
+            net.style.color = profitColor(profit.net);
+            net.title = this.profitSumTitle(profit);
+            money.append(
+                `${counted(summary.runs, 'run')}: ${costText(summary)} spent, ${this.profitColumn().label.toLowerCase()} `,
+                net
+            );
+            controls.appendChild(money);
+        }
 
         const buttons = document.createElement('div');
         buttons.style.cssText = 'display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto;';
-        const button = (label, onClick) => {
+        const button = (label, onClick, variant = 'quiet') => {
             const element = document.createElement('button');
             element.textContent = label;
-            styleGameButton(element, 'quiet', true);
+            styleGameButton(element, variant, true);
             element.addEventListener('click', onClick);
             buttons.appendChild(element);
             return element;
@@ -437,6 +590,19 @@ class EnhancingHistoryViewer {
                 filter.dataset.filterColumn = key;
             }
         }
+        const { savedPrices } = this.filters;
+        const saved = button(
+            'Only runs with saved prices',
+            () => {
+                this.closeActiveFilterPopup();
+                this.filters.savedPrices = !savedPrices;
+                this.applyFilters();
+                this.renderTable();
+            },
+            savedPrices ? 'primary' : 'quiet'
+        );
+        saved.setAttribute('aria-pressed', savedPrices ? 'true' : 'false');
+        saved.title = 'Runs that saved what their piece sold for at the time, with profit at those prices';
         if (this.hasAnyFilter()) button('Clear All Filters', () => this.clearFilters());
         controls.appendChild(buttons);
     }
@@ -445,7 +611,7 @@ class EnhancingHistoryViewer {
         const container = this.modal.querySelector('.mwi-enhancing-history-badges');
         container.replaceChildren();
         const badges = [];
-        const { dateFrom, dateTo, selectedInputItems } = this.filters;
+        const { dateFrom, dateTo, selectedInputItems, savedPrices } = this.filters;
         if (dateFrom || dateTo) {
             const parts = [dateFrom, dateTo]
                 .filter(Boolean)
@@ -459,6 +625,7 @@ class EnhancingHistoryViewer {
                     : `${selectedInputItems.length} items`;
             badges.push({ label: `Item: ${label}`, icon: selectedInputItems[0], keys: ['selectedInputItems'] });
         }
+        if (savedPrices) badges.push({ label: 'Saved prices only', keys: ['savedPrices'] });
         for (const badge of badges) {
             const element = document.createElement('div');
             element.style.cssText = `display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #3a3a3a; border: 1px solid #555; border-radius: 4px; color: #aaa; font-size: ${HISTORY_TYPE_SCALE.body};`;
@@ -482,27 +649,27 @@ class EnhancingHistoryViewer {
         }).sort((a, b) => this.getItemName(a.inputItemHrid).localeCompare(this.getItemName(b.inputItemHrid)));
         const host = document.createElement('div');
         container.appendChild(host);
-        const note = createCostNote();
-        // Run lines, and so their marks, are on screen only under an open item
-        const showNote = () => {
-            note.textContent = costMarks(
-                groups.filter((group) => this.openItems.has(group.inputItemHrid)).flatMap((group) => group.runs)
-            );
-            note.style.display = note.textContent ? '' : 'none';
-        };
+        const profit = this.profitColumn();
+        // The sort goes by the header, which the filter renames
+        if (Object.values(PROFIT_COLUMNS).some(({ label }) => label === this.itemSort.label)) {
+            this.itemSort.label = profit.label;
+        }
+        const columns = itemColumns(profit);
         renderTotalsSection(host, {
             heading: 'By Item',
-            columns: ITEM_COLUMNS,
-            rows: groups.map((group, index) => this.buildItemRow(group, index, showNote)),
+            columns,
+            rows: groups.map((group, index) => this.buildItemRow(group, index, columns.length)),
             sort: this.itemSort,
-            legendParts: ['Fewer attempts than expected is lucky.'],
+            legendParts: [
+                'Luck goes by how many runs take longer; roughly the middle half is typical. Expected is the average, which a ' +
+                    'few very long runs pull up, so most runs take fewer.',
+            ],
         });
-        host.appendChild(note);
-        showNote();
+        if (costMarks(this.filteredSessions)) host.appendChild(createCostNote(this.filteredSessions));
     }
 
     /** One item's line, with the row of its runs hung under it */
-    buildItemRow(group, index, onFold) {
+    buildItemRow(group, index, columnCount) {
         const hrid = group.inputItemHrid;
         const { summary } = group;
         const row = document.createElement('tr');
@@ -541,6 +708,16 @@ class EnhancingHistoryViewer {
                 sort: summary.counted ? summary.attempts / summary.expected : null,
             })
         );
+        row.appendChild(createTotalsCell(costText(summary), { sort: summary.cost }));
+        const profit = this.sumProfit(group.runs);
+        row.appendChild(
+            createTotalsCell(profitSumText(profit), {
+                color: profitColor(profit.net),
+                title: [this.profitSumTitle(profit), this.buyLine(hrid, group.best)].filter(Boolean).join('\n'),
+                sort: profit.net,
+            })
+        );
+        row.appendChild(createTotalsCell(xpText(summary), { sort: summary.xp || null }));
         row.appendChild(createTotalsCell(`+${group.best}`, { sort: group.best }));
         row.appendChild(
             createTotalsCell(formatDateTime(new Date(group.lastTime), { includeTime: false }), { sort: group.lastTime })
@@ -549,7 +726,7 @@ class EnhancingHistoryViewer {
         const detail = document.createElement('tr');
         detail.className = 'mwi-enhancing-history-runs';
         const detailCell = document.createElement('td');
-        detailCell.colSpan = ITEM_COLUMNS.length;
+        detailCell.colSpan = columnCount;
         detailCell.style.cssText = 'padding: 0; white-space: normal; background: #1f1f1f;';
         detail.appendChild(detailCell);
         row.totalsDetail = detail;
@@ -566,7 +743,6 @@ class EnhancingHistoryViewer {
             if (this.openItems.has(hrid)) this.openItems.delete(hrid);
             else this.openItems.add(hrid);
             draw();
-            onFold();
         });
         draw();
         return row;
@@ -596,7 +772,8 @@ class EnhancingHistoryViewer {
                     `${formatKMB(summary.comparedCost, 1)} where ${formatKMB(summary.expectedCost, 1)} was expected`
             );
         }
-        for (const ids of group.splits) {
+        // The filter hides runs from the middle of a climb, and what is left would then look like one to join
+        for (const ids of this.filters.savedPrices ? [] : group.splits) {
             const merge = note(`${ids.length} runs could be merged `);
             const button = this.linkButton('Open merge in Tracker', () => enhancementUI.openMerge(ids));
             merge.appendChild(button);
@@ -607,17 +784,31 @@ class EnhancingHistoryViewer {
             entry.className = 'mwi-enhancing-history-run';
             entry.style.cssText = 'border-top: 1px solid #333; padding: 4px 0;';
             const head = document.createElement('div');
+            const profit = this.profitOf(run);
             const facts = [
                 climb(run),
                 endedText(run),
                 formatDateTime(new Date(run.startTime), { includeSeconds: false }),
                 `${counted(run.totalAttempts, 'attempt')}${run.expected ? ` (${count(run.expected)} expected)` : ''}`,
-                timeReadable(run.duration),
+                run.duration === null ? { text: 'time —', title: run.durationNote } : timeReadable(run.duration),
                 ...(run.protections ? [counted(run.protections, 'protection')] : []),
                 ...(run.mirrors ? [counted(run.mirrors, 'mirror')] : []),
                 `${costText(run)}${run.expectedCost === null ? '' : ` (${formatKMB(run.expectedCost, 1)} expected)`}`,
+                {
+                    text: `${this.profitColumn().label.toLowerCase()} ${profitText(profit)}`,
+                    title: this.profitTitle(run),
+                    color: profitColor(profit.net),
+                },
             ];
-            head.textContent = facts.join(' · ');
+            facts.forEach((fact, index) => {
+                if (index > 0) head.append(' · ');
+                if (typeof fact === 'string') return head.append(fact);
+                const part = document.createElement('span');
+                part.textContent = fact.text;
+                part.title = fact.title;
+                part.style.color = fact.color || '';
+                return head.appendChild(part);
+            });
             const luck = document.createElement('div');
             luck.className = 'mwi-enhancing-history-luck';
             luck.textContent = run.luck.text;
@@ -653,7 +844,11 @@ class EnhancingHistoryViewer {
         table.style.cssText = `width: 100%; min-width: max-content; border-collapse: collapse; color: #fff; white-space: nowrap; font-size: ${HISTORY_TYPE_SCALE.body};`;
         const headerRow = document.createElement('tr');
         headerRow.style.background = '#1a1a1a';
-        for (const column of RUN_COLUMNS) headerRow.appendChild(this.buildRunHeader(column));
+        for (const column of RUN_COLUMNS) {
+            headerRow.appendChild(
+                this.buildRunHeader(column.key === 'profit' ? { ...column, ...this.profitColumn() } : column)
+            );
+        }
         const thead = document.createElement('thead');
         thead.appendChild(headerRow);
         const tbody = document.createElement('tbody');
@@ -664,11 +859,13 @@ class EnhancingHistoryViewer {
         page.forEach((run, index) => tbody.appendChild(this.buildRunRow(run, index)));
         table.append(thead, tbody);
         container.appendChild(table);
-        if (costMarks(page)) container.appendChild(createCostNote(page));
+        // The total above the table has the marks of every page
+        if (costMarks(this.filteredSessions)) container.appendChild(createCostNote(this.filteredSessions));
     }
 
-    buildRunHeader({ key, label, sortable, filterable }) {
+    buildRunHeader({ key, label, title, sortable, filterable }) {
         const th = document.createElement('th');
+        if (title) th.title = title;
         th.style.cssText =
             'padding: 10px; text-align: left; border-bottom: 2px solid #555; user-select: none; white-space: nowrap;';
         const header = document.createElement('div');
@@ -714,8 +911,8 @@ class EnhancingHistoryViewer {
 
         const date = createTotalsCell(formatDateTime(new Date(run.startTime)));
         const span = document.createElement('div');
-        span.textContent = timeReadable(run.duration);
-        span.title = 'Time spent enhancing';
+        span.textContent = run.duration === null ? '—' : timeReadable(run.duration);
+        span.title = run.durationNote || 'Time spent enhancing';
         span.style.cssText = `color: #aaa; font-size: ${HISTORY_TYPE_SCALE.note};`;
         date.appendChild(span);
         row.appendChild(date);
@@ -742,6 +939,11 @@ class EnhancingHistoryViewer {
         row.appendChild(createTotalsCell(count(run.protections)));
         row.appendChild(createTotalsCell(costText(run)));
         row.appendChild(createTotalsCell(run.expectedCost === null ? '—' : formatKMB(run.expectedCost, 1)));
+        const profit = this.profitOf(run);
+        row.appendChild(
+            createTotalsCell(profitText(profit), { color: profitColor(profit.net), title: this.profitTitle(run) })
+        );
+        row.appendChild(createTotalsCell(xpText(run)));
         return row;
     }
 

@@ -35,6 +35,7 @@ import {
     sessionsLoaded,
 } from './enhancement-storage.js';
 import { calculateEnhancementPredictions } from './enhancement-xp.js';
+import { noteEndPrice, noteStartPrice } from './enhancement-sale-prices.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 
@@ -144,6 +145,7 @@ class EnhancementTracker {
             protectionItemHrid,
         });
         session.predictions = predictions;
+        noteStartPrice(session);
 
         // Store session
         this.sessions[session.id] = session;
@@ -389,6 +391,7 @@ class EnhancementTracker {
         const sessions = this.sessions;
         const owner = dataManager.getCurrentCharacterId();
         recordSuccess(session, previousLevel, newLevel, wasBlessed);
+        noteEndPrice(session);
         // An extension mutates this same object and its prediction. Preserve
         // the completed leg before yielding so calibration sees that draw.
         const completed = session.state === SessionState.COMPLETED ? structuredClone(session) : null;
@@ -431,6 +434,7 @@ class EnhancementTracker {
         }
 
         recordFailure(session, previousLevel, newLevel);
+        noteEndPrice(session);
         await saveSessions(this.sessions);
     }
 

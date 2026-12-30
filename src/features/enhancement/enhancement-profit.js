@@ -108,14 +108,22 @@ export const MARKET_SELL_TAX = MARKET_TAX;
  *   injected for testability; `estimated` marks a price filled in from the official value map
  * @param {number} [sellTax] - Fraction taken on a sale; `MARKET_SELL_TAX`, or `0` for the
  *   current Iron Cow character, which has no market access to sell an enhanced piece on
+ * @param {Object} [options]
+ * @param {number} [options.level] - Where the piece stands, when that is not the session's `currentLevel`
+ * @param {boolean} [options.anyLevel] - Read a piece at +0, and one back at its start level, too. The latter is the
+ *   same piece whatever it sells for, so its net is what was spent, prices or none (`flat` is set)
  * @returns {{level:number, baseLevel:number, spent:number, valueN:number|null, value0:number|null,
  *   netN:number, net0:number, net:number|null, sellTax:number, gapAttempts:number}|null} null when an input was unpriced; `value0` is the sale price at `baseLevel`, the session's start level; `gapAttempts` is how many attempts a
  *   reload gap missed, whose cost is not in `spent` (so `net` is at most the true figure)
  */
-export function valueVsCost(session, getPrices, sellTax = isIronCowCharacter() ? 0 : MARKET_SELL_TAX) {
+export function valueVsCost(
+    session,
+    getPrices,
+    sellTax = isIronCowCharacter() ? 0 : MARKET_SELL_TAX,
+    { level = session?.currentLevel || 0, anyLevel = false } = {}
+) {
     if (!session?.itemHrid) return null;
-    const level = session.currentLevel || 0;
-    if (level <= 0) return null;
+    if (level <= 0 && !anyLevel) return null;
     // The spent figure would leave the unpriced input out and overstate the net
     if (hasUnpricedInput(session)) return null;
 
@@ -123,6 +131,19 @@ export function valueVsCost(session, getPrices, sellTax = isIronCowCharacter() ?
     const spent = session.totalCost || 0;
     // Attempts made while no page was watching are neither counted nor costed, so `spent` is short by their cost
     const gapAttempts = getGapAttempts(session);
+    if (anyLevel && level === baseLevel) {
+        return {
+            level,
+            baseLevel,
+            spent,
+            valueN: null,
+            value0: null,
+            net: 0 - spent,
+            sellTax,
+            gapAttempts,
+            flat: true,
+        };
+    }
     const nPrices = getPrices?.(session.itemHrid, level) || null;
     const basePrices = getPrices?.(session.itemHrid, baseLevel) || null;
     // A price filled in from the official value map (nobody lists on that side) is an estimate, not what the

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Enhancing History shows cost, profit and XP
+
+Each run and item now says what it cost, the profit if you sold the piece, and the XP it gave. New runs also save the item's market price at their start and end, and "Only runs with saved prices" shows profit at those prices instead of today's. Luck is colored on every run that can be judged, and a run time too long to be real shows a dash.
+
 ### Dots on items your queue will use
 
 A new setting, off by default, puts a pink dot on the left of every inventory item your action queue will use: materials, the item being enhanced or alchemized, catalysts, protections and dungeon entry keys. Hover it to see how much the queue needs and how much you hold.
