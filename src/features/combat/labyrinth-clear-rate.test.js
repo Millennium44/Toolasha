@@ -12673,12 +12673,21 @@ describe('rooms simmed while the map is hidden', () => {
                 ],
                 [
                     'its entry told of only seconds after it began, and so for the next',
-                    'good begin goOn count lose gear bad begin goOn count lose leave',
+                    'good begin goOn count lose begin goOn count lose leave',
                     [
                         [0.9, true],
+                        [0.9, true],
+                    ],
+                    [2, 2, 1.8],
+                ],
+                [
+                    'the same with other gear for the next: the first is not sure any more',
+                    'good begin goOn count lose gear bad begin goOn count lose leave',
+                    [
+                        [0.9, undefined],
                         [0.2, true],
                     ],
-                    [2, 2, 1.1],
+                    [2, 1, 0.2],
                 ],
                 [
                     'a fight whose entry was counted before a reload, then one of its own',
@@ -12688,6 +12697,21 @@ describe('rooms simmed while the map is hidden', () => {
                         [0.2, true],
                     ],
                     [1, 1, 0.2],
+                ],
+                [
+                    'a fight that began too long after its entry to be sure of, in other gear',
+                    'good count gear bad wait wait wait begin lose count begin lose',
+                    [
+                        [0.2, true],
+                        [0.2, true],
+                    ],
+                    [2, 1, 0.2],
+                ],
+                [
+                    'the same in the gear it was entered in',
+                    'good count wait wait wait begin lose leave',
+                    [[0.9, true]],
+                    [1, 1, 0.9],
                 ],
                 ['left without a fight', 'good count leave', [], [1, 1, 0.9]],
                 ['left without a fight, the gear already put on', 'good count gear bad leave', [], [1, 1, 0.9]],

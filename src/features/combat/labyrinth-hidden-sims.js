@@ -96,8 +96,8 @@ export const hiddenSimMethods = {
 
     /**
      * Settle the entries whose fight was never seen to begin and will not be any more: the room was left, entered
-     * again or cleared. They are judged by the odds they were entered at. Only a room cleared in other gear than it
-     * was entered in is not, since it was fought, and nothing says in which.
+     * again or cleared. They are judged by the odds they were entered at. Only one that was fought after all, being
+     * cleared or with a fight heard that could not be told to be its own, is not when other gear is on by now.
      * @param {string|null} head - The square the player is on
      * @returns {boolean} Whether the record changed
      */
@@ -108,7 +108,8 @@ export const hiddenSimMethods = {
             const square = this._outcomesSeen?.[held.coord];
             const here = head === held.coord && square?.scope === held.scope && square.entryCount === held.entryCount;
             if (here && !square.isCleared) continue;
-            const unsure = held.won && this._hiddenInputs(held.subjectHrid, held.roomLevel) !== held.inputs;
+            const fought = held.won || held.heard;
+            const unsure = fought && this._hiddenInputs(held.subjectHrid, held.roomLevel) !== held.inputs;
             if (held.odds === null || unsure) {
                 this._lateEntries.delete(key);
                 continue;
@@ -187,7 +188,9 @@ export const hiddenSimMethods = {
             const held = this._lateEntries?.get(key);
             if (held && !held.begun && this._beginEntry(held, this._wornNow(held))) this.saveOutcomes();
         } else if (message) {
-            // The entry before this one had its fight already: this one's own has yet to be counted
+            // The entry before this one had its fight already, or should have: this one's own has yet to be counted
+            const unpaired = this._lateEntries?.get(key);
+            if (unpaired && !unpaired.begun) unpaired.heard = true;
             const roomLevel = Math.round(Number(monster?.combatDetails?.combatLevel) || 0) || seen?.roomLevel;
             const fight = { subjectHrid, roomLevel };
             this._earlyFight =
