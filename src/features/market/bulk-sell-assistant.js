@@ -6051,10 +6051,10 @@ class BulkSellAssistant {
     }
 
     /**
-     * Watch, without touching it, for the player's own press of the sell modal's confirm button, by click or by
-     * Enter inside the form. That press is this step's sale just as the strip's Confirm is, so the step counts as sent (Retry, the Confirm
-     * button and the status line all read that mark) and the server-refusal watch starts. The listener
-     * only marks: it never prevents or stops the click, and the game's handler runs as ever. Live from the
+     * Watch for the player's own press of the sell modal's confirm button. That press is this step's sale just as
+     * the strip's Confirm is, so the step counts as sent (Retry, the Confirm button and the status line all read
+     * that mark) and the server-refusal watch starts. The click goes on to the game, unless a caller that holds
+     * copies could not be told of the post: then it is stopped, with the reason in the strip. Live from the
      * modal being offered until it closes, the step moves on, or `_clearTransient` ends the run.
      *
      * The button is found the way `_confirmTarget` finds it (variant class first, label as the fallback)
@@ -6088,16 +6088,11 @@ class BulkSellAssistant {
             this._rearmCloseWatch();
             this._render();
         };
+        // Clicks alone: Enter in the price or the quantity box only takes what was typed there and posts nothing,
+        // and on the button it becomes its click
         const onClick = (event) => {
             const modal = formOf(event);
             if (modal) submit(event, modal, event.target.closest('button'));
-        };
-        // Enter inside the form submits it just as the button does. On a button it becomes that button's click,
-        // and the Enter that commits a price written by script is not the player's
-        const onKey = (event) => {
-            if (event.key !== 'Enter' || event.mwiPriceCommit || event.target?.closest?.('button')) return;
-            const modal = formOf(event);
-            if (modal) submit(event, modal, this._findModalConfirmButton(modal));
         };
         // Only the player's own typing is trusted: the quantities written by script are not
         const onInput = (event) => {
@@ -6107,7 +6102,6 @@ class BulkSellAssistant {
         };
         const listeners = [
             ['click', onClick],
-            ['keydown', onKey],
             ['input', onInput],
         ];
         for (const [type, listener] of listeners) document.addEventListener(type, listener, true);

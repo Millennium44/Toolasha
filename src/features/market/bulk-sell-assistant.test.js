@@ -2020,12 +2020,6 @@ describe('confirming from the strip', () => {
             afterEach(() => bulkSell.removeHoldProvider('caller'));
             const nativeButton = (modal) => bulkSell._findModalConfirmButton(modal);
             const form = (more) => openModal({ qty: 18, price: 796000, ...more });
-            const enter = (modal, more) => {
-                const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-                Object.assign(event, more);
-                modal.querySelector('[class*="quantityInputs"] input').dispatchEvent(event);
-                return event;
-            };
             /** The player's own typing, which the browser marks as trusted */
             const type = (modal, qty) => {
                 const input = modal.querySelector('[class*="quantityInputs"] input');
@@ -2070,29 +2064,19 @@ describe('confirming from the strip', () => {
                 expect(bulkSell._confirmSent()).toBe(false);
             });
 
-            test('Enter in the form is a press of the post button: announced, then marked as sent', () => {
+            // The game's order form only commits what was typed on Enter (handleCommitPriceInput,
+            // handleCommitQuantityInput); its button alone posts
+            test.each(['price', 'quantity'])('Enter in the %s box posts nothing: the sale stays to be made', (box) => {
                 const modal = form();
                 runAtStep0();
-                expect(enter(modal).defaultPrevented).toBe(false);
-                expect(told).toEqual([expect.objectContaining({ units: 18, price: 796000 })]);
-                expect(bulkSell._confirmSent()).toBe(true);
-            });
-
-            test('the Enter that commits a price written by script announces nothing', () => {
-                const modal = form();
-                runAtStep0();
-                enter(modal, { mwiPriceCommit: true });
+                const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+                modal.querySelector(`[class*="${box}Inputs"] input`).dispatchEvent(event);
+                expect(event.defaultPrevented).toBe(false);
                 expect(told).toEqual([]);
                 expect(bulkSell._confirmSent()).toBe(false);
-            });
-
-            test('Enter is refused as the button is', () => {
-                fail = true;
-                const modal = form();
-                runAtStep0();
-                expect(enter(modal).defaultPrevented).toBe(true);
-                expect(bulkSell.confirmNote).toContain('could not be told');
-                expect(bulkSell._confirmSent()).toBe(false);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([expect.objectContaining({ units: 18, price: 796000 })]);
             });
 
             test.each([
@@ -2102,21 +2086,17 @@ describe('confirming from the strip', () => {
                 const modal = form(more);
                 runAtStep0();
                 nativeButton(modal).click();
-                enter(modal);
                 expect(gameClicks).toBe(0);
                 expect(told).toEqual([]);
                 expect(bulkSell.confirmNote).toBe('press the price, then Confirm');
             });
 
-            test.each([
-                ['the game button', (modal) => nativeButton(modal).click()],
-                ['Enter', (modal) => enter(modal)],
-            ])('by %s: a quantity the step filled in that now takes held copies is not posted', (_route, press) => {
+            test('a quantity the step filled in that now takes held copies is not posted', () => {
                 const modal = form();
                 runAtStep0();
                 // A pull brought more bought copies while the form stood open
                 bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 10 }], { onPost: () => {} });
-                press(modal);
+                nativeButton(modal).click();
                 expect(gameClicks).toBe(0);
                 expect(bulkSell.confirmNote).toContain('takes held copies');
                 expect(bulkSell._confirmSent()).toBe(false);
