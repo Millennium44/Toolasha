@@ -33,7 +33,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDetails: (hrid) => world.details[hrid],
         getItemDetails: (hrid) =>
             ({
-                '/items/sword': { enhancementCosts: [{ itemHrid: '/items/shard', count: 2 }] },
+                '/items/sword': {
+                    enhancementCosts: [
+                        { itemHrid: '/items/shard', count: 2 },
+                        { itemHrid: '/items/coin', count: 9 },
+                    ],
+                },
                 '/items/gem': { sellPrice: 1000, alchemyDetail: { bulkMultiplier: 1 } },
             })[hrid] || {},
         getInitClientData: () => ({
@@ -151,7 +156,6 @@ describe('queue dots', () => {
             {
                 gem: 'Your queue uses 5 of the 20 you hold.',
                 catalyst: 'Your queue uses up to 5 of the 9 you hold.',
-                coin: 'Your queue uses 1,000 of the 5,000 you hold.',
             },
         ],
         [

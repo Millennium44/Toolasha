@@ -1442,7 +1442,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items your queue will use',
                 type: 'checkbox',
                 default: false,
-                help: 'Pink dot on the left of items the action queue will use: inputs, the item upgraded, enhanced or alchemized, catalysts, protections, materials, coins and dungeon entry keys. Hover for how many. Off by default: marks icons.',
+                help: 'Pink dot on the left of items the action queue will use: inputs, the item upgraded, enhanced or alchemized, catalysts, protections, materials and dungeon entry keys. Hover for how many. Off by default: marks icons.',
             },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',

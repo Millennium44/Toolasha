@@ -1,9 +1,10 @@
 /**
  * A dot on the left of each inventory tile the action queue will use: crafting inputs, the item upgraded, enhanced
- * or alchemized, catalysts, protections, enhancing materials, coin fees and dungeon entry keys.
+ * or alchemized, catalysts, protections, enhancing materials and dungeon entry keys. Never coins: nearly every enhance
+ * and alchemy row spends some, so that dot would always be there.
  *
  * Counted rows come from `calculateQueuedMaterialsForAction` and rows without a max count from
- * `unlimitedRowInputs`; the alchemy coin fee and the entry key are added here, since neither of those reads them.
+ * `unlimitedRowInputs`; the entry key is added here, since neither of those reads it.
  * A key gets no figure: one is spent per chest, and a run pays a varying number of chests.
  * The queue is read once per change; a tile costs one lookup. An enhanced copy is its own stock, so a +5 row dots
  * the +5 tile only.
@@ -13,7 +14,6 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import { calculateQueuedMaterialsForAction, unlimitedRowInputs } from '../../utils/material-calculator.js';
-import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { entryKeyFor } from '../../utils/key-ledger.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
@@ -62,13 +62,7 @@ function readStock() {
 
     for (const action of dataManager.getCurrentActions?.() || []) {
         if (!action || action.isDone) continue;
-        const left = action.hasMaxCount ? action.maxCount - action.currentCount : Infinity;
-        if (!(left > 0)) continue;
-        const add = (hrid, perAction) => {
-            if (!hrid || !(perAction > 0)) return;
-            if (left === Infinity) endless.add(hrid);
-            else need.set(hrid, (need.get(hrid) || 0) + perAction * left);
-        };
+        if (action.hasMaxCount && !(action.maxCount > action.currentCount)) continue;
         const { itemHrid } = parseItemHash(action.primaryItemHash);
         const alchemy = String(action.actionHrid).startsWith('/actions/alchemy/');
         const enhancing = String(action.actionHrid).startsWith('/actions/enhancing/');
@@ -81,12 +75,13 @@ function readStock() {
             for (const cost of dataManager.getItemDetails?.(itemHrid)?.enhancementCosts || [])
                 atMost.add(cost.itemHrid);
         }
-        const type = alchemy ? getAlchemyTypeFromActionHrid(action.actionHrid) : null;
-        if (type && itemHrid) add(COIN_HRID, getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), type));
         const dungeon = dataManager.getActionDetails?.(action.actionHrid)?.combatZoneInfo?.dungeonInfo;
         const key = dungeon && (dungeon.keyItemHrid || entryKeyFor(action.actionHrid));
         if (key) keys.add(key);
     }
+
+    need.delete(COIN_HRID);
+    endless.delete(COIN_HRID);
 
     const held = new Map();
     for (const item of dataManager.getInventory?.() || []) {
