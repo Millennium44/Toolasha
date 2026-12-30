@@ -42,6 +42,26 @@ The line with your own last prices could keep showing the item you looked at bef
 
 Room Logs' Sim accuracy no longer holds old attempts against today's gear, and says how many had no odds at the time. Each skill and monster is also split by how likely the clear was, and the sim is only called wrong when chance is an unlikely reason.
 
+### Where the gold came from: earned, prices moved, not explained
+
+The panel now opens with your net worth change in three parts: what you earned, what price changes did, and what is not explained. Price moves are recorded from this version on; earlier days say so.
+
+### Where the gold came from: biggest price moves
+
+The five items whose price moved your net worth most are listed, with a note when the price is one a seller asks and no buyer is near. Tap one for its old and new price, where those explain the move.
+
+### Where the gold came from: labyrinth row
+
+Labyrinth runs have their own row: what they brought, less the supplies they used. Runs without recorded rewards are left out and counted under the row.
+
+### Where the gold came from: alchemy by type
+
+The Alchemy row shows transmute, decompose and coinify separately, and now counts the essence and crates that drop on the side.
+
+### Where the gold came from: clearer totals and chests
+
+Coins are no longer counted twice in the change by asset, and a row that ran against the change no longer shows a share of it. Chest luck shows what came out and what the boxes and keys were worth.
+
 <!-- shipped in 3.110.0 -->
 
 ### Chat down the side
