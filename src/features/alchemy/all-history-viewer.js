@@ -313,6 +313,7 @@ export class AllHistoryViewer {
             'controls',
             'display: flex; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between;'
         );
+        part('total', 'margin-bottom: 8px;');
         part('badges', 'display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;');
         part('missing', 'display: none; margin-bottom: 8px; color: #fbbf24;');
         part('table-container', 'overflow-x: auto;');
@@ -647,7 +648,10 @@ export class AllHistoryViewer {
                     ? "Every session in view was recorded before the fix, and its tab's box leaves those out."
                     : null,
         });
-        if (total) container.querySelector('.mwi-alchemy-totals-scroll').after(this.buildOverallLine(total));
+        // Above the list, which is a page long before the totals table's own row
+        this.modal
+            .querySelector('.mwi-all-history-total')
+            .replaceChildren(...(total ? [this.buildOverallLine(total, leftOut)] : []));
     }
 
     /**
@@ -739,11 +743,12 @@ export class AllHistoryViewer {
     }
 
     /**
-     * The same line as wrapping text, for a phone, where the table's row would scroll sideways.
+     * The same line as wrapping text, above the list.
      * @param {HTMLTableRowElement} row
+     * @param {number} [leftOut=0] - Listed sessions the totals do not count
      * @returns {HTMLElement}
      */
-    buildOverallLine(row) {
+    buildOverallLine(row, leftOut = 0) {
         const [label, ...cells] = row.cells;
         const [name, time] = label.children;
         const parts = [name.textContent, time.textContent];
@@ -751,9 +756,10 @@ export class AllHistoryViewer {
             const column = TOTALS_COLUMNS[index + 1].label;
             if (column !== 'Type') parts.push(`${column} ${cell.textContent}`);
         });
+        if (leftOut > 0) parts.push(`${leftOut} older session${leftOut === 1 ? '' : 's'} not counted`);
         const line = document.createElement('div');
         line.className = 'mwi-all-total-line';
-        line.style.cssText = `color: #fff; font-weight: bold; font-size: ${HISTORY_TYPE_SCALE.body}; padding: 6px 10px; contain: inline-size;`;
+        line.style.cssText = `color: #fff; font-weight: bold; font-size: ${HISTORY_TYPE_SCALE.body}; padding: 6px 10px; background: #1f1f1f; border-radius: 4px; contain: inline-size;`;
         line.textContent = parts.join(' · ');
         return line;
     }

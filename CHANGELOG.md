@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Alchemy history: an All tab and profit per day
 
-The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
+The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type and one total line at the top. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
 
 ### Missing Mats shops for the cheapest way to craft
 

@@ -638,7 +638,11 @@ describe('Alchemy History All tab', () => {
         expect(cells[6]).toBe(`${formatKMB(total('net'), 1)}¶`);
         expect(cells[7].startsWith(formatKMB(total('net') / added.hours, 1))).toBe(true);
         expect(cells[7]).toContain('¶');
-        expect(pane().querySelector('.mwi-all-total-line').textContent).toContain(`Net ${cells[6]}`);
+        const line = pane().querySelector('.mwi-all-total-line');
+        expect(line.textContent).toContain(`Net ${cells[6]}`);
+        // Above the list: the table's own row is a page of sessions further down
+        const list = pane().querySelector('.mwi-all-history-table-container');
+        expect(line.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     test('the Type and Profit headers sort the whole list', async () => {
